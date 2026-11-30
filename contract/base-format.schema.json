@@ -1,16 +1,23 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://fabulexa.example/schemas/base-format-v13.schema.json",
+  "$id": "https://fabulexa.example/schemas/base-format-v15.schema.json",
   "title": "Base Format Sidecar (base.json)",
   "description": "Sidecar manifest enumerating the branches and tables present in a base-layer emit's run.duckdb. Defined by base-format.md, beside this schema.",
   "type": "object",
   "additionalProperties": true,
-  "required": ["base_format_version", "surface", "branches", "tables"],
+  "required": [
+    "base_format_version",
+    "surface",
+    "branches",
+    "types",
+    "lifecycles",
+    "engine_kinds",
+    "tables"
+  ],
   "properties": {
     "base_format_version": {
       "type": "integer",
-      "description": "Format version. v13 = 13. Reader gates on this; unknown versions must be rejected.",
-      "const": 13
+      "const": 15
     },
     "surface": {
       "type": "string",
@@ -49,19 +56,11 @@
     },
     "pinned_ids": {
       "$ref": "#/$defs/pinned_ids",
-      "description": "Pin identity surface. Present only when the run had pinned actors; omitted entirely otherwise."
+      "description": "Ids of the records a scenario names: its listed rows. Omitted when there are none."
     },
     "enum_domains": {
       "$ref": "#/$defs/enum_domains",
-      "description": "Closed-domain registry for string properties (status / category typed properties and synthesized <kind>_type discriminators). Present only when the scenario declared at least one closed-domain string property; omitted entirely otherwise."
-    },
-    "record_roles": {
-      "$ref": "#/$defs/record_roles",
-      "description": "Record-role taxonomy keyed by kind. Present when the emit contains at least one records-category table. The 'actor' entry is an object mapping each declared actor sub-type to its warehouse role ('dimension' or 'fact'); every other kind maps to a single role string. Keys sorted lexicographically. Omitted entirely when absent."
-    },
-    "sub_type_columns": {
-      "$ref": "#/$defs/sub_type_columns",
-      "description": "Per-sub-type declared-column partition for author-declared (schemas:) kinds. Present only when at least one partitioned kind's records table survives in this emit; omitted entirely otherwise."
+      "description": "Closed-domain registry by kind and property, lifecycle state columns included. Omitted when no kind in the emit has a closed-domain property."
     },
     "presentation_keys": {
       "$ref": "#/$defs/presentation_keys",
@@ -70,13 +69,51 @@
     "row_census": {
       "$ref": "#/$defs/row_census",
       "description": "Per-branch row counts describing the rows of the file this base.json sits in. Keys (fork_path included) sorted lexicographically at every nesting level. Advisory: no conformance check ranges over its contents."
+    },
+    "types": {
+      "type": "object",
+      "description": "Every declared type, by name. Never narrowed by slice or branch filter.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+        "not": {
+          "const": "engine"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/type_entry"
+      }
+    },
+    "lifecycles": {
+      "type": "object",
+      "description": "Every declared lifecycle, by name. Names form column names (prop__state__<name>).",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/lifecycle_entry"
+      }
+    },
+    "engine_kinds": {
+      "type": "object",
+      "description": "Every engine kind with a table in this emit, by kind name.",
+      "propertyNames": {
+        "pattern": "^engine__[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/engine_kind_entry"
+      }
     }
   },
   "$defs": {
     "branch": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["fork_path", "parent", "slice_at"],
+      "required": [
+        "fork_path",
+        "parent",
+        "slice_at",
+        "replication"
+      ],
       "properties": {
         "fork_path": {
           "type": "string",
@@ -84,20 +121,31 @@
           "minLength": 1
         },
         "parent": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "@-joined fork path of the parent branch, or null for a root (single-segment) branch."
         },
         "slice_at": {
           "type": "integer",
           "description": "sim_time of the slice emitted for this branch.",
           "minimum": 0
+        },
+        "replication": {
+          "type": "string",
+          "description": "The branch's effective replication label: its own, or its nearest labelled ancestor's. Empty string for the empty label, which the trunk always has. Two branches with the same value are paired; different values are independent samples from the instant the differing label took effect.",
+          "pattern": "^[A-Za-z0-9_-]*$"
         }
       }
     },
     "runtime": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["timezone", "start_datetime"],
+      "required": [
+        "timezone",
+        "start_datetime"
+      ],
       "properties": {
         "timezone": {
           "type": "string",
@@ -113,7 +161,7 @@
     },
     "pinned_ids": {
       "type": "object",
-      "description": "Nested {<kind>: {<label>: <id-string>}}. Maps an author-declared (kind, label) pin to the id portion of the minted record id, equality-joinable against records__<kind>.record_id.",
+      "description": "Nested {<type>: {<label>: <id>}} for listed rows. Each id equals records__<type>.record_id.",
       "minProperties": 1,
       "additionalProperties": {
         "type": "object",
@@ -124,11 +172,14 @@
           "description": "Id portion of the record id minted for this (kind, label).",
           "minLength": 1
         }
+      },
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
       }
     },
     "enum_domains": {
       "type": "object",
-      "description": "Nested {<kind>: {<property>: [{\"value\": <option>, \"description\"?: <text>}, ...]}}. Authoritative list of allowed values for each closed-domain property, as ordered value objects, re-filtered to the surviving kinds and forwarded entry-verbatim from the source emit. Keys at both levels are sorted lexicographically; value objects preserve declaration order.",
+      "description": "Nested {<kind>: {<property>: [{\"value\": <option>, \"description\"?: <text>}, ...]}}. Authoritative list of allowed values for each closed-domain property, as ordered value objects, re-filtered to the surviving kinds and to properties that are not hidden, and forwarded entry-verbatim from the source emit. Keys at both levels are sorted lexicographically; value objects preserve declaration order, except that the list of a registry-name column of an engine table is sorted by name, carries no description and is left out when it would be empty.",
       "minProperties": 1,
       "additionalProperties": {
         "type": "object",
@@ -136,18 +187,23 @@
         "minProperties": 1,
         "additionalProperties": {
           "type": "array",
-          "description": "Allowed values for this closed-domain property, as ordered value objects, in declaration order.",
+          "description": "Allowed values for this closed-domain property, as ordered value objects, in declaration order (sorted by name, without descriptions, for a registry-name column of an engine table).",
           "minItems": 1,
           "items": {
             "$ref": "#/$defs/enum_domain_value"
           }
         }
+      },
+      "propertyNames": {
+        "pattern": "^(engine__)?[a-z][a-z0-9]*(_[a-z0-9]+)*$"
       }
     },
     "enum_domain_value": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["value"],
+      "required": [
+        "value"
+      ],
       "description": "One value object inside an enum_domains option array.",
       "properties": {
         "value": {
@@ -162,51 +218,15 @@
         }
       }
     },
-    "record_roles": {
-      "type": "object",
-      "description": "Nested record-role taxonomy. Keys are kind names, sorted lexicographically. The 'actor' value is an object mapping sub-type name to role string; all other values are role strings.",
-      "minProperties": 1,
-      "additionalProperties": {
-        "oneOf": [
-          {
-            "type": "string",
-            "enum": ["dimension", "fact"],
-            "description": "Role string for a non-actor, non-machinery records-category kind."
-          },
-          {
-            "type": "object",
-            "description": "Per-sub-type role map for the 'actor' kind.",
-            "minProperties": 1,
-            "additionalProperties": {
-              "type": "string",
-              "enum": ["dimension", "fact"]
-            }
-          }
-        ]
-      }
-    },
-    "sub_type_columns": {
-      "type": "object",
-      "description": "Nested {<kind>: {<sub_type>: [<column-name>, ...]}}. Keys at both levels sorted lexicographically. Per sub-type, the list of materialized column names (prop__<name>, plus ref_index__<name> for reference-typed properties; on a projected emit also presentation_id, prepended for every sub-type that declares an id strategy) declared by that sub-type, in the kind's union column order. May be an empty array for a sub-type whose declared properties are all collection-struct (the key is kept, never dropped).",
-      "minProperties": 1,
-      "additionalProperties": {
-        "type": "object",
-        "description": "Per-sub-type column-name list map for one kind.",
-        "minProperties": 1,
-        "additionalProperties": {
-          "type": "array",
-          "description": "Materialized column names declared for this sub-type, in the kind's union column order.",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      }
-    },
     "table": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "category", "columns", "rows"],
+      "required": [
+        "name",
+        "category",
+        "columns",
+        "rows"
+      ],
       "properties": {
         "name": {
           "type": "string",
@@ -215,23 +235,31 @@
         },
         "category": {
           "type": "string",
-          "enum": ["fixed", "records", "membership"],
+          "enum": [
+            "fixed",
+            "records",
+            "membership"
+          ],
           "description": "Table category. 'fixed' tables (firings, history) have spec-defined columns. 'records' tables are parameterized per record kind. 'membership' tables project collection-struct property intervals."
         },
         "record_kind": {
           "type": "string",
-          "description": "Record kind name. Required iff category=='records' or category=='membership'. Equals the middle component of name after 'records__' or 'membership__'.",
-          "minLength": 1
+          "description": "The kind the table belongs to: a type's name or an engine kind's name. Required on records and membership entries. A table's name is composed from this member and is never parsed.",
+          "minLength": 1,
+          "pattern": "^(engine__)?[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+          "not": {
+            "const": "engine"
+          }
         },
         "property": {
           "type": "string",
-          "description": "Property name. Required iff category=='membership'. Equals the suffix of name after 'membership__<kind>__'.",
+          "description": "The collection property's name. Required on membership entries. May contain two underscores; a table's name is composed from record_kind and this member and is never parsed.",
           "minLength": 1
         },
         "description": {
           "type": "string",
           "minLength": 1,
-          "description": "Table prose forwarded verbatim from the source emit's tables[].description on every surviving table: engine-owned structural prose for engine-cored records and membership tables, or the author's kind_descriptions entry for an author-declared kind's records table. Omitted when the source emit carries none (an author-declared kind without a kind_descriptions entry, and the fixed history table)."
+          "description": "For a type's records table, the author's description of the type; for an engine kind's, the engine's; for a membership table, the collection property's. Omitted when there is none and on fixed tables."
         },
         "columns": {
           "type": "array",
@@ -245,31 +273,158 @@
           "type": "integer",
           "description": "Row count of the table.",
           "minimum": 0
+        },
+        "engine_owned": {
+          "type": "boolean",
+          "description": "True iff record_kind is an engine kind. Required on records and membership entries; forbidden on fixed tables."
+        },
+        "engine_written": {
+          "enum": [
+            "roles",
+            "capacity",
+            "booking_supply",
+            "presence"
+          ],
+          "description": "On the membership entry of every collection of an author type, all of which the engine writes. Absent on every other table entry."
         }
       },
       "allOf": [
         {
           "if": {
-            "properties": {"category": {"const": "records"}}
+            "properties": {
+              "category": {
+                "const": "records"
+              }
+            }
           },
           "then": {
-            "required": ["record_kind"]
+            "required": [
+              "record_kind"
+            ]
           }
         },
         {
           "if": {
-            "properties": {"category": {"const": "membership"}}
+            "properties": {
+              "category": {
+                "const": "membership"
+              }
+            }
           },
           "then": {
-            "required": ["record_kind", "property"]
+            "required": [
+              "record_kind",
+              "property"
+            ]
           }
         },
         {
           "if": {
-            "properties": {"category": {"const": "fixed"}}
+            "properties": {
+              "category": {
+                "const": "fixed"
+              }
+            }
           },
           "then": {
-            "not": {"required": ["record_kind"]}
+            "not": {
+              "required": [
+                "record_kind"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "category": {
+                "enum": [
+                  "records",
+                  "membership"
+                ]
+              }
+            },
+            "required": [
+              "category"
+            ]
+          },
+          "then": {
+            "required": [
+              "engine_owned"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "engine_owned"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "category": {
+                "const": "membership"
+              },
+              "engine_owned": {
+                "const": false
+              }
+            },
+            "required": [
+              "category",
+              "engine_owned"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "engine_written"
+              ]
+            }
+          },
+          "then": {
+            "required": [
+              "engine_written"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_kind": {
+                "pattern": "^engine__"
+              }
+            },
+            "required": [
+              "record_kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "engine_owned": {
+                "const": true
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "engine_owned": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "not": {
+            "properties": {
+              "name": {
+                "const": "firings"
+              }
+            },
+            "required": [
+              "name"
+            ]
           }
         }
       ]
@@ -277,7 +432,10 @@
     "column": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["name", "type"],
+      "required": [
+        "name",
+        "type"
+      ],
       "properties": {
         "name": {
           "type": "string",
@@ -297,16 +455,21 @@
         "references": {
           "type": "string",
           "minLength": 1,
-          "description": "Record kind that this column points at, when the source schema declared a record-to-record reference. Present iff the column is a foreign-key projection: a single VARCHAR carrying the id portion of a record id, equality-joinable against records__<references>.record_id. Omitted for all other columns."
+          "description": "Record kind that this column points at, when the source schema declared a record-to-record reference. Present iff the column is the prop__<name> column of a fixed reference; absent on an any-kind reference, which carries references_kind_column: a single VARCHAR carrying the id portion of a record id, equality-joinable against records__<references>.record_id. Omitted for all other columns.",
+          "pattern": "^(engine__)?[a-z][a-z0-9]*(_[a-z0-9]+)*$"
         },
         "history_tracked": {
           "type": "boolean",
-          "description": "SCD class for records-category prop__<name> columns. true = type-2 (priors recoverable from the history table); false = type-1 (current value only). Present on every records-category prop__<name> column of a base_format_version: 13 emit, and on presentation-property columns. Omitted on structural, provenance, fixed-table, membership, and presentation_id columns."
+          "description": "SCD class for records-category prop__<name> columns. true = type-2 (priors recoverable from the history table); false = type-1 (current value only). Present on every records-category prop__<name> column of a base_format_version: 15 emit, and on presentation-property columns. Omitted on structural, provenance, fixed-table, membership, and presentation_id columns."
         },
         "temporal_class": {
           "type": "string",
-          "enum": ["constant", "tracked", "slice_only"],
-          "description": "Point-in-time semantics for records-category prop__<name> columns, derived by the producer from the property's declared schema (never author-declared). 'constant' = value never changes after creation; 'tracked' = value may change and every change is captured in the history table; 'slice_only' = value may change but changes are not captured in history (only the value as of the export slice is knowable). Present on exactly the same columns as history_tracked ('tracked' implies history_tracked: true, 'slice_only' implies history_tracked: false); a column carries history_tracked iff it carries temporal_class. Omitted on structural, provenance, fixed-table, membership, and presentation_id columns."
+          "enum": [
+            "constant",
+            "tracked",
+            "slice_only"
+          ],
+          "description": "Point-in-time semantics for records-category prop__<name> columns, derived by the producer from the property's declared schema and the run's write targets, fork branches included (never author-declared). 'constant' = value never changes after creation; 'tracked' = value may change and every change is captured in the history table; 'slice_only' = value may change but changes are not captured in history (only the value as of the export slice is knowable). Present on exactly the same columns as history_tracked ('tracked' implies history_tracked: true, 'slice_only' implies history_tracked: false); a column carries history_tracked iff it carries temporal_class. Omitted on structural, provenance, fixed-table, membership, and presentation_id columns."
         },
         "description": {
           "type": "string",
@@ -334,34 +497,149 @@
         "required": {
           "type": "boolean",
           "const": true,
-          "description": "Present, and always true, on a records-category prop__<name> column iff the property is required (for a partitioned kind, required by every declaring sub-type). Omitted (never rendered false) otherwise."
+          "description": "Present, and always true, on a prop__<name> column whose property the schema marks required. Omitted otherwise, never written false."
         },
         "extra_data": {
           "type": "boolean",
           "const": true,
           "description": "Present, and always true, on a records-category prop__<name> column iff the source schema declares the property extra_data: every non-NULL cell is JSON object text (string keys, scalar values), readable with DuckDB's JSON operators. Omitted (never rendered false) otherwise."
+        },
+        "engine_written": {
+          "enum": [
+            "lifecycle_state",
+            "lifecycle_run",
+            "lifecycle_entered",
+            "parent_link",
+            "capacity",
+            "booking_supply"
+          ]
+        },
+        "references_kind_column": {
+          "type": "string",
+          "pattern": "^ref_kind__"
+        },
+        "references_kinds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(engine__)?[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "description": "Every kind the column's values can name, sorted. On an any-kind reference column (with references_kind_column), on the member__<f>__kind column of a membership table's reference field, and on an element column carrying ids_of_kind_in. Computed over the scenario and every branch of its fork spec. Empty when no rule of the scenario or of any branch of its fork spec can fill the column, on a required column too."
+        },
+        "ids_of_kind_in": {
+          "type": "string",
+          "pattern": "^prop__",
+          "description": "On an element column holding record ids as text: the column of the owning records table whose value names the kind the ids belong to."
         }
-      }
+      },
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "references",
+              "references_kind_column"
+            ]
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "references_kind_column"
+                ]
+              },
+              {
+                "required": [
+                  "ids_of_kind_in"
+                ]
+              },
+              {
+                "properties": {
+                  "name": {
+                    "pattern": "^member__.+__kind$"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "required": [
+              "references_kinds"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "references_kinds"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "name": {
+                "pattern": "^(ref_kind__|ref_index__)"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "history_tracked"
+                  ]
+                },
+                {
+                  "required": [
+                    "temporal_class"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "hidden"
+            ]
+          }
+        }
+      ]
     },
     "presentation_keys": {
       "type": "object",
-      "description": "Nested {<kind>: <flat_presentation_keys> | <partitioned_presentation_keys>}. One entry per kind whose presentation_id column mints; keys sorted lexicographically.",
+      "description": "Nested {<kind>: <flat_presentation_keys>}. One entry per kind whose presentation_id column mints.",
       "minProperties": 1,
       "additionalProperties": {
-        "oneOf": [
-          {"$ref": "#/$defs/flat_presentation_keys"},
-          {"$ref": "#/$defs/partitioned_presentation_keys"}
-        ]
+        "$ref": "#/$defs/flat_presentation_keys"
       }
     },
     "key_space": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["class"],
+      "required": [
+        "class"
+      ],
       "properties": {
         "class": {
           "type": "string",
-          "enum": ["counter", "record_index", "uuid", "record_id"],
+          "enum": [
+            "counter",
+            "record_index",
+            "uuid",
+            "record_id"
+          ],
           "description": "Key-space identity class of the minting declaration: 'counter' = per-declaration monotonic counter; 'record_index' = the parent row's record_index rendered verbatim or with a fixed prefix; 'uuid' = per-record RNG-minted UUID v4; 'record_id' = the row's own record id inherited verbatim."
         },
         "prefix": {
@@ -381,7 +659,10 @@
         "gaps": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["rate", "max"],
+          "required": [
+            "rate",
+            "max"
+          ],
           "properties": {
             "rate": {
               "type": "number",
@@ -398,18 +679,45 @@
       "allOf": [
         {
           "if": {
-            "properties": {"class": {"enum": ["counter", "record_index"]}}
+            "properties": {
+              "class": {
+                "enum": [
+                  "counter",
+                  "record_index"
+                ]
+              }
+            }
           },
           "then": {
-            "required": ["prefix", "width", "start"]
+            "required": [
+              "prefix",
+              "width",
+              "start"
+            ]
           },
           "else": {
             "not": {
               "anyOf": [
-                {"required": ["prefix"]},
-                {"required": ["width"]},
-                {"required": ["start"]},
-                {"required": ["gaps"]}
+                {
+                  "required": [
+                    "prefix"
+                  ]
+                },
+                {
+                  "required": [
+                    "width"
+                  ]
+                },
+                {
+                  "required": [
+                    "start"
+                  ]
+                },
+                {
+                  "required": [
+                    "gaps"
+                  ]
+                }
               ]
             }
           }
@@ -419,13 +727,21 @@
     "partition_key": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["unique_within", "branch_stable", "slice_stable", "key_space"],
-      "description": "One minting declaration's key claims, scoped to its partition.",
+      "required": [
+        "unique_within",
+        "branch_stable",
+        "slice_stable",
+        "key_space"
+      ],
+      "description": "One minting declaration's key claims.",
       "properties": {
         "unique_within": {
           "type": "string",
-          "enum": ["emit", "branch"],
-          "description": "Uniqueness scope of this declaration's non-NULL values. 'emit' = distinct across every row of the table, even in a multi-branch emit; 'branch' = distinct among rows sharing a fork_path. Always present at partition scope (unlike the kind rollup, where the claim can be absent)."
+          "enum": [
+            "emit",
+            "branch"
+          ],
+          "description": "Uniqueness scope of this declaration's non-NULL values. 'emit' = distinct across every row of the table, even in a multi-branch emit; 'branch' = distinct among rows sharing a fork_path. Always present."
         },
         "branch_stable": {
           "type": "boolean",
@@ -444,40 +760,13 @@
     "flat_presentation_keys": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key"],
+      "required": [
+        "key"
+      ],
       "description": "A flat kind's block entry: the single declaration's claims.",
       "properties": {
         "key": {
           "$ref": "#/$defs/partition_key"
-        }
-      }
-    },
-    "partitioned_presentation_keys": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["sub_types", "branch_stable", "slice_stable"],
-      "description": "A partitioned kind's block entry: per-sub-type claims plus a whole-column rollup.",
-      "properties": {
-        "sub_types": {
-          "type": "object",
-          "description": "Per-sub-type key claims, keyed by declared sub-type name (sorted lexicographically). One entry per sub-type whose declared strategy mints (inherit sub-types included); zero-row partitions included; sub-types with no declaration are absent.",
-          "minProperties": 1,
-          "additionalProperties": {
-            "$ref": "#/$defs/partition_key"
-          }
-        },
-        "unique_within": {
-          "type": "string",
-          "enum": ["emit", "branch"],
-          "description": "Whole-column uniqueness rollup, derived from the union-safety algebra applied pairwise over the kind's entries. Omitted entirely when the algebra derives no claim -- absence is 'no claim', not 'not unique'."
-        },
-        "branch_stable": {
-          "type": "boolean",
-          "description": "Whole-column rollup: true iff every entry is stable-class, regardless of union safety."
-        },
-        "slice_stable": {
-          "type": "boolean",
-          "description": "Whole-column rollup: equals branch_stable."
         }
       }
     },
@@ -491,7 +780,10 @@
     "branch_census": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["table_rows", "history_series", "sub_type_rows"],
+      "required": [
+        "table_rows",
+        "history_series"
+      ],
       "description": "Row counts for one branch. Every sub-block is present; each may be an empty object.",
       "properties": {
         "table_rows": {
@@ -510,7 +802,10 @@
             "additionalProperties": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["rows", "records"],
+              "required": [
+                "rows",
+                "records"
+              ],
               "properties": {
                 "rows": {
                   "type": "integer",
@@ -525,19 +820,440 @@
               }
             }
           }
+        }
+      }
+    },
+    "type_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "role",
+        "lifecycles",
+        "collections",
+        "origins",
+        "capacity"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+          "description": "The type's stable key. Not a kind name."
         },
-        "sub_type_rows": {
+        "role": {
+          "enum": [
+            "dimension",
+            "fact"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lifecycles": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "description": "Lifecycle names in the type's listed order; empty for none."
+        },
+        "collections": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "description": "Names of the kind's collection properties. Its membership tables are exactly membership__<kind>__<name> for these names."
+        },
+        "origins": {
           "type": "object",
-          "description": "Nested {<kind>: {<sub_type>: <row_count>}}. One entry per declared sub-type of every partitioned kind present in the emit, zero-filled when rowless in this branch. Keys sorted lexicographically at both levels.",
+          "minProperties": 1,
+          "description": "Origin entries by origin id (the value of the origin column). Opaque: never parsed.",
           "additionalProperties": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "integer",
-              "minimum": 0
+            "$ref": "#/$defs/origin_entry"
+          }
+        },
+        "capacity": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/capacity"
+            }
+          ]
+        }
+      }
+    },
+    "origin_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "form",
+        "position"
+      ],
+      "properties": {
+        "form": {
+          "enum": [
+            "listed",
+            "generated",
+            "arrives",
+            "made_by"
+          ],
+          "description": "How the entry's rows come to exist; also the first part of their origin value."
+        },
+        "parent": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+          "description": "Parent type name."
+        },
+        "link": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+          "description": "The link property this entry fills."
+        },
+        "step": {
+          "type": "string",
+          "description": "<lifecycle>.<state>.<step>, by current names. made_by only."
+        },
+        "copies": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "minProperties": 1,
+          "description": "For each property this entry fills by copying, the source path as the author wrote it; a mapped copy is listed with its source path and the map is not shown. Omitted when the entry copies nothing. Never on a listed entry."
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Index of the entry in the type's origin list; the order of the type's parent-link columns follows it."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+          "description": "The stream's name (arrives) or a named generated entry's name. The origin id is built from the key and is never parsed."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "made_by"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "parent",
+              "link"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "parent"
+                  ]
+                },
+                {
+                  "required": [
+                    "link"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "made_by"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "step"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "step"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "arrives"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "name"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "enum": [
+                  "listed",
+                  "made_by"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "name"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "listed"
+              }
+            },
+            "required": [
+              "form"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "copies"
+              ]
             }
           }
         }
+      ]
+    },
+    "capacity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "form"
+      ],
+      "properties": {
+        "form": {
+          "enum": [
+            "units",
+            "booking"
+          ]
+        },
+        "queue": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "discipline",
+            "on_full"
+          ],
+          "properties": {
+            "discipline": {
+              "enum": [
+                "fifo",
+                "priority",
+                "preempt"
+              ]
+            },
+            "shared_by": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            },
+            "on_full": {
+              "enum": [
+                "queue",
+                "reject",
+                "reroute",
+                "retry"
+              ]
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "form": {
+            "const": "units"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "queue"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "queue"
+          ]
+        }
+      }
+    },
+    "lifecycle_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "subject",
+        "initial_state",
+        "states"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+        },
+        "subject": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+          "description": "Type name."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "initial_state": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+        },
+        "states": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/state_entry"
+          }
+        }
+      }
+    },
+    "state_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "terminal",
+        "occupies"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+        },
+        "terminal": {
+          "type": "boolean"
+        },
+        "occupies": {
+          "type": "boolean",
+          "description": "True exactly when the state declares occupies, so its entry claims presence."
+        },
+        "deactivates_record": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "if": {
+        "properties": {
+          "terminal": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "deactivates_record"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "deactivates_record"
+          ]
+        }
+      }
+    },
+    "engine_kind_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "machinery",
+        "collections",
+        "description"
+      ],
+      "properties": {
+        "role": {
+          "enum": [
+            "dimension",
+            "fact"
+          ]
+        },
+        "machinery": {
+          "const": false
+        },
+        "collections": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "description": "Names of the kind's collection properties. Its membership tables are exactly membership__<kind>__<name> for these names."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     }
+  },
+  "not": {
+    "anyOf": [
+      {
+        "required": [
+          "record_roles"
+        ]
+      },
+      {
+        "required": [
+          "machinery_kinds"
+        ]
+      },
+      {
+        "required": [
+          "sub_type_columns"
+        ]
+      },
+      {
+        "required": [
+          "projection"
+        ]
+      },
+      {
+        "required": [
+          "rule_docs"
+        ]
+      }
+    ]
   }
 }
