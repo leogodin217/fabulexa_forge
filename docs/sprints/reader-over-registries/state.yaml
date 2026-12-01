@@ -1,0 +1,225 @@
+sprint: reader-over-registries
+parent_branch: base-format-15
+baseline_sha: bb5e8d1c27061eeb1d4b5c2bf892e86c2f7addbd
+started: 2026-12-01
+current_phase: 1
+capabilities:
+  - reader: [registries, registry-floor, role-of, descriptor-attributes, identity-taxonomy, documentation-strings, flat-presentation-keys, slice-only-without-carve-out]
+  - configuration: [sub-type-fields-removed, keys-surface-only]
+  - key-election: [one-population-per-kind]
+  - exporters: [sub-type-fan-out-removed, dimensional-init-role-of]
+  - playback: [atoms-are-kinds]
+  - derivations: [truncated-tape-registries]
+  - conformance: [old-c12-c14-removed]
+  - test-infrastructure: [spanning-fixture, reader-tests-on-builder, reader-ledger-area-emptied]
+gates:
+  tests:
+    # make check = lint + mypy strict over src + the whole suite with the port
+    # ledger in force: exactly CI's "lint + typecheck + test" job. Run under the
+    # shared gate lock (memory is shared with composite's sessions).
+    # READ THE GATE BEFORE ANY COMMIT: make's own exit code and pytest's final
+    # summary line. Non-zero exit, XPASS(strict), a stale-id collection error,
+    # or any failed/error count is red; nothing is committed on red, fixes
+    # included. A fix commits only after a fresh gate run on the fixed tree
+    # reads green. Record the summary line in the phase report.
+    - "flock ~/.claude/handoffs/control2/gate.lock make check"
+phases:
+  1:
+    status: pending
+    name: "Reader over the registries"
+    demo: "docs/sprints/reader-over-registries/demos/phase_1_registries.py"
+    steps:
+      - kind: source
+        summary: "Parse types/lifecycles/engine_kinds to the doc's floor; add Role, OriginEntry, QueueSpec, CapacitySpec, TypeEntry, StateEntry, LifecycleEntry, EngineKindEntry, types()/lifecycles()/engine_kinds()/role_of(), RegistryValueError, the new ColumnSpec/TableSpec/BranchEntry members, the identity taxonomy and set-once answers for origin/origin_number/ref_kind__, the documentation strings; the truncated tape passes the registries; create the demo"
+      - kind: migrate
+        tactic: fan-out
+        change: "Sidecar.from_raw now requires types/lifecycles/engine_kinds objects and Sidecar() takes types/lifecycles/engine_kinds: add the three registries (empty unless a test reads one) where the file builds its raw sidecar or constructs Sidecar; intent unchanged; a mode test not fixable by that one-place edit is left failing and reported"
+        files:
+          - "tests/reader/test_sidecar.py"
+          - "tests/reader/test_presentation_keys.py"
+          - "tests/reader/test_relations.py"
+          - "tests/reader/test_temporal_class.py"
+          - "tests/reader/test_open_emit.py"
+          - "tests/exporters/test_election.py"
+          - "tests/exporters/test_keys_init.py"
+          - "tests/exporters/test_populations.py"
+          - "tests/exporters/test_slice_only.py"
+          - "tests/exporters/base/test_plan.py"
+          - "tests/exporters/base/test_election_plan.py"
+          - "tests/exporters/base/test_value_election_plan.py"
+          - "tests/exporters/dimensional/test_validation.py"
+          - "tests/exporters/dimensional/test_lookup.py"
+          - "tests/exporters/dimensional/test_elapsed.py"
+          - "tests/exporters/dimensional/test_scd.py"
+          - "tests/exporters/dimensional/test_populations.py"
+          - "tests/exporters/dimensional/test_windowing.py"
+          - "tests/exporters/dimensional/test_fk.py"
+          - "tests/exporters/dimensional/test_date_ref.py"
+          - "tests/derivations/test_guard.py"
+          - "tests/derivations/test_reference_resolution.py"
+          - "tests/corrupters/_helpers.py"
+      - kind: author
+        summary: "Author the reader tests for claims 23-31, 34 and 40 per the spec's phase 1 test list (test_registries.py is new; the other three also take the floor migration)"
+        files:
+          - "tests/reader/test_registries.py"
+          - "tests/reader/test_records_columns.py"
+          - "tests/reader/test_documentation.py"
+          - "tests/derivations/test_truncated_tape.py"
+  2:
+    status: pending
+    name: "Reader tests on the fixture builder"
+    demo: "docs/sprints/reader-over-registries/demos/phase_2_spanning_fixture.py"
+    steps:
+      - kind: author
+        summary: "Rebuild build_spanning over the fixture builder (doc's spanning fixture); write_minimal_emit replaces the old emit helpers; spanning_emit / emit_dir fixtures; rewrite test_fixtures.py (claim 14, version gate, determinism); move TestHistorySeries and TestNegativeFixturesOpen to test_conformance_fixtures.py unchanged; create the demo"
+        files:
+          - "tests/reader/_fixtures_build.py"
+          - "tests/reader/_emit_helpers.py"
+          - "tests/reader/conftest.py"
+          - "tests/reader/test_fixtures.py"
+          - "tests/reader/test_conformance_fixtures.py"
+      - kind: migrate
+        tactic: fan-out
+        change: "The old _emit_helpers.write_emit(sidecar dict, DDL) and _minimal_sidecar are gone: build emits from declarations through _support.sidecar_builder.write_emit (literal writes only for specimens below the floor), or write_minimal_emit; intent unchanged. test_emit's record_roles assertions become types() assertions; test_pack_builder only re-points its import; test_contract_vendored's minimal sidecar gains the registries and its record_roles/sub_type_columns schema tests are deleted"
+        files:
+          - "tests/reader/test_emit.py"
+          - "tests/reader/test_emit_query.py"
+          - "tests/reader/test_history_tracked.py"
+          - "tests/reader/test_open_emit.py"
+          - "tests/reader/test_query_arrow.py"
+          - "tests/reader/test_session_pin.py"
+          - "tests/reader/test_relations.py"
+          - "tests/datasets/test_pack_builder.py"
+          - "tests/test_contract_vendored.py"
+      - kind: author
+        summary: "Reconcile the ledger: remove the reader area; move the test_fixtures entries for the moved classes to conformance under their new node ids; remove every id the strict and stale-id checks name; add nothing else"
+        files:
+          - "tests/port_ledger.yaml"
+  3:
+    status: pending
+    name: "The sub-type axis deleted from config, election and every mode"
+    demo: "docs/sprints/reader-over-registries/demos/phase_3_sub_type_axis.py"
+    steps:
+      - kind: source
+        summary: "Shared core: config grammar (sub-type fields, their validators, the keys union), errors.py (the doc's Business Rules table), election/populations/selection_spine/keys_init/init_annotations to one population per kind with ElectionPresentationUndeclared per kind, slice-only carve-out out of reader/slice_only.py and exporters/slice_only.py, Sidecar.subtype_values deleted; create the demo"
+      - kind: source
+        summary: "Dimensional (init on role_of over types()+engine_kinds() in name order; populations, validation, fk, engine, columns, lookup) and base (plan, engine, renders): sub-type fan-out, gates, subset guards and mixed-edge renders deleted"
+      - kind: source
+        summary: "Source mode (init, plan, renders, events): sub_types selection, discriminator IN filter, identity/edge/item union gates, subset uniqueness guards and per-population surfaces deleted"
+      - kind: source
+        summary: "Streaming (engine, init, routing, selection, __init__, mixer docstring; route_table leaf is the kind; topic_illegal deleted), playback (atom sub-type fields, stamp.py deleted, snapshot/events/selection/stream_render/head), corrupter actor_subtype_undeclared impact, truncated-tape carve-out, cli docstring; mypy strict clean at the end of this step"
+      - kind: author
+        summary: "Config, errors and shared exporter tests: delete deleted-capability tests, migrate the rest; author claims 35-38"
+        files:
+          - "tests/config/test_base_config.py"
+          - "tests/config/test_source_config.py"
+          - "tests/config/test_source_decls.py"
+          - "tests/config/test_stream_config.py"
+          - "tests/config/test_models.py"
+          - "tests/test_errors.py"
+          - "tests/exporters/test_election.py"
+          - "tests/exporters/test_keys_init.py"
+          - "tests/exporters/test_populations.py"
+          - "tests/exporters/test_slice_only.py"
+      - kind: author
+        summary: "Dimensional tests: delete / migrate per file; author test_init.py (claim 39) over a builder emit"
+        files:
+          - "tests/exporters/dimensional/test_election_fk.py"
+          - "tests/exporters/dimensional/test_fk.py"
+          - "tests/exporters/dimensional/test_grains.py"
+          - "tests/exporters/dimensional/test_populations.py"
+          - "tests/exporters/dimensional/test_scd2_renderings.py"
+          - "tests/exporters/dimensional/test_scd2_source_filter.py"
+          - "tests/exporters/dimensional/test_validation.py"
+          - "tests/exporters/dimensional/test_init.py"
+      - kind: author
+        summary: "Source tests, plan side: flatten _source_fixtures; delete / migrate per file"
+        files:
+          - "tests/exporters/source/_source_fixtures.py"
+          - "tests/exporters/source/test_plan.py"
+          - "tests/exporters/source/test_where_plan.py"
+          - "tests/exporters/source/test_election_plan.py"
+          - "tests/exporters/source/test_init.py"
+      - kind: author
+        summary: "Source tests, render side: delete / migrate per file"
+        files:
+          - "tests/exporters/source/test_election_renders.py"
+          - "tests/exporters/source/test_engine.py"
+          - "tests/exporters/source/test_events_render.py"
+          - "tests/exporters/source/test_renders.py"
+          - "tests/exporters/source/test_value_election_events.py"
+      - kind: author
+        summary: "Base tests: flatten _base_fixtures (record_roles, sub-typed presentation_keys); delete / migrate per file"
+        files:
+          - "tests/exporters/base/_base_fixtures.py"
+          - "tests/exporters/base/test_election_plan.py"
+          - "tests/exporters/base/test_plan.py"
+          - "tests/exporters/base/test_renders.py"
+      - kind: author
+        summary: "Streaming tests, election and engine side: flatten _election_fixtures; delete / migrate per file"
+        files:
+          - "tests/exporters/streaming/_election_fixtures.py"
+          - "tests/exporters/streaming/test_election_stream.py"
+          - "tests/exporters/streaming/test_engine.py"
+          - "tests/exporters/streaming/test_init.py"
+      - kind: author
+        summary: "Streaming tests, routing and selection side: delete / migrate per file; a stream's route_table leaf is the kind"
+        files:
+          - "tests/exporters/streaming/test_routing.py"
+          - "tests/exporters/streaming/test_routing_engine.py"
+          - "tests/exporters/streaming/test_selection.py"
+      - kind: author
+        summary: "Playback tests: flatten the shared fixtures; delete / migrate per file"
+        files:
+          - "tests/playback/_fixtures.py"
+          - "tests/playback/_shaped_fixtures.py"
+          - "tests/playback/_stream_config.py"
+          - "tests/playback/test_consistency.py"
+          - "tests/playback/test_events.py"
+          - "tests/playback/test_selection.py"
+          - "tests/playback/test_shaped_open.py"
+          - "tests/playback/test_shaped_state.py"
+          - "tests/playback/test_snapshot.py"
+          - "tests/playback/test_stream_render.py"
+          - "tests/playback/test_stream_seek.py"
+      - kind: author
+        summary: "Corrupters, derivations, writers, recipes and CLI export tests: delete / migrate per file"
+        files:
+          - "tests/corrupters/operations/test_duplicate_rows.py"
+          - "tests/corrupters/operations/test_mutate_cells.py"
+          - "tests/corrupters/test_base_writer.py"
+          - "tests/corrupters/test_engine.py"
+          - "tests/derivations/test_guard.py"
+          - "tests/derivations/test_versioned_intervals.py"
+          - "tests/writers/test_duckdb.py"
+          - "tests/recipes/_recipe_fixture.py"
+          - "tests/test_cli_export.py"
+      - kind: author
+        summary: "CLI init tests: _base_sidecar on the types registry (roles from types/engine_kinds, no record_roles/sub_type_columns); delete / migrate per test"
+        files:
+          - "tests/test_cli_init.py"
+      - kind: author
+        summary: "Reconcile the ledger: remove ids of deleted tests and ids the strict check names; add nothing"
+        files:
+          - "tests/port_ledger.yaml"
+  4:
+    status: pending
+    name: "The reader's four-kind surface deleted"
+    demo: "docs/sprints/reader-over-registries/demos/phase_4_flat_presentation_keys.py"
+    steps:
+      - kind: source
+        summary: "Flat PresentationKeys/KeyClaim with the contract's coherence clauses (record_index -> branch/false/true); delete record_roles, RecordRoles, sub_type_columns, SubTypeColumns, PartitionKey, WholeColumnClaim, the partitioned methods, union_safe, combined_claim, sub_type_rows, conformance C12 and C14; Sidecar ctor and truncated tape drop the two params; the grep gate is empty; create the demo"
+      - kind: author
+        summary: "Rewrite test_presentation_keys (claims 32, 33); delete the four-kind tests in test_sidecar (census without sub_type_rows parses: claim 29) and the old C12/C14 tests and fixtures; corrupters/_helpers and test_truncated_tape drop the removed params"
+        files:
+          - "tests/reader/test_sidecar.py"
+          - "tests/reader/test_presentation_keys.py"
+          - "tests/reader/test_conformance_data.py"
+          - "tests/reader/test_conformance_structural.py"
+          - "tests/reader/_fixtures_build.py"
+          - "tests/corrupters/_helpers.py"
+          - "tests/derivations/test_truncated_tape.py"
+      - kind: author
+        summary: "Reconcile the ledger: remove ids of deleted tests and ids the strict check names; add nothing"
+        files:
+          - "tests/port_ledger.yaml"
