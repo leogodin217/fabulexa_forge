@@ -183,6 +183,17 @@ def _db_tables(dest: Path) -> set[str]:
     return {str(row[0]) for row in rows}
 
 
+def _assert_files_agree(dest: Path, sidecar: Mapping[str, Any]) -> None:
+    """DuckDB holds exactly the sidecar's tables, each with the sidecar's
+    columns and types in order, its row count, and no constraints."""
+    assert _db_tables(dest) == {t["name"] for t in sidecar["tables"]}
+    for table in sidecar["tables"]:
+        expected = [(c["name"], c["type"]) for c in table["columns"]]
+        assert _db_columns(dest, table["name"]) == expected
+        assert len(_db_rows(dest, table["name"])) == table["rows"]
+        assert constraint_types(dest / "run.duckdb", table["name"]) == []
+
+
 def _records_row(
     record_id: str, *, origin: str = "listed", **values: object
 ) -> dict[str, object]:
@@ -269,12 +280,7 @@ def test_minimal_emit_writes_agreeing_valid_files(tmp_path: Path) -> None:
 
     jsonschema.validate(sidecar, json.loads(_SCHEMA_PATH.read_text(encoding="utf-8")))
     assert [t["name"] for t in sidecar["tables"]] == ["history", "records__customer"]
-    assert _db_tables(tmp_path) == {"history", "records__customer"}
-    for table in sidecar["tables"]:
-        expected = [(c["name"], c["type"]) for c in table["columns"]]
-        assert _db_columns(tmp_path, table["name"]) == expected
-        assert len(_db_rows(tmp_path, table["name"])) == table["rows"]
-        assert constraint_types(tmp_path / "run.duckdb", table["name"]) == []
+    _assert_files_agree(tmp_path, sidecar)
     assert _table(sidecar, "records__customer")["rows"] == 1
     assert _table(sidecar, "history")["rows"] == 0
     assert _db_columns(tmp_path, "history") == _HISTORY_COLUMNS
@@ -283,6 +289,84 @@ def test_minimal_emit_writes_agreeing_valid_files(tmp_path: Path) -> None:
     assert sidecar["branches"] == [
         {"fork_path": "trunk", "parent": None, "slice_at": 0, "replication": ""}
     ]
+
+
+def test_format_15_emit_spanning_declarations_writes_agreeing_files(
+    tmp_path: Path,
+) -> None:
+    """A lifecycle, a unit capacity, a `made_by` origin and an engine kind with
+    an any-kind reference, through `write_emit` alone: the sidecar validates and
+    DuckDB agrees with it on columns, types and row counts for every table."""
+    order = _units_type(
+        "order",
+        origins=(
+            OriginDecl(
+                "made_by:shop.open",
+                "made_by",
+                step="life.state.step",
+                parent="shop",
+                link="shop_ref",
+            ),
+        ),
+        lifecycles=("fulfilment",),
+        element_columns=_elements("roles__bound", "roles__output", "presence__claims"),
+    )
+    queue = EngineKindDecl(
+        name="engine__queue",
+        role="dimension",
+        description="A wait line.",
+        columns=any_kind_reference_columns(
+            "head", ["order", "shop"], history_tracked=True, temporal_class="tracked"
+        ),
+    )
+    sidecar = _write(
+        tmp_path,
+        types=[_dimension("shop"), order],
+        lifecycles=[_FULFILMENT],
+        engine_kinds=[queue],
+        rows={
+            "records__shop": [_records_row("s0")],
+            "records__order": [
+                _records_row(
+                    "o0",
+                    origin="made_by:shop.open",
+                    prop__state__fulfilment="placed",
+                    prop__run__fulfilment=0,
+                    prop__entered__fulfilment=0,
+                    prop__capacity__units=2,
+                    prop__capacity__allocated=0,
+                    prop__capacity__retiring=False,
+                    prop__capacity__queue="q0",
+                    ref_index__capacity__queue=0,
+                    prop__shop_ref="s0",
+                    ref_index__shop_ref=0,
+                )
+            ],
+            "records__engine__queue": [
+                _records_row(
+                    "q0",
+                    origin="engine",
+                    prop__head="o0",
+                    ref_kind__head="order",
+                    ref_index__head=0,
+                )
+            ],
+        },
+    )
+
+    assert sidecar["base_format_version"] == SUPPORTED_BASE_FORMAT_VERSION == 15
+    jsonschema.validate(sidecar, json.loads(_SCHEMA_PATH.read_text(encoding="utf-8")))
+    assert {
+        "records__shop",
+        "records__order",
+        "records__engine__queue",
+        "membership__order__capacity__holders",
+    } <= {t["name"] for t in sidecar["tables"]}
+    _assert_files_agree(tmp_path, sidecar)
+    assert [
+        _table(sidecar, name)["rows"]
+        for name in ("records__shop", "records__order", "records__engine__queue")
+    ] == [1, 1, 1]
 
 
 def test_records_columns_follow_contract_schema_order(tmp_path: Path) -> None:
