@@ -1,0 +1,30 @@
+sprint: ledger-and-fixture-builder
+parent_branch: base-format-15
+baseline_sha: 14fd7a8a4ab53c0abace6312c0d15eaa6b8986d1
+started: 2026-12-01
+current_phase: 1
+capabilities:
+  - test-infrastructure: [port-ledger, fixture-builder-format-15]
+  - reader: [supported-version-literal]
+gates:
+  tests:
+    # make check = lint + mypy strict over src + the whole suite with the port
+    # ledger in force: exactly CI's "lint + typecheck + test" job. Run under the
+    # shared gate lock (memory is shared with composite's sessions).
+    - "flock ~/.claude/handoffs/control2/gate.lock make check"
+phases:
+  1:
+    status: pending
+    name: "Port ledger and the version literal"
+    demo: "docs/sprints/ledger-and-fixture-builder/demos/phase_1_port_ledger.py"
+  2:
+    status: pending
+    name: "Fixture builder over declarations"
+    demo: "docs/sprints/ledger-and-fixture-builder/demos/phase_2_fixture_builder.py"
+    steps:
+      - kind: source
+        summary: "Rewrite tests/_support/sidecar_builder.py to the doc's declaration builder (TypeDecl/LifecycleDecl/EngineKindDecl/Defect, reference constructors, write_emit writing base.json + run.duckdb), independent of the reader; create the demo"
+      - kind: author
+        summary: "Rewrite the builder's tests against the written files (never the reader), one test per derivation rule and construction net; drop the old ids and the fixture-builder area from the ledger"
+        files:
+          - "tests/_support/test_sidecar_builder.py"
