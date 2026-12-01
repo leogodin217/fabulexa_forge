@@ -3,7 +3,7 @@
 **Date:** 2026-12-01
 **Reviewer:** Claude (fresh eyes, tier-2 context loaded)
 
-Diff base 5381a44; commits 7cb4b1a (phase 1), cf91a09 (phase 2). Nearly all code is test-support under `tests/_support/`; `port_ledger.py` and `sidecar_builder.py` are treated as the source.
+Re-review after the blocker fix loop (HEAD 23451a3). Diff base 5381a44; commits 7cb4b1a (phase 1), cf91a09 (phase 2), 504816d and 23451a3 (review cleanup). **7-B1 is resolved** by `tests/_support/test_sidecar_builder.py::test_format_15_emit_spanning_declarations_writes_agreeing_files`: it builds, through `write_emit` alone, an `order` type with a `fulfilment` lifecycle, unit capacity (`capacity__units`, `membership__order__capacity__holders`), a `made_by` origin with parent link, and an `engine__queue` kind whose columns come from `any_kind_reference_columns`; it validates against the vendored schema and calls the new `_assert_files_agree` (DuckDB tables == sidecar tables; per table columns and types in order, row count, no constraints), plus per-table rows [1,1,1]. The helper is sound and is also used by the minimal-emit test. Nearly all code is test-support under `tests/_support/`; `port_ledger.py` and `sidecar_builder.py` are treated as the source.
 
 ## Summary
 
@@ -15,12 +15,12 @@ Diff base 5381a44; commits 7cb4b1a (phase 1), cf91a09 (phase 2). Nearly all code
 | 4. Test value | clean | 0 | No weak-assertion shapes; exact-value asserts; multiplication already parametrized (SC4 gap is under Gate 7) |
 | 5. Coverage | observations | 1 | port_ledger.py 100%; sidecar_builder.py 99% (2 missed lines: 779, 858), one an error path |
 | 6. Type-ignore density | clean | 0 | No `type: ignore` added this sprint |
-| 7. Spec <-> codebase | blockers | 5 | 1 blocker (SC4 has no covering test); 4 observations |
+| 7. Spec <-> codebase | observations | 4 | 7-B1 resolved; 4 observations remain |
 | 8. Workspace | clean | 0 | `git status --porcelain` empty at start and end of the review |
 | 9. Pre-commit | observations | 1 | `pre-commit run --all-files` passes; mypy on the builder file (outside the hook) fails |
 | 10. Demos | clean | 0 | Both demos exit 0 and print identical output on two runs; both end SUCCESS |
 
-Gates run: `make check` under the gate lock: 3809 passed, 18 skipped, 2704 xfailed, 1 warning, exit 0. Second full run, `--randomly-seed=2929`, under the lock: same totals, green. Targeted `tests/_support/test_port_ledger.py` + `test_sidecar_builder.py`: 120 passed. Ledger: 2706 entries in 17 areas, each list sorted, no `fixture-builder` area, both Kafka ids present under `integration`.
+Gates run (re-review: targeted runs 121 passed; port_ledger.py 100%, sidecar_builder.py 99% unchanged; pre-commit --all-files passes; both demos exit 0 and are identical across two runs; workspace clean; the full `make check` below is from the first review, the only change since is one added passing test): `make check` under the gate lock: 3809 passed, 18 skipped, 2704 xfailed, 1 warning, exit 0. Second full run, `--randomly-seed=2929`, under the lock: same totals, green. Targeted `tests/_support/test_port_ledger.py` + `test_sidecar_builder.py`: 120 passed. Ledger: 2706 entries in 17 areas, each list sorted, no `fixture-builder` area, both Kafka ids present under `integration`.
 
 ## Findings
 
@@ -38,7 +38,7 @@ Gates run: `make check` under the gate lock: 3809 passed, 18 skipped, 2704 xfail
 
 ### Gate 7: Spec <-> codebase
 
-- **BLOCKER 7-B1**: `tests/_support/test_sidecar_builder.py:213` (`_spanning`) and `:637` (`test_engine_kind_records_table`): Success Criterion 4 asks for "a test builds a format-15 emit with a lifecycle, a unit capacity, a `made_by` origin and an engine kind with an any-kind reference through `write_emit` alone, and both files agree (columns, DDL, row counts)". No test does. `_spanning` has lifecycle + units + `made_by`, but its engine kind (`_ENGINE_QUEUE`, `columns=()`, line 89) has no any-kind reference. `test_engine_kind_records_table` has the any-kind reference but no lifecycle, unit capacity or `made_by`. The only test asserting both files agree table by table (`test_minimal_emit_writes_agreeing_valid_files`, line 250) uses a single dimension type. The phase 2 demo combines all four and compares the files, but a demo is not a test. Required: one test combining the four and asserting columns, DDL types and row counts agree for every table.
+- **7-B1 (RESOLVED)**: success criterion 4 now covered by `test_format_15_emit_spanning_declarations_writes_agreeing_files` (see header).
 - **obs 7.1 (known item a; spec-time miss)**: `tests/test_contract_vendored.py::test_schema_covers_supported_version` is ledgered (`tests/port_ledger.yaml:213`) although spec line 196 says it passes at 15. With `--runxfail` it fails: `_MINIMAL_SIDECAR` (branches without `replication`, no registries) no longer validates against the 15 schema. The implementer's decision is right and the spec claim is wrong. Severity: observation.
 - **obs 7.2 (known item b)**: `tests/_support/port_ledger.py:162` skips `check_stale` as a whole under `--lf`, so the missing-file refusal is skipped too, whereas the spec's contract text says only the stale-id check is skipped and lists the missing file as a separate Raises clause. The doc's table groups both as "stale id", so the implementation is consistent with the doc and defensible, but a missing file is detectable under `--lf`. No test pins either behavior. Severity: observation.
 - **obs 7.3 (known item c)**: Phase 2 ledgered 22 tests outside `tests/_support/` (reader 7, dimensional 3, source 1, streaming 3, derivations 6, datasets 1, cli 1) that call `write_emit` in the old shape. The spec says every existing caller fails inside a ledgered test and lists the ledger as modified, but never says entries would be added; the implementer recorded it as a decision. Consistent with the spec's intent. Severity: observation.
@@ -96,11 +96,11 @@ Success criteria:
 | `make check` green with ledger | exit 0, 3809 passed / 2704 xfailed |
 | Second seed green | `--randomly-seed=2929`: green, same totals |
 | Every ledger rule (claims 17-22) has a passing pytester test | the Phase 1 rows above (one GAP: `--lf` + missing file) |
-| One test builds lifecycle + unit capacity + `made_by` + any-kind engine kind, both files agree | **GAP** (blocker 7-B1) |
+| One test builds lifecycle + unit capacity + `made_by` + any-kind engine kind, both files agree | `test_format_15_emit_spanning_declarations_writes_agreeing_files` |
 | Builder imports only the version literal | `test_builder_imports_only_the_version_literal_from_the_package` |
 | No `fixture-builder` area | confirmed |
 
-GAP count: 2 (SC4, a blocker; `--lf` + missing file, an observation).
+GAP count: 1 (`--lf` + missing file, an observation).
 
 ### Gate 9: Pre-commit
 
@@ -108,4 +108,4 @@ GAP count: 2 (SC4, a blocker; `--lf` + missing file, an observation).
 
 ## Recommendation
 
-**REVISIONS NEEDED** — one blocker (7-B1: success criterion 4 has no covering test). Eight observations (1.1, 2.1, 5.1, 7.1, 7.2, 7.3, 7.4, 9.1).
+**APPROVED-WITH-NOTES** — no blockers. Eight observations (1.1, 2.1, 5.1, 7.1, 7.2, 7.3, 7.4, 9.1).
