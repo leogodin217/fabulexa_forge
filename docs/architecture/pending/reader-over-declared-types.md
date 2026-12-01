@@ -127,14 +127,31 @@ tests: TypeDecl / LifecycleDecl / EngineKindDecl + named rows ─► write_emit 
   the per-sub-type election-menu proposals are deleted. A kind-targeted edge
   column into one kind is single-surface; the type rule for a column spanning
   kinds (a junction member column) stays, over each member kind's one elected
-  surface.
+  surface. Left uncalled with them and deleted: the synthesized key spaces
+  (`ElectedPopulation.key_space` and the `record_id` / `record_index`
+  constants that fed `union_safe`), the population spine
+  (`build_population_spine_sql`, and the spine parameter of the elected-key
+  uniqueness check), and the sub-type-subset uniqueness guards in source and
+  base, whose only subject was a subset of one kind — base's whole-kind
+  self-identity guard stays. One rule lived inside the edge union check without
+  being a union rule: `ElectionPresentationUndeclared`, which refuses electing
+  or publishing `presentation_id` on a kind with no `presentation_keys` claim
+  (a dimensional FK's `target_key: presentation_id`, a stream publishing a
+  non-elected `presentation_id`). It is kept and runs on every kind target —
+  today it runs only on sub-typed targets, so a flat target was never checked.
 - **Exporters (dimensional, source, base, streaming).** Every sub-type fan-out
   — dimensional per-sub-type dimension stubs and population splits, source and
-  base `sub_types` population selection, streaming per-sub-type topics and
-  owner sub-type selection, every `init` engine's sub-type proposal — is
-  deleted. Each mode keeps its whole-kind path, which a kind with no
-  sub-types already takes. Dimensional `init` proposes a table's role from
-  `Sidecar.role_of(kind)`. No mode is changed to present a new column: the
+  base `sub_types` population selection, the streaming `route_table` leaf set
+  to a sub-type value (Debezium's `source.table` under
+  `table_identity: source_table`, and the per-leaf value schemas playback
+  renders from it) and owner sub-type selection, every `init` engine's
+  sub-type proposal — is deleted; the `route_table` leaf is the kind. Each
+  mode keeps its whole-kind path, which a kind with no sub-types already
+  takes. Dimensional `init` proposes a table for every key of `types()` and
+  `engine_kinds()`, in name order (it read `record_roles.kinds()`), with its
+  role from `Sidecar.role_of(kind)`; its flat-fact
+  `SELECT DISTINCT prop__<kind>_type` fan-out is a discriminator rule and is
+  deleted. No mode is changed to present a new column: the
   columns the contract adds pass through each mode's existing dispatch for
   their role — engine-written `prop__` columns as payload, `origin`,
   `origin_number` and `ref_kind__<name>` as identity, `join_index` as
@@ -315,7 +332,9 @@ closed-domain column, so no lifecycle-specific documentation surface exists.
 exempting a sub-typed discriminator (`prop__<K>_type` with non-empty
 `subtype_values`) is deleted with the discriminator: a `prop__<type>_type`
 column is an ordinary author column and is refused like any other `slice_only`
-column. Every engine-written column carries its class in the sidecar; a
+column. Every reader of the carve-out moves to the plain predicate: the
+truncated tape, dimensional lookup and slice-only filter-key validation, base
+planning, streaming `init` and playback selection. Every engine-written column carries its class in the sidecar; a
 lifecycle's `entered__<L>` column is mutable and untracked, so its class is
 `slice_only` and every surface refuses it, per the standing decision.
 
@@ -384,10 +403,10 @@ renamed into dormancy or kept for a later port.
 | Reader | `record_roles()`, `RecordRoles`, `sub_type_columns()`, `SubTypeColumns`, `subtype_values()`, the partitioned presentation-keys types and methods, `union_safe`, `combined_claim`, `BranchCensus.sub_type_rows`, the discriminator carve-out | `role_of()` and the registries |
 | Conformance | C12 (role registry), C14 | C12 (registry consistency) |
 | Config grammar | `RenameEntry.sub_type`; `sub_types` on `SourceTableDecl`, `SourceEventSourceDecl`, `KindStream`, `MembershipStream`; the `keys` mapping form `<kind>: {<sub_type>: <surface>}` and its flat-kind load error | every other field; `keys` as `<kind>: <surface>` |
-| Key election | the `(kind, sub_type)` population domain, the mixed-identity and union-safety gates, per-row population resolution through the discriminator, per-sub-type menu lines | one population per kind; the elected surface per kind; the cross-kind junction member type rule |
+| Key election | the `(kind, sub_type)` population domain, the mixed-identity and union-safety gates, per-row population resolution through the discriminator, per-sub-type menu lines, the synthesized key spaces and the population spine | one population per kind; the elected surface per kind; the cross-kind junction member type rule; `ElectionPresentationUndeclared`, run on every kind target |
 | Dimensional | per-sub-type stubs and population splits in `init`; the sub-type fan-out; `record_roles` reads | whole-kind stubs; role from `role_of`; `source.filter` on any column (several tables from one type) |
-| Source / base | `sub_types` population selection and its gates; base's per-sub-type output tables and `RenameEntry.sub_type` | one population and one base table per kind; the constant-gated `where` |
-| Streaming | per-sub-type topics, owner sub-type selection, `init` column trimming by sub-type | one stream per declared population; `where` |
+| Source / base | `sub_types` population selection and its gates; the discriminator `IN` filter; `RenameEntry.sub_type` and the `rename_no_sub_type` validator that only ever refused it (base never split a kind into tables) | one population and one base table per kind; the constant-gated `where` |
+| Streaming | the sub-type `route_table` leaf, owner sub-type selection, `init` column trimming by sub-type, and `init`'s `topic_illegal` status (only a sub-type name could fail the topic grammar) | one stream per declared population, its `route_table` leaf the kind; `where` |
 | Playback | `sub_type` / `owner_sub_type` on atoms, `sub_types` / `owner_sub_types` on selections, the per-event sub-type stamp | one atom per kind; record-id and property selection |
 | Derivations | the removed registries in the truncated tape's `Sidecar` | the registries, carried verbatim; `origin` and `origin_number` verbatim in the truncated records relation |
 | Corrupters | the "undeclared actor sub-type" impact | every other impact; the base-emit writer, carrying the new attributes |
@@ -1163,8 +1182,10 @@ reason names the area ("awaits the <area> port").
 The removed fields leave their models; `StrictBaseModel`'s `extra="forbid"`
 refuses them as unknown keys. A mapping value under `keys` fails the
 `KeySurface` literal, and Pydantic's error names the offending kind's key. The
-validator that refused a mapping on a flat kind is deleted: the type now
-refuses every mapping. No validator mentions a sub-type.
+validator that refused an empty per-kind mapping is deleted, and so is the
+plan-time `ElectionSubTypeUnknown` that refused a mapping on a flat kind or
+naming an undeclared sub-type: the type now refuses every mapping. No
+validator mentions a sub-type.
 
 ### Business Rules
 
@@ -1175,8 +1196,12 @@ population are deleted with it:
 |---|---|
 | `ElectionMixedIdentity` | deleted — one population per kind cannot elect two surfaces |
 | `ElectionUnionUnsafe` (table and edge forms) | deleted — no combination of populations remains, and the contract no longer states the algebra |
-| every rule naming `sub_types`, `owner_sub_types` or a sub-type stamp | deleted |
+| every rule naming `sub_types`, `owner_sub_types` or a sub-type stamp — `SourceTableSubTypeUnknown`, `SourceSubTypesOnFlatKind` among them | deleted |
+| `ElectionSubTypeUnknown`, `ElectionInheritanceAmbiguous` | deleted — no sub-type to name, no sub-type election to inherit |
+| `SourceWhereOnDiscriminator`, `StreamWhereOnDiscriminator` | deleted — no column is a discriminator |
 | `InitRequiresRecordRoles` (dimensional `init`) | deleted — the floor requires `types`, so every kind's role is present at open |
+| `SourceTableKindUnknown` | kept; it moves out of population resolution, which collapses to this kind-existence check |
+| `ElectionPresentationUndeclared` | kept; runs on every kind target (§ Affected Subsystems → Key election) |
 | `SourceUnclassifiedColumn` | kept; unreachable on a conformant emit, loud on anything else |
 
 ### Reader errors
