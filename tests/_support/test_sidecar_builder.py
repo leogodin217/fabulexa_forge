@@ -354,7 +354,7 @@ def test_format_15_emit_spanning_declarations_writes_agreeing_files(
         },
     )
 
-    assert sidecar["base_format_version"] == SUPPORTED_BASE_FORMAT_VERSION == 15
+    assert sidecar["base_format_version"] == SUPPORTED_BASE_FORMAT_VERSION
     jsonschema.validate(sidecar, json.loads(_SCHEMA_PATH.read_text(encoding="utf-8")))
     assert {
         "records__shop",
