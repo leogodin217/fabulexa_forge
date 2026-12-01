@@ -62,6 +62,9 @@ def _raw_sidecar(
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "branches": [_TRUNK_BRANCH],
         "tables": tables,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     if presentation_keys is not None:
         raw["presentation_keys"] = presentation_keys

@@ -74,6 +74,9 @@ def _sidecar(tables: list[dict[str, object]]) -> Sidecar:
     """Build a Sidecar directly from a raw base.json-shaped mapping."""
     raw: dict[str, object] = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
         "tables": tables,
     }

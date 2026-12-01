@@ -1572,6 +1572,9 @@ def _bare_sidecar(
     """Build a minimal Sidecar (no DuckDB) for the slice_only-check unit tests."""
     raw: dict[str, object] = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
         "tables": tables,
     }

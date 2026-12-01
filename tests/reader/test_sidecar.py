@@ -45,6 +45,9 @@ def _minimal_raw(**overrides: object) -> dict[str, object]:
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "branches": [_TRUNK_BRANCH],
         "tables": [_HISTORY_TABLE],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     base.update(overrides)
     return base
@@ -103,6 +106,9 @@ def _full_raw() -> dict[str, object]:
         "enum_domains": {
             "patient": {"status": enum_options("active", "discharged", "deceased")},
         },
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
 
 

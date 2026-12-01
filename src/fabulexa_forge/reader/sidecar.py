@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass
-from typing import Literal, Mapping, Sequence, cast
+from typing import Literal, Mapping, Sequence, cast, get_args
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.reader._enum_domains import parse_enum_domains_glossed
@@ -16,6 +16,7 @@ from fabulexa_forge.reader.documentation import Documentation
 from fabulexa_forge.reader.errors import (
     ColumnNotFoundError,
     PresentationKeysInvalidError,
+    RegistryValueError,
     SidecarStructureError,
     TableNotFoundError,
     TemporalClassUnavailableError,
@@ -31,6 +32,11 @@ needs one refuses rather than deriving it from history_tracked.
 
 _TEMPORAL_CLASSES: frozenset[str] = frozenset({"constant", "tracked", "slice_only"})
 
+Role = Literal["dimension", "fact"]
+"""The warehouse role of a kind's rows, narrowed only through Sidecar.role_of."""
+
+_ROLES: frozenset[str] = frozenset(get_args(Role))
+
 #: The contract's closed table-category enum. Restates the vendored schema's
 #: `category` enum — contract-pinned, the same hardcoding class as the pinned
 #: column lists. An out-of-set value refuses at parse (design doc § The
@@ -42,10 +48,10 @@ _TABLE_CATEGORIES: frozenset[str] = frozenset({"fixed", "records", "membership"}
 class ColumnSpec:
     """One column of a base-layer table, as declared in base.json.
 
-    The seven optional per-column attributes below are carried verbatim
-    (absent -> None), never validated or coerced at parse — C1 owns schema
-    conformance. The None defaults are absence detection on an internal
-    runtime type, not invented values.
+    The eleven optional per-column attributes below are carried verbatim
+    (absent or mis-typed -> None), never validated or coerced at parse — C1
+    owns schema conformance. The None defaults are absence detection on an
+    internal runtime type, not invented values.
     """
 
     name: str
@@ -65,6 +71,14 @@ class ColumnSpec:
     immutable: bool | None = None
     required: bool | None = None
     extra_data: bool | None = None
+    # The engine-written enum, verbatim (an out-of-enum value is C1's to see).
+    engine_written: str | None = None
+    # The per-row kind column (`ref_kind__<name>`) of an any-kind reference.
+    references_kind_column: str | None = None
+    # Every kind the column's values can name, sorted; possibly empty.
+    references_kinds: tuple[str, ...] | None = None
+    # The owning records table's `prop__` column naming the ids' kind.
+    ids_of_kind_in: str | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +96,10 @@ class TableSpec:
     # tables[].description carried verbatim (absent -> None); always None for the
     # fixed history table, per the contract.
     description: str | None = None
+    # True iff record_kind is an engine kind; verbatim, None when absent.
+    engine_owned: bool | None = None
+    # The engine-written enum of a membership entry, verbatim; None when absent.
+    engine_written: str | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +109,9 @@ class BranchEntry:
     fork_path: str
     parent: str | None  # @-joined parent path, or None for the root branch
     slice_at: int  # sim_time this branch was sliced at
+    # The effective replication label, populated by presence (C1 requires it);
+    # None when absent or mis-typed.
+    replication: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +120,429 @@ class RuntimeAnchor:
 
     timezone: str  # IANA timezone string
     start_datetime: str  # ISO-8601 tz-aware datetime, raw from the sidecar
+
+
+@dataclass(frozen=True)
+class OriginEntry:
+    """One origin entry of a type, keyed in `TypeEntry.origins` by its origin id.
+
+    Attributes:
+        origin_id: The entry's id — the value of the `origin` column on its rows.
+            Opaque: never parsed.
+        form: Declared form, verbatim ("listed", "generated", "arrives", "made_by").
+        position: The entry's index in the type's origin list; parent-link columns
+            follow ascending `position`.
+        name: The stream's or named generated entry's name; None otherwise.
+        parent: The parent type name on a made_by entry; None otherwise.
+        link: The link property a made_by entry fills; None otherwise.
+        step: The creating step (`<lifecycle>.<state>.<step>`) on a made_by
+            entry; None otherwise.
+        copies: Property name -> source as the author wrote it; empty when the
+            entry copies nothing.
+    """
+
+    origin_id: str
+    form: str
+    position: int
+    name: str | None
+    parent: str | None
+    link: str | None
+    step: str | None
+    copies: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class QueueSpec:
+    """The queue of a unit-capacity type, verbatim.
+
+    Attributes:
+        discipline: Declared discipline ("fifo", "priority", "preempt").
+        on_full: Declared full-queue behaviour ("queue", "reject", "reroute", "retry").
+        shared_by: The type sharing this queue, or None.
+    """
+
+    discipline: str
+    on_full: str
+    shared_by: str | None
+
+
+@dataclass(frozen=True)
+class CapacitySpec:
+    """A type's declared capacity.
+
+    Attributes:
+        form: "units" or "booking", verbatim.
+        queue: The queue for form "units"; None for "booking".
+    """
+
+    form: str
+    queue: QueueSpec | None
+
+
+@dataclass(frozen=True)
+class TypeEntry:
+    """One declared type, as `types[<name>]` carries it.
+
+    Attributes:
+        name: The type name — the `record_kind` of its tables.
+        key: The type's stable key. Not a kind name.
+        role: Declared role, verbatim; narrowed by `Sidecar.role_of`.
+        description: The author's description, or None.
+        lifecycles: Lifecycle names in listed order; () for none.
+        collections: Collection property names in schema order; () for none.
+        origins: Origin id -> entry, in the sidecar's (origin-id) key order.
+        capacity: The declared capacity, or None.
+    """
+
+    name: str
+    key: str
+    role: str
+    description: str | None
+    lifecycles: tuple[str, ...]
+    collections: tuple[str, ...]
+    origins: Mapping[str, OriginEntry]
+    capacity: CapacitySpec | None
+
+
+@dataclass(frozen=True)
+class StateEntry:
+    """One state of a lifecycle.
+
+    Attributes:
+        name: The state name — the value its state column holds.
+        terminal: Whether the state is terminal.
+        occupies: Whether the state declares occupies.
+        deactivates_record: On a terminal state, whether entering it deactivates
+            the record; None on a non-terminal state.
+        description: The author's description, or None.
+    """
+
+    name: str
+    terminal: bool
+    occupies: bool
+    deactivates_record: bool | None
+    description: str | None
+
+
+@dataclass(frozen=True)
+class LifecycleEntry:
+    """One declared lifecycle, as `lifecycles[<name>]` carries it.
+
+    Attributes:
+        name: The lifecycle name — the `<L>` of its subject's state columns.
+        key: The lifecycle's stable key.
+        subject: The type that runs it.
+        initial_state: The state a run starts in.
+        states: Every state, in declared order.
+        description: The author's description, or None.
+    """
+
+    name: str
+    key: str
+    subject: str
+    initial_state: str
+    states: tuple[StateEntry, ...]
+    description: str | None
+
+
+@dataclass(frozen=True)
+class EngineKindEntry:
+    """One engine kind with a records table in this emit.
+
+    Attributes:
+        name: The kind name (`engine__<name>`).
+        role: Declared role, verbatim; narrowed by `Sidecar.role_of`.
+        machinery: Declared verbatim; C15 holds it to False.
+        collections: Collection property names; () for none.
+        description: The kind's table description.
+    """
+
+    name: str
+    role: str
+    machinery: bool
+    collections: tuple[str, ...]
+    description: str
+
+
+def _optional_str(value: object) -> str | None:
+    """An optional string member, verbatim; None when absent or mis-typed."""
+    return value if isinstance(value, str) else None
+
+
+def _optional_bool(value: object) -> bool | None:
+    """An optional boolean member, verbatim; None when absent or mis-typed."""
+    return value if isinstance(value, bool) else None
+
+
+def _optional_str_tuple(value: object) -> tuple[str, ...] | None:
+    """An optional array-of-strings member; None when absent or mis-typed."""
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return tuple(value)
+    return None
+
+
+def _optional_str_map(value: object) -> Mapping[str, str]:
+    """An optional object-of-strings member; empty when absent or mis-typed."""
+    if isinstance(value, dict) and all(
+        isinstance(item, str) for item in value.values()
+    ):
+        return dict(value)
+    return {}
+
+
+def _floor_str(obj: Mapping[str, object], member: str, where: str) -> str:
+    """A floor string member of a registry object.
+
+    Args:
+        obj: The registry object.
+        member: The member name.
+        where: The registry and entry the object sits at, for the message.
+
+    Returns:
+        The member's value.
+
+    Raises:
+        SidecarStructureError: The member is absent or not a string.
+    """
+    value = obj.get(member)
+    if not isinstance(value, str):
+        raise SidecarStructureError(
+            f"{where} member '{member}' missing or not a string"
+        )
+    return value
+
+
+def _floor_bool(obj: Mapping[str, object], member: str, where: str) -> bool:
+    """A floor boolean member of a registry object.
+
+    Raises:
+        SidecarStructureError: The member is absent or not a boolean.
+    """
+    value = obj.get(member)
+    if not isinstance(value, bool):
+        raise SidecarStructureError(
+            f"{where} member '{member}' missing or not a boolean"
+        )
+    return value
+
+
+def _floor_int(obj: Mapping[str, object], member: str, where: str) -> int:
+    """A floor integer member of a registry object (a boolean is not an integer).
+
+    Raises:
+        SidecarStructureError: The member is absent or not an integer.
+    """
+    value = obj.get(member)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise SidecarStructureError(
+            f"{where} member '{member}' missing or not an integer"
+        )
+    return value
+
+
+def _floor_str_array(
+    obj: Mapping[str, object], member: str, where: str
+) -> tuple[str, ...]:
+    """A floor array-of-strings member of a registry object.
+
+    Raises:
+        SidecarStructureError: The member is absent, not an array, or holds a
+            non-string item.
+    """
+    value = _optional_str_tuple(obj.get(member))
+    if value is None:
+        raise SidecarStructureError(
+            f"{where} member '{member}' missing or not an array of strings"
+        )
+    return value
+
+
+def _floor_objects(
+    value: object, absent_message: str, entry_label: str
+) -> dict[str, Mapping[str, object]]:
+    """A floor object whose every entry is itself an object.
+
+    Args:
+        value: The raw value.
+        absent_message: The message when `value` is absent or not an object.
+        entry_label: Prefix naming an entry, for the entry-not-an-object message.
+
+    Returns:
+        Entry name -> entry, in the sidecar's key order.
+
+    Raises:
+        SidecarStructureError: `value` is not an object, or an entry is not one.
+    """
+    if not isinstance(value, dict):
+        raise SidecarStructureError(absent_message)
+    entries: dict[str, Mapping[str, object]] = {}
+    for name, entry in value.items():
+        if not isinstance(entry, dict):
+            raise SidecarStructureError(f"{entry_label} '{name}' is not an object")
+        entries[name] = entry
+    return entries
+
+
+def _floor_registry(
+    raw: Mapping[str, object], registry: str
+) -> dict[str, Mapping[str, object]]:
+    """One top-level registry, present and an object of objects.
+
+    Raises:
+        SidecarStructureError: The registry is absent or not an object, or an
+            entry is not an object.
+    """
+    return _floor_objects(
+        raw.get(registry),
+        f"registry '{registry}' absent or not an object",
+        f"{registry} entry",
+    )
+
+
+def _parse_origin(origin_id: str, raw: Mapping[str, object], where: str) -> OriginEntry:
+    """Parse one origin entry of a type to the floor (`form`, `position`)."""
+    return OriginEntry(
+        origin_id=origin_id,
+        form=_floor_str(raw, "form", where),
+        position=_floor_int(raw, "position", where),
+        name=_optional_str(raw.get("name")),
+        parent=_optional_str(raw.get("parent")),
+        link=_optional_str(raw.get("link")),
+        step=_optional_str(raw.get("step")),
+        copies=_optional_str_map(raw.get("copies")),
+    )
+
+
+def _parse_capacity(raw: Mapping[str, object], where: str) -> CapacitySpec | None:
+    """Parse a type entry's `capacity` member: null, or an object at the floor.
+
+    Args:
+        raw: The type entry.
+        where: The registry and entry, for the message.
+
+    Returns:
+        None for a null capacity; the parsed CapacitySpec otherwise.
+
+    Raises:
+        SidecarStructureError: `capacity` is absent or neither null nor an
+            object; its `form` is not a string; or a present `queue` is not an
+            object with `discipline` and `on_full` strings.
+    """
+    if "capacity" not in raw:
+        raise SidecarStructureError(f"{where} member 'capacity' missing")
+    raw_capacity = raw["capacity"]
+    if raw_capacity is None:
+        return None
+    if not isinstance(raw_capacity, dict):
+        raise SidecarStructureError(
+            f"{where} member 'capacity' is neither null nor an object"
+        )
+    capacity_where = f"{where} capacity"
+    queue: QueueSpec | None = None
+    if "queue" in raw_capacity:
+        raw_queue = raw_capacity["queue"]
+        if not isinstance(raw_queue, dict):
+            raise SidecarStructureError(
+                f"{capacity_where} member 'queue' is not an object"
+            )
+        queue_where = f"{capacity_where} queue"
+        queue = QueueSpec(
+            discipline=_floor_str(raw_queue, "discipline", queue_where),
+            on_full=_floor_str(raw_queue, "on_full", queue_where),
+            shared_by=_optional_str(raw_queue.get("shared_by")),
+        )
+    return CapacitySpec(
+        form=_floor_str(raw_capacity, "form", capacity_where), queue=queue
+    )
+
+
+def _parse_type(name: str, raw: Mapping[str, object]) -> TypeEntry:
+    """Parse one `types` entry to the floor.
+
+    Raises:
+        SidecarStructureError: A floor member is absent or mis-typed; the
+            message names `types`, the entry and the member.
+    """
+    where = f"types entry '{name}'"
+    raw_origins = _floor_objects(
+        raw.get("origins"),
+        f"{where} member 'origins' missing or not an object",
+        f"{where} origin",
+    )
+    return TypeEntry(
+        name=name,
+        key=_floor_str(raw, "key", where),
+        role=_floor_str(raw, "role", where),
+        description=_optional_str(raw.get("description")),
+        lifecycles=_floor_str_array(raw, "lifecycles", where),
+        collections=_floor_str_array(raw, "collections", where),
+        origins={
+            origin_id: _parse_origin(
+                origin_id, raw_origin, f"{where} origin '{origin_id}'"
+            )
+            for origin_id, raw_origin in raw_origins.items()
+        },
+        capacity=_parse_capacity(raw, where),
+    )
+
+
+def _parse_state(raw: object, where: str) -> StateEntry:
+    """Parse one lifecycle state to the floor (`name`, `terminal`, `occupies`).
+
+    Raises:
+        SidecarStructureError: The state is not an object or a floor member is
+            absent or mis-typed.
+    """
+    if not isinstance(raw, dict):
+        raise SidecarStructureError(f"{where} is not an object")
+    return StateEntry(
+        name=_floor_str(raw, "name", where),
+        terminal=_floor_bool(raw, "terminal", where),
+        occupies=_floor_bool(raw, "occupies", where),
+        deactivates_record=_optional_bool(raw.get("deactivates_record")),
+        description=_optional_str(raw.get("description")),
+    )
+
+
+def _parse_lifecycle(name: str, raw: Mapping[str, object]) -> LifecycleEntry:
+    """Parse one `lifecycles` entry to the floor.
+
+    Raises:
+        SidecarStructureError: A floor member is absent or mis-typed; the
+            message names `lifecycles`, the entry and the member.
+    """
+    where = f"lifecycles entry '{name}'"
+    raw_states = raw.get("states")
+    if not isinstance(raw_states, list):
+        raise SidecarStructureError(f"{where} member 'states' missing or not an array")
+    return LifecycleEntry(
+        name=name,
+        key=_floor_str(raw, "key", where),
+        subject=_floor_str(raw, "subject", where),
+        initial_state=_floor_str(raw, "initial_state", where),
+        states=tuple(
+            _parse_state(state, f"{where} states[{idx}]")
+            for idx, state in enumerate(raw_states)
+        ),
+        description=_optional_str(raw.get("description")),
+    )
+
+
+def _parse_engine_kind(name: str, raw: Mapping[str, object]) -> EngineKindEntry:
+    """Parse one `engine_kinds` entry to the floor.
+
+    Raises:
+        SidecarStructureError: A floor member is absent or mis-typed; the
+            message names `engine_kinds`, the entry and the member.
+    """
+    where = f"engine_kinds entry '{name}'"
+    return EngineKindEntry(
+        name=name,
+        role=_floor_str(raw, "role", where),
+        machinery=_floor_bool(raw, "machinery", where),
+        collections=_floor_str_array(raw, "collections", where),
+        description=_floor_str(raw, "description", where),
+    )
 
 
 def _parse_column(raw_col: object, table_name: str, col_idx: int) -> ColumnSpec:
@@ -129,22 +573,6 @@ def _parse_column(raw_col: object, table_name: str, col_idx: int) -> ColumnSpec:
         raise SidecarStructureError(
             f"table '{table_name}' column[{col_idx}] missing or non-string 'type'"
         )
-    references_raw = raw_col.get("references")
-    references: str | None = references_raw if isinstance(references_raw, str) else None
-    history_tracked_raw = raw_col.get("history_tracked")
-    history_tracked: bool | None = (
-        history_tracked_raw if isinstance(history_tracked_raw, bool) else None
-    )
-    temporal_class_raw = raw_col.get("temporal_class")
-    temporal_class: str | None = (
-        temporal_class_raw if isinstance(temporal_class_raw, str) else None
-    )
-    description_raw = raw_col.get("description")
-    description: str | None = (
-        description_raw if isinstance(description_raw, str) else None
-    )
-    unit_raw = raw_col.get("unit")
-    unit: str | None = unit_raw if isinstance(unit_raw, str) else None
     min_raw = raw_col.get("min")
     min_val: float | int | None = (
         min_raw
@@ -157,27 +585,23 @@ def _parse_column(raw_col: object, table_name: str, col_idx: int) -> ColumnSpec:
         if isinstance(max_raw, (int, float)) and not isinstance(max_raw, bool)
         else None
     )
-    immutable_raw = raw_col.get("immutable")
-    immutable: bool | None = immutable_raw if isinstance(immutable_raw, bool) else None
-    required_raw = raw_col.get("required")
-    required: bool | None = required_raw if isinstance(required_raw, bool) else None
-    extra_data_raw = raw_col.get("extra_data")
-    extra_data: bool | None = (
-        extra_data_raw if isinstance(extra_data_raw, bool) else None
-    )
     return ColumnSpec(
         name=col_name,
         type=col_type,
-        references=references,
-        history_tracked=history_tracked,
-        temporal_class=temporal_class,
-        description=description,
-        unit=unit,
+        references=_optional_str(raw_col.get("references")),
+        history_tracked=_optional_bool(raw_col.get("history_tracked")),
+        temporal_class=_optional_str(raw_col.get("temporal_class")),
+        description=_optional_str(raw_col.get("description")),
+        unit=_optional_str(raw_col.get("unit")),
         min=min_val,
         max=max_val,
-        immutable=immutable,
-        required=required,
-        extra_data=extra_data,
+        immutable=_optional_bool(raw_col.get("immutable")),
+        required=_optional_bool(raw_col.get("required")),
+        extra_data=_optional_bool(raw_col.get("extra_data")),
+        engine_written=_optional_str(raw_col.get("engine_written")),
+        references_kind_column=_optional_str(raw_col.get("references_kind_column")),
+        references_kinds=_optional_str_tuple(raw_col.get("references_kinds")),
+        ids_of_kind_in=_optional_str(raw_col.get("ids_of_kind_in")),
     )
 
 
@@ -222,27 +646,16 @@ def _parse_table(raw_table: object, table_idx: int) -> TableSpec:
         _parse_column(col, name, idx) for idx, col in enumerate(columns_raw)
     )
 
-    record_kind_raw = raw_table.get("record_kind")
-    record_kind: str | None = (
-        record_kind_raw if isinstance(record_kind_raw, str) else None
-    )
-
-    property_raw = raw_table.get("property")
-    property_val: str | None = property_raw if isinstance(property_raw, str) else None
-
-    description_raw = raw_table.get("description")
-    description: str | None = (
-        description_raw if isinstance(description_raw, str) else None
-    )
-
     return TableSpec(
         name=name,
         category=category_raw,
-        record_kind=record_kind,
-        property=property_val,
+        record_kind=_optional_str(raw_table.get("record_kind")),
+        property=_optional_str(raw_table.get("property")),
         columns=columns,
         rows=rows_raw,
-        description=description,
+        description=_optional_str(raw_table.get("description")),
+        engine_owned=_optional_bool(raw_table.get("engine_owned")),
+        engine_written=_optional_str(raw_table.get("engine_written")),
     )
 
 
@@ -289,6 +702,7 @@ def _parse_branch(raw_branch: object, branch_idx: int) -> BranchEntry:
         fork_path=fork_path_raw,
         parent=parent,
         slice_at=slice_at_raw,
+        replication=_optional_str(raw_branch.get("replication")),
     )
 
 
@@ -1386,11 +1800,21 @@ class Sidecar:
         runtime: RuntimeAnchor | None,
         pinned_ids: Mapping[str, Mapping[str, str]],
         enum_domains: Mapping[str, Mapping[str, tuple[str, ...]]],
+        types: Mapping[str, TypeEntry],
+        lifecycles: Mapping[str, LifecycleEntry],
+        engine_kinds: Mapping[str, EngineKindEntry],
         record_roles: RecordRoles | None,
         sub_type_columns: SubTypeColumns | None,
         presentation_keys_raw: Mapping[str, object] | None,
         row_census: BranchCensus | None,
     ) -> None:
+        """Construct from parsed parts.
+
+        Args:
+            types: Type name -> entry, in name order.
+            lifecycles: Lifecycle name -> entry, in name order.
+            engine_kinds: Engine kind name -> entry, in name order.
+        """
         self._raw = raw
         self._base_format_version = base_format_version
         self._branches = branches
@@ -1398,6 +1822,9 @@ class Sidecar:
         self._runtime = runtime
         self._pinned_ids = pinned_ids
         self._enum_domains = enum_domains
+        self._types = types
+        self._lifecycles = lifecycles
+        self._engine_kinds = engine_kinds
         self._record_roles = record_roles
         self._sub_type_columns = sub_type_columns
         self._presentation_keys_raw = presentation_keys_raw
@@ -1413,7 +1840,12 @@ class Sidecar:
         the imported SUPPORTED_BASE_FORMAT_VERSION. Second, the structural floor — the
         required, non-defaulted descriptor fields
         (TableSpec.{name,category,columns,rows}, ColumnSpec.{name,type},
-        BranchEntry.{fork_path,parent,slice_at}) must be present and correctly typed.
+        BranchEntry.{fork_path,parent,slice_at}) must be present and correctly typed,
+        and so must the three registries (`types`, `lifecycles`, `engine_kinds`)
+        to the design doc's floor table: each present and an object of objects,
+        each entry carrying its floor members. An optional registry member that
+        is present but mis-typed parses as absent; an enum-valued member is
+        carried verbatim, never rejected or coerced (C1 sees an out-of-enum value).
         Gating precedes structural parse so a future unsupported-version sidecar
         fails with a clear version error, never an opaque structural one.
 
@@ -1448,7 +1880,10 @@ class Sidecar:
                 missing name/type, a branch missing fork_path/parent/slice_at), OR a
                 table's `category` is a string outside the contract's closed set
                 ("fixed", "records", "membership") — the same failure class as a
-                missing or non-string category.
+                missing or non-string category, OR a registry is absent or not
+                an object, an entry is not an object, or an entry misses (or
+                mis-types) a floor member — the message names registry, entry
+                and member.
                 `parent` must be PRESENT with a value that may be null (-> None); an
                 absent parent key is below the floor.
         """
@@ -1476,6 +1911,18 @@ class Sidecar:
 
         branches = tuple(_parse_branch(b, idx) for idx, b in enumerate(branches_raw))
         tables = tuple(_parse_table(t, idx) for idx, t in enumerate(tables_raw))
+        types = {
+            name: _parse_type(name, entry)
+            for name, entry in _floor_registry(raw, "types").items()
+        }
+        lifecycles = {
+            name: _parse_lifecycle(name, entry)
+            for name, entry in _floor_registry(raw, "lifecycles").items()
+        }
+        engine_kinds = {
+            name: _parse_engine_kind(name, entry)
+            for name, entry in _floor_registry(raw, "engine_kinds").items()
+        }
 
         runtime = _parse_runtime(raw.get("runtime"))
         pinned_ids = _parse_pinned_ids(raw.get("pinned_ids"))
@@ -1497,6 +1944,9 @@ class Sidecar:
             runtime=runtime,
             pinned_ids=pinned_ids,
             enum_domains=enum_domains,
+            types=types,
+            lifecycles=lifecycles,
+            engine_kinds=engine_kinds,
             record_roles=record_roles,
             sub_type_columns=sub_type_columns,
             presentation_keys_raw=presentation_keys_raw,
@@ -1684,6 +2134,69 @@ class Sidecar:
     def enum_domains(self) -> Mapping[str, Mapping[str, tuple[str, ...]]]:
         """Closed-domain registry {kind: {property: (option, ...)}}; empty if absent."""
         return self._enum_domains
+
+    def types(self) -> Mapping[str, TypeEntry]:
+        """
+        Every declared type, by name.
+
+        Returns:
+            Type name -> entry, in name order. Includes types whose records
+            table has no rows.
+        """
+        return self._types
+
+    def lifecycles(self) -> Mapping[str, LifecycleEntry]:
+        """
+        Every declared lifecycle, by name.
+
+        Returns:
+            Lifecycle name -> entry, in name order; empty when the scenario
+            declares none.
+        """
+        return self._lifecycles
+
+    def engine_kinds(self) -> Mapping[str, EngineKindEntry]:
+        """
+        Every engine kind with a records table in this emit.
+
+        Returns:
+            Kind name -> entry, in name order; empty when the emit carries none.
+        """
+        return self._engine_kinds
+
+    def role_of(self, kind: str) -> Role:
+        """
+        The warehouse role of a kind's rows.
+
+        Reads `types[kind].role` for a type and `engine_kinds[kind].role` for an
+        engine kind — the one narrowing point for a declared role. A name in
+        both registries answers the `types` role (C3 fails such an emit).
+
+        Args:
+            kind: A type name or engine kind name.
+
+        Returns:
+            "dimension" or "fact".
+
+        Raises:
+            KeyError: `kind` is in neither registry.
+            RegistryValueError: The declared role is outside the enum; the
+                message names the kind and value and points at
+                `fabulexa-forge validate`.
+        """
+        if kind in self._types:
+            role = self._types[kind].role
+        elif kind in self._engine_kinds:
+            role = self._engine_kinds[kind].role
+        else:
+            raise KeyError(f"kind '{kind}' is in neither types nor engine_kinds")
+        if role not in _ROLES:
+            raise RegistryValueError(
+                f"kind '{kind}' declares role {role!r}, outside the "
+                "dimension/fact enum; the emit is non-conformant. "
+                "Run `fabulexa-forge validate`."
+            )
+        return cast(Role, role)
 
     def record_roles(self) -> RecordRoles | None:
         """The typed record-role registry, or None when the sidecar omits it.

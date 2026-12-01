@@ -56,6 +56,9 @@ def _make_sidecar() -> Sidecar:
     """Build a minimal Sidecar for tick_decision records."""
     raw: dict = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
         "tables": [
             {

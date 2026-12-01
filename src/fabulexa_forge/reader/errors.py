@@ -36,6 +36,15 @@ class SidecarStructureError(ReaderError):
     """base.json is the supported version but lacks the required top-level structure."""
 
 
+class RegistryValueError(ReaderError):
+    """A registry entry declares a value outside its enum where a caller needs
+    it narrowed (today: a role outside {"dimension", "fact"}).
+
+    The message names the kind and the declared value and directs the caller to
+    `fabulexa-forge validate`.
+    """
+
+
 class RunDatabaseError(ReaderError):
     """run.duckdb is unreadable, or a query failed to execute against it."""
 

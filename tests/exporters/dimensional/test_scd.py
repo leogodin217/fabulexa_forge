@@ -116,6 +116,9 @@ def _scd2_column_expr_sidecar() -> Sidecar:
     the untracked derived-mode sources _ACTOR_COLUMNS_WITH_DERIVED adds."""
     raw: dict = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
         "tables": [
             {
@@ -551,6 +554,9 @@ def _make_sidecar_with_flags(kind: str = "actor") -> Sidecar:
     """Build a minimal Sidecar with history_tracked flags."""
     raw: dict = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
         "tables": [
             {
@@ -577,6 +583,9 @@ def _make_sidecar_no_flags(kind: str = "actor") -> Sidecar:
     """Build a minimal Sidecar without history_tracked flags."""
     raw: dict = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
         "tables": [
             {
@@ -620,6 +629,9 @@ def test_scd2_needs_history_raises_no_tracked_column(tmp_path: Path) -> None:
     # All columns have history_tracked: False
     raw: dict = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
         "tables": [
             {
@@ -1371,6 +1383,9 @@ def test_build_scd2_sql_no_tracked_props_yields_empty_filter() -> None:
     # We call build_scd2_sql directly, bypassing validation, to test this branch.
     raw: dict = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
         "tables": [
             {

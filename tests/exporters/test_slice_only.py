@@ -50,6 +50,9 @@ def _sidecar(
                 "rows": 1,
             }
         ],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     if enum_domains is not None:
         raw["enum_domains"] = {

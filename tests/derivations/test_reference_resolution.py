@@ -575,6 +575,9 @@ def test_build_membership_edge_sql_prefix_passing_type_refused() -> None:
                     property_name="members",
                 ),
             ],
+            "types": {},
+            "lifecycles": {},
+            "engine_kinds": {},
         }
     )
     with pytest.raises(ExportError, match="unrecognized SQL type"):

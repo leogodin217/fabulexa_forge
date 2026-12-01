@@ -97,6 +97,9 @@ def _sidecar(
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
         "tables": tables,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     if enum_domains is not None:
         raw["enum_domains"] = {

@@ -112,6 +112,9 @@ def test_below_floor_sidecar_raises_structure_error(tmp_path: Path) -> None:
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
         "tables": [{"name": "firings", "category": "fixed", "rows": 0}],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     (tmp_path / "base.json").write_text(json.dumps(sidecar), encoding="utf-8")
     db_path = tmp_path / "run.duckdb"
@@ -141,6 +144,9 @@ def test_out_of_set_category_raises_structure_error_not_conformance(
                 "rows": 0,
             }
         ],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     (tmp_path / "base.json").write_text(json.dumps(sidecar), encoding="utf-8")
     db_path = tmp_path / "run.duckdb"

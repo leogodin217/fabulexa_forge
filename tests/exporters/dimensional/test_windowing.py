@@ -571,6 +571,9 @@ def _aircraft_sidecar(*, hop_class: str = "constant") -> Sidecar:
                 ),
                 _table_spec("records__flight", "records", flight_cols, 3, "flight"),
             ],
+            "types": {},
+            "lifecycles": {},
+            "engine_kinds": {},
         }
     )
 
@@ -677,6 +680,9 @@ def test_key_on_property_without_temporal_attributes_refused() -> None:
             "tables": [
                 _table_spec("records__aircraft", "records", bare_cols, 2, "aircraft")
             ],
+            "types": {},
+            "lifecycles": {},
+            "engine_kinds": {},
         }
     )
     table = _DIM_AIRCRAFT.model_copy(

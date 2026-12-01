@@ -13,6 +13,11 @@ from typing import Any
 import duckdb
 import pytest
 from _support.sidecar_builder import (
+    EngineKindDecl,
+    LifecycleDecl,
+    OriginDecl,
+    StateDecl,
+    TypeDecl,
     enum_options,
     identity_column,
     prop_column,
@@ -189,6 +194,50 @@ def _build_full_emit(
         },
     )
     return tmp_path
+
+
+def _build_registry_emit(dest: Path) -> None:
+    """Build, through the fixture builder, an emit with non-empty registries:
+    two types (one running a lifecycle), one lifecycle, one engine kind."""
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="patient",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+            ),
+            TypeDecl(
+                name="visit",
+                role="fact",
+                origins=(OriginDecl("arrives", "arrives", name="walk_in"),),
+                lifecycles=("stay",),
+                element_columns={
+                    name: ({"name": "elem__value", "type": "VARCHAR"},)
+                    for name in ("roles__bound", "roles__output")
+                },
+            ),
+        ),
+        lifecycles=(
+            LifecycleDecl(
+                name="stay",
+                initial_state="waiting",
+                states=(
+                    StateDecl("waiting"),
+                    StateDecl("discharged", terminal=True, deactivates_record=True),
+                ),
+            ),
+        ),
+        engine_kinds=(
+            EngineKindDecl(
+                name="engine__queue",
+                role="dimension",
+                description="A wait line.",
+                columns=(),
+            ),
+        ),
+        rows={},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -415,6 +464,21 @@ class TestBuildTruncatedSidecar:
                 and truncated.record_roles().kinds()  # type: ignore[union-attr]
                 == emit.sidecar.record_roles().kinds()  # type: ignore[union-attr]
             )
+
+    def test_registries_passed_through_verbatim(self, tmp_path: Path) -> None:
+        """The tape's Sidecar answers the source's types, lifecycles and
+        engine_kinds registries verbatim."""
+        _build_registry_emit(tmp_path)
+        with open_emit(tmp_path) as emit:
+            truncated = build_truncated_sidecar(emit.sidecar)
+            source = emit.sidecar
+            assert list(source.types()) == ["patient", "visit"]
+            assert list(source.lifecycles()) == ["stay"]
+            assert list(source.engine_kinds()) == ["engine__queue"]
+            assert truncated.types() == source.types()
+            assert truncated.lifecycles() == source.lifecycles()
+            assert truncated.engine_kinds() == source.engine_kinds()
+            assert truncated.role_of("visit") == source.role_of("visit")
 
     def test_pure_and_t_independent(self, tmp_path: Path) -> None:
         """Calling build_truncated_sidecar repeatedly yields the same dropped

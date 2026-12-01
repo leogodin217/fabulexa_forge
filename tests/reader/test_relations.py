@@ -66,6 +66,9 @@ def _make_sidecar_raw(
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
         "tables": tables,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
 
 
@@ -343,6 +346,9 @@ def test_history_relation_written_by_columns_included() -> None:
                 "rows": 0,
             },
         ],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     sidecar = Sidecar.from_raw(sidecar_raw)
     sql = build_history_relation_sql(sidecar, "trunk", "entity", "state", None)
@@ -370,6 +376,9 @@ def test_history_relation_absent_history_table_falls_back_to_fixed_six() -> None
                 "rows": 0,
             },
         ],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     sidecar = Sidecar.from_raw(sidecar_raw)
     sql = build_history_relation_sql(sidecar, "trunk", "entity", "state", None)

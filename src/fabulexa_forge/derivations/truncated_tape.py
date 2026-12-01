@@ -487,7 +487,8 @@ def build_truncated_sidecar(sidecar: Sidecar) -> Sidecar:
     the columns build_truncated_records_sql does not project
     (last_mutation_sim_time stays declared: the truncated relation
     presents it as the recorded trail). Every other table entry and every
-    other sidecar field is unchanged — the branch's slice bound included,
+    other sidecar field is unchanged — the three registries passed through
+    verbatim, the branch's slice bound included,
     which is why no compile path under state may read a slice bound from
     the sidecar (a stated invariant of the compile indirection). Pure and
     T-independent: the dropped column set is a
@@ -515,6 +516,9 @@ def build_truncated_sidecar(sidecar: Sidecar) -> Sidecar:
         runtime=sidecar.runtime(),
         pinned_ids=sidecar.pinned_ids(),
         enum_domains=sidecar.enum_domains(),
+        types=sidecar.types(),
+        lifecycles=sidecar.lifecycles(),
+        engine_kinds=sidecar.engine_kinds(),
         record_roles=sidecar.record_roles(),
         sub_type_columns=sidecar.sub_type_columns(),
         presentation_keys_raw=(

@@ -496,6 +496,9 @@ def _scd_sidecar() -> Sidecar:
                 "rows": 0,
             }
         ],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     return Sidecar.from_raw(raw)
 
