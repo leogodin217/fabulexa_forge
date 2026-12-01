@@ -1,62 +1,31 @@
-"""Tests for Emit: open_emit, sidecar passthrough, and record_roles accessor."""
+"""Tests for Emit: open_emit, sidecar passthrough, and the types accessor."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
-from fabulexa_forge.reader import RecordRoles, open_emit
+from fabulexa_forge.reader import TypeEntry, open_emit
 
-from ._emit_helpers import write_emit
-
-
-def _minimal_sidecar() -> dict[str, object]:
-    """Minimal mechanism-emit sidecar with no record_roles block."""
-    return {
-        "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-        "tables": [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": [{"name": "fork_path", "type": "VARCHAR"}],
-                "rows": 0,
-            }
-        ],
-    }
-
-
-def _sidecar_with_record_roles() -> dict[str, object]:
-    """Sidecar carrying a record_roles block (actor + bare-string kinds)."""
-    sidecar = _minimal_sidecar()
-    sidecar["record_roles"] = {
-        "actor": {"trip": "fact", "visit": "fact", "staff": "dimension"},
-        "entity": "dimension",
-        "asset": "fact",
-    }
-    return sidecar
-
+from ._emit_helpers import MINIMAL_TYPES, write_minimal_emit
 
 # ---------------------------------------------------------------------------
-# Emit: record_roles absent
+# Emit: types registry passthrough
 # ---------------------------------------------------------------------------
 
 
-def test_emit_record_roles_none_when_absent(tmp_path: Path) -> None:
-    """emit.sidecar.record_roles() is None when the sidecar has no record_roles block."""
-    emit_dir = write_emit(tmp_path, sidecar=_minimal_sidecar())
+def test_emit_types_lists_declared_types(tmp_path: Path) -> None:
+    """emit.sidecar.types() names exactly the emit's declared types."""
+    emit_dir = write_minimal_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        assert emit.sidecar.record_roles() is None
+        assert tuple(emit.sidecar.types()) == tuple(decl.name for decl in MINIMAL_TYPES)
 
 
-# ---------------------------------------------------------------------------
-# Emit: record_roles present
-# ---------------------------------------------------------------------------
-
-
-def test_emit_record_roles_returns_record_roles_instance(tmp_path: Path) -> None:
-    """emit.sidecar.record_roles() returns a RecordRoles when the block is present."""
-    emit_dir = write_emit(tmp_path, sidecar=_sidecar_with_record_roles())
+def test_emit_types_returns_type_entry_instances(tmp_path: Path) -> None:
+    """emit.sidecar.types() maps each declared type to a TypeEntry carrying its role."""
+    emit_dir = write_minimal_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        rr = emit.sidecar.record_roles()
-        assert isinstance(rr, RecordRoles)
+        types = emit.sidecar.types()
+        for decl in MINIMAL_TYPES:
+            entry = types[decl.name]
+            assert isinstance(entry, TypeEntry)
+            assert entry.role == decl.role

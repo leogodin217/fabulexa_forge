@@ -3,90 +3,121 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import duckdb
-from _support.sidecar_builder import identity_column
+from _support.sidecar_builder import (
+    Defect,
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    write_emit,
+)
 
-from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.reader.emit import open_emit
 
-from ._emit_helpers import write_emit
-
-# The records-table positional prefix through record_index (fork_path,
-# record_id, lifecycle tail, record_index) -- kind-independent, so it is
-# reused verbatim for records__patient and records__nurse alike.
-_RECORDS_PATIENT_STATUS_DDL = (
-    "CREATE TABLE records__patient "
-    "(fork_path VARCHAR, record_id VARCHAR, created_sim_time BIGINT, "
-    "active BOOLEAN, deactivated_at BIGINT, last_mutation_sim_time BIGINT, "
-    "record_index BIGINT, prop__status VARCHAR)"
-)
-
-_RECORDS_NURSE_NAME_DDL = (
-    "CREATE TABLE records__nurse "
-    "(fork_path VARCHAR, record_id VARCHAR, created_sim_time BIGINT, "
-    "active BOOLEAN, deactivated_at BIGINT, last_mutation_sim_time BIGINT, "
-    "record_index BIGINT, prop__name VARCHAR)"
-)
-
-_RECORDS_PATIENT_ZPROP_DDL = (
-    "CREATE TABLE records__patient "
-    "(fork_path VARCHAR, record_id VARCHAR, created_sim_time BIGINT, "
-    "active BOOLEAN, deactivated_at BIGINT, last_mutation_sim_time BIGINT, "
-    "record_index BIGINT, prop__z_prop VARCHAR)"
-)
+if TYPE_CHECKING:
+    import duckdb
 
 
-def _records_prefix() -> list[dict[str, object]]:
-    """The records-table positional prefix through record_index."""
-    return [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-    ]
+def _tracked_prop(name: str, history_tracked: bool) -> dict[str, object]:
+    """A VARCHAR prop__ column with the temporal pair its SCD flag implies."""
+    return prop_column(
+        f"prop__{name}",
+        "VARCHAR",
+        history_tracked=history_tracked,
+        temporal_class="tracked" if history_tracked else "constant",
+    )
 
 
-def _sidecar_with_history_tracked(with_flag: bool) -> dict[str, object]:
-    """Build a sidecar whose records__patient table carries or omits history_tracked."""
-    prop_col: dict[str, object] = {
-        "name": "prop__status",
-        "type": "VARCHAR",
-    }
-    if with_flag:
-        prop_col["history_tracked"] = True
+def _kind(name: str, *properties: dict[str, object]) -> TypeDecl:
+    """A listed dimension type carrying the given prop__ columns."""
+    return TypeDecl(
+        name=name,
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=properties,
+    )
 
+
+def _history_row(kind: str, prop: str, sim_time: int, value: str) -> dict[str, object]:
+    """One trunk history row for (kind, prop) on record r001."""
     return {
-        "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-        "tables": [
-            {
-                "name": "firings",
-                "category": "fixed",
-                "columns": [
-                    {"name": "fork_path", "type": "VARCHAR"},
-                    {"name": "sim_time", "type": "BIGINT"},
-                ],
-                "rows": 0,
-            },
-            {
-                "name": "records__patient",
-                "category": "records",
-                "record_kind": "patient",
-                "columns": [*_records_prefix(), prop_col],
-                "rows": 0,
-            },
-        ],
+        "fork_path": "trunk",
+        "kind": kind,
+        "record_id": "r001",
+        "property": prop,
+        "sim_time": sim_time,
+        "value": value,
     }
+
+
+def _strip_history_tracked(sidecar: dict[str, object]) -> dict[str, object]:
+    """Drop history_tracked from every column: an emit predating the flag."""
+    tables = sidecar["tables"]
+    assert isinstance(tables, list)
+    for table in tables:
+        for column in table["columns"]:
+            column.pop("history_tracked", None)
+    return sidecar
+
+
+_HISTORY_TRACKED_ABSENT = Defect(
+    name="history_tracked_absent", sidecar=_strip_history_tracked
+)
+"""No column carries history_tracked — the flag predates this emit."""
+
+
+def _drop_history_from_sidecar(sidecar: dict[str, object]) -> dict[str, object]:
+    """Remove the history table from the sidecar's table list."""
+    tables = sidecar["tables"]
+    assert isinstance(tables, list)
+    sidecar["tables"] = [t for t in tables if t["name"] != "history"]
+    return sidecar
+
+
+def _drop_history_from_database(conn: duckdb.DuckDBPyConnection) -> None:
+    """Drop the history table from run.duckdb."""
+    conn.execute("DROP TABLE history")
+
+
+_HISTORY_TABLE_ABSENT = Defect(
+    name="history_table_absent",
+    sidecar=_drop_history_from_sidecar,
+    database=_drop_history_from_database,
+)
+"""Neither the sidecar nor run.duckdb carries the history table."""
+
+
+def _write_patient_emit(
+    dest: Path,
+    *,
+    history_tracked: bool,
+    history: list[dict[str, object]] | None = None,
+    defect: Defect | None = None,
+) -> Path:
+    """Write an emit whose records__patient table carries prop__status.
+
+    Args:
+        dest: The emit directory.
+        history_tracked: prop__status's SCD flag.
+        history: The history rows; None writes no history rows.
+        defect: The one named defect to apply, if any.
+
+    Returns:
+        dest.
+    """
+    write_emit(
+        dest,
+        types=(_kind("patient", _tracked_prop("status", history_tracked)),),
+        rows={"history": history if history is not None else []},
+        defect=defect,
+    )
+    return dest
 
 
 def test_column_spec_history_tracked_true(tmp_path: Path) -> None:
     """ColumnSpec.history_tracked is True when the column declares history_tracked: true."""
-    sidecar = _sidecar_with_history_tracked(with_flag=True)
-    emit_dir = write_emit(tmp_path, sidecar=sidecar)
+    emit_dir = _write_patient_emit(tmp_path, history_tracked=True)
     with open_emit(emit_dir) as emit:
         cols = emit.sidecar.columns("records__patient")
         prop_col = next(c for c in cols if c.name == "prop__status")
@@ -95,12 +126,7 @@ def test_column_spec_history_tracked_true(tmp_path: Path) -> None:
 
 def test_column_spec_history_tracked_false(tmp_path: Path) -> None:
     """ColumnSpec.history_tracked is False when the column declares history_tracked: false."""
-    sidecar = _sidecar_with_history_tracked(with_flag=True)
-    # Overwrite the prop_col to use False
-    records_table = sidecar["tables"][1]  # type: ignore[index]
-    prop_col = records_table["columns"][-1]  # type: ignore[index]
-    prop_col["history_tracked"] = False  # type: ignore[index]
-    emit_dir = write_emit(tmp_path, sidecar=sidecar)
+    emit_dir = _write_patient_emit(tmp_path, history_tracked=False)
     with open_emit(emit_dir) as emit:
         cols = emit.sidecar.columns("records__patient")
         prop_col_spec = next(c for c in cols if c.name == "prop__status")
@@ -109,8 +135,9 @@ def test_column_spec_history_tracked_false(tmp_path: Path) -> None:
 
 def test_column_spec_history_tracked_none_when_absent(tmp_path: Path) -> None:
     """ColumnSpec.history_tracked is None when the column does not declare the field."""
-    sidecar = _sidecar_with_history_tracked(with_flag=False)
-    emit_dir = write_emit(tmp_path, sidecar=sidecar)
+    emit_dir = _write_patient_emit(
+        tmp_path, history_tracked=True, defect=_HISTORY_TRACKED_ABSENT
+    )
     with open_emit(emit_dir) as emit:
         cols = emit.sidecar.columns("records__patient")
         prop_col = next(c for c in cols if c.name == "prop__status")
@@ -121,8 +148,7 @@ def test_history_tracked_available_true_when_any_column_has_flag(
     tmp_path: Path,
 ) -> None:
     """Sidecar.history_tracked_available() returns True when any column carries the flag."""
-    sidecar = _sidecar_with_history_tracked(with_flag=True)
-    emit_dir = write_emit(tmp_path, sidecar=sidecar)
+    emit_dir = _write_patient_emit(tmp_path, history_tracked=True)
     with open_emit(emit_dir) as emit:
         assert emit.sidecar.history_tracked_available() is True
 
@@ -131,8 +157,9 @@ def test_history_tracked_available_false_when_no_column_has_flag(
     tmp_path: Path,
 ) -> None:
     """Sidecar.history_tracked_available() returns False when no column carries the flag."""
-    sidecar = _sidecar_with_history_tracked(with_flag=False)
-    emit_dir = write_emit(tmp_path, sidecar=sidecar)
+    emit_dir = _write_patient_emit(
+        tmp_path, history_tracked=True, defect=_HISTORY_TRACKED_ABSENT
+    )
     with open_emit(emit_dir) as emit:
         assert emit.sidecar.history_tracked_available() is False
 
@@ -141,15 +168,7 @@ def test_history_tracked_passes_validate_c1(tmp_path: Path) -> None:
     """A sidecar with history_tracked columns passes C1 conformance (re-vendored schema)."""
     from fabulexa_forge.reader.conformance import validate
 
-    sidecar = _sidecar_with_history_tracked(with_flag=True)
-    emit_dir = write_emit(
-        tmp_path,
-        sidecar=sidecar,
-        db_tables={
-            "firings": "CREATE TABLE firings (fork_path VARCHAR, sim_time BIGINT)",
-            "records__patient": _RECORDS_PATIENT_STATUS_DDL,
-        },
-    )
+    emit_dir = _write_patient_emit(tmp_path, history_tracked=True)
     with open_emit(emit_dir) as emit:
         report = validate(emit)
     check_map = {r.check: r for r in report.results}
@@ -161,95 +180,16 @@ def test_history_tracked_passes_validate_c1(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _build_c11_sidecar(
-    prop_history_tracked: bool | None,
-    include_history_table: bool = True,
-) -> dict[str, object]:
-    """Build a sidecar for C11 testing.
-
-    Args:
-        prop_history_tracked: The history_tracked value for prop__status.
-            None means omit the field (predates the attribute).
-        include_history_table: Whether to include the history table in the sidecar.
-    """
-    prop_col: dict[str, object] = {
-        "name": "prop__status",
-        "type": "VARCHAR",
-    }
-    if prop_history_tracked is not None:
-        prop_col["history_tracked"] = prop_history_tracked
-
-    tables: list[dict[str, object]] = [
-        {
-            "name": "firings",
-            "category": "fixed",
-            "columns": [
-                {"name": "fork_path", "type": "VARCHAR"},
-                {"name": "sim_time", "type": "BIGINT"},
-            ],
-            "rows": 0,
-        },
-        {
-            "name": "records__patient",
-            "category": "records",
-            "record_kind": "patient",
-            "columns": [*_records_prefix(), prop_col],
-            "rows": 0,
-        },
-    ]
-    if include_history_table:
-        tables.append(
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": [
-                    {"name": "fork_path", "type": "VARCHAR"},
-                    {"name": "kind", "type": "VARCHAR"},
-                    {"name": "record_id", "type": "VARCHAR"},
-                    {"name": "property", "type": "VARCHAR"},
-                    {"name": "sim_time", "type": "BIGINT"},
-                    {"name": "value", "type": "VARCHAR"},
-                ],
-                "rows": 0,
-            }
-        )
-    return {
-        "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-        "tables": tables,
-    }
-
-
-def _insert_history_row(db_path: Path, kind: str, prop: str, value: str) -> None:
-    """Insert a history row for (kind, prop) into run.duckdb."""
-    conn = duckdb.connect(str(db_path))
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", kind, "r001", prop, 10, value],
-    )
-    conn.close()
-
-
 def test_c11_positive_tracked_col_with_history_row_passes(tmp_path: Path) -> None:
     """C11 passes when history row (kind, property) has prop__ col with history_tracked=True."""
     from fabulexa_forge.reader.conformance import run_check
 
-    sidecar = _build_c11_sidecar(prop_history_tracked=True)
-    emit_dir = write_emit(
+    # A history row for (patient, status) → prop__status must have history_tracked=True
+    emit_dir = _write_patient_emit(
         tmp_path,
-        sidecar=sidecar,
-        db_tables={
-            "firings": "CREATE TABLE firings (fork_path VARCHAR, sim_time BIGINT)",
-            "records__patient": _RECORDS_PATIENT_STATUS_DDL,
-            "history": (
-                "CREATE TABLE history "
-                "(fork_path VARCHAR, kind VARCHAR, record_id VARCHAR, "
-                "property VARCHAR, sim_time BIGINT, value VARCHAR)"
-            ),
-        },
+        history_tracked=True,
+        history=[_history_row("patient", "status", 10, "active")],
     )
-    # Insert a history row for (patient, status) → prop__status must have history_tracked=True
-    _insert_history_row(emit_dir / "run.duckdb", "patient", "status", "active")
 
     with open_emit(emit_dir) as emit:
         result = run_check(emit, "C11")
@@ -262,22 +202,13 @@ def test_c11_skip_no_history_tracked_flags(tmp_path: Path) -> None:
     from fabulexa_forge.reader.conformance import run_check
 
     # prop_history_tracked=None → omit the field → predates the attribute → skip
-    sidecar = _build_c11_sidecar(prop_history_tracked=None)
-    emit_dir = write_emit(
-        tmp_path,
-        sidecar=sidecar,
-        db_tables={
-            "firings": "CREATE TABLE firings (fork_path VARCHAR, sim_time BIGINT)",
-            "records__patient": _RECORDS_PATIENT_STATUS_DDL,
-            "history": (
-                "CREATE TABLE history "
-                "(fork_path VARCHAR, kind VARCHAR, record_id VARCHAR, "
-                "property VARCHAR, sim_time BIGINT, value VARCHAR)"
-            ),
-        },
-    )
     # Even with history rows, C11 skips because no prop__ column has history_tracked set
-    _insert_history_row(emit_dir / "run.duckdb", "patient", "status", "active")
+    emit_dir = _write_patient_emit(
+        tmp_path,
+        history_tracked=True,
+        history=[_history_row("patient", "status", 10, "active")],
+        defect=_HISTORY_TRACKED_ABSENT,
+    )
 
     with open_emit(emit_dir) as emit:
         result = run_check(emit, "C11")
@@ -290,22 +221,12 @@ def test_c11_negative_absent_prop_column(tmp_path: Path) -> None:
     from fabulexa_forge.reader.conformance import run_check
 
     # Build a sidecar with prop__status tracked, but history will have a different prop
-    sidecar = _build_c11_sidecar(prop_history_tracked=True)
-    emit_dir = write_emit(
+    # A history row for (patient, name) — prop__name is NOT in the sidecar
+    emit_dir = _write_patient_emit(
         tmp_path,
-        sidecar=sidecar,
-        db_tables={
-            "firings": "CREATE TABLE firings (fork_path VARCHAR, sim_time BIGINT)",
-            "records__patient": _RECORDS_PATIENT_STATUS_DDL,
-            "history": (
-                "CREATE TABLE history "
-                "(fork_path VARCHAR, kind VARCHAR, record_id VARCHAR, "
-                "property VARCHAR, sim_time BIGINT, value VARCHAR)"
-            ),
-        },
+        history_tracked=True,
+        history=[_history_row("patient", "name", 10, "Alice")],
     )
-    # Insert a history row for (patient, name) — prop__name is NOT in the sidecar
-    _insert_history_row(emit_dir / "run.duckdb", "patient", "name", "Alice")
 
     with open_emit(emit_dir) as emit:
         result = run_check(emit, "C11")
@@ -318,21 +239,11 @@ def test_c11_negative_flagged_false(tmp_path: Path) -> None:
     from fabulexa_forge.reader.conformance import run_check
 
     # prop__status has history_tracked=False but appears in history
-    sidecar = _build_c11_sidecar(prop_history_tracked=False)
-    emit_dir = write_emit(
+    emit_dir = _write_patient_emit(
         tmp_path,
-        sidecar=sidecar,
-        db_tables={
-            "firings": "CREATE TABLE firings (fork_path VARCHAR, sim_time BIGINT)",
-            "records__patient": _RECORDS_PATIENT_STATUS_DDL,
-            "history": (
-                "CREATE TABLE history "
-                "(fork_path VARCHAR, kind VARCHAR, record_id VARCHAR, "
-                "property VARCHAR, sim_time BIGINT, value VARCHAR)"
-            ),
-        },
+        history_tracked=False,
+        history=[_history_row("patient", "status", 10, "active")],
     )
-    _insert_history_row(emit_dir / "run.duckdb", "patient", "status", "active")
 
     with open_emit(emit_dir) as emit:
         result = run_check(emit, "C11")
@@ -347,21 +258,8 @@ def test_c11_one_directional_no_history_rows(tmp_path: Path) -> None:
     from fabulexa_forge.reader.conformance import run_check
 
     # tracked col + no history rows → one-directional; C11 passes
-    sidecar = _build_c11_sidecar(prop_history_tracked=True)
-    emit_dir = write_emit(
-        tmp_path,
-        sidecar=sidecar,
-        db_tables={
-            "firings": "CREATE TABLE firings (fork_path VARCHAR, sim_time BIGINT)",
-            "records__patient": _RECORDS_PATIENT_STATUS_DDL,
-            "history": (
-                "CREATE TABLE history "
-                "(fork_path VARCHAR, kind VARCHAR, record_id VARCHAR, "
-                "property VARCHAR, sim_time BIGINT, value VARCHAR)"
-            ),
-        },
-    )
-    # No history rows inserted → C11 has nothing to check → passes
+    # No history rows written → C11 has nothing to check → passes
+    emit_dir = _write_patient_emit(tmp_path, history_tracked=True)
 
     with open_emit(emit_dir) as emit:
         result = run_check(emit, "C11")
@@ -379,16 +277,9 @@ def test_c11_skip_when_history_table_absent(tmp_path: Path) -> None:
     """
     from fabulexa_forge.reader.conformance import run_check
 
-    # Use include_history_table=False so neither the sidecar nor the DuckDB has history
-    sidecar = _build_c11_sidecar(prop_history_tracked=True, include_history_table=False)
-    emit_dir = write_emit(
-        tmp_path,
-        sidecar=sidecar,
-        db_tables={
-            "firings": "CREATE TABLE firings (fork_path VARCHAR, sim_time BIGINT)",
-            "records__patient": _RECORDS_PATIENT_STATUS_DDL,
-            # history table intentionally absent
-        },
+    # Neither the sidecar nor the DuckDB has history
+    emit_dir = _write_patient_emit(
+        tmp_path, history_tracked=True, defect=_HISTORY_TABLE_ABSENT
     )
     with open_emit(emit_dir) as emit:
         result = run_check(emit, "C11")
@@ -411,84 +302,25 @@ def test_c11_multiple_kinds_partial_failure(tmp_path: Path) -> None:
     """
     from fabulexa_forge.reader.conformance import run_check
 
-    sidecar: dict[str, object] = {
-        "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-        "tables": [
-            {
-                "name": "firings",
-                "category": "fixed",
-                "columns": [
-                    {"name": "fork_path", "type": "VARCHAR"},
-                    {"name": "sim_time", "type": "BIGINT"},
-                ],
-                "rows": 0,
-            },
-            {
-                "name": "records__patient",
-                "category": "records",
-                "record_kind": "patient",
-                "columns": [
-                    *_records_prefix(),
-                    # prop__status is tracked and will have a matching history row
-                    {
-                        "name": "prop__status",
-                        "type": "VARCHAR",
-                        "history_tracked": True,
-                    },
-                ],
-                "rows": 0,
-            },
-            {
-                "name": "records__nurse",
-                "category": "records",
-                "record_kind": "nurse",
-                "columns": [
-                    *_records_prefix(),
-                    # prop__name is tracked but history will reference prop__score (absent)
-                    {
-                        "name": "prop__name",
-                        "type": "VARCHAR",
-                        "history_tracked": True,
-                    },
-                ],
-                "rows": 0,
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": [
-                    {"name": "fork_path", "type": "VARCHAR"},
-                    {"name": "kind", "type": "VARCHAR"},
-                    {"name": "record_id", "type": "VARCHAR"},
-                    {"name": "property", "type": "VARCHAR"},
-                    {"name": "sim_time", "type": "BIGINT"},
-                    {"name": "value", "type": "VARCHAR"},
-                ],
-                "rows": 0,
-            },
-        ],
-    }
-    emit_dir = write_emit(
+    write_emit(
         tmp_path,
-        sidecar=sidecar,
-        db_tables={
-            "firings": "CREATE TABLE firings (fork_path VARCHAR, sim_time BIGINT)",
-            "records__patient": _RECORDS_PATIENT_STATUS_DDL,
-            "records__nurse": _RECORDS_NURSE_NAME_DDL,
-            "history": (
-                "CREATE TABLE history "
-                "(fork_path VARCHAR, kind VARCHAR, record_id VARCHAR, "
-                "property VARCHAR, sim_time BIGINT, value VARCHAR)"
-            ),
+        types=(
+            # prop__status is tracked and will have a matching history row
+            _kind("patient", _tracked_prop("status", True)),
+            # prop__name is tracked but history will reference prop__score (absent)
+            _kind("nurse", _tracked_prop("name", True)),
+        ),
+        rows={
+            "history": [
+                # patient.status passes: prop__status is in sidecar with history_tracked=True
+                _history_row("patient", "status", 10, "active"),
+                # nurse.score fails: prop__score is absent from the sidecar for records__nurse
+                _history_row("nurse", "score", 10, "95"),
+            ]
         },
     )
-    # patient.status passes: prop__status is in sidecar with history_tracked=True
-    _insert_history_row(emit_dir / "run.duckdb", "patient", "status", "active")
-    # nurse.score fails: prop__score is absent from the sidecar for records__nurse
-    _insert_history_row(emit_dir / "run.duckdb", "nurse", "score", "95")
 
-    with open_emit(emit_dir) as emit:
+    with open_emit(tmp_path) as emit:
         result = run_check(emit, "C11")
 
     # C11 must fail overall — the nurse kind has a violation
@@ -507,77 +339,20 @@ def test_c11_message_order_deterministic(tmp_path: Path) -> None:
     """C11 emits failure messages in sorted (kind, property) order."""
     from fabulexa_forge.reader.conformance import run_check
 
-    # Build a sidecar with prop__status tracked but no other props
-    # We'll put two history rows for different properties to test sorting
-    sidecar: dict[str, object] = {
-        "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-        "tables": [
-            {
-                "name": "firings",
-                "category": "fixed",
-                "columns": [
-                    {"name": "fork_path", "type": "VARCHAR"},
-                    {"name": "sim_time", "type": "BIGINT"},
-                ],
-                "rows": 0,
-            },
-            {
-                "name": "records__patient",
-                "category": "records",
-                "record_kind": "patient",
-                "columns": [
-                    *_records_prefix(),
-                    # Only prop__z_prop tracked; prop__a_prop absent
-                    {
-                        "name": "prop__z_prop",
-                        "type": "VARCHAR",
-                        "history_tracked": True,
-                    },
-                ],
-                "rows": 0,
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": [
-                    {"name": "fork_path", "type": "VARCHAR"},
-                    {"name": "kind", "type": "VARCHAR"},
-                    {"name": "record_id", "type": "VARCHAR"},
-                    {"name": "property", "type": "VARCHAR"},
-                    {"name": "sim_time", "type": "BIGINT"},
-                    {"name": "value", "type": "VARCHAR"},
-                ],
-                "rows": 0,
-            },
-        ],
-    }
-    emit_dir = write_emit(
+    # Only prop__z_prop tracked; two failing history rows: b_prop and a_prop
+    # both absent from sidecar
+    write_emit(
         tmp_path,
-        sidecar=sidecar,
-        db_tables={
-            "firings": "CREATE TABLE firings (fork_path VARCHAR, sim_time BIGINT)",
-            "records__patient": _RECORDS_PATIENT_ZPROP_DDL,
-            "history": (
-                "CREATE TABLE history "
-                "(fork_path VARCHAR, kind VARCHAR, record_id VARCHAR, "
-                "property VARCHAR, sim_time BIGINT, value VARCHAR)"
-            ),
+        types=(_kind("patient", _tracked_prop("z_prop", True)),),
+        rows={
+            "history": [
+                _history_row("patient", "b_prop", 10, "x"),
+                _history_row("patient", "a_prop", 20, "y"),
+            ]
         },
     )
-    # Insert two failing history rows: b_prop and a_prop both absent from sidecar
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "patient", "r001", "b_prop", 10, "x"],
-    )
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "patient", "r001", "a_prop", 20, "y"],
-    )
-    conn.close()
 
-    with open_emit(emit_dir) as emit:
+    with open_emit(tmp_path) as emit:
         result = run_check(emit, "C11")
     assert not result.passed
     # Messages should mention a_prop before b_prop (sorted order)

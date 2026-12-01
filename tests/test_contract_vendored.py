@@ -21,7 +21,9 @@ _CONTRACT = Path(__file__).resolve().parent.parent / "contract"
 _MINIMAL_SIDECAR = {
     "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
     "surface": "published",
-    "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
+    "branches": [
+        {"fork_path": "trunk", "parent": None, "slice_at": 0, "replication": ""}
+    ],
     "tables": [
         {
             "name": "history",
@@ -30,12 +32,9 @@ _MINIMAL_SIDECAR = {
             "rows": 0,
         }
     ],
-}
-
-_RECORD_ROLES_BLOCK = {
-    "actor": {"trip": "fact", "visit": "fact", "staff": "dimension"},
-    "entity": "dimension",
-    "asset": "fact",
+    "types": {},
+    "lifecycles": {},
+    "engine_kinds": {},
 }
 
 
@@ -71,58 +70,3 @@ def test_schema_covers_supported_version() -> None:
 
     with pytest.raises(jsonschema.ValidationError):
         validator.validate({})
-
-
-# ---------------------------------------------------------------------------
-# record_roles: invalid cases
-# ---------------------------------------------------------------------------
-
-
-def test_record_roles_invalid_role_string_fails() -> None:
-    """A record_roles value outside {'dimension', 'fact'} fails schema validation."""
-    validator = _get_validator()
-    bad_roles = {**_RECORD_ROLES_BLOCK, "entity": "unknown_role"}
-    sidecar = {**_MINIMAL_SIDECAR, "record_roles": bad_roles}
-    with pytest.raises(jsonschema.ValidationError):
-        validator.validate(sidecar)
-
-
-def test_record_roles_value_as_integer_fails() -> None:
-    """A record_roles value that is neither a string nor an object fails validation."""
-    validator = _get_validator()
-    bad_roles = {"entity": 42}
-    sidecar = {**_MINIMAL_SIDECAR, "record_roles": bad_roles}
-    with pytest.raises(jsonschema.ValidationError):
-        validator.validate(sidecar)
-
-
-def test_record_roles_actor_sub_type_invalid_role_fails() -> None:
-    """An actor sub-type with a role outside {'dimension', 'fact'} fails validation."""
-    validator = _get_validator()
-    bad_roles = {"actor": {"trip": "bad_role"}, "entity": "dimension"}
-    sidecar = {**_MINIMAL_SIDECAR, "record_roles": bad_roles}
-    with pytest.raises(jsonschema.ValidationError):
-        validator.validate(sidecar)
-
-
-# ---------------------------------------------------------------------------
-# sub_type_columns: invalid cases
-# ---------------------------------------------------------------------------
-
-
-def test_sub_type_columns_non_string_column_fails() -> None:
-    """A column entry that is not a string fails schema validation."""
-    validator = _get_validator()
-    bad = {"actor": {"staff": ["prop__doctor", 42]}}
-    sidecar = {**_MINIMAL_SIDECAR, "sub_type_columns": bad}
-    with pytest.raises(jsonschema.ValidationError):
-        validator.validate(sidecar)
-
-
-def test_sub_type_columns_empty_sub_type_map_fails() -> None:
-    """A kind mapping to an empty sub-type object fails (minProperties: 1)."""
-    validator = _get_validator()
-    bad = {"actor": {}}
-    sidecar = {**_MINIMAL_SIDECAR, "sub_type_columns": bad}
-    with pytest.raises(jsonschema.ValidationError):
-        validator.validate(sidecar)

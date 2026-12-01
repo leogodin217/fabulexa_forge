@@ -16,15 +16,15 @@ from pathlib import Path
 
 import duckdb
 import pytest
-from _support.sidecar_builder import UNSUPPORTED_VERSION_SENTINEL
+from _support.sidecar_builder import UNSUPPORTED_VERSION_SENTINEL, Defect
 from _support.sidecar_builder import write_emit as write_sidecar
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.datasets.models import DatasetEntry, DatasetManifest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from reader._emit_helpers import _minimal_sidecar  # noqa: E402
-from reader._emit_helpers import write_emit as write_reader_emit  # noqa: E402
+from reader._emit_helpers import MINIMAL_TYPES  # noqa: E402
+from reader._emit_helpers import write_minimal_emit as write_reader_emit  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _TOOL_PATH = _REPO_ROOT / "tools" / "build_dataset_pack.py"
@@ -125,9 +125,10 @@ def _write_unsupported_version_example(
     bundle_dir.mkdir(parents=True)
     write_sidecar(
         bundle_dir,
-        tables=_minimal_sidecar()["tables"],  # type: ignore[arg-type]
+        types=MINIMAL_TYPES,
+        rows={},
+        defect=Defect(name="unsupported_version", schema_valid=False),
         base_format_version=UNSUPPORTED_VERSION_SENTINEL,
-        schema_valid=False,
     )
     duckdb.connect(str(bundle_dir / "run.duckdb")).close()
     (bundle_dir / "ATLAS.md").write_text("# Atlas\n", encoding="utf-8")

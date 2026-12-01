@@ -5,66 +5,50 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from _support.sidecar_builder import identity_column, prop_column
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 
-from ._emit_helpers import write_emit
+from ._emit_helpers import write_minimal_emit
 
 
 def _emit_with_data(tmp_path: Path) -> Path:
     """Write a minimal emit with a records__thing table containing one row."""
-    from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
-
-    sidecar = {
-        "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-        "tables": [
-            {
-                "name": "firings",
-                "category": "fixed",
-                "columns": [
-                    {"name": "fork_path", "type": "VARCHAR"},
-                    {"name": "sim_time", "type": "BIGINT"},
-                ],
-                "rows": 0,
-            },
-            {
-                "name": "records__thing",
-                "category": "records",
-                "record_kind": "thing",
-                "columns": [
-                    identity_column("fork_path", "VARCHAR"),
-                    identity_column("record_id", "VARCHAR"),
-                    {"name": "created_sim_time", "type": "BIGINT"},
-                    {"name": "active", "type": "BOOLEAN"},
-                    {"name": "deactivated_at", "type": "BIGINT"},
-                    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-                    identity_column("record_index", "BIGINT"),
-                    prop_column(
-                        "prop__name",
-                        "VARCHAR",
-                        history_tracked=False,
-                        temporal_class="constant",
-                    ),
-                ],
-                "rows": 1,
-            },
-        ],
-    }
-    db_tables = {
-        "firings": "CREATE TABLE firings (fork_path VARCHAR, sim_time BIGINT)",
-        "records__thing": (
-            "CREATE TABLE records__thing AS "
-            "SELECT 'trunk' AS fork_path, 'id1' AS record_id, "
-            "0 AS created_sim_time, TRUE AS active, "
-            "CAST(NULL AS BIGINT) AS deactivated_at, "
-            "CAST(NULL AS BIGINT) AS last_mutation_sim_time, "
-            "0 AS record_index, 'alpha' AS prop__name"
+    thing = TypeDecl(
+        name="thing",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(
+            prop_column(
+                "prop__name",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
         ),
-    }
-    return write_emit(tmp_path, sidecar=sidecar, db_tables=db_tables)
+    )
+    write_emit(
+        tmp_path,
+        types=(thing,),
+        rows={
+            "records__thing": [
+                {
+                    "fork_path": "trunk",
+                    "record_id": "id1",
+                    "created_sim_time": 0,
+                    "active": True,
+                    "deactivated_at": None,
+                    "last_mutation_sim_time": None,
+                    "record_index": 0,
+                    "origin": "listed",
+                    "origin_number": 0,
+                    "prop__name": "alpha",
+                }
+            ]
+        },
+    )
+    return tmp_path
 
 
 def test_query_arrow_returns_pyarrow_table(tmp_path: Path) -> None:
@@ -120,7 +104,7 @@ def test_query_arrow_cast_null_is_typed(tmp_path: Path) -> None:
 
 def test_query_arrow_non_read_statement_raises(tmp_path: Path) -> None:
     """A non-read statement (DML/DDL) raises RunDatabaseError."""
-    emit_dir = write_emit(tmp_path)
+    emit_dir = write_minimal_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         with pytest.raises(RunDatabaseError):
             emit.query_arrow("CREATE TABLE x (a INTEGER)", ())

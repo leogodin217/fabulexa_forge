@@ -10,10 +10,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
-from _support.sidecar_builder import identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    identity_column,
+    prop_column,
+    write_emit,
+)
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.errors import ExportError
@@ -26,6 +30,8 @@ from fabulexa_forge.reader.relations import (
     distinct_prop_values,
 )
 from fabulexa_forge.reader.sidecar import Sidecar
+
+from ._emit_helpers import write_minimal_emit
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -75,27 +81,6 @@ def _make_sidecar_raw(
 def _make_sidecar(extra_tables: list[dict[str, object]] | None = None) -> Sidecar:
     """Build a minimal Sidecar for unit tests."""
     return Sidecar.from_raw(_make_sidecar_raw(extra_tables))
-
-
-def _write_emit(
-    tmp_path: Path,
-    sidecar_raw: dict[str, object],
-    db_tables: dict[str, str] | None = None,
-) -> Path:
-    """Write a base.json + run.duckdb pair into tmp_path."""
-    _write_sidecar(
-        tmp_path,
-        tables=sidecar_raw["tables"],  # type: ignore[arg-type]
-        branches=sidecar_raw["branches"],  # type: ignore[arg-type]
-        base_format_version=sidecar_raw["base_format_version"],  # type: ignore[arg-type]
-    )
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    if db_tables:
-        for ddl in db_tables.values():
-            conn.execute(ddl)
-    conn.close()
-    return tmp_path
 
 
 # ---------------------------------------------------------------------------
@@ -544,7 +529,7 @@ def test_membership_relation_missing_table_raises() -> None:
 
 def _build_records_emit(
     tmp_path: Path,
-    rows: list[tuple[str, str, str]],
+    rows: list[tuple[str, str, str | None]],
     col_type: str = "VARCHAR",
 ) -> Path:
     """Write an emit with a records__entity table having a prop__code column.
@@ -557,49 +542,32 @@ def _build_records_emit(
     Returns:
         tmp_path.
     """
-    entity_cols: list[dict[str, object]] = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-        {"name": "prop__code", "type": col_type},
+    entity = TypeDecl(
+        name="entity",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(
+            prop_column(
+                "prop__code", col_type, history_tracked=False, temporal_class="constant"
+            ),
+        ),
+    )
+    records = [
+        {
+            "fork_path": fork_p,
+            "record_id": rec_id,
+            "created_sim_time": 0,
+            "active": True,
+            "deactivated_at": None,
+            "last_mutation_sim_time": 0,
+            "record_index": idx,
+            "origin": "listed",
+            "origin_number": idx,
+            "prop__code": val,
+        }
+        for idx, (fork_p, rec_id, val) in enumerate(rows)
     ]
-    sidecar_raw = _make_sidecar_raw(
-        [
-            {
-                "name": "records__entity",
-                "category": "records",
-                "record_kind": "entity",
-                "columns": entity_cols,
-                "rows": len(rows),
-            }
-        ]
-    )
-    db_ddl = (
-        f'CREATE TABLE "records__entity" '
-        f'("fork_path" VARCHAR, "record_id" VARCHAR, "created_sim_time" BIGINT, '
-        f'"active" BOOLEAN, "deactivated_at" BIGINT, '
-        f'"last_mutation_sim_time" BIGINT, "record_index" BIGINT, '
-        f'"prop__code" {col_type})'
-    )
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(db_ddl)
-    for idx, (fork_p, rec_id, val) in enumerate(rows):
-        conn.execute(
-            'INSERT INTO "records__entity" VALUES (?, ?, 0, true, NULL, 0, ?, ?)',
-            [fork_p, rec_id, idx, val],
-        )
-    conn.close()
-    _write_sidecar(
-        tmp_path,
-        tables=sidecar_raw["tables"],  # type: ignore[arg-type]
-        branches=sidecar_raw["branches"],  # type: ignore[arg-type]
-        base_format_version=sidecar_raw["base_format_version"],  # type: ignore[arg-type]
-    )
+    write_emit(tmp_path, types=(entity,), rows={"records__entity": records})
     return tmp_path
 
 
@@ -625,16 +593,9 @@ def test_distinct_prop_values_excludes_null(tmp_path: Path) -> None:
         [
             ("trunk", "e001", "consultant"),
             ("trunk", "e002", "nurse"),
+            ("trunk", "e003", None),
         ],
     )
-    # Insert a row with NULL
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, 0, true, NULL, 0, ?, NULL)',
-        ["trunk", "e003", 2],
-    )
-    conn.close()
     with open_emit(emit_dir) as emit:
         values = distinct_prop_values(emit, "entity", "code")
     assert None not in values
@@ -658,16 +619,8 @@ def test_distinct_prop_values_deduplicates(tmp_path: Path) -> None:
 
 def test_distinct_prop_values_missing_table_raises(tmp_path: Path) -> None:
     """distinct_prop_values raises TableNotFoundError for unknown kind."""
-    # Write a minimal emit with no records tables
-    sidecar_raw = _make_sidecar_raw()
-    db_path = tmp_path / "run.duckdb"
-    duckdb.connect(str(db_path)).close()
-    _write_sidecar(
-        tmp_path,
-        tables=sidecar_raw["tables"],  # type: ignore[arg-type]
-        branches=sidecar_raw["branches"],  # type: ignore[arg-type]
-        base_format_version=sidecar_raw["base_format_version"],  # type: ignore[arg-type]
-    )
+    # Write a minimal emit with no records__missing table
+    write_minimal_emit(tmp_path)
     with open_emit(tmp_path) as emit:
         with pytest.raises(TableNotFoundError, match="records__missing"):
             distinct_prop_values(emit, "missing", "code")
