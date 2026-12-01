@@ -6,9 +6,8 @@ mapping. Pure Python — no files, no DuckDB.
 
 from __future__ import annotations
 
-import itertools
 from dataclasses import dataclass
-from typing import Literal, Mapping, Sequence, cast, get_args
+from typing import Literal, Mapping, cast, get_args
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.reader._enum_domains import parse_enum_domains_glossed
@@ -797,7 +796,6 @@ class BranchCensus:
 
     table_rows: Mapping[str, int]
     history_series: Mapping[str, Mapping[str, SeriesCensus]]
-    sub_type_rows: Mapping[str, Mapping[str, int]]
 
 
 def _parse_count_map(raw: object) -> dict[str, int]:
@@ -869,253 +867,10 @@ def _parse_row_census(raw: object, fork_path: str) -> BranchCensus | None:
     branch = raw.get(fork_path)
     if not isinstance(branch, dict):
         return None
-    sub_type_raw = branch.get("sub_type_rows")
-    sub_type_rows = (
-        {
-            kind: _parse_count_map(split)
-            for kind, split in sub_type_raw.items()
-            if isinstance(split, dict)
-        }
-        if isinstance(sub_type_raw, dict)
-        else {}
-    )
     return BranchCensus(
         table_rows=_parse_count_map(branch.get("table_rows")),
         history_series=_parse_history_series(branch.get("history_series")),
-        sub_type_rows=sub_type_rows,
     )
-
-
-@dataclass(frozen=True)
-class RecordRoles:
-    """Typed view of the sidecar `record_roles` registry.
-
-    Wraps the per-kind warehouse-role taxonomy from `base.json`. Each kind maps
-    either to a bare role string ("dimension" or "fact") or, for an
-    object-valued kind (today only `actor`), to a {sub_type: role} object. The
-    view owns the contract's asymmetric read rule so no consumer re-derives the
-    object-vs-string branch (reader-first). Built from the sidecar; never
-    re-exported from a producer type.
-    """
-
-    # _registry stores either a str (bare role) or dict[str, str] (sub_type -> role)
-    _registry: Mapping[str, str | Mapping[str, str]]
-
-    def kinds(self) -> tuple[str, ...]:
-        """The registered kind names.
-
-        Returns:
-            Kind names in sidecar order — which the contract guarantees is
-            lexicographic. The accessor trusts that order rather than
-            re-sorting defensively (faithful read).
-        """
-        return tuple(self._registry.keys())
-
-    def is_subtyped(self, kind: str) -> bool:
-        """Whether a kind's role is resolved per sub-type.
-
-        A caller uses this to decide whether it must read the row's
-        `prop__<kind>_type` discriminator before resolving a role.
-
-        Args:
-            kind: A records-category kind name.
-
-        Returns:
-            True iff `record_roles[kind]` is an object keyed by sub-type; False
-            iff it is a bare role string.
-
-        Raises:
-            KeyError: `kind` is not in the registry.
-        """
-        entry = self._registry[kind]  # raises KeyError when absent
-        return isinstance(entry, Mapping)
-
-    def sub_types(self, kind: str) -> tuple[str, ...]:
-        """The declared sub-types for an object-valued (subtyped) kind.
-
-        Args:
-            kind: A records-category kind name.
-
-        Returns:
-            Sub-type names in registry/declaration order.
-
-        Raises:
-            KeyError: `kind` is not in the registry.
-            ValueError: `kind` is a bare-string (non-subtyped) kind and has no
-                enumerable sub-types.
-        """
-        entry = self._registry[kind]  # raises KeyError when absent
-        if not isinstance(entry, Mapping):
-            raise ValueError(
-                f"kind '{kind}' is a bare-string kind; it has no enumerable sub-types"
-            )
-        return tuple(entry.keys())
-
-    def role_of(self, kind: str, sub_type: str | None) -> str:
-        """Resolve a kind (and its sub-type, when object-valued) to a warehouse role.
-
-        Args:
-            kind: A records-category kind name.
-            sub_type: The row's sub-type discriminator value
-                (`prop__<kind>_type`) when `kind` is object-valued; None for a
-                bare-string kind. For a bare-string kind any value is ignored;
-                for an object-valued kind a non-None declared sub-type is
-                required.
-
-        Returns:
-            "dimension" or "fact".
-
-        Raises:
-            KeyError: `kind` is not in the registry, or `kind` is object-valued
-                and `sub_type` is not one of its declared sub-types.
-            ValueError: `kind` is object-valued and `sub_type` is None.
-        """
-        entry = self._registry[kind]  # raises KeyError when absent
-        if isinstance(entry, Mapping):
-            if sub_type is None:
-                raise ValueError(
-                    f"kind '{kind}' is object-valued; sub_type must not be None"
-                )
-            return entry[sub_type]  # raises KeyError when sub_type not declared
-        return entry
-
-
-def _parse_record_roles(raw: object) -> RecordRoles | None:
-    """Parse the optional record_roles block from the sidecar.
-
-    Args:
-        raw: The raw record_roles value from the sidecar (may be absent/None).
-
-    Returns:
-        A RecordRoles if the record_roles key is present and is a dict, None
-        when the key is absent or not a mapping. Lenient parse — structural
-        diagnosis is C1's job.
-    """
-    if not isinstance(raw, dict):
-        return None
-    registry: dict[str, str | dict[str, str]] = {}
-    for kind, value in raw.items():
-        if isinstance(value, str):
-            registry[kind] = value
-        elif isinstance(value, dict):
-            sub_map: dict[str, str] = {
-                k: v for k, v in value.items() if isinstance(v, str)
-            }
-            registry[kind] = sub_map
-    return RecordRoles(_registry=registry)
-
-
-@dataclass(frozen=True)
-class SubTypeColumns:
-    """Typed view of the sidecar `sub_type_columns` partition.
-
-    Wraps the per-sub-type declared-column partition from `base.json`: a nested
-    `{kind: {sub_type: (column-name, ...)}}` naming, for each sub-typed records
-    kind, the value columns (`prop__<name>`, plus `ref_index__<name>` for
-    reference-typed properties) each declared sub-type owns. It is the
-    NULL-disambiguation surface — a NULL in a column the row's sub-type does not
-    own is *structurally inapplicable*, not merely unrecorded. Declared
-    applicability (intent, not observation), like `enum_domains`; slice-stable.
-    The kind-wide discriminator `prop__<kind>_type` belongs to no sub-type's
-    list (contract carve-out). Built from the sidecar; never re-exported from a
-    producer type.
-    """
-
-    _partition: Mapping[str, Mapping[str, tuple[str, ...]]]
-
-    def kinds(self) -> tuple[str, ...]:
-        """The sub-typed kinds carried by the partition.
-
-        Returns:
-            Kind names in sidecar order — which the contract guarantees is
-            lexicographic. Trusts that order rather than re-sorting (faithful
-            read).
-        """
-        return tuple(self._partition.keys())
-
-    def sub_types(self, kind: str) -> tuple[str, ...]:
-        """The declared sub-types of a kind.
-
-        Args:
-            kind: A sub-typed records-category kind name.
-
-        Returns:
-            Sub-type names in sidecar order — every declared sub-type, never
-            narrowed to those with surviving rows (slice-stable).
-
-        Raises:
-            KeyError: `kind` is not in the partition.
-        """
-        return tuple(self._partition[kind].keys())
-
-    def columns_for(self, kind: str, sub_type: str) -> tuple[str, ...]:
-        """The value columns sub-type `sub_type` of `kind` declares.
-
-        Args:
-            kind: A sub-typed records-category kind name.
-            sub_type: A declared sub-type of `kind`.
-
-        Returns:
-            Column names in the kind's union column order (`ref_index__<name>`
-            immediately after its own `prop__<name>`). May be empty for a
-            sub-type whose declared properties are all collection-struct — the
-            key is kept, never dropped.
-
-        Raises:
-            KeyError: `kind` is not in the partition, or `sub_type` is not a
-                declared sub-type of `kind`.
-        """
-        return self._partition[kind][sub_type]
-
-
-def _parse_sub_type_columns(raw: object) -> SubTypeColumns | None:
-    """Parse the optional sub_type_columns block from the sidecar.
-
-    Args:
-        raw: The raw sub_type_columns value from the sidecar (may be
-            absent/None).
-
-    Returns:
-        A SubTypeColumns when the key is present and is a dict; None when the
-        key is absent or not a mapping. Absence (None) is deliberately
-        distinguishable from a present-but-empty per-sub-type list: a consumer
-        falls back to union-schema behaviour on None, not on an empty list.
-        Lenient parse — structural diagnosis is C1/C14's job.
-    """
-    if not isinstance(raw, dict):
-        return None
-    partition: dict[str, Mapping[str, tuple[str, ...]]] = {}
-    for kind, sub_map in raw.items():
-        if not isinstance(sub_map, dict):
-            continue
-        inner: dict[str, tuple[str, ...]] = {}
-        for sub_type, cols in sub_map.items():
-            if isinstance(cols, list):
-                inner[sub_type] = tuple(c for c in cols if isinstance(c, str))
-        partition[kind] = inner
-    return SubTypeColumns(_partition=partition)
-
-
-def _discriminator_domain(
-    enum_domains: Mapping[str, Mapping[str, tuple[str, ...]]], kind: str
-) -> tuple[str, ...]:
-    """The declared `<kind>_type` discriminator domain for `kind`, or `()`.
-
-    The `presentation_keys` builder's lookup rule
-    (`enum_domains[kind][f"{kind}_type"]`).
-
-    Args:
-        enum_domains: The sidecar's parsed enum_domains registry.
-        kind: A records-category kind name.
-
-    Returns:
-        The declared sub-type values, or `()` when `kind` carries no
-        `<kind>_type` entry.
-    """
-    kind_domains = enum_domains.get(kind)
-    if kind_domains is None:
-        return ()
-    return kind_domains.get(f"{kind}_type", ())
 
 
 @dataclass(frozen=True)
@@ -1127,8 +882,7 @@ class Gaps:
     § The presentation_keys block); digit-rendered classes only. `rate` is the
     per-step probability that a gap precedes the next value; `max` the largest
     gap size. The parameters are declarations from one producer configuration,
-    not measurements — comparison in the union-safety algebra is exact
-    equality, no tolerance.
+    not measurements.
     """
 
     rate: float
@@ -1155,174 +909,59 @@ class KeySpace:
 
 
 @dataclass(frozen=True)
-class PartitionKey:
-    """One minting declaration's key claims, scoped to its partition.
+class KeyClaim:
+    """The `key` claim of one kind's `presentation_keys` entry.
 
-    All claims range over the partition's cells, which the contract declares
-    total non-NULL (a declared partition has no NULL `presentation_id`).
+    All claims range over the kind's `presentation_id` cells, which the
+    contract declares total non-NULL.
+
+    Attributes:
+        unique_within: "emit" or "branch", verbatim.
+        branch_stable: The declared branch-stability claim.
+        slice_stable: The declared slice-stability claim.
+        key_space: The declaration's key-space identity.
     """
 
-    unique_within: Literal["emit", "branch"]
+    unique_within: str
     branch_stable: bool
     slice_stable: bool
     key_space: KeySpace
 
 
 @dataclass(frozen=True)
-class WholeColumnClaim:
-    """A whole-column key claim: a kind rollup, or an algebra-derived union.
-
-    unique_within is None when no uniqueness claim is derivable — "no
-    claim", never "not unique".
-    """
-
-    unique_within: Literal["emit", "branch"] | None
-    branch_stable: bool
-    slice_stable: bool
-
-
-@dataclass(frozen=True)
-class _KindEntry:
-    """One kind's parsed, coherent presentation_keys entry.
-
-    Exactly one of (`key`) or (`sub_types`, `rollup`) is populated —
-    `key` for a flat kind, the pair for a partitioned kind — mirroring the
-    sidecar's own flat/partitioned grammar discriminator.
-    """
-
-    key: PartitionKey | None
-    sub_types: Mapping[str, PartitionKey] | None
-    rollup: WholeColumnClaim | None
-
-
-@dataclass(frozen=True)
 class PresentationKeys:
-    """Typed view of the sidecar `presentation_keys` registry.
+    """Typed view of the sidecar `presentation_keys` block.
 
-    Verbatim carry of the per-kind key-claim block: per minting declaration
-    (per sub-type for partitioned kinds, a single entry for flat kinds), the
-    key scalars and key-space identity, plus the kind rollup for partitioned
-    kinds. Constructed only from a coherent block — `Sidecar.
-    presentation_keys()` raises rather than yield an incoherent view. Built
-    from the sidecar; never re-exported from a producer type.
+    Verbatim carry of the flat per-kind key-claim block: one `KeyClaim` per
+    kind whose records table carries `presentation_id`. Constructed only from
+    a coherent block — `Sidecar.presentation_keys()` raises rather than yield
+    an incoherent view. Built from the sidecar; never re-exported from a
+    producer type.
     """
 
-    _entries: Mapping[str, _KindEntry]
+    _claims: Mapping[str, KeyClaim]
 
     def kinds(self) -> tuple[str, ...]:
-        """The kinds carrying claims, in sidecar (lexicographic) order.
+        """Kinds carrying a presentation_id claim.
 
         Returns:
-            Kind names, verbatim order.
+            Kind names in the block's (lexicographic) order.
         """
-        return tuple(self._entries.keys())
+        return tuple(self._claims.keys())
 
-    def is_partitioned(self, kind: str) -> bool:
-        """Whether a kind's entry is per-sub-type (`sub_types`) or flat (`key`).
+    def key(self, kind: str) -> KeyClaim:
+        """The claim of one kind's minting declaration.
 
         Args:
-            kind: A kind present in the block.
+            kind: A kind in `kinds()`.
 
         Returns:
-            True iff the kind's entry carries `sub_types`.
+            The kind's claim, verbatim.
 
         Raises:
-            KeyError: `kind` is not in the block.
+            KeyError: `kind` carries no presentation_id claim.
         """
-        return self._entries[kind].sub_types is not None
-
-    def key(self, kind: str) -> PartitionKey:
-        """A flat kind's single declaration — the whole-column claim.
-
-        Args:
-            kind: A kind present in the block.
-
-        Returns:
-            The `key` entry's claims.
-
-        Raises:
-            KeyError: `kind` is not in the block.
-            ValueError: `kind` is partitioned (read `key_for` / rollup
-                instead).
-        """
-        entry = self._entries[kind]
-        if entry.key is None:
-            raise ValueError(
-                f"kind '{kind}' is partitioned; use key_for / whole_table_claim "
-                "instead of key"
-            )
-        return entry.key
-
-    def sub_types(self, kind: str) -> tuple[str, ...]:
-        """A partitioned kind's declared (minting) sub-types, sidecar order.
-
-        Every sub-type whose declaration mints, zero-row partitions included;
-        never narrowed to sub-types with surviving rows.
-
-        Args:
-            kind: A kind present in the block.
-
-        Returns:
-            Sub-type names, verbatim order.
-
-        Raises:
-            KeyError: `kind` is not in the block.
-            ValueError: `kind` is flat and has no enumerable sub-types.
-        """
-        entry = self._entries[kind]
-        if entry.sub_types is None:
-            raise ValueError(f"kind '{kind}' is flat; it has no enumerable sub-types")
-        return tuple(entry.sub_types.keys())
-
-    def key_for(self, kind: str, sub_type: str) -> PartitionKey:
-        """A partitioned kind's per-sub-type declaration.
-
-        Presence is itself a claim: every row of this sub-type carries a
-        non-NULL `presentation_id`.
-
-        Args:
-            kind: A kind present in the block.
-            sub_type: A declared sub-type of `kind`.
-
-        Returns:
-            That sub-type's claims.
-
-        Raises:
-            KeyError: `kind` is not in the block, or `sub_type` is not among
-                its declared entries (an undeclared sub-type mints nothing —
-                its cells are NULL, and it carries no claims).
-            ValueError: `kind` is flat.
-        """
-        entry = self._entries[kind]
-        if entry.sub_types is None:
-            raise ValueError(f"kind '{kind}' is flat; use key instead of key_for")
-        return entry.sub_types[sub_type]
-
-    def whole_table_claim(self, kind: str) -> WholeColumnClaim:
-        """The whole-column claim for a kind, whatever its entry shape.
-
-        The one method a consumer keying a whole-kind table reads: a flat
-        kind's `key` scalars, a partitioned kind's rollup.
-
-        Args:
-            kind: A kind present in the block.
-
-        Returns:
-            The whole-column claim; `unique_within` None when the rollup
-            derives no claim.
-
-        Raises:
-            KeyError: `kind` is not in the block.
-        """
-        entry = self._entries[kind]
-        if entry.key is not None:
-            return WholeColumnClaim(
-                unique_within=entry.key.unique_within,
-                branch_stable=entry.key.branch_stable,
-                slice_stable=entry.key.slice_stable,
-            )
-        assert entry.rollup is not None  # a partitioned entry always carries a rollup
-        return entry.rollup
+        return self._claims[kind]
 
 
 _KEY_SPACE_CLASSES: frozenset[str] = frozenset(
@@ -1330,132 +969,22 @@ _KEY_SPACE_CLASSES: frozenset[str] = frozenset(
 )
 _DIGIT_RENDERED_CLASSES: frozenset[str] = frozenset({"counter", "record_index"})
 
-#: Scalars `key_space.class` determines: (unique_within, branch_stable, slice_stable).
-_EXPECTED_SCALARS: Mapping[str, tuple[Literal["emit", "branch"], bool, bool]] = {
+#: Scalars `key_space.class` determines: (unique_within, branch_stable,
+#: slice_stable) — the contract's scalar–key-space coupling.
+_EXPECTED_SCALARS: Mapping[str, tuple[str, bool, bool]] = {
     "counter": ("emit", False, False),
-    "record_index": ("branch", True, True),
+    "record_index": ("branch", False, True),
     "uuid": ("branch", True, True),
     "record_id": ("branch", True, True),
 }
 
-
-def _digit_suffix_extends(shorter: str, longer: str) -> bool:
-    """Whether `longer` equals `shorter` plus a possibly-empty digit string."""
-    if not longer.startswith(shorter):
-        return False
-    remainder = longer[len(shorter) :]
-    return remainder == "" or remainder.isdigit()
-
-
-def _prefixes_comparable(prefix_a: str, prefix_b: str) -> bool:
-    """Whether two digit-rendered prefixes are comparable (contract § algebra).
-
-    Comparable iff one equals the other plus a possibly-empty digit string —
-    so equal prefixes are comparable. Comparable prefixes make the pair
-    union-unsafe.
-    """
-    if len(prefix_a) <= len(prefix_b):
-        return _digit_suffix_extends(prefix_a, prefix_b)
-    return _digit_suffix_extends(prefix_b, prefix_a)
-
-
-def union_safe(
-    a: KeySpace,
-    b: KeySpace,
-) -> bool:
-    """Whether two key spaces of one kind are union-safe.
-
-    The contract's normative pairwise algebra: a value collision must be
-    impossible given only the declarations. The `record_index` × `record_index`
-    row is affirmative only for identical `prefix`, `width`, `start`, and
-    `gaps` (exact equality; absent and declared gaps differ); texture never
-    rescues comparable prefixes, exactly as width never does. Kind-scoped —
-    callers must not pass entries of different kinds (the spaces make no
-    cross-kind claim, and the function cannot detect the misuse).
-
-    Args:
-        a: One declaration's key space.
-        b: Another declaration's key space, same kind.
-
-    Returns:
-        True iff the pair is union-safe per the contract's table (shared
-        injective four-parameter `record_index` space; independent `uuid`
-        draws; verbatim `record_id`; digit-rendered pairs with incomparable
-        prefixes).
-    """
-    if (
-        a.space_class == "record_index"
-        and b.space_class == "record_index"
-        and a.prefix == b.prefix
-        and a.width == b.width
-        and a.start == b.start
-        and a.gaps == b.gaps
-    ):
-        return True
-    if a.space_class == "uuid" and b.space_class == "uuid":
-        return True
-    if a.space_class == "record_id" and b.space_class == "record_id":
-        return True
-    if (
-        a.space_class in _DIGIT_RENDERED_CLASSES
-        and b.space_class in _DIGIT_RENDERED_CLASSES
-    ):
-        assert a.prefix is not None and b.prefix is not None
-        return not _prefixes_comparable(a.prefix, b.prefix)
-    return False
-
-
-def combined_claim(
-    entries: Sequence[PartitionKey],
-) -> WholeColumnClaim:
-    """The whole-column claim for a union of one kind's partitions.
-
-    The contract's combined-set derivation: pairwise-unsafe sets carry no
-    uniqueness claim; otherwise all-counter → 'emit', all-stable →
-    'branch', mixed → 'branch'; the stability pair is true/true iff every
-    member is stable-class. A singleton set's claim equals its entry's
-    scalars.
-
-    Args:
-        entries: One kind's declarations (any subset, one or more).
-
-    Returns:
-        The union's claim.
-
-    Raises:
-        ValueError: `entries` is empty — an empty union has no claim to
-            state and a caller reaching it holds a logic error.
-    """
-    if not entries:
-        raise ValueError("combined_claim requires at least one entry")
-    if len(entries) == 1:
-        only = entries[0]
-        return WholeColumnClaim(
-            unique_within=only.unique_within,
-            branch_stable=only.branch_stable,
-            slice_stable=only.slice_stable,
-        )
-    all_stable = all(entry.branch_stable for entry in entries)
-    all_counter = all(not entry.branch_stable for entry in entries)
-    pairwise_safe = all(
-        union_safe(x.key_space, y.key_space)
-        for x, y in itertools.combinations(entries, 2)
-    )
-    if not pairwise_safe:
-        return WholeColumnClaim(
-            unique_within=None, branch_stable=all_stable, slice_stable=all_stable
-        )
-    if all_counter:
-        return WholeColumnClaim(
-            unique_within="emit", branch_stable=False, slice_stable=False
-        )
-    if all_stable:
-        return WholeColumnClaim(
-            unique_within="branch", branch_stable=True, slice_stable=True
-        )
-    return WholeColumnClaim(
-        unique_within="branch", branch_stable=False, slice_stable=False
-    )
+#: The members every `key` claim carries (clause: entry shape).
+_KEY_CLAIM_MEMBERS: tuple[str, ...] = (
+    "unique_within",
+    "branch_stable",
+    "slice_stable",
+    "key_space",
+)
 
 
 def _is_plain_int(value: object) -> bool:
@@ -1464,7 +993,7 @@ def _is_plain_int(value: object) -> bool:
 
 
 def _parse_gaps(raw: object, context: str) -> Gaps:
-    """Parse and validate one `key_space.gaps` object (clause f).
+    """Parse and validate one `key_space.gaps` object.
 
     Args:
         raw: The raw `gaps` value.
@@ -1497,7 +1026,7 @@ def _parse_gaps(raw: object, context: str) -> Gaps:
 
 
 def _parse_key_space(raw: object, context: str) -> KeySpace:
-    """Parse and validate one `key_space` object (clause f: key-space shape).
+    """Parse and validate one `key_space` object (clause: key-space shape).
 
     Args:
         raw: The raw `key_space` value.
@@ -1515,7 +1044,7 @@ def _parse_key_space(raw: object, context: str) -> KeySpace:
     """
     if not isinstance(raw, Mapping):
         raise PresentationKeysInvalidError(
-            f"{context}: key_space is missing or not an object"
+            f"{context}: key_space is not an object (clause: key-space shape)"
         )
     space_class_raw = raw.get("class")
     if space_class_raw not in _KEY_SPACE_CLASSES:
@@ -1567,36 +1096,51 @@ def _parse_key_space(raw: object, context: str) -> KeySpace:
     )
 
 
-def _parse_partition_key(raw: object, context: str) -> PartitionKey:
-    """Parse and validate one `partition_key` object.
+def _parse_key_claim(kind: str, raw_entry: object) -> KeyClaim:
+    """Parse and validate one kind's presentation_keys entry.
 
     Args:
-        raw: The raw partition-key value (a `key` entry or one `sub_types`
-            member).
-        context: A description of the enclosing entry, for error messages.
+        kind: The kind name, for error messages.
+        raw_entry: The raw block entry for `kind`.
 
     Returns:
-        The parsed PartitionKey.
+        The kind's parsed, coherent claim.
 
     Raises:
-        PresentationKeysInvalidError: `raw` is not an object, its scalars are
-            missing/mistyped, its key_space is invalid (clause f), or its
-            scalars disagree with `key_space.class` (clause e).
+        PresentationKeysInvalidError: The entry is not exactly `{"key": …}`,
+            the claim is not an object or misses (or mis-types) a scalar or
+            `key_space` (clause: entry shape), the key space is malformed
+            (clause: key-space shape), or the scalars disagree with
+            `key_space.class` (clause: scalar–key-space coupling).
     """
-    if not isinstance(raw, Mapping):
-        raise PresentationKeysInvalidError(f"{context}: entry is not an object")
-    key_space = _parse_key_space(raw.get("key_space"), context)
-    unique_within_raw = raw.get("unique_within")
-    branch_stable_raw = raw.get("branch_stable")
-    slice_stable_raw = raw.get("slice_stable")
+    context = f"kind '{kind}'"
+    if not isinstance(raw_entry, Mapping) or set(raw_entry) != {"key"}:
+        raise PresentationKeysInvalidError(
+            f'{context}: entry must be exactly {{"key": ...}} (clause: entry shape)'
+        )
+    raw_claim = raw_entry["key"]
+    if not isinstance(raw_claim, Mapping):
+        raise PresentationKeysInvalidError(
+            f"{context}: key claim is not an object (clause: entry shape)"
+        )
+    missing = [member for member in _KEY_CLAIM_MEMBERS if member not in raw_claim]
+    if missing:
+        raise PresentationKeysInvalidError(
+            f"{context}: key claim is missing {missing} (clause: entry shape)"
+        )
+    unique_within_raw = raw_claim["unique_within"]
+    branch_stable_raw = raw_claim["branch_stable"]
+    slice_stable_raw = raw_claim["slice_stable"]
     if (
         unique_within_raw not in ("emit", "branch")
         or not isinstance(branch_stable_raw, bool)
         or not isinstance(slice_stable_raw, bool)
     ):
         raise PresentationKeysInvalidError(
-            f"{context}: unique_within/branch_stable/slice_stable missing or mistyped"
+            f"{context}: unique_within/branch_stable/slice_stable mistyped "
+            "(clause: entry shape)"
         )
+    key_space = _parse_key_space(raw_claim["key_space"], context)
     actual = (unique_within_raw, branch_stable_raw, slice_stable_raw)
     expected = _EXPECTED_SCALARS[key_space.space_class]
     if actual != expected:
@@ -1605,126 +1149,12 @@ def _parse_partition_key(raw: object, context: str) -> PartitionKey:
             f"{key_space.space_class!r} (expected {expected}) "
             "(clause: scalar-key-space coupling)"
         )
-    return PartitionKey(
-        unique_within=cast(Literal["emit", "branch"], unique_within_raw),
+    return KeyClaim(
+        unique_within=cast(str, unique_within_raw),
         branch_stable=branch_stable_raw,
         slice_stable=slice_stable_raw,
         key_space=key_space,
     )
-
-
-def _parse_rollup_claim(
-    raw_entry: Mapping[str, object], context: str
-) -> WholeColumnClaim:
-    """Parse a partitioned kind's whole-column rollup.
-
-    Args:
-        raw_entry: The kind's raw block entry (carries `unique_within`
-            optionally, `branch_stable`/`slice_stable` required, alongside
-            `sub_types`).
-        context: A description of the kind, for error messages.
-
-    Returns:
-        The parsed rollup claim.
-
-    Raises:
-        PresentationKeysInvalidError: `unique_within` is present but outside
-            the two-member enum, or `branch_stable`/`slice_stable` is
-            missing or mistyped.
-    """
-    unique_within_present = "unique_within" in raw_entry
-    unique_within_raw = raw_entry.get("unique_within")
-    if unique_within_present and unique_within_raw not in ("emit", "branch"):
-        raise PresentationKeysInvalidError(
-            f"{context}: rollup unique_within {unique_within_raw!r} is invalid"
-        )
-    branch_stable_raw = raw_entry.get("branch_stable")
-    slice_stable_raw = raw_entry.get("slice_stable")
-    if not isinstance(branch_stable_raw, bool) or not isinstance(
-        slice_stable_raw, bool
-    ):
-        raise PresentationKeysInvalidError(
-            f"{context}: rollup branch_stable/slice_stable missing or mistyped"
-        )
-    unique_within = (
-        cast(Literal["emit", "branch"], unique_within_raw)
-        if unique_within_present
-        else None
-    )
-    return WholeColumnClaim(
-        unique_within=unique_within,
-        branch_stable=branch_stable_raw,
-        slice_stable=slice_stable_raw,
-    )
-
-
-def _parse_kind_entry(
-    kind: str,
-    raw_entry: object,
-    discriminator_domain: tuple[str, ...],
-) -> _KindEntry:
-    """Parse and validate one kind's presentation_keys entry.
-
-    Args:
-        kind: The kind name, for error messages.
-        raw_entry: The raw block entry for `kind`.
-        discriminator_domain: `kind`'s declared `<kind>_type` sub-type
-            domain; empty iff `kind` is flat.
-
-    Returns:
-        The parsed, coherent kind entry.
-
-    Raises:
-        PresentationKeysInvalidError: The entry is not an object, its shape
-            disagrees with the discriminator domain (clause c), a
-            `sub_types` key is outside the domain (clause d), a partition
-            key is malformed (clauses e/f), or the rollup disagrees with
-            `combined_claim` (clause g).
-    """
-    if not isinstance(raw_entry, Mapping):
-        raise PresentationKeysInvalidError(f"kind '{kind}': entry is not an object")
-    is_discriminated = bool(discriminator_domain)
-    has_key = "key" in raw_entry
-    has_sub_types = "sub_types" in raw_entry
-
-    if is_discriminated:
-        if has_key or not has_sub_types:
-            raise PresentationKeysInvalidError(
-                f"kind '{kind}': discriminator-bearing kind must carry a "
-                "sub_types entry, not key (clause: entry shape)"
-            )
-        sub_types_raw = raw_entry["sub_types"]
-        if not isinstance(sub_types_raw, Mapping) or not sub_types_raw:
-            raise PresentationKeysInvalidError(
-                f"kind '{kind}': sub_types must be a non-empty object"
-            )
-        domain = frozenset(discriminator_domain)
-        sub_entries: dict[str, PartitionKey] = {}
-        for sub_type, sub_raw in sub_types_raw.items():
-            if sub_type not in domain:
-                raise PresentationKeysInvalidError(
-                    f"kind '{kind}' sub_type '{sub_type}': not in the "
-                    "discriminator domain (clause: sub-type domain)"
-                )
-            sub_entries[sub_type] = _parse_partition_key(
-                sub_raw, f"kind '{kind}' sub_type '{sub_type}'"
-            )
-        rollup = _parse_rollup_claim(raw_entry, f"kind '{kind}'")
-        expected_rollup = combined_claim(tuple(sub_entries.values()))
-        if rollup != expected_rollup:
-            raise PresentationKeysInvalidError(
-                f"kind '{kind}': rollup {rollup} disagrees with the union "
-                f"algebra's {expected_rollup} (clause: rollup consistency)"
-            )
-        return _KindEntry(key=None, sub_types=sub_entries, rollup=rollup)
-
-    if has_sub_types or not has_key:
-        raise PresentationKeysInvalidError(
-            f"kind '{kind}': flat kind must carry a key entry, not sub_types "
-            "(clause: entry shape)"
-        )
-    key = _parse_partition_key(raw_entry["key"], f"kind '{kind}'")
-    return _KindEntry(key=key, sub_types=None, rollup=None)
 
 
 def _presentation_id_kinds(tables: tuple[TableSpec, ...]) -> frozenset[str]:
@@ -1741,22 +1171,19 @@ def _presentation_id_kinds(tables: tuple[TableSpec, ...]) -> frozenset[str]:
 def _build_presentation_keys(
     raw_block: Mapping[str, object],
     tables: tuple[TableSpec, ...],
-    enum_domains: Mapping[str, Mapping[str, tuple[str, ...]]],
 ) -> PresentationKeys:
     """Strict-parse the sidecar `presentation_keys` block into a typed view.
 
     Args:
         raw_block: The raw `presentation_keys` mapping.
         tables: The sidecar's parsed tables, for the membership clause.
-        enum_domains: The sidecar's parsed enum_domains registry, for the
-            entry-shape and sub-type-domain clauses.
 
     Returns:
         The coherent typed view.
 
     Raises:
-        PresentationKeysInvalidError: Any of the six coherence clauses is
-            violated, naming the kind (and sub-type) and the clause.
+        PresentationKeysInvalidError: Any coherence clause is violated, naming
+            the kind and the clause.
     """
     presentation_id_kinds = _presentation_id_kinds(tables)
     block_kinds = frozenset(raw_block.keys())
@@ -1777,11 +1204,12 @@ def _build_presentation_keys(
             "but no presentation_keys entry (clause: kind membership)"
         )
 
-    entries: dict[str, _KindEntry] = {}
-    for kind, raw_entry in raw_block.items():
-        domain = _discriminator_domain(enum_domains, kind)
-        entries[kind] = _parse_kind_entry(kind, raw_entry, domain)
-    return PresentationKeys(_entries=entries)
+    return PresentationKeys(
+        _claims={
+            kind: _parse_key_claim(kind, raw_entry)
+            for kind, raw_entry in raw_block.items()
+        }
+    )
 
 
 class Sidecar:
@@ -1802,8 +1230,6 @@ class Sidecar:
         types: Mapping[str, TypeEntry],
         lifecycles: Mapping[str, LifecycleEntry],
         engine_kinds: Mapping[str, EngineKindEntry],
-        record_roles: RecordRoles | None,
-        sub_type_columns: SubTypeColumns | None,
         presentation_keys_raw: Mapping[str, object] | None,
         row_census: BranchCensus | None,
     ) -> None:
@@ -1824,8 +1250,6 @@ class Sidecar:
         self._types = types
         self._lifecycles = lifecycles
         self._engine_kinds = engine_kinds
-        self._record_roles = record_roles
-        self._sub_type_columns = sub_type_columns
         self._presentation_keys_raw = presentation_keys_raw
         self._row_census = row_census
         self._documentation: Documentation | None = None
@@ -1926,8 +1350,6 @@ class Sidecar:
         runtime = _parse_runtime(raw.get("runtime"))
         pinned_ids = _parse_pinned_ids(raw.get("pinned_ids"))
         enum_domains = _parse_enum_domains(raw.get("enum_domains"))
-        record_roles = _parse_record_roles(raw.get("record_roles"))
-        sub_type_columns = _parse_sub_type_columns(raw.get("sub_type_columns"))
         presentation_keys_raw_untyped = raw.get("presentation_keys")
         presentation_keys_raw: Mapping[str, object] | None = (
             presentation_keys_raw_untyped
@@ -1946,8 +1368,6 @@ class Sidecar:
             types=types,
             lifecycles=lifecycles,
             engine_kinds=engine_kinds,
-            record_roles=record_roles,
-            sub_type_columns=sub_type_columns,
             presentation_keys_raw=presentation_keys_raw,
             row_census=_parse_row_census(raw.get("row_census"), branches[0].fork_path),
         )
@@ -2197,42 +1617,13 @@ class Sidecar:
             )
         return cast(Role, role)
 
-    def record_roles(self) -> RecordRoles | None:
-        """The typed record-role registry, or None when the sidecar omits it.
-
-        Read-only role metadata overlaid on the already-discovered records tables;
-        it does not participate in table/column discovery.
-
-        Returns:
-            A RecordRoles view when `base.json` carries `record_roles`; None when
-            the field is absent (an emit predating the registry). Absence is "role
-            unknown", not an error — C12 skips on absence.
-        """
-        return self._record_roles
-
-    def sub_type_columns(self) -> SubTypeColumns | None:
-        """The typed sub-type column partition, or None when the sidecar omits it.
-
-        Read-only declared-applicability metadata overlaid on the already-
-        discovered records tables; it does not participate in table/column
-        discovery. Absence (an emit predating the field, or a run carrying no
-        partition) is "partition unknown", not an error — a consumer falls back
-        to union-schema behaviour, treating every union column as applicable.
-
-        Returns:
-            A SubTypeColumns view when `base.json` carries `sub_type_columns`;
-            None when the field is absent.
-        """
-        return self._sub_type_columns
-
     def presentation_keys(self) -> PresentationKeys | None:
-        """The sidecar `presentation_keys` registry as a typed view.
+        """The sidecar `presentation_keys` block as a typed view.
 
-        Method on `Sidecar`, sibling of `record_roles()` / `sub_type_columns()`.
-        Verbatim carry; nothing inferred. Unlike its siblings the parse is
-        strict: no conformance check owns this block's semantic rules, and a
-        mended block would feed wrong keys to consumers, so an incoherent
-        present block refuses rather than degrades.
+        Verbatim carry; nothing inferred. The parse is strict: no conformance
+        check owns this block's coherence rules, and a mended block would feed
+        wrong keys to consumers, so an incoherent present block refuses rather
+        than degrades.
 
         Returns:
             The typed view, or None when the sidecar carries no
@@ -2240,18 +1631,13 @@ class Sidecar:
 
         Raises:
             PresentationKeysInvalidError: The block is present and violates a
-                consistency clause (kind membership vs `presentation_id` column
-                presence, entry shape vs discriminator domain, sub-type keys
-                outside the domain, scalars inconsistent with `key_space.class`,
-                key-space presence-rule violation, or rollup inconsistent with
-                the union algebra) — the message names the kind, sub-type, and
-                clause.
+                coherence clause (kind membership, entry shape, scalar–key-space
+                coupling, key-space shape) — the message names the kind and
+                the clause.
         """
         if self._presentation_keys_raw is None:
             return None
-        return _build_presentation_keys(
-            self._presentation_keys_raw, self._tables, self._enum_domains
-        )
+        return _build_presentation_keys(self._presentation_keys_raw, self._tables)
 
     def documentation(self) -> Documentation:
         """The emit's documentation view.

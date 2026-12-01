@@ -1287,12 +1287,11 @@ def resolve_base_table_keys(
     posture for that column alone. `unique` contains the record-id column's
     output name only under `record_id` election (absorbed/dropped under any
     other election, so its side claim is not declared), plus the
-    `presentation_id` column's output name iff the block claims whole-column
-    uniqueness for the kind AND the kind's own election is not
-    `presentation_id` (already the primary key there, not doubly declared): a
-    flat kind's `key` entry (every entry carries a `unique_within`), or a
-    partitioned kind's rollup with a non-None `unique_within`. A kind absent
-    from the block, or an absent block, yields identity keys only.
+    `presentation_id` column's output name iff the block carries a claim for
+    the kind (every claim carries a `unique_within`) AND the kind's own
+    election is not `presentation_id` (already the primary key there, not
+    doubly declared). A kind absent from the block, or an absent block, yields
+    identity keys only.
     `unique_within` scope ('emit' vs 'branch') is not surfaced — both are
     table-wide under the single-branch guard.
 
@@ -1326,10 +1325,8 @@ def resolve_base_table_keys(
         and presentation_keys is not None
         and spec.kind in presentation_keys.kinds()
     ):
-        claim = presentation_keys.whole_table_claim(spec.kind)
-        if claim.unique_within is not None:
-            pid_out = spec.column_renames.get("presentation_id", "presentation_id")
-            unique.append((pid_out,))
+        pid_out = spec.column_renames.get("presentation_id", "presentation_id")
+        unique.append((pid_out,))
 
     return TableKeys(primary_key=primary_key, unique=tuple(unique))
 

@@ -65,8 +65,6 @@ def test_zero_branch_sidecar_raises_export_error() -> None:
         types={},
         lifecycles={},
         engine_kinds={},
-        record_roles=None,
-        sub_type_columns=None,
         presentation_keys_raw=None,
         row_census=None,
     )

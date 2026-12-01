@@ -63,8 +63,6 @@ The fixture world:
   - enum_domains       : {patient: {status: [active, discharged, pending]},
                           team: {status: [active, forming],
                                  shift: [day, night]}}
-  - record_roles       : {patient: dimension, doctor: dimension, staff: dimension,
-                          admission: fact, queue: dimension, team: dimension}
   - runtime            : timezone=UTC, start_datetime=2024-01-01T00:00:00+00:00
 
 Time constants (nanosecond offsets from the runtime anchor 2024-01-01T00:00:00Z):
@@ -654,14 +652,6 @@ def build_recipe_emit(dest: Path) -> None:
                     "status": enum_options("active", "forming"),
                     "shift": enum_options("day", "night"),
                 },
-            },
-            "record_roles": {
-                "patient": "dimension",
-                "doctor": "dimension",
-                "staff": "dimension",
-                "admission": "fact",
-                "queue": "dimension",
-                "team": "dimension",
             },
         },
     )

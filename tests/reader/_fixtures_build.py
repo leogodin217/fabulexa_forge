@@ -76,7 +76,7 @@ _RECORDS_ACTOR_COLUMNS: list[dict[str, object]] = [
         references="doctor",
     ),
     identity_column("ref_index__doctor_id", "BIGINT"),
-    # sub-type discriminator -- fixed at creation, never changes
+    # actor type -- fixed at creation, never changes
     prop_column(
         "prop__actor_type",
         "VARCHAR",
@@ -112,12 +112,6 @@ _MEMBERSHIP_COLUMNS: list[dict[str, object]] = [
     {"name": "member__doctor__kind", "type": "VARCHAR"},
     {"name": "member__doctor__id", "type": "VARCHAR"},
 ]
-
-# record_roles for the spanning fixture: actor is subtyped, doctor is bare
-_RECORD_ROLES: dict[str, object] = {
-    "actor": {"patient": "fact", "nurse": "fact"},
-    "doctor": "dimension",
-}
 
 # membership__actor__oncall columns -- build_membership_intervals' new,
 # interval-rich membership table (family E's sibling of family C's history)
@@ -184,16 +178,13 @@ _SPANNING_BRANCHES: list[dict[str, object]] = [
 ]
 
 
-def _base_extra(*, include_record_roles: bool = True) -> dict[str, object]:
+def _base_extra() -> dict[str, object]:
     """Build the extra top-level sidecar blocks shared by spanning-shaped fixtures.
-
-    Args:
-        include_record_roles: When True, include record_roles in the result.
 
     Returns:
         A dict suitable for write_emit's `extra` argument.
     """
-    extra: dict[str, object] = {
+    return {
         "runtime": {
             "timezone": "UTC",
             "start_datetime": "2024-01-01T00:00:00+00:00",
@@ -205,9 +196,6 @@ def _base_extra(*, include_record_roles: bool = True) -> dict[str, object]:
             "actor": {"status": enum_options("active", "discharged", "pending")},
         },
     }
-    if include_record_roles:
-        extra["record_roles"] = _RECORD_ROLES
-    return extra
 
 
 def _spanning_tables(
@@ -1143,7 +1131,7 @@ def build_history_series(dest: Path) -> None:
     """Build a spanning-shaped emit whose history carries multi-event series.
 
     Identical table set, membership rows, branches (slice_at=100), pins,
-    enum_domains, and record_roles to build_spanning, with richer records
+    and enum_domains to build_spanning, with richer records
     rows and a richer history table:
 
     - records__actor gains two appended numeric tracked columns,
@@ -1164,15 +1152,14 @@ def build_history_series(dest: Path) -> None:
       two numeric tracked series (`wait_minutes`, `temperature_c`) backing
       the two numeric prop__ columns above, one genesis-only series per
       doctor backing `prop__specialty`, and every records prop__ cell
-      equal to its series' latest pre-slice value (the emit is C1-C12
+      equal to its series' latest pre-slice value (the emit is
       conformant — the corrupter's source precondition).
 
     `enum_domains["actor"]` additionally declares `actor_type` (values
-    `nurse`/`patient`, mirroring `record_roles["actor"]`'s declared
-    sub-types) -- gives corrupt-recipe scenarios (`mutate_cells @
-    out_of_domain`) an enum-domained sub-type discriminator to target, so an
-    out-of-domain mutation there deterministically trips the C12 sub-type
-    predicate.
+    `nurse`/`patient`, the values records__actor carries) -- gives
+    corrupt-recipe scenarios (`mutate_cells @ out_of_domain`) an
+    enum-domained column to target, so an out-of-domain mutation there
+    deterministically trips C16.
 
     `build_spanning` is not modified — its six consuming suites keep their
     exact fixture.
@@ -1204,7 +1191,7 @@ def build_history_series(dest: Path) -> None:
         actor_columns=actor_columns,
         doctor_columns=doctor_columns,
     )
-    extra = _base_extra(include_record_roles=True)
+    extra = _base_extra()
     enum_domains = extra["enum_domains"]
     assert isinstance(enum_domains, dict)
     actor_domains = enum_domains["actor"]
@@ -1219,7 +1206,7 @@ def build_membership_intervals(dest: Path) -> None:
 
     Identical history, records__actor, records__doctor,
     membership__actor__appointments rows, branches (slice_at=100), pins,
-    enum_domains, and record_roles to build_history_series, plus one new
+    and enum_domains to build_history_series, plus one new
     membership-category table `membership__actor__oncall` (owner kind
     actor; a `member__doctor__kind` / `member__doctor__id` reference pair
     into records__doctor; at least one nullable elem__ VARCHAR column)
@@ -1238,7 +1225,7 @@ def build_membership_intervals(dest: Path) -> None:
     - two single-row timelines identical except a NULL vs non-NULL elem
       value -- distinct timelines (NULL groups with NULL, not across);
 
-    every non-NULL timing value <= slice_at, and the emit is C1-C12
+    every non-NULL timing value <= slice_at, and the emit is
     conformant (the corrupter's source precondition).
 
     `build_history_series` is not modified -- its consuming suites keep
@@ -1283,7 +1270,7 @@ def build_membership_intervals(dest: Path) -> None:
             property_name="oncall",
         )
     )
-    extra = _base_extra(include_record_roles=True)
+    extra = _base_extra()
     enum_domains = extra["enum_domains"]
     assert isinstance(enum_domains, dict)
     actor_domains = enum_domains["actor"]
@@ -1459,7 +1446,7 @@ def build_history_duplicate_tick(dest: Path) -> None:
     """Build the history_duplicate_tick fixture into dest.
 
     history has two rows for the same (fork_path, kind, record_id, property, sim_time).
-    This is an I3 invariant violation but is outside C1–C12, so validate passes.
+    This is an I3 invariant violation but is outside every check, so validate passes.
     """
     dest.mkdir(parents=True, exist_ok=True)
     db_path = dest / "run.duckdb"
@@ -1485,8 +1472,8 @@ def build_refs_dangling(dest: Path) -> None:
 
     A records__actor row has a prop__doctor_id that does not exist in any
     records__doctor table (its ref_index__doctor_id sibling is likewise
-    dangling -- pair resolution is producer-guaranteed, not C1-C14-verified).
-    This is a dangling records-prop reference, which is outside C1–C12 (C10
+    dangling -- pair resolution is producer-guaranteed, not conformance-verified).
+    This is a dangling records-prop reference, which is outside every check (C10
     resolves only membership references; C11 checks the history_tracked flag,
     not prop reference integrity). validate passes. The tracked prop__name
     column carries its own unconditional genesis row at a001's
@@ -1714,77 +1701,6 @@ def build_c11_emptied_series(dest: Path) -> None:
     )
 
 
-def build_c12_missing_kind(dest: Path) -> None:
-    """Build the c12_missing_kind fixture into dest.
-
-    record_roles omits the 'doctor' kind even though records__doctor is emitted.
-    C12 fails because an emitted records kind is missing from record_roles.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    history_rows, actor_rows, doctor_rows, membership_rows = _build_spanning_db(conn)
-    conn.close()
-
-    tables = _spanning_tables(history_rows, actor_rows, doctor_rows, membership_rows)
-    extra = _base_extra(include_record_roles=True)
-    # Remove 'doctor' from record_roles so C12 fails
-    record_roles = copy.deepcopy(_RECORD_ROLES)
-    del record_roles["doctor"]
-    extra["record_roles"] = record_roles
-    write_emit(dest, tables=tables, branches=_SPANNING_BRANCHES, extra=extra)
-
-
-def build_c12_missing_subtype(dest: Path) -> None:
-    """Build the c12_missing_subtype fixture into dest.
-
-    record_roles["actor"] omits the 'patient' sub-type that is present in
-    records__actor data (prop__actor_type = 'patient'). C12 fails because
-    an emitted sub-type is not declared in record_roles["actor"].
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    history_rows, actor_rows, doctor_rows, membership_rows = _build_spanning_db(conn)
-    conn.close()
-
-    tables = _spanning_tables(history_rows, actor_rows, doctor_rows, membership_rows)
-    extra = _base_extra(include_record_roles=True)
-    # Remove 'patient' sub-type from actor so C12 fails
-    record_roles: dict[str, object] = {
-        "actor": {"nurse": "fact"},  # 'patient' omitted — data has 'patient'
-        "doctor": "dimension",
-    }
-    extra["record_roles"] = record_roles
-    write_emit(dest, tables=tables, branches=_SPANNING_BRANCHES, extra=extra)
-
-
-def build_c12_subtype_domain_mismatch(dest: Path) -> None:
-    """Build the c12_subtype_domain_mismatch fixture into dest.
-
-    enum_domains["actor"]["actor_type"] declares an 'orderly' sub-type that
-    record_roles["actor"] omits, and no records__actor row carries it. C12 fails
-    on the declared-equality clause alone: the observed-coverage loop cannot see
-    a sub-type that no row exhibits, so this fixture isolates the clause that
-    holds the two registries to the same actor sub-types.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    history_rows, actor_rows, doctor_rows, membership_rows = _build_spanning_db(conn)
-    conn.close()
-
-    tables = _spanning_tables(history_rows, actor_rows, doctor_rows, membership_rows)
-    extra = _base_extra(include_record_roles=True)
-    enum_domains = extra["enum_domains"]
-    assert isinstance(enum_domains, dict)
-    actor_domains = enum_domains["actor"]
-    assert isinstance(actor_domains, dict)
-    # 'orderly' is declared here, absent from record_roles["actor"] and from data
-    actor_domains["actor_type"] = enum_options("nurse", "patient", "orderly")
-    write_emit(dest, tables=tables, branches=_SPANNING_BRANCHES, extra=extra)
-
-
 def build_c16_out_of_domain(dest: Path) -> None:
     """Build the c16_out_of_domain fixture into dest.
 
@@ -1808,7 +1724,7 @@ def build_c16_out_of_domain(dest: Path) -> None:
         dest,
         tables=tables,
         branches=_SPANNING_BRANCHES,
-        extra=_base_extra(include_record_roles=True),
+        extra=_base_extra(),
     )
 
 
@@ -1927,9 +1843,6 @@ _BUILDERS: dict[str, Callable[[Path], None]] = {
     "schema_mismatch": build_schema_mismatch,
     "history_duplicate_tick": build_history_duplicate_tick,
     "refs_dangling": build_refs_dangling,
-    "c12_missing_kind": build_c12_missing_kind,
-    "c12_missing_subtype": build_c12_missing_subtype,
-    "c12_subtype_domain_mismatch": build_c12_subtype_domain_mismatch,
     "c16_out_of_domain": build_c16_out_of_domain,
     "c13_broken_pairing": build_c13_broken_pairing,
     "c13_out_of_enum_class": build_c13_out_of_enum_class,

@@ -1241,7 +1241,7 @@ def build_source_emit(tmp_path: Path, with_runtime: bool = True) -> Path:
     )
     conn.close()
 
-    extra: dict[str, object] = {"record_roles": {"location": "dimension"}}
+    extra: dict[str, object] = {}
     if with_runtime:
         extra["runtime"] = {
             "timezone": "UTC",

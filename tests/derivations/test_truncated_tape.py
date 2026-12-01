@@ -56,8 +56,8 @@ _MEM_COLS: list[dict[str, Any]] = [
     {"name": "elem__priority", "type": "VARCHAR"},
 ]
 
-# A sub-typed kind ("widget"): a slice_only discriminator (exempt), a tracked
-# property, and a non-exempt slice_only property.
+# A kind ("widget") with an enum-domain slice_only column, a tracked property,
+# and a non-exempt slice_only property.
 _WIDGET_COLS: list[dict[str, Any]] = [
     {"name": "fork_path", "type": "VARCHAR"},
     {"name": "record_id", "type": "VARCHAR"},
@@ -80,7 +80,7 @@ _WIDGET_COLS: list[dict[str, Any]] = [
     ),
 ]
 
-# A non-sub-typed kind ("gadget"): identity/lifecycle only, one tracked prop.
+# A kind ("gadget") with identity/lifecycle only and one tracked prop.
 _GADGET_COLS: list[dict[str, Any]] = [
     {"name": "fork_path", "type": "VARCHAR"},
     {"name": "record_id", "type": "VARCHAR"},
@@ -130,7 +130,8 @@ def _build_full_emit(
     gadget_rows: list[tuple[Any, ...]],
 ) -> Path:
     """Build a minimal emit carrying history, one membership table, and two
-    records kinds — one sub-typed ("widget"), one not ("gadget")."""
+    records kinds — one carrying slice_only columns ("widget"), one not
+    ("gadget")."""
     db_path = tmp_path / "run.duckdb"
     conn = duckdb.connect(str(db_path))
     conn.execute(_ddl("history", _HISTORY_COLS))
@@ -190,7 +191,6 @@ def _build_full_emit(
                 "timezone": "UTC",
                 "start_datetime": "2020-01-01T00:00:00+00:00",
             },
-            "record_roles": {"widget": "dimension", "gadget": "dimension"},
         },
     )
     return tmp_path
@@ -409,8 +409,8 @@ class TestBuildTruncatedSidecar:
     def test_drops_non_exempt_slice_only_and_keeps_discriminator(
         self, tmp_path: Path
     ) -> None:
-        """A sub-typed kind's non-exempt slice_only column is dropped; its
-        slice_only discriminator column is kept; last_mutation_sim_time and
+        """A kind's non-exempt slice_only column is dropped; its slice_only
+        enum-domain column is kept; last_mutation_sim_time and
         the tracked property stay declared."""
         emit_dir = self._open(tmp_path)
         with open_emit(emit_dir) as emit:
@@ -429,7 +429,7 @@ class TestBuildTruncatedSidecar:
     def test_non_subtyped_kind_drops_its_slice_only_columns_too(
         self, tmp_path: Path
     ) -> None:
-        """A non-sub-typed kind still loses non-exempt slice_only columns —
+        """Any kind loses its non-exempt slice_only columns —
         this fixture's gadget carries none, so its column list is unchanged."""
         emit_dir = self._open(tmp_path)
         with open_emit(emit_dir) as emit:
@@ -449,8 +449,8 @@ class TestBuildTruncatedSidecar:
             )
 
     def test_other_sidecar_fields_unchanged(self, tmp_path: Path) -> None:
-        """branches (slice bound included), runtime, pinned_ids, enum_domains,
-        and record_roles are all carried through verbatim."""
+        """branches (slice bound included), runtime, pinned_ids and
+        enum_domains are all carried through verbatim."""
         emit_dir = self._open(tmp_path)
         with open_emit(emit_dir) as emit:
             truncated = build_truncated_sidecar(emit.sidecar)
@@ -458,12 +458,6 @@ class TestBuildTruncatedSidecar:
             assert truncated.runtime() == emit.sidecar.runtime()
             assert truncated.pinned_ids() == emit.sidecar.pinned_ids()
             assert truncated.enum_domains() == emit.sidecar.enum_domains()
-            assert truncated.record_roles() is not None
-            assert (
-                emit.sidecar.record_roles() is not None
-                and truncated.record_roles().kinds()  # type: ignore[union-attr]
-                == emit.sidecar.record_roles().kinds()  # type: ignore[union-attr]
-            )
 
     def test_registries_passed_through_verbatim(self, tmp_path: Path) -> None:
         """The tape's Sidecar answers the source's types, lifecycles and

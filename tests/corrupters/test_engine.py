@@ -165,8 +165,6 @@ def test_manifest_provenance(tmp_path: Path) -> None:
         "c5_prop_missing",
         "c7_half_null_member",
         "schema_mismatch",
-        "c12_missing_kind",
-        "c12_missing_subtype",
     ],
 )
 def test_refuses_non_conformant_source(tmp_path: Path, fixture_name: str) -> None:

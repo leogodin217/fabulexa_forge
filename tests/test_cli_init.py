@@ -454,7 +454,6 @@ def test_scd2_column_carries_versions_per_record_from_census(tmp_path: Path) -> 
         "trunk": {
             "table_rows": {"records__sensor": 4},
             "history_series": {"sensor": {"status": {"rows": 412, "records": 4}}},
-            "sub_type_rows": {},
         }
     }
     emit_dir = build_bare_dim_scd2_emit(tmp_path / "emit", row_census=census)
@@ -492,7 +491,6 @@ def test_scd2_column_says_unknown_when_series_absent_from_census(
         "trunk": {
             "table_rows": {"records__sensor": 4},
             "history_series": {},
-            "sub_type_rows": {},
         }
     }
     emit_dir = build_bare_dim_scd2_emit(tmp_path / "emit", row_census=census)
@@ -829,7 +827,7 @@ def test_output_deterministic_across_two_runs(tmp_path: Path) -> None:
 # Tests: presentation_id natural-key advisory comment
 # ---------------------------------------------------------------------------
 
-#: A flat kind's whole-column claim: unique within branch (mirrors the
+#: A kind's key claim: unique within branch (mirrors the
 #: phase-3 demo's `patient`).
 _LOCATION_PRESENTATION_KEYS: dict[str, object] = {
     "location": {
@@ -838,7 +836,7 @@ _LOCATION_PRESENTATION_KEYS: dict[str, object] = {
 }
 
 
-#: A flat kind's entry whose scalars disagree with its `key_space.class`
+#: A kind's entry whose scalars disagree with its `key_space.class`
 #: (counter expects unique_within='emit', branch_stable=False,
 #: slice_stable=False) — incoherent per the scalar-key-space coupling clause.
 _LOCATION_PRESENTATION_KEYS_INCOHERENT: dict[str, object] = {
@@ -920,7 +918,7 @@ def build_flat_dim_emit_with_presentation_id(
 
 
 def test_claimed_flat_kind_dim_key_sources_record_index(tmp_path: Path) -> None:
-    """A flat kind's whole-column claim still proposes the uniform
+    """A kind's key claim still proposes the uniform
     `record_index` active election; the dim's id column sources from it, and
     the advisory comment names `presentation_id` as an available alternative
     rather than being subsumed."""
@@ -966,7 +964,7 @@ def test_incoherent_block_init_fails(
 # ---------------------------------------------------------------------------
 
 
-#: `actor`'s flat counter-class claim — gives the election a
+#: `actor`'s counter-class claim — gives the election a
 #: `presentation_id` alternative for the referenced kind.
 _ACTOR_PRESENTATION_KEYS: dict[str, object] = {
     "actor": {"key": partition_key(key_space("counter", prefix="", width=4, start=1))}
@@ -1057,7 +1055,7 @@ def _assert_proposal_passes_its_own_gates(out_path: Path, emit_dir: Path) -> Non
 
 
 def test_undeclared_kind_proposes_record_index_scalar(tmp_path: Path) -> None:
-    """A flat kind with no presentation_keys entry proposes the record_index
+    """A kind with no presentation_keys entry proposes the record_index
     scalar, with only the always-available record_id alternative commented."""
     emit_dir = build_bare_dim_emit(tmp_path / "emit")
     out_path = tmp_path / "candidate.yaml"

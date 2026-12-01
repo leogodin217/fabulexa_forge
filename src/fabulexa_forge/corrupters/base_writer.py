@@ -244,13 +244,13 @@ def write_base_emit(
     `WorkingTable.spec` `ColumnSpec` (joined to the written catalog by post-drift
     name, so they follow a rename and drop with a drop) -- never re-looked-up from
     the source sidecar by name. Every other
-    top-level sidecar field -- including `enum_domains` and `record_roles` -- is copied
-    verbatim from `source_sidecar_raw`. Regenerating the sidecar from the written
-    catalog makes C2 hold by construction; untouched structural columns make C3/C4/C5
-    hold; the copied `branches` makes C8 hold. On any failure after output files start
-    being written, the partial `run.duckdb` / `base.json` are removed (best-effort)
-    before the error propagates, so a retry into the same `out_dir` is not blocked by
-    the engine's refuses-to-overwrite guard.
+    top-level sidecar field -- including `enum_domains` and the `types` registry --
+    is copied verbatim from `source_sidecar_raw`. Regenerating the sidecar from the
+    written catalog makes C2 hold by construction; untouched structural columns make
+    C3/C4/C5 hold; the copied `branches` makes C8 hold. On any failure after output
+    files start being written, the partial `run.duckdb` / `base.json` are removed
+    (best-effort) before the error propagates, so a retry into the same `out_dir` is
+    not blocked by the engine's refuses-to-overwrite guard.
 
     Args:
         state: The final working set after all operations.

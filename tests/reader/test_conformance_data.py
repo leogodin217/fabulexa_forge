@@ -1,4 +1,4 @@
-"""Tests for conformance data checks C6–C12.
+"""Tests for conformance data checks C6–C11, C13 and C16.
 
 Driven by the session-scoped `base_fixtures` mapping from conftest.py.
 In-memory fixtures supplement where the pre-built set lacks a specific variant.
@@ -1504,7 +1504,7 @@ def test_c11_skips_when_no_flagged_column(tmp_path: Path) -> None:
 def test_boundary_history_duplicate_tick_passes(
     base_fixtures: dict[str, Path],
 ) -> None:
-    """history_duplicate_tick: validate passes (I3 violation is outside C1–C12)."""
+    """history_duplicate_tick: validate passes (I3 violation is outside every check)."""
     with open_emit(base_fixtures["history_duplicate_tick"]) as emit:
         report = validate(emit)
     assert report.ok, (
@@ -1523,213 +1523,6 @@ def test_boundary_refs_dangling_passes(
     assert check_map["C11"].passed, str(check_map["C11"])
     assert report.ok, (
         f"Expected ok=True, failures: {[r for r in report.results if not r.passed]}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# C12: record-role registry consistency
-# ---------------------------------------------------------------------------
-
-
-def test_c12_passes_on_spanning(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C12 passes on spanning (record_roles covers all emitted kinds and sub-types)."""
-    with open_emit(base_fixtures["spanning"]) as emit:
-        result = run_check(emit, "C12")
-    assert result.passed, f"C12 failed: {result.messages}"
-    assert result.check == "C12"
-
-
-def test_c12_fails_on_c12_missing_kind(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C12 fails when record_roles omits an emitted records kind."""
-    with open_emit(base_fixtures["c12_missing_kind"]) as emit:
-        result = run_check(emit, "C12")
-    assert not result.passed
-    assert any("doctor" in m or "missing" in m.lower() for m in result.messages)
-
-
-def test_c12_fails_on_c12_missing_subtype(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C12 fails when record_roles['actor'] omits a sub-type present in data."""
-    with open_emit(base_fixtures["c12_missing_subtype"]) as emit:
-        result = run_check(emit, "C12")
-    assert not result.passed
-    assert any(
-        "patient" in m or "sub-type" in m.lower() or "subtype" in m.lower()
-        for m in result.messages
-    )
-
-
-def test_c12_fails_on_c12_subtype_domain_mismatch(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C12 fails when record_roles['actor'] omits a declared, unobserved sub-type.
-
-    The observed-coverage loop cannot reach 'orderly' — no row carries it — so
-    only the declared-equality clause against enum_domains can catch it.
-    """
-    with open_emit(base_fixtures["c12_subtype_domain_mismatch"]) as emit:
-        result = run_check(emit, "C12")
-    assert not result.passed
-    assert any("orderly" in m and "actor_type" in m for m in result.messages), (
-        f"expected a declared-equality failure naming 'orderly': {result.messages}"
-    )
-
-
-def test_c12_passes_declared_equality_on_history_series(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C12 passes where enum_domains declares actor_type equal to record_roles.
-
-    history_series is the fixture that declares the actor_type domain, so it is
-    the positive input for the declared-equality clause (spanning omits the
-    entry, which skips the clause).
-    """
-    with open_emit(base_fixtures["history_series"]) as emit:
-        result = run_check(emit, "C12")
-    assert result.passed, f"C12 failed: {result.messages}"
-
-
-def test_c12_skips_when_record_roles_absent(tmp_path: Path) -> None:
-    """C12 passes by vacuity (skip) when record_roles is absent from the sidecar."""
-    dest = tmp_path / "c12_no_roles"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    _populate_records_actor(conn)
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    # No record_roles key in sidecar
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C12")
-    assert result.passed
-    assert any("record_roles" in s and "absent" in s.lower() for s in result.skips)
-
-
-def test_c12_skips_actor_subtype_check_when_prop_actor_type_column_absent(
-    tmp_path: Path,
-) -> None:
-    """C12 skips (does not fail) when records__actor lacks prop__actor_type column.
-
-    actor is declared as an object-valued (subtyped) kind in record_roles, and
-    records__actor exists in the catalog, but the discriminator column is absent.
-    _check_c12_actor_subtypes appends a skip and returns without recording a failure.
-    """
-    actor_cols_no_discriminator: list[dict[str, object]] = [
-        c for c in _RECORDS_ACTOR_COLUMNS if c["name"] != "prop__actor_type"
-    ]
-    dest = tmp_path / "c12_no_discriminator_col"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", actor_cols_no_discriminator))
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, "Alice", "active", "d001", 0],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": actor_cols_no_discriminator,
-                "rows": 1,
-            },
-        ]
-    )
-    sidecar["record_roles"] = {"actor": {"patient": "dimension", "staff": "fact"}}
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C12")
-
-    assert result.passed, f"C12 should pass (skip), got messages={result.messages}"
-    assert any("prop__actor_type" in s and "absent" in s for s in result.skips), (
-        f"Expected skip for absent discriminator column, got skips={result.skips}"
-    )
-
-
-def test_c12_passes_when_actor_is_bare_string_kind(tmp_path: Path) -> None:
-    """C12 passes when actor is declared as a bare-string (non-subtyped) kind.
-
-    When record_roles['actor'] is a plain role string (not an object),
-    is_subtyped('actor') returns False and _check_c12_actor_subtypes returns
-    immediately without enumerating sub-types — no failure, no skip recorded.
-    """
-    dest = tmp_path / "c12_actor_bare_string"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, "Alice", "active", "d001", 0, "patient"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    sidecar["record_roles"] = {"actor": "dimension"}
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C12")
-
-    assert result.passed, f"C12 should pass, got messages={result.messages}"
-    # bare-string path adds no skip — the sub-type check is simply not entered
-    assert not any("actor" in s and "sub-type" in s for s in result.skips), (
-        f"Expected no actor sub-type skip for bare-string kind, got skips={result.skips}"
     )
 
 
@@ -1952,26 +1745,22 @@ def test_validate_ok_true_on_spanning(
 def test_validate_ok_false_when_check_fails(
     base_fixtures: dict[str, Path],
 ) -> None:
-    """report.ok is False when any check fails (c12_missing_kind)."""
-    with open_emit(base_fixtures["c12_missing_kind"]) as emit:
+    """report.ok is False when any check fails (c16_out_of_domain)."""
+    with open_emit(base_fixtures["c16_out_of_domain"]) as emit:
         report = validate(emit)
     assert not report.ok
 
 
 # ---------------------------------------------------------------------------
-# C14: sub-type column partition consistency
+# C16: domain closure
 # ---------------------------------------------------------------------------
 
-#: Actor records columns for the C14 fixtures. The discriminator prop__actor_type
-#: itself carries the temporal pair (proving the carve-out subtracts it), and
-#: prop__manager is a reference-typed value column paired with ref_index__manager.
-#: presentation_id sits at its contract-pinned slot (2a, immediately after
-#: record_id) -- it has no history_tracked/temporal_class pair and enters V by
-#: column presence alone (contract § C14, presentation_id admission).
-_C14_ACTOR_COLUMNS: list[dict[str, object]] = [
+
+#: Actor records columns for the C16 skip-path fixtures: prop__actor_type and
+#: prop__status are the enum-domained candidates the registry may name.
+_C16_ACTOR_COLUMNS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "VARCHAR"},
     {"name": "created_sim_time", "type": "BIGINT"},
     {"name": "active", "type": "BOOLEAN"},
     {"name": "deactivated_at", "type": "BIGINT"},
@@ -1981,286 +1770,9 @@ _C14_ACTOR_COLUMNS: list[dict[str, object]] = [
         "prop__actor_type", "VARCHAR", history_tracked=False, temporal_class="constant"
     ),
     prop_column(
-        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
         "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
     ),
-    prop_column(
-        "prop__manager",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-        references="actor",
-    ),
-    identity_column("ref_index__manager", "BIGINT"),
 ]
-
-#: The declared discriminator domain for the C14 actor fixtures.
-_C14_ENUM_DOMAINS: dict[str, dict[str, list[dict[str, object]]]] = {
-    "actor": {"actor_type": enum_options("driver", "staff")}
-}
-
-#: A C14-consistent partition: union == {presentation_id, prop__name,
-#: prop__status, prop__manager, ref_index__manager} == value columns minus the
-#: discriminator, plus presentation_id (column-presence admission), plus the
-#: reference sibling; driver mints presentation_id and carries the reference
-#: pair, staff carries neither.
-_C14_VALID_PARTITION: dict[str, dict[str, list[str]]] = {
-    "actor": {
-        "driver": [
-            "presentation_id",
-            "prop__name",
-            "prop__manager",
-            "ref_index__manager",
-        ],
-        "staff": ["prop__status"],
-    }
-}
-
-
-def _write_c14_emit(
-    dest: Path,
-    *,
-    sub_type_columns: dict[str, dict[str, list[str]]] | None,
-    enum_domains: dict[str, dict[str, list[dict[str, object]]]] | None = None,
-) -> Path:
-    """Write a records__actor emit for C14 (no data rows; C14 reads only sidecar).
-
-    Args:
-        dest: Directory to write into.
-        sub_type_columns: The partition block; omitted from the sidecar when None.
-        enum_domains: The discriminator registry; defaults to the actor domain,
-            omitted from the sidecar when explicitly None.
-    """
-    tables: list[dict[str, object]] = [
-        {
-            "name": "history",
-            "category": "fixed",
-            "columns": list(_HISTORY_COLUMNS),
-            "rows": 0,
-        },
-        {
-            "name": "records__actor",
-            "category": "records",
-            "record_kind": "actor",
-            "columns": list(_C14_ACTOR_COLUMNS),
-            "rows": 0,
-        },
-    ]
-    sidecar = _single_branch_sidecar(tables)
-    if enum_domains is not None:
-        sidecar["enum_domains"] = enum_domains
-    if sub_type_columns is not None:
-        sidecar["sub_type_columns"] = sub_type_columns
-    return _write_emit(dest, sidecar)
-
-
-def test_c14_valid_partition_passes(tmp_path: Path) -> None:
-    """A C14-consistent partition passes; the discriminator carries the temporal
-    pair yet is correctly excluded from the required column set (carve-out)."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_ok",
-        sub_type_columns=_C14_VALID_PARTITION,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert result.passed, result.messages
-    assert result.messages == ()
-
-
-def test_c14_skips_when_sub_type_columns_absent(tmp_path: Path) -> None:
-    """C14 passes by vacuity (skip) when sub_type_columns is absent."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_skip",
-        sub_type_columns=None,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert result.passed
-    assert any("sub_type_columns" in s and "absent" in s.lower() for s in result.skips)
-
-
-def test_c14_enum_domains_absent_is_failure_not_skip(tmp_path: Path) -> None:
-    """sub_type_columns present with enum_domains absent is a C14 failure, not a skip."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_no_enum",
-        sub_type_columns=_C14_VALID_PARTITION,
-        enum_domains=None,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert result.skips == ()
-    assert any("enum_domains" in m for m in result.messages)
-
-
-def test_c14_subtype_keys_mismatch_fails(tmp_path: Path) -> None:
-    """A partition sub-type outside the declared discriminator domain fails C14."""
-    partition = {
-        "actor": {
-            "driver": ["prop__name", "prop__manager", "ref_index__manager"],
-            "staff": ["prop__status"],
-            "ghost": [],
-        }
-    }
-    dest = _write_c14_emit(
-        tmp_path / "c14_keys",
-        sub_type_columns=partition,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert any("sub-type" in m.lower() and "domain" in m for m in result.messages)
-
-
-def test_c14_uncovered_value_column_fails(tmp_path: Path) -> None:
-    """A value column attributed to no sub-type fails the union-equality clause."""
-    partition = {
-        "actor": {
-            "driver": ["prop__name", "prop__manager", "ref_index__manager"],
-            "staff": [],  # prop__status now covered by nobody
-        }
-    }
-    dest = _write_c14_emit(
-        tmp_path / "c14_uncovered",
-        sub_type_columns=partition,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert any("prop__status" in m and "no sub-type" in m for m in result.messages)
-
-
-def test_c14_extra_column_fails(tmp_path: Path) -> None:
-    """A listed column that is not a partitionable value column fails C14."""
-    partition = {
-        "actor": {
-            "driver": [
-                "prop__name",
-                "prop__manager",
-                "ref_index__manager",
-                "prop__ghost",
-            ],
-            "staff": ["prop__status"],
-        }
-    }
-    dest = _write_c14_emit(
-        tmp_path / "c14_extra",
-        sub_type_columns=partition,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert any("prop__ghost" in m for m in result.messages)
-
-
-def test_c14_reference_pair_split_fails(tmp_path: Path) -> None:
-    """Listing a reference column without its ref_index sibling fails pair integrity."""
-    partition = {
-        "actor": {
-            # driver keeps prop__manager but drops ref_index__manager
-            "driver": ["prop__name", "prop__manager"],
-            "staff": ["prop__status", "ref_index__manager"],
-        }
-    }
-    dest = _write_c14_emit(
-        tmp_path / "c14_pair",
-        sub_type_columns=partition,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert any("reference pair" in m for m in result.messages)
-
-
-def test_c14_kind_without_discriminator_is_not_partitioned(tmp_path: Path) -> None:
-    """A sub_type_columns kind whose enum_domains has no '<kind>_type' is rejected —
-    it is not a partitioned records kind."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_notpart",
-        sub_type_columns=_C14_VALID_PARTITION,
-        enum_domains={
-            "actor": {"status": enum_options("a", "b")}
-        },  # no actor_type discriminator
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert any("not" in m and "partitioned" in m for m in result.messages)
-
-
-def test_c14_presentation_id_attributed_passes(tmp_path: Path) -> None:
-    """presentation_id, present on records__actor and attributed to a sub-type's
-    list, is admitted into V by column presence (contract's C14 update) and the
-    union-equality clause passes."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_presentation_id_ok",
-        sub_type_columns=_C14_VALID_PARTITION,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert result.passed, result.messages
-
-
-def test_c14_presentation_id_listed_without_column_fails(tmp_path: Path) -> None:
-    """presentation_id listed in a sub_type_columns list but absent from the
-    records table's own columns still fails — as an unexpected (non-
-    partitionable) column, same as any other phantom entry."""
-    columns_without_presentation_id = [
-        col for col in _C14_ACTOR_COLUMNS if col["name"] != "presentation_id"
-    ]
-    tables: list[dict[str, object]] = [
-        {
-            "name": "history",
-            "category": "fixed",
-            "columns": list(_HISTORY_COLUMNS),
-            "rows": 0,
-        },
-        {
-            "name": "records__actor",
-            "category": "records",
-            "record_kind": "actor",
-            "columns": columns_without_presentation_id,
-            "rows": 0,
-        },
-    ]
-    sidecar = _single_branch_sidecar(tables)
-    sidecar["enum_domains"] = _C14_ENUM_DOMAINS
-    sidecar["sub_type_columns"] = _C14_VALID_PARTITION
-    dest = _write_emit(tmp_path / "c14_presentation_id_no_column", sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-
-    assert not result.passed
-    assert any("presentation_id" in m for m in result.messages)
-
-
-def test_c14_included_in_full_validate_report(tmp_path: Path) -> None:
-    """validate() runs C14 as part of the full report on a conforming emit."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_report",
-        sub_type_columns=_C14_VALID_PARTITION,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        report = validate(emit)
-    c14 = [r for r in report.results if r.check == "C14"]
-    assert len(c14) == 1
-    assert c14[0].passed
-
-
-# ---------------------------------------------------------------------------
-# C16: domain closure
-# ---------------------------------------------------------------------------
 
 
 def _write_c16_emit(
@@ -2285,7 +1797,7 @@ def _write_c16_emit(
             "name": "records__actor",
             "category": "records",
             "record_kind": "actor",
-            "columns": list(_C14_ACTOR_COLUMNS),
+            "columns": list(_C16_ACTOR_COLUMNS),
             "rows": 0,
         },
     ]
@@ -2295,7 +1807,7 @@ def _write_c16_emit(
     return _write_emit(
         dest,
         sidecar,
-        {"history": _HISTORY_COLUMNS, "records__actor": _C14_ACTOR_COLUMNS},
+        {"history": _HISTORY_COLUMNS, "records__actor": _C16_ACTOR_COLUMNS},
     )
 
 

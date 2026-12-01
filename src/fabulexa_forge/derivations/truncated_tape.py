@@ -506,8 +506,6 @@ def build_truncated_sidecar(sidecar: Sidecar) -> Sidecar:
         types=sidecar.types(),
         lifecycles=sidecar.lifecycles(),
         engine_kinds=sidecar.engine_kinds(),
-        record_roles=sidecar.record_roles(),
-        sub_type_columns=sidecar.sub_type_columns(),
         presentation_keys_raw=(
             presentation_keys_raw if isinstance(presentation_keys_raw, dict) else None
         ),

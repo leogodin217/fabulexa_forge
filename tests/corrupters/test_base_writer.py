@@ -47,7 +47,6 @@ def _source_sidecar(tmp_path: Path) -> dict[str, object]:
             },
             "pinned_ids": {"actor": {"alice": "a001"}},
             "enum_domains": {"actor": {"status": enum_options("active", "discharged")}},
-            "record_roles": {"actor": "fact"},
         },
     )
     return json.loads((src_dir / "base.json").read_text(encoding="utf-8"))
@@ -156,7 +155,6 @@ def test_verbatim_top_level_fields(tmp_path: Path) -> None:
     assert sidecar["runtime"] == source_sidecar["runtime"]
     assert sidecar["pinned_ids"] == source_sidecar["pinned_ids"]
     assert sidecar["enum_domains"] == source_sidecar["enum_domains"]
-    assert sidecar["record_roles"] == source_sidecar["record_roles"]
 
 
 def test_canonical_row_order(tmp_path: Path) -> None:

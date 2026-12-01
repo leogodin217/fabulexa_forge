@@ -1,4 +1,4 @@
-"""Conformance checks C1–C16 for base-layer emits.
+"""Conformance checks C1–C11, C13, C15 and C16 for base-layer emits.
 
 Independent reimplementation of the base-format conformance procedure.
 Zero imports outside the vendored contract. Reads the vendored JSON Schema and DuckDB
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Mapping, get_args
+from typing import TYPE_CHECKING, Callable, get_args
 
 import jsonschema
 
@@ -19,9 +19,9 @@ from fabulexa_forge.reader.records_columns import records_column_role, ref_index
 
 if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import Sidecar, SubTypeColumns, TableSpec
+    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
-from fabulexa_forge.reader.sidecar import ColumnSpec, RecordRoles, TemporalClass
+from fabulexa_forge.reader.sidecar import ColumnSpec, TemporalClass
 
 # ---------------------------------------------------------------------------
 # Public types
@@ -30,13 +30,13 @@ from fabulexa_forge.reader.sidecar import ColumnSpec, RecordRoles, TemporalClass
 
 @dataclass(frozen=True)
 class CheckResult:
-    """Outcome of one conformance check (C1–C16).
+    """Outcome of one conformance check (C1–C11, C13, C15, C16).
 
     `passed` is the authoritative verdict; `messages` and `skips` are diagnostics
     and never decide pass/fail.
     """
 
-    check: str  # "C1" .. "C16"
+    check: str  # one of _RECOGNIZED_IDS
     passed: bool
     messages: tuple[str, ...]  # failure detail; empty when passed
     skips: tuple[str, ...]  # parts deliberately not examined. Informational.
@@ -44,9 +44,9 @@ class CheckResult:
 
 @dataclass(frozen=True)
 class ConformanceReport:
-    """Aggregate outcome of running C1–C16 over one emit."""
+    """Aggregate outcome of running every recognized check over one emit."""
 
-    results: tuple[CheckResult, ...]  # one per check, in C1..C16 order
+    results: tuple[CheckResult, ...]  # one per check, in _RECOGNIZED_IDS order
 
     @property
     def ok(self) -> bool:
@@ -86,9 +86,6 @@ _PS_RECORD_INDEX_COLUMN: tuple[str, str] = ("record_index", "BIGINT")
 
 # records__K: the type pinned for every ref_index__<name> sibling column.
 _PS_REF_INDEX_TYPE: str = "BIGINT"
-
-# Valid warehouse roles for C12
-_VALID_ROLES: frozenset[str] = frozenset({"dimension", "fact"})
 
 # The three declared temporal_class values for C13's enum clause — sourced from
 # the sidecar's own TemporalClass alias so the enum is stated once.
@@ -1501,155 +1498,6 @@ def _check_c11_converse(
             )
 
 
-def _check_c12_actor_subtypes(
-    emit: "Emit",
-    record_roles: RecordRoles,
-    catalog_tables: set[str],
-    messages: list[str],
-    skips: list[str],
-) -> None:
-    """Check the two actor sub-type clauses of C12.
-
-    Declared equality: when enum_domains carries an "actor_type" entry,
-    record_roles["actor"]'s keys must equal that entry's declared values exactly
-    — the two registries name the same actor sub-types. Sidecar-only, so it runs
-    whether or not records__actor is in the catalog.
-
-    Observed coverage: every distinct prop__actor_type value in records__actor
-    must be declared in record_roles["actor"]. records__actor absent from the
-    catalog is a skip (C2 owns catalog disagreement); absent from the sidecar is
-    handled by the kind-coverage loop in _check_c12.
-
-    Args:
-        emit: An open emit.
-        record_roles: The parsed RecordRoles view.
-        catalog_tables: Pre-fetched set of table names in the catalog.
-        messages: Accumulator for failure messages.
-        skips: Accumulator for skip messages.
-    """
-    if not record_roles.is_subtyped("actor"):
-        return
-
-    actor_domain = emit.sidecar.enum_domains().get("actor", {})
-    if "actor_type" in actor_domain:
-        declared = set(actor_domain["actor_type"])
-        registered = set(record_roles.sub_types("actor"))
-        if registered != declared:
-            messages.append(
-                f"C12: record_roles['actor'] sub-types {sorted(registered)!r} do "
-                f"not match the declared 'actor_type' domain {sorted(declared)!r}"
-            )
-
-    actor_table = "records__actor"
-    if actor_table not in catalog_tables:
-        skips.append(
-            "records__actor absent from catalog — actor sub-type coverage check skipped"
-        )
-        return
-
-    cat_col_names = {name for name, _ in _catalog_columns(emit, actor_table)}
-    subtype_col = "prop__actor_type"
-    if subtype_col not in cat_col_names:
-        skips.append(
-            f"column '{subtype_col}' absent from records__actor catalog — "
-            "actor sub-type coverage check skipped"
-        )
-        return
-
-    tq = _quote_identifier(actor_table)
-    cq = _quote_identifier(subtype_col)
-    rows = emit.query(
-        f"SELECT DISTINCT {cq} FROM {tq} WHERE {cq} IS NOT NULL",
-        (),
-    )
-    for row in rows:
-        sub_type = str(row[0])
-        try:
-            record_roles.role_of("actor", sub_type)
-        except KeyError:
-            messages.append(
-                f"C12: records__actor contains sub-type {sub_type!r} "
-                f"not declared in record_roles['actor']"
-            )
-
-
-def _check_c12(emit: "Emit") -> CheckResult:
-    """C12: Record-role registry consistency.
-
-    Skips when record_roles is absent from the sidecar. When present, asserts:
-    - Every emitted records-category kind (from sidecar tables) appears in
-      record_roles.
-    - Every non-actor kind maps to a value in {"dimension", "fact"}.
-    - record_roles["actor"] is an object (is_subtyped) and every value in it
-      is in {"dimension", "fact"}.
-    - record_roles["actor"]'s keys equal the declared "actor_type" domain in
-      enum_domains exactly, when that entry is present.
-    - Every distinct prop__actor_type value in records__actor data is declared
-      in record_roles["actor"].
-
-    Args:
-        emit: An open emit.
-
-    Returns:
-        A CheckResult for C12.
-    """
-    messages: list[str] = []
-    skips: list[str] = []
-
-    record_roles = emit.sidecar.record_roles()
-    if record_roles is None:
-        skips.append("record_roles absent from sidecar — C12 skipped")
-        return CheckResult(check="C12", passed=True, messages=(), skips=tuple(skips))
-
-    catalog_tables = _catalog_tables(emit)
-
-    # Collect emitted records-category kinds from the sidecar
-    emitted_kinds: list[str] = []
-    for table_spec in emit.sidecar.tables():
-        if table_spec.category == "records" and table_spec.record_kind is not None:
-            emitted_kinds.append(table_spec.record_kind)
-
-    # Every emitted kind must appear in record_roles
-    registered_kinds = set(record_roles.kinds())
-    for kind in emitted_kinds:
-        if kind not in registered_kinds:
-            messages.append(
-                f"C12: emitted records kind {kind!r} is missing from record_roles"
-            )
-
-    # Validate role values for all registered kinds
-    for kind in record_roles.kinds():
-        if record_roles.is_subtyped(kind):
-            # Object-valued: every sub-type role must be in {"dimension", "fact"}
-            for sub_type in record_roles.sub_types(kind):
-                role = record_roles.role_of(kind, sub_type)
-                if role not in _VALID_ROLES:
-                    messages.append(
-                        f"C12: record_roles[{kind!r}][{sub_type!r}] = {role!r} "
-                        f"is not a valid role (must be 'dimension' or 'fact')"
-                    )
-        else:
-            # Bare-string kind: role must be in {"dimension", "fact"}
-            role = record_roles.role_of(kind, None)
-            if role not in _VALID_ROLES:
-                messages.append(
-                    f"C12: record_roles[{kind!r}] = {role!r} "
-                    f"is not a valid role (must be 'dimension' or 'fact')"
-                )
-
-    # Actor sub-types: declared equality against enum_domains, plus coverage of
-    # every prop__actor_type value in data
-    if "actor" in registered_kinds:
-        _check_c12_actor_subtypes(emit, record_roles, catalog_tables, messages, skips)
-
-    return CheckResult(
-        check="C12",
-        passed=len(messages) == 0,
-        messages=tuple(messages),
-        skips=tuple(skips),
-    )
-
-
 def _check_c13_structural(
     table_name: str, col: ColumnSpec, messages: list[str]
 ) -> None:
@@ -1863,178 +1711,6 @@ def _check_c13(emit: "Emit") -> CheckResult:
     )
 
 
-def _check_c14_kind(
-    kind: str,
-    table_spec: "TableSpec",
-    partition: "SubTypeColumns",
-    enum_domains: Mapping[str, Mapping[str, tuple[str, ...]]],
-    messages: list[str],
-) -> None:
-    """Check one partitioned kind's entry for C14.
-
-    Asserts (for kind K): the entry's sub-type keys equal the declared
-    '<K>_type' domain; the union of its per-sub-type column lists equals the
-    kind's value columns (those carrying the temporal pair) minus the
-    discriminator prop__<K>_type, plus presentation_id when records__K carries
-    that column, plus each reference-typed value column's ref_index__ sibling;
-    and per sub-type each reference pair (prop__<n>, ref_index__<n>) is listed
-    together or not at all.
-
-    Args:
-        kind: The partitioned records kind.
-        table_spec: The kind's records-category TableSpec.
-        partition: The parsed SubTypeColumns view.
-        enum_domains: The sidecar's closed-domain registry.
-        messages: Accumulator for failure messages.
-    """
-    discriminator = f"prop__{kind}_type"
-    disc_key = f"{kind}_type"
-
-    declared_sub_types = set(enum_domains.get(kind, {}).get(disc_key, ()))
-    partition_sub_types = set(partition.sub_types(kind))
-    if partition_sub_types != declared_sub_types:
-        messages.append(
-            f"C14: sub_type_columns[{kind!r}] sub-types "
-            f"{sorted(partition_sub_types)!r} do not match the declared "
-            f"{disc_key!r} domain {sorted(declared_sub_types)!r}"
-        )
-
-    # V = value columns (those carrying the temporal pair) minus the discriminator,
-    # plus presentation_id when records__K carries that column (it has no
-    # ref_index__ sibling and sits outside the pair-integrity rule).
-    value_cols = {
-        col.name for col in table_spec.columns if col.history_tracked is not None
-    }
-    v = value_cols - {discriminator}
-    if any(col.name == "presentation_id" for col in table_spec.columns):
-        v = v | {"presentation_id"}
-    # X = ref_index siblings of the reference-typed value columns in V.
-    x: set[str] = set()
-    ref_props: set[str] = set()
-    for col in table_spec.columns:
-        if col.name in v and col.references is not None:
-            x.add(ref_index_sibling(col.name))
-            ref_props.add(col.name)
-    expected = v | x
-
-    union_cols: set[str] = set()
-    for sub_type in partition.sub_types(kind):
-        union_cols |= set(partition.columns_for(kind, sub_type))
-    if union_cols != expected:
-        unexpected = union_cols - expected
-        uncovered = expected - union_cols
-        if unexpected:
-            messages.append(
-                f"C14: sub_type_columns[{kind!r}] lists column(s) "
-                f"{sorted(unexpected)!r} that are not partitionable value columns "
-                f"of records__{kind} (or are the kind-wide discriminator)"
-            )
-        if uncovered:
-            messages.append(
-                f"C14: value column(s) {sorted(uncovered)!r} of records__{kind} are "
-                "attributed to no sub-type in sub_type_columns"
-            )
-
-    # Pair integrity: prop__<n> and ref_index__<n> are listed together per sub-type.
-    for sub_type in partition.sub_types(kind):
-        listed = set(partition.columns_for(kind, sub_type))
-        for prop in ref_props:
-            sibling = ref_index_sibling(prop)
-            if (prop in listed) != (sibling in listed):
-                messages.append(
-                    f"C14: sub_type_columns[{kind!r}][{sub_type!r}] lists exactly one "
-                    f"of the reference pair ({prop!r}, {sibling!r}) — a reference "
-                    "column and its ref_index sibling must appear together"
-                )
-
-
-def _check_c14(emit: "Emit") -> CheckResult:
-    """C14: Sub-type column partition consistency.
-
-    Skips when sub_type_columns is absent from the sidecar (the producer
-    predates the additive field). When present, enum_domains MUST also be
-    present — its '<kind>_type' entries define the sub-typed-kind set, so its
-    absence is a C14 failure, not a skip.
-
-    When both are present, asserts:
-    - sub_type_columns' kinds are exactly the records-category kinds whose
-      enum_domains registry carries a '<kind>_type' discriminator.
-    - Per kind, the sub-type keys equal the declared '<kind>_type' domain.
-    - Per kind, the union of the per-sub-type lists equals the value columns
-      (those carrying the temporal pair) minus prop__<kind>_type, plus
-      presentation_id when records__<kind> carries that column, plus each
-      reference-typed value column's ref_index__ sibling.
-    - Per sub-type, a reference column and its ref_index sibling are listed
-      together or not at all.
-
-    Reads only the sidecar (tables, enum_domains, sub_type_columns); runs no
-    data query. Classed with the semantic checks (C6, C7, C9–C13).
-
-    Args:
-        emit: An open emit.
-
-    Returns:
-        A CheckResult for check id "C14".
-    """
-    messages: list[str] = []
-    skips: list[str] = []
-    sidecar = emit.sidecar
-
-    partition = sidecar.sub_type_columns()
-    if partition is None:
-        skips.append("sub_type_columns absent from sidecar — C14 skipped")
-        return CheckResult(check="C14", passed=True, messages=(), skips=tuple(skips))
-
-    enum_domains = sidecar.enum_domains()
-    if not enum_domains:
-        messages.append(
-            "C14: sub_type_columns is present but enum_domains is absent — the "
-            "discriminator registry that defines the sub-typed-kind set is required"
-        )
-        return CheckResult(
-            check="C14", passed=False, messages=tuple(messages), skips=tuple(skips)
-        )
-
-    records_tables: dict[str, "TableSpec"] = {}
-    partitioned_kinds: set[str] = set()
-    for table_spec in sidecar.tables():
-        if table_spec.category != "records":
-            continue
-        kind = table_spec.record_kind
-        if kind is None:
-            continue  # C3 owns record_kind absence; avoid double-reporting
-        records_tables[kind] = table_spec
-        if f"{kind}_type" in enum_domains.get(kind, {}):
-            partitioned_kinds.add(kind)
-
-    partition_kinds = set(partition.kinds())
-    if partition_kinds != partitioned_kinds:
-        extra = partition_kinds - partitioned_kinds
-        missing = partitioned_kinds - partition_kinds
-        if extra:
-            messages.append(
-                f"C14: sub_type_columns declares kind(s) {sorted(extra)!r} that are "
-                "not partitioned records kinds (no '<kind>_type' in enum_domains)"
-            )
-        if missing:
-            messages.append(
-                f"C14: partitioned records kind(s) {sorted(missing)!r} are absent "
-                "from sub_type_columns"
-            )
-
-    for kind in partition.kinds():
-        if kind not in records_tables:
-            continue  # kind/table mismatch already reported via the keys inequality
-        _check_c14_kind(kind, records_tables[kind], partition, enum_domains, messages)
-
-    return CheckResult(
-        check="C14",
-        passed=len(messages) == 0,
-        messages=tuple(messages),
-        skips=tuple(skips),
-    )
-
-
 def _check_c15(emit: "Emit") -> CheckResult:
     """C15: Surface consistency.
 
@@ -2042,7 +1718,7 @@ def _check_c15(emit: "Emit") -> CheckResult:
     carry neither a `projection` block nor a top-level `rule_docs` block — the
     anchors of the latter (`firings`, machinery tables) are stripped surfaces.
     The other invariants of a published emit (no `firings` table, no machinery
-    kinds, no provenance column group) are owned by C3, C12, and C5; C15
+    kinds, no provenance column group) are owned by C3 and C5; C15
     checks only the `surface` discriminator itself and the two block absences
     the contract pairs with it.
 
@@ -2189,9 +1865,7 @@ _CHECKS: dict[str, Callable[["Emit"], CheckResult]] = {
     "C9": _check_c9,
     "C10": _check_c10,
     "C11": _check_c11,
-    "C12": _check_c12,
     "C13": _check_c13,
-    "C14": _check_c14,
     "C15": _check_c15,
     "C16": _check_c16,
 }
@@ -2208,9 +1882,7 @@ _RECOGNIZED_IDS: tuple[str, ...] = (
     "C9",
     "C10",
     "C11",
-    "C12",
     "C13",
-    "C14",
     "C15",
     "C16",
 )
@@ -2222,13 +1894,12 @@ _RECOGNIZED_IDS: tuple[str, ...] = (
 
 
 def validate(emit: "Emit") -> ConformanceReport:
-    """Run conformance checks C1–C16 against an opened emit.
+    """Run conformance checks C1–C11, C13, C15 and C16 against an opened emit.
 
     Reimplements the base-format conformance procedure independently of the
     producer's emitters.conformance. C1 validates base.json against the vendored
     JSON Schema; C2–C5 check catalog/sidecar agreement, required tables,
-    and column shapes; C6–C13 check data-level integrity; C14 checks the
-    sub-type column partition's consistency against the sidecar; C15 checks
+    and column shapes; C6–C11 and C13 check data-level integrity; C15 checks
     the sidecar's `surface` discriminator; C16 checks that every live value of
     an enum-domained records property lies inside its declared domain.
 
@@ -2240,7 +1911,8 @@ def validate(emit: "Emit") -> ConformanceReport:
         emit: An emit already opened — and therefore version-gated — by open_emit.
 
     Returns:
-        A ConformanceReport with one CheckResult per check, in C1..C16 order.
+        A ConformanceReport with one CheckResult per check, in _RECOGNIZED_IDS
+        order.
 
     Raises:
         RunDatabaseError: An operational failure reading run.duckdb mid-check.
@@ -2259,7 +1931,7 @@ def run_check(emit: "Emit", check_id: str) -> CheckResult:
 
     Args:
         emit: An opened emit.
-        check_id: One of "C1" .. "C16".
+        check_id: One of _RECOGNIZED_IDS.
 
     Returns:
         The CheckResult for that check.

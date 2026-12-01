@@ -360,7 +360,7 @@ def generate_source_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
 
     A pure function of `(emit, code version)`: consumes kinds, membership
     tables, per-column temporal classes, and the
-    `presentation_keys` registry — never `record_roles`. Proposal order
+    `presentation_keys` registry — never the role registries. Proposal order
     follows the sidecar's table declaration order; two auto-derived names
     that collide emit the later proposal commented, with a collision note —
     the emitted config always parses and plans clean (design doc § `init

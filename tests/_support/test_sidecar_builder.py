@@ -1529,19 +1529,26 @@ def test_partition_key_counter_derives_emit_unstable_scalars() -> None:
     }
 
 
+def test_partition_key_record_index_derives_branch_unstable_scalars() -> None:
+    """'record_index' -> branch / branch_stable False / slice_stable True."""
+    space = key_space("record_index", prefix="", width=0, start=1)
+    assert partition_key(space) == {
+        "unique_within": "branch",
+        "branch_stable": False,
+        "slice_stable": True,
+        "key_space": space,
+    }
+
+
 @pytest.mark.parametrize(
     "space",
-    [
-        key_space("record_index", prefix="", width=0, start=1),
-        key_space("uuid"),
-        key_space("record_id"),
-    ],
-    ids=["record_index", "uuid", "record_id"],
+    [key_space("uuid"), key_space("record_id")],
+    ids=["uuid", "record_id"],
 )
 def test_partition_key_stable_classes_derive_branch_stable_scalars(
     space: dict[str, object],
 ) -> None:
-    """Every non-counter class -> branch / True / True."""
+    """'uuid' and 'record_id' -> branch / True / True."""
     assert partition_key(space) == {
         "unique_within": "branch",
         "branch_stable": True,

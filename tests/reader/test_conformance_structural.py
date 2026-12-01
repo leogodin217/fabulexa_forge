@@ -1,4 +1,4 @@
-"""Tests for conformance framework + C1–C12 structural checks.
+"""Tests for the conformance framework + structural checks.
 
 Driven by the session-scoped `base_fixtures` mapping from conftest.py.
 In-memory fixtures supplement where the pre-built set lacks a specific variant.
@@ -925,7 +925,7 @@ class TestValidate:
         assert isinstance(report, ConformanceReport)
 
     def test_results_in_c1_to_c16_order(self, base_fixtures: dict[str, Path]) -> None:
-        """validate returns results in C1..C16 order."""
+        """validate returns results in check-id order (C12 and C14 retired)."""
         with open_emit(base_fixtures["spanning"]) as emit:
             report = validate(emit)
         check_ids = [r.check for r in report.results]
@@ -941,9 +941,7 @@ class TestValidate:
             "C9",
             "C10",
             "C11",
-            "C12",
             "C13",
-            "C14",
             "C15",
             "C16",
         ]

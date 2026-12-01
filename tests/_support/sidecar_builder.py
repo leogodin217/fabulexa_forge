@@ -317,13 +317,25 @@ def key_space(
     return result
 
 
-def partition_key(key_space: dict[str, object]) -> dict[str, object]:
-    """Build one conformant partition_key entry from its key space.
+#: The contract's scalar–key-space coupling (§ The `presentation_keys` block):
+#: class -> (unique_within, branch_stable, slice_stable). A `record_index`
+#: value is a per-branch ordinal, so its claim is branch-unstable but
+#: slice-stable.
+_KEY_CLAIM_SCALARS: dict[str, tuple[str, bool, bool]] = {
+    "counter": ("emit", False, False),
+    "record_index": ("branch", False, True),
+    "uuid": ("branch", True, True),
+    "record_id": ("branch", True, True),
+}
 
-    Derives the three key-claim scalars from key_space["class"] — the contract
-    fully determines them ('counter' -> emit/False/False; every other class ->
-    branch/True/True) — so a fixture can never state the scalar-key-space
-    coupling wrong (negative variants mutate the returned dict).
+
+def partition_key(key_space: dict[str, object]) -> dict[str, object]:
+    """Build one conformant `key` claim from its key space.
+
+    Derives the three key-claim scalars from key_space["class"] through the
+    contract's coupling (`_KEY_CLAIM_SCALARS`), so a fixture can never state
+    the scalar-key-space coupling wrong (negative variants mutate the returned
+    dict).
 
     Args:
         key_space: A key_space dict, from the `key_space` constructor.
@@ -336,13 +348,13 @@ def partition_key(key_space: dict[str, object]) -> dict[str, object]:
         ValueError: key_space carries no recognized "class".
     """
     space_class = key_space.get("class")
-    if space_class not in ("counter", "record_index", "uuid", "record_id"):
+    if not isinstance(space_class, str) or space_class not in _KEY_CLAIM_SCALARS:
         raise ValueError(f"partition_key: unrecognized key_space class {space_class!r}")
-    stable = space_class != "counter"
+    unique_within, branch_stable, slice_stable = _KEY_CLAIM_SCALARS[space_class]
     return {
-        "unique_within": "branch" if stable else "emit",
-        "branch_stable": stable,
-        "slice_stable": stable,
+        "unique_within": unique_within,
+        "branch_stable": branch_stable,
+        "slice_stable": slice_stable,
         "key_space": key_space,
     }
 
