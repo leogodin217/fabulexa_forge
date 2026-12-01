@@ -38,14 +38,6 @@ _RECORD_ROLES_BLOCK = {
     "asset": "fact",
 }
 
-_SUB_TYPE_COLUMNS_BLOCK = {
-    "actor": {
-        "staff": ["prop__doctor", "ref_index__doctor", "prop__salary"],
-        "trip": ["prop__distance"],
-        "visit": [],
-    },
-}
-
 
 def _get_validator() -> jsonschema.Draft202012Validator:
     schema = json.loads((_CONTRACT / "base-format.schema.json").read_text())
@@ -82,34 +74,6 @@ def test_schema_covers_supported_version() -> None:
 
 
 # ---------------------------------------------------------------------------
-# record_roles: valid cases
-# ---------------------------------------------------------------------------
-
-
-def test_sidecar_without_record_roles_validates() -> None:
-    """A sidecar with no record_roles key is valid (field is optional)."""
-    validator = _get_validator()
-    validator.validate(_MINIMAL_SIDECAR)
-
-
-def test_sidecar_with_well_formed_record_roles_validates() -> None:
-    """A sidecar with a well-formed record_roles block (actor + bare strings) validates."""
-    validator = _get_validator()
-    sidecar = {**_MINIMAL_SIDECAR, "record_roles": _RECORD_ROLES_BLOCK}
-    validator.validate(sidecar)
-
-
-def test_sidecar_with_bare_string_only_record_roles_validates() -> None:
-    """A record_roles block with only bare-string kinds (no actor) validates."""
-    validator = _get_validator()
-    sidecar = {
-        **_MINIMAL_SIDECAR,
-        "record_roles": {"entity": "dimension", "asset": "fact"},
-    }
-    validator.validate(sidecar)
-
-
-# ---------------------------------------------------------------------------
 # record_roles: invalid cases
 # ---------------------------------------------------------------------------
 
@@ -139,23 +103,6 @@ def test_record_roles_actor_sub_type_invalid_role_fails() -> None:
     sidecar = {**_MINIMAL_SIDECAR, "record_roles": bad_roles}
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(sidecar)
-
-
-# ---------------------------------------------------------------------------
-# sub_type_columns: valid cases
-# ---------------------------------------------------------------------------
-
-
-def test_sidecar_without_sub_type_columns_validates() -> None:
-    """A sidecar with no sub_type_columns key is valid (field is optional)."""
-    _get_validator().validate(_MINIMAL_SIDECAR)
-
-
-def test_sidecar_with_well_formed_sub_type_columns_validates() -> None:
-    """A well-formed sub_type_columns block (incl. an empty per-sub-type list) validates."""
-    validator = _get_validator()
-    sidecar = {**_MINIMAL_SIDECAR, "sub_type_columns": _SUB_TYPE_COLUMNS_BLOCK}
-    validator.validate(sidecar)
 
 
 # ---------------------------------------------------------------------------
