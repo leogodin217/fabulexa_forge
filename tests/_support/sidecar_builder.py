@@ -1134,7 +1134,10 @@ def write_emit(
     )
 
     tables = _derive_tables(types, engine_kinds, lifecycle_order, type_collections)
-    _check_references(tables, {decl.name for decl in (*types, *engine_kinds)})
+    _check_references(
+        tables,
+        {decl.name for decl in types} | {decl.name for decl in engine_kinds},
+    )
     _check_rows(tables, rows)
     for table in tables:
         table["rows"] = len(rows.get(str(table["name"]), ()))

@@ -144,9 +144,9 @@ def pytest_collection_modifyitems(
     under any argument) was not collected; a listed id there has no effect.
 
     Under `--lf` (`config.getoption("lf")`), pytest has already narrowed
-    `items`, so the stale-id check is skipped and only the marking runs. With
-    the cacheprovider plugin disabled the option is absent, which counts as
-    not under `--lf`.
+    `items`, so both the missing-file check and the stale-id check are skipped
+    and only the ledger load and the marking run. With the cacheprovider plugin
+    disabled the option is absent, which counts as not under `--lf`.
 
     Args:
         session: The pytest session.
@@ -155,10 +155,10 @@ def pytest_collection_modifyitems(
 
     Raises:
         pytest.UsageError: The ledger file is missing or is not a mapping of
-            area name to a list of node-id strings; an id is listed twice; a
-            listed id names a file that does not exist; or a listed id's file
-            was collected whole and did not yield it. The message names the
-            area and the id.
+            area name to a list of node-id strings; an id is listed twice; or,
+            not under `--lf`, a listed id names a file that does not exist or
+            a listed id's file was collected whole and did not yield it. The
+            message names the area and the id.
     """
     ledger = load_ledger(config.rootpath / _LEDGER_RELPATH)
     if not config.getoption("lf", default=False):

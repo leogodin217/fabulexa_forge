@@ -176,6 +176,21 @@ def test_last_failed_still_marks_and_skips_the_stale_check(
     assert result.ret == pytest.ExitCode.OK
 
 
+def test_last_failed_skips_the_missing_file_check(pytester: pytest.Pytester) -> None:
+    _project(pytester, {})
+    first = _run(pytester, "tests/test_a.py")
+    first.assert_outcomes(passed=1, failed=1, errors=1)
+    _write_ledger(
+        pytester,
+        _ledgered("tests/test_a.py::test_fails", "tests/test_gone.py::test_x"),
+    )
+
+    result = _run(pytester, "--lf", "tests/test_a.py::test_fails")
+
+    result.assert_outcomes(xfailed=1)
+    assert result.ret == pytest.ExitCode.OK
+
+
 def test_without_cacheprovider_still_marks_and_checks_stale(
     pytester: pytest.Pytester,
 ) -> None:

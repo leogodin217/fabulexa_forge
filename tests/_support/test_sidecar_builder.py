@@ -9,6 +9,7 @@ contract, not against the code it feeds.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -854,8 +855,9 @@ def test_registries(tmp_path: Path) -> None:
         columns=(),
         element_columns=_elements("waiters", "leavers"),
     )
+    fulfilment = dataclasses.replace(_FULFILMENT, description="An order's journey.")
     sidecar = _write(
-        tmp_path, types=[shop, order], lifecycles=[_FULFILMENT], engine_kinds=[queue]
+        tmp_path, types=[shop, order], lifecycles=[fulfilment], engine_kinds=[queue]
     )
 
     assert sidecar["types"] == {
@@ -912,6 +914,7 @@ def test_registries(tmp_path: Path) -> None:
                     "deactivates_record": True,
                 },
             ],
+            "description": "An order's journey.",
         }
     }
     assert sidecar["engine_kinds"] == {
@@ -1199,6 +1202,17 @@ def test_net_lifecycle_listed_by_two_types(tmp_path: Path) -> None:
             lifecycles=[_lifecycle("stay")],
             rows={},
         )
+
+
+def test_net_type_lists_undeclared_lifecycle(tmp_path: Path) -> None:
+    """A type listing a lifecycle not declared is refused, naming both."""
+    ward = _dimension(
+        "ward",
+        lifecycles=("stay",),
+        element_columns=_elements("roles__bound", "roles__output"),
+    )
+    with pytest.raises(ValueError, match="'ward'.*'stay'.*not declared"):
+        write_emit(tmp_path, types=[ward], lifecycles=[], rows={})
 
 
 def test_net_type_lifecycles_out_of_order(tmp_path: Path) -> None:
