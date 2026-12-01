@@ -26,10 +26,7 @@ from fabulexa_forge.playback.types import (
     RecordAtomSelection,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
-from fabulexa_forge.reader.slice_only import (
-    is_exempt_discriminator,
-    is_non_exempt_slice_only,
-)
+from fabulexa_forge.reader.slice_only import is_slice_only
 
 
 @dataclass(frozen=True)
@@ -38,17 +35,14 @@ class ResolvedRecordSelection:
 
     properties is the effective ordered property tuple (the projection);
     full_properties is the kind's full fold-invocation property set — always
-    the full tracked + constant + exempt-discriminator set, independent of
-    what the caller selected.
+    the full tracked + constant set, independent of what the caller selected.
     """
 
     kind: str
-    sub_types: tuple[str, ...]
     properties: tuple[str, ...]
     full_properties: tuple[str, ...]
     record_ids: frozenset[str] | None
     has_presentation_id: bool
-    discriminator_declared: bool
     identity: tuple[str, ...]
     """The published identity surfaces, in sidecar column order — the
     resolution of the selection's `identity` (None resolving to the full
@@ -68,11 +62,9 @@ class ResolvedMembershipSelection:
 
     owner_kind: str
     property_name: str
-    owner_sub_types: tuple[str, ...]
     fields: tuple[str, ...]
     full_fields: tuple[str, ...]
     owner_record_ids: frozenset[str] | None
-    owner_discriminator_declared: bool
 
 
 @dataclass(frozen=True)
@@ -80,13 +72,11 @@ class ResolvedSelection:
     """A PlaybackSelection resolved against one sidecar at open.
 
     Carries, per record selection: the effective ordered property tuple (full-set
-    None resolved to tracked + constant + the exempt discriminator, sidecar
-    declaration order), the kind's full fold-invocation property set, sub-type
-    predicate values, instance ids, presentation-id presence, and discriminator
-    declaredness; per membership selection: the effective ordered field tuple,
-    the table's full element-schema field set, owner predicate values, instance
-    ids, and owner-discriminator declaredness. Built by resolve_selection; every
-    later "selected" means these resolved sets.
+    None resolved to tracked + constant, sidecar declaration order), the kind's
+    full fold-invocation property set, instance ids, and presentation-id
+    presence; per membership selection: the effective ordered field tuple, the
+    table's full element-schema field set, and owner instance ids. Built by
+    resolve_selection; every later "selected" means these resolved sets.
     """
 
     records: tuple[ResolvedRecordSelection, ...]
@@ -146,55 +136,17 @@ def _require_membership_table_columns(
         ) from exc
 
 
-def _resolve_subtypes(
-    sidecar: "Sidecar",
-    kind: str,
-    cols: "tuple[ColumnSpec, ...]",
-    sub_types: tuple[str, ...],
-) -> bool:
-    """SubTypesDeclared / OwnerSubTypesDeclared (shared shape): validate a
-    sub_types predicate against one kind's discriminator.
-
-    Returns whether the kind's discriminator column (prop__<kind>_type) is
-    declared — needed regardless of whether sub_types names anything.
-    """
-    discriminator_declared = any(col.name == f"prop__{kind}_type" for col in cols)
-    if not sub_types:
-        return discriminator_declared
-
-    declared_values = sidecar.subtype_values(kind)
-    if not declared_values:
-        raise PlaybackError(f"kind {kind!r} is not sub-typed")
-    if not discriminator_declared:
-        raise PlaybackError(f"kind {kind!r} lacks its discriminator column")
-
-    seen: set[str] = set()
-    for value in sub_types:
-        if value in seen:
-            raise PlaybackError(f"kind {kind!r} names duplicate sub-type {value!r}")
-        seen.add(value)
-        if value not in declared_values:
-            raise PlaybackError(f"kind {kind!r} declares no sub-type {value!r}")
-    return discriminator_declared
-
-
 def _full_record_properties(
-    sidecar: "Sidecar", kind: str, cols: "tuple[ColumnSpec, ...]", table_name: str
+    sidecar: "Sidecar", cols: "tuple[ColumnSpec, ...]", table_name: str
 ) -> tuple[str, ...]:
     """The kind's full fold-invocation property set, sidecar declaration order:
-    every tracked + constant property, plus the exempt discriminator whatever
-    its class."""
-    full: list[str] = []
-    for col in cols:
-        if not col.name.startswith("prop__"):
-            continue
-        prop = col.name[len("prop__") :]
-        if is_exempt_discriminator(sidecar, kind, col.name):
-            full.append(prop)
-            continue
-        if sidecar.temporal_class(table_name, col.name) in ("tracked", "constant"):
-            full.append(prop)
-    return tuple(full)
+    every tracked + constant property."""
+    return tuple(
+        col.name[len("prop__") :]
+        for col in cols
+        if col.name.startswith("prop__")
+        and sidecar.temporal_class(table_name, col.name) in ("tracked", "constant")
+    )
 
 
 def _validate_named_properties(
@@ -213,7 +165,7 @@ def _validate_named_properties(
         col_name = f"prop__{name}"
         if col_name not in prop_col_names:
             raise PlaybackError(f"kind {kind!r} has no property {name!r}")
-        if is_non_exempt_slice_only(sidecar, kind, col_name):
+        if is_slice_only(sidecar, kind, col_name):
             raise PlaybackError(
                 f"property {name!r} on kind {kind!r} is slice_only — "
                 "its value at T is unknowable"
@@ -234,7 +186,7 @@ def _resolve_record_properties(
     caller's projection over it (None -> full set; () -> identity only; a
     named tuple -> validated and reordered to sidecar declaration order).
     """
-    full = _full_record_properties(sidecar, kind, cols, table_name)
+    full = _full_record_properties(sidecar, cols, table_name)
     if properties is None:
         return full, full
     if not properties:
@@ -388,9 +340,6 @@ def _resolve_record_atom_selection(
     """Apply every record-atom business rule and resolve its effective sets."""
     cols = _require_record_kind_columns(sidecar, selection.kind)
     table_name = f"records__{selection.kind}"
-    discriminator_declared = _resolve_subtypes(
-        sidecar, selection.kind, cols, selection.sub_types
-    )
     _check_instance_ids_non_empty(selection.record_ids, "record_ids")
     kind_has_presentation_id = has_presentation_id(sidecar, selection.kind)
     identity = _resolve_identity(
@@ -402,12 +351,10 @@ def _resolve_record_atom_selection(
     )
     return ResolvedRecordSelection(
         kind=selection.kind,
-        sub_types=selection.sub_types,
         properties=properties,
         full_properties=full_properties,
         record_ids=selection.record_ids,
         has_presentation_id=kind_has_presentation_id,
-        discriminator_declared=discriminator_declared,
         identity=identity,
     )
 
@@ -419,10 +366,6 @@ def _resolve_membership_atom_selection(
     cols = _require_membership_table_columns(
         sidecar, selection.owner_kind, selection.property_name
     )
-    owner_cols = sidecar.columns(f"records__{selection.owner_kind}")
-    owner_discriminator_declared = _resolve_subtypes(
-        sidecar, selection.owner_kind, owner_cols, selection.owner_sub_types
-    )
     _check_instance_ids_non_empty(selection.owner_record_ids, "owner_record_ids")
     fields, full_fields = _resolve_membership_fields(
         selection.owner_kind, selection.property_name, cols, selection.fields
@@ -430,11 +373,9 @@ def _resolve_membership_atom_selection(
     return ResolvedMembershipSelection(
         owner_kind=selection.owner_kind,
         property_name=selection.property_name,
-        owner_sub_types=selection.owner_sub_types,
         fields=fields,
         full_fields=full_fields,
         owner_record_ids=selection.owner_record_ids,
-        owner_discriminator_declared=owner_discriminator_declared,
     )
 
 
@@ -445,9 +386,9 @@ def resolve_selection(
     """Validate a selection against the sidecar and resolve its effective sets.
 
     Applies every selection business rule (design doc § Validation Rules:
-    SelectionNonEmpty, RecordKindResolvable, SubTypesDeclared,
-    PropertiesResolvable, PropertiesNotSliceOnly, MembershipResolvable,
-    OwnerSubTypesDeclared, MembershipFieldsResolvable, AtomsUnique,
+    SelectionNonEmpty, RecordKindResolvable, PropertiesResolvable,
+    PropertiesNotSliceOnly, MembershipResolvable, MembershipFieldsResolvable,
+    AtomsUnique,
     InstanceSetNonEmpty; plus § Playback rules: identity shape, identity
     domain, identity spine, identity available, properties disjoint from
     identity) — sidecar-only, no data reads.

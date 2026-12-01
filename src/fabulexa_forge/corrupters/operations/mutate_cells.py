@@ -2,7 +2,7 @@
 
 See `docs/architecture/pending/corrupter-cell-value-mutations.md` § What each
 mutation does, § The impact rule (normative) for the per-kind transform table
-and the anchor-participation / round-trip / sub-type impact rule this handler
+and the anchor-participation / round-trip impact rule this handler
 implements.
 """
 
@@ -18,7 +18,6 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.corrupters.manifest import DefectRecord
 from fabulexa_forge.corrupters.operations._impact import (
-    actor_subtype_undeclared,
     branch_slice_at,
     cell_locator,
     current_value,
@@ -184,7 +183,6 @@ def _seed_inputs(
 
 def _cell_impact(
     column: str,
-    table_name: str,
     table_spec: "TableSpec",
     record_id: str,
     post_value: object,
@@ -198,7 +196,7 @@ def _cell_impact(
     `history.value`; see `_history_value_impact`.
 
     records `prop__<p>`: `C6` iff the series' post-operation round-trip
-    fails; `C12` iff `actor_subtype_undeclared`; `C16` iff
+    fails; `C16` iff
     `enum_value_undeclared`; the union of whichever hold.
     `presentation_id` / `elem__*`: never.
     """
@@ -216,10 +214,6 @@ def _cell_impact(
         record_id,
     ):
         codes.append("C6")
-    if isinstance(post_value, str) and actor_subtype_undeclared(
-        sidecar, table_name, column, post_value
-    ):
-        codes.append("C12")
     if enum_value_undeclared(sidecar, kind, column, post_value):
         codes.append("C16")
     return tuple(codes) if codes else ("beyond-c1-c12",)
@@ -412,7 +406,6 @@ class MutateCellsCorrupter:
             else:
                 impact = _cell_impact(
                     mutation.column,
-                    population.table_name,
                     table_spec,
                     record_id,
                     mutation.post_value,

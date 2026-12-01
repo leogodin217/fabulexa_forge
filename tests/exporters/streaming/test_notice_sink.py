@@ -186,7 +186,7 @@ def test_seed_mixer_run_requires_notice_sink(
         transport = Transport(playing=False, speed=1.0)
         with pytest.raises(TypeError):
             seed_mixer_run(  # type: ignore[call-arg]
-                emit, config, anchor, emit.sidecar, transport
+                emit, config, anchor, transport
             )
 
 
@@ -198,7 +198,7 @@ def test_seed_mixer_run_threads_notice_sink(
         anchor = make_anchor()
         transport = Transport(playing=False, speed=1.0)
         buffers, _control, _frontier = seed_mixer_run(
-            emit, config, anchor, emit.sidecar, transport, discard_notice_sink
+            emit, config, anchor, transport, discard_notice_sink
         )
 
     assert [e.op for e in buffers["widgets"]] == ["c"]

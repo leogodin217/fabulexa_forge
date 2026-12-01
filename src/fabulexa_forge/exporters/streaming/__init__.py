@@ -16,7 +16,6 @@ Public surface:
     stream_export       — end-to-end: events → format → sink
     generate_stream_init_config — `init --mode streaming`'s proposal engine
     route_attributes    — derive Layer-A route attributes for one event
-    resolve_subtype_index — index a sub-typed kind by discriminator
     ResolvedClock       — the resolved realtime pacing policy for one stream run
     resolve_clock       — resolve config × CLI into one effective pacing policy
     pace_events         — yield events on a drift-free real-time schedule
@@ -59,7 +58,6 @@ from fabulexa_forge.exporters.streaming.pacer import (
 )
 from fabulexa_forge.exporters.streaming.routing import (
     membership_route_attributes,
-    resolve_subtype_index,
     route_attributes,
 )
 from fabulexa_forge.exporters.streaming.types import StreamEvent, StreamOutcome
@@ -82,7 +80,6 @@ __all__ = [
     "render_debezium_message",
     "render_jsonl_object",
     "resolve_bootstrap_servers",
-    "resolve_subtype_index",
     "route_attributes",
     "pace_events",
     "resolve_clock",

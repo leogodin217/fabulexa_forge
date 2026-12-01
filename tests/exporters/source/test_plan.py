@@ -1,9 +1,9 @@
-"""Tests for `build_source_plan`: declared-table resolution over populations.
+"""Tests for `build_source_plan`: declared-table resolution over kinds.
 
 Every fixture is a real (DuckDB-backed) emit built via `_source_fixtures.py`'s
 `build_*` helpers, or — for the handful of purely structural cases those
 helpers cannot express (an unclassified column, a pre-history_tracked emit, a
-multi-branch emit, a partial `presentation_keys` claim) — a small bespoke
+multi-branch emit) — a small bespoke
 fixture built the same way (`_support.sidecar_builder.write_emit` + a bare
 DuckDB file). `build_source_plan` now takes the open `Emit`, so every test
 resolves an `EffectiveAnchor` and an `Election` first, mirroring the engine's
@@ -19,10 +19,7 @@ import duckdb
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
-    enum_options,
     identity_column,
-    key_space,
-    partition_key,
     prop_column,
     write_emit,
 )
@@ -53,7 +50,6 @@ from fabulexa_forge.errors import (
     SourceUnclassifiedColumn,
 )
 from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.populations import Population
 from fabulexa_forge.exporters.query_spec import TableKeys
 from fabulexa_forge.exporters.source.plan import (
     SourceJunctionTablePlan,
@@ -65,7 +61,6 @@ from fabulexa_forge.reader.emit import open_emit
 from ._source_fixtures import (
     build_empty_source_emit,
     build_slice_only_source_emit,
-    build_source_election_emit,
     build_source_keys_emit,
     build_source_test_emit,
 )
@@ -84,7 +79,7 @@ def _config(
     tables: tuple[SourceTableDecl, ...] = (),
     events: SourceEventsDecl | None = None,
     declare_keys: bool = False,
-    keys: "dict[str, KeySurface | dict[str, KeySurface]] | None" = None,
+    keys: "dict[str, KeySurface] | None" = None,
     kind_labels: "dict[str, str] | None" = None,
 ) -> ExportConfig:
     """Build a `mode: source` ExportConfig from a declared table/events set."""
@@ -233,54 +228,8 @@ def build_multi_branch_emit(tmp_path: Path) -> Path:
     return _write_bare_emit(tmp_path, table, branches=branches, schema_valid=False)
 
 
-def build_partial_presentation_claim_emit(tmp_path: Path) -> Path:
-    """A 3-sub-type kind (a/b/c) whose `presentation_keys` registry covers
-    only a and b, pairwise-safe counter partitions — c is the uncovered
-    'collider' the proper-subset-excluding-collider declare_keys case must
-    exclude to still be claimed."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "presentation_id", "type": "VARCHAR"},
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__gizmo_type",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-        ),
-    ]
-    table = {
-        "name": "records__gizmo",
-        "category": "records",
-        "record_kind": "gizmo",
-        "columns": columns,
-        "rows": 0,
-    }
-
-    def _counter_partition(prefix: str) -> dict[str, object]:
-        return partition_key(key_space("counter", prefix=prefix, width=3, start=1))
-
-    extra = {
-        "enum_domains": {"gizmo": {"gizmo_type": enum_options("a", "b", "c")}},
-        "presentation_keys": {
-            "gizmo": {
-                "sub_types": {
-                    "a": _counter_partition("A_"),
-                    "b": _counter_partition("B_"),
-                },
-                "unique_within": "emit",
-                "branch_stable": False,
-                "slice_stable": False,
-            },
-        },
-    }
-    return _write_bare_emit(tmp_path, table, extra=extra)
-
-
 # ---------------------------------------------------------------------------
-# Ordering, population resolution, omission-as-exclusion, sharing, collisions
+# Ordering, kind resolution, omission-as-exclusion, sharing, collisions
 # ---------------------------------------------------------------------------
 
 
@@ -311,8 +260,8 @@ def test_one_unit_per_declaration_in_order(tmp_path: Path) -> None:
 
 
 def test_zero_row_population_still_yields_its_table(tmp_path: Path) -> None:
-    """A declared population materializing zero rows still resolves — plan
-    resolution is population-set metadata, not row-count-dependent."""
+    """A declared kind materializing zero rows still resolves — plan
+    resolution is kind metadata, not row-count-dependent."""
     plan = _open_plan(
         build_empty_source_emit(tmp_path),
         _config(tables=(SourceTableDecl(name="locs", kind="location"),)),
@@ -320,7 +269,7 @@ def test_zero_row_population_still_yields_its_table(tmp_path: Path) -> None:
     assert len(plan.tables) == 1
     table = plan.tables[0]
     assert isinstance(table, SourceStateTablePlan)
-    assert table.populations == (Population(kind="location", sub_type=None),)
+    assert table.kind == "location"
 
 
 def test_undeclared_kind_stays_a_legal_reference_target(tmp_path: Path) -> None:
@@ -337,11 +286,11 @@ def test_undeclared_kind_stays_a_legal_reference_target(tmp_path: Path) -> None:
     assert len(table.edge_surfaces) == 1
     edge = table.edge_surfaces[0]
     assert edge.source_column == "prop__location_id"
-    assert edge.target_kinds == ("location",)
+    assert [kind for kind, _surface in edge.per_kind_surfaces] == ["location"]
 
 
 def test_two_tables_sharing_a_population_both_render_it(tmp_path: Path) -> None:
-    """Two `tables[]` entries addressing the same population resolve
+    """Two `tables[]` entries addressing the same kind resolve
     independently — no dedup, no error."""
     plan = _open_plan(
         build_source_test_emit(tmp_path),
@@ -355,7 +304,7 @@ def test_two_tables_sharing_a_population_both_render_it(tmp_path: Path) -> None:
     assert [t.name for t in plan.tables] == ["loc_a", "loc_b"]
     for table in plan.tables:
         assert isinstance(table, SourceStateTablePlan)
-        assert table.populations == (Population(kind="location", sub_type=None),)
+        assert table.kind == "location"
 
 
 def test_table_name_colliding_with_events_name_raises(tmp_path: Path) -> None:
@@ -632,65 +581,12 @@ def test_slice_only_column_auto_projection_omits_with_notice(tmp_path: Path) -> 
 
 
 # ---------------------------------------------------------------------------
-# Discriminator: retained at >= 2 populations, dropped at 1 unless listed
-# ---------------------------------------------------------------------------
-
-
-def test_discriminator_retained_at_two_or_more_populations(tmp_path: Path) -> None:
-    """`shift` (domain day/night) with no `sub_types` narrowing addresses
-    both populations — the discriminator column is retained by default."""
-    plan = _open_plan(
-        build_source_test_emit(tmp_path),
-        _config(tables=(SourceTableDecl(name="shifts", kind="shift"),)),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert any(src == "prop__shift_type" for src, _ in table.columns)
-
-
-def test_discriminator_dropped_at_one_population_by_default(tmp_path: Path) -> None:
-    """A single-sub_type-narrowed table drops the discriminator by default."""
-    plan = _open_plan(
-        build_source_test_emit(tmp_path),
-        _config(
-            tables=(SourceTableDecl(name="shifts", kind="shift", sub_types=("day",)),),
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert all(src != "prop__shift_type" for src, _ in table.columns)
-
-
-def test_discriminator_retained_at_one_population_when_listed(
-    tmp_path: Path,
-) -> None:
-    """`columns` naming the discriminator explicitly overrides the default
-    single-population drop rule."""
-    plan = _open_plan(
-        build_source_test_emit(tmp_path),
-        _config(
-            tables=(
-                SourceTableDecl(
-                    name="shifts",
-                    kind="shift",
-                    sub_types=("day",),
-                    columns=("prop__shift_type",),
-                ),
-            ),
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert any(src == "prop__shift_type" for src, _ in table.columns)
-
-
-# ---------------------------------------------------------------------------
 # `events`: source overlap
 # ---------------------------------------------------------------------------
 
 
 def test_events_sources_overlap_raises(tmp_path: Path) -> None:
-    """Two `events.sources` entries addressing the same population raise
+    """Two `events.sources` entries addressing the same kind raise
     SourceEventSourceOverlap."""
     with pytest.raises(SourceEventSourceOverlap):
         _open_plan(
@@ -763,172 +659,6 @@ def test_audited_set_membership_element_fields(tmp_path: Path) -> None:
     assert plan.events.sources[0].audited_properties == (
         ("role_name", "role_name"),
         ("actor", "actor"),
-    )
-
-
-# ---------------------------------------------------------------------------
-# `events`: audited-set partition narrowing (sub_type_columns)
-# ---------------------------------------------------------------------------
-
-
-def build_partitioned_audit_emit(
-    tmp_path: Path, *, with_partition: bool = True
-) -> Path:
-    """A sub-typed kind (a/b/c) carrying a `sub_type_columns` partition:
-    `name` structural (every sub-type's list), `alpha` / `beta` / `gamma`
-    declared by one sub-type each, the discriminator in no list (contract
-    carve-out). The audited-set partition-narrowing fixture;
-    `with_partition=False` writes the same kind without the block
-    (union-schema fallback)."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__gizmo_type",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-        ),
-        prop_column(
-            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
-        ),
-        prop_column(
-            "prop__alpha", "VARCHAR", history_tracked=False, temporal_class="constant"
-        ),
-        prop_column(
-            "prop__beta", "VARCHAR", history_tracked=False, temporal_class="constant"
-        ),
-        prop_column(
-            "prop__gamma", "VARCHAR", history_tracked=False, temporal_class="constant"
-        ),
-    ]
-    table = {
-        "name": "records__gizmo",
-        "category": "records",
-        "record_kind": "gizmo",
-        "columns": columns,
-        "rows": 0,
-    }
-    extra: dict[str, object] = {
-        "enum_domains": {"gizmo": {"gizmo_type": enum_options("a", "b", "c")}},
-    }
-    if with_partition:
-        extra["sub_type_columns"] = {
-            "gizmo": {
-                "a": ["prop__name", "prop__alpha"],
-                "b": ["prop__name", "prop__beta"],
-                "c": ["prop__name", "prop__gamma"],
-            }
-        }
-    return _write_bare_emit(tmp_path, table, extra=extra)
-
-
-def _gizmo_events_plan(
-    tmp_path: Path,
-    sources: tuple[SourceEventSourceDecl, ...],
-    *,
-    with_partition: bool = True,
-) -> "SourcePlan":
-    """Build an events-only plan over the partitioned-audit fixture."""
-    return _open_plan(
-        build_partitioned_audit_emit(tmp_path, with_partition=with_partition),
-        _config(events=SourceEventsDecl(name="audit_log", sources=sources)),
-    )
-
-
-def test_audited_set_narrows_to_addressed_sub_types_attribution(
-    tmp_path: Path,
-) -> None:
-    """A sub-type-narrowed source audits only the columns the partition
-    attributes to its addressed sub-types — structural `name`, its own
-    `alpha`, and the kind-wide discriminator (kept despite the carve-out) —
-    never another sub-type's structurally inapplicable fields."""
-    plan = _gizmo_events_plan(
-        tmp_path, (SourceEventSourceDecl(kind="gizmo", sub_types=("a",)),)
-    )
-    assert plan.events is not None
-    assert plan.events.sources[0].audited_properties == (
-        ("gizmo_type", "gizmo_type"),
-        ("name", "name"),
-        ("alpha", "alpha"),
-    )
-
-
-def test_audited_set_cross_sub_type_fields_never_bleed(tmp_path: Path) -> None:
-    """Two sources over disjoint sub-types each carry their own changeset
-    dictionary; a sub-type nobody addresses contributes its column (`gamma`)
-    to neither — the phantom-key shape."""
-    plan = _gizmo_events_plan(
-        tmp_path,
-        (
-            SourceEventSourceDecl(kind="gizmo", sub_types=("a",)),
-            SourceEventSourceDecl(kind="gizmo", sub_types=("b",)),
-        ),
-    )
-    assert plan.events is not None
-    audited_a = [bare for bare, _out in plan.events.sources[0].audited_properties]
-    audited_b = [bare for bare, _out in plan.events.sources[1].audited_properties]
-    assert "beta" not in audited_a and "gamma" not in audited_a
-    assert "alpha" not in audited_b and "gamma" not in audited_b
-
-
-def test_audited_set_full_domain_address_is_the_union(tmp_path: Path) -> None:
-    """A source addressing the whole sub-typed kind audits the union of
-    every sub-type's attribution — the partition narrows nothing."""
-    plan = _gizmo_events_plan(tmp_path, (SourceEventSourceDecl(kind="gizmo"),))
-    assert plan.events is not None
-    assert plan.events.sources[0].audited_properties == (
-        ("gizmo_type", "gizmo_type"),
-        ("name", "name"),
-        ("alpha", "alpha"),
-        ("beta", "beta"),
-        ("gamma", "gamma"),
-    )
-
-
-def test_audited_set_partition_absent_falls_back_to_union(tmp_path: Path) -> None:
-    """Without a `sub_type_columns` block, a sub-type-narrowed source keeps
-    the union-schema behaviour (an older emit)."""
-    plan = _gizmo_events_plan(
-        tmp_path,
-        (SourceEventSourceDecl(kind="gizmo", sub_types=("a",)),),
-        with_partition=False,
-    )
-    assert plan.events is not None
-    assert plan.events.sources[0].audited_properties == (
-        ("gizmo_type", "gizmo_type"),
-        ("name", "name"),
-        ("alpha", "alpha"),
-        ("beta", "beta"),
-        ("gamma", "gamma"),
-    )
-
-
-def test_audited_set_only_overrides_partition_narrowing(tmp_path: Path) -> None:
-    """An `only` entry is the author's explicit audited set: a named
-    property outside the addressed sub-types' attribution stays audited."""
-    plan = _gizmo_events_plan(
-        tmp_path,
-        (SourceEventSourceDecl(kind="gizmo", sub_types=("a",), only=("beta",)),),
-    )
-    assert plan.events is not None
-    assert plan.events.sources[0].audited_properties == (("beta", "beta"),)
-
-
-def test_audited_set_ignore_composes_with_partition_narrowing(
-    tmp_path: Path,
-) -> None:
-    """`ignore` subtracts from the partition-narrowed set."""
-    plan = _gizmo_events_plan(
-        tmp_path,
-        (SourceEventSourceDecl(kind="gizmo", sub_types=("a",), ignore=("alpha",)),),
-    )
-    assert plan.events is not None
-    assert plan.events.sources[0].audited_properties == (
-        ("gizmo_type", "gizmo_type"),
-        ("name", "name"),
     )
 
 
@@ -1011,12 +741,12 @@ def test_single_branch_guard(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# declare_keys: PK always; UNIQUE(presentation_id) follows combined_claim
+# declare_keys: PK always; UNIQUE(presentation_id) follows the kind's claim
 # ---------------------------------------------------------------------------
 
 
 def test_declared_keys_flat_kind_whole_table_claim(tmp_path: Path) -> None:
-    """A flat kind reads the whole-table `key` claim: primary key on the
+    """A kind reads its `key` claim: primary key on the
     identity output name, unique on presentation_id when claimed."""
     plan = _open_plan(
         build_source_keys_emit(tmp_path),
@@ -1029,101 +759,6 @@ def test_declared_keys_flat_kind_whole_table_claim(tmp_path: Path) -> None:
     assert table.keys is not None
     assert table.keys.primary_key == ("id",)
     assert table.keys.unique == (("presentation_id",),)
-
-
-def test_declared_keys_single_population_presence_is_the_claim(
-    tmp_path: Path,
-) -> None:
-    """A single-sub_type-narrowed table reads its sub-type's own partition
-    entry — presence is the claim."""
-    plan = _open_plan(
-        build_source_keys_emit(tmp_path),
-        _config(
-            tables=(
-                SourceTableDecl(
-                    name="consultants", kind="actor", sub_types=("consultant",)
-                ),
-            ),
-            declare_keys=True,
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert table.keys is not None
-    assert table.keys.unique == (("presentation_id",),)
-
-
-def test_declared_keys_addressed_population_without_entry_declares_nothing(
-    tmp_path: Path,
-) -> None:
-    """A sub-type with no partition entry in the registry declares identity
-    keys only."""
-    plan = _open_plan(
-        build_source_keys_emit(tmp_path),
-        _config(
-            tables=(
-                SourceTableDecl(name="nurses", kind="actor", sub_types=("nurse",)),
-            ),
-            declare_keys=True,
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert table.keys is not None
-    assert table.keys.unique == ()
-
-
-def test_declared_keys_full_domain_combined_claim(tmp_path: Path) -> None:
-    """A table addressing a sub-typed kind's full domain reads the combined
-    claim over every sub-type's partition entry (pairwise-safe counter
-    classes with distinct prefixes)."""
-    plan = _open_plan(
-        build_source_election_emit(tmp_path),
-        _config(
-            tables=(SourceTableDecl(name="devices", kind="device"),), declare_keys=True
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert table.keys is not None
-    assert table.keys.unique == (("presentation_id",),)
-
-
-def test_declared_keys_proper_subset_excluding_collider(tmp_path: Path) -> None:
-    """A table addressing a proper subset of a sub-typed kind's domain that
-    excludes the one sub-type without a registry entry (the 'collider') is
-    still claimed over its own (pairwise-safe) subset."""
-    plan = _open_plan(
-        build_partial_presentation_claim_emit(tmp_path),
-        _config(
-            tables=(
-                SourceTableDecl(name="gizmos", kind="gizmo", sub_types=("a", "b")),
-            ),
-            declare_keys=True,
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert table.keys is not None
-    assert table.keys.unique == (("presentation_id",),)
-
-
-def test_declared_keys_full_domain_including_collider_declares_nothing(
-    tmp_path: Path,
-) -> None:
-    """Addressing the full 3-sub-type domain (including the uncovered
-    collider) drops the claim entirely — an uncovered population declares
-    nothing."""
-    plan = _open_plan(
-        build_partial_presentation_claim_emit(tmp_path),
-        _config(
-            tables=(SourceTableDecl(name="gizmos", kind="gizmo"),), declare_keys=True
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert table.keys is not None
-    assert table.keys.unique == ()
 
 
 def test_declared_keys_junction_declares_nothing(tmp_path: Path) -> None:
@@ -1346,13 +981,12 @@ def test_item_type_two_records_sources_one_kind_sharing_is_legal(
     tmp_path: Path,
 ) -> None:
     """Two records sources of one kind resolving one item-type is legal —
-    the joint union-safety-gate group, today's shape for a kind split across
-    sources."""
+    the shape of a kind split across sources by `where`."""
     plan = _events_plan(
         tmp_path,
         (
-            SourceEventSourceDecl(kind="actor", sub_types=("consultant",)),
-            SourceEventSourceDecl(kind="actor", sub_types=("nurse",)),
+            SourceEventSourceDecl(kind="actor", where={"actor_type": "consultant"}),
+            SourceEventSourceDecl(kind="actor", where={"actor_type": "nurse"}),
         ),
     )
     assert plan.events is not None
@@ -1401,15 +1035,14 @@ def test_item_type_two_records_sources_one_kind_differing_is_legal(
     tmp_path: Path,
 ) -> None:
     """Two records sources of one kind resolving *different* item-types is
-    legal — the union-safety gate re-partitions and runs per resolved
-    item-type separately."""
+    legal."""
     plan = _events_plan(
         tmp_path,
         (
             SourceEventSourceDecl(
-                kind="actor", sub_types=("consultant",), item_type="clinician"
+                kind="actor", where={"actor_type": "consultant"}, item_type="clinician"
             ),
-            SourceEventSourceDecl(kind="actor", sub_types=("nurse",)),
+            SourceEventSourceDecl(kind="actor", where={"actor_type": "nurse"}),
         ),
     )
     assert plan.events is not None

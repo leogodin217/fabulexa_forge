@@ -2,7 +2,7 @@
 
 The two declared-table renders `build_source_plan` resolves output tables to
 (`docs/sprints/source-declared-tables/spec.md` § 3b): `build_state_render_sql`
-(one current row per record of a declared table's populations) and
+(one current row per record of a declared table's kind) and
 `build_junction_render_sql` (one row per membership interval). The event log
 is its own render, `exporters/source/events.py` (§ 3c) — composes the
 row-state-events / membership-events folds plus lag/diff/JSON machinery this
@@ -19,46 +19,47 @@ column renders wallclock through the shared anchor renderer
 (§ Ordering and determinism). `build_selection_spine_sql` (promoted to
 `exporters.selection_spine`, streaming's shared row-selection device too) is
 the one row-selection seam (source-row-selection sprint § The parent lookup):
-a `record_id`-producing SELECT over a kind's records spine, AND-composing a
-population filter with a resolved `where` conjunction — `build_state_render_sql`
-composes its own predicate inline (over its own base relation), while
+a `record_id`-producing SELECT over a kind's records spine filtered by a
+resolved `where` conjunction — `build_state_render_sql` composes its own
+predicate inline (over its own base relation), while
 `build_junction_render_sql` semi-joins the membership rows' owner `record_id`
 against this seam called on the owner kind.
 
 Elected identity (`table.identity_surface`, `state` only) and edge
-(`table.edge_surfaces`) columns are rendered via `build_identity_translation_sql`
-(`exporters.election`, § 3a) — the shared per-row identity-translation
-relation — LEFT JOINed onto the render's own relation: the self-identity join
-at the render's own horizon (`_self_identity_join_clause`, mirroring base's
-`_key_join_clauses` pattern — the surface's own value-existence horizon,
-distinct from the horizon-free identity-translation relation an edge joins);
-one join per referencing/member column resolving a non-default surface,
-keyed on `record_id` (a single target kind) or `(member_kind, record_id)`
-via a `UNION ALL` across the admitted kind universe (a junction member
-column — member kind is per-row). A table with every surface at its default
-`record_id` composes byte-identical SQL — no join, no CASE.
+(`table.edge_surfaces`) columns are rendered via
+`build_identity_translation_sql` (`exporters.election`, § 3a) — the shared
+per-row identity-translation relation — LEFT JOINed onto the render's own
+relation: the self-identity join at the render's own horizon
+(`_self_identity_join_clause`, mirroring base's `_key_join_clauses` pattern
+— the surface's own value-existence horizon, distinct from the horizon-free
+identity-translation relation an edge joins); one join per
+referencing/member column resolving a non-default surface
+(`events.edge_translation_join`, the join the event log's change edges
+share), keyed on `record_id` (a single target kind) or `(member_kind,
+record_id)` via a `UNION ALL` across the admitted kind universe (a junction
+member column — member kind is per-row). A table with every surface at its
+default `record_id` composes byte-identical SQL — no join, no CASE.
 
 Layer-direction invariant: imports the reader, the derivations layer only
 via `build_state_at_sql` (windowed `state` reconstruction), the mode-neutral
-election module (`build_identity_translation_sql`, and the record-index /
-presentation-key horizon dispatchers `_record_index_sql` / `_presentation_key_sql`
-the self-identity join composes, shared with base's renders — doc § module
-placement), fabulexa_forge.anchor, fabulexa_forge._sql
-(`render_predicate_condition` composes a `where` entry's condition;
-`render_date_parse_expr` / `render_decimal_expr` / `render_json_precision_expr`
-are the three typed-election authorities `_render_elected_column` dispatches
-to — the one dispatch every render composes), the mode-neutral
-`exporters.selection_spine` (`build_selection_spine_sql`,
-`needs_population_filter` — the promoted row-selection device), the sibling
-source.columns (`_PROP_PREFIX`, and the
-one labeling authority `build_kind_label_expr` the junction render's
-`member__<f>__kind` column renders through) and source.plan modules
-(`_column_types` and the latter's `_MEMBER_PREFIX` / `_MEMBER_ID_SUFFIX` /
+election module (the record-index / presentation-key horizon dispatchers
+`_record_index_sql` / `_presentation_key_sql` the self-identity join
+composes, shared with base's renders — doc § module placement),
+fabulexa_forge.anchor, fabulexa_forge._sql (`render_predicate_condition`
+composes a `where` entry's condition; `render_date_parse_expr` /
+`render_decimal_expr` / `render_json_precision_expr` are the three
+typed-election authorities `_render_elected_column` dispatches to — the one
+dispatch every render composes), the mode-neutral
+`exporters.selection_spine` (`build_selection_spine_sql` — the promoted
+row-selection device), the sibling source.events (`edge_translation_join` —
+the identity-translation join the event log's change edges share),
+source.columns (the one labeling authority `build_kind_label_expr` the
+junction render's `member__<f>__kind` column renders through) and
+source.plan modules (the `_MEMBER_PREFIX` / `_MEMBER_ID_SUFFIX` /
 `_MEMBER_KIND_SUFFIX` name constants at runtime, mirroring base's runtime
-import of `_self_identity`; `SourceEdgeSurface` /
-`SourceStateTablePlan` / `SourceJunctionTablePlan` TYPE_CHECKING only),
-`exporters.populations` (`Population`, TYPE_CHECKING only), config.models
-(the `RenderElection` typed-election classes — `DateParseElection` /
+import of `_self_identity`; `SourceEdgeSurface` / `SourceStateTablePlan` /
+`SourceJunctionTablePlan` TYPE_CHECKING only), config.models (the
+`RenderElection` typed-election classes — `DateParseElection` /
 `InstantElection` / `DecimalElection` / `JsonPrecisionElection` — imported
 at runtime for the render-map form dispatch; TYPE_CHECKING only otherwise),
 and stdlib. Never imports exporters.dimensional.* or exporters.streaming.*.
@@ -81,7 +82,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import (
-    _sql_literal,
     render_date_parse_expr,
     render_decimal_expr,
     render_json_precision_expr,
@@ -97,13 +97,10 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.exporters.election import (
     _presentation_key_sql,
     _record_index_sql,
-    build_identity_translation_sql,
 )
-from fabulexa_forge.exporters.selection_spine import (
-    build_selection_spine_sql,
-    needs_population_filter,
-)
-from fabulexa_forge.exporters.source.columns import _PROP_PREFIX, build_kind_label_expr
+from fabulexa_forge.exporters.selection_spine import build_selection_spine_sql
+from fabulexa_forge.exporters.source.columns import build_kind_label_expr
+from fabulexa_forge.exporters.source.events import edge_translation_join
 from fabulexa_forge.exporters.source.plan import (
     _MEMBER_ID_SUFFIX,
     _MEMBER_KIND_SUFFIX,
@@ -327,13 +324,13 @@ def _edge_join_and_expr(
 ) -> tuple[str, str] | None:
     """Resolve one edge's LEFT JOIN clause and CAST-to-rendered_type value expr.
 
-    Composes `build_identity_translation_sql` (`exporters.election`, § 3a) —
-    one relation per admitted kind, horizon-free (elected surfaces are
-    creation-constant). A single-target-kind edge (a reference-annotated
-    `prop__<p>` column, the junction owner column) joins one such relation;
-    a multi-target-kind edge (a junction member field) unions one relation
-    per admitted kind, keyed on `(kind_expr, id_expr)` — the per-row device
-    `<f>_kind` disambiguates.
+    Composes `edge_translation_join` (one horizon-free identity-translation
+    relation per admitted kind — elected surfaces are creation-constant). A
+    single-target-kind edge (a reference-annotated `prop__<p>` column, the
+    junction owner column) joins one such relation; a multi-target-kind edge
+    (a junction member field) unions one relation per admitted kind, keyed
+    on `(kind_expr, id_expr)` — the per-row device `<f>_kind`
+    disambiguates.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -345,45 +342,22 @@ def _edge_join_and_expr(
             multi-target-kind edge; None for a single-target-kind edge.
 
     Returns:
-        None when every admitted population elects record_id (byte-identical
+        None when every admitted kind elects record_id (byte-identical
         — no join, the render's own verbatim column already carries the
         value); else `(join clause, value expression)`, the value CAST to
         `edge.rendered_type` when it is not `'VARCHAR'`.
     """
-    all_surfaces = {
-        surface
-        for _, per_population in edge.per_kind_populations
-        for _, surface in per_population
-    }
-    if all_surfaces == {"record_id"}:
+    if all(surface == "record_id" for _, surface in edge.per_kind_surfaces):
         return None
 
-    alias = _edge_alias(edge.source_column)
-    if len(edge.target_kinds) == 1:
-        kind, per_population = edge.per_kind_populations[0]
-        rel_sql = build_identity_translation_sql(
-            sidecar, fork_path, kind, per_population
-        )
-        join = (
-            f' LEFT JOIN ({rel_sql}) AS "{alias}" ON {id_expr} = "{alias}"."record_id"'
-        )
-    else:
-        assert kind_expr is not None, "a member-field edge needs the kind column"
-        parts = []
-        for kind, per_population in edge.per_kind_populations:
-            rel_sql = build_identity_translation_sql(
-                sidecar, fork_path, kind, per_population
-            )
-            parts.append(
-                f'SELECT {_sql_literal(kind)} AS "kind", "record_id", "elected_value"'
-                f' FROM ({rel_sql}) AS "_k"'
-            )
-        union_sql = " UNION ALL ".join(parts)
-        join = (
-            f' LEFT JOIN ({union_sql}) AS "{alias}"'
-            f' ON {kind_expr} = "{alias}"."kind" AND {id_expr} = "{alias}"."record_id"'
-        )
-    value_expr = f'"{alias}"."elected_value"'
+    join, value_expr = edge_translation_join(
+        sidecar,
+        fork_path,
+        edge,
+        _edge_alias(edge.source_column),
+        id_expr,
+        kind_expr,
+    )
     if edge.rendered_type != "VARCHAR":
         value_expr = f"CAST({value_expr} AS {edge.rendered_type})"
     return join, value_expr
@@ -400,17 +374,14 @@ def build_state_render_sql(
     table: "SourceStateTablePlan",
     anchor: "EffectiveAnchor",
 ) -> str:
-    """The `state` render: one current row per record of the table's
-    declared populations.
+    """The `state` render: one current row per record of the table's kind.
 
     The faithful records read (`build_records_relation_sql`), `updated_at`
     included. A windowed export runs this same render over the truncated
     tape at each horizon (`engine.build_windowed_source_query_specs`), where
     the records relation presents every column honest at that horizon —
     `updated_at` as the recorded trail — so the render never sees a
-    window. Discriminator filter to
-    `table.populations` (omitted when the set is the kind's full domain — a
-    no-op filter is not composed), the plan's (source -> output) projection,
+    window. The plan's (source -> output) projection,
     wallclock rendering of structural instants through the anchor renderer,
     identity column per `table.identity_surface` (self-identity join for a
     non-default surface, mirroring the current elected-identity join
@@ -418,8 +389,8 @@ def build_state_render_sql(
     `build_identity_translation_sql` per non-default edge, CAST to the
     edge's rendered_type), NULL stays NULL. When `table.where` is
     non-empty, each entry's `render_predicate_condition` (source column,
-    sidecar type, base-relation alias) AND-composes into the population
-    filter. Total ORDER BY
+    sidecar type, base-relation alias) AND-composes into the WHERE clause.
+    Total ORDER BY
     `(created_sim_time, record_id)` — raw keys, never rendered timestamps.
     A table with every surface at its default composes join-free SQL.
     `table.render` elects each structural instant's rendering (the
@@ -437,7 +408,6 @@ def build_state_render_sql(
         The render SELECT.
     """
     kind = table.kind
-    needs_filter = needs_population_filter(sidecar, kind, table.populations)
 
     base_alias = "_rec"
     relation_sql = build_records_relation_sql(sidecar, fork_path, kind, {})
@@ -491,20 +461,12 @@ def build_state_render_sql(
             )
     select_list = ", ".join(select_parts)
 
-    conditions: list[str] = []
-    if needs_filter:
-        values = ", ".join(
-            _sql_literal(p.sub_type)
-            for p in table.populations
-            if p.sub_type is not None
-        )
-        conditions.append(f'"{base_alias}"."{_PROP_PREFIX}{kind}_type" IN ({values})')
-    conditions.extend(
+    conditions = [
         render_predicate_condition(
             entry.source_column, entry.value, entry.sql_type, base_alias
         )
         for entry in table.where
-    )
+    ]
     where_clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
 
     return (
@@ -529,26 +491,24 @@ def build_junction_render_sql(
 
     Carried over from the current junction render in shape (faithful
     membership relation, wallclock `joined_at` / `left_at` with open
-    intervals NULL, member ids in the target population's elected surface
-    per row) — now projection-aware: renders exactly `table.columns` (the
-    owner column always present; a member pair's two columns project
+    intervals NULL, member ids in the target kind's elected surface per row)
+    — now projection-aware: renders exactly `table.columns` (the owner
+    column always present; a member pair's two columns project
     independently; per-row election resolution consults the member kind
     internally even when `<f>_kind` is omitted). A projected
     `member__<f>__kind` column's value renders through
     `build_kind_label_expr(table.kind_labels)` — identity fall-through,
     byte-identical passthrough when no labels are declared. When
-    `table.owner_populations` restricts or `table.where` is non-empty, the
-    membership rows' owner `record_id` is semi-joined against
-    `build_selection_spine_sql(table.owner_kind, …)` (doc § The parent
-    lookup) — no owner attribute projects, only membership. A windowed
-    export runs this same render over the truncated tape at each horizon,
-    where an interval open at the horizon presents a NULL `left_sim_time`.
-    Total ORDER BY `(record_id,
-    joined_sim_time, element fields in element-schema declaration order,
-    VARCHAR-compared, NULLS FIRST)`. `table.render` elects each interval
-    column's rendering (the masked `left_at` included) and each keyed
-    `elem__<f>` payload column's typed election through
-    `_render_elected_column` in place.
+    `table.where` is non-empty, the membership rows' owner `record_id` is
+    semi-joined against `build_selection_spine_sql(table.owner_kind, …)`
+    (doc § The parent lookup) — no owner attribute projects, only
+    membership. A windowed export runs this same render over the truncated
+    tape at each horizon, where an interval open at the horizon presents a
+    NULL `left_sim_time`. Total ORDER BY `(record_id, joined_sim_time,
+    element fields in element-schema declaration order, VARCHAR-compared,
+    NULLS FIRST)`. `table.render` elects each interval column's rendering
+    (the masked `left_at` included) and each keyed `elem__<f>` payload
+    column's typed election through `_render_elected_column` in place.
 
     Args:
         sidecar: The plan's sidecar.
@@ -603,12 +563,11 @@ def build_junction_render_sql(
     select_list = ", ".join(select_parts)
 
     spine_sql = build_selection_spine_sql(
-        sidecar, fork_path, table.owner_kind, table.owner_populations, table.where
+        sidecar, fork_path, table.owner_kind, table.where
     )
-    conditions: list[str] = []
-    if spine_sql is not None:
-        conditions.append(f'"_mem"."record_id" IN ({spine_sql})')
-    where_clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    where_clause = (
+        f' WHERE "_mem"."record_id" IN ({spine_sql})' if spine_sql is not None else ""
+    )
 
     element_columns = [
         col.name

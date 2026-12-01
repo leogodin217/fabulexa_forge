@@ -106,7 +106,7 @@ def is_reference_column(col: "ColumnSpec") -> bool:
 def _is_enum_discriminator(
     col_name: str, spec: "TableSpec", sidecar: "Sidecar"
 ) -> bool:
-    """Whether `col_name` is the `prop__<kind>_type` sub-type discriminator
+    """Whether `col_name` is the `prop__<kind>_type` enum column
     backing an `enum_domains` entry for `spec`'s record kind.
 
     Args:
@@ -117,7 +117,7 @@ def _is_enum_discriminator(
 
     Returns:
         True iff `col_name` is exactly `prop__<record_kind>_type` and
-        `enum_domains` declares that discriminator for the table's kind.
+        `enum_domains` declares that column for the table's kind.
     """
     kind = spec.record_kind
     if kind is None or col_name != f"prop__{kind}_type":
@@ -132,15 +132,15 @@ def _is_drift_eligible(
     schema_drift may rename/retype/drop.
 
     Positively enumerated: a records `prop__*` column with `references` unset
-    that is not the `enum_domains` sub-type discriminator, or a membership
-    `elem__*` column. Every other column — the structural prefixes, all
-    `history` columns, every reference column, and the discriminator — is
+    that is not the `enum_domains`-backed `prop__<kind>_type` column, or a
+    membership `elem__*` column. Every other column — the structural prefixes,
+    all `history` columns, every reference column, and that enum column — is
     ineligible.
 
     Args:
         col: The column's current (evolved) ColumnSpec.
         spec: The table's current (evolved) TableSpec.
-        sidecar: The source sidecar, for the enum_domains discriminator check.
+        sidecar: The source sidecar, for the enum_domains column check.
 
     Returns:
         True iff `col` is drift-eligible.
@@ -797,7 +797,7 @@ def _validate_schema_drift(
         spec: The table's current (evolved) TableSpec.
         operation: The parsed schema_drift operation.
         op_index: The operation's 0-based position, for error messages.
-        sidecar: The source sidecar, for the enum_domains discriminator check.
+        sidecar: The source sidecar, for the enum_domains column check.
 
     Returns:
         The table's evolved TableSpec after this operation's drift.

@@ -384,7 +384,6 @@ def _time_parse_patient_emit(
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": DAY_NS}],
         extra={
-            "record_roles": {"patient": "dimension"},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",

@@ -134,7 +134,7 @@ def build_records_sql(
     Composes the reader records relation as a subquery aliased as "_grain".
     The format authors no base-table SQL.
 
-    Applies an optional filter predicate for discriminator-split tables.
+    Applies the optional `source.filter` predicate.
     When config and sidecar are provided, resolves fk columns via JOIN.
 
     Args:

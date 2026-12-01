@@ -1,6 +1,5 @@
 """Tests for base-mode key election at plan time: identity_surface stamping,
-the identity + edge combination gates, self/edge column absorption via
-column_renames, rename resolution against the elected domain, and
+self/edge column absorption via column_renames, rename resolution against the elected domain, and
 resolve_base_table_keys under a non-default election.
 
 Sidecars are built in-memory via Sidecar.from_raw (no DuckDB needed — plan
@@ -12,17 +11,15 @@ mirroring the engine's own resolve-then-plan sequencing
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import enum_options, key_space, partition_key
+from _support.sidecar_builder import key_space, partition_key
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
-from fabulexa_forge.config.models import BaseConfig, ExcludeDecl, RenameEntry
-from fabulexa_forge.errors import (
-    BaseRenameUnresolved,
-    ElectionMixedIdentity,
-    ElectionUnionUnsafe,
-)
+from fabulexa_forge.config.models import BaseConfig, RenameEntry
+from fabulexa_forge.errors import BaseRenameUnresolved
 from fabulexa_forge.exporters.base.plan import (
     BasePlan,
     build_base_plan,
@@ -31,6 +28,9 @@ from fabulexa_forge.exporters.base.plan import (
 from fabulexa_forge.exporters.election import Election, resolve_election
 from fabulexa_forge.exporters.query_spec import TableKeys
 from fabulexa_forge.reader.sidecar import Sidecar
+
+if TYPE_CHECKING:
+    from fabulexa_forge.config.models import KeySurface
 
 # ---------------------------------------------------------------------------
 # Sidecar-building helpers
@@ -53,14 +53,6 @@ def _col(
     if references is not None:
         col["references"] = references
     return col
-
-
-def _discriminator_col(kind: str) -> dict[str, object]:
-    """The exempt discriminator column for a sub-typed kind — slice_only,
-    retained despite the class because `subtype_values` is non-empty."""
-    return _col(
-        f"prop__{kind}_type", history_tracked=False, temporal_class="slice_only"
-    )
 
 
 def _reference_col(name: str, target_kind: str) -> dict[str, object]:
@@ -98,7 +90,6 @@ def _records_table(
 
 def _sidecar(
     tables: list[dict[str, object]],
-    enum_domains: dict[str, object] | None = None,
     presentation_keys: dict[str, object] | None = None,
 ) -> Sidecar:
     """Build a Sidecar directly from a raw base.json-shaped mapping."""
@@ -110,11 +101,6 @@ def _sidecar(
         "lifecycles": {},
         "engine_kinds": {},
     }
-    if enum_domains is not None:
-        raw["enum_domains"] = {
-            kind: {prop: enum_options(*values) for prop, values in props.items()}
-            for kind, props in enum_domains.items()
-        }
     if presentation_keys is not None:
         raw["presentation_keys"] = presentation_keys
     return Sidecar.from_raw(raw)
@@ -132,90 +118,6 @@ def _flat_ward_sidecar(presentation_keys: dict[str, object] | None = None) -> Si
         tables=[_records_table("ward", [], presentation_id=True)],
         presentation_keys=presentation_keys,
     )
-
-
-def _sub_typed_entity_sidecar(
-    presentation_keys: dict[str, object] | None = None,
-) -> Sidecar:
-    """A sub-typed 'entity' kind (alpha/beta domain), for identity gate tests."""
-    entity_table = _records_table(
-        "entity", [_discriminator_col("entity")], presentation_id=True
-    )
-    return _sidecar(
-        tables=[entity_table],
-        enum_domains={"entity": {"entity_type": ["alpha", "beta"]}},
-        presentation_keys=presentation_keys,
-    )
-
-
-_ENTITY_SAFE_PRESENTATION_KEYS: dict[str, object] = {
-    "entity": {
-        "sub_types": {
-            "alpha": _raw_counter_key("ALPHA_"),
-            "beta": _raw_counter_key("BETA_"),
-        },
-        "unique_within": "emit",
-        "branch_stable": False,
-        "slice_stable": False,
-    }
-}
-
-# alpha/beta declared as bare (empty-prefix) counters — a union-unsafe pair.
-_ENTITY_UNSAFE_PRESENTATION_KEYS: dict[str, object] = {
-    "entity": {
-        "sub_types": {
-            "alpha": _raw_counter_key(""),
-            "beta": _raw_counter_key(""),
-        },
-        "branch_stable": False,
-        "slice_stable": False,
-    }
-}
-
-
-def _actor_referencing_sub_typed_target_sidecar(
-    presentation_keys: dict[str, object] | None = None,
-) -> Sidecar:
-    """`actor` references a sub-typed `target` kind (alpha/beta domain)."""
-    actor_table = _records_table(
-        "actor",
-        [
-            _reference_col("prop__lead_id", "target"),
-            _col("ref_index__lead_id", "BIGINT"),
-        ],
-    )
-    target_table = _records_table(
-        "target", [_discriminator_col("target")], presentation_id=True
-    )
-    return _sidecar(
-        tables=[actor_table, target_table],
-        enum_domains={"target": {"target_type": ["alpha", "beta"]}},
-        presentation_keys=presentation_keys,
-    )
-
-
-_TARGET_SAFE_PRESENTATION_KEYS: dict[str, object] = {
-    "target": {
-        "sub_types": {
-            "alpha": _raw_counter_key("ALPHA_"),
-            "beta": _raw_counter_key("BETA_"),
-        },
-        "unique_within": "emit",
-        "branch_stable": False,
-        "slice_stable": False,
-    }
-}
-
-_TARGET_UNSAFE_PRESENTATION_KEYS: dict[str, object] = {
-    "target": {
-        "sub_types": {
-            "alpha": _raw_counter_key(""),
-            "beta": _raw_counter_key(""),
-        },
-        "branch_stable": False,
-        "slice_stable": False,
-    }
-}
 
 
 def _flat_target_actor_sidecar(
@@ -237,8 +139,8 @@ def _flat_target_actor_sidecar(
 
 def _plan_with_election(
     sidecar: Sidecar,
-    keys: "dict[str, object] | None",
-    config: "BaseConfig | None" = None,
+    keys: dict[str, KeySurface] | None,
+    config: BaseConfig | None = None,
 ) -> BasePlan:
     """Resolve `keys` against `sidecar`, then build the base plan under it —
     the engine's own resolve-then-plan sequencing."""
@@ -282,76 +184,14 @@ def test_identity_surface_explicit_record_index_stamped() -> None:
     assert plan.tables[0].identity_surface == "record_index"
 
 
-def test_identity_surface_sub_typed_uniform_presentation_id_stamped() -> None:
-    """A sub-typed kind's uniform presentation_id election, pairwise
-    union-safe, stamps identity_surface — no split (base never splits)."""
-    sidecar = _sub_typed_entity_sidecar(_ENTITY_SAFE_PRESENTATION_KEYS)
-    plan = _plan_with_election(sidecar, {"entity": "presentation_id"})
-    assert plan.tables[0].identity_surface == "presentation_id"
-    assert len(plan.tables) == 1
-
-
 # ---------------------------------------------------------------------------
-# Identity combination gate: mixed election / union-unsafe uniform election
-# ---------------------------------------------------------------------------
-
-
-def test_sub_typed_kind_mixed_election_raises_election_mixed_identity() -> None:
-    """A sub-typed kind whose populations elect differing surfaces raises
-    ElectionMixedIdentity — base never splits, so the full domain is spanned
-    by one table."""
-    sidecar = _sub_typed_entity_sidecar(_ENTITY_SAFE_PRESENTATION_KEYS)
-    with pytest.raises(ElectionMixedIdentity):
-        _plan_with_election(sidecar, {"entity": {"alpha": "presentation_id"}})
-
-
-def test_uniform_presentation_id_over_union_unsafe_siblings_raises() -> None:
-    """A uniform presentation_id election over bare-counter siblings raises
-    ElectionUnionUnsafe."""
-    sidecar = _sub_typed_entity_sidecar(_ENTITY_UNSAFE_PRESENTATION_KEYS)
-    with pytest.raises(ElectionUnionUnsafe):
-        _plan_with_election(sidecar, {"entity": "presentation_id"})
-
-
-# ---------------------------------------------------------------------------
-# Edge gate: runs over the target kind's full declared domain
-# ---------------------------------------------------------------------------
-
-
-def test_edge_gate_runs_over_target_full_domain_raises_union_unsafe() -> None:
-    """A reference edge's gate runs over the target's full declared domain,
-    independent of the target's own identity gate — excluding `target` from
-    base's own output isolates the edge gate as the sole path to the error."""
-    sidecar = _actor_referencing_sub_typed_target_sidecar(
-        _TARGET_UNSAFE_PRESENTATION_KEYS
-    )
-    config = BaseConfig(exclude=ExcludeDecl(kinds=["target"]))
-    election = resolve_election(sidecar, {"target": "presentation_id"})
-    with pytest.raises(ElectionUnionUnsafe):
-        build_base_plan(sidecar, config, discard_notice_sink, election=election)
-
-
-def test_edge_gate_passes_uniform_presentation_id_over_safe_domain() -> None:
-    """The edge gate passes a uniform presentation_id election over a
-    pairwise union-safe domain, resolving every ReferenceKey population."""
-    sidecar = _actor_referencing_sub_typed_target_sidecar(
-        _TARGET_SAFE_PRESENTATION_KEYS
-    )
-    election = resolve_election(sidecar, {"target": "presentation_id"})
-    plan = build_base_plan(sidecar, None, discard_notice_sink, election=election)
-    spec = next(t for t in plan.tables if t.kind == "actor")
-    rk = spec.reference_keys[0]
-    assert {surface for _, surface in rk.per_population} == {"presentation_id"}
-
-
-# ---------------------------------------------------------------------------
-# Target kind absent from the emit: skipped, no gate, renders verbatim
+# Target kind absent from the emit: skipped, renders verbatim
 # ---------------------------------------------------------------------------
 
 
 def test_reference_to_absent_target_skips_gate_renders_verbatim() -> None:
     """A property whose target kind has no records table in the emit is
-    skipped before any gate call — no ReferenceKey entry, no error, even
+    skipped — no ReferenceKey entry, no error, even
     though the target kind is otherwise unresolvable."""
     actor_table = _records_table(
         "actor",
@@ -405,7 +245,7 @@ def test_record_index_election_keeps_presentation_id_standalone_when_carried() -
 
 
 # ---------------------------------------------------------------------------
-# Edge columns: uniform presentation_id / uniform record_index / mixed
+# Edge columns: presentation_id / record_index
 # ---------------------------------------------------------------------------
 
 
@@ -433,28 +273,6 @@ def test_uniform_record_index_edge_drops_value_column() -> None:
     rk = spec.reference_keys[0]
     assert rk.value_column_shipped is False
     assert rk.rendered_type == "BIGINT"
-
-
-def test_excluded_mixed_election_target_ships_varchar_per_row() -> None:
-    """An excluded target kind's mixed election (only possible when the
-    target is excluded from base's own output) ships prop__<p> as VARCHAR,
-    rendered per admitted population."""
-    sidecar = _actor_referencing_sub_typed_target_sidecar(
-        _TARGET_SAFE_PRESENTATION_KEYS
-    )
-    config = BaseConfig(exclude=ExcludeDecl(kinds=["target"]))
-    election = resolve_election(
-        sidecar, {"target": {"alpha": "presentation_id", "beta": "record_index"}}
-    )
-    plan = build_base_plan(sidecar, config, discard_notice_sink, election=election)
-    spec = next(t for t in plan.tables if t.kind == "actor")
-    rk = spec.reference_keys[0]
-    assert rk.value_column_shipped is True
-    assert rk.rendered_type == "VARCHAR"
-    assert {surface for _, surface in rk.per_population} == {
-        "presentation_id",
-        "record_index",
-    }
 
 
 # ---------------------------------------------------------------------------

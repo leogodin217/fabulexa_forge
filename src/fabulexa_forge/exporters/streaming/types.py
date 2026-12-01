@@ -57,10 +57,9 @@ class StreamEvent:
     stdout interleaves all topics in seq order; Kafka uses it as the topic
     name."""
     route_table: str
-    """The per-event leaf logical source table (Layer A): the sub-type value
-    for a sub-typed kind, the bare kind for a flat kind, or
-    <owner_kind>__<property> for a membership stream. Reported as Debezium
-    source.table under table_identity='source_table'."""
+    """The per-event leaf logical source table (Layer A): the bare kind for
+    a record stream, or <owner_kind>__<property> for a membership stream.
+    Reported as Debezium source.table under table_identity='source_table'."""
     key_column: str
     """The message-key entry's resolved output key: the elected surface's
     resolved wire name for the event's population — its contract column name

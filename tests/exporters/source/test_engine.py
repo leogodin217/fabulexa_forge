@@ -71,8 +71,7 @@ _SPANNING_TABLES: "tuple[SourceTableDecl, ...]" = (
     SourceTableDecl(name="shift", kind="shift"),
     SourceTableDecl(name="location", kind="location"),
     SourceTableDecl(name="order", kind="order"),
-    SourceTableDecl(name="consultant", kind="actor", sub_types=("consultant",)),
-    SourceTableDecl(name="nurse", kind="actor", sub_types=("nurse",)),
+    SourceTableDecl(name="actor", kind="actor"),
     SourceTableDecl(
         name="visit_team", membership=MembershipRef(kind="visit", property="team")
     ),
@@ -89,8 +88,7 @@ _WINDOWED_TABLES: "tuple[SourceTableDecl, ...]" = (
 
 _KEYS_TABLES: "tuple[SourceTableDecl, ...]" = (
     SourceTableDecl(name="visit", kind="visit"),
-    SourceTableDecl(name="consultant", kind="actor", sub_types=("consultant",)),
-    SourceTableDecl(name="nurse", kind="actor", sub_types=("nurse",)),
+    SourceTableDecl(name="actor", kind="actor"),
     SourceTableDecl(
         name="visit_team", membership=MembershipRef(kind="visit", property="team")
     ),
@@ -101,8 +99,7 @@ _EXPECTED_ROW_COUNTS = {
     "shift": 1,
     "location": 2,
     "order": 1,
-    "consultant": 1,
-    "nurse": 1,
+    "actor": 2,
     "visit_team": 2,
 }
 
@@ -363,9 +360,9 @@ def test_build_source_query_specs_declare_keys_absent_all_unkeyed(
 
 
 def test_build_source_query_specs_declare_keys_per_table(tmp_path: Path) -> None:
-    """declare_keys: true -> the claimed split unit ('consultant') carries a
-    presentation_id UNIQUE, the unclaimed one ('nurse') identity keys only,
-    and the junction table declares no keys at all."""
+    """declare_keys: true -> the claimed kind ('visit') carries a
+    presentation_id UNIQUE, every state table carries keys, and the junction
+    table declares no keys at all."""
     with _plan(build_source_keys_emit(tmp_path), _KEYS_TABLES, declare_keys=True) as (
         emit,
         plan,
@@ -374,10 +371,7 @@ def test_build_source_query_specs_declare_keys_per_table(tmp_path: Path) -> None
     by_table = {spec.table_name: spec for spec in specs}
     assert by_table["visit"].keys is not None
     assert by_table["visit"].keys.unique == (("presentation_id",),)
-    assert by_table["consultant"].keys is not None
-    assert by_table["consultant"].keys.unique == (("presentation_id",),)
-    assert by_table["nurse"].keys is not None
-    assert by_table["nurse"].keys.unique == ()
+    assert by_table["actor"].keys is not None
     assert by_table["visit_team"].keys is None
 
 
@@ -546,7 +540,7 @@ def test_export_source_csv_declare_keys_emits_one_notice_before_data(
         )
 
     row_counts = {t.name: t.row_count for t in report.tables}
-    assert row_counts["consultant"] == 1
+    assert row_counts["visit"] == 1
     codes = [n.code for n in sink.notices]
     assert codes.count(NOTICE_KEYS_NOT_DECLARABLE_CSV) == 1
 
@@ -573,8 +567,7 @@ def test_export_source_duckdb_declare_keys_carries_constraints(
     tmp_path: Path,
 ) -> None:
     """An end-to-end DuckDB export carries the resolved constraints: the
-    claimed split unit's UNIQUE constraint names presentation_id, the
-    unclaimed one declares no presentation_id UNIQUE."""
+    claimed kind's UNIQUE constraint names presentation_id."""
     emit_dir = build_source_keys_emit(tmp_path)
     config = _config(_KEYS_TABLES, declare_keys=True)
     out_path = tmp_path / "out.duckdb"
@@ -590,8 +583,5 @@ def test_export_source_duckdb_declare_keys_carries_constraints(
             overlay=None,
         )
 
-    assert "PRIMARY KEY" in constraint_types(out_path, "consultant")
-    assert ["presentation_id"] in _unique_constraint_columns(out_path, "consultant")
-
-    assert "PRIMARY KEY" in constraint_types(out_path, "nurse")
-    assert ["presentation_id"] not in _unique_constraint_columns(out_path, "nurse")
+    assert "PRIMARY KEY" in constraint_types(out_path, "visit")
+    assert ["presentation_id"] in _unique_constraint_columns(out_path, "visit")

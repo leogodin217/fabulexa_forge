@@ -867,7 +867,6 @@ def test_seed_buffer_keys_equal_topic_set(tmp_path: Path) -> None:
             emit,
             config,
             None,
-            emit.sidecar,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )
@@ -895,7 +894,6 @@ def test_seed_events_partitioned_by_topic(tmp_path: Path) -> None:
             emit,
             config,
             None,
-            emit.sidecar,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )
@@ -927,7 +925,6 @@ def test_seed_buffer_seq_order(tmp_path: Path) -> None:
             emit,
             config,
             None,
-            emit.sidecar,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )
@@ -954,7 +951,6 @@ def test_seed_declared_but_empty_topic_present(tmp_path: Path) -> None:
             emit,
             config,
             None,
-            emit.sidecar,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )
@@ -978,7 +974,7 @@ def test_seed_control_transport_preserved(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         _, control, _ = seed_mixer_run(
-            emit, config, None, emit.sidecar, transport, notice_sink=discard_notice_sink
+            emit, config, None, transport, notice_sink=discard_notice_sink
         )
 
     assert control.transport is transport
@@ -1000,7 +996,6 @@ def test_seed_control_topics_one_per_topic_in_order(tmp_path: Path) -> None:
             emit,
             config,
             None,
-            emit.sidecar,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )
@@ -1024,7 +1019,6 @@ def test_seed_topic_dials_neutral(tmp_path: Path) -> None:
             emit,
             config,
             None,
-            emit.sidecar,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )
@@ -1046,7 +1040,6 @@ def test_seed_topic_dials_content_stamped(tmp_path: Path) -> None:
             emit,
             config,
             None,
-            emit.sidecar,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )
@@ -1074,7 +1067,6 @@ def test_seed_frontier_state_fresh(tmp_path: Path) -> None:
             emit,
             config,
             None,
-            emit.sidecar,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )
@@ -1102,7 +1094,6 @@ def test_seed_zero_event_emit(tmp_path: Path) -> None:
             emit,
             config,
             None,
-            emit.sidecar,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )
@@ -1132,7 +1123,6 @@ def test_seed_multi_branch_raises_export_error(tmp_path: Path) -> None:
                 emit,
                 config,
                 None,
-                emit.sidecar,
                 _make_transport(),
                 notice_sink=discard_notice_sink,
             )
@@ -1214,7 +1204,6 @@ def test_seed_membership_events_content_stamped(tmp_path: Path) -> None:
             emit,
             config,
             None,
-            emit.sidecar,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )

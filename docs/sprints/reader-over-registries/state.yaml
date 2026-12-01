@@ -2,7 +2,7 @@ sprint: reader-over-registries
 parent_branch: base-format-15
 baseline_sha: bb5e8d1c27061eeb1d4b5c2bf892e86c2f7addbd
 started: 2026-12-01
-current_phase: 3
+current_phase: 4
 capabilities:
   - reader: [registries, registry-floor, role-of, descriptor-attributes, identity-taxonomy, documentation-strings, flat-presentation-keys, slice-only-without-carve-out]
   - configuration: [sub-type-fields-removed, keys-surface-only]
@@ -96,7 +96,7 @@ phases:
         files:
           - "tests/port_ledger.yaml"
   3:
-    status: pending
+    status: complete
     name: "The sub-type axis deleted from config, election and every mode"
     demo: "docs/sprints/reader-over-registries/demos/phase_3_sub_type_axis.py"
     steps:

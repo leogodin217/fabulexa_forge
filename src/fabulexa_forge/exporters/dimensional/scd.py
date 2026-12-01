@@ -69,7 +69,7 @@ def build_scd2_column_expr_flag(
     its class:
     a source named `prop__<p>` with `<p>` in tracked_props is tracked and
     reads per version from version_alias; every other source (constant
-    prop__, structural, projection-introduced, exempt discriminator) reads
+    prop__, structural, projection-introduced) reads
     per record from records_alias. Structural sources are never tracked —
     they never carry the prop__ prefix.
 
@@ -240,9 +240,9 @@ def build_scd2_sql(
     otherwise — compile through build_scd2_column_expr_flag, which resolves
     each column's source class from the sidecar tracked set.
 
-    Honors table_decl.source.filter: a discriminator-split source restricts both
-    the derivation's version rows and the records relation to the filtered
-    sub-type's records.
+    Honors table_decl.source.filter: a filtered source restricts both the
+    derivation's version rows and the records relation to the filtered
+    records.
 
     Args:
         table_decl: The output table declaration (scd: type2, grain: records).
@@ -265,8 +265,8 @@ def build_scd2_sql(
 
     tracked_props = _collect_tracked_props(sidecar, source_table_name)
 
-    # discriminator_filter from source.filter — a discriminator-split scd: type2
-    # dim must contain only the filtered sub-type's rows.
+    # discriminator_filter from source.filter — a filtered scd: type2 dim must
+    # contain only the filtered records' rows.
     discriminator_filter: dict[str, str | list[str]] = (
         dict(source.filter) if source.filter else {}
     )

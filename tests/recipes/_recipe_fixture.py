@@ -15,8 +15,9 @@ The fixture world:
                            (both reference staff — two edges to one kind, so a
                            patient→staff pathfind is ambiguous without a hint)
   - records__doctor    : type-1 dimension (no history tracking)
-  - records__staff     : type-1 dimension with a ``prop__staff_type`` sub-type
-                         discriminator: s001 nurse, s002 physician
+  - records__staff     : type-1 dimension with a non-tracked ``prop__staff_type``
+                         (s001 nurse, s002 physician) — a plain column a
+                         ``source.filter`` can split the kind on
   - records__admission : identity + lifecycle kind, one type-1 ``prop__ward``,
                          no history. a001 active (create only); a002 deactivated
                          at 2*DAY (create then delete). Exercises the streaming
@@ -37,7 +38,7 @@ The fixture world:
                          scope to one of them drops a visible subset of `u` events.
   - membership__patient__visits : one membership row linking patient p001
                          (open interval — left_sim_time NULL)
-  - records__team      : sub-typed dimension (``prop__team_type``: t001
+  - records__team      : dimension with a non-tracked ``prop__team_type`` (t001
                          surgical, t002 nursing) carrying TWO history-tracked
                          properties — ``prop__status`` and ``prop__shift`` — so a
                          stream's change scope (``only`` / ``ignore``) has more
@@ -46,9 +47,9 @@ The fixture world:
                          t002 "Bravo".
   - membership__team__members : one interval per team — t001 holds s002 as
                          "lead" (open), t002 holds s001 as "float" (closed
-                         @3*DAY). The owner kind is sub-typed and has two
-                         records, so a membership stream's owner ``sub_types``
-                         and owner ``where`` each select a proper subset.
+                         @3*DAY). The owner kind has two records, so a
+                         membership stream's owner ``where`` selects a proper
+                         subset.
   - records__queue     : type-1 dimension owning the ``waiters`` collection;
                          one record q001 ("Triage").
   - membership__queue__waiters : two waiter intervals on owner q001 —
@@ -60,17 +61,10 @@ The fixture world:
                          the join-before-leave order.
   - pinned_ids         : {patient: {alice: p001}}
   - enum_domains       : {patient: {status: [active, discharged, pending]},
-                          staff: {staff_type: [nurse, physician]},
-                          team: {team_type: [nursing, surgical],
-                                 status: [active, forming],
+                          team: {status: [active, forming],
                                  shift: [day, night]}}
-  - record_roles       : {patient: dimension, doctor: dimension,
-                          staff: {nurse: dimension, physician: dimension},
-                          admission: fact, queue: dimension,
-                          team: {nursing: dimension, surgical: dimension}}
-                         staff is sub-typed (object-valued role) — its routing
-                         leaf is the ``prop__staff_type`` discriminator, so the
-                         streaming routing recipes split it into per-sub-type topics.
+  - record_roles       : {patient: dimension, doctor: dimension, staff: dimension,
+                          admission: fact, queue: dimension, team: dimension}
   - runtime            : timezone=UTC, start_datetime=2024-01-01T00:00:00+00:00
 
 Time constants (nanosecond offsets from the runtime anchor 2024-01-01T00:00:00Z):
@@ -174,15 +168,8 @@ _STAFF_COLUMNS: list[dict[str, object]] = [
     prop_column(
         "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
     ),
-    # Sub-type discriminator — splits the staff kind into per-type dimensions.
-    # Stays slice_only: the discriminator is exempt from the slice-only policy
-    # (is_exempt_discriminator), so this is the one column deliberately left
-    # unreclassed.
     prop_column(
-        "prop__staff_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="slice_only",
+        "prop__staff_type", "VARCHAR", history_tracked=False, temporal_class="constant"
     ),
 ]
 
@@ -234,7 +221,7 @@ _QUEUE_COLUMNS: list[dict[str, object]] = [
     ),
 ]
 
-# Team: the two-tracked-property, sub-typed membership owner. Its second tracked
+# Team: the two-tracked-property membership owner. Its second tracked
 # property is what gives a stream's change scope (`only` / `ignore`) something to
 # narrow — every other kind in this world has at most one audited property.
 _TEAM_COLUMNS: list[dict[str, object]] = [
@@ -248,12 +235,8 @@ _TEAM_COLUMNS: list[dict[str, object]] = [
     prop_column(
         "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
     ),
-    # Sub-type discriminator — as on staff, deliberately left slice_only.
     prop_column(
-        "prop__team_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="slice_only",
+        "prop__team_type", "VARCHAR", history_tracked=False, temporal_class="constant"
     ),
     # Two history-tracked properties, changing at different timestamps.
     prop_column(
@@ -265,7 +248,7 @@ _TEAM_COLUMNS: list[dict[str, object]] = [
 ]
 
 # Team members: a scalar element field (elem__role) plus a reference field
-# (member__staff__*). Owner is a team (sub-typed); member is a staff record.
+# (member__staff__*). Owner is a team; member is a staff record.
 _TEAM_MEMBERS_COLUMNS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
@@ -401,7 +384,7 @@ def _populate_db(conn: duckdb.DuckDBPyConnection) -> dict[str, int]:
         ["trunk", "d001", 50, True, 50, 0, "Dr. Carter"],
     )
 
-    # Two staff records with distinct sub-types (the discriminator-split source).
+    # Two staff records with distinct staff types (a filter-split source).
     conn.execute(
         'INSERT INTO "records__staff" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
         ["trunk", "s001", 50, True, 50, 0, "Nora Vega", "nurse"],
@@ -530,8 +513,8 @@ def _populate_db(conn: duckdb.DuckDBPyConnection) -> dict[str, int]:
             ["trunk", "team", record_id, prop, sim_time, value],
         )
 
-    # Team members — one interval per owner, so an owner-scoping `sub_types`
-    # (surgical vs nursing) or an owner `where` selects a proper subset:
+    # Team members — one interval per owner, so an owner `where` selects a
+    # proper subset:
     #   t001 (surgical): s002 as "lead",  joined@1*DAY, open
     #   t002 (nursing):  s001 as "float", joined@2*DAY, left@3*DAY
     conn.execute(
@@ -667,9 +650,7 @@ def build_recipe_emit(dest: Path) -> None:
             },
             "enum_domains": {
                 "patient": {"status": enum_options("active", "discharged", "pending")},
-                "staff": {"staff_type": enum_options("nurse", "physician")},
                 "team": {
-                    "team_type": enum_options("nursing", "surgical"),
                     "status": enum_options("active", "forming"),
                     "shift": enum_options("day", "night"),
                 },
@@ -677,10 +658,10 @@ def build_recipe_emit(dest: Path) -> None:
             "record_roles": {
                 "patient": "dimension",
                 "doctor": "dimension",
-                "staff": {"nurse": "dimension", "physician": "dimension"},
+                "staff": "dimension",
                 "admission": "fact",
                 "queue": "dimension",
-                "team": {"nursing": "dimension", "surgical": "dimension"},
+                "team": "dimension",
             },
         },
     )

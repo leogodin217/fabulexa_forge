@@ -21,7 +21,7 @@ streams) — so `fabulexa_forge.playback` is one import surface; the names are
 the owning modules' own, not copies.
 
 Layer-direction invariant: tier 1 (`types`, `errors`, `selection`, `events`,
-`head`, `snapshot`, `stamp`) imports no `exporters.*` / `config` name. Tier 2
+`head`, `snapshot`) imports no `exporters.*` / `config` name. Tier 2
 (`shaped`, `stream`, `stream_render`) is the seam's one deliberate crossing
 into `exporters.*` / `config` — it wraps the exporters' own compile/engine
 surfaces rather than reimplementing their business rules; see `shaped.py`'s,

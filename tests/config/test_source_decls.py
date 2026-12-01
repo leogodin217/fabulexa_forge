@@ -82,25 +82,6 @@ def test_table_decl_both_kind_and_membership_rejected() -> None:
         )
 
 
-def test_table_decl_sub_types_with_membership_parses() -> None:
-    """`sub_types` alongside `membership` parses (owner sub-type subset,
-    doc § The parent lookup) — no longer a parse error; validated against
-    the owner kind's discriminator domain at plan time
-    (`tests/exporters/source/test_where_plan.py`)."""
-    decl = SourceTableDecl(
-        name="trip_drivers",
-        membership=MembershipRef(kind="trip", property="drivers"),
-        sub_types=("standard",),
-    )
-    assert decl.sub_types == ("standard",)
-
-
-def test_table_decl_sub_types_with_kind_parses() -> None:
-    """sub_types alongside kind parses."""
-    decl = SourceTableDecl(name="customers", kind="customer", sub_types=("vip",))
-    assert decl.sub_types == ("vip",)
-
-
 # ---------------------------------------------------------------------------
 # SourceTableDecl: non-empty / distinct entries
 # ---------------------------------------------------------------------------
@@ -110,11 +91,6 @@ def test_table_decl_sub_types_with_kind_parses() -> None:
     "kwargs, match",
     [
         pytest.param({"name": "", "kind": "trip"}, "non-empty", id="name_empty"),
-        pytest.param(
-            {"name": "customers", "kind": "customer", "sub_types": ()},
-            "non-empty",
-            id="sub_types_empty",
-        ),
         pytest.param(
             {"name": "trips", "kind": "trip", "columns": ()},
             "non-empty",
@@ -136,11 +112,6 @@ def test_table_decl_field_empty_rejected(kwargs: dict[str, object], match: str) 
 @pytest.mark.parametrize(
     "kwargs, match",
     [
-        pytest.param(
-            {"name": "customers", "kind": "customer", "sub_types": ("vip", "vip")},
-            "distinct",
-            id="sub_types_duplicate",
-        ),
         pytest.param(
             {"name": "trips", "kind": "trip", "columns": ("prop__fare", "prop__fare")},
             "distinct",
@@ -344,18 +315,6 @@ def test_event_source_decl_both_kind_and_membership_rejected() -> None:
         SourceEventSourceDecl(
             kind="trip", membership=MembershipRef(kind="trip", property="drivers")
         )
-
-
-def test_event_source_decl_sub_types_with_membership_parses() -> None:
-    """`sub_types` alongside `membership` parses (owner sub-type subset,
-    doc § The parent lookup) — no longer a parse error; validated against
-    the owner kind's discriminator domain at plan time
-    (`tests/exporters/source/test_where_plan.py`)."""
-    decl = SourceEventSourceDecl(
-        membership=MembershipRef(kind="trip", property="drivers"),
-        sub_types=("standard",),
-    )
-    assert decl.sub_types == ("standard",)
 
 
 def test_event_source_decl_only_ignore_mutually_exclusive() -> None:

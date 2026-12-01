@@ -22,7 +22,6 @@ import duckdb
 import pytest
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
-    enum_options,
     identity_column,
     prop_column,
     write_emit,
@@ -108,10 +107,7 @@ _HISTORY_COLUMNS: list[dict[str, object]] = [
 # ---------------------------------------------------------------------------
 
 
-def _build_sidecar_dict(
-    tables: list[dict[str, object]],
-    enum_domains: dict[str, dict[str, list[str]]] | None = None,
-) -> dict[str, object]:
+def _build_sidecar_dict(tables: list[dict[str, object]]) -> dict[str, object]:
     """Build a minimal sidecar dict from a list of table specs."""
     raw: dict[str, object] = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
@@ -121,20 +117,12 @@ def _build_sidecar_dict(
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
         "tables": tables,
     }
-    if enum_domains is not None:
-        raw["enum_domains"] = {
-            kind: {prop: enum_options(*values) for prop, values in props.items()}
-            for kind, props in enum_domains.items()
-        }
     return raw
 
 
-def _make_sidecar(
-    tables: list[dict[str, object]],
-    enum_domains: dict[str, dict[str, list[str]]] | None = None,
-) -> Sidecar:
+def _make_sidecar(tables: list[dict[str, object]]) -> Sidecar:
     """Build a Sidecar object from a list of table specs."""
-    return Sidecar.from_raw(_build_sidecar_dict(tables, enum_domains))
+    return Sidecar.from_raw(_build_sidecar_dict(tables))
 
 
 def _lookup_col(
@@ -1009,41 +997,6 @@ def test_temporal_safety_all_constant_path_passes() -> None:
         col_decl=col_decl,
         table_decl=table_decl,
         anchor_kind="product",
-        source_grain="history_interval",
-        sidecar=sidecar,
-    )
-
-
-def test_temporal_safety_tracked_discriminator_terminal_allowed() -> None:
-    """A tracked discriminator terminal passes — the deliberate loosening from
-    the old history_tracked keying, which refused any type-2 terminal."""
-    sidecar = _make_sidecar(
-        [
-            _table_spec(
-                "records__actor",
-                "records",
-                _actor_cols(
-                    prop_column(
-                        "prop__actor_type",
-                        "VARCHAR",
-                        history_tracked=True,
-                        temporal_class="tracked",
-                    )
-                ),
-                2,
-                "actor",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 4),
-        ],
-        enum_domains={"actor": {"actor_type": ["patient", "staff"]}},
-    )
-    col_decl = _lookup_col("actor_type", "actor_type")
-    table_decl = _table_decl("fact_actor_state", "history_interval", "actor", "state")
-
-    check_lookup_temporal_safety(
-        col_decl=col_decl,
-        table_decl=table_decl,
-        anchor_kind="actor",
         source_grain="history_interval",
         sidecar=sidecar,
     )

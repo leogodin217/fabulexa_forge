@@ -34,10 +34,7 @@ from fabulexa_forge._sql import _sql_literal, is_recognized_sql_type
 from fabulexa_forge.derivations.properties import build_history_asof_join
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.sidecar import Sidecar
-from fabulexa_forge.reader.slice_only import (
-    is_exempt_discriminator,
-    is_non_exempt_slice_only,
-)
+from fabulexa_forge.reader.slice_only import is_slice_only
 
 #: records__<kind> identity columns projected verbatim by
 #: build_truncated_records_sql — record_index included (slice-stable by
@@ -316,9 +313,7 @@ def build_truncated_records_sql(
 
     One row per record with created_sim_time <= at_sim_time, filtered to
     fork_path. Columns are the physical table's shape with the declared
-    deviations. Non-exempt slice_only columns are absent — except a
-    sub-typed kind's slice_only discriminator prop__<kind>_type, carried
-    verbatim (the classification carve-out); the column-list deviation is
+    deviations. slice_only columns are absent; the column-list deviation is
     mirrored by build_truncated_sidecar. last_mutation_sim_time is presented
     as the recorded trail — greatest(created_sim_time, the record's latest
     tracked history sim_time <= at_sim_time, deactivated_at when <=
@@ -355,7 +350,7 @@ def build_truncated_records_sql(
 
     Returns:
         A complete SELECT with the records table's column shape minus its
-        non-exempt slice_only columns, the last_mutation_sim_time column
+        slice_only columns, the last_mutation_sim_time column
         presenting the recorded trail.
 
     Raises:
@@ -415,13 +410,9 @@ def build_truncated_records_sql(
         elif name.startswith("prop__"):
             prop = name[len("prop__") :]
             prop_cols[name] = col
-            if is_non_exempt_slice_only(sidecar, kind, name):
+            if is_slice_only(sidecar, kind, name):
                 # Dropped from the projection, but its value may still be
                 # needed to re-derive a ref_index__ sibling.
-                prop_value_exprs[prop] = f'"_rec"."{name}"'
-                continue
-            if is_exempt_discriminator(sidecar, kind, name):
-                select_parts.append(f'"_rec"."{name}"')
                 prop_value_exprs[prop] = f'"_rec"."{name}"'
                 continue
             if sidecar.temporal_class(table_name, name) == "tracked":
@@ -450,7 +441,7 @@ def build_truncated_records_sql(
 
 
 def _truncate_table_columns(sidecar: Sidecar, table: "TableSpec") -> "TableSpec":
-    """Drop a records__<kind> table's non-exempt slice_only columns.
+    """Drop a records__<kind> table's slice_only columns.
 
     Every other table entry passes through unchanged. Shared by
     build_truncated_sidecar's per-table fold.
@@ -461,16 +452,14 @@ def _truncate_table_columns(sidecar: Sidecar, table: "TableSpec") -> "TableSpec"
 
     Returns:
         table unchanged, unless it is a records-category table with a
-        resolvable kind, in which case a copy with its non-exempt slice_only
+        resolvable kind, in which case a copy with its slice_only
         columns dropped.
     """
     if table.category != "records" or table.record_kind is None:
         return table
     kind = table.record_kind
     kept = tuple(
-        col
-        for col in table.columns
-        if not is_non_exempt_slice_only(sidecar, kind, col.name)
+        col for col in table.columns if not is_slice_only(sidecar, kind, col.name)
     )
     if kept == table.columns:
         return table
@@ -482,9 +471,7 @@ def build_truncated_sidecar(sidecar: Sidecar) -> Sidecar:
 
     Identical to the physical sidecar except that each records__<kind>
     table entry's column list drops every temporal_class slice_only
-    column — a sub-typed kind's slice_only discriminator
-    prop__<kind>_type excepted (the classification carve-out) — exactly
-    the columns build_truncated_records_sql does not project
+    column — exactly the columns build_truncated_records_sql does not project
     (last_mutation_sim_time stays declared: the truncated relation
     presents it as the recorded trail). Every other table entry and every
     other sidecar field is unchanged — the three registries passed through

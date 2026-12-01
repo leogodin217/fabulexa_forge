@@ -53,20 +53,15 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters.dimensional.columns import resolve_date_ref_source
 from fabulexa_forge.exporters.dimensional.fk import check_fk_target_is_dim
-from fabulexa_forge.exporters.dimensional.populations import (
-    dim_key_projects_surface,
-    dim_population_sub_types,
-    resolve_dim_source_populations,
-    resolve_fk_surface,
-)
-from fabulexa_forge.exporters.election import check_edge_union_safety, resolve_election
+from fabulexa_forge.exporters.dimensional.populations import resolve_fk_surface
+from fabulexa_forge.exporters.election import check_surface_declared, resolve_election
 from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
     is_reserved_table_name,
 )
 from fabulexa_forge.exporters.slice_only import (
-    is_non_exempt_slice_only,
+    is_slice_only,
     slice_only_refusal_message,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
@@ -758,10 +753,8 @@ def check_slice_only_filter_keys(
 ) -> None:
     """Enforce SliceOnlyColumnRefused over records `filter` keys.
 
-    Row membership derives from the value, so a non-exempt slice_only filter
-    key is refused. No-op unless grain is records with a filter. The exempt
-    discriminator passes — filter on prop__<kind>_type is the classification
-    read (init's pre-fill relies on it).
+    Row membership derives from the value, so a slice_only filter
+    key is refused. No-op unless grain is records with a filter.
 
     Args:
         source: The grain source binding.
@@ -771,13 +764,13 @@ def check_slice_only_filter_keys(
         sidecar: The open emit's sidecar.
 
     Raises:
-        ExportError: A filter key resolves to a non-exempt slice_only column.
+        ExportError: A filter key resolves to a slice_only column.
         TemporalClassUnavailableError: Propagated.
     """
     if source.grain != "records" or not source.filter:
         return
     for filter_key in source.filter:
-        if is_non_exempt_slice_only(sidecar, source.kind, filter_key):
+        if is_slice_only(sidecar, source.kind, filter_key):
             raise ExportError(
                 slice_only_refusal_message(
                     table_decl.name, filter_key, "filter key", source.kind, filter_key
@@ -861,13 +854,13 @@ def check_slice_only_column_reads(
         sidecar: The open emit's sidecar.
 
     Raises:
-        ExportError: A read resolves to a non-exempt slice_only column;
+        ExportError: A read resolves to a slice_only column;
             message names output table.column, base table.column, the
             class, and the slice-only contract fact.
         TemporalClassUnavailableError: Propagated.
     """
     for ref in _collect_value_read_sources(col_decl):
-        if is_non_exempt_slice_only(sidecar, source.kind, ref):
+        if is_slice_only(sidecar, source.kind, ref):
             raise ExportError(
                 slice_only_refusal_message(
                     table_decl.name, col_decl.name, "column", source.kind, ref
@@ -1121,13 +1114,12 @@ def check_dim_key_agreement(
     """
     if target_key is not None or resolved_surface == "record_id":
         return
-    if dim_key_projects_surface(dim_table_decl, resolved_surface):
+    key_columns = [
+        col for col in dim_table_decl.columns if col.name in set(dim_table_decl.key)
+    ]
+    if any(col.from_ == resolved_surface for col in key_columns):
         return
-    key_sources = ", ".join(
-        f"{col.name} (from: {col.from_!r})"
-        for col in dim_table_decl.columns
-        if col.name in set(dim_table_decl.key)
-    )
+    key_sources = ", ".join(f"{col.name} (from: {col.from_!r})" for col in key_columns)
     raise ElectionDimKeyDisagrees(
         f"{edge_name}: inherits elected surface '{resolved_surface}' from"
         f" dim '{dim_table_decl.name}', but its declared key ({key_sources})"
@@ -1170,13 +1162,11 @@ def validate_table(
     export included), ReservedTableName (run immediately after
     ReservedPresentationName), and KeyColumnsStable (run last, after the
     per-column loop, so every other rule refuses under its own identity
-    first). Per fk column: resolves the destination dim's source
-    population set (`resolve_dim_source_populations`), the edge's one
-    resolved surface (`resolve_fk_surface` — inherited or the explicit
-    `target_key`), `check_edge_union_safety` over that set with the
-    resolved surface as `surface_override`, then `check_dim_key_agreement`;
-    the probe `build_fk_expr` call passes the resolved surface + population
-    set.
+    first). Per fk column: resolves the edge's one resolved surface
+    (`resolve_fk_surface` — inherited or the explicit `target_key`), runs
+    `check_surface_declared` on the destination dim's source kind, then
+    `check_dim_key_agreement`; the probe `build_fk_expr` call passes the
+    resolved surface.
 
 
     Args:
@@ -1188,7 +1178,7 @@ def validate_table(
         anchor: The resolved EffectiveAnchor, or None — threaded to
             TemporalRenderRequiresAnchor.
         election: The resolved election, or None to resolve the all-default
-            election internally (every population elects record_id — the
+            election internally (every kind elects record_id — the
             caller has no `keys` block to thread, or is an election-free
             internal/test caller).
 
@@ -1205,14 +1195,9 @@ def validate_table(
             column.
         JsonPrecisionSourceIsVarchar: A json_precision source is not a
             declared VARCHAR column.
-        ElectionInheritanceAmbiguous: An fk column's `target_key` is absent
-            and the destination dim's source population set carries more
-            than one distinct election.
-        ElectionUnionUnsafe: An fk column's admitted target populations'
-            resolved key spaces contain a pairwise-unsafe pair.
         ElectionPresentationUndeclared: An fk column resolves
-            presentation_id over a source population set with an uncovered
-            population.
+            presentation_id on a destination kind with no presentation_keys
+            claim.
         ElectionDimKeyDisagrees: An fk column inherits a non-default
             surface the destination dim's declared key does not project.
         TemporalClassUnavailableError: A consulted column's temporal pair is
@@ -1270,19 +1255,10 @@ def validate_table(
             target_table_decl = check_fk_target_is_dim(col_decl, table_decl, config)
             target_kind = target_table_decl.source.kind
             edge_name = f"{table_decl.name}.{col_decl.name}"
-            dim_populations = resolve_dim_source_populations(
-                sidecar, target_kind, target_table_decl.source.filter
-            )
             resolved_surface = resolve_fk_surface(
-                resolved_election, dim_populations, col_decl.fk.target_key, edge_name
+                resolved_election, target_kind, col_decl.fk.target_key
             )
-            check_edge_union_safety(
-                resolved_election,
-                target_kind,
-                dim_population_sub_types(dim_populations),
-                edge_name,
-                surface_override=resolved_surface,
-            )
+            check_surface_declared(sidecar, target_kind, resolved_surface, edge_name)
             check_dim_key_agreement(
                 target_table_decl, resolved_surface, col_decl.fk.target_key, edge_name
             )
@@ -1294,7 +1270,6 @@ def validate_table(
                 target_kind=target_kind,
                 sidecar=sidecar,
                 resolved_surface=resolved_surface,
-                dim_populations=dim_populations,
             )
             check_fk_slice_only(
                 col_decl=col_decl,

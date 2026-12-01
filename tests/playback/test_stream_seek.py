@@ -4,7 +4,7 @@ stream composition.
 
 Materialized against minimal in-process emits built via _data_fixtures.
 Covers compaction semantics, coincident-instant folding, change-scope
-non-narrowing, sub_types/where scoping, phase ordering, membership-events
+non-narrowing, where scoping, phase ordering, membership-events
 short-circuiting, the bounded live phase (end = T + 1 is the snapshot
 alone), and the seek-state upsert-log equivalence to a full play.
 """
@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Iterable
 
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import enum_options, identity_column, prop_column
+from _support.sidecar_builder import identity_column, prop_column
 
 from fabulexa_forge.anchor import render_ts
 from fabulexa_forge.exporters.streaming.engine import (
@@ -262,7 +262,7 @@ class TestChangeScopeDoesNotNarrowSnapshot:
 
 
 # ---------------------------------------------------------------------------
-# sub_types / where scoping
+# where scoping
 # ---------------------------------------------------------------------------
 
 
@@ -270,41 +270,20 @@ class TestSnapshotScoping:
     _VEHICLE_COLS: list[dict[str, object]] = [
         *_LIFECYCLE_COLS,
         prop_column(
-            "prop__vehicle_type",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-        ),
-        prop_column(
             "prop__region", "VARCHAR", history_tracked=False, temporal_class="constant"
         ),
     ]
 
     def _build_vehicle_scenario(self, tmp_path: "Path") -> "Path":
         record_rows = [
-            ("trunk", "veh1", 1, True, None, 1, 0, "car", "east"),
-            ("trunk", "veh2", 1, True, None, 1, 1, "truck", "east"),
-            ("trunk", "veh3", 1, True, None, 1, 2, "car", "west"),
+            ("trunk", "veh1", 1, True, None, 1, 0, "east"),
+            ("trunk", "veh2", 1, True, None, 1, 1, "east"),
+            ("trunk", "veh3", 1, True, None, 1, 2, "west"),
         ]
         return build_data_emit(
             tmp_path,
             records=[RecordSpec("vehicle", self._VEHICLE_COLS, record_rows)],
-            extra={
-                "enum_domains": {
-                    "vehicle": {"vehicle_type": enum_options("car", "truck")}
-                }
-            },
         )
-
-    def test_sub_types_scope_excludes_out_of_scope_rows(self, tmp_path: "Path") -> None:
-        emit_dir = self._build_vehicle_scenario(tmp_path)
-        config = state_changes_config(
-            [kind_stream("cars_only", "vehicle", ["region"], sub_types=["car"])]
-        )
-        with open_emit(emit_dir) as emit:
-            head = open_stream_playback(emit, config, None, discard_notice_sink)
-            r_events = _r_events(head.seek(5))
-        assert {e.record_id for e in r_events} == {"veh1", "veh3"}
 
     def test_where_scope_excludes_out_of_scope_rows(self, tmp_path: "Path") -> None:
         emit_dir = self._build_vehicle_scenario(tmp_path)

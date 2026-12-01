@@ -9,8 +9,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
+from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DateParseElection,
@@ -34,9 +36,11 @@ from fabulexa_forge.config.models import (
     TimestampSpec,
     ValueMapSpec,
 )
+from fabulexa_forge.errors import ConfigError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1957,49 +1961,40 @@ def test_keys_scalar_election_parses_for_each_surface(surface: str) -> None:
     assert cfg.keys == {"entity": surface}
 
 
-def test_keys_per_sub_type_map_parses() -> None:
-    """A per-sub-type map elects independently per sub-type."""
-    cfg = ExportConfig.model_validate(
-        {
-            "mode": "dimensional",
-            "dimensional": _MINIMAL_DIMENSIONAL,
-            "keys": {"entity": {"alpha": "presentation_id", "beta": "record_index"}},
-        }
-    )
-    assert cfg.keys == {"entity": {"alpha": "presentation_id", "beta": "record_index"}}
-
-
-def test_keys_empty_per_kind_map_raises() -> None:
-    """`keys: {entity: {}}` (empty per-kind map) is rejected."""
-    with pytest.raises(ValidationError, match="per-sub-type map must not be empty"):
-        ExportConfig.model_validate(
-            {
-                "mode": "dimensional",
-                "dimensional": _MINIMAL_DIMENSIONAL,
-                "keys": {"entity": {}},
-            }
-        )
-
-
-@pytest.mark.parametrize(
-    "bad_election",
-    ["uuid", {"alpha": "uuid"}],
-)
-def test_keys_non_surface_value_raises(bad_election: object) -> None:
-    """A scalar or map election value outside the KeySurface literal is refused."""
+def test_keys_non_surface_value_raises() -> None:
+    """An election value outside the KeySurface literal is refused."""
     with pytest.raises(ValidationError):
         ExportConfig.model_validate(
             {
                 "mode": "dimensional",
                 "dimensional": _MINIMAL_DIMENSIONAL,
-                "keys": {"entity": bad_election},
+                "keys": {"entity": "uuid"},
             }
         )
 
 
+def test_keys_mapping_value_refused_at_load(tmp_path: Path) -> None:
+    """A mapping `keys` value is refused at load, the error naming the kind."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "mode": "dimensional",
+                "dimensional": _MINIMAL_DIMENSIONAL,
+                "keys": {
+                    "staff": {"doctor": "record_index", "nurse": "presentation_id"}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match=r"keys\.staff\s+Input should be"):
+        load_export_config(config_path)
+
+
 def test_keys_kind_existence_not_checked_at_parse_time() -> None:
-    """`keys` accepts a kind name Pydantic can't check against any emit — kind/
-    sub-type existence is an export-time gate, not a parse-time error
+    """`keys` accepts a kind name Pydantic can't check against any emit — kind
+    existence is an export-time gate, not a parse-time error
     (emit-independence)."""
     cfg = ExportConfig.model_validate(
         {

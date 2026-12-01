@@ -131,8 +131,7 @@ _SPANNING_TABLES: "tuple[SourceTableDecl, ...]" = (
     SourceTableDecl(name="shift", kind="shift"),
     SourceTableDecl(name="location", kind="location"),
     SourceTableDecl(name="order", kind="order"),
-    SourceTableDecl(name="consultant", kind="actor", sub_types=("consultant",)),
-    SourceTableDecl(name="nurse", kind="actor", sub_types=("nurse",)),
+    SourceTableDecl(name="actor", kind="actor"),
     SourceTableDecl(
         name="visit_team", membership=MembershipRef(kind="visit", property="team")
     ),
@@ -197,35 +196,6 @@ def test_state_render_default_identity_composes_join_free_sql(tmp_path: Path) ->
         table = _state(plan, "order")
         sql = build_state_render_sql(plan.sidecar, plan.fork_path, table, plan.anchor)
     assert "LEFT JOIN" not in sql
-
-
-def test_state_render_split_unit_discriminator_dropped_and_filtered(
-    tmp_path: Path,
-) -> None:
-    """A single-sub_types-addressed table filters to its sub-type and drops
-    the discriminator column from its projection."""
-    with _plan(build_source_test_emit(tmp_path), _SPANNING_TABLES) as (emit, plan):
-        table = _state(plan, "consultant")
-        sql = build_state_render_sql(plan.sidecar, plan.fork_path, table, plan.anchor)
-        rows = _mapped_rows(emit, table, sql)
-    assert "'consultant'" in sql
-    assert len(rows) == 1
-    assert rows[0]["id"] == "act001"
-    assert "actor_type" not in rows[0]
-
-
-def test_state_render_multi_population_discriminator_retained_no_filter(
-    tmp_path: Path,
-) -> None:
-    """A table addressing a kind's full sub-type domain retains its
-    discriminator column and composes no discriminator WHERE — the
-    no-op-filter-not-composed rule."""
-    with _plan(build_source_test_emit(tmp_path), _SPANNING_TABLES) as (emit, plan):
-        table = _state(plan, "shift")
-        sql = build_state_render_sql(plan.sidecar, plan.fork_path, table, plan.anchor)
-        rows = _mapped_rows(emit, table, sql)
-    assert '"prop__shift_type" IN' not in sql
-    assert rows[0]["shift_type"] == "day"
 
 
 def test_state_render_full_export_includes_updated_at(tmp_path: Path) -> None:
@@ -316,36 +286,9 @@ def test_junction_render_determinism(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# `junction` render: owner selection (`sub_types` / `where`, the parent
-# lookup, source-row-selection sprint § Phase 2)
+# `junction` render: owner selection (`where`, the parent lookup,
+# source-row-selection sprint § Phase 2)
 # ---------------------------------------------------------------------------
-
-_WARD_TABLES: "tuple[SourceTableDecl, ...]" = (
-    SourceTableDecl(
-        name="day_ward",
-        membership=MembershipRef(kind="worker", property="ward"),
-        sub_types=("day",),
-    ),
-)
-
-
-def test_junction_sub_types_renders_only_narrowed_owner_intervals(
-    tmp_path: Path,
-) -> None:
-    """A junction narrowed by owner `sub_types` renders only the intervals
-    of owners in that sub-type."""
-    with _plan(build_source_junction_selection_emit(tmp_path), _WARD_TABLES) as (
-        emit,
-        plan,
-    ):
-        table = _junction(plan, "day_ward")
-        sql = build_junction_render_sql(
-            plan.sidecar, plan.fork_path, table, plan.anchor
-        )
-        rows = _mapped_rows(emit, table, sql)
-    assert len(rows) == 1
-    assert rows[0]["worker_id"] == "w1"
-    assert rows[0]["desk"] == "A"
 
 
 def test_junction_where_renders_only_satisfying_owner_intervals(
@@ -371,30 +314,10 @@ def test_junction_where_renders_only_satisfying_owner_intervals(
     assert "region" not in rows[0]
 
 
-def test_junction_sub_types_and_where_and_composed(tmp_path: Path) -> None:
-    """`sub_types` and `where` AND-compose: a sub_types match whose `where`
-    predicate fails renders no rows."""
-    tables = (
-        SourceTableDecl(
-            name="day_west_ward",
-            membership=MembershipRef(kind="worker", property="ward"),
-            sub_types=("day",),
-            where={"region": "west"},
-        ),
-    )
-    with _plan(build_source_junction_selection_emit(tmp_path), tables) as (emit, plan):
-        table = _junction(plan, "day_west_ward")
-        sql = build_junction_render_sql(
-            plan.sidecar, plan.fork_path, table, plan.anchor
-        )
-        rows = _mapped_rows(emit, table, sql)
-    assert rows == []
-
-
 def test_junction_unrestricted_owner_selection_composes_no_semi_join(
     tmp_path: Path,
 ) -> None:
-    """No `sub_types` / `where`: the owner's full domain needs no
+    """No `where`: the owner's full domain needs no
     restriction — no `record_id IN (...)` semi-join composed, byte-identical
     to a junction declared with no selection at all."""
     tables = (
@@ -601,25 +524,6 @@ def test_state_render_where_null_valued_column_never_selected(tmp_path: Path) ->
         sql = build_state_render_sql(plan.sidecar, plan.fork_path, table, plan.anchor)
         rows = _mapped_rows(emit, table, sql)
     assert {r["id"] for r in rows} == {"loc001"}
-
-
-def test_state_render_where_sub_types_and_composed(tmp_path: Path) -> None:
-    """`where` narrows within a `sub_types`-selected population — AND, not
-    OR."""
-    tables = (
-        SourceTableDecl(
-            name="actor",
-            kind="actor",
-            sub_types=("consultant", "nurse"),
-            where={"prop__name": "Dr. Lee"},
-        ),
-    )
-    with _plan(build_source_test_emit(tmp_path), tables) as (emit, plan):
-        table = _state(plan, "actor")
-        sql = build_state_render_sql(plan.sidecar, plan.fork_path, table, plan.anchor)
-        rows = _mapped_rows(emit, table, sql)
-    assert len(rows) == 1
-    assert rows[0]["id"] == "act001"
 
 
 def test_state_render_where_column_omitted_from_columns_still_selects(

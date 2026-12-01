@@ -1,7 +1,7 @@
 """Regression tests for three dimensional-exporter fixes.
 
-1. SCD-2 builders honor table_decl.source.filter: a discriminator-split
-   scd: type2 dim contains only the filtered sub-type's rows.
+1. SCD-2 builders honor table_decl.source.filter: a column-filtered
+   scd: type2 dim contains only the matching records' rows.
 2. Scd2ColumnModeSupported: validate_table rejects column modes the type2
    build does not define (fk, correlation, derived: ordinal / elapsed)
    instead of rendering them as silent NULLs, while admitting the pure
@@ -45,7 +45,7 @@ from fabulexa_forge.exporters.dimensional.validation import (
 from fabulexa_forge.reader.emit import open_emit
 
 # ---------------------------------------------------------------------------
-# Emit: actor kind discriminator-split on prop__actor_type
+# Emit: actor kind, filterable on its prop__actor_type column
 # ---------------------------------------------------------------------------
 
 _ACTOR_COLUMNS: list[dict[str, object]] = [
@@ -127,8 +127,8 @@ def _build_split_emit(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _build_three_subtype_emit(tmp_path: Path) -> Path:
-    """Emit with three actor_type sub-types: patient (2 versions), staff (1),
+def _build_three_category_emit(tmp_path: Path) -> Path:
+    """Emit with three actor_type values: patient (2 versions), staff (1),
     visitor (1) — for list-filter semi-join restriction tests."""
     db_path = tmp_path / "run.duckdb"
     conn = duckdb.connect(str(db_path))
@@ -175,7 +175,7 @@ def _make_scd2_decl(
     filter_: dict[str, str | list[str]] | None,
     extra_columns: list[ColumnDecl] | None = None,
 ) -> TableDecl:
-    """A dim_patient scd: type2 decl, optionally discriminator-filtered."""
+    """A dim_patient scd: type2 decl, optionally column-filtered."""
     return TableDecl(
         name="dim_patient",
         role="dim",
@@ -199,7 +199,7 @@ def _make_scd2_decl(
 
 
 def test_scd2_full_export_honors_source_filter(tmp_path: Path) -> None:
-    """A discriminator-split type2 dim contains only the filtered sub-type."""
+    """A column-filtered type2 dim contains only the matching records."""
     emit_dir = _build_split_emit(tmp_path)
     config = DimensionalConfig(
         tables=[_make_scd2_decl({"prop__actor_type": "patient"})]
@@ -246,12 +246,12 @@ def test_scd2_full_export_without_filter_keeps_all_subtypes(tmp_path: Path) -> N
 
 
 def test_scd2_full_export_honors_list_filter(tmp_path: Path) -> None:
-    """A list filter on the discriminator restricts to the listed sub-types.
+    """A list filter on a column restricts to the listed values.
 
     The versioned-intervals semi-join composed from a two-value list matches
     exactly patient + staff rows, excluding visitor.
     """
-    emit_dir = _build_three_subtype_emit(tmp_path)
+    emit_dir = _build_three_category_emit(tmp_path)
     config = DimensionalConfig(
         tables=[_make_scd2_decl({"prop__actor_type": ["patient", "staff"]})]
     )

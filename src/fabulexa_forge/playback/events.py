@@ -1,4 +1,4 @@
-"""The playback event stream: canonical total order, seq, atom stamping.
+"""The playback event stream: canonical total order, seq, atom identity.
 
 `PlaybackEvent` plus the pull-only iterator that k-way merges every selected
 atom's fold rows (record and membership alike) into the seam's canonical
@@ -30,7 +30,6 @@ from fabulexa_forge.derivations.row_state_events import (
 from fabulexa_forge.derivations.row_state_events import (
     fold_row_column_names as record_fold_row_column_names,
 )
-from fabulexa_forge.playback.stamp import spine_discriminator_index
 from fabulexa_forge.playback.types import MembershipAtom, RecordAtom
 
 if TYPE_CHECKING:
@@ -80,7 +79,7 @@ class PlaybackEvent:
     seq: 1-based position in the canonical total order over the whole in-scope
         stream — a pure function of (tape, selection), entry-point-invariant.
     op: 'c'/'u'/'d' for record events; 'join'/'leave' for membership events.
-    atom: the population the event belongs to, sub-type resolved per record.
+    atom: the population the event belongs to.
     record_id: the changed record's natural id, or the membership owner's id;
         the event key.
     presentation_id: the record's surrogate when the kind carries one; always
@@ -161,7 +160,7 @@ def _build_record_event_rows(
 
     Always invokes the fold over the kind's full fold-invocation property
     set (row set and seq independent of `properties`), then applies
-    population restriction (sub_types, record_ids) as pure row selection and
+    instance restriction (record_ids) as pure row selection and
     the `properties` projection on the after-image only.
 
     Args:
@@ -184,22 +183,12 @@ def _build_record_event_rows(
     rows = emit.query(sql, ())
     col_names = record_fold_row_column_names(sidecar, kind, full_properties)
 
-    is_subtyped = bool(sidecar.subtype_values(kind))
-    discriminator_index = spine_discriminator_index(
-        emit, fork_path, kind, is_subtyped, resolved_record.discriminator_declared
-    )
-
-    sub_types_filter = frozenset(resolved_record.sub_types)
     record_ids_filter = resolved_record.record_ids
     identity: tuple[str, ...] = (kind,)
 
     result: list[_EventRow] = []
     for row in rows:
         record_id = str(row[_IDX_RECORD_ID])
-        sub_type = discriminator_index.get(record_id) if is_subtyped else None
-
-        if sub_types_filter and sub_type not in sub_types_filter:
-            continue
         if record_ids_filter is not None and record_id not in record_ids_filter:
             continue
 
@@ -228,7 +217,7 @@ def _build_record_event_rows(
             (
                 merge_key,
                 op,
-                RecordAtom(kind=kind, sub_type=sub_type),
+                RecordAtom(kind=kind),
                 record_id,
                 presentation_id,
                 event_sim_time,
@@ -295,8 +284,8 @@ def _build_membership_event_rows(
 
     Always invokes the fold over the table's full element-schema field set
     (the declared ORDER BY field tail, and therefore seq, independent of
-    `fields`), then applies population restriction (owner_sub_types,
-    owner_record_ids) as pure row selection and the `fields` projection on
+    `fields`), then applies instance restriction (owner_record_ids) as pure
+    row selection and the `fields` projection on
     the after-image only.
 
     Args:
@@ -321,28 +310,12 @@ def _build_membership_event_rows(
         sidecar, owner_kind, property_name, full_fields
     )
 
-    is_owner_subtyped = bool(sidecar.subtype_values(owner_kind))
-    discriminator_index = spine_discriminator_index(
-        emit,
-        fork_path,
-        owner_kind,
-        is_owner_subtyped,
-        resolved_membership.owner_discriminator_declared,
-    )
-
-    owner_sub_types_filter = frozenset(resolved_membership.owner_sub_types)
     owner_record_ids_filter = resolved_membership.owner_record_ids
     identity: tuple[str, ...] = (owner_kind, property_name)
 
     result: list[_EventRow] = []
     for row in rows:
         record_id = str(row[_IDX_RECORD_ID])
-        owner_sub_type = (
-            discriminator_index.get(record_id) if is_owner_subtyped else None
-        )
-
-        if owner_sub_types_filter and owner_sub_type not in owner_sub_types_filter:
-            continue
         if (
             owner_record_ids_filter is not None
             and record_id not in owner_record_ids_filter
@@ -368,11 +341,7 @@ def _build_membership_event_rows(
             (
                 merge_key,
                 op,
-                MembershipAtom(
-                    owner_kind=owner_kind,
-                    owner_sub_type=owner_sub_type,
-                    property_name=property_name,
-                ),
+                MembershipAtom(owner_kind=owner_kind, property_name=property_name),
                 record_id,
                 None,
                 event_sim_time,

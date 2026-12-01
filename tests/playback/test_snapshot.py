@@ -2,7 +2,7 @@
 
 Materialized against minimal in-process emits built via _data_fixtures /
 _scenario. Covers the Phase 7 spec's column-order contract, boundary
-semantics, stamp semantics, seek composition, and accessor errors.
+semantics, seek composition, and accessor errors.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from _support.sidecar_builder import enum_options, identity_column, prop_column
+from _support.sidecar_builder import identity_column, prop_column
 
 from fabulexa_forge.anchor import render_ts
 from fabulexa_forge.playback import (
@@ -24,7 +24,6 @@ from fabulexa_forge.reader.emit import open_emit
 
 from ._data_fixtures import MembershipSpec, RecordSpec, build_data_emit
 from ._scenario import (
-    ENUM_DOMAINS,
     PATIENT_COLS,
     TEAM_COLS,
     WIDGET_COLS,
@@ -53,7 +52,6 @@ class TestRecordStateColumns:
             "deactivated_at",
             "prop__label",
             "prop__count",
-            "sub_type",
             "created_sim_time_ts",
             "deactivated_at_ts",
         ]
@@ -98,7 +96,7 @@ class TestRecordStateColumns:
         rows = [("trunk", "g1", 5001, 10, True, None, 10, 0, "Alice")]
         emit_dir = build_data_emit(tmp_path, records=[RecordSpec("guest", cols, rows)])
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("guest", (), None, None),), memberships=()
+            records=(RecordAtomSelection("guest", None, None),), memberships=()
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
@@ -129,7 +127,7 @@ class TestRecordStateColumns:
         rows = [("trunk", "g1", 5001, 10, True, None, 10, 0, "Alice")]
         emit_dir = build_data_emit(tmp_path, records=[RecordSpec("guest", cols, rows)])
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("guest", (), None, None, ("record_id",)),),
+            records=(RecordAtomSelection("guest", None, None, ("record_id",)),),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
@@ -154,7 +152,6 @@ class TestMembershipStateColumns:
             "record_id",
             "joined_sim_time",
             "elem__role",
-            "owner_sub_type",
             "joined_sim_time_ts",
         ]
         assert "left_sim_time" not in table.column_names
@@ -191,11 +188,10 @@ class TestBoundarySemantics:
             tmp_path,
             records=[RecordSpec("patient", PATIENT_COLS, [])],
             memberships=[MembershipSpec("patient", "team", TEAM_COLS, team_rows)],
-            extra=ENUM_DOMAINS,
         )
         selection = PlaybackSelection(
             records=(),
-            memberships=(MembershipAtomSelection("patient", (), "team", None, None),),
+            memberships=(MembershipAtomSelection("patient", "team", None, None),),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
@@ -209,7 +205,7 @@ class TestBoundarySemantics:
             tmp_path, records=[RecordSpec("widget", WIDGET_COLS, widget_rows)]
         )
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("widget", (), None, None),), memberships=()
+            records=(RecordAtomSelection("widget", None, None),), memberships=()
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
@@ -229,98 +225,6 @@ class TestBoundarySemantics:
         assert rows["p1"]["active"] is False
         assert rows["p1"]["deactivated_at"] == 25
         assert rows["p2"]["active"] is True
-
-
-# ---------------------------------------------------------------------------
-# Stamp semantics
-# ---------------------------------------------------------------------------
-
-
-class TestStampSemantics:
-    def test_sub_type_null_for_non_subtyped_kind(self, tmp_path: Path) -> None:
-        emit_dir = build_full_scenario(tmp_path)
-        with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
-            table = playback.snapshot(20).record_state("widget")
-
-        assert table.column("sub_type").to_pylist() == [None]
-
-    def test_sub_type_null_for_null_discriminator_cell(self, tmp_path: Path) -> None:
-        rows = [("trunk", "p1", 10, True, None, 10, 0, None, "Alice", "x")]
-        emit_dir = build_data_emit(
-            tmp_path,
-            records=[RecordSpec("patient", PATIENT_COLS, rows)],
-            extra=ENUM_DOMAINS,
-        )
-        selection = PlaybackSelection(
-            records=(RecordAtomSelection("patient", (), None, None),), memberships=()
-        )
-        with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
-            table = playback.snapshot(10).record_state("patient")
-
-        assert table.column("sub_type").to_pylist() == [None]
-
-    def test_sub_type_null_for_undeclared_discriminator(self, tmp_path: Path) -> None:
-        cols = [
-            *[c for c in PATIENT_COLS if c["name"] != "prop__patient_type"],
-        ]
-        rows = [("trunk", "p1", 10, True, None, 10, 0, "Alice", "x")]
-        emit_dir = build_data_emit(
-            tmp_path,
-            records=[RecordSpec("drifted_patient", cols, rows)],
-            extra={
-                "enum_domains": {
-                    "drifted_patient": {"drifted_patient_type": enum_options("a")}
-                }
-            },
-        )
-        selection = PlaybackSelection(
-            records=(RecordAtomSelection("drifted_patient", (), None, None),),
-            memberships=(),
-        )
-        with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
-            table = playback.snapshot(10).record_state("drifted_patient")
-
-        assert table.column("sub_type").to_pylist() == [None]
-
-    def test_sub_type_verbatim_for_out_of_domain_value(self, tmp_path: Path) -> None:
-        rows = [("trunk", "p1", 10, True, None, 10, 0, "phantom", "Alice", "x")]
-        emit_dir = build_data_emit(
-            tmp_path,
-            records=[RecordSpec("patient", PATIENT_COLS, rows)],
-            extra=ENUM_DOMAINS,
-        )
-        selection = PlaybackSelection(
-            records=(RecordAtomSelection("patient", (), None, None),), memberships=()
-        )
-        with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
-            table = playback.snapshot(10).record_state("patient")
-
-        assert table.column("sub_type").to_pylist() == ["phantom"]
-
-    def test_owner_sub_type_null_for_orphan_membership_row(
-        self, tmp_path: Path
-    ) -> None:
-        team_rows = [("trunk", "ghost123", 5, None, "lead")]
-        emit_dir = build_data_emit(
-            tmp_path,
-            records=[RecordSpec("patient", PATIENT_COLS, [])],
-            memberships=[MembershipSpec("patient", "team", TEAM_COLS, team_rows)],
-            extra=ENUM_DOMAINS,
-        )
-        selection = PlaybackSelection(
-            records=(),
-            memberships=(MembershipAtomSelection("patient", (), "team", None, None),),
-        )
-        with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
-            table = playback.snapshot(10).membership_state("patient", "team")
-
-        assert table.column("record_id").to_pylist() == ["ghost123"]
-        assert table.column("owner_sub_type").to_pylist() == [None]
 
 
 # ---------------------------------------------------------------------------
@@ -405,7 +309,7 @@ class TestAccessorErrors:
     def test_unselected_kind_raises(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("widget", (), None, None),), memberships=()
+            records=(RecordAtomSelection("widget", None, None),), memberships=()
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
@@ -417,7 +321,7 @@ class TestAccessorErrors:
         emit_dir = build_full_scenario(tmp_path)
         selection = PlaybackSelection(
             records=(),
-            memberships=(MembershipAtomSelection("widget", (), "tags", None, None),),
+            memberships=(MembershipAtomSelection("widget", "tags", None, None),),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)

@@ -2,14 +2,13 @@
 
 Base's counterpart to the source engine: resolves the election
 (`exporters.election.resolve_election`), builds the base plan
-(`exporters.base.plan.build_base_plan`), compiles one render per surviving
-kind (`exporters.base.renders.build_base_render_sql`) at a single horizon,
-guards every elected relation (`exporters.election.check_elected_key_unique`)
-before any writer runs, and dispatches to the fmt-selected writer via the
-shared `write_query_specs`. Base never uses the compile-indirection
-(`base_relations`) wrapping and never requires a resolved anchor — unlike
-source, `anchor=None` renders lifecycle timestamps as raw sim-time ns instead
-of raising.
+(`exporters.base.plan.build_base_plan`), compiles one render per surviving kind
+(`exporters.base.renders.build_base_render_sql`) at a single horizon, guards every
+elected self identity relation (`exporters.election.check_elected_key_unique`) before
+any writer runs, and dispatches to the fmt-selected writer via the shared
+`write_query_specs`. Base never uses the compile-indirection (`base_relations`) wrapping
+and never requires a resolved anchor — unlike source, `anchor=None` renders lifecycle
+timestamps as raw sim-time ns instead of raising.
 
 Layer-direction invariant: imports the reader (TYPE_CHECKING only), the
 derivations layer's single-branch guard, the mode-neutral election module
@@ -33,7 +32,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import ExportConfig
-    from fabulexa_forge.exporters.base.plan import BaseTableSpec, ReferenceKey
+    from fabulexa_forge.exporters.base.plan import BaseTableSpec
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.query_spec import ExportReport
@@ -51,7 +50,6 @@ from fabulexa_forge.exporters.companion import (
 from fabulexa_forge.exporters.election import (
     _presentation_key_sql,
     _record_index_sql,
-    build_population_spine_sql,
     check_elected_key_unique,
     resolve_election,
 )
@@ -60,13 +58,6 @@ from fabulexa_forge.exporters.query_spec import (
     declare_keys_active,
     keys_not_declarable_csv_notice,
     write_query_specs,
-)
-
-#: The two non-record_id surfaces the guard covers, in a fixed order so a
-#: mixed edge's guard calls are deterministic across runs.
-_GUARD_SURFACES: tuple[Literal["record_index", "presentation_id"], ...] = (
-    "record_index",
-    "presentation_id",
 )
 
 
@@ -113,8 +104,7 @@ def _guard_self_identity(
 ) -> None:
     """Guard one table's self identity relation, when its election is non-`record_id`.
 
-    Base never splits, so the self relation draws from the kind's full
-    domain — no population spine.
+    The self relation draws from the whole kind.
 
     Args:
         emit: The open emit.
@@ -126,7 +116,7 @@ def _guard_self_identity(
 
     Raises:
         ElectedKeyDuplicate: The elected self identity is not a bijection on
-            record_id over the kind's full domain.
+            record_id over the kind.
     """
     surface = table_spec.identity_surface
     if surface == "record_id":
@@ -138,66 +128,7 @@ def _guard_self_identity(
     )
     id_out = table_spec.column_renames[surface]
     label = _guard_context_label(f"{table_spec.table_name}.{id_out}", window)
-    check_elected_key_unique(emit, relation_sql, surface, None, label)
-
-
-def _guard_reference_key(
-    emit: "Emit",
-    sidecar: "Sidecar",
-    fork_path: str,
-    table_spec: "BaseTableSpec",
-    rk: "ReferenceKey",
-    horizon_ns: int | None,
-    window: "Window | None",
-) -> None:
-    """Guard one reference edge's elected relations, per admitted surface group.
-
-    Groups `rk.per_population` by resolved surface (record_id excluded — the
-    doc scopes the guard to non-record_id elections); a dropped edge
-    (`value_column_shipped=False`, uniform record_index) needs no guard call
-    at all — nothing elected renders. Each surviving surface group's relation
-    is restricted to that group's sub_types via the population spine when the
-    group is a proper subset of the target kind's declared domain.
-
-    Args:
-        emit: The open emit.
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch, from `require_single_branch`.
-        table_spec: The referencing table's resolved flat-output shape.
-        rk: The resolved reference key.
-        horizon_ns: The render's horizon selection.
-        window: The active window, or None for a full/sliced export.
-
-    Raises:
-        ElectedKeyDuplicate: An admitted surface group's elected relation is
-            not a bijection on record_id over its consumed set.
-    """
-    if not rk.value_column_shipped:
-        return
-    domain = set(sidecar.subtype_values(rk.target_kind))
-    edge_identity = f"prop__{rk.property_name}"
-    edge_out = table_spec.column_renames.get(edge_identity, edge_identity)
-    label = _guard_context_label(f"{table_spec.table_name}.{edge_out}", window)
-
-    for surface in _GUARD_SURFACES:
-        subset = tuple(
-            sub_type
-            for sub_type, elected in rk.per_population
-            if elected == surface and sub_type is not None
-        )
-        if not subset:
-            continue
-        relation_sql = (
-            _record_index_sql(sidecar, fork_path, rk.target_kind, horizon_ns)
-            if surface == "record_index"
-            else _presentation_key_sql(sidecar, fork_path, rk.target_kind, horizon_ns)
-        )
-        spine_sql = (
-            build_population_spine_sql(sidecar, fork_path, rk.target_kind, subset)
-            if set(subset) != domain
-            else None
-        )
-        check_elected_key_unique(emit, relation_sql, surface, spine_sql, label)
+    check_elected_key_unique(emit, relation_sql, surface, label)
 
 
 def build_base_query_specs(
@@ -210,20 +141,17 @@ def build_base_query_specs(
     """Compile the base plan to writer-ready QuerySpecs at one horizon.
 
     Base's counterpart to `build_source_query_specs`, and the entry point the
-    incremental driver's `mode == 'base'` branch and the full-export CLI path
-    both call. Resolves the election once (`resolve_election(sidecar,
-    config.keys)`), builds the plan once (threading `notice_sink` and the
-    resolved election), then one QuerySpec per surviving kind via
-    `build_base_render_sql`. Immediately after composing each table's render
-    SQL, guards every relation it embeds — the self identity relation when
-    the kind's election is non-`record_id` (§ `_guard_self_identity`), and
-    each reference edge's admitted surface groups (§ `_guard_reference_key`)
-    — before any writer runs, so a corrupted elected key fails the export
-    with nothing written. The horizon is `window.end_ns` when `window` is set
-    (a per-window snapshot), else `config.base.slice_at + 1` when `slice_at`
-    is set, else None (the tape's end). Every base spec is view-less;
-    `write_mode` is `'create'` for a full or sliced export and `'replace'`
-    for a windowed snapshot — exactly source's snapshot delivery.
+    incremental driver's `mode == 'base'` branch and the full-export CLI path both call.
+    Resolves the election once (`resolve_election(sidecar, config.keys)`), builds the
+    plan once (threading `notice_sink` and the resolved election), then one QuerySpec
+    per surviving kind via `build_base_render_sql`. Immediately after composing each
+    table's render SQL, guards the self identity relation when the kind's election is
+    non-`record_id` (§ `_guard_self_identity`) before any writer runs, so a corrupted
+    elected key fails the export with nothing written. The horizon is `window.end_ns`
+    when `window` is set (a per-window snapshot), else `config.base.slice_at + 1` when
+    `slice_at` is set, else None (the tape's end). Every base spec is view-less;
+    `write_mode` is `'create'` for a full or sliced export and `'replace'` for a
+    windowed snapshot — exactly source's snapshot delivery.
     `base_relations` is not a parameter: base never uses the
     compile-indirection wrapping. When `config.base.declare_keys` is true,
     every spec's `keys` is resolved via `resolve_base_table_keys`
@@ -251,21 +179,14 @@ def build_base_query_specs(
             guard on some composed relation.
         ElectionKindUnknown: A `keys` entry names a kind with no records
             table in the emit.
-        ElectionMixedIdentity: A sub-typed kind's surviving populations elect
-            differing identity surfaces.
-        ElectionPresentationUndeclared: A population elects presentation_id
-            without a registry entry.
-        ElectionSubTypeUnknown: A `keys` map addresses a sub-type outside the
-            kind's discriminator domain, or a flat kind.
-        ElectionUnionUnsafe: A uniform presentation_id identity election, or
-            a reference edge's admitted target populations, contain a
-            pairwise-unsafe key-space pair.
+        ElectionPresentationUndeclared: A kind elects presentation_id
+            without a presentation_keys claim.
         ExportError: A base business rule fails (rename resolution or
             collision).
         DateParseSourceColumn: A `date_parse` key does not resolve to a
             declared VARCHAR column.
         PresentationKeysInvalidError: `declare_keys` is true, or some
-            population elects presentation_id, and the sidecar's
+            kind elects presentation_id, and the sidecar's
             `presentation_keys` block is present and incoherent.
         RenderKeyIsInstantColumn: A `render` key does not name an
             instant-carrying structural column of the records category.
@@ -290,10 +211,6 @@ def build_base_query_specs(
     for table_spec in plan.tables:
         sql = build_base_render_sql(sidecar, fork_path, table_spec, anchor, horizon_ns)
         _guard_self_identity(emit, sidecar, fork_path, table_spec, horizon_ns, window)
-        for rk in table_spec.reference_keys:
-            _guard_reference_key(
-                emit, sidecar, fork_path, table_spec, rk, horizon_ns, window
-            )
         specs.append(
             QuerySpec(
                 table_name=table_spec.table_name,

@@ -1,8 +1,8 @@
 """Tests for the event-log render (`exporters/source/events.py`).
 
 `SourceEventSourcePlan` / `SourceEventLogPlan` are hand-constructed directly
-(bypassing the plan builder) against `build_events_test_emit` (a tracked,
-sub-typed `ticket` kind referencing a flat `agent` kind, plus a
+(bypassing the plan builder) against `build_events_test_emit` (a tracked
+`ticket` kind referencing a flat `agent` kind, plus a
 `ticket.watchers` membership table) and `build_windowed_source_test_emit`
 (the windowed visit/order/location/junction fixture, reused for the window
 test). Every hand-constructed source here leaves `SourceEventSourcePlan.render`
@@ -23,7 +23,6 @@ import duckdb
 from fabulexa_forge.anchor import TemporalRender, resolve_effective_anchor
 from fabulexa_forge.config.models import KeySurface
 from fabulexa_forge.derivations.guard import require_single_branch
-from fabulexa_forge.exporters.populations import Population
 from fabulexa_forge.exporters.selection_spine import WhereEntry
 from fabulexa_forge.exporters.source.events import (
     SourceEventLogPlan,
@@ -49,19 +48,12 @@ from ._source_fixtures import (
 # ---------------------------------------------------------------------------
 
 
-_RECORD_ID_SURFACE: tuple[tuple[str | None, KeySurface], ...] = (
-    ("bug", "record_id"),
-    ("feature", "record_id"),
-)
-
-
 def _agent_record_index_edge(source_column: str) -> SourceEdgeSurface:
     """A single-target-kind change edge translating `source_column` through
     `agent`'s record_index surface (digit-rendered)."""
     return SourceEdgeSurface(
         source_column=source_column,
-        target_kinds=("agent",),
-        per_kind_populations=(("agent", ((None, "record_index"),)),),
+        per_kind_surfaces=(("agent", "record_index"),),
         rendered_type="VARCHAR",
     )
 
@@ -78,22 +70,18 @@ def _identity_pairs(
 def _ticket_source(
     audited_properties: tuple[str, ...],
     *,
-    sub_types: tuple[str, ...] | None = None,
-    item_surface: tuple[tuple[str | None, KeySurface], ...] = _RECORD_ID_SURFACE,
+    item_surface: KeySurface = "record_id",
     change_edges: tuple[SourceEdgeSurface, ...] = (),
     item_type: str = "ticket",
     rename: dict[str, str] | None = None,
     kind_labels: tuple[tuple[str, str], ...] = (),
     where: tuple[WhereEntry, ...] = (),
 ) -> SourceEventSourcePlan:
-    """A records-source unit over `ticket`, addressing `sub_types` (default:
-    both bug and feature)."""
-    domain = sub_types if sub_types is not None else ("bug", "feature")
+    """A records-source unit over `ticket`."""
     return SourceEventSourcePlan(
         item_type=item_type,
         kind="ticket",
         property=None,
-        populations=tuple(Population(kind="ticket", sub_type=st) for st in domain),
         audited_properties=_identity_pairs(audited_properties, rename),
         kind_labels=kind_labels,
         item_surface=item_surface,
@@ -114,13 +102,9 @@ def _watchers_source(
         item_type=item_type,
         kind="ticket",
         property="watchers",
-        populations=(
-            Population(kind="ticket", sub_type="bug"),
-            Population(kind="ticket", sub_type="feature"),
-        ),
         audited_properties=_identity_pairs(audited_properties, rename),
         kind_labels=kind_labels,
-        item_surface=_RECORD_ID_SURFACE,
+        item_surface="record_id",
         change_edges=(_agent_record_index_edge("member__party__id"),),
     )
 
@@ -132,10 +116,9 @@ def _visit_source() -> SourceEventSourcePlan:
         item_type="visit",
         kind="visit",
         property=None,
-        populations=(Population(kind="visit", sub_type=None),),
         audited_properties=_identity_pairs(("status", "priority")),
         kind_labels=(),
-        item_surface=((None, "record_id"),),
+        item_surface="record_id",
         change_edges=(),
     )
 
@@ -149,13 +132,9 @@ def _worker_ward_source(*, where: tuple[WhereEntry, ...] = ()) -> SourceEventSou
         item_type="worker.ward",
         kind="worker",
         property="ward",
-        populations=(
-            Population(kind="worker", sub_type="day"),
-            Population(kind="worker", sub_type="night"),
-        ),
         audited_properties=_identity_pairs(("desk",)),
         kind_labels=(),
-        item_surface=(("day", "record_id"), ("night", "record_id")),
+        item_surface="record_id",
         change_edges=(),
         where=where,
     )
@@ -257,7 +236,7 @@ class TestRecordsSourceCreateUpdateDeactivation:
         by_changes = sorted((_changes(r) for r in updates), key=lambda c: list(c))
         assert by_changes[1] == {"status": ["open", "closed"]}
         assert by_changes[0] == {"priority": ["1", "5"]}
-        # The discriminator never appears in an update changeset.
+        # An unchanged audited property never appears in an update changeset.
         for changes in by_changes:
             assert "ticket_type" not in changes
 
@@ -283,26 +262,6 @@ class TestRecordsSourceCreateUpdateDeactivation:
             "active": ["true", "false"],
             "deactivated_at": [None, "2024-01-01 00:00:00.180000"],
         }
-
-
-class TestSubTypesNarrowedRecordsSource:
-    def test_only_addressed_populations_emit_events(self, tmp_path: Path) -> None:
-        source = _ticket_source(
-            ("status",), sub_types=("bug",), item_surface=(("bug", "record_id"),)
-        )
-        log = SourceEventLogPlan(
-            name="versions", sources=(source,), item_id_type="VARCHAR", keys=None
-        )
-        emit_dir = build_events_test_emit(tmp_path)
-        with open_emit(emit_dir) as emit:
-            fork_path = require_single_branch(emit.sidecar)
-            anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-            assert anchor is not None
-            sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
-        item_ids = {r["item_id"] for r in rows}
-        assert item_ids == {"t001", "t002"}
-        assert "t003" not in item_ids
 
 
 # ---------------------------------------------------------------------------
@@ -443,9 +402,7 @@ class TestEmptyAuditedSet:
         event is itself information) while the deactivation update still
         carries the soft-delete pair — it is the event's own content, not
         an audited-set projection."""
-        source = _ticket_source(
-            (), sub_types=("bug",), item_surface=(("bug", "record_id"),)
-        )
+        source = _ticket_source(())
         log = SourceEventLogPlan(
             name="versions", sources=(source,), item_id_type="VARCHAR", keys=None
         )
@@ -468,10 +425,7 @@ class TestEmptyAuditedSet:
 
 class TestItemIdTypeRule:
     def test_non_varchar_item_id_type_casts(self, tmp_path: Path) -> None:
-        source = _ticket_source(
-            ("status",),
-            item_surface=(("bug", "record_index"), ("feature", "record_index")),
-        )
+        source = _ticket_source(("status",), item_surface="record_index")
         log = SourceEventLogPlan(
             name="versions", sources=(source,), item_id_type="BIGINT", keys=None
         )
@@ -697,7 +651,7 @@ class TestCoincidentUpdateAndDeactivation:
     def _log() -> SourceEventLogPlan:
         return SourceEventLogPlan(
             name="audit_log",
-            sources=(_ticket_source(("status",), sub_types=("bug",)),),
+            sources=(_ticket_source(("status",)),),
             item_id_type="VARCHAR",
             keys=None,
         )
@@ -973,46 +927,6 @@ class TestResolvedItemTypeOrdering:
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
             rows = _rows(emit, sql)
         assert {r["item_type"] for r in rows} == {"issue"}
-
-    def test_two_sources_aliased_to_one_item_type_interleave_by_time(
-        self, tmp_path: Path
-    ) -> None:
-        """Two split records sources resolving one aliased item_type union
-        and order as a single population — later events from either source
-        sort after earlier ones from the other, not grouped by source."""
-        bug_source = _ticket_source(
-            ("status",),
-            sub_types=("bug",),
-            item_surface=(("bug", "record_id"),),
-            item_type="issue",
-        )
-        feature_source = _ticket_source(
-            ("status",),
-            sub_types=("feature",),
-            item_surface=(("feature", "record_id"),),
-            item_type="issue",
-        )
-        log = SourceEventLogPlan(
-            name="versions",
-            sources=(bug_source, feature_source),
-            item_id_type="VARCHAR",
-            keys=None,
-        )
-        emit_dir = build_events_test_emit(tmp_path)
-        with open_emit(emit_dir) as emit:
-            fork_path = require_single_branch(emit.sidecar)
-            anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-            assert anchor is not None
-            sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
-
-        assert {r["item_type"] for r in rows} == {"issue"}
-        creates_by_item_id = {
-            r["item_id"]: r["id"] for r in rows if r["event"] == "create"
-        }
-        # t001/t002 (bug, 100ms) precede t003 (feature, 120ms).
-        assert creates_by_item_id["t001"] < creates_by_item_id["t003"]
-        assert creates_by_item_id["t002"] < creates_by_item_id["t003"]
 
     def test_aliased_split_orders_by_resolved_names_not_natural_kind(
         self, tmp_path: Path

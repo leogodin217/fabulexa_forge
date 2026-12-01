@@ -177,7 +177,7 @@ def test_records_grain_all_rows(tmp_path: Path) -> None:
 
 
 def test_records_grain_filter_selects_discriminator_slice(tmp_path: Path) -> None:
-    """records grain with filter selects only the matching sub-type."""
+    """records grain with filter selects only the matching records."""
     emit_dir = build_test_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         config = DimensionalConfig(

@@ -8,7 +8,7 @@ Three declared tables drive most of this module: `dim_gadget` (type-1 dim,
 filter), `fact_upsert` (reads a tracked channel, 'upsert' delivery, filtered
 on the same unobserved value as `dim_gadget`). `fact_dupkey`, keyed on a
 column two rows share, is used only by the WindowKeyDuplicate tests. The
-dim-side-leg tests reuse `test_election_fk.py`'s guard fixtures directly,
+dim-side-leg tests reuse `test_election_fk.py`'s star fixtures directly,
 per the sprint's test plan.
 """
 
@@ -27,7 +27,7 @@ from _support.sidecar_builder import (
 )
 
 from exporters._emit_fixtures import _create_ddl, _table_spec
-from exporters.dimensional.test_election_fk import _guard_config, build_guard_emit
+from exporters.dimensional.test_election_fk import build_star_emit, star_config
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DimensionalConfig,
@@ -560,7 +560,7 @@ def test_horizon_economy_append_sibling_delivers_dim_notice_twice(
 
 
 # ---------------------------------------------------------------------------
-# Dim-side leg locality: reuses test_election_fk.py's guard fixtures.
+# Dim-side leg locality: reuses test_election_fk.py's star fixtures.
 # `_guard_fk_columns` resolves the fk target through `config`, not the
 # compiled selection, so a selected fact still catches a corrupted
 # presentation_id on the dim it reaches even when the dim itself is not
@@ -570,12 +570,12 @@ def test_horizon_economy_append_sibling_delivers_dim_notice_twice(
 
 
 def test_dim_side_leg_guard_runs_when_fact_selected_dim_is_not(tmp_path: Path) -> None:
-    emit_dir = build_guard_emit(tmp_path, corrupt_within_alpha=True)
+    emit_dir = build_star_emit(tmp_path, duplicate_presentation_id=True)
     with open_emit(emit_dir) as emit:
         with pytest.raises(ElectedKeyDuplicate):
             build_query_specs(
                 emit,
-                _guard_config(),
+                star_config(),
                 None,
                 None,
                 notice_sink=discard_notice_sink,
@@ -586,19 +586,19 @@ def test_dim_side_leg_guard_runs_when_fact_selected_dim_is_not(tmp_path: Path) -
 
 
 def test_dim_side_leg_guard_skipped_when_dim_selected_alone(tmp_path: Path) -> None:
-    emit_dir = build_guard_emit(tmp_path, corrupt_within_alpha=True)
+    emit_dir = build_star_emit(tmp_path, duplicate_presentation_id=True)
     with open_emit(emit_dir) as emit:
         specs = build_query_specs(
             emit,
-            _guard_config(),
+            star_config(),
             None,
             None,
             notice_sink=discard_notice_sink,
             base_relations=None,
             election=resolve_election(emit.sidecar, {"entity": "presentation_id"}),
-            tables={"dim_entity_alpha"},
+            tables={"dim_entity"},
         )
-    assert [s.table_name for s in specs] == ["dim_entity_alpha"]
+    assert [s.table_name for s in specs] == ["dim_entity"]
 
 
 # ---------------------------------------------------------------------------

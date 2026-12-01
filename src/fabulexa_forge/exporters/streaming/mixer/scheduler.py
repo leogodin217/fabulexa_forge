@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.streaming.types import StreamEvent
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import Sidecar
 
 
 @dataclass
@@ -104,7 +103,6 @@ def seed_mixer_run(
     emit: "Emit",
     config: "StreamConfig",
     anchor: "EffectiveAnchor | None",
-    sidecar: "Sidecar",
     transport: Transport,
     notice_sink: "NoticeSink",
 ) -> "tuple[dict[str, deque[StreamEvent]], ControlState, FrontierState]":
@@ -128,8 +126,6 @@ def seed_mixer_run(
         emit: The open emit (reader + connection).
         config: The validated streaming configuration (one content axis).
         anchor: The resolved effective anchor, or None.
-        sidecar: The open emit's sidecar view — the source of each selected kind's
-            declared sub-type set via ``subtype_values``.
         transport: The launch transport (playing, speed) from the mixer-verb flags.
         notice_sink: The caller-supplied notice receiver, passed through
             verbatim to iter_stream_events (required — a caller wanting

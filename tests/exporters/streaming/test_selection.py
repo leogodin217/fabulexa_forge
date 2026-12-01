@@ -1,38 +1,34 @@
-"""Tests for row selection: `where` (both stream shapes) and membership owner
-`sub_types`, over the promoted mode-neutral selection spine
-(`exporters.selection_spine`, `exporters.streaming.selection`).
+"""Tests for row selection: `where` (both stream shapes), over the promoted
+mode-neutral selection spine (`exporters.selection_spine`,
+`exporters.streaming.selection`).
 
-Materialized against one shared `gizmo` (sub-typed: red/blue) emit, owning a
-`gizmo.assignment` membership table, exercised through `iter_stream_events` /
+Materialized against one shared `engine__gizmo` emit, owning an
+`assignment` membership table, exercised through `iter_stream_events` /
 `stream_export`. Covers the gate matrix (`StreamWhere*`), kind-stream and
-membership-stream selection behavior, the declared-but-empty topic, the
-out-of-domain-value notice, and the addressed-owner-set uniformity
-granularity.
+membership-stream selection behavior, the declared-but-empty topic, and the
+out-of-domain-value notice.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
     enum_options,
-    identity_column,
-    key_space,
-    partition_key,
     prop_column,
+    reference_columns,
+    write_emit,
 )
-from _support.sidecar_builder import write_emit as _write_sidecar
 
 from fabulexa_forge.config.models import KindStream, MembershipStream, StreamConfig
 from fabulexa_forge.errors import (
-    ElectionMixedIdentity,
     StreamWhereColumnUnresolved,
     StreamWhereNotConstant,
-    StreamWhereOnDiscriminator,
     StreamWhereValueUncastable,
 )
 from fabulexa_forge.exporters.streaming.driver import stream_export
@@ -40,295 +36,186 @@ from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.exporters.streaming.types import StreamEvent
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import _ddl, _membership_table_spec
+if TYPE_CHECKING:
+    from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# Column definitions
-# ---------------------------------------------------------------------------
+#: The selection subject: an engine kind, so it can own the `assignment`
+#: membership collection with its own element fields.
+_GIZMO = "engine__gizmo"
 
-_GIZMO_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "VARCHAR"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__gizmo_type", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__region", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
+_BRANCHES = [
+    {"fork_path": "trunk", "parent": None, "slice_at": 9999, "replication": ""}
+]
+
+
+def _constant(name: str, sql_type: str = "VARCHAR") -> dict[str, object]:
+    """One constant-class, untracked value column."""
+    return prop_column(name, sql_type, history_tracked=False, temporal_class="constant")
+
+
+_GIZMO_COLUMNS: tuple[dict[str, object], ...] = (
+    _constant("prop__region"),
     prop_column(
         "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
     ),
     prop_column(
         "prop__legacy", "VARCHAR", history_tracked=False, temporal_class="slice_only"
     ),
-    prop_column(
-        "prop__priority", "BIGINT", history_tracked=False, temporal_class="constant"
+    _constant("prop__priority", "BIGINT"),
+    _constant("prop__site"),
+    *reference_columns(
+        "depot_id", "depot", history_tracked=False, temporal_class="constant"
     ),
-    prop_column(
-        "prop__site", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__depot_id",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-        references="depot",
-    ),
-    identity_column("ref_index__depot_id", "BIGINT"),
-]
+)
 
-_ASSIGNMENT_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "elem__region", "type": "VARCHAR"},
-    {"name": "elem__shift", "type": "VARCHAR"},
-]
+_ASSIGNMENT_COLUMNS: tuple[dict[str, object], ...] = (
+    _constant("elem__region"),
+    _constant("elem__shift"),
+)
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
 
-# record_rows tuple order (15 values; ref_index__depot_id is a literal NULL):
-# fork_path, record_id, presentation_id, created_sim_time, active,
-# deactivated_at, last_mutation_sim_time, record_index, gizmo_type, region,
-# status, legacy, priority, site, depot_id
-#
-#   r1: red,  emea, dep-1, presentation_id="R_001" — the plain accepted case.
-#   r2: blue, apac, dep-2 — never elects presentation_id in the mixed-election
-#       fixture (targets record_index instead).
-#   r3: red,  apac, dep-1 — a closed membership interval (join + leave).
-#   r4: blue, emea, dep-3 — one 'u' (status a0 -> b at t=200) then a 'd' at
+def _record_row(
+    record_id: str,
+    record_index: int,
+    props: dict[str, object],
+    *,
+    deactivated_at: int | None = None,
+    last_mutation_sim_time: int = 0,
+) -> dict[str, object]:
+    """One `records__<kind>` row created at t=0; `props` names its value columns.
+
+    A row carrying `deactivated_at` is inactive."""
+    return {
+        "fork_path": "trunk",
+        "record_id": record_id,
+        "created_sim_time": 0,
+        "active": deactivated_at is None,
+        "deactivated_at": deactivated_at,
+        "last_mutation_sim_time": last_mutation_sim_time,
+        "record_index": record_index,
+        "origin": "listed",
+        "origin_number": record_index,
+        **props,
+    }
+
+
+def _gizmo_props(
+    region: str | None,
+    status: str,
+    legacy: str,
+    priority: int,
+    site: str,
+    depot_id: str | None,
+) -> dict[str, object]:
+    return {
+        "prop__region": region,
+        "prop__status": status,
+        "prop__legacy": legacy,
+        "prop__priority": priority,
+        "prop__site": site,
+        "prop__depot_id": depot_id,
+        "ref_index__depot_id": None,
+    }
+
+
+#   r1: emea, dep-1 — the plain accepted case.
+#   r2: apac, dep-2.
+#   r3: apac, dep-1 — a closed membership interval (join + leave).
+#   r4: emea, dep-3 — one 'u' (status a0 -> b at t=200) then a 'd' at
 #       t=500, for the "non-satisfying record excludes c/u/d" test.
-#   r5: red,  region=NULL, depot_id=NULL — the "NULL never satisfies" case.
-#: Every row carries a distinct, non-NULL presentation_id — the whole-table
-#: elected-key uniqueness guard (`check_elected_key_unique`) ranges over the
-#: full kind relation whenever any stream's addressed set elects
-#: presentation_id, independent of which sub_types that stream itself scopes.
-_DEFAULT_RECORD_ROWS: list[tuple[Any, ...]] = [
-    (
-        "trunk",
-        "r1",
-        "R_001",
-        0,
-        True,
-        None,
-        0,
-        0,
-        "red",
-        "emea",
-        "a",
-        "x",
-        10,
-        "hq",
-        "dep-1",
-    ),
-    (
-        "trunk",
-        "r2",
-        "R_002",
-        0,
-        True,
-        None,
-        0,
-        1,
-        "blue",
-        "apac",
-        "b",
-        "y",
-        20,
-        "hq",
-        "dep-2",
-    ),
-    (
-        "trunk",
-        "r3",
-        "R_003",
-        0,
-        True,
-        None,
-        0,
-        2,
-        "red",
-        "apac",
-        "a",
-        "x",
-        30,
-        "remote",
-        "dep-1",
-    ),
-    (
-        "trunk",
+#   r5: region=NULL, depot_id=NULL — the "NULL never satisfies" case.
+_GIZMO_ROWS: list[dict[str, object]] = [
+    _record_row("r1", 0, _gizmo_props("emea", "a", "x", 10, "hq", "dep-1")),
+    _record_row("r2", 1, _gizmo_props("apac", "b", "y", 20, "hq", "dep-2")),
+    _record_row("r3", 2, _gizmo_props("apac", "a", "x", 30, "remote", "dep-1")),
+    _record_row(
         "r4",
-        "R_004",
-        0,
-        False,
-        500,
-        200,
         3,
-        "blue",
-        "emea",
-        "a0",
-        "y",
-        40,
-        "hq",
-        "dep-3",
+        _gizmo_props("emea", "a0", "y", 40, "hq", "dep-3"),
+        deactivated_at=500,
+        last_mutation_sim_time=200,
     ),
-    (
-        "trunk",
-        "r5",
-        "R_005",
-        0,
-        True,
-        None,
-        0,
-        4,
-        "red",
-        None,
-        "a",
-        "x",
-        50,
-        "hq",
-        None,
-    ),
+    _record_row("r5", 4, _gizmo_props(None, "a", "x", 50, "hq", None)),
 ]
 
-_DEFAULT_HISTORY_ROWS: list[tuple[Any, ...]] = [
-    ("trunk", "gizmo", "r4", "status", 200, "b"),
+_HISTORY_ROWS: list[dict[str, object]] = [
+    {
+        "fork_path": "trunk",
+        "kind": _GIZMO,
+        "record_id": "r4",
+        "property": "status",
+        "sim_time": 200,
+        "value": "b",
+    },
 ]
 
-# membership_rows tuple order: fork_path, record_id, joined_sim_time,
-# left_sim_time, elem__region, elem__shift. Every elem__region is a
-# deliberate "SHADOW*" value distinct from its owner's prop__region, so a
-# `where: {region: ...}` on the membership stream can only be satisfied by
-# resolving the key against the owner property, never the element field.
-_DEFAULT_MEMBERSHIP_ROWS: list[tuple[Any, ...]] = [
-    ("trunk", "r1", 0, None, "SHADOW1", "morning"),
-    ("trunk", "r2", 0, None, "SHADOW2", "night"),
-    ("trunk", "r3", 0, 300, "SHADOW3", "day"),
+
+def _assignment_row(
+    record_id: str, join_index: int, left_sim_time: int | None, region: str, shift: str
+) -> dict[str, object]:
+    return {
+        "fork_path": "trunk",
+        "record_id": record_id,
+        "joined_sim_time": 0,
+        "left_sim_time": left_sim_time,
+        "join_index": join_index,
+        "elem__region": region,
+        "elem__shift": shift,
+    }
+
+
+# Every elem__region is a deliberate "SHADOW*" value distinct from its owner's
+# prop__region, so a `where: {region: ...}` on the membership stream can only
+# be satisfied by resolving the key against the owner property, never the
+# element field.
+_ASSIGNMENT_ROWS: list[dict[str, object]] = [
+    _assignment_row("r1", 0, None, "SHADOW1", "morning"),
+    _assignment_row("r2", 1, None, "SHADOW2", "night"),
+    _assignment_row("r3", 2, 300, "SHADOW3", "day"),
 ]
 
 _ENUM_DOMAINS: dict[str, object] = {
-    "gizmo": {
-        "gizmo_type": enum_options("red", "blue"),
+    _GIZMO: {
         "region": enum_options("emea", "apac"),
         "priority": enum_options("10", "20", "30", "40"),
     }
 }
-
-#: A mixed-election registry: `red` elects presentation_id (registry-eligible
-#: via this entry), `blue` elects record_index (no registry entry needed).
-#: Used only by TestUniformityGranularity.
-_GIZMO_MIXED_REGISTRY: dict[str, object] = {
-    "gizmo": {
-        "sub_types": {
-            "red": partition_key(key_space("counter", prefix="R_", width=3, start=1))
-        },
-        # A single declared sub_type's rollup equals that sub_type's own
-        # claim (no union ambiguity with one member) — the two-subtype
-        # union-unsafe registries omit this (see CREATURE_UNSAFE_REGISTRY).
-        "unique_within": "emit",
-        "branch_stable": False,
-        "slice_stable": False,
-    }
-}
-
 
 # ---------------------------------------------------------------------------
 # Emit builder helpers
 # ---------------------------------------------------------------------------
 
 
-def _table_spec(
-    name: str, category: str, cols: list[dict[str, object]], rows: int
-) -> dict[str, object]:
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-    }
-    if category == "records":
-        spec["record_kind"] = "gizmo"
-    return spec
-
-
-def _build_gizmo_emit(
-    tmp_path: Path,
-    record_rows: list[tuple[Any, ...]],
-    history_rows: list[tuple[Any, ...]],
-    membership_rows: list[tuple[Any, ...]],
-    presentation_keys: dict[str, object] | None = None,
-) -> Path:
-    """Build a sub-typed `gizmo` emit (records + assignment membership)."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl("records__gizmo", _GIZMO_COLS))
-    for row in record_rows:
-        conn.execute(
-            'INSERT INTO "records__gizmo" VALUES'
-            " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-            list(row),
-        )
-
-    conn.execute(_ddl("history", _HISTORY_COLS))
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-
-    conn.execute(_ddl("membership__gizmo__assignment", _ASSIGNMENT_COLS))
-    for row in membership_rows:
-        conn.execute(
-            'INSERT INTO "membership__gizmo__assignment" VALUES (?, ?, ?, ?, ?, ?)',
-            list(row),
-        )
-    conn.close()
-
-    extra: dict[str, object] = {"enum_domains": _ENUM_DOMAINS}
-    if presentation_keys is not None:
-        extra["presentation_keys"] = presentation_keys
-
-    _write_sidecar(
+def _build_default_gizmo_emit(tmp_path: Path) -> Path:
+    """Build the shared gizmo emit (records + assignment membership + one
+    referenced `depot` type; see the row tables above)."""
+    write_emit(
         tmp_path,
-        tables=[
-            _table_spec("records__gizmo", "records", _GIZMO_COLS, len(record_rows)),
-            _table_spec("history", "fixed", _HISTORY_COLS, len(history_rows)),
-            _membership_table_spec(
-                "membership__gizmo__assignment",
-                _ASSIGNMENT_COLS,
-                len(membership_rows),
-                "gizmo",
-                "assignment",
+        types=(
+            TypeDecl(
+                name="depot",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
             ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
-        extra=extra,
+        ),
+        engine_kinds=(
+            EngineKindDecl(
+                name=_GIZMO,
+                role="dimension",
+                description="A selectable gizmo with an assignment membership.",
+                columns=_GIZMO_COLUMNS,
+                element_columns={"assignment": _ASSIGNMENT_COLUMNS},
+            ),
+        ),
+        rows={
+            f"records__{_GIZMO}": _GIZMO_ROWS,
+            "history": _HISTORY_ROWS,
+            f"membership__{_GIZMO}__assignment": _ASSIGNMENT_ROWS,
+        },
+        branches=_BRANCHES,
+        extra={"enum_domains": _ENUM_DOMAINS},
     )
     return tmp_path
-
-
-def _build_default_gizmo_emit(
-    tmp_path: Path, presentation_keys: dict[str, object] | None = None
-) -> Path:
-    """Build the shared default-rows gizmo emit (see the row tables above)."""
-    return _build_gizmo_emit(
-        tmp_path,
-        _DEFAULT_RECORD_ROWS,
-        _DEFAULT_HISTORY_ROWS,
-        _DEFAULT_MEMBERSHIP_ROWS,
-        presentation_keys=presentation_keys,
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -339,45 +226,32 @@ def _build_default_gizmo_emit(
 def _kind_stream(
     name: str,
     properties: list[str],
-    sub_types: list[str] | None = None,
     where: dict[str, object] | None = None,
 ) -> KindStream:
     """Build one KindStream over kind 'gizmo'."""
-    return KindStream(
-        name=name,
-        kind="gizmo",
-        properties=properties,
-        sub_types=sub_types,
-        where=where,
-    )
+    return KindStream(name=name, kind=_GIZMO, properties=properties, where=where)
 
 
-def _state_changes_config(
-    streams: list[KindStream], keys: dict[str, object] | None = None
-) -> StreamConfig:
-    return StreamConfig(content="state-changes", streams=streams, keys=keys)
+def _state_changes_config(streams: list[KindStream]) -> StreamConfig:
+    return StreamConfig(content="state-changes", streams=streams)
 
 
 def _membership_stream(
     name: str,
     fields: list[str],
-    sub_types: list[str] | None = None,
     where: dict[str, object] | None = None,
 ) -> MembershipStream:
     """Build one MembershipStream over gizmo's 'assignment' membership table."""
     return MembershipStream(
         name=name,
-        membership={"kind": "gizmo", "property": "assignment"},
+        membership={"kind": _GIZMO, "property": "assignment"},
         fields=fields,
-        sub_types=sub_types,
         where=where,
     )
 
 
-def _membership_events_config(
-    streams: list[MembershipStream], keys: dict[str, object] | None = None
-) -> StreamConfig:
-    return StreamConfig(content="membership-events", streams=streams, keys=keys)
+def _membership_events_config(streams: list[MembershipStream]) -> StreamConfig:
+    return StreamConfig(content="membership-events", streams=streams)
 
 
 def _record_ids(events: list[StreamEvent]) -> frozenset[str]:
@@ -418,23 +292,12 @@ class TestGateMatrix:
             _iter_events(emit_dir, config)
 
     def test_slice_only_property_refused(self, tmp_path: Path) -> None:
-        """A non-discriminator slice_only `where` key raises
-        StreamWhereNotConstant."""
+        """A slice_only `where` key raises StreamWhereNotConstant."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("legacy_stream", [], where={"legacy": "x"})]
         )
         with pytest.raises(StreamWhereNotConstant, match="stream 'legacy_stream'"):
-            _iter_events(emit_dir, config)
-
-    def test_discriminator_refused_pointing_at_sub_types(self, tmp_path: Path) -> None:
-        """A `where` key naming the discriminator raises
-        StreamWhereOnDiscriminator, pointing at sub_types."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
-        config = _state_changes_config(
-            [_kind_stream("type_stream", [], where={"gizmo_type": "red"})]
-        )
-        with pytest.raises(StreamWhereOnDiscriminator, match="use sub_types"):
             _iter_events(emit_dir, config)
 
     def test_structural_column_unresolvable(self, tmp_path: Path) -> None:
@@ -490,7 +353,7 @@ class TestGateMatrix:
 
 class TestKindStreamWhere:
     """`where` on a KindStream: non-satisfying records are excluded whole,
-    orthogonally to projection and to sub_types."""
+    orthogonally to projection."""
 
     def test_non_satisfying_record_excludes_c_u_d_and_seq_stays_dense(
         self, tmp_path: Path
@@ -505,23 +368,6 @@ class TestKindStreamWhere:
         events = _iter_events(emit_dir, config)
         assert _record_ids(events) == {"r2", "r3"}
         assert [e.seq for e in events] == list(range(1, len(events) + 1))
-
-    def test_where_and_composes_with_sub_types(self, tmp_path: Path) -> None:
-        """`where` narrows within the sub_types-scoped population."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
-        config = _state_changes_config(
-            [
-                _kind_stream(
-                    "red_emea",
-                    [],
-                    sub_types=["red"],
-                    where={"region": "emea"},
-                )
-            ]
-        )
-        events = _iter_events(emit_dir, config)
-        # r3 is red but apac (excluded by where); r5 is red but region NULL.
-        assert _record_ids(events) == {"r1"}
 
     def test_predicated_property_need_not_be_projected(self, tmp_path: Path) -> None:
         """`where` reads the subject relation, not the projection — `region`
@@ -584,52 +430,18 @@ class TestKindStreamWhere:
 
 
 # ---------------------------------------------------------------------------
-# Membership stream owner sub_types + where
+# Membership stream where
 # ---------------------------------------------------------------------------
 
 
 class TestMembershipStreamWhere:
-    """Owner `sub_types` and `where` resolve together through the parent-
-    lookup spine — either alone, or AND-composed."""
-
-    def test_sub_types_alone(self, tmp_path: Path) -> None:
-        emit_dir = _build_default_gizmo_emit(tmp_path)
-        config = _membership_events_config(
-            [_membership_stream("red_ward", [], sub_types=["red"])]
-        )
-        events = _iter_events(emit_dir, config)
-        assert _record_ids(events) == {"r1", "r3"}
-
-    def test_sub_types_covering_full_domain_is_a_no_op(self, tmp_path: Path) -> None:
-        """`sub_types` equal to the owner kind's full declared domain (red +
-        blue) composes no discriminator filter — the same addressed set as
-        declaring no `sub_types` at all (the selection spine's redundant-
-        filter no-op path)."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
-        full_domain = _membership_events_config(
-            [_membership_stream("full_ward", [], sub_types=["red", "blue"])]
-        )
-        unrestricted = _membership_events_config([_membership_stream("full_ward", [])])
-        assert _record_ids(_iter_events(emit_dir, full_domain)) == _record_ids(
-            _iter_events(emit_dir, unrestricted)
-        )
+    """A membership stream's `where` resolves through the parent-lookup spine
+    over its owner kind."""
 
     def test_where_alone(self, tmp_path: Path) -> None:
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _membership_events_config(
             [_membership_stream("emea_ward", [], where={"region": "emea"})]
-        )
-        events = _iter_events(emit_dir, config)
-        assert _record_ids(events) == {"r1"}
-
-    def test_sub_types_and_where_and_composed(self, tmp_path: Path) -> None:
-        emit_dir = _build_default_gizmo_emit(tmp_path)
-        config = _membership_events_config(
-            [
-                _membership_stream(
-                    "red_emea_ward", [], sub_types=["red"], where={"region": "emea"}
-                )
-            ]
         )
         events = _iter_events(emit_dir, config)
         assert _record_ids(events) == {"r1"}
@@ -768,123 +580,39 @@ class TestOutOfDomainNotices:
 
 
 # ---------------------------------------------------------------------------
-# Uniformity granularity (membership owner sub_types)
+# `where` on a kind with no enum_domains entry
 # ---------------------------------------------------------------------------
 
 
-class TestUniformityGranularity:
-    """Owner `sub_types` narrows the addressed population set the key-
-    uniformity gate ranges over; `where` never narrows that set."""
-
-    def _mixed_keys(self) -> dict[str, object]:
-        return {"gizmo": {"red": "presentation_id", "blue": "record_index"}}
-
-    def test_mixed_election_whole_domain_refused(self, tmp_path: Path) -> None:
-        """No sub_types = the full owner domain (red+blue); a mixed
-        election over it raises ElectionMixedIdentity."""
-        emit_dir = _build_default_gizmo_emit(
-            tmp_path, presentation_keys=_GIZMO_MIXED_REGISTRY
-        )
-        config = _membership_events_config(
-            [_membership_stream("all_wards", [])], keys=self._mixed_keys()
-        )
-        with pytest.raises(ElectionMixedIdentity, match="stream 'all_wards'"):
-            _iter_events(emit_dir, config)
-
-    def test_where_never_narrows_the_addressed_set(self, tmp_path: Path) -> None:
-        """A `where` that (value-wise) would leave only 'red' rows does not
-        shrink the addressed population set the gate ranges over — the
-        whole-domain mixed election still fails."""
-        emit_dir = _build_default_gizmo_emit(
-            tmp_path, presentation_keys=_GIZMO_MIXED_REGISTRY
-        )
-        config = _membership_events_config(
-            [_membership_stream("emea_wards", [], where={"region": "emea"})],
-            keys=self._mixed_keys(),
-        )
-        with pytest.raises(ElectionMixedIdentity, match="stream 'emea_wards'"):
-            _iter_events(emit_dir, config)
-
-    def test_split_per_sub_type_is_legal(self, tmp_path: Path) -> None:
-        """Splitting the same mixed election across two sub_types-scoped
-        streams is legal — each addressed set is trivially uniform."""
-        emit_dir = _build_default_gizmo_emit(
-            tmp_path, presentation_keys=_GIZMO_MIXED_REGISTRY
-        )
-        config = _membership_events_config(
-            [
-                _membership_stream("red_wards", [], sub_types=["red"]),
-                _membership_stream("blue_wards", [], sub_types=["blue"]),
-            ],
-            keys=self._mixed_keys(),
-        )
-        events = _iter_events(emit_dir, config)
-        red_events = [e for e in events if e.topic == "red_wards"]
-        blue_events = [e for e in events if e.topic == "blue_wards"]
-        assert _record_ids(red_events) == {"r1", "r3"}
-        assert _record_ids(blue_events) == {"r2"}
-        assert all(e.key_column == "presentation_id" for e in red_events)
-        assert all(e.key_column == "record_index" for e in blue_events)
-
-
-# ---------------------------------------------------------------------------
-# Flat (non-sub-typed) kind `where`
-# ---------------------------------------------------------------------------
-
-_WIDGET_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__region", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
-
-
-def _build_widget_emit(tmp_path: Path, record_rows: list[tuple[Any, ...]]) -> Path:
-    """Build a minimal flat (non-sub-typed) `widget` emit — no `enum_domains`
-    entry, so `sidecar.subtype_values('widget')` returns `()`."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl("records__widget", _WIDGET_COLS))
-    placeholders = ", ".join("?" for _ in _WIDGET_COLS)
-    for row in record_rows:
-        conn.execute(
-            f'INSERT INTO "records__widget" VALUES ({placeholders})', list(row)
-        )
-    conn.close()
-
-    _write_sidecar(
+def _build_widget_emit(tmp_path: Path, record_rows: list[dict[str, object]]) -> Path:
+    """Build a minimal `widget` emit with a constant `prop__region` and no
+    `enum_domains` entry."""
+    write_emit(
         tmp_path,
-        tables=[
-            {
-                "name": "records__widget",
-                "category": "records",
-                "columns": _WIDGET_COLS,
-                "rows": len(record_rows),
-                "record_kind": "widget",
-            }
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        types=(
+            TypeDecl(
+                name="widget",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                properties=(_constant("prop__region"),),
+            ),
+        ),
+        rows={"records__widget": record_rows},
+        branches=_BRANCHES,
     )
     return tmp_path
 
 
-class TestFlatKindWhere:
-    """`where` on a flat (non-sub-typed) kind resolves against the kind's
-    single unconditioned population (`_stream_populations`'s flat-kind
-    branch — no discriminator column exists)."""
+class TestWhereWithoutEnumDomains:
+    """`where` on a kind with no `enum_domains` entry resolves against the
+    kind's records spine, drawing no out-of-domain notice."""
 
-    def test_where_selects_without_a_discriminator(self, tmp_path: Path) -> None:
+    def test_where_selects_on_a_kind_without_enum_domains(self, tmp_path: Path) -> None:
         emit_dir = _build_widget_emit(
             tmp_path,
             record_rows=[
-                ("trunk", "w1", 0, True, None, 0, 0, "emea"),
-                ("trunk", "w2", 0, True, None, 0, 1, "apac"),
+                _record_row("w1", 0, {"prop__region": "emea"}),
+                _record_row("w2", 1, {"prop__region": "apac"}),
             ],
         )
         config = StreamConfig(
@@ -898,5 +626,8 @@ class TestFlatKindWhere:
                 )
             ],
         )
-        events = _iter_events(emit_dir, config)
+        sink = RecordingNoticeSink()
+        with open_emit(emit_dir) as emit:
+            events = list(iter_stream_events(emit, config, None, sink))
         assert _record_ids(events) == {"w1"}
+        assert sink.notices == []

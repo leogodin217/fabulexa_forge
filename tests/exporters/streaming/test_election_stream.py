@@ -35,10 +35,7 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.errors import (
     ElectedKeyDuplicate,
     ElectionKindUnknown,
-    ElectionMixedIdentity,
     ElectionPresentationUndeclared,
-    ElectionSubTypeUnknown,
-    ElectionUnionUnsafe,
 )
 from fabulexa_forge.exporters.streaming.debezium import (
     build_debezium_value_schema,
@@ -396,7 +393,7 @@ class TestRecordIndexElection:
 
 
 # ---------------------------------------------------------------------------
-# rename addresses the elected surface: the headline Phase 2 capability
+# rename addresses the elected surface
 # ---------------------------------------------------------------------------
 
 
@@ -532,25 +529,6 @@ class TestReferenceEdgeTranslation:
         assert by_id["g1"].after["target_id"] == "0"
         assert by_id["g2"].after["target_id"] == "1"
 
-    def test_reference_renders_sub_typed_target_record_index(
-        self, tmp_path: Path
-    ) -> None:
-        """trainer.pet_id renders creature's (sub-typed) elected
-        record_index, resolved per-row through the target's own discriminator."""
-        emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
-        config = _kind_config(
-            "trainers", "trainer", ["pet_id"], keys={"creature": "record_index"}
-        )
-        with open_emit(emit_dir) as emit:
-            events = list(
-                iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
-            )
-
-        by_id = {e.record_id: e for e in events}
-        assert by_id["t1"].after is not None
-        # t1 -> c_cat1, creature's record_index 0.
-        assert by_id["t1"].after["pet_id"] == "0"
-
 
 # ---------------------------------------------------------------------------
 # Membership: owner re-key + member-field translation, format parity
@@ -681,109 +659,12 @@ class TestMembershipOwnerRenameAddressesElectedSurface:
 
 
 # ---------------------------------------------------------------------------
-# Sub-typed membership owner: the owner kind's full domain spans the stream
-# ---------------------------------------------------------------------------
-
-
-class TestSubTypedMembershipOwner:
-    """A membership stream whose owner kind is itself sub-typed spans the
-    owner's full declared domain (design doc: "the owner kind's full
-    declared domain always spans a membership stream") — the sub-typed-owner
-    branch of `_resolve_membership_stream_surface`."""
-
-    def test_sub_typed_owner_elects_uniform_surface_across_its_domain(
-        self, tmp_path: Path
-    ) -> None:
-        """cat and dog (creature's full domain) both own a toys interval; a
-        uniform record_index election renders both through the same surface."""
-        emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
-        config = _membership_config(
-            [
-                MembershipStream(
-                    name="toys",
-                    membership=MembershipRef(kind="creature", property="toys"),
-                    fields=["name"],
-                )
-            ],
-            keys={"creature": "record_index"},
-        )
-        with open_emit(emit_dir) as emit:
-            events = list(
-                iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
-            )
-
-        joins = {e.record_id: e for e in events if e.op == "join"}
-        assert joins["c_cat1"].key_column == "record_index"
-        assert joins["c_dog1"].key_column == "record_index"
-        assert joins["c_cat1"].after is not None
-        assert joins["c_dog1"].after is not None
-        assert joins["c_cat1"].after["record_index"] == "0"
-        assert joins["c_dog1"].after["record_index"] == "1"
-
-
-# ---------------------------------------------------------------------------
 # Gates
 # ---------------------------------------------------------------------------
 
 
 class TestGates:
-    """Static gates fail before any fold runs, naming the stream (and the
-    column, for the edge gate)."""
-
-    def test_mixed_election_across_spanned_populations_raises_naming_stream(
-        self, tmp_path: Path
-    ) -> None:
-        """A stream spanning cat+dog with differing elected surfaces fails
-        ElectionMixedIdentity, naming the stream."""
-        emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
-        config = _kind_config(
-            "creatures",
-            "creature",
-            [],
-            keys={"creature": {"cat": "presentation_id", "dog": "record_index"}},
-        )
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(ElectionMixedIdentity, match="stream 'creatures'"):
-                list(
-                    iter_stream_events(
-                        emit, config, None, notice_sink=discard_notice_sink
-                    )
-                )
-
-    def test_union_unsafe_uniform_presentation_id_raises(self, tmp_path: Path) -> None:
-        """A uniform presentation_id election over union-unsafe key spaces
-        fails ElectionUnionUnsafe, naming the stream."""
-        emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
-        config = _kind_config(
-            "creatures", "creature", [], keys={"creature": "presentation_id"}
-        )
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(ElectionUnionUnsafe, match="stream 'creatures'"):
-                list(
-                    iter_stream_events(
-                        emit, config, None, notice_sink=discard_notice_sink
-                    )
-                )
-
-    def test_edge_over_union_unsafe_admitted_domain_raises_naming_stream_and_column(
-        self, tmp_path: Path
-    ) -> None:
-        """An edge admitting creature's full declared domain under a uniform
-        union-unsafe presentation_id election fails ElectionUnionUnsafe,
-        naming the stream and the column."""
-        emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
-        config = _kind_config(
-            "trainers", "trainer", ["pet_id"], keys={"creature": "presentation_id"}
-        )
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(
-                ElectionUnionUnsafe, match=r"stream 'trainers'\.prop__pet_id"
-            ):
-                list(
-                    iter_stream_events(
-                        emit, config, None, notice_sink=discard_notice_sink
-                    )
-                )
+    """Static gates fail before any fold runs."""
 
     def test_unknown_kind_raises_election_kind_unknown(self, tmp_path: Path) -> None:
         """A `keys` entry naming no declared records kind fails ElectionKindUnknown."""
@@ -799,27 +680,10 @@ class TestGates:
                     )
                 )
 
-    def test_unknown_sub_type_raises_election_sub_type_unknown(
-        self, tmp_path: Path
-    ) -> None:
-        """A `keys` map key outside the kind's discriminator domain fails
-        ElectionSubTypeUnknown."""
-        emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
-        config = _kind_config(
-            "widgets", "widget", [], keys={"creature": {"fish": "record_index"}}
-        )
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(ElectionSubTypeUnknown):
-                list(
-                    iter_stream_events(
-                        emit, config, None, notice_sink=discard_notice_sink
-                    )
-                )
-
     def test_undeclared_registry_raises_election_presentation_undeclared(
         self, tmp_path: Path
     ) -> None:
-        """A presentation_id election over a population with no registry
+        """A presentation_id election over a kind with no registry
         entry fails ElectionPresentationUndeclared."""
         emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
         config = _kind_config(
@@ -966,7 +830,7 @@ class TestNeverSchemaWrapped:
 
 
 # ---------------------------------------------------------------------------
-# Multi-surface `identity` publication: the headline Phase 3 capability
+# Multi-surface `identity` publication
 # ---------------------------------------------------------------------------
 
 
@@ -1049,67 +913,6 @@ class TestElectedKeyDuplicateOnPublishedNonElectedSurface:
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(ElectedKeyDuplicate, match="presentation_id"):
-                list(
-                    iter_stream_events(
-                        emit, config, None, notice_sink=discard_notice_sink
-                    )
-                )
-
-
-class TestUnionUnsafeWidenedGate:
-    """The identity union-safety gate ranges over every published surface,
-    not only the elected one: a non-elected presentation_id over
-    union-unsafe key spaces fails, naming the stream and the surface."""
-
-    def test_published_non_elected_presentation_id_union_unsafe_raises(
-        self, tmp_path: Path
-    ) -> None:
-        emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
-        config = StreamConfig(
-            content="state-changes",
-            streams=[
-                KindStream(
-                    name="creatures",
-                    kind="creature",
-                    properties=[],
-                    identity=["record_id", "presentation_id"],
-                )
-            ],
-        )
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(
-                ElectionUnionUnsafe,
-                match=r"stream 'creatures': identity surface 'presentation_id'",
-            ):
-                list(
-                    iter_stream_events(
-                        emit, config, None, notice_sink=discard_notice_sink
-                    )
-                )
-
-
-class TestMixedElectionOrderingBeforeIdentityGates:
-    """A stream that is both mixed-election and carries a declared
-    `identity` reports the mixing — the election's own gates run first, so
-    `resolve_identity_projection`'s gates never see a mixed-election
-    stream."""
-
-    def test_mixed_election_wins_over_declared_identity(self, tmp_path: Path) -> None:
-        emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
-        config = StreamConfig(
-            content="state-changes",
-            streams=[
-                KindStream(
-                    name="creatures",
-                    kind="creature",
-                    properties=[],
-                    identity=["record_id", "presentation_id"],
-                )
-            ],
-            keys={"creature": {"cat": "presentation_id", "dog": "record_index"}},
-        )
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(ElectionMixedIdentity, match="stream 'creatures'"):
                 list(
                     iter_stream_events(
                         emit, config, None, notice_sink=discard_notice_sink

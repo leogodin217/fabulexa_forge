@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
-from _support.sidecar_builder import enum_options, key_space, partition_key
+from _support.sidecar_builder import key_space, partition_key
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.anchor import EffectiveAnchor
@@ -135,7 +135,6 @@ def _history_table() -> dict[str, object]:
 
 def _sidecar(
     tables: list[dict[str, object]],
-    enum_domains: dict[str, object] | None = None,
     presentation_keys: dict[str, object] | None = None,
 ) -> Sidecar:
     """Build a Sidecar directly from a raw base.json-shaped mapping."""
@@ -147,11 +146,6 @@ def _sidecar(
         "lifecycles": {},
         "engine_kinds": {},
     }
-    if enum_domains is not None:
-        raw["enum_domains"] = {
-            kind: {prop: enum_options(*values) for prop, values in props.items()}
-            for kind, props in enum_domains.items()
-        }
     if presentation_keys is not None:
         raw["presentation_keys"] = presentation_keys
     return Sidecar.from_raw(raw)
@@ -160,11 +154,6 @@ def _sidecar(
 def _raw_counter_key(prefix: str = "") -> dict[str, object]:
     """A conformant counter-class raw partition_key (emit/false/false)."""
     return partition_key(key_space("counter", prefix=prefix, width=3, start=1))
-
-
-def _raw_record_index_key() -> dict[str, object]:
-    """A conformant record_index-class raw partition_key (branch/true/true)."""
-    return partition_key(key_space("record_index", prefix="", width=4, start=1))
 
 
 def _spanning_sidecar() -> Sidecar:
@@ -190,26 +179,6 @@ def _spanning_sidecar() -> Sidecar:
     visits_membership = _membership_table("patient", "visits")
     return _sidecar(
         tables=[patient_table, doctor_table, visits_membership, _history_table()]
-    )
-
-
-def _staff_sidecar() -> Sidecar:
-    """A sidecar with a sub-typed kind: the discriminator is slice_only but
-    exempt (subtype_values non-empty)."""
-    staff_table = _records_table(
-        "staff",
-        [
-            _col("prop__name", history_tracked=False, temporal_class="constant"),
-            _col(
-                "prop__staff_type",
-                history_tracked=False,
-                temporal_class="slice_only",
-            ),
-        ],
-    )
-    return _sidecar(
-        tables=[staff_table],
-        enum_domains={"staff": {"staff_type": ["nurse", "physician"]}},
     )
 
 
@@ -417,13 +386,6 @@ def test_non_exempt_slice_only_property_omitted_with_notice() -> None:
     assert len(sink.notices) == 1
     assert sink.notices[0].code == "slice-only-column-omitted"
     assert "loyalty_tier" in sink.notices[0].message
-
-
-def test_exempt_discriminator_retained() -> None:
-    """The exempt discriminator is retained even though its class is slice_only."""
-    plan = build_base_plan(_staff_sidecar(), None, discard_notice_sink)
-    spec = plan.tables[0]
-    assert "staff_type" in spec.properties
 
 
 def test_degenerate_slice_only_kind_still_yields_a_table() -> None:
@@ -793,42 +755,6 @@ def _unclaimed_sidecar() -> Sidecar:
     return _sidecar(tables=[_ward_table(presentation_id=False)])
 
 
-def _claimed_partitioned_sidecar(with_unique_within: bool) -> Sidecar:
-    """A 'ward' kind carrying a partitioned presentation_keys entry (base
-    ignores the sub-type split; the rollup is what resolve_base_table_keys
-    consults).
-
-    `with_unique_within=True`: two record_index sub-types sharing a
-    prefix/width — pairwise union-safe, the algebra derives a 'branch' claim.
-    `with_unique_within=False`: two counter sub-types sharing an empty
-    prefix — not pairwise union-safe, the algebra derives no claim
-    (unique_within omitted, matching the algebra's None)."""
-    if with_unique_within:
-        rollup: dict[str, object] = {
-            "sub_types": {
-                "a": _raw_record_index_key(),
-                "b": _raw_record_index_key(),
-            },
-            "unique_within": "branch",
-            "branch_stable": True,
-            "slice_stable": True,
-        }
-    else:
-        rollup = {
-            "sub_types": {
-                "a": _raw_counter_key(),
-                "b": _raw_counter_key(),
-            },
-            "branch_stable": False,
-            "slice_stable": False,
-        }
-    return _sidecar(
-        tables=[_ward_table()],
-        presentation_keys={"ward": rollup},
-        enum_domains={"ward": {"ward_type": ["a", "b"]}},
-    )
-
-
 def _incoherent_sidecar() -> Sidecar:
     """A presentation_keys block naming a kind absent from the sidecar's
     presentation_id-carrying tables — refused at read time."""
@@ -873,29 +799,6 @@ def test_resolve_base_table_keys_renamed_columns_resolve_to_output_names() -> No
         primary_key=("ward_key",),
         unique=(("ward_id",), ("code",)),
     )
-
-
-def test_resolve_base_table_keys_partitioned_rollup_claim_declares_presentation_id() -> (
-    None
-):
-    """A partitioned kind's rollup with a non-None unique_within declares
-    presentation_id."""
-    sidecar = _claimed_partitioned_sidecar(with_unique_within=True)
-    spec = _spec_for(sidecar)
-    keys = resolve_base_table_keys(sidecar, spec)
-    assert keys == TableKeys(
-        primary_key=("ward_key",),
-        unique=(("id",), ("presentation_id",)),
-    )
-
-
-def test_resolve_base_table_keys_rollup_without_unique_within_not_declared() -> None:
-    """A rollup with no unique_within (no derivable claim) declares identity
-    keys only."""
-    sidecar = _claimed_partitioned_sidecar(with_unique_within=False)
-    spec = _spec_for(sidecar)
-    keys = resolve_base_table_keys(sidecar, spec)
-    assert keys == TableKeys(primary_key=("ward_key",), unique=(("id",),))
 
 
 def test_resolve_base_table_keys_kind_absent_from_block_identity_only() -> None:

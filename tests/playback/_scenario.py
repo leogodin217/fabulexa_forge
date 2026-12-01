@@ -1,13 +1,13 @@
 """The shared full-scenario data-bearing emit for tier-1 snapshot/seek tests.
 
-Two record kinds (patient, sub-typed doctor/nurse; widget, not sub-typed) +
+Two record kinds (patient, widget) +
 two membership tables (membership__patient__team, membership__widget__tags),
 spanning a cross-family tape with a coincident-instant boundary (p1's
 membership 'leave' and record 'd' both at t=25):
 
-  patient p1 (doctor): c@10, status u@15, d@25.
-  patient p2 (nurse):  c@12.
-  widget  w1:          c@8, count u@20.
+  patient p1: c@10, status u@15, d@25.
+  patient p2: c@12.
+  widget  w1: c@8, count u@20.
   membership__patient__team: p1 join@10 leave@25 (role=lead);
                               p2 join@12 (role=member, no leave).
   membership__widget__tags:  w1 join@8 (tag=blue, no leave).
@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from _support.sidecar_builder import enum_options, identity_column, prop_column
+from _support.sidecar_builder import identity_column, prop_column
 
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.playback.types import (
@@ -50,12 +50,6 @@ _LIFECYCLE_COLS: list[dict[str, object]] = [
 
 PATIENT_COLS: list[dict[str, object]] = [
     *_LIFECYCLE_COLS,
-    prop_column(
-        "prop__patient_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
     prop_column(
         "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
     ),
@@ -90,10 +84,6 @@ TAGS_COLS: list[dict[str, object]] = [
     {"name": "elem__tag", "type": "VARCHAR"},
 ]
 
-ENUM_DOMAINS = {
-    "enum_domains": {"patient": {"patient_type": enum_options("doctor", "nurse")}}
-}
-
 
 def make_anchor() -> EffectiveAnchor:
     """A fixed UTC anchor for _ts-rendering tests."""
@@ -106,8 +96,8 @@ def make_anchor() -> EffectiveAnchor:
 def build_full_scenario(tmp_path: "Path") -> "Path":
     """Build the module-docstring scenario: two kinds, two membership tables."""
     patient_rows = [
-        ("trunk", "p1", 10, False, 25, 25, 0, "doctor", "Alice", "checked-in"),
-        ("trunk", "p2", 12, True, None, 12, 1, "nurse", "Bob", "waiting"),
+        ("trunk", "p1", 10, False, 25, 25, 0, "Alice", "checked-in"),
+        ("trunk", "p2", 12, True, None, 12, 1, "Bob", "waiting"),
     ]
     widget_rows = [
         ("trunk", "w1", 8, True, None, 20, 0, "Gadget", "2"),
@@ -137,7 +127,6 @@ def build_full_scenario(tmp_path: "Path") -> "Path":
             MembershipSpec("widget", "tags", TAGS_COLS, tags_rows),
         ],
         history_rows=history_rows,
-        extra=ENUM_DOMAINS,
     )
 
 
@@ -145,11 +134,21 @@ def full_selection() -> PlaybackSelection:
     """Select every atom of the full scenario, full properties/fields."""
     return PlaybackSelection(
         records=(
-            RecordAtomSelection("patient", (), None, None),
-            RecordAtomSelection("widget", (), None, None),
+            RecordAtomSelection(kind="patient", properties=None, record_ids=None),
+            RecordAtomSelection(kind="widget", properties=None, record_ids=None),
         ),
         memberships=(
-            MembershipAtomSelection("patient", (), "team", None, None),
-            MembershipAtomSelection("widget", (), "tags", None, None),
+            MembershipAtomSelection(
+                owner_kind="patient",
+                property_name="team",
+                fields=None,
+                owner_record_ids=None,
+            ),
+            MembershipAtomSelection(
+                owner_kind="widget",
+                property_name="tags",
+                fields=None,
+                owner_record_ids=None,
+            ),
         ),
     )

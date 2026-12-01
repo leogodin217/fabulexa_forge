@@ -12,10 +12,10 @@ already reshapes); the castability cases need a `constant`-class BIGINT
 payload property no spanning fixture declares, so they use a small bespoke
 bare emit (0 rows — no gate here consults row data), mirroring
 `test_election_plan.py`'s own "gate-only" bespoke-emit convention. Phase 2's
-parent-lookup cases (owner `where` / `sub_types` through a membership unit)
-need a sub-typed owner with both a tracked and a constant payload property
-and a membership table carrying a same-named element field, so they use
-their own bespoke bare emit for the same reason.
+parent-lookup cases (owner `where` through a membership unit) need an owner
+with both a tracked and a constant payload property and a membership table
+carrying a same-named element field, so they use their own bespoke bare emit
+for the same reason.
 """
 
 from __future__ import annotations
@@ -44,15 +44,11 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.errors import (
     SourceEventSourceOverlap,
-    SourceSubTypesOnFlatKind,
-    SourceTableSubTypeUnknown,
     SourceWhereColumnUnresolved,
     SourceWhereNotConstant,
-    SourceWhereOnDiscriminator,
     SourceWhereValueUncastable,
 )
 from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.populations import Population
 from fabulexa_forge.exporters.source.plan import (
     SourceJunctionTablePlan,
     SourceStateTablePlan,
@@ -116,7 +112,7 @@ def _junction(plan: "SourcePlan", name: str) -> SourceJunctionTablePlan:
 
 
 def test_where_constant_property_accepted(tmp_path: Path) -> None:
-    """A `constant`-class, non-discriminator payload property resolves: one
+    """A `constant`-class payload property resolves: one
     `SourceWhereEntry` carrying the source column, sidecar type, verbatim
     value, and its typed cast."""
     tables = (
@@ -150,16 +146,6 @@ def test_where_slice_only_column_refused(tmp_path: Path) -> None:
         _open_plan(build_slice_only_source_emit(tmp_path), _config(tables))
 
 
-def test_where_on_discriminator_refused(tmp_path: Path) -> None:
-    """A `where` key naming the subject kind's discriminator is refused,
-    pointing at `sub_types`."""
-    tables = (
-        SourceTableDecl(name="s", kind="shift", where={"prop__shift_type": "day"}),
-    )
-    with pytest.raises(SourceWhereOnDiscriminator, match="sub_types, not where"):
-        _open_plan(build_source_test_emit(tmp_path), _config(tables))
-
-
 def test_where_structural_column_unresolved(tmp_path: Path) -> None:
     """A structural column (`record_id`) is not a payload property and is
     refused — `SourceWhereColumnUnresolved`, not any other class."""
@@ -191,8 +177,8 @@ def _col_ddl(col: "dict[str, object]") -> str:
 
 
 # ---------------------------------------------------------------------------
-# Bespoke bare emit: a sub-typed owner ('clinician', day/night) with a
-# tracked and a constant payload property, owning a membership table
+# Bespoke bare emit: an owner ('clinician') with a tracked and a constant
+# payload property, owning a membership table
 # ('ward_allocation') whose element field shares a name with the owner
 # property — the parent lookup's gate matrix (doc § The parent lookup).
 # ---------------------------------------------------------------------------
@@ -205,12 +191,6 @@ _CLINICIAN_COLUMNS: "list[dict[str, object]]" = [
     {"name": "deactivated_at", "type": "BIGINT"},
     {"name": "last_mutation_sim_time", "type": "BIGINT"},
     identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__clinician_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
     prop_column(
         "prop__region", "VARCHAR", history_tracked=False, temporal_class="constant"
     ),
@@ -230,7 +210,7 @@ _WARD_ALLOCATION_COLUMNS: "list[dict[str, object]]" = [
 
 
 def _write_clinician_emit(tmp_path: Path) -> Path:
-    """A sub-typed `clinician` kind (day/night, 0 rows) owning
+    """A `clinician` kind (0 rows) owning
     `membership__clinician__ward_allocation`: `prop__region` (constant,
     declared `enum_domains` for the out-of-domain notice), `prop__status`
     (tracked), and an element field (`elem__region`) that collides in name
@@ -269,27 +249,20 @@ def _write_clinician_emit(tmp_path: Path) -> Path:
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
             },
-            "enum_domains": {
-                "clinician": {
-                    "clinician_type": enum_options("day", "night"),
-                    "region": enum_options("east", "west"),
-                }
-            },
+            "enum_domains": {"clinician": {"region": enum_options("east", "west")}},
         },
     )
     return tmp_path
 
 
 def _clinician_junction(
-    sub_types: "tuple[str, ...] | None" = None,
-    where: "dict[str, str | list[str]] | None" = None,
+    where: "dict[str, str | list[str]]",
 ) -> tuple[SourceTableDecl, ...]:
     """A `watchers` junction over `membership__clinician__ward_allocation`."""
     return (
         SourceTableDecl(
             name="watchers",
             membership=MembershipRef(kind="clinician", property="ward_allocation"),
-            sub_types=sub_types,
             where=where,
         ),
     )
@@ -332,13 +305,6 @@ def test_junction_where_owner_tracked_property_refused(tmp_path: Path) -> None:
         _open_plan(_write_clinician_emit(tmp_path), _config(tables))
 
 
-def test_junction_where_owner_discriminator_refused(tmp_path: Path) -> None:
-    """The owner discriminator is refused, pointing at `sub_types`."""
-    tables = _clinician_junction(where={"clinician_type": "day"})
-    with pytest.raises(SourceWhereOnDiscriminator, match="sub_types, not where"):
-        _open_plan(_write_clinician_emit(tmp_path), _config(tables))
-
-
 def test_junction_where_domain_notice_reused(tmp_path: Path) -> None:
     """An out-of-domain owner `where` value draws the same
     `discriminator-value-unobserved` notice a state table's does — never an
@@ -353,58 +319,8 @@ def test_junction_where_domain_notice_reused(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# The parent lookup: owner `sub_types` validation + addressed populations
-# ---------------------------------------------------------------------------
-
-
-def test_junction_sub_types_unknown_on_subtyped_owner_refused(tmp_path: Path) -> None:
-    """A `sub_types` entry outside the owner's discriminator domain is
-    refused, naming the owner kind."""
-    tables = _clinician_junction(sub_types=("evening",))
-    with pytest.raises(SourceTableSubTypeUnknown, match="clinician"):
-        _open_plan(_write_clinician_emit(tmp_path), _config(tables))
-
-
-def test_junction_sub_types_on_flat_owner_refused(tmp_path: Path) -> None:
-    """`sub_types` on a flat owner (visit, no discriminator) is refused —
-    the relaxed grammar now parses, but the flat-owner gate still fires at
-    plan time."""
-    tables = (
-        SourceTableDecl(
-            name="watchers",
-            membership=MembershipRef(kind="visit", property="team"),
-            sub_types=("standard",),
-        ),
-    )
-    with pytest.raises(SourceSubTypesOnFlatKind, match="visit"):
-        _open_plan(build_source_test_emit(tmp_path), _config(tables))
-
-
-def test_junction_sub_types_narrows_owner_populations(tmp_path: Path) -> None:
-    """A valid `sub_types` entry narrows `owner_populations` to exactly the
-    addressed atoms, declaration-domain order."""
-    tables = _clinician_junction(sub_types=("day",))
-    plan = _open_plan(_write_clinician_emit(tmp_path), _config(tables))
-    table = _junction(plan, "watchers")
-    assert table.owner_populations == (Population(kind="clinician", sub_type="day"),)
-
-
-def test_junction_where_only_addresses_full_owner_domain(tmp_path: Path) -> None:
-    """A `where`-only junction (no `sub_types`) addresses the owner's full
-    declared population set (doc § The parent lookup) — `where` never
-    narrows the addressed set."""
-    tables = _clinician_junction(where={"region": "east"})
-    plan = _open_plan(_write_clinician_emit(tmp_path), _config(tables))
-    table = _junction(plan, "watchers")
-    assert table.owner_populations == (
-        Population(kind="clinician", sub_type="day"),
-        Population(kind="clinician", sub_type="night"),
-    )
-
-
-# ---------------------------------------------------------------------------
 # Bespoke bare emit: a `constant`-class BIGINT property no spanning fixture
-# declares (castability), plus a non-discriminator enum_domains entry no
+# declares (castability), plus an enum_domains entry no
 # spanning fixture declares (the out-of-domain notice).
 # ---------------------------------------------------------------------------
 
@@ -625,16 +541,6 @@ def test_events_records_source_where_tracked_refused_with_label(
         _open_plan(build_source_test_emit(tmp_path), _config(events=events))
 
 
-def test_events_records_source_where_discriminator_refused_with_label(
-    tmp_path: Path,
-) -> None:
-    """A `where` key naming the discriminator is refused, labeled
-    `events source #1`, pointing at `sub_types`."""
-    events = _events(SourceEventSourceDecl(kind="shift", where={"shift_type": "day"}))
-    with pytest.raises(SourceWhereOnDiscriminator, match="events source #1"):
-        _open_plan(build_source_test_emit(tmp_path), _config(events=events))
-
-
 def test_events_records_source_where_uncastable_refused_with_label(
     tmp_path: Path,
 ) -> None:
@@ -756,34 +662,11 @@ def test_disjointness_one_disjoint_common_column_suffices(tmp_path: Path) -> Non
     assert plan.events is not None
 
 
-def test_disjointness_membership_disjoint_owner_sub_types_legal(
-    tmp_path: Path,
-) -> None:
-    """Membership sources of one `(kind, property)` with both-declared
-    disjoint owner `sub_types` sets are legal — the owner sub-type is the
-    population axis — and share one resolved item-type by default (the
-    sharing exception extends to membership)."""
-    events = _events(
-        SourceEventSourceDecl(
-            membership=MembershipRef(kind="clinician", property="ward_allocation"),
-            sub_types=("day",),
-        ),
-        SourceEventSourceDecl(
-            membership=MembershipRef(kind="clinician", property="ward_allocation"),
-            sub_types=("night",),
-        ),
-    )
-    plan = _open_plan(_write_clinician_emit(tmp_path), _config(events=events))
-    assert plan.events is not None
-    assert {s.item_type for s in plan.events.sources} == {"clinician.ward_allocation"}
-
-
 def test_disjointness_membership_common_where_column_disjoint_legal(
     tmp_path: Path,
 ) -> None:
     """Membership sources of one `(kind, property)` with a common owner
-    `where` column whose typed value sets are disjoint are legal, with no
-    `sub_types` narrowing at all."""
+    `where` column whose typed value sets are disjoint are legal."""
     events = _events(
         SourceEventSourceDecl(
             membership=MembershipRef(kind="clinician", property="ward_allocation"),
@@ -797,22 +680,4 @@ def test_disjointness_membership_common_where_column_disjoint_legal(
         ),
     )
     plan = _open_plan(_write_clinician_emit(tmp_path), _config(events=events))
-    assert plan.events is not None
-
-
-def test_disjointness_population_disjoint_records_legal_regardless_of_where(
-    tmp_path: Path,
-) -> None:
-    """Two records sources already disjoint by `sub_types` are legal
-    regardless of their predicates — even identical, intersecting `where`
-    values never reach the selection gate."""
-    events = _events(
-        SourceEventSourceDecl(
-            kind="actor", sub_types=("consultant",), where={"name": "Dr. Lee"}
-        ),
-        SourceEventSourceDecl(
-            kind="actor", sub_types=("nurse",), where={"name": "Dr. Lee"}
-        ),
-    )
-    plan = _open_plan(build_source_test_emit(tmp_path), _config(events=events))
     assert plan.events is not None

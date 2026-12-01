@@ -41,15 +41,15 @@ def _build_boundaries_cte(
     fork_path, then SELECT DISTINCTs on (record_id, sim_time) to collapse
     same-sim_time boundaries from different properties into one. When a records
     filter is supplied, boundaries are restricted (semi-join) to the record_ids
-    that filter selects — history carries no discriminator columns, so the
-    restriction reads through the reader records relation.
+    that filter selects — history carries no records columns to filter on, so
+    the restriction reads through the reader records relation.
 
     Args:
         fork_path: The sole branch fork_path (from require_single_branch).
         kind: The record kind whose history is reconstructed.
         tracked_properties: Non-empty set of history-tracked property names.
         records_filter_sql: A SELECT over records__<kind> whose record_ids bound
-            the boundary set (discriminator-split sources), or None for all
+            the boundary set (filtered sources), or None for all
             records of the kind.
 
     Returns:
@@ -193,7 +193,7 @@ def build_versioned_intervals_sql(
     sort-merge pass; NULL when no row precedes the boundary). When
     discriminator_filter is non-empty, the relation is restricted to the records
     matching the filter (semi-join on the reader records relation) — a
-    discriminator-split source yields only the filtered sub-type's intervals.
+    filtered source yields only the matching records' intervals.
     Reads history (filtered to the kind and the tracked properties),
     records__<kind> (only when a filter restricts the record set), and the
     sidecar (to order the prop columns). Static columns and per-source-type CAST are
@@ -209,9 +209,9 @@ def build_versioned_intervals_sql(
         tracked_properties: The history-tracked properties forming version
             boundaries; non-empty, pre-validated by the mode.
         discriminator_filter: Column -> required value or list of alternatives
-            restricting the record set (a discriminator-split source's
-            source.filter); an empty mapping applies no restriction. Callers
-            pass it explicitly — there is no default.
+            restricting the record set (the source's source.filter); an empty
+            mapping applies no restriction. Callers pass it explicitly — there
+            is no default.
 
     Returns:
         A complete, deterministic SELECT producing VERSIONED_INTERVAL_COLUMNS

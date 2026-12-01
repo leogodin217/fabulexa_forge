@@ -422,7 +422,7 @@ def cmd_init(
     membership table, the events stub, the keys proposal); 'streaming' calls
     `exporters.streaming.init.generate_stream_init_config` (design doc §
     `init --mode streaming` inference contract — one live declared stream per
-    population, the membership-events alternative fully commented, the keys
+    records kind, the membership-events alternative fully commented, the keys
     proposal self-gated through streaming's own gates). All three are pure
     functions of (emit, code version); output goes to `out_path` or stdout
     exactly as today.
@@ -763,7 +763,7 @@ def cmd_mixer(
 
     Runs the synchronous setup phase (load config; resolve bootstrap; open_emit;
     resolve anchor and enforce KafkaRequiresAnchor; build the render closure;
-    resolve record_roles from the emit sidecar and build the topic set;
+    build the topic set;
     seed_mixer_run; close the emit) inside the (ReaderError, ExporterError)
     funnel, then asyncio.run(serve_mixer(...)).
     Flag-level usage checks (exit 1, before the funnel): --fmt must be jsonl|debezium;
@@ -912,7 +912,6 @@ def cmd_mixer(
                 emit,
                 config,
                 anchor,
-                emit.sidecar,
                 launch_transport,
                 render_notice_stderr,
             )

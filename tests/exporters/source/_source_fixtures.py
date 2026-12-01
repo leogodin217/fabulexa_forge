@@ -1,7 +1,7 @@
 """Emit construction helpers for source-mode exporter tests (renders/engine).
 
-Builds a DuckDB-backed emit spanning tracked, untracked, referencing, and
-sub-typed records kinds plus a junction — the raw material a `tables`
+Builds a DuckDB-backed emit spanning tracked, untracked and referencing
+records kinds plus a junction — the raw material a `tables`
 declaration list carves into `state` / `junction` output tables. All
 helpers are module-level functions — no fixtures — so test modules import
 directly.
@@ -12,15 +12,13 @@ Scenario (kind -> the declared-table shape a `tables` entry over it takes):
       v001: created only (one 'c' event).
       v002: created, then a coincident status+priority change (one 'u' event).
       v003: created, then deactivated with no property change (one 'd' event).
-  - records__shift: tracked, with an untracked prop__shift_type discriminator
-      (declared as an enum domain) -> one `state` table, the discriminator
-      retained; one deactivated record ('c' then 'd').
+  - records__shift: tracked, with an untracked constant prop__shift_type
+      property -> one `state` table; one deactivated record ('c' then 'd').
   - records__location: untracked -> one `state` table, a full snapshot.
   - records__order: untracked -> one `state` table; carries a
       reference-annotated prop__location_id column (id-only, unjoined).
-  - records__actor: untracked, sub-typed (consultant/nurse) -> two `state`
-      tables, one declared `sub_types: [consultant]` and one
-      `sub_types: [nurse]`.
+  - records__actor: untracked, a constant prop__actor_type property
+      (consultant/nurse) -> one `state` table.
   - membership__visit__team: junction owned by visit -> one `junction`
       table; one closed and one still-open interval.
 """
@@ -31,7 +29,6 @@ from pathlib import Path
 
 import duckdb
 from _support.sidecar_builder import (
-    enum_options,
     identity_column,
     key_space,
     partition_key,
@@ -243,7 +240,7 @@ def build_source_test_emit(tmp_path: Path, with_runtime: bool = True) -> Path:
         ["trunk", "visit", "v002", "priority", 150 * _MS, "5"],
     )
 
-    # records__shift: sh001 — created then deactivated, discriminator retained.
+    # records__shift: sh001 — created then deactivated.
     conn.execute(
         'INSERT INTO "records__shift" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         ["trunk", "sh001", 80 * _MS, False, 130 * _MS, 130 * _MS, 0, "day", "closed"],
@@ -302,12 +299,7 @@ def build_source_test_emit(tmp_path: Path, with_runtime: bool = True) -> Path:
 
     conn.close()
 
-    extra: dict[str, object] = {
-        "enum_domains": {
-            "actor": {"actor_type": enum_options("consultant", "nurse")},
-            "shift": {"shift_type": enum_options("day", "night")},
-        },
-    }
+    extra: dict[str, object] = {}
     if with_runtime:
         extra["runtime"] = {
             "timezone": "UTC",
@@ -776,16 +768,14 @@ _KEYS_MEMBERSHIP_COLUMNS: list[dict[str, object]] = [
 
 
 def build_source_keys_emit(tmp_path: Path) -> Path:
-    """Build a `declare_keys` engine-test emit spanning a tracked kind, a
-    sub-typed split kind, and a junction.
+    """Build a `declare_keys` engine-test emit spanning a tracked kind, an
+    untracked kind, and a junction.
 
     - records__visit: tracked (prop__status) -> one `state` table; carries a
-        flat whole-column presentation_keys claim; owns
-        membership__visit__team (a `junction` table, never keyed).
-    - records__actor: untracked, sub-typed (consultant/nurse) -> splits into
-        two `state` tables, one per `sub_types` declaration; the block
-        declares only `consultant`'s partition — presence is the claim,
-        `nurse` gets identity keys only.
+        presentation_keys claim; owns membership__visit__team (a `junction`
+        table, never keyed).
+    - records__actor: untracked -> one `state` table; carries a
+        presentation_keys claim.
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -847,28 +837,20 @@ def build_source_keys_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 300 * _MS}],
         extra={
-            "enum_domains": {
-                "actor": {"actor_type": enum_options("consultant", "nurse")}
-            },
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
             },
             "presentation_keys": {
-                "visit": {
+                "actor": {
                     "key": partition_key(
                         key_space("record_index", prefix="", width=4, start=1)
                     )
                 },
-                "actor": {
-                    "sub_types": {
-                        "consultant": partition_key(
-                            key_space("record_index", prefix="", width=4, start=1)
-                        )
-                    },
-                    "unique_within": "branch",
-                    "branch_stable": True,
-                    "slice_stable": True,
+                "visit": {
+                    "key": partition_key(
+                        key_space("record_index", prefix="", width=4, start=1)
+                    )
                 },
             },
         },
@@ -989,23 +971,19 @@ _WATCHERS_MEMBERSHIP_COLUMNS: list[dict[str, object]] = [
 ]
 
 
-def build_source_election_emit(tmp_path: Path, *, corrupt_device: bool = False) -> Path:
-    """Build the key-election render/engine test emit: a sub-typed tracked
-    kind (`device`, day/night, one `state` table per sub-type), a flat
-    untracked kind referencing it (`order`, one `state` table), and a
-    junction `order` owns (`membership__order__watchers`) whose member field
-    admits both kinds.
+def build_source_election_emit(tmp_path: Path) -> Path:
+    """Build the key-election render/engine test emit: a tracked kind
+    (`device`, one `state` table), an untracked kind referencing it (`order`,
+    one `state` table), and a junction `order` owns
+    (`membership__order__watchers`) whose member field admits both kinds.
+    Both records kinds carry a presentation_keys claim.
 
-    - device: dev_day (day, active, presentation_id 'DAY_001'), dev_night
-        (night, deactivated at 40ms — its own event-log export renders a
-        'd' event, exercising the identity-populated-on-d-rows case).
-        `corrupt_device=True` sets dev_night's presentation_id to dev_day's
-        value ('DAY_001') — a cross-sub-type duplicate the (spine-unrestricted,
-        since device never splits — a change-log kind is never a split unit)
-        self-identity guard must catch.
+    - device: dev_day (active, presentation_id 'DAY_001'), dev_night
+        (presentation_id 'NIGHT_001', deactivated at 40ms — its own
+        event-log export renders a 'd' event, exercising the
+        identity-populated-on-d-rows case).
     - order: ord_a references dev_day, ord_b references dev_night —
-        `prop__device_id`'s edge dispatches per row on device's own
-        records-spine discriminator, resolving ord_b's edge to dev_night's
+        `prop__device_id`'s edge resolves ord_b's edge to dev_night's
         elected value despite dev_night's deactivation (never through
         device's fold, which device carries independent of this edge).
     - membership__order__watchers (owner=order): one row's member is
@@ -1015,8 +993,6 @@ def build_source_election_emit(tmp_path: Path, *, corrupt_device: bool = False) 
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
-        corrupt_device: Corrupt dev_night's presentation_id to duplicate
-            dev_day's — the self/edge guard tests' target.
 
     Returns:
         tmp_path (the emit directory).
@@ -1031,8 +1007,6 @@ def build_source_election_emit(tmp_path: Path, *, corrupt_device: bool = False) 
         _create_ddl("membership__order__watchers", _WATCHERS_MEMBERSHIP_COLUMNS)
     )
 
-    night_presentation_id = "DAY_001" if corrupt_device else "NIGHT_001"
-
     conn.execute(
         'INSERT INTO "records__device" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)',
         ["trunk", "dev_day", "DAY_001", 10 * _MS, True, 10 * _MS, 0, "day", "open"],
@@ -1042,7 +1016,7 @@ def build_source_election_emit(tmp_path: Path, *, corrupt_device: bool = False) 
         [
             "trunk",
             "dev_night",
-            night_presentation_id,
+            "NIGHT_001",
             10 * _MS,
             False,
             40 * _MS,
@@ -1103,24 +1077,15 @@ def build_source_election_emit(tmp_path: Path, *, corrupt_device: bool = False) 
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 50 * _MS}],
         extra={
-            "enum_domains": {"device": {"device_type": enum_options("day", "night")}},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
             },
             "presentation_keys": {
                 "device": {
-                    "sub_types": {
-                        "day": partition_key(
-                            key_space("counter", prefix="DAY_", width=3, start=1)
-                        ),
-                        "night": partition_key(
-                            key_space("counter", prefix="NIGHT_", width=3, start=1)
-                        ),
-                    },
-                    "unique_within": "emit",
-                    "branch_stable": False,
-                    "slice_stable": False,
+                    "key": partition_key(
+                        key_space("counter", prefix="DEV_", width=3, start=1)
+                    )
                 },
                 "order": {
                     "key": partition_key(
@@ -1131,161 +1096,6 @@ def build_source_election_emit(tmp_path: Path, *, corrupt_device: bool = False) 
         },
     )
     return tmp_path
-
-
-_TEAM_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-]
-
-_SOLO_DEVICE_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "VARCHAR"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__device_type", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-]
-
-_TEAM_WATCHERS_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "member__thing__kind", "type": "VARCHAR"},
-    {"name": "member__thing__id", "type": "VARCHAR"},
-]
-
-
-def build_corrupted_junction_member_emit(tmp_path: Path) -> Path:
-    """Build a junction-only emit isolating the per-member-kind guard: a flat
-    owner kind (`team`) and a single-sub-type tracked target kind
-    (`device`, domain {'solo'}, duplicated presentation_id 'DUP_001' between
-    dv1/dv2) admitted only through `membership__team__watchers`' member field
-    — no reference-annotated `prop__` column anywhere touches `device`, so a
-    corrupted elected key is reachable only via the junction member-edge
-    guard, never a reference-edge guard. `device` carries a declared
-    sub-type domain (a bare discriminator suffices — the guard's per-kind
-    subset only restricts a sub-typed admitted population, per
-    `_guard_edge_surface`) so the member-kind guard's subset is non-empty.
-
-    Args:
-        tmp_path: Directory to write the emit artifacts into.
-
-    Returns:
-        tmp_path (the emit directory).
-    """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_create_ddl("records__team", _TEAM_COLUMNS))
-    conn.execute(_create_ddl("records__device", _SOLO_DEVICE_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_ddl("membership__team__watchers", _TEAM_WATCHERS_COLUMNS))
-
-    conn.execute(
-        'INSERT INTO "records__team" VALUES (?, ?, ?, ?, NULL, ?, ?)',
-        ["trunk", "t1", 10 * _MS, True, 10 * _MS, 0],
-    )
-    for record_id, record_index in (("dv1", 0), ("dv2", 1)):
-        conn.execute(
-            'INSERT INTO "records__device" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-            [
-                "trunk",
-                record_id,
-                "DUP_001",
-                10 * _MS,
-                True,
-                10 * _MS,
-                record_index,
-                "solo",
-                "open",
-            ],
-        )
-        conn.execute(
-            'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-            ["trunk", "device", record_id, "status", 10 * _MS, "open"],
-        )
-    conn.execute(
-        'INSERT INTO "membership__team__watchers" VALUES (?, ?, ?, NULL, ?, ?)',
-        ["trunk", "t1", 20 * _MS, "device", "dv1"],
-    )
-
-    conn.close()
-
-    write_emit(
-        tmp_path,
-        tables=[
-            _table_spec(
-                "records__team", "records", _TEAM_COLUMNS, 1, record_kind="team"
-            ),
-            _table_spec(
-                "records__device",
-                "records",
-                _SOLO_DEVICE_COLUMNS,
-                2,
-                record_kind="device",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 2),
-            _table_spec(
-                "membership__team__watchers",
-                "membership",
-                _TEAM_WATCHERS_COLUMNS,
-                1,
-                record_kind="team",
-                property_name="watchers",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 30 * _MS}],
-        extra={
-            "enum_domains": {"device": {"device_type": enum_options("solo")}},
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
-            "presentation_keys": {
-                "device": {
-                    "sub_types": {
-                        "solo": partition_key(
-                            key_space("counter", prefix="DUP_", width=3, start=1)
-                        )
-                    },
-                    "unique_within": "emit",
-                    "branch_stable": False,
-                    "slice_stable": False,
-                }
-            },
-        },
-    )
-    return tmp_path
-
-
-_SPLIT_ACTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "VARCHAR"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__actor_type", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
 
 
 _TICKET_COLUMNS: list[dict[str, object]] = [
@@ -1342,9 +1152,9 @@ _WATCHERS_TICKET_COLUMNS: list[dict[str, object]] = [
 def build_events_test_emit(tmp_path: Path) -> Path:
     """Build the event-log render test emit (`events.py`).
 
-    - records__ticket: tracked, sub-typed by `ticket_type` (bug/feature, never
-        split — tracked dominates), a reference-annotated `prop__assignee_id`
-        column (`references: agent`):
+    - records__ticket: tracked, a constant `prop__ticket_type` property
+        (bug/feature), a reference-annotated `prop__assignee_id` column
+        (`references: agent`):
           t001 (bug): created@100ms status=open priority=1 assignee=agent_a;
               status-only update @150ms ("closed"), then priority-only update
               @200ms (5) — two independent update markers, exercising
@@ -1354,8 +1164,7 @@ def build_events_test_emit(tmp_path: Path) -> Path:
               no further changes; deactivated@180ms — a deactivation whose "last
               value" is the creation after-image.
           t003 (feature): created@120ms status=pending priority=9,
-              assignee=NULL; never changes; stays active — excluded when a
-              records source narrows to `sub_types: [bug]`.
+              assignee=NULL; never changes; stays active.
     - records__agent: flat, untracked: agent_a (record_index 0, 'Alice'),
         agent_b (record_index 1, 'Bob') — the reference-property and
         member-field translation target.
@@ -1480,7 +1289,6 @@ def build_events_test_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 300 * _MS}],
         extra={
-            "enum_domains": {"ticket": {"ticket_type": enum_options("bug", "feature")}},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
@@ -1568,7 +1376,6 @@ def build_event_tie_test_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 300 * _MS}],
         extra={
-            "enum_domains": {"ticket": {"ticket_type": enum_options("bug", "feature")}},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
@@ -1667,95 +1474,9 @@ def build_event_log_suppressed_update_test_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 300 * _MS}],
         extra={
-            "enum_domains": {"ticket": {"ticket_type": enum_options("bug", "feature")}},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
-        },
-    )
-    return tmp_path
-
-
-def build_split_actor_presentation_id_emit(
-    tmp_path: Path, *, duplicate_within_consultant: bool = False
-) -> Path:
-    """Build a split `actor` kind (consultant/nurse) for the split-unit
-    identity guard's spine-restriction test: consultant's c1 and nurse's n1
-    coincidentally share one presentation_id value ('CONS_001') — a
-    cross-population value collision each sub-type's own restricted-spine
-    guard must NOT catch, since consultant and nurse are separate output
-    tables. `duplicate_within_consultant=True` adds a second consultant
-    record (c2) sharing c1's value — a genuine duplicate WITHIN consultant's
-    own spine, which the guard must still catch.
-
-    Args:
-        tmp_path: Directory to write the emit artifacts into.
-        duplicate_within_consultant: Add a second consultant record sharing
-            c1's presentation_id.
-
-    Returns:
-        tmp_path (the emit directory).
-    """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__actor", _SPLIT_ACTOR_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "c1", "CONS_001", 0, True, 0, 0, "consultant"],
-    )
-    next_index = 1
-    if duplicate_within_consultant:
-        conn.execute(
-            'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-            ["trunk", "c2", "CONS_001", 0, True, 0, next_index, "consultant"],
-        )
-        next_index += 1
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "n1", "CONS_001", 0, True, 0, next_index, "nurse"],
-    )
-    rows = next_index + 1
-
-    conn.close()
-
-    write_emit(
-        tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor",
-                "records",
-                _SPLIT_ACTOR_COLUMNS,
-                rows,
-                record_kind="actor",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 0),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {
-                "actor": {"actor_type": enum_options("consultant", "nurse")}
-            },
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
-            "presentation_keys": {
-                "actor": {
-                    "sub_types": {
-                        "consultant": partition_key(
-                            key_space("counter", prefix="CONS_", width=3, start=1)
-                        ),
-                        "nurse": partition_key(
-                            key_space("counter", prefix="NURSE_", width=3, start=1)
-                        ),
-                    },
-                    "unique_within": "emit",
-                    "branch_stable": False,
-                    "slice_stable": False,
-                },
             },
         },
     )
@@ -1763,8 +1484,8 @@ def build_split_actor_presentation_id_emit(
 
 
 # ---------------------------------------------------------------------------
-# Junction owner selection: a sub-typed owner ('worker', day/night) with a
-# constant `prop__region` property, owning `membership__worker__ward`, one
+# Junction owner selection: an owner ('worker') with constant
+# `prop__worker_type` (day/night) and `prop__region` properties, owning `membership__worker__ward`, one
 # interval per owner — source-row-selection sprint § Phase 2, the parent
 # lookup's junction render.
 # ---------------------------------------------------------------------------
@@ -1882,7 +1603,7 @@ def build_value_election_source_emit(tmp_path: Path) -> Path:
 
 def build_source_junction_selection_emit(tmp_path: Path) -> Path:
     """Build a source-mode emit for junction owner selection: two `worker`
-    owners split day/night and by `prop__region`, each with one
+    owners differing by `prop__worker_type` and `prop__region`, each with one
     `membership__worker__ward` interval, activity spanning two windows.
 
     - w1 (day, region=east): interval joined 60ms, left 120ms (closed,
@@ -1930,7 +1651,6 @@ def build_source_junction_selection_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 300 * _MS}],
         extra={
-            "enum_domains": {"worker": {"worker_type": enum_options("day", "night")}},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
@@ -1988,9 +1708,9 @@ a fixed, hand-checkable pinned text."""
 
 def build_value_election_events_emit(tmp_path: Path) -> Path:
     """Build the event-log reach fixture (doc § Event-log and after-image
-    reach): one `widget` records kind, sub-typed (safe/risky) by the
-    untracked `widget_type` discriminator, carrying one tracked payload
-    column per election kind, plus a `tags` junction for the `elem__<f>`
+    reach): one `widget` records kind, with a constant `prop__widget_type`
+    property (safe/risky), carrying one tracked payload column per election
+    kind, plus a `tags` junction for the `elem__<f>`
     reach test.
 
     - prop__amount (DOUBLE, `decimal`): w001 created@100ms 12.3456,
@@ -2008,9 +1728,8 @@ def build_value_election_events_emit(tmp_path: Path) -> Path:
         `WIDGET_EVENTS_OFFSET_WITH_US`.
     - w002 (widget_type=risky): created@100ms only, amount=9999.99
         (overflows a decimal(4,2) election) and payload=`{"pct": "oops"}`
-        (a non-numeric declared leaf) — values no `safe`-scoped declared
-        table ever selects, for the export-time-guard-at-the-log-site
-        tests.
+        (a non-numeric declared leaf) — values a `safe`-selecting `where`
+        never reaches, for the export-time-guard-at-the-log-site tests.
     - membership__widget__tags (owner=widget): one still-open interval on
         w001, joined@110ms, elem__weight=3.14159 (`decimal`, the junction
         `elem__<f>` reach test).
@@ -2119,7 +1838,6 @@ def build_value_election_events_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 300 * _MS}],
         extra={
-            "enum_domains": {"widget": {"widget_type": enum_options("safe", "risky")}},
             "runtime": {
                 "timezone": "America/New_York",
                 "start_datetime": "2024-01-01T00:00:00+00:00",

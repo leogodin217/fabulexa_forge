@@ -4,30 +4,23 @@ One case per design-doc proposal-table row (docs/architecture/pending/
 streaming-declared-streams.md § `init --mode streaming` inference contract):
 - >= 1 records kind -> live `content: state-changes`, membership alternative
   fully commented.
-- Flat kind -> one live stream, `properties` = payload-role `prop__` columns
-  bare (ref_index__* and presentation_id never selected).
-- Sub-typed kind with a `sub_type_columns` partition -> one live stream per
-  declared sub-type, properties pruned to that sub-type's owned columns,
-  discriminator never proposed.
-- Sub-typed kind, sidecar omits the partition -> union-set fallback with a
-  comment, per sub-type.
-- A population with no tracked property -> live under an advisory
-  lifecycle-only comment.
-- Name collision -- a kind name vs. a sub-type value, and the membership
-  `<K>_<p>` underscore ambiguity -- later entry commented, config parses.
-- Topic-illegal sub-type value -> commented, naming the rule and the value.
-- `keys:` proposal: uniform `record_index` active for every population,
+- Each records kind -> one live stream, `properties` = payload-role
+  `prop__` columns bare (ref_index__* and presentation_id never selected).
+- A kind with no tracked property -> live under an advisory lifecycle-only
+  comment.
+- Name collision -- the membership `<K>_<p>` underscore ambiguity -- later
+  entry commented, config parses.
+- `keys:` proposal: uniform `record_index` active for every kind,
   `presentation_id` offered as a commented alternative only where
-  registry-declared; the retired degradation mechanism never emits
-  `NOTE: ElectionUnionUnsafe`.
+  registry-claimed.
 - Each membership table -> one commented stream in the membership-events
   alternative, `fields` bare.
-- No records kind, and all-names-illegal -> `StreamInitNothingToStream`.
+- No records kind -> `StreamInitNothingToStream`.
 - An emit predating per-column temporal classes -> `TemporalClassUnavailableError`.
-- Non-exempt `slice_only` columns are never proposed; one notice each.
+- `slice_only` columns are never proposed; one notice each.
 - The `rebase`/`debezium`/`clock`/`kafka` blocks and the authoring fields
-  (`rename`/`kind_label`/`kind_labels`/`where`/`only`/`ignore`/`identity`/
-  membership `sub_types`) are never proposed, named in a trailing comment.
+  (`rename`/`kind_label`/`kind_labels`/`where`/`only`/`ignore`/`identity`)
+  are never proposed, named in a trailing comment.
 - Round-trip: the emitted text parses into a `StreamConfig` and
   `iter_stream_events` runs clean, including the membership alternative
   uncommented wholesale.
@@ -41,7 +34,6 @@ import duckdb
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
-    enum_options,
     identity_column,
     prop_column,
     write_emit,
@@ -49,7 +41,6 @@ from _support.sidecar_builder import (
 
 from exporters.source._source_fixtures import build_source_test_emit
 from exporters.streaming._election_fixtures import (
-    CREATURE_UNSAFE_REGISTRY,
     FULL_REGISTRY,
     build_election_emit,
 )
@@ -173,12 +164,12 @@ def test_records_kind_proposes_live_state_changes_with_commented_alternative(
 
 
 # ---------------------------------------------------------------------------
-# Flat kind -> one live stream, payload-role prop__ columns bare
+# Records kind -> one live stream, payload-role prop__ columns bare
 # ---------------------------------------------------------------------------
 
 
 def test_flat_kind_properties_are_bare_prop_columns_only(tmp_path: Path) -> None:
-    """A flat kind's stream selects its payload-role `prop__` columns bare,
+    """A kind's stream selects its payload-role `prop__` columns bare,
     never `ref_index__*` (identity-role)."""
     build_source_test_emit(tmp_path)
     content = _generate(tmp_path)
@@ -191,135 +182,15 @@ def test_flat_kind_properties_are_bare_prop_columns_only(tmp_path: Path) -> None
 
 
 # ---------------------------------------------------------------------------
-# Sub-typed kind with a sub_type_columns partition
-# ---------------------------------------------------------------------------
-
-_GIZMO_COLUMNS: list[dict[str, object]] = [
-    *_IDENTITY_PREFIX,
-    {"name": "prop__gizmo_type", "type": "VARCHAR"},
-    prop_column(
-        "prop__weight", "BIGINT", history_tracked=True, temporal_class="tracked"
-    ),
-    prop_column(
-        "prop__color", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
-
-
-def _build_gizmo_partition_emit(tmp_path: Path) -> Path:
-    """A sub-typed `gizmo` kind (alpha/beta) with a `sub_type_columns`
-    partition: alpha owns `prop__weight`, beta owns `prop__color`."""
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_ddl("records__gizmo", _GIZMO_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__gizmo" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)',
-        ["trunk", "g1", 10, True, 10, 0, "alpha", 5, "red"],
-    )
-    conn.close()
-    write_emit(
-        tmp_path,
-        tables=[_table_spec("records__gizmo", "records", _GIZMO_COLUMNS, 1, "gizmo")],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {"gizmo": {"gizmo_type": enum_options("alpha", "beta")}},
-            "sub_type_columns": {
-                "gizmo": {"alpha": ["prop__weight"], "beta": ["prop__color"]}
-            },
-        },
-    )
-    return tmp_path
-
-
-def test_subtyped_kind_partition_prunes_to_owned_columns(tmp_path: Path) -> None:
-    """One live stream per declared sub-type, pruned to its own
-    `sub_type_columns` partition; the discriminator is never proposed."""
-    _build_gizmo_partition_emit(tmp_path)
-    content = _generate(tmp_path)
-    assert (
-        "    # kind 'gizmo' declares sub-types: alpha, beta"
-        " (one stream per sub-type below)\n"
-        "    - name: alpha\n"
-        "      kind: gizmo\n"
-        "      sub_types: [alpha]\n"
-        "      properties:\n"
-        "        - weight\n" in content
-    )
-    assert (
-        "    - name: beta\n"
-        "      kind: gizmo\n"
-        "      sub_types: [beta]\n"
-        "      properties:\n"
-        "        - color\n" in content
-    )
-    assert "gizmo_type" not in content
-    assert "sidecar carries no sub_type_columns partition" not in content
-
-
-def test_subtyped_kind_lifecycle_only_subtype_gets_comment(tmp_path: Path) -> None:
-    """beta's sole property (`color`, constant) carries no tracked property
-    -- its stream still proposes live, headed by the lifecycle-only comment."""
-    _build_gizmo_partition_emit(tmp_path)
-    content = _generate(tmp_path)
-    assert (
-        "    # NOTE: this population carries no tracked property; the feed is"
-        " lifecycle-only (c/d events only) -- delete to opt out\n"
-        "    - name: beta\n" in content
-    )
-
-
-# ---------------------------------------------------------------------------
-# Sub-typed kind, sidecar omits sub_type_columns -> union fallback
-# ---------------------------------------------------------------------------
-
-
-def test_subtyped_kind_missing_partition_falls_back_to_union_with_comment(
-    tmp_path: Path,
-) -> None:
-    """No `sub_type_columns` partition at all -> every sub-type stream
-    proposes the kind's full payload-role set, with a fallback comment, in
-    declared-domain order."""
-    build_source_test_emit(tmp_path)
-    content = _generate(tmp_path)
-    assert (
-        "    # kind 'actor' declares sub-types: consultant, nurse"
-        " (one stream per sub-type below)\n" in content
-    )
-    assert (
-        "    # NOTE: the sidecar carries no sub_type_columns partition for kind"
-        " 'actor'; proposing the full column union for this sub-type\n"
-        "    # NOTE: this population carries no tracked property; the feed is"
-        " lifecycle-only (c/d events only) -- delete to opt out\n"
-        "    - name: consultant\n"
-        "      kind: actor\n"
-        "      sub_types: [consultant]\n"
-        "      properties:\n"
-        "        - name\n" in content
-    )
-    assert (
-        "    # NOTE: the sidecar carries no sub_type_columns partition for kind"
-        " 'actor'; proposing the full column union for this sub-type\n"
-        "    # NOTE: this population carries no tracked property; the feed is"
-        " lifecycle-only (c/d events only) -- delete to opt out\n"
-        "    - name: nurse\n"
-        "      kind: actor\n"
-        "      sub_types: [nurse]\n"
-        "      properties:\n"
-        "        - name\n" in content
-    )
-
-
-# ---------------------------------------------------------------------------
-# Lifecycle-only population -> live under an advisory comment
-# ---------------------------------------------------------------------------
 
 
 def test_lifecycle_only_flat_population_live_under_comment(tmp_path: Path) -> None:
-    """A flat kind with no tracked property proposes live, headed by the
+    """A kind with no tracked property proposes live, headed by the
     lifecycle-only comment -- deleting it opts out."""
     build_source_test_emit(tmp_path)
     content = _generate(tmp_path)
     assert (
-        "    # NOTE: this population carries no tracked property; the feed is"
+        "    # NOTE: this kind carries no tracked property; the feed is"
         " lifecycle-only (c/d events only) -- delete to opt out\n"
         "    - name: location\n"
         "      kind: location\n"
@@ -339,73 +210,6 @@ _PRODUCT_COLUMNS: list[dict[str, object]] = [
         "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
     ),
 ]
-
-_CATALOG_COLUMNS: list[dict[str, object]] = [
-    *_IDENTITY_PREFIX,
-    {"name": "prop__catalog_type", "type": "VARCHAR"},
-    prop_column(
-        "prop__level", "BIGINT", history_tracked=True, temporal_class="tracked"
-    ),
-]
-
-
-def _build_kind_subtype_collision_emit(tmp_path: Path) -> Path:
-    """Flat kind `product` (declared first) collides with sub-typed kind
-    `catalog`'s sole declared sub-type value `product` (declared second)."""
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_ddl("records__product", _PRODUCT_COLUMNS))
-    conn.execute(_ddl("records__catalog", _CATALOG_COLUMNS))
-    conn.execute(_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__product" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "p1", 10, True, 10, 0, "live"],
-    )
-    conn.execute(
-        'INSERT INTO "records__catalog" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "c1", 10, True, 10, 0, "product", 7],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "product", "p1", "status", 10, "live"],
-    )
-    conn.close()
-    write_emit(
-        tmp_path,
-        tables=[
-            _table_spec("records__product", "records", _PRODUCT_COLUMNS, 1, "product"),
-            _table_spec("records__catalog", "records", _CATALOG_COLUMNS, 1, "catalog"),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 1),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={"enum_domains": {"catalog": {"catalog_type": enum_options("product")}}},
-    )
-    return tmp_path
-
-
-def test_kind_and_subtype_name_collision_comments_out_later_proposal(
-    tmp_path: Path,
-) -> None:
-    """The later `catalog`->`product` sub-type proposal is commented, naming
-    the collision; the earlier flat `product` stream stays live; the config
-    still parses and streams clean."""
-    _build_kind_subtype_collision_emit(tmp_path)
-    content = _generate(tmp_path)
-    assert (
-        "    - name: product\n"
-        "      kind: product\n"
-        "      properties:\n"
-        "        - status\n" in content
-    )
-    assert (
-        "    # NOTE: name 'product' collides with an earlier proposal above;"
-        " rename one before uncommenting\n"
-        "    # - name: product\n"
-        "    #   kind: catalog\n"
-        "    #   sub_types: [product]\n"
-        "    #   properties: [level]\n" in content
-    )
-    _assert_round_trip_streams_clean(tmp_path, content, tmp_path)
-
 
 _AB_MEMBER_COLUMNS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
@@ -498,83 +302,6 @@ def test_membership_underscore_ambiguity_collision(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Topic-illegal sub-type value
-# ---------------------------------------------------------------------------
-
-_WIDGET2_COLUMNS: list[dict[str, object]] = [
-    *_IDENTITY_PREFIX,
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-]
-
-_GADGET2_COLUMNS: list[dict[str, object]] = [
-    *_IDENTITY_PREFIX,
-    {"name": "prop__gadget2_type", "type": "VARCHAR"},
-    prop_column(
-        "prop__weight", "BIGINT", history_tracked=True, temporal_class="tracked"
-    ),
-]
-
-
-def _build_topic_illegal_subtype_emit(tmp_path: Path) -> Path:
-    """A flat kind (`widget2`, kept live) plus a sub-typed kind (`gadget2`)
-    whose sole declared sub-type value ('bad type') fails the topic-name
-    rule."""
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_ddl("records__widget2", _WIDGET2_COLUMNS))
-    conn.execute(_ddl("records__gadget2", _GADGET2_COLUMNS))
-    conn.execute(_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__widget2" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "w1", 10, True, 10, 0, "active"],
-    )
-    conn.execute(
-        'INSERT INTO "records__gadget2" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "gd1", 10, True, 10, 0, "bad type", 3],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "widget2", "w1", "status", 10, "active"],
-    )
-    conn.close()
-    write_emit(
-        tmp_path,
-        tables=[
-            _table_spec("records__widget2", "records", _WIDGET2_COLUMNS, 1, "widget2"),
-            _table_spec("records__gadget2", "records", _GADGET2_COLUMNS, 1, "gadget2"),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 1),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={"enum_domains": {"gadget2": {"gadget2_type": enum_options("bad type")}}},
-    )
-    return tmp_path
-
-
-def test_topic_illegal_subtype_value_commented_never_sanitized(tmp_path: Path) -> None:
-    """`gadget2`'s illegal sub-type value is commented out, naming the rule
-    and the offending value verbatim -- never sanitized; `widget2` stays live."""
-    _build_topic_illegal_subtype_emit(tmp_path)
-    content = _generate(tmp_path)
-    assert (
-        "    - name: widget2\n"
-        "      kind: widget2\n"
-        "      properties:\n"
-        "        - status\n" in content
-    )
-    assert (
-        "    # NOTE: sub-type value 'bad type' of kind 'gadget2' is not a legal"
-        " topic name (must match ^[A-Za-z0-9._-]+$, and not '.' or '..'); rename"
-        " before uncommenting\n"
-        "    # - name: bad type\n"
-        "    #   kind: gadget2\n"
-        "    #   sub_types: [bad type]\n"
-        "    #   properties: [weight]\n" in content
-    )
-    _assert_round_trip_streams_clean(tmp_path, content, tmp_path)
-
-
-# ---------------------------------------------------------------------------
 # `keys:` proposal — uniform record_index active, resolvability alternatives
 # ---------------------------------------------------------------------------
 
@@ -582,9 +309,9 @@ def test_topic_illegal_subtype_value_commented_never_sanitized(tmp_path: Path) -
 def test_keys_registry_declared_proposes_presentation_id_alternative(
     tmp_path: Path,
 ) -> None:
-    """Every population proposes the uniform `record_index` active election;
-    a registry-declared population additionally offers `presentation_id` as
-    a commented alternative, an undeclared one offers only `record_id`."""
+    """Every kind proposes the uniform `record_index` active election; a
+    registry-claimed kind additionally offers `presentation_id` as a
+    commented alternative, an unclaimed one offers only `record_id`."""
     build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
     content = _generate(tmp_path)
     assert "  # widget: presentation_id\n  widget: record_index\n" in content
@@ -594,145 +321,15 @@ def test_keys_registry_declared_proposes_presentation_id_alternative(
     assert "  # pet: presentation_id\n  pet: record_index\n" in content
 
 
-def test_keys_pairwise_unsafe_declaration_proposes_clean_no_degradation(
-    tmp_path: Path,
-) -> None:
-    """`creature`'s declared-but-pairwise-unsafe election, gated against
-    `trainer.prop__pet_id`'s reference edge, proposes the uniform
-    `record_index` per-sub-type map cleanly -- the degradation mechanism is
-    retired, so no `NOTE: ElectionUnionUnsafe` comment appears anywhere."""
-    build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
-    content = _generate(tmp_path)
-    assert "ElectionUnionUnsafe" not in content
-    assert (
-        "  creature:\n"
-        "    # NOTE: an uncommented alternative below SWAPS the active line"
-        " for this population -- delete the active line, don't just uncomment\n"
-        "    # cat: record_id\n"
-        "    # cat: presentation_id\n"
-        "    cat: record_index\n" in content
-    )
-
-
 def test_keys_undeclared_registry_proposes_record_index(tmp_path: Path) -> None:
-    """No `presentation_keys` block at all -> every population proposes the
+    """No `presentation_keys` block at all -> every kind proposes the
     `record_index` scalar, with only the record_id alternative commented."""
     build_election_emit(tmp_path, presentation_keys=None)
     content = _generate(tmp_path)
     assert "  # widget: record_id\n  widget: record_index\n" in content
     assert "  # person: record_id\n  person: record_index\n" in content
     assert "  # pet: record_id\n  pet: record_index\n" in content
-    assert "  # creature: record_id\n  creature: record_index\n" in content
     assert "presentation_id" not in content
-
-
-_MIN_PERSON_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-]
-
-_MIN_CREATURE_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "VARCHAR"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__creature_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="slice_only",
-    ),
-]
-
-_MIN_PETS_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "member__pet__kind", "type": "VARCHAR"},
-    {"name": "member__pet__id", "type": "VARCHAR"},
-]
-
-
-def _build_membership_member_field_degrade_emit(tmp_path: Path) -> Path:
-    """`person` (no reference properties) + sub-typed, pairwise-unsafe
-    `creature` (no reference properties either), tied together only by
-    `membership__person__pets`' reference-valued `pet` member field.
-
-    No kind-shaped stream (`person`, `cat`, `dog`) references `creature`, so
-    the only path that can admit it to the edge gate is the membership
-    member-field loop (design doc: "per member kind, since a membership
-    member field's target kind is per-row").
-    """
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_ddl("records__person", _MIN_PERSON_COLS))
-    conn.execute(
-        'INSERT INTO "records__person" VALUES (?, ?, ?, ?, NULL, ?, ?)',
-        ["trunk", "p1", 0, True, 0, 0],
-    )
-    conn.execute(_ddl("records__creature", _MIN_CREATURE_COLS))
-    conn.execute(
-        'INSERT INTO "records__creature" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "c_cat1", "C1", 0, True, 0, 0, "cat"],
-    )
-    conn.execute(
-        'INSERT INTO "records__creature" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "c_dog1", "D1", 0, True, 0, 1, "dog"],
-    )
-    conn.execute(_ddl("membership__person__pets", _MIN_PETS_COLS))
-    conn.execute(
-        'INSERT INTO "membership__person__pets" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "p1", 0, 300, "creature", "c_cat1"],
-    )
-    conn.close()
-    write_emit(
-        tmp_path,
-        tables=[
-            _table_spec("records__person", "records", _MIN_PERSON_COLS, 1, "person"),
-            _table_spec(
-                "records__creature", "records", _MIN_CREATURE_COLS, 2, "creature"
-            ),
-            _membership_table_spec(
-                "membership__person__pets", _MIN_PETS_COLS, 1, "person", "pets"
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {"creature": {"creature_type": enum_options("cat", "dog")}},
-            "presentation_keys": CREATURE_UNSAFE_REGISTRY,
-        },
-    )
-    return tmp_path
-
-
-def test_keys_membership_member_field_kind_proposes_clean_no_degradation(
-    tmp_path: Path,
-) -> None:
-    """`propose_key_election` reads the sidecar's known kinds directly, not
-    edge admission: `creature`'s pairwise-unsafe presentation_id claims still
-    propose cleanly as the uniform `record_index` per-sub-type map, with no
-    `NOTE: ElectionUnionUnsafe` comment, even though no kind-shaped stream
-    references it -- only a membership member field does."""
-    _build_membership_member_field_degrade_emit(tmp_path)
-    content = _generate(tmp_path)
-    assert "ElectionUnionUnsafe" not in content
-    assert (
-        "  creature:\n"
-        "    # NOTE: an uncommented alternative below SWAPS the active line"
-        " for this population -- delete the active line, don't just uncomment\n"
-        "    # cat: record_id\n"
-        "    # cat: presentation_id\n"
-        "    cat: record_index\n" in content
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -758,7 +355,7 @@ def test_membership_table_proposes_commented_stream_with_bare_fields(
 
 
 # ---------------------------------------------------------------------------
-# Refusals: no records kind, all-names-illegal, predating temporal classes
+# Refusals: no records kind, predating temporal classes
 # ---------------------------------------------------------------------------
 
 
@@ -784,44 +381,6 @@ def test_no_records_kind_raises_nothing_to_stream(tmp_path: Path) -> None:
         _generate(tmp_path)
 
 
-_ONLYBAD_COLUMNS: list[dict[str, object]] = [
-    *_IDENTITY_PREFIX,
-    {"name": "prop__onlybad_type", "type": "VARCHAR"},
-    prop_column(
-        "prop__weight", "BIGINT", history_tracked=True, temporal_class="tracked"
-    ),
-]
-
-
-def _build_all_names_illegal_emit(tmp_path: Path) -> Path:
-    """The sole records kind's every declared sub-type value fails the
-    topic-name rule -- no proposal survives live at all."""
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_ddl("records__onlybad", _ONLYBAD_COLUMNS))
-    conn.close()
-    write_emit(
-        tmp_path,
-        tables=[
-            _table_spec("records__onlybad", "records", _ONLYBAD_COLUMNS, 0, "onlybad")
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {
-                "onlybad": {"onlybad_type": enum_options("bad one", "bad/two")}
-            }
-        },
-    )
-    return tmp_path
-
-
-def test_all_names_illegal_raises_nothing_to_stream(tmp_path: Path) -> None:
-    """Every sidecar-derived stream name topic-illegal -> no proposal
-    survives live -> `StreamInitNothingToStream`."""
-    _build_all_names_illegal_emit(tmp_path)
-    with pytest.raises(StreamInitNothingToStream):
-        _generate(tmp_path)
-
-
 _LEGACY_COLUMNS: list[dict[str, object]] = [
     *_IDENTITY_PREFIX,
     {"name": "prop__name", "type": "VARCHAR"},
@@ -829,7 +388,7 @@ _LEGACY_COLUMNS: list[dict[str, object]] = [
 
 
 def _build_temporal_class_unavailable_emit(tmp_path: Path) -> Path:
-    """A flat kind whose sole `prop__` column carries neither
+    """A kind whose sole `prop__` column carries neither
     `history_tracked` nor `temporal_class` -- an emit predating the flags."""
     conn = duckdb.connect(str(tmp_path / "run.duckdb"))
     conn.execute(_ddl("records__legacy", _LEGACY_COLUMNS))
@@ -857,7 +416,7 @@ def test_emit_predating_temporal_classes_raises(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Non-exempt slice_only columns
+# slice_only columns
 # ---------------------------------------------------------------------------
 
 _SENSOR2_COLUMNS: list[dict[str, object]] = [
@@ -872,8 +431,8 @@ _SENSOR2_COLUMNS: list[dict[str, object]] = [
 
 
 def _build_slice_only_notice_emit(tmp_path: Path) -> Path:
-    """A flat kind carrying one tracked property and one non-exempt
-    `slice_only` property."""
+    """A kind carrying one tracked property and one `slice_only`
+    property."""
     conn = duckdb.connect(str(tmp_path / "run.duckdb"))
     conn.execute(_ddl("records__sensor2", _SENSOR2_COLUMNS))
     conn.execute(
@@ -892,7 +451,7 @@ def _build_slice_only_notice_emit(tmp_path: Path) -> Path:
 
 
 def test_slice_only_column_never_proposed_one_notice(tmp_path: Path) -> None:
-    """A non-exempt `slice_only` column is never proposed; exactly one
+    """A `slice_only` column is never proposed; exactly one
     'slice-only-column-omitted' notice fires for it."""
     _build_slice_only_notice_emit(tmp_path)
     content, sink = _generate_recording_notices(tmp_path)
@@ -929,8 +488,8 @@ def test_delivery_blocks_never_proposed_trailing_comment(tmp_path: Path) -> None
 
 
 def test_authoring_fields_never_proposed_trailing_comment(tmp_path: Path) -> None:
-    """`rename`/`kind_label`/`kind_labels`/`where`/`only`/`ignore`/`identity`/
-    membership `sub_types` are never proposed -- `init` proposes no
+    """`rename`/`kind_label`/`kind_labels`/`where`/`only`/`ignore`/`identity`
+    are never proposed -- `init` proposes no
     `identity` block, joining streaming's never-proposed list; the trailing
     comment names them alongside the delivery blocks, and the proposal is
     otherwise unchanged and parse-clean."""
@@ -949,11 +508,9 @@ def test_authoring_fields_never_proposed_trailing_comment(tmp_path: Path) -> Non
         "identity:",
     ):
         assert not any(line.strip().startswith(field) for line in live_lines)
-    membership_block = content.split("# Alternative")[1]
-    assert "sub_types:" not in membership_block
     assert (
         "# rename: / kind_label: / kind_labels: / where: / only: / ignore: /"
-        " identity: / sub_types: (membership) --\n"
+        " identity: --\n"
         "# never proposed either; each is author intent with no sidecar-derived"
         " value (proposing one would be invention). Add them yourself.\n" in content
     )
@@ -961,13 +518,12 @@ def test_authoring_fields_never_proposed_trailing_comment(tmp_path: Path) -> Non
 
 
 # ---------------------------------------------------------------------------
-# `init` documentation annotations (documentation-channel Phase 6)
+# `init` documentation annotations
 # ---------------------------------------------------------------------------
 
-#: A documented flat `location` kind (a tracked, documented `name`; an
+#: A documented `location` kind (a tracked, documented `name`; an
 #: untracked, documented-with-unit `capacity`; an undocumented `notes`) plus
-#: a documented, sub-typed `vehicle` kind (car/truck, a partially-glossed
-#: domain, an undocumented discriminator, a documented `label`) that owns a
+#: a documented `vehicle` kind (a documented `label`) that owns a
 #: `passengers` membership table with a documented reference field
 #: (`rider`) and an undocumented plain field (`seat`).
 _DOC_LOCATION_COLUMNS: list[dict[str, object]] = [
@@ -995,12 +551,6 @@ _DOC_LOCATION_COLUMNS: list[dict[str, object]] = [
 _DOC_VEHICLE_COLUMNS: list[dict[str, object]] = [
     *_IDENTITY_PREFIX,
     prop_column(
-        "prop__vehicle_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
-    prop_column(
         "prop__label",
         "VARCHAR",
         history_tracked=False,
@@ -1027,8 +577,8 @@ _DOC_PASSENGERS_COLUMNS: list[dict[str, object]] = [
 def _build_documented_streaming_emit(
     tmp_path: Path, *, scenario_description: str | None
 ) -> Path:
-    """A documented flat `location` kind plus a documented, sub-typed
-    `vehicle` kind owning a `passengers` membership table."""
+    """A documented `location` kind plus a documented `vehicle` kind owning
+    a `passengers` membership table."""
     conn = duckdb.connect(str(tmp_path / "run.duckdb"))
     conn.execute(_ddl("records__location", _DOC_LOCATION_COLUMNS))
     conn.execute(_ddl("records__vehicle", _DOC_VEHICLE_COLUMNS))
@@ -1039,8 +589,8 @@ def _build_documented_streaming_emit(
         ["trunk", "loc1", 10, True, 10, 0, "Central Depot", 40, None],
     )
     conn.execute(
-        'INSERT INTO "records__vehicle" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "veh1", 10, True, 10, 0, "car", "Shuttle-1"],
+        'INSERT INTO "records__vehicle" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
+        ["trunk", "veh1", 10, True, 10, 0, "Shuttle-1"],
     )
     conn.execute(
         'INSERT INTO "membership__vehicle__passengers" VALUES (?, ?, ?, NULL, ?, ?, ?)',
@@ -1051,8 +601,6 @@ def _build_documented_streaming_emit(
         ["trunk", "location", "loc1", "name", 10, "Central Depot"],
     )
     conn.close()
-    car_option, truck_option = enum_options("car", "truck")
-    car_option["description"] = "A passenger car."
     location_table = _table_spec(
         "records__location", "records", _DOC_LOCATION_COLUMNS, 1, "location"
     )
@@ -1069,9 +617,7 @@ def _build_documented_streaming_emit(
         "passengers",
     )
     passengers_table["description"] = "Passengers riding each vehicle."
-    extra: dict[str, object] = {
-        "enum_domains": {"vehicle": {"vehicle_type": [car_option, truck_option]}}
-    }
+    extra: dict[str, object] = {}
     if scenario_description is not None:
         extra["scenario_description"] = scenario_description
     write_emit(
@@ -1110,13 +656,6 @@ def test_table_description_annotates_stream_stub(tmp_path: Path) -> None:
     content = _generate(tmp_path)
     assert "    # Physical locations recorded during the run.\n" in content
     assert "    # Vehicles operating in the fleet.\n" in content
-
-
-def test_sub_type_gloss_on_sub_types_line(tmp_path: Path) -> None:
-    """A glossed sub-type value's `sub_types:` line carries the gloss."""
-    _build_documented_streaming_emit(tmp_path, scenario_description=None)
-    content = _generate(tmp_path)
-    assert "sub_types: [car]  # A passenger car.\n" in content
 
 
 def test_property_entries_carry_description_and_unit(tmp_path: Path) -> None:
@@ -1161,7 +700,7 @@ def test_documented_proposal_streams_clean(tmp_path: Path) -> None:
 
 
 def test_round_trip_parses_and_streams_clean(tmp_path: Path) -> None:
-    """The full candidate -- flat, sub-typed (fallback), lifecycle-only, and
+    """The full candidate -- every records kind, lifecycle-only, and
     a membership table -- loads and streams clean."""
     build_source_test_emit(tmp_path)
     content = _generate(tmp_path)

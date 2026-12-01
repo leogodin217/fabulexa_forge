@@ -391,7 +391,6 @@ def test_state_table_plan_provenance_defaults_to_empty_when_hand_constructed() -
     unit = SourceStateTablePlan(
         name="t",
         kind="k",
-        populations=(),
         columns=(),
         identity_surface="record_id",
         edge_surfaces=(),

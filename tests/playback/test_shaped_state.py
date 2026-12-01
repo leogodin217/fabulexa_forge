@@ -126,7 +126,6 @@ def _materialize_truncated_emit(
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
             },
-            "record_roles": {"gadget": "dimension", "shipment": "fact"},
         },
     )
     return dest

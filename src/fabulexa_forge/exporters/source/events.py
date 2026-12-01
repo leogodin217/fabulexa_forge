@@ -23,8 +23,8 @@ typed-election rendering authorities and `date_parse_denoted_type` — the
 codec-seam dispatch, § doc Event-log and after-image reach), the sibling
 `source.plan` module (`SourceEdgeSurface`, TYPE_CHECKING only), the sibling
 `source.columns` module (`build_kind_label_expr` — the one labeling
-authority, also the junction render's call site), `exporters.populations`
-(`Population`, TYPE_CHECKING only), `exporters.query_spec` (`ColumnProvenance`,
+authority, also the junction render's call site), `exporters.query_spec`
+(`ColumnProvenance`,
 `KindValueEntry`, `TableKeys`, TYPE_CHECKING only), config.models
 (`KeySurface`, `TemporalRender`, `RenderElection`, TYPE_CHECKING only, except
 the four typed-election classes — `DateParseElection` / `InstantElection` /
@@ -45,7 +45,6 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.anchor import EffectiveAnchor, TemporalRender
     from fabulexa_forge.config.models import KeySurface, RenderElection
-    from fabulexa_forge.exporters.populations import Population
     from fabulexa_forge.exporters.query_spec import (
         ColumnProvenance,
         KindValueEntry,
@@ -117,7 +116,8 @@ from the election's own class rather than re-reading the sidecar."""
 
 @dataclass(frozen=True)
 class SourceEventSourcePlan:
-    """One resolved audited population set of the event log.
+    """One resolved audited source of the event log: a kind, or one
+    `(kind, property)` membership.
 
     Lives in `exporters/source/events.py` (Phase 2 hand-constructs it in
     tests; a later phase's plan builder produces it).
@@ -128,26 +128,16 @@ class SourceEventSourcePlan:
     else the kind's label (owner-half-labeled `<label(K)>.<property>` for
     a membership source), else the contract identity verbatim (the kind
     name for a records source, '<K>.<property>' for a membership source).
-    The dereference key, the union-safety gate key, and the order-key
-    component."""
+    The dereference key and the order-key component."""
     kind: str
     """The audited kind (records source) or the owner kind `<K>`
     (membership source)."""
     property: "str | None"
     """The membership property, or None for a records source."""
-    populations: "tuple[Population, ...]"
-    """Records source: the addressed atoms (drives the fold's per-row
-    discriminator narrowing and the overlap check). Membership source: the
-    owner kind's addressed population set — the full declared domain
-    absent `sub_types`, else the narrowed subset (doc § The parent lookup);
-    drives per-row item_id resolution and, together with a records source's
-    own addressed atoms, the selection-aware overlap check (both-declared
-    disjoint owner `sub_types` sets show up here as disjoint population
-    sets)."""
     audited_properties: "tuple[tuple[str, str], ...]"
     """The audited set as (source bare name, changes output key) pairs,
     sidecar column-declaration order — every tracked- and constant-class
-    property (discriminator included, slice_only policy-omitted) narrowed
+    property (slice_only policy-omitted) narrowed
     by only / widened-by-subtraction via ignore, for a records source; the
     selected element-schema field names for a membership source. Output
     key equals the bare name absent a rename entry. For a membership
@@ -158,16 +148,14 @@ class SourceEventSourcePlan:
     """The resolved (kind, label) map threaded to the render for
     `<f>_kind` entry values; identity fall-through for any value not
     listed. Empty when no labels are declared."""
-    item_surface: "tuple[tuple[str | None, KeySurface], ...]"
-    """Per-population elected surface of the item target — the audited
-    kind's addressed populations (records source) or the owner kind's
-    domain (membership source). Union-safety is gated at plan time per
-    item-type over the union across sources sharing the item_type."""
+    item_surface: "KeySurface"
+    """The item target's elected surface — the audited kind's (records
+    source) or the owner kind's (membership source)."""
     change_edges: "tuple[SourceEdgeSurface, ...]"
     """One entry per audited reference-valued property (records source)
     and per audited member reference field (membership source) whose
     target carries a declared records table — the elected rendering
-    inside `changes`, gated per audited reference property. `source_column`
+    inside `changes`. `source_column`
     is `prop__<p>` for a records source, `member__<f>__id` for a membership
     source (this module's § docstring convention)."""
     where: "tuple[WhereEntry, ...]" = ()
@@ -196,8 +184,8 @@ class SourceEventLogPlan:
     name: str
     """Author-verbatim output table name."""
     sources: "tuple[SourceEventSourcePlan, ...]"
-    """Declaration order; population sets pairwise-disjoint (validated by
-    the plan builder, not by this render)."""
+    """Declaration order; item spaces pairwise-disjoint (validated by the
+    plan builder, not by this render)."""
     item_id_type: str
     """The junction-member-column type rule's verdict over the union of
     every source's `item_surface`: the common declared type when all
@@ -356,7 +344,7 @@ def _build_diff_changes_expr(
 # ---------------------------------------------------------------------------
 
 
-def _edge_translation_join(
+def edge_translation_join(
     sidecar: "Sidecar",
     fork_path: str,
     edge: "SourceEdgeSurface",
@@ -364,7 +352,9 @@ def _edge_translation_join(
     id_expr: str,
     kind_expr: "str | None",
 ) -> "tuple[str, str]":
-    """One change-edge's LEFT JOIN clause and translated value expression.
+    """One edge's LEFT JOIN clause and translated value expression — shared
+    by the event log's change edges and the `state` / `junction` renders'
+    referencing columns (`renders._edge_join_and_expr`).
 
     A single-target-kind edge (a records-source audited reference
     property) composes one `build_identity_translation_sql` relation,
@@ -386,11 +376,9 @@ def _edge_translation_join(
         A 2-tuple: the LEFT JOIN clause (leading space), and the
         translated VARCHAR value expression.
     """
-    if len(edge.target_kinds) == 1:
-        kind, per_population = edge.per_kind_populations[0]
-        rel_sql = build_identity_translation_sql(
-            sidecar, fork_path, kind, per_population
-        )
+    if len(edge.per_kind_surfaces) == 1:
+        kind, surface = edge.per_kind_surfaces[0]
+        rel_sql = build_identity_translation_sql(sidecar, fork_path, kind, surface)
         join = (
             f' LEFT JOIN ({rel_sql}) AS "{alias}" ON {id_expr} = "{alias}"."record_id"'
         )
@@ -398,10 +386,8 @@ def _edge_translation_join(
 
     assert kind_expr is not None, "a multi-target-kind edge needs the kind column"
     parts = []
-    for kind, per_population in edge.per_kind_populations:
-        rel_sql = build_identity_translation_sql(
-            sidecar, fork_path, kind, per_population
-        )
+    for kind, surface in edge.per_kind_surfaces:
+        rel_sql = build_identity_translation_sql(sidecar, fork_path, kind, surface)
         parts.append(
             f'SELECT {_sql_literal(kind)} AS "kind", "record_id", "elected_value"'
             f' FROM ({rel_sql}) AS "_k"'
@@ -418,7 +404,7 @@ def _item_id_join_and_expr(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
-    item_surface: "tuple[tuple[str | None, KeySurface], ...]",
+    item_surface: "KeySurface",
     item_id_type: str,
     id_expr: str,
 ) -> "tuple[str, str]":
@@ -429,7 +415,7 @@ def _item_id_join_and_expr(
         fork_path: The sole branch.
         kind: The item target kind (the audited kind, or the membership
             owner kind).
-        item_surface: The item target's per-population elected surface.
+        item_surface: The item target kind's elected surface.
         item_id_type: The log's resolved `item_id` column type.
         id_expr: The qualified raw record-id-valued expression on the
             arm's own relation to join against.
@@ -451,28 +437,26 @@ def _narrow_fold_by_spine_sql(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
-    populations: "tuple[Population, ...]",
     where: "tuple[WhereEntry, ...]",
     fold_sql: str,
 ) -> str:
     """Narrow one arm's own fold rows to `build_selection_spine_sql`'s
     selection (doc § Row selection), via a `record_id` semi-join — the
-    records arm's own population + `where`, or the membership arm's owner
-    population + `where` (the parent lookup). Unchanged when the spine
-    applies no restriction. Shared by both arms.
+    records arm's own `where`, or the membership arm's owner `where` (the
+    parent lookup). Unchanged when the spine applies no restriction. Shared
+    by both arms.
 
     Args:
         sidecar: The open emit's sidecar.
         fork_path: The sole branch.
         kind: The subject kind (the owner kind for the membership arm).
-        populations: The arm's addressed populations.
         where: The arm's resolved predicate entries.
         fold_sql: The arm's own fold SELECT, `record_id`-bearing.
 
     Returns:
         `fold_sql` semi-joined to the spine, or `fold_sql` unchanged.
     """
-    spine_sql = build_selection_spine_sql(sidecar, fork_path, kind, populations, where)
+    spine_sql = build_selection_spine_sql(sidecar, fork_path, kind, where)
     if spine_sql is None:
         return fold_sql
     return f'SELECT * FROM ({fold_sql}) AS "_f" WHERE "_f"."record_id" IN ({spine_sql})'
@@ -590,40 +574,38 @@ def _build_records_arm_sql(
 ) -> str:
     """One records source's UNION-ALL arm of the event-log render.
 
-    Composes `build_row_state_events_sql`, narrowed per row to the
-    selection spine (`source.populations` AND `source.where` — doc § Row
-    selection) via `_narrow_fold_by_spine_sql`; recodes op c -> create and
-    u/d -> update — a `d` is the record's deactivation, and the state
-    render's lifecycle is soft-delete, so the log renders it as the UPDATE
-    the application actually wrote (doc § The event log — the deactivation
-    changeset), never a `destroy` beside a persisting row. Old values are a
-    per-record LAG over
-    the fold's own audited after-images (translated first where a change
-    edge applies), ordered by `(event_sim_time, event_class)` — the fold's
-    own canonical order, and total within a record because the fold emits at
-    most one event per (record_id, event_sim_time, event_class). Ordering on
-    `event_sim_time` alone would be non-deterministic: a record whose update
-    and deactivation land on the same sim_time has two events at that
-    instant, and swapping them silently corrupts the payload update's
-    before-image (it would read the `d` row's nulled after-image).
-    `changes` is the full object (`build_changes_object_expr`)
-    for create rows, the differing-only object
-    (`_build_diff_changes_expr`) for update rows — an update row touching no
-    audited property is dropped — and, for a deactivation row, exactly the
-    soft-delete pair (`DEACTIVATION_CHANGES_KEYS`): `active`
-    `["true","false"]` and `deactivated_at` `[null, <text>]`, the text the
-    log's elected instant rendering of the row's own `event_sim_time` in the
-    pinned in-JSON form — the fields deactivation writes and nothing else
-    (payload properties are untouched by a soft delete). Payload entries are
-    keyed by each pair's resolved `changes` output key. Every audited
-    property's `changes` value is its raw lag
-    pair unless `source.render` carries an entry for it, in which case both
-    the old and new values render through `_render_elected_changes_value_sql`
-    (doc § Event-log and after-image reach) — the diff's own comparison
-    still runs over the raw pair (`_build_diff_changes_expr`), never the
-    elected text. `item_id` joins the source's `item_surface` translation
-    relation on the fold's own `record_id` (never the nulled after-image),
-    so it is never NULL.
+    Composes `build_row_state_events_sql`, narrowed per row to the selection
+    spine (`source.where` — doc § Row selection) via
+    `_narrow_fold_by_spine_sql`; recodes op c -> create and u/d -> update —
+    a `d` is the record's deactivation, and the state render's lifecycle is
+    soft-delete, so the log renders it as the UPDATE the application
+    actually wrote (doc § The event log — the deactivation changeset), never
+    a `destroy` beside a persisting row. Old values are a per-record LAG
+    over the fold's own audited after-images (translated first where a
+    change edge applies), ordered by `(event_sim_time, event_class)` — the
+    fold's own canonical order, and total within a record because the fold
+    emits at most one event per (record_id, event_sim_time, event_class).
+    Ordering on `event_sim_time` alone would be non-deterministic: a record
+    whose update and deactivation land on the same sim_time has two events
+    at that instant, and swapping them silently corrupts the payload
+    update's before-image (it would read the `d` row's nulled after-image).
+    `changes` is the full object (`build_changes_object_expr`) for create
+    rows, the differing-only object (`_build_diff_changes_expr`) for update
+    rows — an update row touching no audited property is dropped — and, for
+    a deactivation row, exactly the soft-delete pair
+    (`DEACTIVATION_CHANGES_KEYS`): `active` `["true","false"]` and
+    `deactivated_at` `[null, <text>]`, the text the log's elected instant
+    rendering of the row's own `event_sim_time` in the pinned in-JSON form —
+    the fields deactivation writes and nothing else (payload properties are
+    untouched by a soft delete). Payload entries are keyed by each pair's
+    resolved `changes` output key. Every audited property's `changes` value
+    is its raw lag pair unless `source.render` carries an entry for it, in
+    which case both the old and new values render through
+    `_render_elected_changes_value_sql` (doc § Event-log and after-image
+    reach) — the diff's own comparison still runs over the raw pair
+    (`_build_diff_changes_expr`), never the elected text. `item_id` joins
+    the source's `item_surface` translation relation on the fold's own
+    `record_id` (never the nulled after-image), so it is never NULL.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -645,7 +627,7 @@ def _build_records_arm_sql(
     )
 
     narrowed_sql = _narrow_fold_by_spine_sql(
-        sidecar, fork_path, kind, source.populations, source.where, fold_sql
+        sidecar, fork_path, kind, source.where, fold_sql
     )
 
     edges_by_property = {
@@ -670,7 +652,7 @@ def _build_records_arm_sql(
             value_selects.append(f'{raw_expr} AS "_val__{bare}"')
             continue
         alias = f"_edge__{bare}"
-        join, value_expr = _edge_translation_join(
+        join, value_expr = edge_translation_join(
             sidecar, fork_path, edge, alias, raw_expr, None
         )
         joins.append(join)
@@ -873,8 +855,8 @@ def _build_membership_arm_sql(
     """One membership source's UNION-ALL arm of the event-log render.
 
     Composes `build_membership_events_sql`, narrowed per row to the owner
-    selection spine (`source.populations` AND `source.where`, the parent
-    lookup — doc § Row selection) via `_narrow_fold_by_spine_sql`: every
+    selection spine (`source.where`, the parent lookup — doc § Row
+    selection) via `_narrow_fold_by_spine_sql`: every
     `join` / `leave` of an excluded owner's collection is excluded; recodes
     op join/leave -> create/destroy. Every selected field's value lives on
     its own row (a membership row carries no history of its own), so
@@ -913,7 +895,7 @@ def _build_membership_arm_sql(
         sidecar, fork_path, owner_kind, property_name, bare_fields
     )
     fold_sql = _narrow_fold_by_spine_sql(
-        sidecar, fork_path, owner_kind, source.populations, source.where, fold_sql
+        sidecar, fork_path, owner_kind, source.where, fold_sql
     )
     table_name = f"membership__{owner_kind}__{property_name}"
 
@@ -954,7 +936,7 @@ def _build_membership_arm_sql(
             id_value_expr = id_raw_expr
         else:
             alias = f"_edge__{field}"
-            join, id_value_expr = _edge_translation_join(
+            join, id_value_expr = edge_translation_join(
                 sidecar, fork_path, edge, alias, id_raw_expr, f'"_fold"."{kind_col}"'
             )
             joins.append(join)
@@ -1002,50 +984,46 @@ def build_event_log_sql(
     """The polymorphic event-log render: one audit table, event grain.
 
     Per records source: composes `build_row_state_events_sql(sidecar,
-    fork_path, kind, frozenset(bare names of audited_properties))`,
-    narrowed per row to the source's populations through the records-spine
-    discriminator; recodes op c -> create and u/d -> update — a `d` is the
-    record's deactivation, rendered as the soft-delete UPDATE (doc § The
-    event log — the deactivation changeset), `destroy` being reserved for
-    an item the source shape actually drops. Per
-    membership source: composes `build_membership_events_sql(sidecar,
+    fork_path, kind, frozenset(bare names of audited_properties))`, narrowed
+    per row to the source's `where` selection; recodes op c -> create and
+    u/d -> update — a `d` is the record's deactivation, rendered as the
+    soft-delete UPDATE (doc § The event log — the deactivation changeset),
+    `destroy` being reserved for an item the source shape actually drops.
+    Per membership source: composes `build_membership_events_sql(sidecar,
     fork_path, owner_kind, property, bare field names)` (join -> create,
     leave -> destroy — the association itself ends). Old values are a
-    per-record lag over the fold's own
-    audited after-images; `changes` is the design-doc JSON changeset
-    (create: [null, v] for every audited property; update: exactly the
-    differing entries, all-equal rows suppressed; deactivation: exactly the
-    soft-delete pair `active` ["true","false"] / `deactivated_at`
-    [null, <elected pinned text>];
-    empty audited set: '{}' on create), keyed by each `audited_properties`
-    pair's resolved output key (sidecar column-declaration order — rename
-    relabels, never reorders), values the folds' CAST-AS-VARCHAR
-    after-image strings verbatim or null, assembled via
-    `build_changes_object_expr`. A property carrying a `source.render`
-    entry (`ElectionKindConflict`'s agreed election, doc § Event-log and
-    after-image reach) renders both its old and new values through
-    `_render_elected_changes_value_sql` instead — the elected text
-    byte-identical to the declaring table's own column — while the update
-    diff's own comparison (`_build_diff_changes_expr`) always runs over the
-    raw, unrendered pair: changeset membership is a raw-value fact, never
-    suppressed or renumbered by a presentation election. Reference-valued
-    entries and membership member fields translate through
+    per-record lag over the fold's own audited after-images; `changes` is
+    the design-doc JSON changeset (create: [null, v] for every audited
+    property; update: exactly the differing entries, all-equal rows
+    suppressed; deactivation: exactly the soft-delete pair `active`
+    ["true","false"] / `deactivated_at` [null, <elected pinned text>]; empty
+    audited set: '{}' on create), keyed by each `audited_properties` pair's
+    resolved output key (sidecar column-declaration order — rename relabels,
+    never reorders), values the folds' CAST-AS-VARCHAR after-image strings
+    verbatim or null, assembled via `build_changes_object_expr`. A property
+    carrying a `source.render` entry (`ElectionKindConflict`'s agreed
+    election, doc § Event-log and after-image reach) renders both its old
+    and new values through `_render_elected_changes_value_sql` instead — the
+    elected text byte-identical to the declaring table's own column — while
+    the update diff's own comparison (`_build_diff_changes_expr`) always
+    runs over the raw, unrendered pair: changeset membership is a raw-value
+    fact, never suppressed or renumbered by a presentation election.
+    Reference-valued entries and membership member fields translate through
     `build_identity_translation_sql` per `change_edges` (fan-out-free,
     applied around the lag — order irrelevant, both agree; mutually
     exclusive with a value election at one property) instead of a render
     election; a member reference field's pair expands in place to its
     `<key>_kind` / `<key>_id` entry pair, the `_kind` half's old and new
     values each rendered through `build_kind_label_expr` (identity
-    fall-through). `item_id` joins the source's `item_surface`
-    translation relation (destroy rows included — never the nulled
-    after-image; the owner's identity for a membership source), CAST to
-    `log.item_id_type` when non-VARCHAR. `occurred_at` renders `log.render`'s
-    elected instant type through the anchor renderer (the mode-definitional
-    default `timestamp` absent an election). Sources UNION ALL in declaration order
+    fall-through). `item_id` joins the source's `item_surface` translation
+    relation (destroy rows included — never the nulled after-image; the
+    owner's identity for a membership source), CAST to `log.item_id_type`
+    when non-VARCHAR. `occurred_at` renders `log.render`'s elected instant
+    type through the anchor renderer (the mode-definitional default
+    `timestamp` absent an election). Sources UNION ALL in declaration order
     under the total ORDER BY `(event_sim_time, item_type, event_class,
     record_id, membership fields in element-schema declaration order,
-    VARCHAR-compared, NULLS FIRST)` — `item_type` the plan's resolved
-    value.
+    VARCHAR-compared, NULLS FIRST)` — `item_type` the plan's resolved value.
 
     `id` is the event's 1-based position in that order over every row the
     log emits for the whole tape, across every source — a ROW_NUMBER,

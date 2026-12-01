@@ -1247,7 +1247,7 @@ def test_validate_table_type2_derived_date_parse_tracked_source_passes() -> None
 
 
 def test_validate_table_type2_derived_slice_only_source_still_refused() -> None:
-    """A non-exempt slice_only derived source on a type2 table is refused —
+    """A slice_only derived source on a type2 table is refused —
     by the slice-only surface (check_slice_only_column_reads), not a
     type2-specific gate."""
     sidecar = _scd2_derived_source_sidecar()
@@ -1597,7 +1597,6 @@ _SLICE_ONLY_ACTOR_COLUMNS: list[dict[str, object]] = [
 
 def _slice_only_actor_sidecar(
     extra_columns: list[dict[str, object]] | None = None,
-    enum_domains: dict[str, dict[str, list[str]]] | None = None,
 ) -> Sidecar:
     """Sidecar with one records__actor table carrying a slice_only prop__tier."""
     columns = list(_SLICE_ONLY_ACTOR_COLUMNS)
@@ -1612,8 +1611,7 @@ def _slice_only_actor_sidecar(
                 "columns": columns,
                 "rows": 0,
             }
-        ],
-        enum_domains=enum_domains,
+        ]
     )
 
 
@@ -1631,7 +1629,7 @@ def _assert_slice_only_message(message: str, column: str = "prop__tier") -> None
 
 
 def test_from_refuses_slice_only() -> None:
-    """from: reading a non-exempt slice_only column raises SliceOnlyColumnRefused."""
+    """from: reading a slice_only column raises SliceOnlyColumnRefused."""
     sidecar = _slice_only_actor_sidecar()
     col = ColumnDecl(name="tier", **{"from": "prop__tier"})
     tbl = _make_table_decl(kind="actor", columns=[col], key=["tier"])
@@ -1641,7 +1639,7 @@ def test_from_refuses_slice_only() -> None:
 
 
 def test_correlation_refuses_slice_only() -> None:
-    """correlation: reading a non-exempt slice_only column raises."""
+    """correlation: reading a slice_only column raises."""
     sidecar = _slice_only_actor_sidecar()
     col = ColumnDecl(name="tier", correlation="prop__tier")
     tbl = _make_table_decl(kind="actor", columns=[col], key=["tier"])
@@ -1651,7 +1649,7 @@ def test_correlation_refuses_slice_only() -> None:
 
 
 def test_value_map_from_refuses_slice_only() -> None:
-    """derived.value_map.from: reading a non-exempt slice_only column raises."""
+    """derived.value_map.from: reading a slice_only column raises."""
     sidecar = _slice_only_actor_sidecar()
     col = ColumnDecl(
         name="tier",
@@ -1669,7 +1667,7 @@ def test_value_map_from_refuses_slice_only() -> None:
 
 
 def test_derived_timestamp_source_refuses_slice_only() -> None:
-    """derived.timestamp.source: reading a non-exempt slice_only column raises."""
+    """derived.timestamp.source: reading a slice_only column raises."""
     sidecar = _slice_only_actor_sidecar()
     col = ColumnDecl(
         name="tier_ts",
@@ -1720,7 +1718,7 @@ def _elapsed_col(
     ],
 )
 def test_derived_elapsed_refuses_slice_only(kwargs: dict[str, object]) -> None:
-    """Each derived.elapsed surface refuses a non-exempt slice_only column."""
+    """Each derived.elapsed surface refuses a slice_only column."""
     sidecar = _slice_only_actor_sidecar()
     col = _elapsed_col(**kwargs)  # type: ignore[arg-type]
     tbl = _make_table_decl(kind="actor", columns=[col], key=["wait"])
@@ -1735,7 +1733,7 @@ def test_derived_elapsed_refuses_slice_only(kwargs: dict[str, object]) -> None:
 
 
 def test_derived_date_parse_from_refuses_slice_only() -> None:
-    """derived.date_parse.from: reading a non-exempt slice_only column
+    """derived.date_parse.from: reading a slice_only column
     raises — a date parse source joins the value-read surface list exactly
     as from/correlation/value_map.from do."""
     sidecar = _slice_only_actor_sidecar()
@@ -1757,7 +1755,7 @@ def test_derived_date_parse_from_refuses_slice_only() -> None:
 
 
 def test_date_ref_instant_source_refuses_slice_only() -> None:
-    """A `date_ref` instant shape's `source` reading a non-exempt slice_only
+    """A `date_ref` instant shape's `source` reading a slice_only
     column raises."""
     sidecar = _slice_only_actor_sidecar()
     col = ColumnDecl(name="tier_key", date_ref=DateRefSpec(source="prop__tier"))
@@ -1768,7 +1766,7 @@ def test_date_ref_instant_source_refuses_slice_only() -> None:
 
 
 def test_date_ref_parse_from_refuses_slice_only() -> None:
-    """A `date_ref` parse shape's `from_` reading a non-exempt slice_only
+    """A `date_ref` parse shape's `from_` reading a slice_only
     VARCHAR column raises."""
     sidecar = _slice_only_actor_sidecar()
     col = ColumnDecl(
@@ -1813,7 +1811,7 @@ def test_slice_only_column_reads_passes_for_bound_shape_on_all_slice_only_kind()
 
 
 def test_derived_decimal_from_refuses_slice_only() -> None:
-    """derived.decimal.from: reading a non-exempt slice_only column raises —
+    """derived.decimal.from: reading a slice_only column raises —
     a decimal source joins the value-read surface list exactly as
     from/correlation/value_map.from do."""
     sidecar = _slice_only_actor_sidecar()
@@ -1830,7 +1828,7 @@ def test_derived_decimal_from_refuses_slice_only() -> None:
 
 
 def test_derived_json_precision_from_refuses_slice_only() -> None:
-    """derived.json_precision.from: reading a non-exempt slice_only column
+    """derived.json_precision.from: reading a slice_only column
     raises."""
     sidecar = _slice_only_actor_sidecar()
     col = ColumnDecl(
@@ -1853,7 +1851,7 @@ def test_derived_json_precision_from_refuses_slice_only() -> None:
 
 
 def test_filter_key_refuses_slice_only() -> None:
-    """A records filter key resolving to a non-exempt slice_only column raises."""
+    """A records filter key resolving to a slice_only column raises."""
     sidecar = _slice_only_actor_sidecar()
     tbl = _make_table_decl(
         kind="actor",
@@ -1865,56 +1863,13 @@ def test_filter_key_refuses_slice_only() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Discriminator carve-out — exempt at any class, non-sub-typed kind refused
+# A prop__<type>_type column is an ordinary column
 # ---------------------------------------------------------------------------
 
 
-def test_exempt_discriminator_projectable_via_from() -> None:
-    """The exempt discriminator projects via `from` at any class, incl. slice_only."""
-    sidecar = _slice_only_actor_sidecar(
-        extra_columns=[
-            prop_column(
-                "prop__actor_type",
-                "VARCHAR",
-                history_tracked=False,
-                temporal_class="slice_only",
-            )
-        ],
-        enum_domains={"actor": {"actor_type": ["consultant", "nurse"]}},
-    )
-    col = ColumnDecl(name="actor_type", **{"from": "prop__actor_type"})
-    tbl = _make_table_decl(kind="actor", columns=[col], key=["actor_type"])
-    check_slice_only_column_reads(
-        col, tbl, tbl.source, "records__actor", sidecar
-    )  # must not raise
-
-
-def test_exempt_discriminator_filterable() -> None:
-    """The exempt discriminator is filterable at any class, incl. slice_only —
-    init's classification pre-fill relies on filtering on it."""
-    sidecar = _slice_only_actor_sidecar(
-        extra_columns=[
-            prop_column(
-                "prop__actor_type",
-                "VARCHAR",
-                history_tracked=False,
-                temporal_class="slice_only",
-            )
-        ],
-        enum_domains={"actor": {"actor_type": ["consultant", "nurse"]}},
-    )
-    tbl = _make_table_decl(
-        kind="actor",
-        source_kwargs={"filter": {"prop__actor_type": "consultant"}},
-    )
-    check_slice_only_filter_keys(
-        tbl.source, tbl, "records__actor", sidecar
-    )  # must not raise
-
-
-def test_non_subtyped_kinds_discriminator_refused() -> None:
-    """A non-sub-typed kind's prop__<kind>_type marked slice_only is refused
-    like any other column — the carve-out requires subtype_values non-empty."""
+def test_type_named_column_slice_only_refused() -> None:
+    """A prop__<type>_type column marked slice_only is refused like any other
+    slice_only column."""
     sidecar = _slice_only_actor_sidecar(
         extra_columns=[
             prop_column(
@@ -1924,7 +1879,7 @@ def test_non_subtyped_kinds_discriminator_refused() -> None:
                 temporal_class="slice_only",
             )
         ]
-    )  # no enum_domains -> subtype_values(actor) is empty
+    )
     col = ColumnDecl(name="actor_type", **{"from": "prop__actor_type"})
     tbl = _make_table_decl(kind="actor", columns=[col], key=["actor_type"])
     with pytest.raises(ExportError, match="temporal_class: slice_only"):

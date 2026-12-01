@@ -1,5 +1,5 @@
-"""Row selection: `where` (both stream shapes) and membership owner
-`sub_types`, over the promoted mode-neutral selection spine
+"""Row selection: `where` (both stream shapes), over the promoted
+mode-neutral selection spine
 (`exporters.selection_spine`). Streaming never imports `exporters.source` —
 its own `_resolve_stream_where` gate walk mirrors source's
 `_resolve_where_selection` semantics deliberately, not as a parametrized
@@ -7,17 +7,14 @@ reuse: source's resolver entangles `key_form` / label / error selection in a
 way that would make sharing a worse abstraction than repeating this ~50-line
 walk (design doc § Row selection).
 
-A kind stream's `sub_types` stay the shipped discriminator-index device the
-engine already carries; this module only resolves `where`. A membership
-stream's owner `sub_types` and `where` resolve together here, through the
-spine's owner-kind parent lookup.
+A membership stream's `where` resolves through the spine's owner-kind
+parent lookup.
 
 Layer-direction invariant: imports the reader, config.models
 (`MembershipStream` at runtime for the shape `isinstance` dispatch;
 `KindStream` / `PredicateValue` TYPE_CHECKING only), `fabulexa_forge._sql`
 (`cast_predicate_element`), `derivations.guard` (`require_single_branch`),
-the mode-neutral `exporters.populations` (`Population`) and
-`exporters.selection_spine` (`WhereEntry`, `build_selection_spine_sql`,
+the mode-neutral `exporters.selection_spine` (`WhereEntry`, `build_selection_spine_sql`,
 `check_where_values_observed`, `where_predicate_elements`), `errors`, and
 `exporters.notices` (TYPE_CHECKING only). Never imports `exporters.source.*`.
 """
@@ -40,10 +37,8 @@ from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.errors import (
     StreamWhereColumnUnresolved,
     StreamWhereNotConstant,
-    StreamWhereOnDiscriminator,
     StreamWhereValueUncastable,
 )
-from fabulexa_forge.exporters.populations import Population
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
     build_selection_spine_sql,
@@ -82,8 +77,6 @@ def _resolve_stream_where(
     Raises:
         StreamWhereColumnUnresolved: A key resolves to no payload property
             of the subject kind.
-        StreamWhereOnDiscriminator: A key names the subject kind's declared
-            discriminator.
         StreamWhereNotConstant: A resolved column's `temporal_class` is not
             `constant`.
         StreamWhereValueUncastable: An element fails its column's
@@ -96,11 +89,6 @@ def _resolve_stream_where(
         c.name[len(_PROP_PREFIX) :] for c in cols if c.name.startswith(_PROP_PREFIX)
     }
     col_types = {c.name: c.type for c in cols}
-    discriminator_col = (
-        f"{_PROP_PREFIX}{subject_kind}_type"
-        if sidecar.subtype_values(subject_kind)
-        else None
-    )
 
     entries: list[WhereEntry] = []
     for key, value in where.items():
@@ -110,10 +98,6 @@ def _resolve_stream_where(
                 f" of kind '{subject_kind}'"
             )
         source_column = f"{_PROP_PREFIX}{key}"
-        if source_column == discriminator_col:
-            raise StreamWhereOnDiscriminator(
-                f"{label}: where key '{key}' is the discriminator; use sub_types"
-            )
 
         temporal_class = sidecar.temporal_class(table_name, source_column)
         if temporal_class != "constant":
@@ -179,45 +163,15 @@ def _where_unobserved_message(
     )
 
 
-def _stream_populations(
-    sidecar: "Sidecar", kind: str, sub_types: "tuple[str, ...] | None"
-) -> tuple[Population, ...]:
-    """The addressed population set for one subject kind, gate-free.
-
-    Sub-type existence and domain membership are already gated before this
-    is called (`_validate_kind_stream` / `_validate_membership_stream`), so
-    this is a plain resolution, not a re-validation: `sub_types` (when
-    given) or the kind's full declared domain, one atom per value; a flat
-    kind resolves to the single `(kind, None)` atom.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The subject kind.
-        sub_types: The addressed sub-type subset, or None for the full
-            domain.
-
-    Returns:
-        The resolved population atoms.
-    """
-    domain = sidecar.subtype_values(kind)
-    if not domain:
-        return (Population(kind=kind, sub_type=None),)
-    values = sub_types if sub_types is not None else domain
-    return tuple(Population(kind=kind, sub_type=value) for value in values)
-
-
 def resolve_stream_selection(
     emit: "Emit",
     stream: "KindStream | MembershipStream",
     notice_sink: "NoticeSink",
 ) -> frozenset[str] | None:
     """Compute a stream's satisfying record set (owner set, for a
-    membership stream) from its declared selection, or None when the
-    stream declares no selection this function owns: a kind stream's
-    `sub_types` stay the shipped discriminator-index device (None when it
-    declares no `where`); a membership stream's owner `sub_types` and
-    `where` resolve together here through the parent-lookup spine (None
-    only when it declares neither).
+    membership stream) from its declared `where`, or None when the stream
+    declares none. A membership stream's `where` resolves through the
+    parent-lookup spine over its owner kind.
 
     Compiles the predicate through the shared rendering authority against
     the subject kind's records spine (via the shared selection-spine
@@ -236,13 +190,11 @@ def resolve_stream_selection(
         The record_ids whose events the stream carries — codec-encoded
         strings, the type the engine's shipped str-keyed row-scoping
         device compares — or None when the stream declares no selection
-        this function owns (all rows in scope).
+        (all rows in scope).
 
     Raises:
         StreamWhereNotConstant: A `where` key names a tracked or
             slice_only property.
-        StreamWhereOnDiscriminator: A `where` key names the subject kind's
-            discriminator.
         StreamWhereColumnUnresolved: A `where` key resolves to no payload
             property of the subject kind.
         StreamWhereValueUncastable: A value fails its column's cast.
@@ -250,21 +202,13 @@ def resolve_stream_selection(
     sidecar = emit.sidecar
     fork_path = require_single_branch(sidecar)
 
-    if isinstance(stream, MembershipStream):
-        subject_kind = stream.membership.kind
-        sub_types = tuple(stream.sub_types) if stream.sub_types is not None else None
-        if sub_types is None and not stream.where:
-            return None
-        populations = _stream_populations(sidecar, subject_kind, sub_types)
-    else:
-        subject_kind = stream.kind
-        if not stream.where:
-            return None
-        populations = _stream_populations(sidecar, subject_kind, None)
-
-    entries = _resolve_stream_where(
-        sidecar, stream.where or {}, subject_kind, stream.name
+    if not stream.where:
+        return None
+    subject_kind = (
+        stream.membership.kind if isinstance(stream, MembershipStream) else stream.kind
     )
+
+    entries = _resolve_stream_where(sidecar, stream.where, subject_kind, stream.name)
     check_where_values_observed(
         sidecar,
         entries,
@@ -275,9 +219,7 @@ def resolve_stream_selection(
         ),
     )
 
-    spine_sql = build_selection_spine_sql(
-        sidecar, fork_path, subject_kind, populations, entries
-    )
+    spine_sql = build_selection_spine_sql(sidecar, fork_path, subject_kind, entries)
     if spine_sql is None:
         return None
     rows = emit.query(spine_sql, ())

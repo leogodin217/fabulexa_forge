@@ -9,9 +9,8 @@ version structure is election-invariant (version count and
 `valid_from`/`valid_to` unchanged under any value rendering); export-time
 guards fire on historical (non-latest) version values, not just current
 state; source-class-blind rendering (a constant source renders per record,
-byte-identical to the same election on a records-grain fact); the exempt
-sub-typed discriminator's per-record carve-out; and the windowed
-`build_scd2_rows_sql` path.
+byte-identical to the same election on a records-grain fact); and the
+windowed `build_scd2_rows_sql` path.
 
 Refusal coverage for unsupported column modes on type2 (fk / correlation /
 ordinal / elapsed) and the widened Scd2ColumnModeSupported gate itself live
@@ -30,12 +29,7 @@ from zoneinfo import ZoneInfo
 import duckdb
 import pytest
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import (
-    enum_options,
-    identity_column,
-    prop_column,
-    write_emit,
-)
+from _support.sidecar_builder import identity_column, prop_column, write_emit
 
 from exporters._emit_fixtures import _create_ddl, _table_spec
 from fabulexa_forge.anchor import EffectiveAnchor
@@ -88,7 +82,6 @@ def _build_actor_emit(
     prop_columns: list[dict[str, object]],
     actor_rows: list[tuple[object, ...]],
     history_rows: list[tuple[str, str, str, str, int, str | None]],
-    enum_domains: dict[str, dict[str, list[str]]] | None = None,
 ) -> Path:
     """Build a records__actor + history emit for one rendering scenario.
 
@@ -98,8 +91,6 @@ def _build_actor_emit(
             shared identity/lifecycle prefix.
         actor_rows: Rows for records__actor, in column order.
         history_rows: Rows for the fixed-category history table.
-        enum_domains: Optional enum_domains sidecar block (the
-            sub-typed-discriminator carve-out's oracle).
 
     Returns:
         tmp_path (the emit directory).
@@ -129,18 +120,6 @@ def _build_actor_emit(
             _table_spec("history", "fixed", _HISTORY_COLUMNS, len(history_rows)),
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
-        extra=(
-            {
-                "enum_domains": {
-                    kind: {
-                        prop: enum_options(*values) for prop, values in props.items()
-                    }
-                    for kind, props in enum_domains.items()
-                }
-            }
-            if enum_domains is not None
-            else None
-        ),
     )
     return tmp_path
 
@@ -628,49 +607,3 @@ def test_decimal_source_class_blind_constant_matches_records_grain(
     assert dim_rows["balance"] == [Decimal("42.57"), Decimal("42.57")]
     assert fact_rows["balance"] == [Decimal("42.57")]
     assert dim_rows["balance"][0] == fact_rows["balance"][0]
-
-
-# ---------------------------------------------------------------------------
-# Exempt sub-typed discriminator: value_map legal, renders per record
-# ---------------------------------------------------------------------------
-
-
-def test_value_map_exempt_discriminator_renders_per_record(tmp_path: Path) -> None:
-    """A derived: value_map over prop__<K>_type (non-empty subtype_values)
-    is legal on type2 and renders per record from the current
-    classification value — constant across the tracked prop's versions."""
-    emit_dir = _build_actor_emit(
-        tmp_path,
-        prop_columns=[
-            prop_column(
-                "prop__actor_type",
-                "VARCHAR",
-                history_tracked=False,
-                temporal_class="slice_only",
-            ),
-            prop_column(
-                "prop__engagement_score",
-                "DOUBLE",
-                history_tracked=True,
-                temporal_class="tracked",
-            ),
-        ],
-        actor_rows=[("trunk", "a1", 0, True, None, 10, 0, "patient", 2.0)],
-        history_rows=[
-            ("trunk", "actor", "a1", "engagement_score", 0, "1.0"),
-            ("trunk", "actor", "a1", "engagement_score", 10, "2.0"),
-        ],
-        enum_domains={"actor": {"actor_type": ["patient", "staff"]}},
-    )
-    decl = _scd2_table_decl(
-        ColumnDecl(
-            name="classification",
-            derived=DerivedSpec(
-                value_map=ValueMapSpec(
-                    **{"from": "prop__actor_type"}, map={"patient": 1, "staff": 2}
-                )
-            ),
-        )
-    )
-    rows = _export_rows(emit_dir, decl)
-    assert rows["classification"] == [1, 1]

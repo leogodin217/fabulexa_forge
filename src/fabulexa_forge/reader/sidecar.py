@@ -1101,9 +1101,8 @@ def _discriminator_domain(
 ) -> tuple[str, ...]:
     """The declared `<kind>_type` discriminator domain for `kind`, or `()`.
 
-    Shared by `Sidecar.subtype_values` and the `presentation_keys` builder so
-    the two consult one lookup rule (`enum_domains[kind][f"{kind}_type"]`),
-    never two.
+    The `presentation_keys` builder's lookup rule
+    (`enum_domains[kind][f"{kind}_type"]`).
 
     Args:
         enum_domains: The sidecar's parsed enum_domains registry.
@@ -2225,43 +2224,6 @@ class Sidecar:
             None when the field is absent.
         """
         return self._sub_type_columns
-
-    def subtype_values(self, kind: str) -> tuple[str, ...]:
-        """The declared `<kind>_type` sub-type discriminator values for a kind.
-
-        The single, reader-first oracle for "is this kind sub-typed, and into which
-        sub-types does it split?" — sourced from the sidecar's closed-domain
-        registry at ``enum_domains[kind]["<kind>_type"]``, the contract's
-        authoritative declared key set for a sub-typed kind. Owns the ``<kind>_type``
-        naming convention and the intent-not-observation rule: a declared sub-type is
-        returned even when the slice materialises zero rows for it.
-
-        A kind is sub-typed (splits into one topic per sub-type) iff this returns a
-        non-empty tuple. Independent of ``record_roles[kind]``'s shape — a kind whose
-        warehouse role is a bare string (e.g. ``entity`` -> "dimension") is still
-        sub-typed when it carries a ``<kind>_type`` domain.
-
-        Args:
-            kind: A records-category kind name.
-
-        Returns:
-            The declared sub-type values in ``enum_domains`` declaration order, or
-            ``()`` when the kind carries no ``<kind>_type`` discriminator domain (it
-            is not sub-typed and routes to a single topic).
-
-            Total by design — it never raises, returning ``()`` for three distinct
-            cases: a kind with no ``<kind>_type`` entry, an absent ``enum_domains``,
-            and an unknown kind. The first two are genuine "not sub-typed" verdicts.
-            The unknown-kind case is a total-function convenience only: on the
-            streaming path an unknown kind is rejected upstream by
-            ``StreamKindResolvable`` (``records__<kind>`` must resolve) before this
-            accessor is consulted, so the unknown-kind diagnostic comes from that
-            rule — never a misleading "not sub-typed" from a silent ``()`` here.
-            Totality (vs. the ``KeyError``-raising ``RecordRoles`` accessors) is
-            deliberate: routing asks this for every selected kind, and most kinds are
-            legitimately not sub-typed.
-        """
-        return _discriminator_domain(self._enum_domains, kind)
 
     def presentation_keys(self) -> PresentationKeys | None:
         """The sidecar `presentation_keys` registry as a typed view.

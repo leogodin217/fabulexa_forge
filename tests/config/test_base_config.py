@@ -6,15 +6,20 @@ parses successfully — the invariants are tested, not the library.
 
 from __future__ import annotations
 
+import textwrap
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
+from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import (
     BaseConfig,
     BaseRenderDecl,
     DateParseElection,
     ExportConfig,
 )
+from fabulexa_forge.errors import ConfigError
 
 # ---------------------------------------------------------------------------
 # Bare mode: base parses
@@ -84,24 +89,30 @@ def test_slice_at_negative_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# rename_no_sub_type (BaseConfig)
+# RenameEntry.sub_type removed
 # ---------------------------------------------------------------------------
 
 
-def test_rename_with_sub_type_rejected() -> None:
-    """A base.rename entry setting sub_type is rejected by rename_no_sub_type."""
-    with pytest.raises(ValidationError, match="sub_type"):
-        BaseConfig.model_validate(
-            {
-                "rename": [
-                    {
-                        "table": "records__entity",
-                        "sub_type": "consultant",
-                        "name": "consultants",
-                    }
-                ]
-            }
-        )
+def test_rename_sub_type_refused_at_load(tmp_path: Path) -> None:
+    """`RenameEntry.sub_type` is removed: a base.rename entry carrying it
+    fails at load as an unknown key."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        textwrap.dedent("""\
+            mode: base
+            base:
+              rename:
+                - table: records__entity
+                  sub_type: consultant
+                  name: consultants
+        """),
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ConfigError,
+        match=r"base\.rename\.0\.sub_type\s+Extra inputs are not permitted",
+    ):
+        load_export_config(config_path)
 
 
 # ---------------------------------------------------------------------------

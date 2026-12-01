@@ -17,7 +17,7 @@ All functions are module-level for independent testability.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from fabulexa_forge.config.models import (
@@ -39,13 +39,10 @@ from fabulexa_forge.derivations.reference_resolution import (
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.populations import (
-    DimSourcePopulations,
     dim_identity_relation_at_end_sql,
-    dim_population_sub_types,
 )
-from fabulexa_forge.exporters.election import build_population_spine_sql
 from fabulexa_forge.exporters.slice_only import (
-    is_non_exempt_slice_only,
+    is_slice_only,
     slice_only_refusal_message,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
@@ -55,55 +52,12 @@ from fabulexa_forge.reader.errors import TableNotFoundError
 # ---------------------------------------------------------------------------
 
 
-def _fk_identity_relation_sql(
-    sidecar: "Sidecar",
-    fork_path: str,
-    resolved_surface: "Literal['record_index', 'presentation_id']",
-    dim_populations: DimSourcePopulations,
-) -> str:
-    """The (possibly population-restricted) FK identity relation to LEFT JOIN.
-
-    Composes the dimensional entry-point relation
-    (`dim_identity_relation_at_end_sql`) and, when the destination dim's
-    source population set is a proper subset of its kind's declared domain,
-    restricts it to that set via a semi-join on the population spine
-    (`build_population_spine_sql`) — the sprint contracts' § 4 restriction
-    rule: the full domain needs no restriction; a proper subset composes one
-    so an out-of-set target row resolves to no matching relation row (NULL
-    through the LEFT JOIN, never a collision-hiding fabrication).
-
-    Args:
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch, from `get_fork_path_from_sidecar`.
-        resolved_surface: The FK's one resolved non-record_id surface.
-        dim_populations: The destination dim's source population set.
-
-    Returns:
-        A complete SELECT producing (record_id, `resolved_surface`).
-    """
-    relation_sql = dim_identity_relation_at_end_sql(
-        sidecar, fork_path, dim_populations.kind, resolved_surface
-    )
-    if not dim_populations.proper_subset:
-        return relation_sql
-    spine_sql = build_population_spine_sql(
-        sidecar,
-        fork_path,
-        dim_populations.kind,
-        dim_population_sub_types(dim_populations),
-    )
-    return (
-        f'SELECT "record_id", "{resolved_surface}" FROM ({relation_sql}) AS "_ident"'
-        f' WHERE "_ident"."record_id" IN ({spine_sql})'
-    )
-
-
 def _dispatch_fk_surface(
     record_id_expr: str,
     sidecar: "Sidecar",
     fork_path: str,
     resolved_surface: "KeySurface",
-    dim_populations: DimSourcePopulations,
+    target_kind: str,
     ident_alias: str,
     output_name: str,
 ) -> "tuple[str, str | None]":
@@ -112,10 +66,10 @@ def _dispatch_fk_surface(
     The shared private dispatch the doc's four FK builders replace their
     local `target_key == 'presentation_id'` arm with (sprint contracts § 4):
     `record_id` projects `record_id_expr` verbatim, no extra join;
-    `record_index` / `presentation_id` LEFT JOINs the (possibly restricted)
-    identity relation keyed on `record_id_expr` and projects the surface
-    column — the out-of-set → NULL posture falls out of the LEFT JOIN, no
-    CASE logic.
+    `record_index` / `presentation_id` LEFT JOINs the target kind's identity
+    relation (`dim_identity_relation_at_end_sql`) keyed on `record_id_expr`
+    and projects the surface column — an unresolved target is NULL through
+    the LEFT JOIN, no CASE logic.
 
     Args:
         record_id_expr: A qualified SQL expression producing the resolved
@@ -123,7 +77,7 @@ def _dispatch_fk_surface(
         sidecar: The open emit's sidecar.
         fork_path: The sole branch, from `get_fork_path_from_sidecar`.
         resolved_surface: The FK's one resolved surface.
-        dim_populations: The destination dim's source population set.
+        target_kind: The dim's source kind.
         ident_alias: A unique alias for the identity-relation join.
         output_name: The FK column's output name.
 
@@ -132,8 +86,8 @@ def _dispatch_fk_surface(
     """
     if resolved_surface == "record_id":
         return f'{record_id_expr} AS "{output_name}"', None
-    relation_sql = _fk_identity_relation_sql(
-        sidecar, fork_path, resolved_surface, dim_populations
+    relation_sql = dim_identity_relation_at_end_sql(
+        sidecar, fork_path, target_kind, resolved_surface
     )
     join = (
         f'LEFT JOIN ({relation_sql}) AS "{ident_alias}"'
@@ -191,7 +145,6 @@ def build_reference_fk_expr(
     sidecar: "Sidecar",
     source_grain: str,
     resolved_surface: "KeySurface",
-    dim_populations: DimSourcePopulations,
 ) -> tuple[str, list[str]]:
     """Build the SELECT expression + JOIN clauses for a via:reference FK column.
 
@@ -200,8 +153,8 @@ def build_reference_fk_expr(
     and LEFT JOINs it on record_id. Fan-out-free: the derivation guarantees
     at most one resolved per anchor record_id. The resolved record_id is then
     projected through `_dispatch_fk_surface` — verbatim under `record_id`, or
-    LEFT JOINed against the (possibly population-restricted) identity
-    relation under `record_index` / `presentation_id`.
+    LEFT JOINed against the target kind's identity relation under
+    `record_index` / `presentation_id`.
 
     For any non-records grain (history_point, history_interval, membership) the
     reference chain starts from records__<anchor_kind> joined on record_id; only
@@ -222,7 +175,6 @@ def build_reference_fk_expr(
             preamble records JOIN.
         resolved_surface: The FK's one resolved surface (inherited or the
             explicit `target_key`).
-        dim_populations: The destination dim's source population set.
 
     Returns:
         (select_expr, join_clauses) — insert join_clauses before the ORDER BY,
@@ -275,7 +227,7 @@ def build_reference_fk_expr(
         sidecar,
         fork_path,
         resolved_surface,
-        dim_populations,
+        target_kind,
         f"{alias_ns}_ident",
         col_decl.name,
     )
@@ -450,7 +402,6 @@ def build_membership_fk_expr_on_records(
     target_kind: str,
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
-    dim_populations: DimSourcePopulations,
 ) -> tuple[str, list[str]]:
     """Build SELECT expr + JOIN clauses for a via:membership FK (records/history grain).
 
@@ -466,7 +417,6 @@ def build_membership_fk_expr_on_records(
         target_kind: The dim's source kind.
         sidecar: The open emit's sidecar.
         resolved_surface: The FK's one resolved surface.
-        dim_populations: The destination dim's source population set.
 
     Returns:
         (select_expr, join_clauses).
@@ -508,7 +458,7 @@ def build_membership_fk_expr_on_records(
         sidecar,
         fork_path,
         resolved_surface,
-        dim_populations,
+        target_kind,
         f"_fk_{col_decl.name}_ident",
         col_decl.name,
     )
@@ -524,7 +474,6 @@ def build_membership_fk_expr_on_membership(
     target_kind: str,
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
-    dim_populations: DimSourcePopulations,
 ) -> tuple[str, list[str]]:
     """Build SELECT expr for a via:membership FK when the grain IS a membership grain.
 
@@ -544,7 +493,6 @@ def build_membership_fk_expr_on_membership(
         target_kind: The dim's source kind.
         sidecar: The open emit's sidecar.
         resolved_surface: The FK's one resolved surface.
-        dim_populations: The destination dim's source population set.
 
     Returns:
         (select_expr, join_clauses) — [] under a `record_id` resolution (the
@@ -577,7 +525,7 @@ def build_membership_fk_expr_on_membership(
         sidecar,
         fork_path,
         resolved_surface,
-        dim_populations,
+        target_kind,
         f"_fk_{col_decl.name}_ident",
         col_decl.name,
     )
@@ -596,7 +544,6 @@ def build_point_in_time_membership_fk_expr(
     target_kind: str,
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
-    dim_populations: DimSourcePopulations,
 ) -> tuple[str, list[str]]:
     """Build SELECT expr + JOIN clauses for a point-in-time via:membership FK.
 
@@ -610,10 +557,7 @@ def build_point_in_time_membership_fk_expr(
     The correlated scalar subquery is DETERMINISTIC (ORDER BY joined_sim_time
     DESC, record_id ASC LIMIT 1) — guarantees ≤1 result per grain row, no
     fan-out. Under a non-`record_id` resolved surface, the subquery JOINs the
-    (possibly population-restricted) identity relation instead of the target
-    kind's records table directly — an owner outside the dim's source
-    population set resolves to no join row (NULL), matching the doc's
-    out-of-set condition.
+    target kind's identity relation to project the elected surface.
 
     Args:
         col_decl: The FK column declaration (fk.via=='membership', fk.as_of set).
@@ -622,7 +566,6 @@ def build_point_in_time_membership_fk_expr(
         target_kind: The dim's source kind (the OWNER kind in the membership).
         sidecar: The open emit's sidecar.
         resolved_surface: The FK's one resolved surface.
-        dim_populations: The destination dim's source population set.
 
     Returns:
         (select_expr, join_clauses) where join_clauses are the member-path
@@ -712,8 +655,8 @@ def build_point_in_time_membership_fk_expr(
     # Determine what to project and whether we need an identity-relation join
     if resolved_surface != "record_id":
         fork_path = get_fork_path_from_sidecar(sidecar)
-        relation_sql = _fk_identity_relation_sql(
-            sidecar, fork_path, resolved_surface, dim_populations
+        relation_sql = dim_identity_relation_at_end_sql(
+            sidecar, fork_path, target_kind, resolved_surface
         )
         rec_join = f'JOIN ({relation_sql}) AS r ON r."record_id" = h."record_id"'
         proj = f'r."{resolved_surface}"'
@@ -756,18 +699,14 @@ def build_fk_expr(
     target_kind: str,
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
-    dim_populations: DimSourcePopulations,
 ) -> tuple[str, list[str]]:
     """Build the SELECT expression + JOIN clauses for an fk column.
 
     Dispatches on fk.via and grain type. Returns a (select_expr, join_clauses)
-    pair; caller integrates them into the grain SQL. `resolved_surface` and
-    `dim_populations` are resolved once by the caller
-    (`resolve_fk_surface` / `resolve_dim_source_populations`, sprint contracts
-    § 3) — this function never touches `Election`; the shipped
-    `target_key == 'presentation_id'` column-presence check is gone,
-    subsumed by the statically-earlier registry-membership check
-    (`check_edge_union_safety` under the resolved-surface override).
+    pair; caller integrates them into the grain SQL. `resolved_surface` is
+    resolved once by the caller (`resolve_fk_surface`) — this function never
+    touches `Election`; the presentation-claim check on the resolved surface
+    runs earlier (`check_surface_declared`, in `validate_table`).
 
     Args:
         col_decl: The FK column declaration (exactly one fk set).
@@ -779,7 +718,6 @@ def build_fk_expr(
         sidecar: The open emit's sidecar.
         resolved_surface: The FK's one resolved surface (inherited or the
             explicit `target_key`).
-        dim_populations: The destination dim's source population set.
 
     Returns:
         (select_expr, join_clauses).
@@ -800,7 +738,6 @@ def build_fk_expr(
             sidecar=sidecar,
             source_grain=source_grain,
             resolved_surface=resolved_surface,
-            dim_populations=dim_populations,
         )
 
     # via == "membership"
@@ -812,7 +749,6 @@ def build_fk_expr(
             target_kind=target_kind,
             sidecar=sidecar,
             resolved_surface=resolved_surface,
-            dim_populations=dim_populations,
         )
     if source_grain == "membership":
         return build_membership_fk_expr_on_membership(
@@ -822,7 +758,6 @@ def build_fk_expr(
             target_kind=target_kind,
             sidecar=sidecar,
             resolved_surface=resolved_surface,
-            dim_populations=dim_populations,
         )
     return build_membership_fk_expr_on_records(
         col_decl=col_decl,
@@ -831,7 +766,6 @@ def build_fk_expr(
         target_kind=target_kind,
         sidecar=sidecar,
         resolved_surface=resolved_surface,
-        dim_populations=dim_populations,
     )
 
 
@@ -892,12 +826,12 @@ def _check_hop_chain_slice_only(
         sidecar: The open emit's sidecar.
 
     Raises:
-        ExportError: A traversed hop is non-exempt slice_only.
+        ExportError: A traversed hop is slice_only.
         TemporalClassUnavailableError: Propagated.
     """
     current_kind = start_kind
     for hop_col in hops:
-        if is_non_exempt_slice_only(sidecar, current_kind, hop_col.name):
+        if is_slice_only(sidecar, current_kind, hop_col.name):
             raise ExportError(
                 slice_only_refusal_message(
                     table_decl.name,
@@ -939,8 +873,7 @@ def check_fk_slice_only(
         sidecar: The open emit's sidecar.
 
     Raises:
-        ExportError: A traversed hop or the as_of column is non-exempt
-            slice_only.
+        ExportError: A traversed hop or the as_of column is slice_only.
         TemporalClassUnavailableError: Propagated.
     """
     assert col_decl.fk is not None
@@ -962,7 +895,7 @@ def check_fk_slice_only(
     hops = _path_hint_to_cols(fk.member_path, anchor_kind, sidecar, context_label)
     _check_hop_chain_slice_only(hops, anchor_kind, table_decl, col_decl, sidecar)
 
-    if is_non_exempt_slice_only(sidecar, anchor_kind, fk.as_of):
+    if is_slice_only(sidecar, anchor_kind, fk.as_of):
         raise ExportError(
             slice_only_refusal_message(
                 table_decl.name, col_decl.name, "as_of column", anchor_kind, fk.as_of

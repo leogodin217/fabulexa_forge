@@ -2,9 +2,9 @@
 
 Plan and compile are split (§ 1): `export_source` resolves the election
 (`exporters.election.resolve_election`) and builds the source plan
-(`exporters.source.plan.build_source_plan`) — the one data-dependent step,
-plan-time uniqueness guards included — then `build_source_query_specs(plan,
-window)` is a pure, connection-free compile: one `QuerySpec` per plan unit
+(`exporters.source.plan.build_source_plan`), then
+`build_source_query_specs(plan, window)` is a pure, connection-free compile:
+one `QuerySpec` per plan unit
 (`exporters.source.renders.build_state_render_sql` /
 `build_junction_render_sql`, `exporters.source.events.build_event_log_sql`),
 tables in plan order, the event log last. Full export (`window is None`)
@@ -145,7 +145,7 @@ def build_source_query_specs(plan: SourcePlan) -> tuple[QuerySpec, ...]:
     """
     Compile the plan to one full-export QuerySpec per output table.
 
-    Connection-free and pure: every data-dependent guard already ran at
+    Connection-free and pure: every resolution already ran at
     `build_source_plan`, so this composes SQL only. A windowed export runs
     this same compile per horizon (`build_windowed_source_query_specs`).
 
@@ -221,8 +221,8 @@ def build_windowed_source_query_specs(
     """The source mode's horizon compile, optionally a selection.
 
     The plan builds whole-config at every horizon opened — the plan is the
-    mode's unit of validation, and its data-dependent guards and notices
-    are plan-scoped, not per output table. Opens the truncated tape at
+    mode's unit of validation, and its notices are plan-scoped, not per
+    output table. Opens the truncated tape at
     `window.end_ns - 1` always; opens `window.start_ns - 1` (the empty tape
     below the first data instant) only when the event log is among the
     selected units (or `tables` is None and the plan declares one) — the
@@ -233,8 +233,7 @@ def build_windowed_source_query_specs(
     end-horizon query with write_mode 'replace'; the event log's is `end
     EXCEPT ALL start` ordered by its columns with write_mode 'append'. Each
     horizon compile is the full plan build, so its plan notices reach the
-    sink once per horizon opened and its data-dependent guards run against
-    the physical tape through the shared connection.
+    sink once per horizon opened.
 
     Args:
         emit: The open physical emit.
@@ -357,11 +356,8 @@ def export_source(
             does not produce.
         ExportRuntimeError: A writer fails, or the companion artifacts fail
             to write.
-        ElectedKeyDuplicate: A corrupted elected key fails the plan-time
-            uniqueness guard.
-        ElectionKindUnknown, ElectionMixedIdentity,
-            ElectionPresentationUndeclared, ElectionSubTypeUnknown,
-            ElectionUnionUnsafe: The election resolution or its gates fail.
+        ElectionKindUnknown, ElectionPresentationUndeclared: The election
+            resolution or its gates fail.
         PresentationKeysInvalidError: `declare_keys` is true and the
             sidecar's `presentation_keys` block is present and incoherent.
         TemporalClassUnavailableError: A consulted column's temporal pair is

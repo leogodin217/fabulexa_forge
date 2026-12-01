@@ -25,7 +25,6 @@ from fabulexa_forge.derivations.reference_resolution import (
     get_fork_path_from_sidecar,
 )
 from fabulexa_forge.errors import ExportError
-from fabulexa_forge.exporters.slice_only import is_exempt_discriminator
 
 
 def build_lookup_expr(
@@ -164,9 +163,7 @@ def _check_lookup_column_constant(
 ) -> None:
     """Refuse LookupColumnSafety's class clause for one consulted column.
 
-    The exempt discriminator passes at any class (a classification read, per
-    the carve-out) — no class read. Every other consulted column must be
-    temporal_class: constant.
+    Every consulted column must be temporal_class: constant.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -181,8 +178,6 @@ def _check_lookup_column_constant(
         ExportError: The column's temporal_class is not constant.
         TemporalClassUnavailableError: Propagated.
     """
-    if is_exempt_discriminator(sidecar, kind, column_name):
-        return
     cls = sidecar.temporal_class(f"records__{kind}", column_name)
     if cls != "constant":
         raise ExportError(
@@ -207,9 +202,8 @@ def check_lookup_temporal_safety(
     grain is not `records` for a zero-hop self lookup; (2) the terminal records table
     and its prop__<property> column exist; (3) the terminal property and every
     traversed hop column resolve through Sidecar.temporal_class and are
-    temporal_class: constant — the exempt discriminator passes at any class, per
-    consulted column, no terminal-vs-hop special case (this deliberately admits a
-    `tracked` discriminator terminal the old history_tracked keying refused).
+    temporal_class: constant, per consulted column, no terminal-vs-hop special
+    case.
 
     Args:
         col_decl: The column declaration (lookup mode set).
@@ -223,7 +217,7 @@ def check_lookup_temporal_safety(
             grain (redundant with `from`); the terminal records table or
             prop__<property> is absent; the reference path is unresolvable or
             ambiguous; or the terminal property or any traversed hop column is
-            non-exempt and not temporal_class: constant.
+            not temporal_class: constant.
         TemporalClassUnavailableError: Propagated — a consulted column's temporal
             pair is unavailable (non-conformant emit).
     """

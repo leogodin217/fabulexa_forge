@@ -264,7 +264,7 @@ streams:
 The declared stream-key set must equal the set of emitted `<topic>.jsonl` stems (file
 sink), including any topic that emits zero events. The topic is the declared stream's
 `name`, verbatim — one `<name>.jsonl` per declared stream (see the Declared-streams
-recipes for naming, combining, and sub-type scoping).
+recipes for naming).
 
 `format: debezium` runs the recipe through the Debezium renderer (`--fmt debezium`); the
 config must then carry a `debezium` block and resolve an anchor. The output is still one
@@ -377,7 +377,6 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | Recipe | What it teaches |
 |---|---|
 | [`source/source-state-tables`](../../examples/recipes/source/source-state-tables/config.yaml) | A `tables` entry with a `kind` address declares the `state` render: one current row per record, unconditionally — a history-tracked kind exports its current values (one row per record, never one per change; CDC-shaped output is streaming's charter) |
-| [`source/source-subtype-split`](../../examples/recipes/source/source-subtype-split/config.yaml) | `sub_types: [...]` narrows a state table to a subset of the kind's discriminator domain — one author-named table per sub-type, each single-sub-type table's constant discriminator column dropped (table identity carries it) |
 | [`source/source-junction-from-membership`](../../examples/recipes/source/source-junction-from-membership/config.yaml) | A `tables` entry with a `membership` address declares the `junction` render: a faithful read of the interval rows (`<K>_id`, `joined_at`/`left_at`, element/member columns prefix-stripped); an open interval's `left_at` is faithfully null |
 | [`source/source-event-log`](../../examples/recipes/source/source-event-log/config.yaml) | The `events` block declares the single polymorphic audit log: `id`/`item_type`/`item_id`/`event`/`occurred_at`/`changes`, one `create`/`update`/`destroy` row per audited change with a JSON `[old, new]` changeset — a record's deactivation is an `update` writing the soft-delete pair (`active`/`deactivated_at`), `destroy` marking only a membership leave; `id` is the log's own order, dense and `ORDER BY`-able (a payload update and a deactivation at one instant order payload-update first, which `occurred_at` alone cannot express); `item_id` never NULL |
 | [`source/source-log-only`](../../examples/recipes/source/source-log-only/config.yaml) | A `source:` section declaring only `events` (no `tables`) is a legal, complete config — the audit-stream-only extract; a membership events source audits a junction's fields (`item_type` = `<K>.<property>`, `item_id` = the owner), member references expanding to `<f>_kind`/`<f>_id` entry pairs |
@@ -411,13 +410,10 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 | [`streaming/temporal-grain`](../../examples/recipes/streaming/temporal-grain/config.yaml) | `rebase.grain` election: truncate every rendered temporal value to whole seconds or minutes — realistic operational clock resolution. Shown here on `ts`; the same anchor-borne election coarsens every table mode's rendered instants, while the event set, `seq`, and the full-ns `event_sim_time` key are untouched |
 | [`streaming/clock-realtime`](../../examples/recipes/streaming/clock-realtime/config.yaml) | `clock.mode: realtime` paces delivery to a controlled real-time rate (`speed` = sim-to-real multiplier; `idle_cap_seconds` collapses long quiet gaps); pacing governs only wall-clock timing — bytes, topics, and counts are byte-identical to an unpaced run |
 
-**Declared streams (naming, combining, sub-type scoping)**
+**Declared streams (naming)**
 
 | Recipe | What it teaches |
 |---|---|
-| [`streaming/multi-sub-type-streams`](../../examples/recipes/streaming/multi-sub-type-streams/config.yaml) | A sub-typed kind splits into one topic per sub-type by declaring one stream per sub-type, each `sub_types`-scoped to one discriminator value; there is no implicit split — declaration is the mechanism |
-| [`streaming/combined-stream`](../../examples/recipes/streaming/combined-stream/config.yaml) | Several sub-types fold into one declared stream — one topic, one column list — by listing them in `sub_types`; omitting `sub_types` on a sub-typed kind combines the full discriminator domain the same way |
-| [`streaming/subtype-select`](../../examples/recipes/streaming/subtype-select/config.yaml) | Stream a subset of a sub-typed kind's sub-types: rows outside the `sub_types` scope drop before the merge (a faithful selection), `seq` numbers only emitted events, and an undeclared sub-type gets no topic — not even a declared-but-empty one |
 | [`streaming/custom-stream-name`](../../examples/recipes/streaming/custom-stream-name/config.yaml) | `name` is fully author-chosen (the topic-name rule is the only constraint) — a `cdc.`-prefixed topic is just the `name` string, verbatim; no templating mechanism |
 
 **Row selection, change scope, and wire naming**
@@ -436,7 +432,6 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 | [`streaming/membership-events`](../../examples/recipes/streaming/membership-events/config.yaml) | `content: membership-events` streams a collection property's `membership__<owner>__<property>` intervals as an append-only log: each interval unpivots to a `join` (always) and a `leave` (only when the element left — an open interval emits a `join` only). Both carry a full after-image; the owner's identity is the message key; `fields` names bare element-schema fields (`priority` → `elem__priority`; a reference `patient` → `member__patient__kind`/`__id`) |
 | [`streaming/membership-identity-only`](../../examples/recipes/streaming/membership-identity-only/config.yaml) | `fields: []` carries owner identity only — the pure join/leave presence signal, no element columns; the membership analog of a state-changes `properties: []` declaration |
 | [`streaming/multi-membership-streams`](../../examples/recipes/streaming/multi-membership-streams/config.yaml) | Several membership tables in one run, each under its own author-chosen `name` (independent of the owner/property identity it feeds from); a single global `seq` orders events across all streamed relations |
-| [`streaming/membership-owner-sub-types`](../../examples/recipes/streaming/membership-owner-sub-types/config.yaml) | `sub_types` on a membership stream scopes the **owner** population, not the member's — resolved per interval through the parent lookup, and legal only when the owner kind is itself sub-typed. A dropped owner takes its whole interval (join *and* leave) with it; the wire `kind` and message key are the owner's, so owner scoping is consistent with what the stream is keyed by |
 | [`streaming/membership-owner-where`](../../examples/recipes/streaming/membership-owner-where/config.yaml) | `where` on a membership stream reads the **owner** kind's `constant`-class properties through the same parent lookup — element fields are not predicate-addressable at all (a key naming one is read as an owner property and fails the constant-class gate). Drop granularity is the whole interval |
 
 **Debezium format (`--fmt debezium`)**

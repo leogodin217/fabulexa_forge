@@ -29,7 +29,7 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.corrupters.operations.mutate_cells import MutateCellsCorrupter
 from fabulexa_forge.corrupters.state import CorruptState, OperationOutcome
 from fabulexa_forge.errors import CorruptError, CorruptValidationError
-from fabulexa_forge.reader.sidecar import BranchEntry, RecordRoles, Sidecar, TableSpec
+from fabulexa_forge.reader.sidecar import BranchEntry, Sidecar, TableSpec
 
 from .._helpers import column_spec, table_spec, working_table
 
@@ -181,7 +181,6 @@ def _history_row(
 
 def _sidecar(
     *,
-    record_roles: RecordRoles | None = None,
     enum_domains: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None,
 ) -> Sidecar:
     return Sidecar(
@@ -195,7 +194,7 @@ def _sidecar(
         types={},
         lifecycles={},
         engine_kinds={},
-        record_roles=record_roles,
+        record_roles=None,
         sub_type_columns=None,
         presentation_keys_raw=None,
         row_census=None,
@@ -499,45 +498,6 @@ def test_untracked_prop_declares_beyond_c1_c12() -> None:
     assert outcome.defects[0].impact == ("beyond-c1-c12",)
 
 
-def test_sentinel_actor_type_undeclared_subtype_declares_c12() -> None:
-    state = _state(actor_rows=[_actor_row(record_id="a1", actor_type="doctor")])
-    roles = RecordRoles(_registry={"actor": {"doctor": "dimension", "nurse": "fact"}})
-    mutation = MutationSentinel(kind="sentinel", value="ghost")
-    outcome = _apply(
-        state,
-        "records__actor",
-        ["prop__actor_type"],
-        mutation,
-        sidecar_obj=_sidecar(record_roles=roles),
-    )
-    assert outcome.defects[0].impact == ("C12",)
-
-
-def test_sentinel_actor_type_undeclared_and_tracked_declares_union() -> None:
-    state = _state(
-        actor_rows=[_actor_row(record_id="a1", actor_type="doctor")],
-        history_rows=[
-            _history_row(
-                kind="actor",
-                record_id="a1",
-                property_="actor_type",
-                sim_time=10,
-                value="doctor",
-            )
-        ],
-    )
-    roles = RecordRoles(_registry={"actor": {"doctor": "dimension", "nurse": "fact"}})
-    mutation = MutationSentinel(kind="sentinel", value="ghost")
-    outcome = _apply(
-        state,
-        "records__actor",
-        ["prop__actor_type"],
-        mutation,
-        sidecar_obj=_sidecar(record_roles=roles),
-    )
-    assert set(outcome.defects[0].impact) == {"C6", "C12"}
-
-
 _ACTOR_TYPE_DOMAIN = {"actor": {"actor_type": ("doctor", "nurse")}}
 
 
@@ -596,19 +556,6 @@ def test_unregistered_column_declares_no_c16() -> None:
         ["prop__name"],
         MutationSentinel(kind="sentinel", value="ghost"),
         sidecar_obj=_sidecar(enum_domains=_ACTOR_TYPE_DOMAIN),
-    )
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
-
-
-def test_record_roles_absent_means_no_c12() -> None:
-    state = _state(actor_rows=[_actor_row(record_id="a1", actor_type="doctor")])
-    mutation = MutationSentinel(kind="sentinel", value="ghost")
-    outcome = _apply(
-        state,
-        "records__actor",
-        ["prop__actor_type"],
-        mutation,
-        sidecar_obj=_sidecar(record_roles=None),
     )
     assert outcome.defects[0].impact == ("beyond-c1-c12",)
 
@@ -1133,24 +1080,6 @@ def test_out_of_domain_empty_value_is_no_mutation() -> None:
 # ---------------------------------------------------------------------------
 # Impact (Phase 3)
 # ---------------------------------------------------------------------------
-
-
-def test_out_of_domain_on_actor_type_declares_c12_and_c16() -> None:
-    state = _state(actor_rows=[_actor_row(record_id="a1", actor_type="doctor")])
-    roles = RecordRoles(_registry={"actor": {"doctor": "dimension", "nurse": "fact"}})
-    sidecar_obj = _sidecar(
-        record_roles=roles,
-        enum_domains={"actor": {"actor_type": ("doctor", "nurse")}},
-    )
-    outcome = _apply(
-        state,
-        "records__actor",
-        ["prop__actor_type"],
-        MutationOutOfDomain(kind="out_of_domain"),
-        rng=_FixedSeed(0.0),
-        sidecar_obj=sidecar_obj,
-    )
-    assert outcome.defects[0].impact == ("C12", "C16")
 
 
 def test_resample_drawing_back_a_prior_corruption_heals_to_beyond_c1_c12() -> None:

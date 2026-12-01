@@ -20,11 +20,8 @@ horizon selection — once for the kind's own self key, once per
 each onto the state-at spine: the self key ahead of `id`, an edge key
 immediately after its own `prop__<p>` output column. A non-`record_id`
 election adds further joins onto the same spine (§ `_key_join_clauses`): the
-presentation-key resident for a `presentation_id` self election or a uniform
-`presentation_id` edge, and a per-population CASE relation
-(§ `_mixed_edge_relation_sql`) for an edge whose admitted target populations
-elect differing surfaces (only possible for an `exclude`d target kind — base
-never splits its own emitted tables). Every column is projected under
+presentation-key resident for a `presentation_id` self election or a
+`presentation_id` edge. Every column is projected under
 `spec.column_renames`. Base never uses the compile-indirection
 (`base_relations`) wrapping.
 
@@ -53,12 +50,11 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import KeySurface, RenderElection
+    from fabulexa_forge.config.models import RenderElection
     from fabulexa_forge.exporters.base.plan import BaseTableSpec, ReferenceKey
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import (
-    _sql_literal,
     render_date_parse_expr,
     render_decimal_expr,
     render_json_precision_expr,
@@ -78,7 +74,6 @@ from fabulexa_forge.derivations.state_at import (
 from fabulexa_forge.exporters.base.plan import _self_identity
 from fabulexa_forge.exporters.election import _presentation_key_sql, _record_index_sql
 from fabulexa_forge.reader.records_columns import structural_instant_columns
-from fabulexa_forge.reader.relations import build_records_relation_sql
 
 #: The `records__<kind>` name prefix a base spec's kind is read against.
 _RECORDS_PREFIX = "records__"
@@ -184,75 +179,6 @@ def _edge_value_alias(property_name: str) -> str:
     return f"_value_edge__{property_name}"
 
 
-def _mixed_edge_relation_sql(
-    sidecar: "Sidecar",
-    fork_path: str,
-    target_kind: str,
-    horizon_ns: int | None,
-    per_population: "tuple[tuple[str | None, KeySurface], ...]",
-) -> str:
-    """Compose one (record_id, rendered_value) VARCHAR relation for a
-    reference edge whose admitted target populations elect differing
-    surfaces (only possible for an `exclude`d target kind — base gates every
-    surviving kind's own populations uniform).
-
-    Reads the per-row population from the target's own records-spine
-    discriminator (never a fold after-image, per the doc's per-row
-    resolution rule) via a CASE keyed on `prop__<target_kind>_type`, each
-    arm sourcing its admitted population's elected surface: the target's own
-    `record_id` (verbatim, unaffected by horizon — the shipped record_id
-    posture), the record-index resident's value (horizon-bound,
-    digit-rendered), or the presentation-key resident's value
-    (horizon-bound). A target absent from the target kind's own records
-    relation (dangled sentinel) has no row in this relation at all, so the
-    consuming LEFT JOIN yields NULL — the doc's "unresolvable edge renders
-    NULL under a joined surface" posture, generalized to the mixed case.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch, from `require_single_branch`.
-        target_kind: The reference edge's target kind.
-        horizon_ns: The render's horizon selection.
-        per_population: The target kind's full declared domain, each with
-            its resolved election (`ReferenceKey.per_population`).
-
-    Returns:
-        A complete SELECT producing `(record_id, rendered_value)`, one row
-        per record of `target_kind`, `rendered_value` VARCHAR.
-
-    Raises:
-        TableNotFoundError: `records__<target_kind>` is absent (propagated).
-    """
-    records_sql = build_records_relation_sql(sidecar, fork_path, target_kind, {})
-    index_sql = _record_index_sql(sidecar, fork_path, target_kind, horizon_ns)
-    presentation_sql = _presentation_key_sql(
-        sidecar, fork_path, target_kind, horizon_ns
-    )
-    discriminator_column = f"{_PROP_PREFIX}{target_kind}_type"
-
-    arms: list[str] = []
-    for sub_type, surface in per_population:
-        assert sub_type is not None, "a mixed edge target is always sub-typed"
-        condition = f'"_rec"."{discriminator_column}" = {_sql_literal(sub_type)}'
-        if surface == "record_id":
-            value_expr = 'CAST("_rec"."record_id" AS VARCHAR)'
-        elif surface == "record_index":
-            value_expr = 'CAST("_idx"."record_index" AS VARCHAR)'
-        else:
-            value_expr = 'CAST("_pid"."presentation_id" AS VARCHAR)'
-        arms.append(f"WHEN {condition} THEN {value_expr}")
-    case_sql = "CASE " + " ".join(arms) + " END"
-
-    return (
-        f'SELECT "_rec"."record_id" AS "record_id", {case_sql} AS "rendered_value"'
-        f' FROM ({records_sql}) AS "_rec"'
-        f' LEFT JOIN ({index_sql}) AS "_idx"'
-        ' ON "_rec"."record_id" = "_idx"."record_id"'
-        f' LEFT JOIN ({presentation_sql}) AS "_pid"'
-        ' ON "_rec"."record_id" = "_pid"."record_id"'
-    )
-
-
 def _edge_value_join_sql(
     sidecar: "Sidecar",
     fork_path: str,
@@ -268,22 +194,14 @@ def _edge_value_join_sql(
         horizon_ns: The render's horizon selection.
 
     Returns:
-        None when `prop__<p>` renders verbatim (uniform record_id) or is
-        dropped (uniform record_index — no value join needed, the always-on
-        `<p>_key` join covers it); the presentation-key resident when the
-        admitted populations uniformly elect presentation_id; the mixed
-        per-row relation (§ `_mixed_edge_relation_sql`) otherwise.
+        None when `prop__<p>` renders verbatim (record_id) or is dropped
+        (record_index — no value join needed, the always-on `<p>_key` join
+        covers it); the presentation-key resident when the target kind
+        elects presentation_id.
     """
-    if not rk.value_column_shipped:
+    if rk.surface != "presentation_id":
         return None
-    surfaces = {surface for _, surface in rk.per_population}
-    if surfaces == {"record_id"}:
-        return None
-    if surfaces == {"presentation_id"}:
-        return _presentation_key_sql(sidecar, fork_path, rk.target_kind, horizon_ns)
-    return _mixed_edge_relation_sql(
-        sidecar, fork_path, rk.target_kind, horizon_ns, rk.per_population
-    )
+    return _presentation_key_sql(sidecar, fork_path, rk.target_kind, horizon_ns)
 
 
 def _key_join_clauses(
@@ -368,23 +286,19 @@ def _render_reference_value(
         out: The output column name.
         col_types: The owning kind's own declared column types (§ `_column_types`).
         identity: The state-at identity (`prop__<p>`), for the owner's own
-            CAST under a uniform record_id election.
+            CAST under a record_id election.
 
     Returns:
-        `CAST("_base"."prop__<p>" AS <type>) AS "<out>"` under a uniform
-        record_id election (verbatim, unaffected); `"<alias>"."presentation_id"`
-        joined and CAST to `rk.rendered_type` under a uniform presentation_id
-        election; `"<alias>"."rendered_value"` (already `rk.rendered_type` —
-        VARCHAR) under any other admitted mix.
+        `CAST("_base"."prop__<p>" AS <type>) AS "<out>"` under a record_id
+        election (verbatim, unaffected); `"<alias>"."presentation_id"`
+        joined and CAST to `rk.rendered_type` under a presentation_id
+        election.
     """
-    surfaces = {surface for _, surface in rk.per_population}
-    if surfaces == {"record_id"}:
+    if rk.surface == "record_id":
         qualified = f'"_base"."{identity}"'
         return f'CAST({qualified} AS {col_types[identity]}) AS "{out}"'
     alias = _edge_value_alias(rk.property_name)
-    if surfaces == {"presentation_id"}:
-        return f'CAST("{alias}"."presentation_id" AS {rk.rendered_type}) AS "{out}"'
-    return f'"{alias}"."rendered_value" AS "{out}"'
+    return f'CAST("{alias}"."presentation_id" AS {rk.rendered_type}) AS "{out}"'
 
 
 def _render_elected_column(
@@ -460,15 +374,15 @@ def build_base_render_sql(
     `spec.render`, which reads its elected typed rendering
     (§ `_render_elected_column` — `date_parse` / `instant` / `decimal` /
     `json_precision`) instead, and a `prop__<p>` reference column whose
-    admitted target populations elect a non-uniform-record_id surface, which
-    reads its elected-surface join instead (§ `_render_reference_value` —
+    target kind elects presentation_id, which reads its elected-surface join
+    instead (§ `_render_reference_value` —
     takes priority over a `render` entry, mirroring source's precedent).
     Composes the record-index resident
     at the same horizon selection (invariant 3) and `LEFT JOIN`s it in: once
     for the kind's own self key (always), once per `spec.reference_keys`
     entry for its always-on `<p>_key`; under a non-`record_id` election it
     also joins the elected-surface relations spec's identity_surface and each
-    edge's per_population resolve (§ `_key_join_clauses`). The self id-space
+    edge's surface resolve (§ `_key_join_clauses`). The self id-space
     slot follows the doc's self-column table: `record_id` (unchanged
     verbatim, ahead of `id`), `presentation_id` (the elected value in the id
     slot, the standalone payload column absorbed), or `record_index` (the
@@ -532,7 +446,7 @@ def build_base_render_sql(
                 render_anchor_temporal_expr(anchor, qualified, out, render)
             )
         elif rk is not None:
-            # A dropped value column (uniform record_index target election)
+            # A dropped value column (record_index target election)
             # emits no SELECT part at all — the always-on `<p>_key` below is
             # unaffected and still ships.
             if rk.value_column_shipped:

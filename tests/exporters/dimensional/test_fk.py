@@ -3,19 +3,6 @@
 Verifies via:reference (single-hop, multi-hop, ambiguous, path hint, no path)
 and via:membership (inferred table, inferred member_field, where predicate,
 NULL rows, ambiguous). Also verifies FkTargetIsDim and history-grain FK NULL.
-
-The target_key=presentation_id subsumption case was rewritten for the
-key-election sprint's Phase 6: the shipped column-presence check the old
-`test_target_key_presentation_id_missing_column_raises` exercised is gone
-from `fk.py`, subsumed by the statically-earlier registry-membership check
-over the destination dim's (possibly discriminator-filtered) source
-population set — `test_target_key_presentation_id_undeclared_population_raises`
-below exercises that check directly. The other target_key=presentation_id
-("surrogate") tests are unaffected: they target a flat kind, whose
-population set carries no discriminator to filter, so the registry-
-membership check never runs for them (`dim_population_sub_types` is the
-empty tuple) and they still surface the target table's own column-presence
-failure via the presentation-key derivation.
 """
 
 from __future__ import annotations
@@ -26,10 +13,7 @@ from typing import Literal
 import pytest
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
-    enum_options,
     identity_column,
-    key_space,
-    partition_key,
     prop_column,
     write_emit,
 )
@@ -43,10 +27,9 @@ from fabulexa_forge.config.models import (
     SourceDecl,
     TableDecl,
 )
-from fabulexa_forge.errors import ElectionPresentationUndeclared, ExportError
+from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.dimensional.fk import check_fk_slice_only
-from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -1428,271 +1411,6 @@ def test_membership_on_grain_surrogate(tmp_path: Path) -> None:
     assert set(rows["actor_id"]) == {"PAT_001", "PAT_002"}
 
 
-# Sub-typed actor (consultant/nurse), presentation_id declared for
-# consultant only — the subsumption posture's target fixture: the shipped
-# `target_key: presentation_id` column-presence check is gone (`fk.py` no
-# longer looks at the target table's columns at all); an explicit
-# `target_key: presentation_id` over a discriminator-filtered dim restricts
-# to the dim's population set, and an undeclared population inside that set
-# fails the statically-earlier registry-membership check instead
-# (`ElectionPresentationUndeclared`), never a data read.
-_SUBTYPED_ACTOR_COLUMNS = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "VARCHAR"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__actor_type", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
-
-_CONSULTANT_ONLY_PRESENTATION_KEYS: dict[str, object] = {
-    "actor": {
-        "sub_types": {
-            "consultant": partition_key(
-                key_space("counter", prefix="CONS_", width=3, start=1)
-            )
-        },
-        "unique_within": "emit",
-        "branch_stable": False,
-        "slice_stable": False,
-    }
-}
-
-
-def build_subtyped_actor_emit(tmp_path: Path) -> Path:
-    """actor: a001 consultant (presentation_id declared), a002 nurse
-    (presentation_id undeclared in the registry); journey_instance
-    references actor (the FK's anchor)."""
-    import duckdb
-
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__actor", _SUBTYPED_ACTOR_COLUMNS))
-    conn.execute(_create_ddl("records__journey_instance", _JOURNEY_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "a001", "CONS_001", 10, True, 10, 0, "consultant"],
-    )
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "a002", None, 10, True, 10, 1, "nurse"],
-    )
-    conn.execute(
-        'INSERT INTO "records__journey_instance" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "j001", 20, True, 20, 0, "a002", 1],
-    )
-    conn.close()
-
-    write_emit(
-        tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor", "records", _SUBTYPED_ACTOR_COLUMNS, 2, "actor"
-            ),
-            _table_spec(
-                "records__journey_instance",
-                "records",
-                _JOURNEY_COLUMNS,
-                1,
-                "journey_instance",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
-        extra={
-            "enum_domains": {
-                "actor": {"actor_type": enum_options("consultant", "nurse")}
-            },
-            "presentation_keys": _CONSULTANT_ONLY_PRESENTATION_KEYS,
-        },
-    )
-    return tmp_path
-
-
-def test_target_key_presentation_id_undeclared_population_raises(
-    tmp_path: Path,
-) -> None:
-    """target_key=presentation_id over a nurse-filtered (discriminator-
-    filtered, proper-subset) dim raises ElectionPresentationUndeclared —
-    nurse carries no presentation_keys registry entry."""
-    emit_dir = build_subtyped_actor_emit(tmp_path)
-    with open_emit(emit_dir) as emit:
-        config = DimensionalConfig(
-            tables=[
-                TableDecl(
-                    name="dim_actor_nurse",
-                    role="dim",
-                    scd="type1",
-                    key=["record_id"],
-                    source=SourceDecl(
-                        grain="records",
-                        kind="actor",
-                        filter={"prop__actor_type": "nurse"},
-                    ),
-                    columns=[_from_col("record_id", "record_id")],
-                ),
-                _fact(
-                    "fact_journey",
-                    "records",
-                    "journey_instance",
-                    [
-                        _from_col("record_id", "record_id"),
-                        _fk_col(
-                            "actor_id",
-                            "dim_actor_nurse",
-                            "reference",
-                            target_key="presentation_id",
-                        ),
-                    ],
-                ),
-            ]
-        )
-        with pytest.raises(ElectionPresentationUndeclared):
-            build_query_specs(
-                emit,
-                config,
-                None,
-                None,
-                notice_sink=discard_notice_sink,
-                base_relations=None,
-                tables=None,
-            )
-
-
-# ---------------------------------------------------------------------------
-# List-filtered dim source population: FK closure over a subset
-# ---------------------------------------------------------------------------
-
-_THREE_SUBTYPE_ACTOR_COLUMNS = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__actor_type", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
-
-
-def build_three_subtype_actor_emit(tmp_path: Path) -> Path:
-    """actor split consultant/registrar/nurse; journey_instance references
-    one actor each. a1 consultant, a2 registrar, a3 nurse; j1 -> a1
-    (in-set), j2 -> a2 (in-set), j3 -> a3 (out-of-set for a
-    consultant+registrar list filter)."""
-    import duckdb
-
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__actor", _THREE_SUBTYPE_ACTOR_COLUMNS))
-    conn.execute(_create_ddl("records__journey_instance", _JOURNEY_COLUMNS))
-    for record_id, index, actor_type in (
-        ("a1", 0, "consultant"),
-        ("a2", 1, "registrar"),
-        ("a3", 2, "nurse"),
-    ):
-        conn.execute(
-            'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-            ["trunk", record_id, 10, True, 10, index, actor_type],
-        )
-    for record_id, index, actor_id in (
-        ("j1", 0, "a1"),
-        ("j2", 1, "a2"),
-        ("j3", 2, "a3"),
-    ):
-        conn.execute(
-            'INSERT INTO "records__journey_instance" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-            ["trunk", record_id, 20, True, 20, index, actor_id, index],
-        )
-    conn.close()
-
-    write_emit(
-        tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor", "records", _THREE_SUBTYPE_ACTOR_COLUMNS, 3, "actor"
-            ),
-            _table_spec(
-                "records__journey_instance",
-                "records",
-                _JOURNEY_COLUMNS,
-                3,
-                "journey_instance",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
-        extra={
-            "enum_domains": {
-                "actor": {
-                    "actor_type": enum_options("consultant", "registrar", "nurse")
-                }
-            },
-        },
-    )
-    return tmp_path
-
-
-def test_list_filtered_dim_fk_in_set_resolves_out_of_set_null(tmp_path: Path) -> None:
-    """A dim filtered to `["consultant", "registrar"]`, under an elected
-    non-record_id surface, restricts the FK's identity relation to that
-    subset: in-set owners (j1, j2) resolve, the out-of-set owner (j3, nurse)
-    resolves NULL — closure, no dangling reference."""
-    emit_dir = build_three_subtype_actor_emit(tmp_path)
-    config = DimensionalConfig(
-        tables=[
-            TableDecl(
-                name="dim_actor_clinical",
-                role="dim",
-                scd="type1",
-                key=["actor_index"],
-                source=SourceDecl(
-                    grain="records",
-                    kind="actor",
-                    filter={"prop__actor_type": ["consultant", "registrar"]},
-                ),
-                columns=[_from_col("actor_index", "record_index")],
-            ),
-            _fact(
-                "fact_journey",
-                "records",
-                "journey_instance",
-                [
-                    _from_col("record_id", "record_id"),
-                    _fk_col("actor_id", "dim_actor_clinical", "reference"),
-                ],
-            ),
-        ]
-    )
-    with open_emit(emit_dir) as emit:
-        election = resolve_election(
-            emit.sidecar,
-            {"actor": {"consultant": "record_index", "registrar": "record_index"}},
-        )
-        specs = build_query_specs(
-            emit,
-            config,
-            None,
-            None,
-            notice_sink=discard_notice_sink,
-            base_relations=None,
-            election=election,
-            tables=None,
-        )
-        fact_spec = next(s for s in specs if s.table_name == "fact_journey")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
-
-    by_id = dict(zip(rows["record_id"], rows["actor_id"]))
-    assert by_id["j1"] == 0
-    assert by_id["j2"] == 1
-    assert by_id["j3"] is None
-
-
 # ---------------------------------------------------------------------------
 # Point-in-time membership FK tests — F7
 #
@@ -2852,10 +2570,7 @@ def test_two_membership_fks_on_one_table_do_not_collide(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _bare_sidecar(
-    tables: list[dict[str, object]],
-    enum_domains: dict[str, dict[str, list[str]]] | None = None,
-) -> Sidecar:
+def _bare_sidecar(tables: list[dict[str, object]]) -> Sidecar:
     """Build a minimal Sidecar (no DuckDB) for check_fk_slice_only unit tests."""
     raw: dict[str, object] = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
@@ -2865,11 +2580,6 @@ def _bare_sidecar(
         "lifecycles": {},
         "engine_kinds": {},
     }
-    if enum_domains is not None:
-        raw["enum_domains"] = {
-            kind: {prop: enum_options(*values) for prop, values in props.items()}
-            for kind, props in enum_domains.items()
-        }
     return Sidecar.from_raw(raw)
 
 
@@ -2957,60 +2667,6 @@ def test_fk_reference_hop_pathfound_refuses_slice_only() -> None:
             target_kind="actor",
             sidecar=sidecar,
         )
-
-
-def test_fk_reference_hop_exempt_discriminator_passes() -> None:
-    """A reference hop landing on the exempt discriminator passes at any class.
-
-    The carve-out is mechanical and identical on every surface: even a hop
-    column shaped as the owning kind's discriminator (prop__<kind>_type) with
-    a non-empty subtype_values is exempt regardless of its declared class.
-    """
-    sidecar = _bare_sidecar(
-        [
-            _records_table(
-                "records__journey_instance",
-                "journey_instance",
-                [
-                    identity_column("record_id", "VARCHAR"),
-                    prop_column(
-                        "prop__journey_instance_type",
-                        "VARCHAR",
-                        history_tracked=False,
-                        temporal_class="slice_only",
-                        references="actor",
-                    ),
-                ],
-            ),
-            _records_table(
-                "records__actor", "actor", [identity_column("record_id", "VARCHAR")]
-            ),
-        ],
-        enum_domains={"journey_instance": {"journey_instance_type": ["a", "b"]}},
-    )
-    tbl = _fact(
-        "fact_journey",
-        "records",
-        "journey_instance",
-        [
-            _from_col("record_id", "record_id"),
-            _fk_col(
-                "actor_id",
-                "dim_actor",
-                "reference",
-                path=["prop__journey_instance_type"],
-            ),
-        ],
-    )
-    col = tbl.columns[1]
-    check_fk_slice_only(
-        col_decl=col,
-        table_decl=tbl,
-        source_grain="records",
-        anchor_kind="journey_instance",
-        target_kind="actor",
-        sidecar=sidecar,
-    )  # must not raise
 
 
 def test_fk_membership_member_path_hop_refuses_slice_only() -> None:

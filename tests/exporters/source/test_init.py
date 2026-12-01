@@ -1,18 +1,9 @@
 """Tests for `exporters.source.init.generate_source_init_config`.
 
 Covers:
-- One state table per population: name verbatim `<kind>` for a flat kind;
-  one stub per declared sub-type (`<kind>_<sub_type>`, `sub_types:
-  [<sub_type>]`) for a sub-typed kind -- `init`'s default split -- with a
-  header comment naming the full domain and a commented combine-alternative
-  after the last sub-type's stub.
-- One junction per membership table, named `<K>_<p>` for a flat owner; one
-  stub per declared sub-type (`<K>_<sub_type>_<p>`, `sub_types:
-  [<sub_type>]`) for a sub-typed owner, with a commented combine-alternative
-  after the last stub -- mirroring the state-table split.
-- Membership event-source entries: one commented entry per declared
-  sub-type, carrying `sub_types: [<sub_type>]`; uncommenting the full set
-  still parses and plans clean.
+- One state table per kind, name verbatim `<kind>`.
+- One junction per membership table, named `<K>_<p>`.
+- No `where` is ever proposed.
 - The `versions` events stub: one active source per tracked-property kind,
   membership sources and lifecycle-only kinds appended commented-out.
 - No tracked property anywhere -> the events stub is fully commented, with
@@ -20,16 +11,15 @@ Covers:
 - A name collision (underscore-bearing identifiers) comments out the later
   proposal with a collision note; the emitted config still parses and plans
   clean.
-- The `keys:` proposal: uniform `record_index` active for every population,
-  with `record_id` always and `presentation_id` (only where registry-declared)
-  offered as commented alternatives -- shape (scalar vs. per-sub-type map)
-  follows whether >= 1 sub-type is declared, never the active values, and
-  the retired degradation mechanism never emits `NOTE: ElectionUnionUnsafe`.
+- The `keys:` proposal: `record_index` active for every kind, with
+  `record_id` offered as a commented alternative.
+- `init` documentation annotations: the `# Scenario:` block, and a
+  documented candidate still plans clean.
 - Non-exempt `slice_only` columns are never proposed; one notice each.
 - An emit predating `history_tracked` -> `SourceHistoryTrackedRequired`; an
   incoherent `presentation_keys` block -> `PresentationKeysInvalidError`.
 - Round-trip: generated YAML -> `load_export_config` -> `build_source_plan`
-  clean, over an emit spanning both flat and sub-typed kinds.
+  clean.
 - Proposal order follows sidecar table declaration order; output
   deterministic across two runs.
 """
@@ -42,7 +32,6 @@ import duckdb
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
-    enum_options,
     identity_column,
     key_space,
     partition_key,
@@ -137,50 +126,17 @@ _UNTRACKED_FLAT_ROW: list[object] = ["trunk", "w1", 10, True, None, 10, 0, "Widg
 
 
 # ---------------------------------------------------------------------------
-# State tables: one per population -- split by default for a sub-typed kind,
-# with a commented combine-alternative
+# State tables: one per kind
 # ---------------------------------------------------------------------------
 
 
 def test_state_table_one_per_flat_kind_verbatim_name(tmp_path: Path) -> None:
-    """A flat kind proposes exactly `- name: <kind>\\n  kind: <kind>`."""
+    """A kind proposes exactly `- name: <kind>\\n  kind: <kind>`."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
     build_source_test_emit(emit_dir)
     content = _generate(emit_dir)
     assert "    - name: location\n      kind: location\n" in content
-
-
-def test_subtyped_kind_splits_per_subtype_with_combine_alternative(
-    tmp_path: Path,
-) -> None:
-    """A sub-typed kind proposes one live stub per declared sub-type, header
-    comment naming the full domain, with a commented combine-alternative
-    after the last one."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    build_source_test_emit(emit_dir)
-    content = _generate(emit_dir)
-    assert (
-        "    # kind 'actor' declares sub-types: consultant, nurse"
-        " (one table per sub-type below)\n"
-        "    - name: actor_consultant\n"
-        "      kind: actor\n"
-        "      sub_types: [consultant]\n" in content
-    )
-    assert (
-        "    - name: actor_nurse\n"
-        "      kind: actor\n"
-        "      sub_types: [nurse]\n"
-        "    # Combine alternative: one shared table across every declared"
-        " sub-type instead of the per-sub-type split above (valid when the"
-        " sub-types share an identical column set)\n"
-        "    # - name: actor\n"
-        "    #   kind: actor\n" in content
-    )
-    # The active proposals are the split stubs; the combine alternative never
-    # uncomments a live '- name: actor' entry.
-    assert "\n    - name: actor\n" not in content
 
 
 # ---------------------------------------------------------------------------
@@ -201,10 +157,10 @@ def test_junction_named_owner_kind_property(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Sub-typed owner membership estate (Phase 4)
+# Owner membership estate
 # ---------------------------------------------------------------------------
 
-_SUBTYPED_TRACKED_ACTOR_COLUMNS: list[dict[str, object]] = [
+_TRACKED_ACTOR_COLUMNS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
     {"name": "created_sim_time", "type": "BIGINT"},
@@ -213,23 +169,11 @@ _SUBTYPED_TRACKED_ACTOR_COLUMNS: list[dict[str, object]] = [
     {"name": "last_mutation_sim_time", "type": "BIGINT"},
     identity_column("record_index", "BIGINT"),
     prop_column(
-        "prop__actor_type", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
         "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
     ),
 ]
 
-_SUBTYPED_TRACKED_ACTOR_ROW: list[object] = [
-    "trunk",
-    "a1",
-    10,
-    True,
-    10,
-    0,
-    "consultant",
-    "on-duty",
-]
+_TRACKED_ACTOR_ROW: list[object] = ["trunk", "a1", 10, True, 10, 0, "on-duty"]
 
 _OWNER_MEMBERSHIP_COLUMNS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
@@ -240,18 +184,17 @@ _OWNER_MEMBERSHIP_COLUMNS: list[dict[str, object]] = [
 ]
 
 
-def _build_subtyped_owner_membership_emit(tmp_path: Path) -> Path:
-    """A sub-typed `actor` owner (consultant/nurse, itself tracked, so the
-    events block stays live) plus a `membership__actor__team` table it owns
-    -- the sub-typed membership estate `init` splits per sub-type."""
+def _build_owner_membership_emit(tmp_path: Path) -> Path:
+    """A tracked `actor` owner (so the events block stays live) plus a
+    `membership__actor__team` table it owns."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
     conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    conn.execute(_create_ddl("records__actor", _SUBTYPED_TRACKED_ACTOR_COLUMNS))
+    conn.execute(_create_ddl("records__actor", _TRACKED_ACTOR_COLUMNS))
     conn.execute(_create_ddl("membership__actor__team", _OWNER_MEMBERSHIP_COLUMNS))
     conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        _SUBTYPED_TRACKED_ACTOR_ROW,
+        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
+        _TRACKED_ACTOR_ROW,
     )
     conn.execute(
         'INSERT INTO "membership__actor__team" VALUES (?, ?, ?, NULL, ?)',
@@ -264,7 +207,7 @@ def _build_subtyped_owner_membership_emit(tmp_path: Path) -> Path:
             _table_spec(
                 "records__actor",
                 "records",
-                _SUBTYPED_TRACKED_ACTOR_COLUMNS,
+                _TRACKED_ACTOR_COLUMNS,
                 1,
                 record_kind="actor",
             ),
@@ -278,70 +221,13 @@ def _build_subtyped_owner_membership_emit(tmp_path: Path) -> Path:
             ),
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {
-                "actor": {"actor_type": enum_options("consultant", "nurse")}
-            }
-        },
     )
     return emit_dir
 
 
-def test_subtyped_owner_junction_splits_per_subtype_with_combine_alternative(
-    tmp_path: Path,
-) -> None:
-    """A sub-typed owner's membership table proposes one junction stub per
-    declared sub-type, named `<K>_<sub_type>_<p>` with `sub_types:
-    [<sub_type>]`; the last stub carries the commented combine-alternative."""
-    emit_dir = _build_subtyped_owner_membership_emit(tmp_path)
-    content = _generate(emit_dir)
-    assert (
-        "    - name: actor_consultant_team\n"
-        "      membership: {kind: actor, property: team}\n"
-        "      sub_types: [consultant]\n" in content
-    )
-    assert (
-        "    - name: actor_nurse_team\n"
-        "      membership: {kind: actor, property: team}\n"
-        "      sub_types: [nurse]\n"
-        "    # Combine alternative: one shared junction across every"
-        " declared sub-type instead of the per-sub-type split above"
-        " (valid when the sub-types share an identical column set)\n"
-        "    # - name: actor_team\n"
-        "    #   membership: {kind: actor, property: team}\n" in content
-    )
-    assert "\n    - name: actor_team\n" not in content
-
-
-def test_membership_event_source_entries_carry_subtypes(tmp_path: Path) -> None:
-    """Membership event-source entries: one commented entry per declared
-    sub-type, carrying `sub_types: [<sub_type>]`."""
-    emit_dir = _build_subtyped_owner_membership_emit(tmp_path)
-    content = _generate(emit_dir)
-    assert (
-        "      # - membership: {kind: actor, property: team}\n"
-        "      #   sub_types: [consultant]\n"
-        "      # - membership: {kind: actor, property: team}\n"
-        "      #   sub_types: [nurse]\n" in content
-    )
-
-
-def test_uncommenting_membership_event_sources_plans_clean(tmp_path: Path) -> None:
-    """Uncommenting the full per-sub-type membership event-source set stays
-    plan-clean: the entries share the default item-type `actor.team` under
-    the extended sharing exception, and their both-declared disjoint
-    `sub_types` satisfy the overlap gate."""
-    emit_dir = _build_subtyped_owner_membership_emit(tmp_path)
-    content = _generate(emit_dir)
-    uncommented = content.replace("# - membership:", "- membership:").replace(
-        "#   sub_types:", "  sub_types:"
-    )
-    _assert_round_trip_plans_clean(emit_dir, uncommented, tmp_path)
-
-
 def test_no_where_ever_proposed(tmp_path: Path) -> None:
     """No `where` key is ever proposed anywhere in `init` output."""
-    emit_dir = _build_subtyped_owner_membership_emit(tmp_path)
+    emit_dir = _build_owner_membership_emit(tmp_path)
     content = _generate(emit_dir)
     assert "where" not in content
 
@@ -460,324 +346,9 @@ def test_name_collision_comments_out_later_proposal(tmp_path: Path) -> None:
     _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
 
 
-def _build_subtyped_junction_collision_emit(tmp_path: Path) -> Path:
-    """A flat kind literally named `actor_consultant_team` declared before the
-    sub-typed `actor` owner's `membership__actor__team` table -- collides with
-    the per-sub-type junction stub for the `consultant` sub-type (auto-derived
-    name `actor_consultant_team`)."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    flat_cols = _UNTRACKED_FLAT_COLUMNS
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    conn.execute(_create_ddl("records__actor_consultant_team", flat_cols))
-    conn.execute(_create_ddl("records__actor", _SUBTYPED_TRACKED_ACTOR_COLUMNS))
-    conn.execute(_create_ddl("membership__actor__team", _OWNER_MEMBERSHIP_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__actor_consultant_team" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "w1", 10, True, 10, 0, "Widget"],
-    )
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        _SUBTYPED_TRACKED_ACTOR_ROW,
-    )
-    conn.execute(
-        'INSERT INTO "membership__actor__team" VALUES (?, ?, ?, NULL, ?)',
-        ["trunk", "a1", 10, "front"],
-    )
-    conn.close()
-    write_emit(
-        emit_dir,
-        tables=[
-            _table_spec(
-                "records__actor_consultant_team",
-                "records",
-                flat_cols,
-                1,
-                record_kind="actor_consultant_team",
-            ),
-            _table_spec(
-                "records__actor",
-                "records",
-                _SUBTYPED_TRACKED_ACTOR_COLUMNS,
-                1,
-                record_kind="actor",
-            ),
-            _table_spec(
-                "membership__actor__team",
-                "membership",
-                _OWNER_MEMBERSHIP_COLUMNS,
-                1,
-                record_kind="actor",
-                property_name="team",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {
-                "actor": {"actor_type": enum_options("consultant", "nurse")}
-            }
-        },
-    )
-    return emit_dir
-
-
-def test_subtyped_junction_name_collision_comments_out_proposal(
-    tmp_path: Path,
-) -> None:
-    """A sub-typed owner's per-sub-type junction stub can itself collide with
-    an earlier proposal; the commented fallback still carries the stub's own
-    `sub_types` line."""
-    emit_dir = _build_subtyped_junction_collision_emit(tmp_path)
-    content = _generate(emit_dir)
-    assert (
-        "    - name: actor_consultant_team\n      kind: actor_consultant_team\n"
-        in content
-    )
-    assert (
-        "    # NOTE: name 'actor_consultant_team' collides with an earlier"
-        " proposal above; rename one before uncommenting\n"
-        "    # - name: actor_consultant_team\n"
-        "    #   membership: {kind: actor, property: team}\n"
-        "    #   sub_types: [consultant]\n" in content
-    )
-    _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
-
-
 # ---------------------------------------------------------------------------
-# `keys:` proposal — uniform record_index active, resolvability alternatives
+# `keys:` proposal — record_index active, resolvability alternatives
 # ---------------------------------------------------------------------------
-
-
-_SUBTYPED_ACTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "BIGINT"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__actor_type", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
-
-_SUBTYPED_ACTOR_ROW: list[object] = [
-    "trunk",
-    "a1",
-    1,
-    10,
-    True,
-    None,
-    10,
-    0,
-    "driver",
-    "Alice",
-]
-
-
-def _build_subtyped_actor_emit(
-    tmp_path: Path, sub_types: list[str], presentation_keys: dict[str, object] | None
-) -> Path:
-    """A sub-typed `actor` kind, with an optional `presentation_keys` block."""
-    extra: dict[str, object] = {
-        "enum_domains": {"actor": {"actor_type": enum_options(*sub_types)}},
-    }
-    if presentation_keys is not None:
-        extra["presentation_keys"] = presentation_keys
-    return _flat_records_emit(
-        tmp_path, "actor", _SUBTYPED_ACTOR_COLUMNS, _SUBTYPED_ACTOR_ROW, extra=extra
-    )
-
-
-_ACTOR_PARTIAL_KEYS: dict[str, object] = {
-    "actor": {
-        "sub_types": {
-            "driver": partition_key(
-                key_space("record_index", prefix="DRV_", width=4, start=0)
-            ),
-            "bus": partition_key(
-                key_space("record_index", prefix="BUS_", width=4, start=0)
-            ),
-        },
-        "unique_within": "branch",
-        "branch_stable": True,
-        "slice_stable": True,
-    }
-}
-
-
-def test_registry_partial_declaration_proposes_per_subtype_dict(tmp_path: Path) -> None:
-    """`driver`/`bus` declared and `ride` undeclared: the uniform
-    `record_index` active election still proposes a per-sub-type dict (shape
-    follows the alternatives, not the active values); only driver/bus offer
-    the `presentation_id` alternative."""
-    emit_dir = _build_subtyped_actor_emit(
-        tmp_path, ["driver", "bus", "ride"], _ACTOR_PARTIAL_KEYS
-    )
-    content = _generate(emit_dir)
-    assert (
-        "keys:\n"
-        "  actor:\n"
-        "    # NOTE: an uncommented alternative below SWAPS the active line"
-        " for this population -- delete the active line, don't just uncomment\n"
-        "    # driver: record_id\n"
-        "    # driver: presentation_id\n"
-        "    driver: record_index\n"
-        "    # NOTE: an uncommented alternative below SWAPS the active line"
-        " for this population -- delete the active line, don't just uncomment\n"
-        "    # bus: record_id\n"
-        "    # bus: presentation_id\n"
-        "    bus: record_index\n"
-        "    # NOTE: an uncommented alternative below SWAPS the active line"
-        " for this population -- delete the active line, don't just uncomment\n"
-        "    # ride: record_id\n"
-        "    ride: record_index\n" in content
-    )
-    assert "# ride: presentation_id" not in content
-    _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
-
-
-_ORDER_REFERENCING_ACTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__actor_id",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-        references="actor",
-    ),
-    identity_column("ref_index__actor_id", "BIGINT"),
-]
-
-#: `driver`/`bus` both declare a bare (empty-prefix) `counter` key space --
-#: pairwise-unsafe under a uniform `presentation_id` election.
-_ACTOR_BARE_COUNTER_KEYS: dict[str, object] = {
-    "actor": {
-        "sub_types": {
-            "driver": partition_key(key_space("counter", prefix="", width=3, start=1)),
-            "bus": partition_key(key_space("counter", prefix="", width=3, start=1)),
-        },
-        "branch_stable": False,
-        "slice_stable": False,
-    }
-}
-
-
-def _build_subtyped_actor_with_referencing_order_emit(tmp_path: Path) -> Path:
-    """A sub-typed `actor` (driver/bus, bare/ambiguous counter prefixes) plus
-    an `order` table referencing it -- the edge gate needs a referencing
-    column to gate actor's election against, mirroring dimensional's
-    `build_actor_with_referencing_booking_emit`."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    conn.execute(_create_ddl("records__actor", _SUBTYPED_ACTOR_COLUMNS))
-    conn.execute(_create_ddl("records__order", _ORDER_REFERENCING_ACTOR_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "a1", 1, 10, True, None, 10, 0, "driver", "Alice"],
-    )
-    conn.execute(
-        'INSERT INTO "records__order" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "o1", 10, True, None, 10, 0, "a1", 0],
-    )
-    conn.close()
-    write_emit(
-        emit_dir,
-        tables=[
-            _table_spec(
-                "records__actor",
-                "records",
-                _SUBTYPED_ACTOR_COLUMNS,
-                1,
-                record_kind="actor",
-            ),
-            _table_spec(
-                "records__order",
-                "records",
-                _ORDER_REFERENCING_ACTOR_COLUMNS,
-                1,
-                record_kind="order",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {"actor": {"actor_type": enum_options("driver", "bus")}},
-            "presentation_keys": _ACTOR_BARE_COUNTER_KEYS,
-        },
-    )
-    return emit_dir
-
-
-def test_referencing_column_proposes_clean_no_degradation(tmp_path: Path) -> None:
-    """`order.prop__actor_id` references the sub-typed `actor` kind: driver
-    and bus both declaring pairwise-unsafe bare counters proposes the uniform
-    `record_index` map cleanly -- the degradation mechanism is retired, so no
-    `NOTE: ElectionUnionUnsafe` comment appears anywhere in the proposal."""
-    emit_dir = _build_subtyped_actor_with_referencing_order_emit(tmp_path)
-    content = _generate(emit_dir)
-    assert "ElectionUnionUnsafe" not in content
-    assert (
-        "keys:\n"
-        "  actor:\n"
-        "    # NOTE: an uncommented alternative below SWAPS the active line"
-        " for this population -- delete the active line, don't just uncomment\n"
-        "    # driver: record_id\n"
-        "    # driver: presentation_id\n"
-        "    driver: record_index\n" in content
-    )
-    _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
-
-
-_ACTOR_FULL_KEYS: dict[str, object] = {
-    "actor": {
-        "sub_types": {
-            "driver": partition_key(
-                key_space("record_index", prefix="DRV_", width=4, start=0)
-            ),
-            "bus": partition_key(
-                key_space("record_index", prefix="BUS_", width=4, start=0)
-            ),
-        },
-        "unique_within": "branch",
-        "branch_stable": True,
-        "slice_stable": True,
-    }
-}
-
-
-def test_registry_full_declaration_still_proposes_per_subtype_map(
-    tmp_path: Path,
-) -> None:
-    """Every declared sub-type still proposes the per-sub-type map -- shape
-    never collapses to scalar once >= 1 sub-type is declared, independent of
-    the `tables:` layout, which still splits one stub per sub-type."""
-    emit_dir = _build_subtyped_actor_emit(tmp_path, ["driver", "bus"], _ACTOR_FULL_KEYS)
-    content = _generate(emit_dir)
-    assert "keys:\n  actor:\n" in content
-    assert "keys:\n  actor: record_index\n" not in content
-    for sub_type in ("driver", "bus"):
-        assert f"    # {sub_type}: presentation_id\n    {sub_type}: record_index\n" in (
-            content
-        )
-    assert (
-        "    - name: actor_driver\n      kind: actor\n      sub_types: [driver]\n"
-        in content
-    )
-    assert (
-        "    - name: actor_bus\n      kind: actor\n      sub_types: [bus]\n" in content
-    )
-    _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
 
 
 def test_undeclared_registry_proposes_record_index(tmp_path: Path) -> None:
@@ -795,9 +366,8 @@ def test_undeclared_registry_proposes_record_index(tmp_path: Path) -> None:
 # `init` documentation annotations (documentation-channel Phase 6)
 # ---------------------------------------------------------------------------
 
-#: A sub-typed, tracked `vehicle` kind (car/truck) that owns a
-#: `passengers` membership table -- documented table descriptions on both,
-#: a partially-glossed sub-type domain (car glossed, truck not).
+#: A tracked `vehicle` kind that owns a `passengers` membership table --
+#: documented table descriptions on both.
 _DOCUMENTED_VEHICLE_COLUMNS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
@@ -806,12 +376,6 @@ _DOCUMENTED_VEHICLE_COLUMNS: list[dict[str, object]] = [
     {"name": "deactivated_at", "type": "BIGINT"},
     {"name": "last_mutation_sim_time", "type": "BIGINT"},
     identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__vehicle_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
     prop_column(
         "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
     ),
@@ -829,7 +393,7 @@ _DOCUMENTED_PASSENGERS_COLUMNS: list[dict[str, object]] = [
 def _build_documented_source_emit(
     tmp_path: Path, *, scenario_description: str | None
 ) -> Path:
-    """A documented, sub-typed `vehicle` owner with a `passengers` junction."""
+    """A documented `vehicle` owner with a `passengers` junction."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
     conn = duckdb.connect(str(emit_dir / "run.duckdb"))
@@ -839,8 +403,8 @@ def _build_documented_source_emit(
     )
     conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
     conn.execute(
-        'INSERT INTO "records__vehicle" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "veh1", 10, True, 10, 0, "car", "idle"],
+        'INSERT INTO "records__vehicle" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
+        ["trunk", "veh1", 10, True, 10, 0, "idle"],
     )
     conn.execute(
         'INSERT INTO "membership__vehicle__passengers" VALUES (?, ?, ?, NULL, ?)',
@@ -852,8 +416,6 @@ def _build_documented_source_emit(
         ["trunk", "vehicle", "veh1", "status", 10, "idle"],
     )
     conn.close()
-    car_option, truck_option = enum_options("car", "truck")
-    car_option["description"] = "A passenger car."
     vehicle_table = _table_spec(
         "records__vehicle",
         "records",
@@ -871,9 +433,7 @@ def _build_documented_source_emit(
         property_name="passengers",
     )
     passengers_table["description"] = "Passengers riding each vehicle."
-    extra: dict[str, object] = {
-        "enum_domains": {"vehicle": {"vehicle_type": [car_option, truck_option]}}
-    }
+    extra: dict[str, object] = {}
     if scenario_description is not None:
         extra["scenario_description"] = scenario_description
     write_emit(
@@ -903,26 +463,6 @@ def test_scenario_comment_absent_when_not_declared(tmp_path: Path) -> None:
     emit_dir = _build_documented_source_emit(tmp_path, scenario_description=None)
     content = _generate(emit_dir)
     assert "# Scenario:" not in content
-
-
-def test_table_description_annotates_state_and_junction_stubs(tmp_path: Path) -> None:
-    """Each state/junction stub carries its source table's description --
-    once per declared sub-type, plus once more on the trailing commented
-    combine-alternative."""
-    emit_dir = _build_documented_source_emit(tmp_path, scenario_description=None)
-    content = _generate(emit_dir)
-    assert content.count("    # Vehicles operating in the fleet.") == 3
-    assert content.count("    # Passengers riding each vehicle.") == 3
-
-
-def test_sub_type_gloss_on_state_and_junction_stubs(tmp_path: Path) -> None:
-    """A glossed sub-type value's `sub_types:` line carries the gloss; an
-    unglossed sub-type value's line carries none."""
-    emit_dir = _build_documented_source_emit(tmp_path, scenario_description=None)
-    content = _generate(emit_dir)
-    assert "sub_types: [car]  # A passenger car.\n" in content
-    assert "sub_types: [truck]\n" in content
-    assert "sub_types: [truck]  #" not in content
 
 
 def test_documented_proposal_plans_clean(tmp_path: Path) -> None:
@@ -1028,8 +568,8 @@ def test_incoherent_presentation_keys_raises(tmp_path: Path) -> None:
 
 
 def test_round_trip_flat_and_subtyped_kinds_plan_clean(tmp_path: Path) -> None:
-    """The full candidate — flat and sub-typed state tables, a junction, and
-    the events stub — loads and plans clean."""
+    """The full candidate — state tables, a junction, and the events stub —
+    loads and plans clean."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
     build_source_test_emit(emit_dir)
@@ -1050,12 +590,10 @@ def test_proposal_order_follows_sidecar_declaration_order(tmp_path: Path) -> Non
     ]
     assert names_in_order == [
         "visit",
-        "shift_day",
-        "shift_night",
+        "shift",
         "location",
         "order",
-        "actor_consultant",
-        "actor_nurse",
+        "actor",
         "visit_team",
     ]
 

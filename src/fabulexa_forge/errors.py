@@ -69,33 +69,16 @@ class RebaseInvalidRuntimeAnchor(RebaseError):
     """The sidecar start_datetime is not a parseable ISO-8601 tz-aware datetime."""
 
 
-class InitRequiresRecordRoles(ExporterError):
-    """`init` was run on an emit whose sidecar omits `record_roles`.
-
-    The candidate-config proposer reads warehouse role from the `record_roles`
-    registry and has no inference fallback. A sanitised emit carrying >= 1
-    records kind always carries the registry, so its absence is an error in the
-    input, not a degraded mode. Raised before any proposal is built.
-
-    A direct child of `ExporterError` (sibling of `ConfigError`, `ExportError`,
-    `ExportRuntimeError`, `RebaseError`, `IncrementalError`); deliberately NOT an
-    `ExportError`, since `init` runs no engine and reads no config. Caught by the
-    CLI's `(ReaderError, ExporterError)` handler.
-    """
-
-
 class StreamInitNothingToStream(ExporterError):
     """`init --mode streaming` was run against an emit with nothing to propose.
 
-    Raised either when the emit carries no records kind (and therefore no
-    membership table — an interval requires an owner record within the
-    slice), or when every sidecar-derived stream name is topic-illegal, so no
-    proposal survives live. A candidate config that cannot stream is not
-    proposed.
+    Raised when the emit carries no records kind (and therefore no membership
+    table — an interval requires an owner record within the slice). A
+    candidate config that cannot stream is not proposed.
 
-    A direct child of `ExporterError` (the `InitRequiresRecordRoles` posture:
-    `init` runs no engine and reads no config, so its failure is not an
-    `ExportError`). Caught by the CLI's `(ReaderError, ExporterError)` handler.
+    A direct child of `ExporterError`: `init` runs no engine and reads no
+    config, so its failure is not an `ExportError`. Caught by the CLI's
+    `(ReaderError, ExporterError)` handler.
     """
 
 
@@ -141,9 +124,10 @@ class ClockSpeedUnresolvable(ExporterError):
     fast/absent config with no `--speed`.
 
     A direct child of `ExporterError` (sibling of `ConfigError`, `ExportError`,
-    `ExportRuntimeError`, `RebaseError`, `IncrementalError`, `InitRequiresRecordRoles`);
-    deliberately NOT an `ExportError`, since clock resolution runs no engine and reads
-    no config, exactly as `InitRequiresRecordRoles` is placed. Caught by the CLI's
+    `ExportRuntimeError`, `RebaseError`, `IncrementalError`,
+    `StreamInitNothingToStream`); deliberately NOT an `ExportError`, since clock
+    resolution runs no engine and reads no config, exactly as
+    `StreamInitNothingToStream` is placed. Caught by the CLI's
     `(ReaderError, ExporterError)` funnel as exit 1.
     """
 
@@ -257,24 +241,12 @@ class SourceUnclassifiedColumn(ExportError):
 class SourceTableKindUnknown(ExportError):
     """A declared `kind` has no `records__<kind>` table in the sidecar.
 
-    Raised by `resolve_populations`, the shared population-set resolver
-    consumed by both `tables` entries and `events` sources. The message is
+    Raised by `check_kind_declared`, the shared kind-existence check consumed
+    by both `tables` entries and `events` sources. The message is
     prefixed with the declaring unit's label, verbatim — `table '<name>'`
     for a `tables` entry, `events source #<n>` (1-based, declaration order)
     for an `events` source.
     """
-
-
-class SourceTableSubTypeUnknown(ExportError):
-    """A declared `sub_types` entry names a value outside the kind's
-    discriminator domain. Owner-prefixed message, per
-    `SourceTableKindUnknown`."""
-
-
-class SourceSubTypesOnFlatKind(ExportError):
-    """A declaration gives `sub_types` for a kind with no discriminator
-    domain — a flat kind has no populations to address. Owner-prefixed
-    message, per `SourceTableKindUnknown`."""
 
 
 class SourceTableMembershipUnknown(ExportError):
@@ -302,16 +274,17 @@ class SourceColumnNotAddressable(ExportError):
 
 class SourceSliceOnlyRead(ExportError):
     """A declaration entry (`columns` / `rename` / `only` / `ignore`) names
-    a non-exempt `temporal_class: slice_only` column — the column carries
-    no deliverable value under the export-wide slice_only policy, so the
+    a `temporal_class: slice_only` column — the column carries no
+    deliverable value under the export-wide slice_only policy, so the
     reference is unsatisfiable rather than silently omitted."""
 
 
 class SourceEventSourceOverlap(ExportError):
-    """Two `events.sources` entries resolve overlapping population sets
-    (membership sources distinct by `(kind, property)`) — each population
-    may be audited by exactly one source, so the total event order stays
-    tie-free and no event is double-logged."""
+    """Two `events.sources` entries resolve overlapping populations
+    (records sources distinct by kind, membership sources by
+    `(kind, property)`) — each population may be audited by exactly one
+    source, so the total event order stays tie-free and no event is
+    double-logged."""
 
 
 class SourceWhereColumnUnresolved(ExportError):
@@ -327,12 +300,6 @@ class SourceWhereNotConstant(ExportError):
     `tracked` and `slice_only` each carry their own message variant, per
     doc § Business Rules. `where` keys are this rule's to refuse; the
     existing `SourceSliceOnlyRead` population does not extend to them."""
-
-
-class SourceWhereOnDiscriminator(ExportError):
-    """A `where` key names the subject kind's declared discriminator;
-    sub-type selection is `sub_types`' axis. Message per doc § Business
-    Rules."""
 
 
 class SourceWhereValueUncastable(ExportError):
@@ -366,50 +333,25 @@ class ElectionKindUnknown(ExportError):
     """A `keys` entry names a kind with no records table in the emit."""
 
 
-class ElectionSubTypeUnknown(ExportError):
-    """A `keys` map addresses a sub-type outside the kind's discriminator
-    domain, or addresses a flat kind with a map."""
-
-
 class ElectionPresentationUndeclared(ExportError):
-    """A population elects presentation_id without a presentation_keys
-    entry covering it — or a dimensional edge resolves presentation_id
-    (inherited or explicit) over a source population set with an
-    uncovered population."""
-
-
-class ElectionMixedIdentity(ExportError):
-    """An output table combines populations electing differing surfaces —
-    one table, one identity surface; refused at plan time, naming the
-    table and the (population, surface) pairs."""
-
-
-class ElectionUnionUnsafe(ExportError):
-    """Elected key spaces admit a value collision — among a uniform
-    presentation_id election's populations on one identity column, or
-    across a reference edge's admitted target mix."""
-
-
-class ElectionInheritanceAmbiguous(ExportError):
-    """A dimensional FK without an explicit `target_key` targets a dim
-    whose source population set carries more than one distinct election —
-    nothing coherent to inherit; names the edge and the differing
-    elections."""
+    """presentation_id is elected or published on a kind with no
+    presentation_keys claim — a `keys` election, a dimensional FK's
+    `target_key: presentation_id` (inherited or explicit), or a stream
+    publishing a non-elected presentation_id. Runs on every kind target."""
 
 
 class ElectionDimKeyDisagrees(ExportError):
     """A dimensional FK's resolved surface (inherited from the destination
-    dim's source population's election, with no explicit target_key
-    override) is not among the destination dim's declared key columns'
-    sources; names the dim, its key sources, and the elected surface."""
+    dim's source kind's election, with no explicit target_key override)
+    is not among the destination dim's declared key columns' sources;
+    names the dim, its key sources, and the elected surface."""
 
 
 class ElectedKeyDuplicate(ExportError):
     """The render-time uniqueness guard: over a composed identity
-    relation, restricted to the consuming population set, row count,
-    COUNT(DISTINCT record_id), and COUNT(DISTINCT elected value) are not
-    all equal, or an elected value is NULL; names the table or edge and
-    the surface."""
+    relation, row count, COUNT(DISTINCT record_id), and COUNT(DISTINCT
+    elected value) are not all equal, or an elected value is NULL; names the
+    table or edge and the surface."""
 
 
 class TemporalRenderRequiresAnchor(ExportError):
@@ -529,13 +471,6 @@ class StreamWhereNotConstant(ExportError):
     can select rows without making the event set time-dependent. Message:
     `"stream '{name}': where key '{key}' is not a constant-class property of
     kind '{kind}'"`."""
-
-
-class StreamWhereOnDiscriminator(ExportError):
-    """A `where` key names the subject kind's declared discriminator;
-    sub-type selection is `sub_types`' axis (owner `sub_types` on a
-    membership stream). Message: `"stream '{name}': where key '{key}' is the
-    discriminator; use sub_types"`."""
 
 
 class StreamWhereColumnUnresolved(ExportError):

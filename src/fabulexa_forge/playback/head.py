@@ -184,10 +184,8 @@ def open_playback(
 
     Raises:
         PlaybackError: The selection fails a validation rule (empty selection,
-            duplicate atom, unknown kind / sub-type / property / membership
-            table / field, a duplicate property / field name, a slice_only
-            property, sub_types / owner_sub_types on a non-sub-typed kind
-            or against an undeclared discriminator column,
+            duplicate atom, unknown kind / property / membership table /
+            field, a duplicate property / field name, a slice_only property,
             an empty record_ids / owner_record_ids set).
         ExportError: The sidecar enumerates zero or more than one branch
             (single-branch guard, passed through).

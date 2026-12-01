@@ -4,16 +4,14 @@ owner/record parent lookup source's row selection composes, promoted here (the
 sets and membership owner scoping through the same device rather than growing
 a sibling (design doc § The selection-spine device). Moved verbatim from
 `exporters/source/renders.py` and `exporters/source/plan.py`, with renames:
-`SourceWhereEntry` -> `WhereEntry`, `_needs_population_filter` ->
-`needs_population_filter`, `_where_predicate_elements` ->
+`SourceWhereEntry` -> `WhereEntry`, `_where_predicate_elements` ->
 `where_predicate_elements`, `_check_where_values_observed` ->
 `check_where_values_observed` (its per-notice wording is now the caller's
 `message` callable — source and streaming render different nouns over the
 same two-case structure).
 
 Layer-direction invariant: imports the reader (`build_records_relation_sql`,
-`Sidecar`), `fabulexa_forge._sql` (`_sql_literal`, `render_predicate_condition`),
-`fabulexa_forge.exporters.populations` (`Population`), and
+`Sidecar`), `fabulexa_forge._sql` (`render_predicate_condition`), and
 `fabulexa_forge.exporters.notices` (`Notice`, `NoticeSink`). Never imports
 `exporters.source.*` or `exporters.streaming.*` — both modes import this
 module, never each other through it.
@@ -26,10 +24,9 @@ from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
     from fabulexa_forge.exporters.notices import NoticeSink
-    from fabulexa_forge.exporters.populations import Population
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal, render_predicate_condition
+from fabulexa_forge._sql import render_predicate_condition
 from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.reader.relations import build_records_relation_sql
 
@@ -58,81 +55,41 @@ class WhereEntry:
     the disjointness gate's comparison set (doc § Event-source disjointness)."""
 
 
-def needs_population_filter(
-    sidecar: "Sidecar", kind: str, populations: "tuple[Population, ...]"
-) -> bool:
-    """Whether an addressed population set needs a discriminator filter.
-
-    Shared by a `state` render's own population filter and
-    `build_selection_spine_sql`'s owner-narrowing (doc § The parent lookup):
-    false for a flat kind (single population, `sub_type=None` — no
-    discriminator column exists) or when `populations` addresses the kind's
-    full declared domain (the design doc's no-op-filter-not-composed rule).
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The addressed kind.
-        populations: The resolved population set.
-
-    Returns:
-        True iff a discriminator IN-predicate must be composed.
-    """
-    if populations[0].sub_type is None:
-        return False
-    domain = set(sidecar.subtype_values(kind))
-    return {p.sub_type for p in populations} != domain
-
-
 def build_selection_spine_sql(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
-    populations: "tuple[Population, ...]",
     where: "tuple[WhereEntry, ...]",
 ) -> str | None:
     """The per-row selection spine: a `record_id`-producing SELECT over the
-    kind's records spine of the records satisfying the population set AND
-    the predicate conjunction (each entry via `render_predicate_condition`
-    on its `source_column` / `sql_type`), or None when neither restricts
-    (`populations` covers the declared domain or the kind is flat, and
-    `where` is empty). Fan-out-free (`record_id` is unique on the spine);
-    evaluates current spine values (doc § Invariants #1). One seam for both
-    directions: records-source narrowing, and the parent lookup when callers
-    pass the owner kind of a membership unit.
+    kind's records spine of the records satisfying the predicate conjunction
+    (each entry via `render_predicate_condition` on its `source_column` /
+    `sql_type`), or None when `where` is empty. Fan-out-free (`record_id` is
+    unique on the spine); evaluates current spine values (doc § Invariants
+    #1). One seam for both directions: records-source narrowing, and the
+    parent lookup when callers pass the owner kind of a membership unit.
 
     Args:
         sidecar: The open emit's sidecar.
         fork_path: The sole branch.
         kind: The subject kind (the owner kind for a membership caller).
-        populations: The unit's addressed populations.
         where: The unit's resolved predicate entries; empty = none.
 
     Returns:
         The spine SELECT for an `IN`-semi-join, or None when no restriction
         applies.
     """
-    needs_filter = needs_population_filter(sidecar, kind, populations)
-    if not needs_filter and not where:
+    if not where:
         return None
 
     relation_sql = build_records_relation_sql(sidecar, fork_path, kind, {})
-    conditions: list[str] = []
-    if needs_filter:
-        values = ", ".join(
-            _sql_literal(p.sub_type) for p in populations if p.sub_type is not None
-        )
-        conditions.append(f'"_spine"."{_PROP_PREFIX}{kind}_type" IN ({values})')
-    conditions.extend(
+    conditions = " AND ".join(
         render_predicate_condition(
             entry.source_column, entry.value, entry.sql_type, "_spine"
         )
         for entry in where
     )
-    return (
-        'SELECT "record_id" FROM ('
-        f"{relation_sql}"
-        f') AS "_spine" WHERE {" AND ".join(conditions)}'
-    )
+    return f'SELECT "record_id" FROM ({relation_sql}) AS "_spine" WHERE {conditions}'
 
 
 def where_predicate_elements(value: "str | list[str]") -> list[str]:
