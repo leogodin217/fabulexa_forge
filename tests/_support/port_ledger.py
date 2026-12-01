@@ -144,7 +144,9 @@ def pytest_collection_modifyitems(
     under any argument) was not collected; a listed id there has no effect.
 
     Under `--lf` (`config.getoption("lf")`), pytest has already narrowed
-    `items`, so the stale-id check is skipped and only the marking runs.
+    `items`, so the stale-id check is skipped and only the marking runs. With
+    the cacheprovider plugin disabled the option is absent, which counts as
+    not under `--lf`.
 
     Args:
         session: The pytest session.
@@ -159,7 +161,7 @@ def pytest_collection_modifyitems(
             area and the id.
     """
     ledger = load_ledger(config.rootpath / _LEDGER_RELPATH)
-    if not config.getoption("lf"):
+    if not config.getoption("lf", default=False):
         check_stale(ledger, config.rootpath, whole_files(config, items))
     for item in items:
         area = ledger.get(item.nodeid)

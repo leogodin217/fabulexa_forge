@@ -176,6 +176,23 @@ def test_last_failed_still_marks_and_skips_the_stale_check(
     assert result.ret == pytest.ExitCode.OK
 
 
+def test_without_cacheprovider_still_marks_and_checks_stale(
+    pytester: pytest.Pytester,
+) -> None:
+    _project(pytester, _ledgered("tests/test_a.py::test_fails"))
+
+    marked = _run(pytester, "-p", "no:cacheprovider", "tests/test_a.py::test_fails")
+
+    marked.assert_outcomes(xfailed=1)
+    assert marked.ret == pytest.ExitCode.OK
+
+    _write_ledger(pytester, _ledgered("tests/test_a.py::test_gone"))
+
+    stale = _run(pytester, "-p", "no:cacheprovider", "tests/test_a.py")
+
+    _assert_usage_error(stale, "tests/test_a.py::test_gone")
+
+
 @pytest.mark.parametrize(
     "ledger",
     [
