@@ -18,7 +18,7 @@ phases:
     name: "Port ledger and the version literal"
     demo: "docs/sprints/ledger-and-fixture-builder/demos/phase_1_port_ledger.py"
   2:
-    status: pending
+    status: complete
     name: "Fixture builder over declarations"
     demo: "docs/sprints/ledger-and-fixture-builder/demos/phase_2_fixture_builder.py"
     steps:

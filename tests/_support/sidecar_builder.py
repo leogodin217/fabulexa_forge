@@ -1,29 +1,37 @@
-"""The one sidecar authority for fixture-building test code.
+"""The one fixture-emit authority for test code.
 
-Every fixture sidecar in the test tree is built through `write_emit`; every
-value-carrying `prop__` column through `prop_column`. No fixture module writes
-or rewrites a `base.json` by hand, and no fixture module fabricates a defective
-column pairing except through the deliberate negative form the constructors
-expose (a ValueError at construction, never a silently-written defect).
+Every fixture emit in the test tree — `base.json` and `run.duckdb` together —
+is written through `write_emit`, from type, lifecycle and engine-kind
+declarations plus rows named by column. The builder derives shape, never
+values: column lists in the contract's schema order, the `types` /
+`lifecycles` / `engine_kinds` registries, each lifecycle's state domain, DDL,
+table order and row counts are derived; every row value is the caller's.
+
+The module is independent of the package under test: it imports only
+`SUPPORTED_BASE_FORMAT_VERSION` from `fabulexa_forge`, loads the vendored
+schema from `contract/` itself, and derives schema order from its own reading
+of `contract/base-format.md`, so a positive fixture passing conformance is two
+independent readings of the contract agreeing. A negative fixture is a
+consistent declaration plus one named `Defect`.
 """
 
 from __future__ import annotations
 
+import copy
+import functools
 import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+import duckdb
 import jsonschema
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
-from fabulexa_forge.reader._schema import _load_vendored_schema
-from fabulexa_forge.reader.conformance import _check_c5_table
-from fabulexa_forge.reader.records_columns import records_column_role
-from fabulexa_forge.reader.sidecar import ColumnSpec
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
-    from fabulexa_forge.reader import TemporalClass
+    from collections.abc import Callable, Mapping, Sequence
 
 UNSUPPORTED_VERSION_SENTINEL = 99
 """The never-valid stand-in every version-gate negative fixture uses.
@@ -33,9 +41,93 @@ defined and never will, so a version-gate test can never be confused with a
 future-version compatibility test.
 """
 
-_DEFAULT_BRANCHES: list[dict[str, object]] = [
-    {"fork_path": "trunk", "parent": None, "slice_at": 0}
-]
+TemporalClass = Literal["constant", "tracked", "slice_only"]
+"""The contract's point-in-time classes — the builder's own, never the reader's."""
+
+_SCHEMA_PATH = (
+    Path(__file__).resolve().parents[2] / "contract" / "base-format.schema.json"
+)
+
+_AUTHOR_NAME = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
+"""The contract's author-name pattern (§ Engine-written columns)."""
+
+_IDENTITY_NAMES = frozenset(
+    {"fork_path", "record_id", "record_index", "origin", "origin_number", "join_index"}
+)
+_IDENTITY_PREFIXES = ("ref_kind__", "ref_index__")
+
+_RESERVED_EXTRA = frozenset(
+    {
+        "base_format_version",
+        "surface",
+        "branches",
+        "tables",
+        "types",
+        "lifecycles",
+        "engine_kinds",
+    }
+)
+"""Top-level members the builder derives or takes as its own argument."""
+
+_DEFAULT_BRANCHES: tuple[dict[str, object], ...] = (
+    {"fork_path": "trunk", "parent": None, "slice_at": 0, "replication": ""},
+)
+
+_HISTORY_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("fork_path", "VARCHAR"),
+    ("kind", "VARCHAR"),
+    ("record_id", "VARCHAR"),
+    ("property", "VARCHAR"),
+    ("sim_time", "BIGINT"),
+    ("value", "VARCHAR"),
+)
+
+_RECORDS_LEAD: tuple[tuple[str, str], ...] = (
+    ("fork_path", "VARCHAR"),
+    ("record_id", "VARCHAR"),
+)
+_RECORDS_TAIL: tuple[tuple[str, str], ...] = (
+    ("created_sim_time", "BIGINT"),
+    ("active", "BOOLEAN"),
+    ("deactivated_at", "BIGINT"),
+    ("last_mutation_sim_time", "BIGINT"),
+    ("record_index", "BIGINT"),
+    ("origin", "VARCHAR"),
+    ("origin_number", "BIGINT"),
+)
+"""The records prefix around the optional `presentation_id` slot."""
+
+_MEMBERSHIP_PREFIX: tuple[tuple[str, str], ...] = (
+    ("fork_path", "VARCHAR"),
+    ("record_id", "VARCHAR"),
+    ("joined_sim_time", "BIGINT"),
+    ("left_sim_time", "BIGINT"),
+    ("join_index", "BIGINT"),
+)
+
+
+def _check_temporal_pair(
+    label: str, history_tracked: bool, temporal_class: TemporalClass
+) -> None:
+    """Refuse a temporal pair breaking the contract's implications.
+
+    Args:
+        label: The column or property named in the message.
+        history_tracked: The SCD flag.
+        temporal_class: The point-in-time class.
+
+    Raises:
+        ValueError: 'tracked' with history_tracked False, or 'slice_only' with
+            history_tracked True.
+    """
+    if temporal_class == "tracked" and not history_tracked:
+        raise ValueError(
+            f"{label}: temporal_class 'tracked' requires history_tracked=True"
+        )
+    if temporal_class == "slice_only" and history_tracked:
+        raise ValueError(
+            f"{label}: temporal_class 'slice_only' requires history_tracked=False"
+        )
 
 
 def prop_column(
@@ -43,23 +135,21 @@ def prop_column(
     type: str,
     *,
     history_tracked: bool,
-    temporal_class: "TemporalClass",
+    temporal_class: TemporalClass,
     references: str | None = None,
     description: str | None = None,
     unit: str | None = None,
     min: float | int | None = None,
     max: float | int | None = None,
-    immutable: "Literal[True] | None" = None,
-    required: "Literal[True] | None" = None,
-    extra_data: "Literal[True] | None" = None,
+    immutable: Literal[True] | None = None,
+    required: Literal[True] | None = None,
+    extra_data: Literal[True] | None = None,
 ) -> dict[str, object]:
     """Build one value-carrying sidecar column.
 
     The sole constructor for a prop__ column across every fixture builder. Both
     temporal attributes are required and passed together, because the contract
     pairs them: a column carries history_tracked iff it carries temporal_class.
-    A future paired attribute changes this one signature, and every call site
-    with it.
 
     The constructor builds only conformant columns — temporal_class is typed to
     the enum, and the contract's implication clauses are validated: 'tracked'
@@ -68,8 +158,7 @@ def prop_column(
     mutates the returned dict; a defect is never expressible through the
     constructor. The seven optional documentation attributes are emitted into
     the column dict iff not None; the three flags are typed Literal[True] —
-    the schema never renders them false, and this constructor builds only
-    conformant columns (negative variants mutate the returned dict, as today).
+    the schema never renders them false.
 
     Args:
         name: Column name, including its prop__ prefix.
@@ -96,36 +185,24 @@ def prop_column(
         ValueError: temporal_class 'tracked' with history_tracked False, or
             'slice_only' with history_tracked True.
     """
-    if temporal_class == "tracked" and not history_tracked:
-        raise ValueError(
-            f"prop_column {name!r}: temporal_class 'tracked' requires "
-            "history_tracked=True"
-        )
-    if temporal_class == "slice_only" and history_tracked:
-        raise ValueError(
-            f"prop_column {name!r}: temporal_class 'slice_only' requires "
-            "history_tracked=False"
-        )
-
-    column: dict[str, object] = {"name": name, "type": type}
-    if references is not None:
-        column["references"] = references
-    column["history_tracked"] = history_tracked
-    column["temporal_class"] = temporal_class
-    if description is not None:
-        column["description"] = description
-    if unit is not None:
-        column["unit"] = unit
-    if min is not None:
-        column["min"] = min
-    if max is not None:
-        column["max"] = max
-    if immutable is not None:
-        column["immutable"] = immutable
-    if required is not None:
-        column["required"] = required
-    if extra_data is not None:
-        column["extra_data"] = extra_data
+    _check_temporal_pair(f"prop_column {name!r}", history_tracked, temporal_class)
+    column: dict[str, object] = {
+        "name": name,
+        "type": type,
+        "history_tracked": history_tracked,
+        "temporal_class": temporal_class,
+    }
+    optional: dict[str, object | None] = {
+        "references": references,
+        "description": description,
+        "unit": unit,
+        "min": min,
+        "max": max,
+        "immutable": immutable,
+        "required": required,
+        "extra_data": extra_data,
+    }
+    column.update({key: value for key, value in optional.items() if value is not None})
     return column
 
 
@@ -133,30 +210,25 @@ def identity_column(name: str, duckdb_type: str) -> dict[str, object]:
     """Build one identity-column sidecar entry.
 
     Sibling of `prop_column`: the sole constructor for identity fixture
-    entries (`fork_path` / `record_id` / `record_index` / `ref_index__<name>`)
-    — records and membership table entries alike, since the check is a pure
-    name rule and a membership table's `fork_path` / `record_id` entries flow
-    through it too. Emits a bare `{"name", "type"}` entry — a temporal
-    attribute or `references` annotation on an identity column is
-    inexpressible through it; negative variants mutate the returned dict.
+    entries. The identity names are the builder's own reading of the contract:
+    `fork_path`, `record_id`, `record_index`, `origin`, `origin_number`,
+    membership `join_index`, `ref_kind__<name>` and `ref_index__<name>`. Emits
+    a bare `{"name", "type"}` entry — a temporal attribute or `references`
+    annotation on an identity column is inexpressible through it; negative
+    variants mutate the returned dict.
 
     Args:
-        name: The column name; must classify as `identity` under
-            `records_column_role`.
-        duckdb_type: The DuckDB type literal (`"BIGINT"` for both
-            families).
+        name: The column name; must be one of the identity names.
+        duckdb_type: The DuckDB type literal.
 
     Returns:
         The sidecar column entry dict.
 
     Raises:
-        ValueError: `name` does not classify as `identity`.
+        ValueError: `name` is not an identity name.
     """
-    if records_column_role(name) != "identity":
-        raise ValueError(
-            f"identity_column {name!r}: does not classify as 'identity' under "
-            "records_column_role"
-        )
+    if name not in _IDENTITY_NAMES and not name.startswith(_IDENTITY_PREFIXES):
+        raise ValueError(f"identity_column {name!r}: not an identity column name")
     return {"name": name, "type": duckdb_type}
 
 
@@ -251,8 +323,7 @@ def partition_key(key_space: dict[str, object]) -> dict[str, object]:
     Derives the three key-claim scalars from key_space["class"] — the contract
     fully determines them ('counter' -> emit/False/False; every other class ->
     branch/True/True) — so a fixture can never state the scalar-key-space
-    coupling wrong (clause e is unexpressible through the constructor; negative
-    variants mutate the returned dict).
+    coupling wrong (negative variants mutate the returned dict).
 
     Args:
         key_space: A key_space dict, from the `key_space` constructor.
@@ -276,156 +347,841 @@ def partition_key(key_space: dict[str, object]) -> dict[str, object]:
     }
 
 
-def _column_spec_from_raw(raw: dict[str, object]) -> ColumnSpec:
-    """Build a `ColumnSpec` from one raw fixture column dict.
+def reference_columns(
+    name: str,
+    target: str,
+    *,
+    history_tracked: bool,
+    temporal_class: TemporalClass,
+    description: str | None = None,
+) -> tuple[dict[str, object], dict[str, object]]:
+    """The `prop__<name>` and `ref_index__<name>` entries of a fixed reference.
 
     Args:
-        raw: A column entry as passed to `write_emit`'s `tables`.
+        name: The property name.
+        target: The referenced kind.
+        history_tracked: The SCD flag.
+        temporal_class: The declared class; validated against the flag.
+        description: Optional column prose.
 
     Returns:
-        The equivalent `ColumnSpec`, for reuse against the reader's own C5
-        shape check.
+        The two column entries, in contract order.
+
+    Raises:
+        ValueError: The temporal pair violates the contract's implications.
     """
-    references = raw.get("references")
-    history_tracked = raw.get("history_tracked")
-    temporal_class = raw.get("temporal_class")
-    return ColumnSpec(
-        name=str(raw["name"]),
-        type=str(raw["type"]),
-        references=references if isinstance(references, str) else None,
-        history_tracked=history_tracked if isinstance(history_tracked, bool) else None,
-        temporal_class=temporal_class if isinstance(temporal_class, str) else None,
+    return (
+        prop_column(
+            f"prop__{name}",
+            "VARCHAR",
+            history_tracked=history_tracked,
+            temporal_class=temporal_class,
+            references=target,
+            description=description,
+        ),
+        identity_column(f"ref_index__{name}", "BIGINT"),
     )
 
 
-def _assert_records_shape(tables: list[dict[str, object]]) -> None:
-    """Assert every records-category table classifies totally under the
-    records-column taxonomy, before a fixture is written.
-
-    Reuses the reader's own C5 positional check (`_check_c5_table`) so the
-    construction-time net and the read-time conformance check can never
-    silently drift apart. A fixture that has not learned the records shape
-    fails here, naming the table and column, rather than surfacing later as
-    an opaque C5 failure.
+def any_kind_reference_columns(
+    name: str,
+    kinds: Sequence[str],
+    *,
+    history_tracked: bool,
+    temporal_class: TemporalClass,
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    """The `prop__<name>`, `ref_kind__<name>` and `ref_index__<name>` entries of
+    an any-kind reference (engine kinds only).
 
     Args:
-        tables: The sidecar's `tables` list, as passed to `write_emit`.
+        name: The property name.
+        kinds: Every kind the column can name; written sorted.
+        history_tracked: The SCD flag.
+        temporal_class: The declared class.
+
+    Returns:
+        The three column entries, in contract order.
 
     Raises:
-        ValueError: A records-category table fails the records shape check.
+        ValueError: The temporal pair violates the contract's implications.
     """
-    for table in tables:
-        if table.get("category") != "records":
+    value = prop_column(
+        f"prop__{name}",
+        "VARCHAR",
+        history_tracked=history_tracked,
+        temporal_class=temporal_class,
+    )
+    value["references_kind_column"] = f"ref_kind__{name}"
+    value["references_kinds"] = sorted(kinds)
+    return (
+        value,
+        identity_column(f"ref_kind__{name}", "VARCHAR"),
+        identity_column(f"ref_index__{name}", "BIGINT"),
+    )
+
+
+@dataclass(frozen=True)
+class StateDecl:
+    """A lifecycle state to declare."""
+
+    name: str
+    terminal: bool = False
+    occupies: bool = False
+    deactivates_record: bool | None = None
+    description: str | None = None
+
+
+@dataclass(frozen=True)
+class LifecycleDecl:
+    """A lifecycle to declare; its subject is the one type that lists it."""
+
+    name: str
+    initial_state: str
+    states: tuple[StateDecl, ...]
+    key: str | None = None  # defaults to `name`
+    description: str | None = None
+
+
+@dataclass(frozen=True)
+class OriginDecl:
+    """An origin entry. `origin_id` is a value the test writes, as it writes each row's `origin`."""
+
+    origin_id: str
+    form: Literal["listed", "generated", "arrives", "made_by"]
+    name: str | None = None
+    parent: str | None = None
+    link: str | None = None
+    step: str | None = None
+    copies: Mapping[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class TypeDecl:
+    """A declared type; the builder derives its records columns, registry entry and collections."""
+
+    name: str
+    role: Literal["dimension", "fact"]
+    origins: tuple[OriginDecl, ...]  # in position order
+    key: str | None = None  # defaults to `name`
+    properties: tuple[
+        dict[str, object], ...
+    ] = ()  # prop_column / reference_columns entries
+    lifecycles: tuple[str, ...] = ()  # same relative order as write_emit's `lifecycles`
+    capacity: Literal["units", "booking"] | None = None
+    queue: Mapping[str, str] | None = None
+    presentation_id_type: str | None = None
+    # collection name -> element columns; keys equal the derived collections
+    element_columns: Mapping[str, tuple[dict[str, object], ...]] = field(
+        default_factory=dict
+    )
+    # engine-written property name (e.g. "entered__case_handling") ->
+    # (history_tracked, temporal_class); replaces the default pair
+    temporal_overrides: Mapping[str, tuple[bool, TemporalClass]] = field(
+        default_factory=dict
+    )
+    description: str | None = None
+
+
+@dataclass(frozen=True)
+class EngineKindDecl:
+    """An engine kind; value columns are declared directly in its own schema order."""
+
+    name: str
+    role: Literal["dimension", "fact"]
+    description: str
+    columns: tuple[dict[str, object], ...]
+    # collection name -> element columns; the keys, in the order written, are the kind's collections
+    element_columns: Mapping[str, tuple[dict[str, object], ...]] = field(
+        default_factory=dict
+    )
+
+
+@dataclass(frozen=True)
+class Defect:
+    """One named defect a negative fixture applies to an otherwise consistent emit."""
+
+    name: str
+    sidecar: Callable[[dict[str, object]], dict[str, object]] | None = None
+    database: Callable[[duckdb.DuckDBPyConnection], None] | None = None
+    schema_valid: bool = True
+
+
+_OverrideRule = Literal["fixed", "free", "constant"]
+"""How far a scenario may change an engine-written column's default pair."""
+
+
+@dataclass(frozen=True)
+class _EngineProp:
+    """One engine-written property of a type: its columns and override rule."""
+
+    property: str
+    columns: tuple[dict[str, object], ...]
+    rule: _OverrideRule
+
+
+def _engine_prop(
+    property: str,
+    duckdb_type: str,
+    engine_written: str,
+    pair: tuple[bool, TemporalClass],
+    rule: _OverrideRule,
+    *,
+    references: str | None = None,
+    immutable: Literal[True] | None = None,
+    required: Literal[True] | None = None,
+) -> _EngineProp:
+    """Build one engine-written property with its default temporal pair.
+
+    A reference also gets its `ref_index__` sibling, carrying the same
+    `engine_written`.
+    """
+    value = prop_column(
+        f"prop__{property}",
+        duckdb_type,
+        history_tracked=pair[0],
+        temporal_class=pair[1],
+        references=references,
+        immutable=immutable,
+        required=required,
+    )
+    value["engine_written"] = engine_written
+    columns = [value]
+    if references is not None:
+        sibling = identity_column(f"ref_index__{property}", "BIGINT")
+        sibling["engine_written"] = engine_written
+        columns.append(sibling)
+    return _EngineProp(property, tuple(columns), rule)
+
+
+_TRACKED: tuple[bool, TemporalClass] = (True, "tracked")
+_SLICE_ONLY: tuple[bool, TemporalClass] = (False, "slice_only")
+
+
+def _lifecycle_props(lifecycle: str) -> list[_EngineProp]:
+    """The `state` / `run` / `entered` block of one lifecycle."""
+    return [
+        _engine_prop(
+            f"state__{lifecycle}", "VARCHAR", "lifecycle_state", _TRACKED, "fixed"
+        ),
+        _engine_prop(
+            f"run__{lifecycle}",
+            "BIGINT",
+            "lifecycle_run",
+            _TRACKED,
+            "fixed",
+            required=True,
+        ),
+        _engine_prop(
+            f"entered__{lifecycle}", "BIGINT", "lifecycle_entered", _SLICE_ONLY, "free"
+        ),
+    ]
+
+
+def _units_props() -> list[_EngineProp]:
+    """The unit-capacity block, in contract order."""
+    return [
+        _engine_prop("capacity__units", "BIGINT", "capacity", _TRACKED, "fixed"),
+        _engine_prop("capacity__allocated", "BIGINT", "capacity", _TRACKED, "free"),
+        _engine_prop("capacity__retiring", "BOOLEAN", "capacity", _SLICE_ONLY, "free"),
+        _engine_prop(
+            "capacity__queue",
+            "VARCHAR",
+            "capacity",
+            _TRACKED,
+            "fixed",
+            references="engine__queue",
+        ),
+    ]
+
+
+_BOOKING_BLOCK: tuple[tuple[str, str, tuple[bool, TemporalClass]], ...] = (
+    ("booking__slot_interval", "BIGINT", _SLICE_ONLY),
+    ("booking__horizon", "BIGINT", _SLICE_ONLY),
+    ("booking__min_lead", "BIGINT", _SLICE_ONLY),
+    ("booking__discipline", "VARCHAR", _SLICE_ONLY),
+    ("booking__window", "VARCHAR", _SLICE_ONLY),
+    ("booking__next_opening", "BIGINT", _TRACKED),
+    ("booking__retiring", "BOOLEAN", _SLICE_ONLY),
+)
+"""The booking block, in contract order, with each column's default pair."""
+
+
+def _booking_props() -> list[_EngineProp]:
+    """The booking-capacity block, in contract order."""
+    return [
+        _engine_prop(name, duckdb_type, "booking_supply", pair, "free")
+        for name, duckdb_type, pair in _BOOKING_BLOCK
+    ]
+
+
+def _parent_link_props(decl: TypeDecl) -> list[_EngineProp]:
+    """The parent links of a type's `made_by` entries, by position, each once."""
+    props: dict[str, _EngineProp] = {}
+    for origin in decl.origins:
+        if origin.form != "made_by" or origin.link is None or origin.link in props:
             continue
-        tname = table.get("name")
-        raw_cols = table.get("columns")
-        if not isinstance(raw_cols, list):
-            continue
-        cols = [_column_spec_from_raw(c) for c in raw_cols if isinstance(c, dict)]
-        messages: list[str] = []
-        _check_c5_table(str(tname), cols, messages)
-        if messages:
+        props[origin.link] = _engine_prop(
+            origin.link,
+            "VARCHAR",
+            "parent_link",
+            (False, "constant"),
+            "constant",
+            references=origin.parent,
+            immutable=True,
+        )
+    return list(props.values())
+
+
+def _apply_overrides(decl: TypeDecl, props: list[_EngineProp]) -> None:
+    """Replace the default pair of each property `temporal_overrides` names.
+
+    Raises:
+        ValueError: The key is not an engine-written property of the type, the
+            column is not overridable, a parent link is given a class other
+            than 'constant', or the pair breaks an implication.
+    """
+    by_property = {prop.property: prop for prop in props}
+    for property, (history_tracked, temporal_class) in decl.temporal_overrides.items():
+        label = f"type {decl.name!r} temporal_overrides[{property!r}]"
+        prop = by_property.get(property)
+        if prop is None:
+            raise ValueError(f"{label}: not an engine-written property of the type")
+        if prop.rule == "fixed":
+            raise ValueError(f"{label}: the contract fixes this column's tracking")
+        if prop.rule == "constant" and temporal_class != "constant":
+            raise ValueError(f"{label}: a parent link's class is always 'constant'")
+        _check_temporal_pair(label, history_tracked, temporal_class)
+        prop.columns[0].update(
+            history_tracked=history_tracked, temporal_class=temporal_class
+        )
+
+
+def _plain_columns(spec: Sequence[tuple[str, str]]) -> list[dict[str, object]]:
+    """Bare `{"name", "type"}` entries for a fixed column list."""
+    return [{"name": name, "type": duckdb_type} for name, duckdb_type in spec]
+
+
+def _records_prefix(presentation_id_type: str | None) -> list[dict[str, object]]:
+    """The records structural prefix, with `presentation_id` in its slot when minted."""
+    presentation = (
+        [("presentation_id", presentation_id_type)]
+        if presentation_id_type is not None
+        else []
+    )
+    return _plain_columns([*_RECORDS_LEAD, *presentation, *_RECORDS_TAIL])
+
+
+def _type_records_columns(
+    decl: TypeDecl, lifecycle_order: Sequence[str]
+) -> list[dict[str, object]]:
+    """A type's records columns in the contract's schema order."""
+    props = [
+        prop
+        for lifecycle in lifecycle_order
+        if lifecycle in decl.lifecycles
+        for prop in _lifecycle_props(lifecycle)
+    ]
+    if decl.capacity == "units":
+        props += _units_props()
+    elif decl.capacity == "booking":
+        props += _booking_props()
+    props += _parent_link_props(decl)
+    _apply_overrides(decl, props)
+    return [
+        *_records_prefix(decl.presentation_id_type),
+        *(column for prop in props for column in prop.columns),
+        *decl.properties,
+    ]
+
+
+def _type_collections(
+    decl: TypeDecl, lifecycles: Mapping[str, LifecycleDecl]
+) -> list[tuple[str, str]]:
+    """A type's engine-written collections, in schema order, with each one's
+    `engine_written` block."""
+    collections: list[tuple[str, str]] = []
+    if decl.lifecycles:
+        collections += [("roles__bound", "roles"), ("roles__output", "roles")]
+    if decl.capacity == "units":
+        collections.append(("capacity__holders", "capacity"))
+    elif decl.capacity == "booking":
+        collections += [
+            ("booking__free_list", "booking_supply"),
+            ("booking__supply_modulations", "booking_supply"),
+        ]
+    if any(
+        state.occupies for name in decl.lifecycles for state in lifecycles[name].states
+    ):
+        collections.append(("presence__claims", "presence"))
+    return collections
+
+
+def _origin_entry(origin: OriginDecl, position: int) -> dict[str, object]:
+    """One `types[T].origins` entry; members present only where given."""
+    optional: dict[str, object | None] = {
+        "name": origin.name,
+        "parent": origin.parent,
+        "link": origin.link,
+        "step": origin.step,
+        "copies": dict(origin.copies) if origin.copies is not None else None,
+    }
+    entry: dict[str, object] = {"form": origin.form, "position": position}
+    entry.update({key: value for key, value in optional.items() if value is not None})
+    return entry
+
+
+def _type_entry(decl: TypeDecl, collections: Sequence[str]) -> dict[str, object]:
+    """One `types` registry entry."""
+    capacity: dict[str, object] | None = None
+    if decl.capacity is not None:
+        capacity = {"form": decl.capacity}
+        if decl.queue is not None:
+            capacity["queue"] = dict(decl.queue)
+    entry: dict[str, object] = {
+        "key": decl.key if decl.key is not None else decl.name,
+        "role": decl.role,
+        "lifecycles": list(decl.lifecycles),
+        "collections": list(collections),
+        "origins": {
+            origin.origin_id: _origin_entry(origin, position)
+            for position, origin in enumerate(decl.origins)
+        },
+        "capacity": capacity,
+    }
+    if decl.description is not None:
+        entry["description"] = decl.description
+    return entry
+
+
+def _state_entry(state: StateDecl) -> dict[str, object]:
+    """One lifecycle state entry; `deactivates_record` only where given."""
+    entry: dict[str, object] = {
+        "name": state.name,
+        "terminal": state.terminal,
+        "occupies": state.occupies,
+    }
+    if state.deactivates_record is not None:
+        entry["deactivates_record"] = state.deactivates_record
+    if state.description is not None:
+        entry["description"] = state.description
+    return entry
+
+
+def _lifecycle_entry(decl: LifecycleDecl, subject: str) -> dict[str, object]:
+    """One `lifecycles` registry entry."""
+    entry: dict[str, object] = {
+        "key": decl.key if decl.key is not None else decl.name,
+        "subject": subject,
+        "initial_state": decl.initial_state,
+        "states": [_state_entry(state) for state in decl.states],
+    }
+    if decl.description is not None:
+        entry["description"] = decl.description
+    return entry
+
+
+def _state_domain(decl: LifecycleDecl) -> list[dict[str, object]]:
+    """A lifecycle's `enum_domains` option list: its states, in order."""
+    options = enum_options(*(state.name for state in decl.states))
+    for option, state in zip(options, decl.states, strict=True):
+        if state.description is not None:
+            option["description"] = state.description
+    return options
+
+
+def _records_table(
+    kind: str,
+    columns: list[dict[str, object]],
+    *,
+    engine_owned: bool,
+    description: str | None,
+) -> dict[str, object]:
+    """One records-category table entry (`rows` filled at assembly)."""
+    table: dict[str, object] = {
+        "name": f"records__{kind}",
+        "category": "records",
+        "record_kind": kind,
+        "engine_owned": engine_owned,
+        "columns": columns,
+    }
+    if description is not None:
+        table["description"] = description
+    return table
+
+
+def _membership_table(
+    kind: str,
+    property: str,
+    element_columns: Sequence[dict[str, object]],
+    *,
+    engine_written: str | None,
+) -> dict[str, object]:
+    """One membership-category table entry (`rows` filled at assembly).
+
+    A type's collection carries `engine_written` and `engine_owned: false`; an
+    engine kind's (`engine_written` None) carries `engine_owned: true`.
+    """
+    table: dict[str, object] = {
+        "name": f"membership__{kind}__{property}",
+        "category": "membership",
+        "record_kind": kind,
+        "property": property,
+        "engine_owned": engine_written is None,
+        "columns": [*_plain_columns(_MEMBERSHIP_PREFIX), *element_columns],
+    }
+    if engine_written is not None:
+        table["engine_written"] = engine_written
+    return table
+
+
+def _check_author_name(what: str, name: str) -> None:
+    """Refuse a type or lifecycle name outside the author pattern."""
+    if not _AUTHOR_NAME.fullmatch(name):
+        raise ValueError(f"{what} {name!r}: name is outside the author pattern")
+
+
+def _lifecycle_subjects(
+    types: Sequence[TypeDecl], lifecycles: Sequence[LifecycleDecl]
+) -> dict[str, str]:
+    """Map each lifecycle to the one type that lists it.
+
+    Raises:
+        ValueError: A lifecycle listed by no type or by two, a type listing an
+            undeclared lifecycle, or a type's lifecycles out of the
+            `lifecycles` argument's relative order.
+    """
+    order = {decl.name: index for index, decl in enumerate(lifecycles)}
+    subjects: dict[str, str] = {}
+    for decl in types:
+        for name in decl.lifecycles:
+            if name not in order:
+                raise ValueError(
+                    f"type {decl.name!r}: lifecycle {name!r} is not declared"
+                )
+            if name in subjects:
+                raise ValueError(
+                    f"lifecycle {name!r}: listed by two types, "
+                    f"{subjects[name]!r} and {decl.name!r}"
+                )
+            subjects[name] = decl.name
+        positions = [order[name] for name in decl.lifecycles]
+        if positions != sorted(positions):
             raise ValueError(
-                f"fixture table {tname!r} fails the records-shape assertion: "
-                + "; ".join(messages)
+                f"type {decl.name!r}: lifecycles {list(decl.lifecycles)} are out of "
+                "the lifecycles argument's order"
+            )
+    for lifecycle in lifecycles:
+        if lifecycle.name not in subjects:
+            raise ValueError(f"lifecycle {lifecycle.name!r}: listed by no type")
+    return subjects
+
+
+def _check_declarations(
+    types: Sequence[TypeDecl],
+    lifecycles: Sequence[LifecycleDecl],
+    collections: Mapping[str, Sequence[str]],
+) -> None:
+    """The declaration nets: names, `made_by` parents, `element_columns` keys.
+
+    Raises:
+        ValueError: Naming the type, lifecycle or origin at fault.
+    """
+    type_names = {decl.name for decl in types}
+    for lifecycle in lifecycles:
+        _check_author_name("lifecycle", lifecycle.name)
+    for decl in types:
+        _check_author_name("type", decl.name)
+        for origin in decl.origins:
+            if origin.form == "made_by" and origin.parent not in type_names:
+                raise ValueError(
+                    f"type {decl.name!r} origin {origin.origin_id!r}: parent "
+                    f"{origin.parent!r} is not a declared type"
+                )
+        if set(decl.element_columns) != set(collections[decl.name]):
+            raise ValueError(
+                f"type {decl.name!r}: element_columns keys "
+                f"{sorted(decl.element_columns)} differ from its collections "
+                f"{list(collections[decl.name])}"
             )
 
 
-def _validate_against_schema(sidecar: dict[str, object]) -> None:
-    """Validate a constructed sidecar against the vendored JSON Schema.
+def _check_references(tables: Sequence[dict[str, object]], kinds: set[str]) -> None:
+    """Refuse a `references` or `references_kinds` naming an undeclared kind."""
+    for table in tables:
+        for column in _columns_of(table):
+            targets = column.get("references_kinds", [])
+            if "references" in column:
+                targets = [column["references"]]
+            assert isinstance(targets, list)
+            for target in targets:
+                if target not in kinds:
+                    raise ValueError(
+                        f"table {table['name']!r} column {column['name']!r}: "
+                        f"reference target {target!r} is not a declared kind"
+                    )
 
-    Args:
-        sidecar: The full sidecar dict about to be written.
+
+def _columns_of(table: Mapping[str, object]) -> list[dict[str, object]]:
+    """A table entry's column list."""
+    columns = table["columns"]
+    assert isinstance(columns, list)
+    return columns
+
+
+def _check_rows(
+    tables: Sequence[dict[str, object]],
+    rows: Mapping[str, Sequence[Mapping[str, object]]],
+) -> None:
+    """Refuse a row for an undeclared table, or one omitting or adding a column.
 
     Raises:
-        ValueError: The sidecar fails schema validation. The message carries
-            the failing path and the schema's complaint, naming the field
-            rather than surfacing as an unrelated C1 failure at read time.
+        ValueError: Naming the table, the row's position and the column.
     """
-    schema = _load_vendored_schema()
+    columns_by_table = {
+        str(table["name"]): [str(c["name"]) for c in _columns_of(table)]
+        for table in tables
+    }
+    for table_name, table_rows in rows.items():
+        if table_name not in columns_by_table:
+            raise ValueError(f"rows for undeclared table {table_name!r}")
+        expected = columns_by_table[table_name]
+        for index, row in enumerate(table_rows):
+            missing = [name for name in expected if name not in row]
+            if missing:
+                raise ValueError(
+                    f"table {table_name!r} row {index}: missing column {missing[0]!r}"
+                )
+            unknown = [name for name in row if name not in expected]
+            if unknown:
+                raise ValueError(
+                    f"table {table_name!r} row {index}: unknown column {unknown[0]!r}"
+                )
+
+
+def _enum_domains(
+    lifecycles: Sequence[LifecycleDecl],
+    subjects: Mapping[str, str],
+    supplied: Mapping[str, Mapping[str, object]],
+) -> dict[str, dict[str, object]]:
+    """The derived state domains merged per kind with the supplied entries.
+
+    Raises:
+        ValueError: A supplied entry names a `(type, property)` pair the
+            builder derives.
+    """
+    domains: dict[str, dict[str, object]] = {}
+    for lifecycle in lifecycles:
+        domains.setdefault(subjects[lifecycle.name], {})[f"state__{lifecycle.name}"] = (
+            _state_domain(lifecycle)
+        )
+    for kind, entries in supplied.items():
+        merged = domains.setdefault(kind, {})
+        for property, options in entries.items():
+            if property in merged:
+                raise ValueError(
+                    f"extra enum_domains[{kind!r}][{property!r}]: the builder "
+                    "derives this entry"
+                )
+            merged[property] = options
+    return domains
+
+
+@functools.cache
+def _vendored_schema() -> dict[str, object]:
+    """The vendored `contract/base-format.schema.json`, read once."""
+    schema: dict[str, object] = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    return schema
+
+
+def _write_database(
+    path: Path,
+    tables: Sequence[dict[str, object]],
+    rows: Mapping[str, Sequence[Mapping[str, object]]],
+    defect: Defect | None,
+) -> None:
+    """Create one DuckDB table per sidecar table, insert its rows by column name
+    in the order given, then apply the defect's database transform."""
+    conn = duckdb.connect(str(path))
     try:
-        jsonschema.validate(instance=sidecar, schema=schema)
-    except jsonschema.ValidationError as exc:
-        path = ".".join(str(part) for part in exc.path) or "<root>"
-        raise ValueError(
-            f"fixture sidecar failed schema validation at {path!r}: {exc.message}"
-        ) from exc
+        for table in tables:
+            name = str(table["name"])
+            spec = _columns_of(table)
+            columns = [str(c["name"]) for c in spec]
+            ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in spec)
+            conn.execute(f'CREATE TABLE "{name}" ({ddl})')
+            table_rows = rows.get(name, ())
+            if table_rows:
+                quoted = ", ".join(f'"{column}"' for column in columns)
+                marks = ", ".join("?" for _ in columns)
+                conn.executemany(
+                    f'INSERT INTO "{name}" ({quoted}) VALUES ({marks})',
+                    [[row[column] for column in columns] for row in table_rows],
+                )
+        if defect is not None and defect.database is not None:
+            defect.database(conn)
+    finally:
+        conn.close()
+
+
+def _derive_tables(
+    types: Sequence[TypeDecl],
+    engine_kinds: Sequence[EngineKindDecl],
+    lifecycle_order: Sequence[str],
+    type_collections: Mapping[str, Sequence[tuple[str, str]]],
+) -> list[dict[str, object]]:
+    """Every table entry in the contract's order (`rows` filled at assembly):
+    `history`, the records tables by kind name, then the membership tables by
+    kind name and, within one kind, in collection order."""
+    records: dict[str, dict[str, object]] = {}
+    memberships: dict[str, list[dict[str, object]]] = {}
+    for decl in types:
+        records[decl.name] = _records_table(
+            decl.name,
+            _type_records_columns(decl, lifecycle_order),
+            engine_owned=False,
+            description=decl.description,
+        )
+        memberships[decl.name] = [
+            _membership_table(
+                decl.name,
+                collection,
+                decl.element_columns[collection],
+                engine_written=block,
+            )
+            for collection, block in type_collections[decl.name]
+        ]
+    for kind in engine_kinds:
+        records[kind.name] = _records_table(
+            kind.name,
+            [*_records_prefix(None), *kind.columns],
+            engine_owned=True,
+            description=kind.description,
+        )
+        memberships[kind.name] = [
+            _membership_table(kind.name, collection, elements, engine_written=None)
+            for collection, elements in kind.element_columns.items()
+        ]
+
+    history: dict[str, object] = {
+        "name": "history",
+        "category": "fixed",
+        "columns": _plain_columns(_HISTORY_COLUMNS),
+    }
+    return [
+        history,
+        *(records[kind] for kind in sorted(records)),
+        *(table for kind in sorted(memberships) for table in memberships[kind]),
+    ]
 
 
 def write_emit(
-    dest: "Path",
+    dest: Path,
     *,
-    tables: list[dict[str, object]],
-    branches: list[dict[str, object]] | None = None,
-    extra: dict[str, object] | None = None,
+    types: Sequence[TypeDecl],
+    lifecycles: Sequence[LifecycleDecl] = (),
+    engine_kinds: Sequence[EngineKindDecl] = (),
+    rows: Mapping[str, Sequence[Mapping[str, object]]],
+    branches: Sequence[Mapping[str, object]] | None = None,
+    extra: Mapping[str, object] | None = None,
+    defect: Defect | None = None,
     base_format_version: int | None = None,
-    surface: str | None = "published",
-    schema_valid: bool = True,
-    records_shape_valid: bool = True,
 ) -> None:
-    """Write one fixture emit's base.json.
+    """Write one fixture emit — base.json and run.duckdb — from declarations.
 
-    The sole writer of a fixture sidecar — the wrong-version negative fixture
-    included, via the override below; no fixture writes or rewrites a sidecar
-    by hand.
+    The sole writer of a fixture emit. Shape (column lists, registries,
+    lifecycle state domains, DDL, table order, row counts) is derived; every
+    value is the caller's.
 
     Args:
-        dest: The emit directory; base.json is written inside it.
-        tables: The sidecar's tables list; value-carrying columns built via
-            prop_column.
-        branches: The branches list. Defaults to the single-trunk entry.
-        extra: Optional top-level sidecar blocks (runtime, pinned_ids,
-            enum_domains, record_roles), carried verbatim.
-        base_format_version: The version to stamp. None (the default) stamps
-            SUPPORTED_BASE_FORMAT_VERSION — the supported version appears as a
-            literal nowhere in the test tree. An explicit value exists for the
-            version-gate negative fixture alone, which passes
-            UNSUPPORTED_VERSION_SENTINEL, composed with schema_valid=False:
-            the vendored schema pins the version, so any override is
-            schema-invalid by construction.
-        surface: The surface discriminator to stamp. Defaults to the one
-            value the contract admits for a published emit. None omits the
-            field; any other override writes that value — both exist for the
-            surface-negative fixtures alone and are schema-invalid by
-            construction (the vendored schema requires the field and pins its
-            value), so they compose with schema_valid=False.
-        schema_valid: When True (the default), validate the result against the
-            vendored contract/base-format.schema.json before writing, so a
-            fixture that has not learned a new required field fails at
-            construction, naming the field, rather than surfacing as an
-            unrelated C1 failure at read time. False is reserved for negative
-            fixtures whose declared defect is schema-level (a wrong version,
-            an out-of-enum class) — they must remain writable, and their
-            expectations name the C1 failure.
-        records_shape_valid: When True (the default), assert every
-            records-category table classifies totally under the records
-            taxonomy (`record_index` in its slot, every reference-annotated
-            `prop__` entry immediately followed by its `ref_index__`
-            sibling, no no-role column) before writing — a fixture that has
-            not learned the records shape fails at construction, naming the
-            table and column. False is reserved for negative fixtures whose
-            declared defect is the records shape itself (a missing/misplaced
-            `record_index`, an unpaired `ref_index__`, …) — independent of
-            `schema_valid`, so the two nets stay independently addressable.
+        dest: The emit directory.
+        types: The declared types.
+        lifecycles: The scenario's lifecycles block, in its order; each listed
+            by exactly one type. The order fixes each type's lifecycle columns.
+        engine_kinds: The engine kinds the emit carries.
+        rows: Table name -> rows; each row maps every column of its table to a
+            value. "history" carries the history rows. Absent tables are empty.
+        branches: The branches list; defaults to the single trunk entry,
+            `{"fork_path": "trunk", "parent": None, "slice_at": 0,
+            "replication": ""}` (the schema requires `replication`).
+        extra: Further top-level blocks (runtime, pinned_ids, author
+            enum_domains, presentation_keys, scenario prose), verbatim.
+        defect: The one named defect of a negative fixture, applied after the
+            consistent emit is derived.
+        base_format_version: The version to stamp; None stamps the supported
+            version. Only the version-gate fixture passes
+            UNSUPPORTED_VERSION_SENTINEL, with a defect declaring schema_valid=False.
+
+    Raises:
+        ValueError: A declaration or row fails a construction net; the message
+            names the type, table, row or column.
+        jsonschema.ValidationError: The written sidecar fails the vendored
+            schema and the defect did not declare schema_valid=False.
     """
-    version = (
-        SUPPORTED_BASE_FORMAT_VERSION
-        if base_format_version is None
-        else base_format_version
+    extra = extra if extra is not None else {}
+    reserved = sorted(_RESERVED_EXTRA.intersection(extra))
+    if reserved:
+        raise ValueError(f"extra member {reserved[0]!r}: the builder writes it")
+    subjects = _lifecycle_subjects(types, lifecycles)
+    lifecycles_by_name = {decl.name: decl for decl in lifecycles}
+    lifecycle_order = [decl.name for decl in lifecycles]
+    type_collections = {
+        decl.name: _type_collections(decl, lifecycles_by_name) for decl in types
+    }
+    _check_declarations(
+        types,
+        lifecycles,
+        {name: [c for c, _ in pairs] for name, pairs in type_collections.items()},
     )
-    if records_shape_valid:
-        _assert_records_shape(tables)
+
+    tables = _derive_tables(types, engine_kinds, lifecycle_order, type_collections)
+    _check_references(tables, {decl.name for decl in (*types, *engine_kinds)})
+    _check_rows(tables, rows)
+    for table in tables:
+        table["rows"] = len(rows.get(str(table["name"]), ()))
+
+    supplied_domains = extra.get("enum_domains", {})
+    assert isinstance(supplied_domains, dict)
     sidecar: dict[str, object] = {
-        "base_format_version": version,
-        "branches": branches if branches is not None else _DEFAULT_BRANCHES,
+        **extra,
+        "base_format_version": (
+            SUPPORTED_BASE_FORMAT_VERSION
+            if base_format_version is None
+            else base_format_version
+        ),
+        "surface": "published",
+        "branches": [
+            dict(branch)
+            for branch in (_DEFAULT_BRANCHES if branches is None else branches)
+        ],
+        "types": {
+            decl.name: _type_entry(decl, [c for c, _ in type_collections[decl.name]])
+            for decl in types
+        },
+        "lifecycles": {
+            decl.name: _lifecycle_entry(decl, subjects[decl.name])
+            for decl in lifecycles
+        },
+        "engine_kinds": {
+            kind.name: {
+                "role": kind.role,
+                "machinery": False,
+                "collections": list(kind.element_columns),
+                "description": kind.description,
+            }
+            for kind in engine_kinds
+        },
         "tables": tables,
     }
-    if surface is not None:
-        sidecar["surface"] = surface
-    if extra:
-        sidecar.update(extra)
+    domains = _enum_domains(lifecycles, subjects, supplied_domains)
+    if domains:
+        sidecar["enum_domains"] = domains
 
-    if schema_valid:
-        _validate_against_schema(sidecar)
+    if defect is not None and defect.sidecar is not None:
+        sidecar = defect.sidecar(copy.deepcopy(sidecar))
+    if defect is None or defect.schema_valid:
+        jsonschema.validate(instance=sidecar, schema=_vendored_schema())
 
-    (dest / "base.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    (dest / "base.json").write_text(
+        json.dumps(sidecar, sort_keys=True), encoding="utf-8"
+    )
+    _write_database(dest / "run.duckdb", tables, rows, defect)

@@ -1,146 +1,1353 @@
-"""Tests for the one sidecar-fixture authority: prop_column, identity_column,
-key_space, partition_key, and write_emit."""
+"""Tests for the one fixture-emit authority: the column and key constructors and
+`write_emit` over type, lifecycle and engine-kind declarations.
+
+Every `write_emit` assertion reads the written `base.json` and `run.duckdb`
+directly — never through the reader — so the builder is checked against the
+contract, not against the code it feeds.
+"""
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
+import duckdb
+import jsonschema
 import pytest
 
+from _support.duckdb_introspect import constraint_types
 from _support.sidecar_builder import (
     UNSUPPORTED_VERSION_SENTINEL,
+    Defect,
+    EngineKindDecl,
+    LifecycleDecl,
+    OriginDecl,
+    StateDecl,
+    TypeDecl,
+    any_kind_reference_columns,
+    enum_options,
     identity_column,
     key_space,
     partition_key,
     prop_column,
+    reference_columns,
     write_emit,
 )
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 
 if TYPE_CHECKING:
-    from _support.sidecar_builder import KeySpaceClass
+    from collections.abc import Mapping, Sequence
 
-_FIRINGS_TABLE: dict[str, object] = {
-    "name": "firings",
-    "category": "fixed",
-    "columns": [
-        {"name": "fork_path", "type": "VARCHAR"},
-        {"name": "sim_time", "type": "BIGINT"},
-    ],
-    "rows": 0,
-}
+    from _support.sidecar_builder import KeySpaceClass, TemporalClass
 
-# A well-formed records__actor column list: head + lifecycle tail +
-# record_index, then a reference-annotated prop__ column immediately followed
-# by its ref_index__ sibling (§ Contracts). Shared by the
-# write_emit records-shape negatives below, each of which mutates a copy.
-_WELL_FORMED_RECORDS_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__doctor_id",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-        references="doctor",
-    ),
-    identity_column("ref_index__doctor_id", "BIGINT"),
+_REPO = Path(__file__).resolve().parents[2]
+_SCHEMA_PATH = _REPO / "contract" / "base-format.schema.json"
+_BUILDER_PATH = _REPO / "tests" / "_support" / "sidecar_builder.py"
+
+_RECORDS_PREFIX = [
+    "fork_path",
+    "record_id",
+    "created_sim_time",
+    "active",
+    "deactivated_at",
+    "last_mutation_sim_time",
+    "record_index",
+    "origin",
+    "origin_number",
 ]
+_MEMBERSHIP_PREFIX = [
+    ("fork_path", "VARCHAR"),
+    ("record_id", "VARCHAR"),
+    ("joined_sim_time", "BIGINT"),
+    ("left_sim_time", "BIGINT"),
+    ("join_index", "BIGINT"),
+]
+_HISTORY_COLUMNS = [
+    ("fork_path", "VARCHAR"),
+    ("kind", "VARCHAR"),
+    ("record_id", "VARCHAR"),
+    ("property", "VARCHAR"),
+    ("sim_time", "BIGINT"),
+    ("value", "VARCHAR"),
+]
+_QUEUE = {"discipline": "fifo", "on_full": "queue"}
+
+_LISTED = OriginDecl("listed", "listed")
+
+_FULFILMENT = LifecycleDecl(
+    name="fulfilment",
+    initial_state="placed",
+    states=(
+        StateDecl("placed", description="Taken, not yet packed."),
+        StateDecl("packing", occupies=True),
+        StateDecl("delivered", terminal=True, deactivates_record=True),
+    ),
+)
+
+_ENGINE_QUEUE = EngineKindDecl(
+    name="engine__queue",
+    role="dimension",
+    description="A wait line in front of a capacity row.",
+    columns=(),
+)
 
 
-def _records_table(name: str, columns: list[dict[str, object]]) -> dict[str, object]:
-    """Build a minimal records-category table spec for write_emit's tables list."""
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _elements(*collections: str) -> dict[str, tuple[dict[str, object], ...]]:
+    """One plain element column per named collection."""
+    return {name: ({"name": "elem__value", "type": "VARCHAR"},) for name in collections}
+
+
+def _dimension(name: str, **fields: Any) -> TypeDecl:
+    """A dimension type (one `listed` origin unless `origins` is given) with the
+    given further declaration fields."""
+    fields.setdefault("origins", (_LISTED,))
+    return TypeDecl(name=name, role="dimension", **fields)
+
+
+def _lifecycle(name: str, *, occupying: bool = False) -> LifecycleDecl:
+    """A two-state lifecycle; its second state occupies when `occupying`."""
+    return LifecycleDecl(
+        name=name,
+        initial_state="open",
+        states=(StateDecl("open"), StateDecl("closed", occupies=occupying)),
+    )
+
+
+def _read_sidecar(dest: Path) -> dict[str, Any]:
+    """The written `base.json`."""
+    sidecar: dict[str, Any] = json.loads(
+        (dest / "base.json").read_text(encoding="utf-8")
+    )
+    return sidecar
+
+
+def _write(dest: Path, **arguments: Any) -> dict[str, Any]:
+    """Call `write_emit` (rows defaulting to none) and return the written sidecar."""
+    arguments.setdefault("rows", {})
+    write_emit(dest, **arguments)
+    return _read_sidecar(dest)
+
+
+def _table(sidecar: Mapping[str, Any], name: str) -> dict[str, Any]:
+    """The sidecar table entry named `name`."""
+    found: list[dict[str, Any]] = [t for t in sidecar["tables"] if t["name"] == name]
+    assert len(found) == 1, name
+    return found[0]
+
+
+def _column_names(table: Mapping[str, Any]) -> list[str]:
+    """A sidecar table's column names, in order."""
+    return [column["name"] for column in table["columns"]]
+
+
+def _column(table: Mapping[str, Any], name: str) -> dict[str, Any]:
+    """One sidecar column entry by name."""
+    found: list[dict[str, Any]] = [c for c in table["columns"] if c["name"] == name]
+    assert len(found) == 1, name
+    return found[0]
+
+
+def _db_columns(dest: Path, table: str) -> list[tuple[str, str]]:
+    """The DuckDB catalog's (name, type) columns of `table`, in order."""
+    conn = duckdb.connect(str(dest / "run.duckdb"), read_only=True)
+    try:
+        described = conn.execute(f'DESCRIBE "{table}"').fetchall()
+    finally:
+        conn.close()
+    return [(str(row[0]), str(row[1])) for row in described]
+
+
+def _db_rows(dest: Path, table: str) -> list[tuple[Any, ...]]:
+    """Every row of `table` in insertion order."""
+    conn = duckdb.connect(str(dest / "run.duckdb"), read_only=True)
+    try:
+        return conn.execute(f'SELECT * FROM "{table}"').fetchall()
+    finally:
+        conn.close()
+
+
+def _db_tables(dest: Path) -> set[str]:
+    """Every table name in the written database."""
+    conn = duckdb.connect(str(dest / "run.duckdb"), read_only=True)
+    try:
+        rows = conn.execute("SELECT table_name FROM duckdb_tables()").fetchall()
+    finally:
+        conn.close()
+    return {str(row[0]) for row in rows}
+
+
+def _records_row(
+    record_id: str, *, origin: str = "listed", **values: object
+) -> dict[str, object]:
+    """One live trunk records row; structural values fixed, the rest given."""
     return {
-        "name": name,
-        "category": "records",
-        "record_kind": "actor",
-        "columns": columns,
-        "rows": 0,
+        "fork_path": "trunk",
+        "record_id": record_id,
+        "created_sim_time": 0,
+        "active": True,
+        "deactivated_at": None,
+        "last_mutation_sim_time": 0,
+        "record_index": 0,
+        "origin": origin,
+        "origin_number": None,
+        **values,
+    }
+
+
+def _units_type(name: str, **fields: Any) -> TypeDecl:
+    """A listed unit-capacity dimension type with its holders collection."""
+    elements = _elements("capacity__holders")
+    elements.update(fields.pop("element_columns", {}))
+    return _dimension(
+        name, capacity="units", queue=_QUEUE, element_columns=elements, **fields
+    )
+
+
+def _spanning(dest: Path) -> dict[str, Any]:
+    """An emit carrying every engine-written column of the default-pair table:
+    `order` (lifecycle `fulfilment`, units, a `made_by` parent link to `shop`)
+    and `slot` (booking)."""
+    shop = _dimension("shop")
+    order = _units_type(
+        "order",
+        origins=(
+            OriginDecl(
+                "made_by:shop.open",
+                "made_by",
+                step="life.state.step",
+                parent="shop",
+                link="shop_ref",
+            ),
+        ),
+        lifecycles=("fulfilment",),
+        element_columns=_elements("roles__bound", "roles__output", "presence__claims"),
+    )
+    slot = _dimension(
+        "slot",
+        capacity="booking",
+        element_columns=_elements("booking__free_list", "booking__supply_modulations"),
+    )
+    return _write(
+        dest,
+        types=[shop, order, slot],
+        lifecycles=[_FULFILMENT],
+        engine_kinds=[_ENGINE_QUEUE],
+    )
+
+
+# ---------------------------------------------------------------------------
+# write_emit: both files
+# ---------------------------------------------------------------------------
+
+
+def test_minimal_emit_writes_agreeing_valid_files(tmp_path: Path) -> None:
+    """A one-type, one-property, one-row emit: the sidecar validates, DuckDB
+    agrees with it table by table, and the derived top-level members hold."""
+    customer = _dimension(
+        "customer",
+        properties=(
+            prop_column(
+                "prop__name",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+        ),
+    )
+    sidecar = _write(
+        tmp_path,
+        types=[customer],
+        rows={"records__customer": [_records_row("c0", prop__name="Ada")]},
+    )
+
+    jsonschema.validate(sidecar, json.loads(_SCHEMA_PATH.read_text(encoding="utf-8")))
+    assert [t["name"] for t in sidecar["tables"]] == ["history", "records__customer"]
+    assert _db_tables(tmp_path) == {"history", "records__customer"}
+    for table in sidecar["tables"]:
+        expected = [(c["name"], c["type"]) for c in table["columns"]]
+        assert _db_columns(tmp_path, table["name"]) == expected
+        assert len(_db_rows(tmp_path, table["name"])) == table["rows"]
+        assert constraint_types(tmp_path / "run.duckdb", table["name"]) == []
+    assert _table(sidecar, "records__customer")["rows"] == 1
+    assert _table(sidecar, "history")["rows"] == 0
+    assert _db_columns(tmp_path, "history") == _HISTORY_COLUMNS
+    assert sidecar["base_format_version"] == SUPPORTED_BASE_FORMAT_VERSION
+    assert sidecar["surface"] == "published"
+    assert sidecar["branches"] == [
+        {"fork_path": "trunk", "parent": None, "slice_at": 0, "replication": ""}
+    ]
+
+
+def test_records_columns_follow_contract_schema_order(tmp_path: Path) -> None:
+    """Prefix, lifecycle blocks in the `lifecycles` argument's order, the
+    capacity block, parent links by origin position, then the properties."""
+    order = _units_type(
+        "order",
+        origins=(
+            OriginDecl(
+                "made_by:shop.z",
+                "made_by",
+                step="life.state.step",
+                parent="shop",
+                link="shop_ref",
+            ),
+            OriginDecl(
+                "made_by:buyer.a",
+                "made_by",
+                step="life.state.step",
+                parent="buyer",
+                link="buyer_ref",
+            ),
+        ),
+        lifecycles=("shipping", "billing"),
+        properties=(
+            prop_column(
+                "prop__note",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+            *reference_columns(
+                "payer", "buyer", history_tracked=True, temporal_class="tracked"
+            ),
+        ),
+        element_columns=_elements("roles__bound", "roles__output"),
+    )
+    sidecar = _write(
+        tmp_path,
+        types=[_dimension("shop"), _dimension("buyer"), order],
+        lifecycles=[_lifecycle("shipping"), _lifecycle("billing")],
+        engine_kinds=[_ENGINE_QUEUE],
+    )
+
+    assert _column_names(_table(sidecar, "records__order")) == [
+        *_RECORDS_PREFIX,
+        "prop__state__shipping",
+        "prop__run__shipping",
+        "prop__entered__shipping",
+        "prop__state__billing",
+        "prop__run__billing",
+        "prop__entered__billing",
+        "prop__capacity__units",
+        "prop__capacity__allocated",
+        "prop__capacity__retiring",
+        "prop__capacity__queue",
+        "ref_index__capacity__queue",
+        "prop__shop_ref",
+        "ref_index__shop_ref",
+        "prop__buyer_ref",
+        "ref_index__buyer_ref",
+        "prop__note",
+        "prop__payer",
+        "ref_index__payer",
+    ]
+    assert sidecar["types"]["order"]["lifecycles"] == ["shipping", "billing"]
+
+
+def test_presentation_id_takes_slot_three(tmp_path: Path) -> None:
+    """`presentation_id_type` puts `presentation_id` between `record_id` and
+    `created_sim_time`, with the declared type."""
+    sidecar = _write(
+        tmp_path, types=[_dimension("ward", presentation_id_type="VARCHAR")]
+    )
+
+    table = _table(sidecar, "records__ward")
+    assert _column_names(table)[:4] == [
+        "fork_path",
+        "record_id",
+        "presentation_id",
+        "created_sim_time",
+    ]
+    assert _column(table, "presentation_id") == {
+        "name": "presentation_id",
+        "type": "VARCHAR",
+    }
+
+
+def test_booking_capacity_renders_booking_block(tmp_path: Path) -> None:
+    """Booking capacity: the seven booking columns in contract order, each with
+    its default pair and `engine_written: "booking_supply"`."""
+    sidecar = _spanning(tmp_path)
+
+    booking = _table(sidecar, "records__slot")["columns"][len(_RECORDS_PREFIX) :]
+    assert [
+        (c["name"], c["type"], c["history_tracked"], c["temporal_class"])
+        for c in booking
+    ] == [
+        ("prop__booking__slot_interval", "BIGINT", False, "slice_only"),
+        ("prop__booking__horizon", "BIGINT", False, "slice_only"),
+        ("prop__booking__min_lead", "BIGINT", False, "slice_only"),
+        ("prop__booking__discipline", "VARCHAR", False, "slice_only"),
+        ("prop__booking__window", "VARCHAR", False, "slice_only"),
+        ("prop__booking__next_opening", "BIGINT", True, "tracked"),
+        ("prop__booking__retiring", "BOOLEAN", False, "slice_only"),
+    ]
+    assert {c["engine_written"] for c in booking} == {"booking_supply"}
+
+
+@pytest.mark.parametrize(
+    ("table", "expected"),
+    [
+        (
+            "records__order",
+            {
+                "name": "prop__state__fulfilment",
+                "type": "VARCHAR",
+                "history_tracked": True,
+                "temporal_class": "tracked",
+                "engine_written": "lifecycle_state",
+            },
+        ),
+        (
+            "records__order",
+            {
+                "name": "prop__run__fulfilment",
+                "type": "BIGINT",
+                "history_tracked": True,
+                "temporal_class": "tracked",
+                "required": True,
+                "engine_written": "lifecycle_run",
+            },
+        ),
+        (
+            "records__order",
+            {
+                "name": "prop__entered__fulfilment",
+                "type": "BIGINT",
+                "history_tracked": False,
+                "temporal_class": "slice_only",
+                "engine_written": "lifecycle_entered",
+            },
+        ),
+        (
+            "records__order",
+            {
+                "name": "prop__shop_ref",
+                "type": "VARCHAR",
+                "history_tracked": False,
+                "temporal_class": "constant",
+                "references": "shop",
+                "immutable": True,
+                "engine_written": "parent_link",
+            },
+        ),
+        (
+            "records__order",
+            {
+                "name": "prop__capacity__units",
+                "type": "BIGINT",
+                "history_tracked": True,
+                "temporal_class": "tracked",
+                "engine_written": "capacity",
+            },
+        ),
+        (
+            "records__order",
+            {
+                "name": "prop__capacity__queue",
+                "type": "VARCHAR",
+                "history_tracked": True,
+                "temporal_class": "tracked",
+                "references": "engine__queue",
+                "engine_written": "capacity",
+            },
+        ),
+        (
+            "records__order",
+            {
+                "name": "prop__capacity__allocated",
+                "type": "BIGINT",
+                "history_tracked": True,
+                "temporal_class": "tracked",
+                "engine_written": "capacity",
+            },
+        ),
+        (
+            "records__order",
+            {
+                "name": "prop__capacity__retiring",
+                "type": "BOOLEAN",
+                "history_tracked": False,
+                "temporal_class": "slice_only",
+                "engine_written": "capacity",
+            },
+        ),
+        (
+            "records__slot",
+            {
+                "name": "prop__booking__next_opening",
+                "type": "BIGINT",
+                "history_tracked": True,
+                "temporal_class": "tracked",
+                "engine_written": "booking_supply",
+            },
+        ),
+        (
+            "records__slot",
+            {
+                "name": "prop__booking__horizon",
+                "type": "BIGINT",
+                "history_tracked": False,
+                "temporal_class": "slice_only",
+                "engine_written": "booking_supply",
+            },
+        ),
+    ],
+    ids=lambda value: value if isinstance(value, str) else value["name"],
+)
+def test_default_temporal_pair_as_written(
+    tmp_path: Path, table: str, expected: dict[str, object]
+) -> None:
+    """Each row of the default temporal-pair table lands in the sidecar with
+    the attributes the contract fixes for that column."""
+    sidecar = _spanning(tmp_path)
+
+    assert _column(_table(sidecar, table), str(expected["name"])) == expected
+
+
+@pytest.mark.parametrize("link", ["shop_ref", "capacity__queue"])
+def test_engine_written_reference_sibling_carries_engine_written(
+    tmp_path: Path, link: str
+) -> None:
+    """The `ref_index__` sibling of an engine-written reference carries the
+    sibling's `engine_written` and nothing else beyond name and type."""
+    sidecar = _spanning(tmp_path)
+    table = _table(sidecar, "records__order")
+
+    sibling = _column(table, f"ref_index__{link}")
+    assert sibling == {
+        "name": f"ref_index__{link}",
+        "type": "BIGINT",
+        "engine_written": _column(table, f"prop__{link}")["engine_written"],
     }
 
 
 # ---------------------------------------------------------------------------
-# prop_column
+# temporal_overrides
 # ---------------------------------------------------------------------------
 
 
-def test_prop_column_rejects_tracked_without_history_tracked() -> None:
-    """'tracked' with history_tracked=False raises ValueError."""
-    with pytest.raises(ValueError, match="tracked"):
+def _override_emit(
+    dest: Path, overrides: Mapping[str, tuple[bool, TemporalClass]]
+) -> None:
+    """Write `_spanning`'s `order` type with the given temporal overrides."""
+    order = _units_type(
+        "order",
+        origins=(
+            OriginDecl(
+                "made_by:shop.open",
+                "made_by",
+                step="life.state.step",
+                parent="shop",
+                link="shop_ref",
+            ),
+        ),
+        lifecycles=("fulfilment",),
+        properties=(
+            prop_column(
+                "prop__note",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+        ),
+        element_columns=_elements("roles__bound", "roles__output", "presence__claims"),
+        temporal_overrides=overrides,
+    )
+    write_emit(
+        dest,
+        types=[_dimension("shop"), order],
+        lifecycles=[_FULFILMENT],
+        engine_kinds=[_ENGINE_QUEUE],
+        rows={},
+    )
+
+
+def test_temporal_overrides_replace_overridable_pairs(tmp_path: Path) -> None:
+    """An overridable column's default pair is replaced; a parent link may
+    change its flag within `constant`."""
+    _override_emit(
+        tmp_path,
+        {
+            "entered__fulfilment": (True, "tracked"),
+            "capacity__allocated": (False, "constant"),
+            "shop_ref": (True, "constant"),
+        },
+    )
+    table = _table(_read_sidecar(tmp_path), "records__order")
+
+    pairs = {
+        name: (
+            _column(table, f"prop__{name}")["history_tracked"],
+            _column(table, f"prop__{name}")["temporal_class"],
+        )
+        for name in ("entered__fulfilment", "capacity__allocated", "shop_ref")
+    }
+    assert pairs == {
+        "entered__fulfilment": (True, "tracked"),
+        "capacity__allocated": (False, "constant"),
+        "shop_ref": (True, "constant"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("property", "pair"),
+    [
+        ("state__fulfilment", (True, "tracked")),
+        ("run__fulfilment", (True, "tracked")),
+        ("capacity__units", (True, "tracked")),
+        ("capacity__queue", (True, "tracked")),
+        ("shop_ref", (True, "tracked")),
+        ("unknown", (False, "constant")),
+        ("note", (False, "constant")),
+        ("entered__fulfilment", (False, "tracked")),
+    ],
+    ids=[
+        "state",
+        "run",
+        "capacity_units",
+        "capacity_queue",
+        "parent_link_tracked",
+        "unknown",
+        "author_property",
+        "implication",
+    ],
+)
+def test_temporal_overrides_refused(
+    tmp_path: Path, property: str, pair: tuple[bool, TemporalClass]
+) -> None:
+    """A fixed column, a parent link off `constant`, a non-engine-written key and
+    an implication-breaking pair are refused, naming the property."""
+    with pytest.raises(ValueError, match=property):
+        _override_emit(tmp_path, {property: pair})
+
+
+# ---------------------------------------------------------------------------
+# Engine kinds and reference constructors
+# ---------------------------------------------------------------------------
+
+
+def test_engine_kind_records_table(tmp_path: Path) -> None:
+    """Prefix then the declared columns in order; `engine_owned: true` with its
+    description; no `engine_written` on any of its tables or columns."""
+    columns = (
         prop_column(
-            "prop__status",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="tracked",
+            "prop__depth", "BIGINT", history_tracked=True, temporal_class="tracked"
+        ),
+        *any_kind_reference_columns(
+            "head", ["order"], history_tracked=True, temporal_class="tracked"
+        ),
+    )
+    queue = EngineKindDecl(
+        name="engine__queue",
+        role="dimension",
+        description="A wait line.",
+        columns=columns,
+        element_columns=_elements("waiters"),
+    )
+    order = _dimension("order")
+    sidecar = _write(tmp_path, types=[order], engine_kinds=[queue])
+
+    records = _table(sidecar, "records__engine__queue")
+    assert records["columns"][len(_RECORDS_PREFIX) :] == list(columns)
+    assert _column_names(records)[: len(_RECORDS_PREFIX)] == _RECORDS_PREFIX
+    assert records["engine_owned"] is True
+    assert records["description"] == "A wait line."
+    assert _table(sidecar, "records__order")["engine_owned"] is False
+    membership = _table(sidecar, "membership__engine__queue__waiters")
+    assert membership["engine_owned"] is True
+    for table in (records, membership):
+        assert "engine_written" not in table
+        assert all("engine_written" not in c for c in table["columns"])
+
+
+def test_any_kind_reference_columns() -> None:
+    """`prop__` / `ref_kind__` / `ref_index__`, the value column naming its kind
+    column and the sorted kinds."""
+    value, kind, index = any_kind_reference_columns(
+        "head", ["visit", "order"], history_tracked=True, temporal_class="tracked"
+    )
+
+    assert value == {
+        "name": "prop__head",
+        "type": "VARCHAR",
+        "history_tracked": True,
+        "temporal_class": "tracked",
+        "references_kind_column": "ref_kind__head",
+        "references_kinds": ["order", "visit"],
+    }
+    assert kind == {"name": "ref_kind__head", "type": "VARCHAR"}
+    assert index == {"name": "ref_index__head", "type": "BIGINT"}
+
+
+def test_reference_columns() -> None:
+    """`prop__<name>` referencing the target, then its `ref_index__` sibling."""
+    assert reference_columns(
+        "payer", "buyer", history_tracked=False, temporal_class="constant"
+    ) == (
+        {
+            "name": "prop__payer",
+            "type": "VARCHAR",
+            "history_tracked": False,
+            "temporal_class": "constant",
+            "references": "buyer",
+        },
+        {"name": "ref_index__payer", "type": "BIGINT"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("history_tracked", "temporal_class"),
+    [(False, "tracked"), (True, "slice_only")],
+)
+def test_reference_constructors_refuse_broken_implication(
+    history_tracked: bool, temporal_class: TemporalClass
+) -> None:
+    """Both reference constructors refuse a pair breaking an implication."""
+    with pytest.raises(ValueError, match=temporal_class):
+        reference_columns(
+            "payer",
+            "buyer",
+            history_tracked=history_tracked,
+            temporal_class=temporal_class,
+        )
+    with pytest.raises(ValueError, match=temporal_class):
+        any_kind_reference_columns(
+            "head",
+            ["order"],
+            history_tracked=history_tracked,
+            temporal_class=temporal_class,
         )
 
 
-def test_prop_column_rejects_slice_only_with_history_tracked() -> None:
-    """'slice_only' with history_tracked=True raises ValueError."""
-    with pytest.raises(ValueError, match="slice_only"):
+# ---------------------------------------------------------------------------
+# Registries, collections, enum_domains
+# ---------------------------------------------------------------------------
+
+
+def _key_order_violations(value: object) -> list[list[str]]:
+    """Every object in a parsed JSON value whose keys are not sorted."""
+    if isinstance(value, dict):
+        keys = list(value)
+        own = [keys] if keys != sorted(keys) else []
+        return own + [v for item in value.values() for v in _key_order_violations(item)]
+    if isinstance(value, list):
+        return [v for item in value for v in _key_order_violations(item)]
+    return []
+
+
+def test_registries(tmp_path: Path) -> None:
+    """`types`, `lifecycles` and `engine_kinds` entries are derived from the
+    declarations; every object in the written file has sorted keys."""
+    shop = _dimension("shop", key="store", description="Where orders start.")
+    order = _units_type(
+        "order",
+        origins=(
+            OriginDecl(
+                "made_by:shop.z",
+                "made_by",
+                parent="shop",
+                link="shop_ref",
+                step="fulfilment.placed.open",
+                copies={"note": "parent.note"},
+            ),
+            OriginDecl("arrives:walkin", "arrives", name="walkin"),
+        ),
+        lifecycles=("fulfilment",),
+        element_columns=_elements("roles__bound", "roles__output", "presence__claims"),
+    )
+    queue = EngineKindDecl(
+        name="engine__queue",
+        role="fact",
+        description="A wait line.",
+        columns=(),
+        element_columns=_elements("waiters", "leavers"),
+    )
+    sidecar = _write(
+        tmp_path, types=[shop, order], lifecycles=[_FULFILMENT], engine_kinds=[queue]
+    )
+
+    assert sidecar["types"] == {
+        "shop": {
+            "key": "store",
+            "role": "dimension",
+            "lifecycles": [],
+            "collections": [],
+            "origins": {"listed": {"form": "listed", "position": 0}},
+            "capacity": None,
+            "description": "Where orders start.",
+        },
+        "order": {
+            "key": "order",
+            "role": "dimension",
+            "lifecycles": ["fulfilment"],
+            "collections": [
+                "roles__bound",
+                "roles__output",
+                "capacity__holders",
+                "presence__claims",
+            ],
+            "origins": {
+                "made_by:shop.z": {
+                    "form": "made_by",
+                    "position": 0,
+                    "parent": "shop",
+                    "link": "shop_ref",
+                    "step": "fulfilment.placed.open",
+                    "copies": {"note": "parent.note"},
+                },
+                "arrives:walkin": {"form": "arrives", "position": 1, "name": "walkin"},
+            },
+            "capacity": {"form": "units", "queue": _QUEUE},
+        },
+    }
+    assert sidecar["lifecycles"] == {
+        "fulfilment": {
+            "key": "fulfilment",
+            "subject": "order",
+            "initial_state": "placed",
+            "states": [
+                {
+                    "name": "placed",
+                    "terminal": False,
+                    "occupies": False,
+                    "description": "Taken, not yet packed.",
+                },
+                {"name": "packing", "terminal": False, "occupies": True},
+                {
+                    "name": "delivered",
+                    "terminal": True,
+                    "occupies": False,
+                    "deactivates_record": True,
+                },
+            ],
+        }
+    }
+    assert sidecar["engine_kinds"] == {
+        "engine__queue": {
+            "role": "fact",
+            "machinery": False,
+            "collections": ["waiters", "leavers"],
+            "description": "A wait line.",
+        }
+    }
+    raw = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))
+    assert _key_order_violations(raw) == []
+
+
+@pytest.mark.parametrize(
+    ("capacity", "expected"),
+    [
+        (
+            "units",
+            [
+                ("roles__bound", "roles"),
+                ("roles__output", "roles"),
+                ("capacity__holders", "capacity"),
+                ("presence__claims", "presence"),
+            ],
+        ),
+        (
+            "booking",
+            [
+                ("roles__bound", "roles"),
+                ("roles__output", "roles"),
+                ("booking__free_list", "booking_supply"),
+                ("booking__supply_modulations", "booking_supply"),
+                ("presence__claims", "presence"),
+            ],
+        ),
+    ],
+    ids=["units", "booking"],
+)
+def test_type_collections_and_membership_tables(
+    tmp_path: Path,
+    capacity: Literal["units", "booking"],
+    expected: Sequence[tuple[str, str]],
+) -> None:
+    """The derived collections in schema order, each with a membership table:
+    the five-column prefix, then its element columns, and its attributes."""
+    declared = _dimension(
+        "desk",
+        lifecycles=("visit",),
+        capacity=capacity,
+        queue=_QUEUE if capacity == "units" else None,
+        element_columns={
+            name: ({"name": f"elem__{name}", "type": "BIGINT"},) for name, _ in expected
+        },
+    )
+    sidecar = _write(
+        tmp_path,
+        types=[declared],
+        lifecycles=[_lifecycle("visit", occupying=True)],
+        engine_kinds=[_ENGINE_QUEUE],
+    )
+
+    assert sidecar["types"]["desk"]["collections"] == [name for name, _ in expected]
+    memberships = [t for t in sidecar["tables"] if t["category"] == "membership"]
+    assert [t["name"] for t in memberships] == [
+        f"membership__desk__{name}" for name, _ in expected
+    ]
+    for table, (name, block) in zip(memberships, expected, strict=True):
+        assert table == {
+            "name": f"membership__desk__{name}",
+            "category": "membership",
+            "record_kind": "desk",
+            "property": name,
+            "engine_owned": False,
+            "engine_written": block,
+            "columns": [
+                *({"name": n, "type": t} for n, t in _MEMBERSHIP_PREFIX),
+                {"name": f"elem__{name}", "type": "BIGINT"},
+            ],
+            "rows": 0,
+        }
+        assert _db_columns(tmp_path, table["name"]) == [
+            *_MEMBERSHIP_PREFIX,
+            (f"elem__{name}", "BIGINT"),
+        ]
+
+
+def _enum_type() -> TypeDecl:
+    """A dimension type with lifecycle `fulfilment` and an author `prop__tier`."""
+    return _dimension(
+        "order",
+        lifecycles=("fulfilment",),
+        properties=(
+            prop_column(
+                "prop__tier",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+        ),
+        element_columns=_elements("roles__bound", "roles__output", "presence__claims"),
+    )
+
+
+def test_enum_domains_derived_and_merged(tmp_path: Path) -> None:
+    """The derived `state__<L>` entry lists the states in order, merged with a
+    supplied entry for another property of the same kind."""
+    tiers = enum_options("gold", "silver")
+    sidecar = _write(
+        tmp_path,
+        types=[_enum_type()],
+        lifecycles=[_FULFILMENT],
+        extra={"enum_domains": {"order": {"prop__tier": tiers}}},
+    )
+
+    assert sidecar["enum_domains"] == {
+        "order": {
+            "state__fulfilment": [
+                {"value": "placed", "description": "Taken, not yet packed."},
+                {"value": "packing"},
+                {"value": "delivered"},
+            ],
+            "prop__tier": tiers,
+        }
+    }
+
+
+def test_enum_domains_supplied_derived_pair_refused(tmp_path: Path) -> None:
+    """A supplied entry for the derived `(type, state__<L>)` pair is refused."""
+    with pytest.raises(ValueError, match="state__fulfilment"):
+        write_emit(
+            tmp_path,
+            types=[_enum_type()],
+            lifecycles=[_FULFILMENT],
+            rows={},
+            extra={"enum_domains": {"order": {"state__fulfilment": enum_options("x")}}},
+        )
+
+
+def test_extra_blocks_carried_verbatim(tmp_path: Path) -> None:
+    """A constructor-built `presentation_keys` block is carried verbatim."""
+    entry = partition_key(
+        key_space("record_index", prefix="WARD_", width=3, start=1, gaps=(0.1, 2))
+    )
+    sidecar = _write(
+        tmp_path,
+        types=[_dimension("ward")],
+        extra={"presentation_keys": {"ward": {"key": entry}}},
+    )
+
+    assert sidecar["presentation_keys"] == {"ward": {"key": entry}}
+
+
+# ---------------------------------------------------------------------------
+# Row values
+# ---------------------------------------------------------------------------
+
+
+def test_row_values_stored_exactly_as_given(tmp_path: Path) -> None:
+    """Structural values — `record_index`, `origin`, `ref_index__` — and history
+    rows are stored as given, in the order given; nothing is derived."""
+    visit = TypeDecl(
+        name="visit",
+        role="fact",
+        origins=(OriginDecl("generated:walk", "generated", name="walk"),),
+        properties=reference_columns(
+            "ward", "ward", history_tracked=False, temporal_class="constant"
+        ),
+    )
+    rows: dict[str, list[dict[str, object]]] = {
+        "records__visit": [
+            _records_row(
+                "r9",
+                origin="not-an-origin-id",
+                record_index=7,
+                origin_number=41,
+                prop__ward="w3",
+                ref_index__ward=42,
+            ),
+            _records_row("r1", prop__ward=None, ref_index__ward=None),
+        ],
+        "history": [
+            {
+                "fork_path": "trunk",
+                "kind": "visit",
+                "record_id": "r9",
+                "property": "ward",
+                "sim_time": 5,
+                "value": "w3",
+            }
+        ],
+    }
+    write_emit(tmp_path, types=[_dimension("ward"), visit], rows=rows)
+
+    columns = [name for name, _ in _db_columns(tmp_path, "records__visit")]
+    stored = [
+        dict(zip(columns, row, strict=True))
+        for row in _db_rows(tmp_path, "records__visit")
+    ]
+    assert stored == rows["records__visit"]
+    assert _db_rows(tmp_path, "history") == [("trunk", "visit", "r9", "ward", 5, "w3")]
+    assert _db_rows(tmp_path, "records__ward") == []
+
+
+# ---------------------------------------------------------------------------
+# Construction nets
+# ---------------------------------------------------------------------------
+
+
+def test_net_missing_column(tmp_path: Path) -> None:
+    """A row omitting a column is refused, naming the table and the column."""
+    row = _records_row("w0")
+    del row["origin_number"]
+    with pytest.raises(ValueError, match=r"records__ward.*origin_number"):
+        write_emit(tmp_path, types=[_dimension("ward")], rows={"records__ward": [row]})
+
+
+def test_net_unknown_column(tmp_path: Path) -> None:
+    """A row naming an unknown column is refused, naming the table and column."""
+    row = _records_row("w0", prop__ghost=1)
+    with pytest.raises(ValueError, match=r"records__ward.*prop__ghost"):
+        write_emit(tmp_path, types=[_dimension("ward")], rows={"records__ward": [row]})
+
+
+def test_net_undeclared_table(tmp_path: Path) -> None:
+    """Rows for a table no declaration derives are refused, naming it."""
+    with pytest.raises(ValueError, match="records__bed"):
+        write_emit(
+            tmp_path,
+            types=[_dimension("ward")],
+            rows={"records__bed": [_records_row("b0")]},
+        )
+
+
+@pytest.mark.parametrize(
+    ("types", "lifecycles", "named"),
+    [
+        ([_dimension("Ward")], [], "Ward"),
+        (
+            [
+                _dimension(
+                    "ward",
+                    lifecycles=("Stay",),
+                    element_columns=_elements("roles__bound", "roles__output"),
+                )
+            ],
+            [_lifecycle("Stay")],
+            "Stay",
+        ),
+    ],
+    ids=["type", "lifecycle"],
+)
+def test_net_name_outside_author_pattern(
+    tmp_path: Path,
+    types: Sequence[TypeDecl],
+    lifecycles: Sequence[LifecycleDecl],
+    named: str,
+) -> None:
+    """A type or lifecycle name outside the author pattern is refused."""
+    with pytest.raises(ValueError, match=f"{named}.*author pattern"):
+        write_emit(tmp_path, types=types, lifecycles=lifecycles, rows={})
+
+
+def test_net_lifecycle_listed_by_no_type(tmp_path: Path) -> None:
+    """A lifecycle no type lists is refused, naming it."""
+    with pytest.raises(ValueError, match="stay.*no type"):
+        write_emit(
+            tmp_path,
+            types=[_dimension("ward")],
+            lifecycles=[_lifecycle("stay")],
+            rows={},
+        )
+
+
+def test_net_lifecycle_listed_by_two_types(tmp_path: Path) -> None:
+    """A lifecycle two types list is refused, naming it and both types."""
+    roles = _elements("roles__bound", "roles__output")
+    with pytest.raises(ValueError, match="stay.*'ward'.*'bed'"):
+        write_emit(
+            tmp_path,
+            types=[
+                _dimension("ward", lifecycles=("stay",), element_columns=roles),
+                _dimension("bed", lifecycles=("stay",), element_columns=roles),
+            ],
+            lifecycles=[_lifecycle("stay")],
+            rows={},
+        )
+
+
+def test_net_type_lifecycles_out_of_order(tmp_path: Path) -> None:
+    """`TypeDecl.lifecycles` out of the argument's relative order is refused."""
+    ward = _dimension(
+        "ward",
+        lifecycles=("billing", "stay"),
+        element_columns=_elements("roles__bound", "roles__output"),
+    )
+    with pytest.raises(ValueError, match="ward.*order"):
+        write_emit(
+            tmp_path,
+            types=[ward],
+            lifecycles=[_lifecycle("stay"), _lifecycle("billing")],
+            rows={},
+        )
+
+
+def test_net_made_by_parent_undeclared(tmp_path: Path) -> None:
+    """A `made_by` origin naming an undeclared parent is refused, naming it."""
+    bed = TypeDecl(
+        name="bed",
+        role="dimension",
+        origins=(
+            OriginDecl(
+                "made_by:ward.add",
+                "made_by",
+                step="life.state.step",
+                parent="ward",
+                link="ward",
+            ),
+        ),
+    )
+    with pytest.raises(ValueError, match="made_by:ward.add.*'ward'"):
+        write_emit(tmp_path, types=[bed], rows={})
+
+
+def test_net_reference_target_undeclared(tmp_path: Path) -> None:
+    """A reference to an undeclared kind is refused, naming column and target."""
+    bed = _dimension(
+        "bed",
+        properties=reference_columns(
+            "ward", "ward", history_tracked=False, temporal_class="constant"
+        ),
+    )
+    with pytest.raises(ValueError, match="prop__ward.*'ward'"):
+        write_emit(tmp_path, types=[bed], rows={})
+
+
+def test_net_element_columns_keys_differ(tmp_path: Path) -> None:
+    """`element_columns` keys unequal to the derived collections are refused."""
+    ward = _dimension(
+        "ward",
+        lifecycles=("stay",),
+        element_columns=_elements("roles__bound"),
+    )
+    with pytest.raises(ValueError, match="ward.*element_columns"):
+        write_emit(tmp_path, types=[ward], lifecycles=[_lifecycle("stay")], rows={})
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "base_format_version",
+        "surface",
+        "branches",
+        "tables",
+        "types",
+        "lifecycles",
+        "engine_kinds",
+    ],
+)
+def test_net_reserved_extra_member(tmp_path: Path, member: str) -> None:
+    """An `extra` member the builder writes itself is refused, naming it."""
+    with pytest.raises(ValueError, match=member):
+        write_emit(tmp_path, types=[_dimension("ward")], rows={}, extra={member: None})
+
+
+# ---------------------------------------------------------------------------
+# Defect and the version gate
+# ---------------------------------------------------------------------------
+
+
+def _set_slice_at(sidecar: dict[str, object]) -> dict[str, object]:
+    """Sidecar transform: move the trunk's `slice_at` to 5."""
+    branches = sidecar["branches"]
+    assert isinstance(branches, list)
+    branches[0]["slice_at"] = 5
+    return sidecar
+
+
+def _drop_surface(sidecar: dict[str, object]) -> dict[str, object]:
+    """Sidecar transform: remove the schema-required `surface`."""
+    del sidecar["surface"]
+    return sidecar
+
+
+def _delete_wards(conn: duckdb.DuckDBPyConnection) -> None:
+    """Database transform: empty `records__ward`."""
+    conn.execute('DELETE FROM "records__ward"')
+
+
+def test_defect_sidecar_transform_applied_before_writing(tmp_path: Path) -> None:
+    """A sidecar transform's result is what is written."""
+    sidecar = _write(
+        tmp_path,
+        types=[_dimension("ward")],
+        defect=Defect("late slice", sidecar=_set_slice_at),
+    )
+
+    assert sidecar["branches"][0]["slice_at"] == 5
+
+
+def test_defect_database_transform_applied_after_writing(tmp_path: Path) -> None:
+    """A database transform runs on the written rows; the sidecar keeps the
+    count of the rows given."""
+    sidecar = _write(
+        tmp_path,
+        types=[_dimension("ward")],
+        rows={"records__ward": [_records_row("w0")]},
+        defect=Defect("lost row", database=_delete_wards),
+    )
+
+    assert _table(sidecar, "records__ward")["rows"] == 1
+    assert _db_rows(tmp_path, "records__ward") == []
+
+
+def test_defect_schema_valid_false_skips_schema_validation(tmp_path: Path) -> None:
+    """`schema_valid=False` writes a schema-breaking sidecar."""
+    sidecar = _write(
+        tmp_path,
+        types=[_dimension("ward")],
+        defect=Defect("no surface", sidecar=_drop_surface, schema_valid=False),
+    )
+
+    assert "surface" not in sidecar
+
+
+def test_defect_schema_valid_false_keeps_construction_nets(tmp_path: Path) -> None:
+    """`schema_valid=False` skips schema validation only: a row net still runs."""
+    with pytest.raises(ValueError, match="prop__ghost"):
+        write_emit(
+            tmp_path,
+            types=[_dimension("ward")],
+            rows={"records__ward": [_records_row("w0", prop__ghost=1)]},
+            defect=Defect("no surface", sidecar=_drop_surface, schema_valid=False),
+        )
+
+
+def test_defect_schema_breaking_without_declaration_raises(tmp_path: Path) -> None:
+    """A schema-breaking defect not declaring `schema_valid=False` is refused."""
+    with pytest.raises(jsonschema.ValidationError, match="surface"):
+        write_emit(
+            tmp_path,
+            types=[_dimension("ward")],
+            rows={},
+            defect=Defect("no surface", sidecar=_drop_surface),
+        )
+
+
+def test_version_gate_fixture_writes_sentinel(tmp_path: Path) -> None:
+    """The version-gate form stamps the sentinel version."""
+    sidecar = _write(
+        tmp_path,
+        types=[_dimension("ward")],
+        base_format_version=UNSUPPORTED_VERSION_SENTINEL,
+        defect=Defect("unsupported version", schema_valid=False),
+    )
+
+    assert sidecar["base_format_version"] == UNSUPPORTED_VERSION_SENTINEL
+
+
+# ---------------------------------------------------------------------------
+# prop_column / identity_column
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("history_tracked", "temporal_class"),
+    [(False, "tracked"), (True, "slice_only")],
+)
+def test_prop_column_refuses_broken_implication(
+    history_tracked: bool, temporal_class: TemporalClass
+) -> None:
+    """'tracked' needs history_tracked True; 'slice_only' needs it False."""
+    with pytest.raises(ValueError, match=temporal_class):
         prop_column(
-            "prop__insurer",
+            "prop__status",
             "VARCHAR",
-            history_tracked=True,
-            temporal_class="slice_only",
+            history_tracked=history_tracked,
+            temporal_class=temporal_class,
         )
 
 
 def test_prop_column_builds_conformant_pair() -> None:
-    """A valid pairing builds a column dict carrying both attributes."""
-    column = prop_column(
-        "prop__patient_id",
-        "VARCHAR",
-        history_tracked=True,
-        temporal_class="constant",
-    )
-    assert column["history_tracked"] is True
-    assert column["temporal_class"] == "constant"
-    assert "references" not in column
-
-
-def test_prop_column_includes_references_when_given() -> None:
-    """references is present iff explicitly given."""
-    column = prop_column(
+    """A valid pairing builds a column carrying both attributes and only the
+    optional attributes given."""
+    assert prop_column(
         "prop__doctor",
         "VARCHAR",
         history_tracked=True,
         temporal_class="constant",
         references="doctor",
-    )
-    assert column["references"] == "doctor"
-
-
-# ---------------------------------------------------------------------------
-# identity_column
-# ---------------------------------------------------------------------------
+    ) == {
+        "name": "prop__doctor",
+        "type": "VARCHAR",
+        "history_tracked": True,
+        "temporal_class": "constant",
+        "references": "doctor",
+    }
 
 
 @pytest.mark.parametrize(
-    ("name", "duckdb_type"),
+    "name",
     [
-        ("fork_path", "VARCHAR"),
-        ("record_id", "VARCHAR"),
-        ("record_index", "BIGINT"),
-        ("ref_index__doctor_id", "BIGINT"),
+        "fork_path",
+        "record_id",
+        "record_index",
+        "origin",
+        "origin_number",
+        "join_index",
+        "ref_kind__head",
+        "ref_index__head",
     ],
 )
-def test_identity_column_emits_name_and_type_only(name: str, duckdb_type: str) -> None:
-    """A name that classifies as identity emits exactly {"name", "type"}."""
-    column = identity_column(name, duckdb_type)
-    assert column == {"name": name, "type": duckdb_type}
+def test_identity_column_accepts_identity_names(name: str) -> None:
+    """Each of the eight identity names emits exactly {"name", "type"}."""
+    assert identity_column(name, "VARCHAR") == {"name": name, "type": "VARCHAR"}
 
 
-@pytest.mark.parametrize("name", ["prop__x", "created_sim_time"])
-def test_identity_column_rejects_non_identity_name(name: str) -> None:
-    """A name that does not classify as identity (payload or lifecycle) raises."""
+@pytest.mark.parametrize("name", ["prop__x", "created_sim_time", "presentation_id"])
+def test_identity_column_refuses_other_names(name: str) -> None:
+    """A name outside the identity names is refused, naming it."""
     with pytest.raises(ValueError, match=name):
         identity_column(name, "VARCHAR")
 
@@ -202,12 +1409,7 @@ def test_key_space_digit_rendered_missing_texture_member_raises(
 @pytest.mark.parametrize("space_class", ["uuid", "record_id"])
 @pytest.mark.parametrize(
     "texture",
-    [
-        {"prefix": "P_"},
-        {"width": 3},
-        {"start": 1},
-        {"gaps": (0.1, 2)},
-    ],
+    [{"prefix": "P_"}, {"width": 3}, {"start": 1}, {"gaps": (0.1, 2)}],
     ids=["prefix", "width", "start", "gaps"],
 )
 def test_key_space_non_digit_rendered_with_texture_raises(
@@ -257,146 +1459,26 @@ def test_partition_key_unrecognized_class_raises(space: dict[str, object]) -> No
         partition_key(space)
 
 
-def test_write_emit_accepts_constructor_built_presentation_keys(
-    tmp_path: Path,
-) -> None:
-    """Constructor output, texture and gaps included, passes the schema net
-    inside a presentation_keys block and is carried verbatim."""
-    entry = partition_key(
-        key_space("record_index", prefix="WARD_", width=3, start=1, gaps=(0.1, 2))
-    )
-    write_emit(
-        tmp_path,
-        tables=[_FIRINGS_TABLE],
-        extra={"presentation_keys": {"ward": {"key": entry}}},
-    )
-    sidecar = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))
-    assert sidecar["presentation_keys"]["ward"]["key"] == entry
-
-
-def test_write_emit_rejects_hand_built_key_space_missing_texture(
-    tmp_path: Path,
-) -> None:
-    """A digit-rendered key_space missing `start` (mutated from the constructor) fails the schema net at
-    construction -- the constructors are the only conformant path."""
-    space = key_space("counter", prefix="", width=0, start=1)
-    del space["start"]
-    hand_built = partition_key(space)
-    with pytest.raises(ValueError, match="start"):
-        write_emit(
-            tmp_path,
-            tables=[_FIRINGS_TABLE],
-            extra={"presentation_keys": {"ward": {"key": hand_built}}},
-        )
-    assert not (tmp_path / "base.json").exists()
-
-
 # ---------------------------------------------------------------------------
-# write_emit
+# Independence
 # ---------------------------------------------------------------------------
 
 
-def test_write_emit_default_stamps_supported_version(tmp_path: Path) -> None:
-    """Omitting base_format_version stamps SUPPORTED_BASE_FORMAT_VERSION."""
-    write_emit(tmp_path, tables=[_FIRINGS_TABLE])
-    sidecar = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))
-    assert sidecar["base_format_version"] == SUPPORTED_BASE_FORMAT_VERSION
+def test_builder_imports_only_the_version_literal_from_the_package() -> None:
+    """An AST read of the builder finds no `fabulexa_forge` import but
+    `SUPPORTED_BASE_FORMAT_VERSION`."""
+    tree = ast.parse(_BUILDER_PATH.read_text(encoding="utf-8"))
 
-
-def test_write_emit_schema_valid_rejects_missing_required_field(
-    tmp_path: Path,
-) -> None:
-    """schema_valid=True names the missing required field at construction time."""
-    broken_table: dict[str, object] = {
-        "name": "firings",
-        "category": "fixed",
-        "columns": [{"name": "fork_path", "type": "VARCHAR"}],
-        # 'rows' omitted -- schema-required.
-    }
-    with pytest.raises(ValueError, match="rows"):
-        write_emit(tmp_path, tables=[broken_table], schema_valid=True)
-    assert not (tmp_path / "base.json").exists()
-
-
-def test_write_emit_schema_valid_false_writes_schema_invalid_sidecar(
-    tmp_path: Path,
-) -> None:
-    """schema_valid=False writes a fixture whose declared defect is schema-level."""
-    write_emit(
-        tmp_path,
-        tables=[_FIRINGS_TABLE],
-        base_format_version=UNSUPPORTED_VERSION_SENTINEL,
-        schema_valid=False,
-    )
-    sidecar = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))
-    assert sidecar["base_format_version"] == UNSUPPORTED_VERSION_SENTINEL
-
-
-def test_write_emit_extra_blocks_carried_verbatim(tmp_path: Path) -> None:
-    """extra top-level blocks (e.g. record_roles) are carried verbatim."""
-    write_emit(
-        tmp_path,
-        tables=[_FIRINGS_TABLE],
-        extra={"record_roles": {"entity": "dimension"}},
-    )
-    sidecar = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))
-    assert sidecar["record_roles"] == {"entity": "dimension"}
-
-
-# ---------------------------------------------------------------------------
-# write_emit -- records-shape assertion (records_shape_valid)
-# ---------------------------------------------------------------------------
-
-
-def test_write_emit_rejects_records_table_missing_record_index(
-    tmp_path: Path,
-) -> None:
-    """A records table with no record_index names the table and column."""
-    columns = [c for c in _WELL_FORMED_RECORDS_COLUMNS if c["name"] != "record_index"]
-    table = _records_table("records__actor", columns)
-    with pytest.raises(ValueError, match="records__actor") as excinfo:
-        write_emit(tmp_path, tables=[table])
-    assert "record_index" in str(excinfo.value)
-    assert not (tmp_path / "base.json").exists()
-
-
-def test_write_emit_rejects_reference_prop_without_ref_index_sibling(
-    tmp_path: Path,
-) -> None:
-    """A reference-annotated prop__ column without its ref_index__ sibling
-    names the table and the missing sibling column."""
-    columns = [
-        c for c in _WELL_FORMED_RECORDS_COLUMNS if c["name"] != "ref_index__doctor_id"
-    ]
-    table = _records_table("records__actor", columns)
-    with pytest.raises(ValueError, match="records__actor") as excinfo:
-        write_emit(tmp_path, tables=[table])
-    assert "ref_index__doctor_id" in str(excinfo.value)
-    assert not (tmp_path / "base.json").exists()
-
-
-def test_write_emit_rejects_no_role_column(tmp_path: Path) -> None:
-    """A column matching no records-column taxonomy role names the table and
-    column."""
-    columns = [
-        *_WELL_FORMED_RECORDS_COLUMNS,
-        {"name": "bogus_column", "type": "VARCHAR"},
-    ]
-    table = _records_table("records__actor", columns)
-    with pytest.raises(ValueError, match="records__actor") as excinfo:
-        write_emit(tmp_path, tables=[table])
-    assert "bogus_column" in str(excinfo.value)
-    assert not (tmp_path / "base.json").exists()
-
-
-def test_write_emit_records_shape_valid_false_bypasses_shape_net(
-    tmp_path: Path,
-) -> None:
-    """records_shape_valid=False writes a shape-defective records table
-    without touching schema_valid (still True by default here)."""
-    columns = [c for c in _WELL_FORMED_RECORDS_COLUMNS if c["name"] != "record_index"]
-    table = _records_table("records__actor", columns)
-    write_emit(tmp_path, tables=[table], records_shape_valid=False)
-    sidecar = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))
-    written_columns = sidecar["tables"][0]["columns"]
-    assert all(c["name"] != "record_index" for c in written_columns)
+    imported: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported += [
+                alias.name
+                for alias in node.names
+                if alias.name.startswith("fabulexa_forge")
+            ]
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+            "fabulexa_forge"
+        ):
+            imported += [f"{node.module}.{alias.name}" for alias in node.names]
+    assert imported == ["fabulexa_forge.SUPPORTED_BASE_FORMAT_VERSION"]
