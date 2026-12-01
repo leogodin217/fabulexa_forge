@@ -531,7 +531,7 @@ expected failure.
 | a listed test fails or errors (setup included) | reported as an expected failure |
 | a listed test passes | the run fails (strict): the port that fixed it removes the entry |
 | a listed id's file does not exist, or the file was collected whole and yielded no such id | the session fails at collection, naming the stale id |
-| a listed id's file was not collected, or was narrowed to some of its tests by node id | no effect |
+| a listed id's file was not collected (it yielded no item), or was narrowed to some of its tests by node id | no effect |
 | a listed test is filtered out by keyword, marker or `--deselect` | no effect |
 | last-failed selection (`--lf`) is active | listed tests that are collected are still marked; the stale-id check is not run |
 | a test module cannot be imported | a collection error; a module is never ledgered whole, and every module stays importable |
@@ -547,13 +547,23 @@ tell a stale id from a narrowed one, so the stale-id check is suspended for
 that session. A file is collected whole when it was named by path or found
 under a named directory, not narrowed by node id.
 
-The ledger is seeded once, from a full run when the version gate moves; every
-failure at that moment is listed under its area. After seeding, an entry is
-added only by a design that states why. Areas are test areas (reader,
-conformance, dimensional, source, base, streaming, playback, derivations,
-incremental, corrupters, companion, writers, cli, recipes, datasets,
-integration). This design empties the reader, conformance and fixture-builder
-areas.
+The ledger is seeded once, from a full run when the version gate moves, plus
+the Kafka rig's run against a broker (the rig skips without one, so where no
+broker runs locally its failures are read from CI's Kafka job); every failure
+at that moment is listed under its area. This design's later sprints may add
+an entry for a test outside the reader, conformance and fixture-builder areas
+that their reader change newly fails — a mode test that builds a format-13
+`Sidecar` by hand passes at the gate move and fails once the floor requires the
+registries — and each such sprint names the entries it adds. Otherwise, after
+seeding, an entry is added only by a design that states why. Areas are test areas, one per test
+directory, so every failing test has one: reader (`tests/reader/` and the
+non-CLI root modules), conformance (`tests/reader/test_conformance_*`),
+fixture-builder (`tests/_support/`), dimensional, source, base, streaming and
+companion (`tests/exporters/<mode>/`), exporters (the shared modules directly
+under `tests/exporters/`: election, keys, notices, query spec, supplements),
+playback, derivations, incremental, corrupters, writers, cli (`tests/test_cli*`),
+recipes, datasets, integration, and config, compare and qa (none failing at the
+seed). This design empties the reader, conformance and fixture-builder areas.
 
 ### Invariants
 
@@ -1091,7 +1101,9 @@ def write_emit(
         engine_kinds: The engine kinds the emit carries.
         rows: Table name -> rows; each row maps every column of its table to a
             value. "history" carries the history rows. Absent tables are empty.
-        branches: The branches list; defaults to the single trunk entry.
+        branches: The branches list; defaults to the single trunk entry,
+            `{"fork_path": "trunk", "parent": None, "slice_at": 0,
+            "replication": ""}` (the schema requires `replication`).
         extra: Further top-level blocks (runtime, pinned_ids, author
             enum_domains, presentation_keys, scenario prose), verbatim.
         defect: The one named defect of a negative fixture, applied after the
