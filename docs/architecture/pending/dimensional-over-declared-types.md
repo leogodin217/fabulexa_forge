@@ -174,11 +174,14 @@ compile would move nothing the contract changed.
   plan and the streaming eager pass.
 - **QA gates.** The refs and trace gates lose their per-sub-type election branches
   (the grammar they mirrored is gone); the trace gate's history domain for a tracked
-  any-kind reference compares the id portion. The trace gate already reads the
-  bundle's `base.json` beside `run.duckdb` (for reference targets and the anchor), so
-  it recognises such a reference by the `prop__<name>` entry's `references_kinds`,
-  as the contract says a reader builds its references, and its tracking by that
-  entry's `history_tracked`. The five gates then run on a
+  any-kind reference compares the id portion (the text after the first `:` of the
+  history value; the records half of the domain and a history grain's verbatim
+  `value` are unchanged). The trace gate already reads the bundle's `base.json`
+  beside `run.duckdb` on its base- and source-mode paths (for reference targets and
+  the anchor); it now reads it on every path, recognising such a reference by the
+  `prop__<name>` entry's `references_kinds`, as the contract says a reader builds
+  its references, and its tracking by that entry's `history_tracked`. The five
+  gates then run on a
   dimensional dataset exported from an emit of the vendored contract.
 - **Test fixtures and the port ledger.** The mode's tests are rebuilt over the
   declaration fixture builder; a spanning dimensional fixture adds a booking-capacity
@@ -612,7 +615,7 @@ one candidate per reference edge of the kind:
 |---|---|
 | fixed reference `prop__<p>` to a dimension-role kind | `{name: <p>_id, fk: {to: <target's stub name>, via: reference, path: [prop__<p>]}}` |
 | fixed reference `prop__<p>` to a fact-role kind | `{name: <p>_id, correlation: prop__<p>}` |
-| any-kind reference `prop__<p>` | one `fk` candidate per dimension-role kind in `references_kinds`, named `<p>_<kind>_id` with the target's stub name; and, when any listed kind is fact-role, one `{name: <p>_id, correlation: prop__<p>}` followed by `{name: <p>_kind, from: ref_kind__<p>}` |
+| any-kind reference `prop__<p>` | one `fk` candidate per dimension-role kind in `references_kinds`, named `<p>_<kind>_id` with the target's stub name and `path: [{column: prop__<p>, kind: <kind>}]` (the explicit hop resolves the target whatever other paths reach it); and, when any listed kind is fact-role, one `{name: <p>_id, correlation: prop__<p>}` followed by `{name: <p>_kind, from: ref_kind__<p>}` |
 | membership reference field `<f>` of a collection `<c>` the kind owns | one `fk via: membership` candidate per dimension-role kind in `member__<f>__kind`'s `references_kinds`, with `property: <c>` and `member_field: <f>` |
 
 A target's stub name is `dim_<T>` for a type and, for an engine kind `K`, the

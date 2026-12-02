@@ -1,0 +1,54 @@
+sprint: dimensional-init-and-gates
+parent_branch: base-format-15
+baseline_sha: abfca5d3592a57dc12698086eabd5db09eef5e75
+started: 2026-12-02
+current_phase: 1
+capabilities:
+  - dimensional: [init-from-registries, init-journey-facts, init-engine-kind-stubs-commented, init-candidates-by-target-role, reference-fields-public]
+  - qa-tooling: [refs-gate-scalar-election, trace-gate-scalar-election, trace-gate-any-kind-history-domain]
+  - test-infrastructure: [cli-init-tests-on-builder, cli-ledger-init-ids-removed, five-gate-run-on-spanning-fixture, spanning-config-text]
+gates:
+  tests:
+    # READ EVERY GATE BEFORE ANY COMMIT: the command's own exit code (make's,
+    # never a trailing echo's) and, for pytest runs, the final summary line.
+    # Non-zero exit, XPASS(strict), a stale-id collection error, or any
+    # failed/error count is red; nothing is committed on red, fixes included. A
+    # fix commits only after a fresh gate run on the fixed tree reads green.
+    # Record make check's summary line in the phase report.
+    #
+    # 1. The spanning fixture stays conformant (all nineteen checks, C12's
+    #    booking clause) and every non-NULL FK of its config is a key of its
+    #    destination (claim 21). Targeted; no lock.
+    - "uv run pytest tests/exporters/dimensional/test_spanning_fixture.py tests/exporters/dimensional/test_spanning_fk_closure.py -q -p no:randomly"
+    # 2. The dimensional ledger area stays absent (claim 66's area clause).
+    - "uv run python -c \"import sys, yaml; sys.exit('dimensional' in yaml.safe_load(open('tests/port_ledger.yaml')))\""
+    # 3. From phase 2: the QA gate tools' tests, including the five-gate run on
+    #    DuckDB exports of the spanning fixture (the cut's S3 gate). Tiny
+    #    fixture; no lock.
+    - "P=$(awk '/^current_phase:/{print $2}' docs/sprints/dimensional-init-and-gates/state.yaml); [ \"$P\" -lt 2 ] || uv run pytest tests/qa -q -p no:randomly"
+    # 4. make check = lint + mypy strict over src + the whole suite with the
+    #    port ledger in force: exactly CI's "lint + typecheck + test" job. Under
+    #    the shared gate lock (memory is shared with composite's sessions); run
+    #    it in the background, the lock can be held 10+ minutes.
+    - "flock ~/.claude/handoffs/control2/gate.lock make check"
+phases:
+  1:
+    status: pending
+    name: "init from the registries"
+    demo: "docs/sprints/dimensional-init-and-gates/demos/phase_1_init_proposal.py"
+    steps:
+      - kind: source
+        summary: "Rewrite generate_init_config to the spec contract (keys block; type stubs in name order each followed by journey facts in lifecycle order; commented engine-kind stubs with description; proposed columns less slice_only and reference columns; origin on multi-origin types; candidates from build_reference_graph and find_membership_table + reference_fields by target role; name collisions commented); rename fk._reference_fields to public reference_fields (cclsp rename_symbol); create the demo"
+      - kind: author
+        summary: "Replace tests/exporters/dimensional/test_init.py with claims 52-65 over the spanning fixture and test-local write_emit emits (spec § Phase 1 Tests); keep the out-of-enum-role test"
+        files:
+          - "tests/exporters/dimensional/test_init.py"
+      - kind: author
+        summary: "Rebuild every dimensional case of tests/test_cli_init.py over write_emit with assertions on the new proposal and Decision 4's renames; leave the three source/streaming dispatch cases untouched; remove the 35 old ids from the cli area of tests/port_ledger.yaml (and any XPASS); run the claim-67 search and quote it in the step report"
+        files:
+          - "tests/test_cli_init.py"
+          - "tests/port_ledger.yaml"
+  2:
+    status: pending
+    name: "QA gates on format 15"
+    demo: "docs/sprints/dimensional-init-and-gates/demos/phase_2_qa_gates.py"
