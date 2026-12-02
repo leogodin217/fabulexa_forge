@@ -143,8 +143,9 @@ compile would move nothing the contract changed.
   version presents the id portion of its history value; a `ref_index__` or
   `ref_kind__` column whose sibling property is tracked is refused on a type-2 table
   (`Scd2TrackedSiblingRefused`).
-- **Dimensional exporter — windowing reading.** `ref_kind__<name>` follows its
-  sibling property's class (a `slice_only` sibling refuses it); an FK into a narrowed
+- **Dimensional exporter — windowing reading.** `ref_kind__<name>` and
+  `ref_index__<name>` follow their sibling property's class (a `slice_only` sibling
+  refuses them); an FK into a narrowed
   population varies unless that population is fixed at creation. `KeyColumnsStable`
   and the delivery classifier read the change through the one variance reading.
 - **Derivations — truncated tape.** The truncated records relation, which every
@@ -322,7 +323,7 @@ identity columns as follows:
 | Sibling `prop__<name>` class | `prop__<name>` at T | `ref_kind__<name>` at T | `ref_index__<name>` at T |
 |---|---|---|---|
 | `constant` | verbatim | verbatim | re-derived (below) from the verbatim pair |
-| `slice_only` | dropped, as any `slice_only` column | verbatim (every read of it is refused: § Contract-added columns) | re-derived from the verbatim pair, as for a fixed reference today |
+| `slice_only` | dropped, as any `slice_only` column | verbatim (every read of it is refused: § Contract-added columns) | re-derived from the verbatim pair, as for a fixed reference today (every read of it is refused likewise) |
 | `tracked` | the as-of history value's text after its first colon, cast to the column type | the as-of history value's text before its first colon | re-derived from the split pair |
 
 A `NULL` as-of value gives `NULL` in all three. `ref_index__<name>` is re-derived
@@ -442,7 +443,7 @@ their settled presentation.
 | `origin_number` | projectable; key-eligible (set once) |
 | `record_index` | projectable; key-eligible; the proposed dim key |
 | `ref_kind__<name>` | projectable, filterable (domain-checked); key-eligible iff its sibling property is `constant`; on a type-2 table refused when its sibling is tracked; refused wherever read (`from:`, a `derived` or `date_ref` source, a filter key, a `key`) when its sibling is `slice_only` (Decision 20) |
-| `ref_index__<name>` | as before, and on a type-2 table refused when its sibling is tracked |
+| `ref_index__<name>` | projectable; key-eligible iff its sibling property is `constant`; on a type-2 table refused when its sibling is tracked; refused wherever read when its sibling is `slice_only` (Decision 20) |
 | `join_index` | membership grain: projectable, key-eligible, the order |
 | `prop__state__<L>`, `prop__run__<L>` | payload, always tracked: SCD-2 versions on a dimension, current value on a records fact, the property of a `history_interval` journey fact |
 | `prop__entered__<L>` | payload; refused wherever read while its class is `slice_only` (the default) |
@@ -455,15 +456,22 @@ through an existing mode (projection, filter, reference edge, payload). An origi
 label or a lifecycle-state dimension would each be a new value source or a new
 grammar for something `value_map` and `filter` already express.
 
-**Decision 20: `ref_kind__<name>` takes its sibling's class.** An identity column has
-no class of its own, and the contract says it changes only with its sibling. A
-`slice_only` sibling (`engine__booking.rebooked_to` in a run that can rebook) changes
-without a trail, so its kind column does too: `SliceOnlyColumnRefused` refuses every
-read of `ref_kind__<name>` whose sibling is `slice_only`, by the same message with the
-sibling named. The windowing reading and `lookup`'s hop constancy read the sibling's
-class the same way. `ref_index__<name>` keeps today's reading (it is not refused when
-its sibling is `slice_only`); whether it should match is a pre-existing question
-listed for control, not settled here.
+**Decision 20: `ref_kind__<name>` and `ref_index__<name>` take their sibling's
+class.** An identity column has no class of its own, and the contract says it changes
+only with its sibling. A `slice_only` sibling (`engine__booking.rebooked_to` in a run
+that can rebook, or any author reference written after creation without a trail)
+changes without a trail, so its identity columns do too: `SliceOnlyColumnRefused`
+refuses every read of `ref_kind__<name>` or `ref_index__<name>` whose sibling is
+`slice_only`, by the same message with the sibling named. Either column is
+horizon-invariant only when its sibling is `constant`. The windowing reading and
+`lookup`'s hop constancy read the sibling's class the same way.
+
+**Decision 20 extended (control ruling): `ref_index__<name>` included.** Today a
+`ref_index__<name>` whose sibling is `slice_only` is neither refused nor read as
+varying (the windowing reading counts any untracked sibling as invariant). The
+contract forbids presenting a `slice_only` value as a point-in-time value, so the
+port removes that read: a config projecting, filtering on or keying on such a
+`ref_index__<name>` is refused at load.
 
 ### SCD-2 per-version reads of references
 
@@ -496,7 +504,7 @@ otherwise make.
 
 | Column form | Horizon-invariant when |
 |---|---|
-| `from: ref_kind__<name>` | its sibling `prop__<name>` is `constant` (a tracked sibling varies; a `slice_only` sibling is refused before this reading, Decision 20) |
+| `from: ref_kind__<name>` or `from: ref_index__<name>` | its sibling `prop__<name>` is `constant` (a tracked sibling varies; a `slice_only` sibling is refused before this reading, Decision 20). Replaces today's `ref_index__` reading, which counted any untracked sibling, and any type-2 read, as invariant |
 | `from: origin` / `origin_number` / `record_index` | always (set once) |
 | `from: join_index` on a membership grain | always |
 | `fk` into a destination whose population is the whole kind | as before |
@@ -1147,8 +1155,8 @@ New or changed rules; every other rule of the mode is unchanged.
 | `MembershipEdgeResolvable` | The table is found by `(record_kind, property)` with the edge form's owner kind; `member_field` resolves among the reference fields; the edge form's member kind (§ Locating membership tables) is in `member__<f>__kind`'s `references_kinds` | `"membership FK '{table}.{column}' is unresolvable: kind '{kind}' is not a declared member kind of '{membership_table}.member__{f}__kind' ({declared})"` and the existing messages |
 | `PredicateValueDeclared` (notice, replaces `DiscriminatorValueObserved`) | § Domain notice; the selection spine's source and streaming checks emit the same code (Decision 18) | notice `predicate-value-outside-domain`: `"table '{table}': {column} value '{value}' is outside the declared domain of '{kind}'; the table will be empty"` / `"…; it contributes no rows"` |
 | `Scd2TrackedSiblingRefused` | A column on an `scd: type2` table whose value source — `from`, or the `from` of a `derived` / `date_ref` rendering — is `ref_index__<name>` or `ref_kind__<name>` whose sibling `prop__<name>` is history-tracked. Raises `ExportError` at validation, before any SQL; runs in the per-column loop beside `Scd2ColumnModeSupported` | `"column '{name}' on table '{table}': {source} is the identity sibling of tracked property '{prop}' and has no per-version value on an scd: type2 table; project '{prop}' here, or read {source} on a type-1 dimension or a records fact"` |
-| `SliceOnlyColumnRefused` | As today, and also refuses every read of `ref_kind__<name>` (a value source, a filter key, a `key` column) whose sibling `prop__<name>` is `slice_only` (Decision 20) | today's message, naming `ref_kind__<name>` and its `slice_only` sibling |
-| `KeyColumnsStable` | The windowing reading above (`ref_kind__`, `join_index`, set-once identity columns, FKs into narrowed populations) | unchanged form: names the table, column and varying source |
+| `SliceOnlyColumnRefused` | As today, and also refuses every read of `ref_kind__<name>` or `ref_index__<name>` (a value source, a filter key, a `key` column) whose sibling `prop__<name>` is `slice_only` (Decision 20) | today's message, naming the identity column and its `slice_only` sibling |
+| `KeyColumnsStable` | The windowing reading above (`ref_kind__` and `ref_index__` by their sibling's class, `join_index`, set-once identity columns, FKs into narrowed populations) | unchanged form: names the table, column and varying source |
 
 ## Claims
 
@@ -1210,8 +1218,8 @@ Every rule above that a test can decide.
 
 41. On a type-2 table, a tracked any-kind reference reads per version as the id portion of its history value, equal to its records-column form on the current version.
 42. On a type-2 table, `from: ref_index__<p>` or `from: ref_kind__<p>` with a tracked sibling raises `ExportError` (`Scd2TrackedSiblingRefused`) before any SQL, naming the table, the column and the sibling and stating the remedy; with an untracked sibling it reads per record.
-43. `ref_kind__<p>` in a `key` is admitted when its sibling is `constant` and refused when its sibling is tracked.
-44. `from: ref_kind__<p>`, a `ref_kind__<p>` filter key, or `ref_kind__<p>` in a `key` is refused by `SliceOnlyColumnRefused` when its sibling is `slice_only`, naming both columns.
+43. `ref_kind__<p>` or `ref_index__<p>` in a `key` is admitted when its sibling is `constant` and refused when its sibling is tracked.
+44. `from:`, a filter key or a `key` entry naming `ref_kind__<p>` or `ref_index__<p>` is refused by `SliceOnlyColumnRefused` when its sibling is `slice_only`, naming both columns; on a fixed reference as on an any-kind one.
 45. `origin`, `origin_number` and `record_index` in a records `key` are admitted; `join_index` in a membership `key` is admitted.
 46. An FK into a records dimension filtered on `constant` columns is horizon-invariant; into one filtered on a tracked column, or into a non-records grain dimension, it varies — refused in a `key`, and its table delivered `upsert`.
 
