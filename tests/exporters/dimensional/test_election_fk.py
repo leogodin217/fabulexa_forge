@@ -21,16 +21,17 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from _support.emit_rows import structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
-    identity_column,
+    OriginDecl,
+    TypeDecl,
     key_space,
     partition_key,
-    prop_column,
+    reference_columns,
     write_emit,
 )
 
-from exporters._emit_fixtures import _create_ddl, _table_spec
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DimensionalConfig,
@@ -107,43 +108,21 @@ def star_config() -> DimensionalConfig:
 # Primary fixture: entity (presentation_keys-claimed) + booking (reference FK)
 # ---------------------------------------------------------------------------
 
-_ENTITY_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "VARCHAR"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-]
+_ENTITY = TypeDecl(
+    name="entity",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    presentation_id_type="VARCHAR",
+)
 
-_BOOKING_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__entity_id",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-        references="entity",
+_BOOKING = TypeDecl(
+    name="booking",
+    role="fact",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=reference_columns(
+        "entity_id", "entity", history_tracked=False, temporal_class="constant"
     ),
-    identity_column("ref_index__entity_id", "BIGINT"),
-]
-
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+)
 
 
 _ENTITY_PRESENTATION_KEYS: dict[str, object] = {
@@ -157,6 +136,20 @@ _ENTITY_PRESENTATION_KEYS: dict[str, object] = {
 _ENTITY_ELECTION_KEYS: dict[str, object] = {"entity": "presentation_id"}
 
 
+def _booking_row(
+    record_id: str,
+    record_index: int,
+    sim_time: int,
+    entity_id: str | None,
+    ref_index: int | None,
+) -> dict[str, object]:
+    return {
+        **structural_row(record_id, record_index, sim_time, sim_time, "listed", None),
+        "prop__entity_id": entity_id,
+        "ref_index__entity_id": ref_index,
+    }
+
+
 def build_star_emit(tmp_path: Path, *, duplicate_presentation_id: bool = False) -> Path:
     """entity + booking (reference to entity).
 
@@ -168,47 +161,30 @@ def build_star_emit(tmp_path: Path, *, duplicate_presentation_id: bool = False) 
     b4 -> 'e999' (dangled sentinel — no such entity record).
     """
     e2_pid = "ENT_001" if duplicate_presentation_id else "ENT_002"
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__entity", _ENTITY_COLUMNS))
-    conn.execute(_create_ddl("records__booking", _BOOKING_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
-        ["trunk", "e1", "ENT_001", 10, True, 10, 0],
-    )
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
-        ["trunk", "e2", e2_pid, 10, True, 10, 1],
-    )
-
-    conn.execute(
-        'INSERT INTO "records__booking" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "b1", 20, True, 20, 0, "e1", 0],
-    )
-    conn.execute(
-        'INSERT INTO "records__booking" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "b2", 21, True, 21, 1, "e2", 1],
-    )
-    conn.execute(
-        'INSERT INTO "records__booking" VALUES (?, ?, ?, ?, NULL, ?, ?, NULL, NULL)',
-        ["trunk", "b3", 22, True, 22, 2],
-    )
-    conn.execute(
-        'INSERT INTO "records__booking" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "b4", 23, True, 23, 3, "e999", 999],
-    )
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec("records__entity", "records", _ENTITY_COLUMNS, 2, "entity"),
-            _table_spec("records__booking", "records", _BOOKING_COLUMNS, 4, "booking"),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 0),
+        types=[_ENTITY, _BOOKING],
+        rows={
+            "records__entity": [
+                {
+                    **structural_row("e1", 0, 10, 10, "listed", None),
+                    "presentation_id": "ENT_001",
+                },
+                {
+                    **structural_row("e2", 1, 10, 10, "listed", None),
+                    "presentation_id": e2_pid,
+                },
+            ],
+            "records__booking": [
+                _booking_row("b1", 0, 20, "e1", 0),
+                _booking_row("b2", 1, 21, "e2", 1),
+                _booking_row("b3", 2, 22, None, None),
+                _booking_row("b4", 3, 23, "e999", 999),
+            ],
+        },
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
         extra={"presentation_keys": _ENTITY_PRESENTATION_KEYS},
     )
     return tmp_path

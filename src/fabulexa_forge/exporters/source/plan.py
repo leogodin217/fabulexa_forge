@@ -25,7 +25,7 @@ seam), the mode-neutral `reserved_names` / `slice_only` / `query_spec`
 (`TableKeys`, `KindValueEntry`, `build_carried_provenance`; `ColumnProvenance`
 TYPE_CHECKING only) / `populations` (`check_kind_declared`) /
 `selection_spine` (`WhereEntry`,
-`check_where_values_observed`, `where_predicate_elements` — the promoted
+`check_where_values_declared`, `where_predicate_elements` — the promoted
 `where`-resolution primitives streaming now shares) modules, the sibling
 `source.columns` (`_PROP_PREFIX`) and `source.events`
 (`SourceEventSourcePlan`, `SourceEventLogPlan`) modules, `notices`,
@@ -108,7 +108,7 @@ from fabulexa_forge.exporters.reserved_names import (
 )
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
-    check_where_values_observed,
+    check_where_values_declared,
     where_predicate_elements,
 )
 from fabulexa_forge.exporters.slice_only import (
@@ -1521,33 +1521,33 @@ def _resolve_where_selection(
     return tuple(entries)
 
 
-def _where_value_unobserved_message(
-    label: str, key: str, element: str, wholly_unobserved: bool
+def _where_value_outside_domain_message(
+    label: str, key: str, element: str, wholly_outside: bool
 ) -> str:
-    """Render one `where`-value-unobserved notice's message.
+    """Render one `where`-value-outside-domain notice's message.
 
-    A scalar or wholly-unobserved list states the unit renders no rows; a
-    partially-covered list's unobserved elements take the weaker per-element
+    A scalar or wholly-outside list states the unit renders no rows; a
+    partly-outside list's outside elements take the weaker per-element
     wording.
 
     Args:
         label: The declaring unit's message label.
         key: The `where` key as written.
-        element: The unobserved element.
-        wholly_unobserved: Whether every element of the entry's value is
-            unobserved.
+        element: The element outside the declared domain.
+        wholly_outside: Whether no element of the entry's value is in the
+            declared domain.
 
     Returns:
         The notice message text.
     """
-    if wholly_unobserved:
+    if wholly_outside:
         return (
-            f"{label}: where value '{element}' for '{key}' not observed;"
-            " the unit renders no rows"
+            f"{label}: where value '{element}' for '{key}' is outside the"
+            " declared domain; the unit renders no rows"
         )
     return (
-        f"{label}: where value '{element}' for '{key}' not observed;"
-        " it contributes no rows"
+        f"{label}: where value '{element}' for '{key}' is outside the"
+        " declared domain; it contributes no rows"
     )
 
 
@@ -1666,12 +1666,12 @@ def _build_state_table_plan(
         if decl.where is not None
         else ()
     )
-    check_where_values_observed(
+    check_where_values_declared(
         sidecar,
         where,
         kind,
         notice_sink,
-        partial(_where_value_unobserved_message, f"table '{decl.name}'"),
+        partial(_where_value_outside_domain_message, f"table '{decl.name}'"),
     )
 
     return SourceStateTablePlan(
@@ -1775,12 +1775,12 @@ def _build_junction_table_plan(
         if decl.where is not None
         else ()
     )
-    check_where_values_observed(
+    check_where_values_declared(
         sidecar,
         where,
         owner_kind,
         notice_sink,
-        partial(_where_value_unobserved_message, label),
+        partial(_where_value_outside_domain_message, label),
     )
 
     return SourceJunctionTablePlan(
@@ -2256,12 +2256,12 @@ def _build_event_source_plan(
             if decl.where is not None
             else ()
         )
-        check_where_values_observed(
+        check_where_values_declared(
             sidecar,
             where,
             kind,
             notice_sink,
-            partial(_where_value_unobserved_message, owner),
+            partial(_where_value_outside_domain_message, owner),
         )
         return SourceEventSourcePlan(
             item_type=item_type,
@@ -2304,12 +2304,12 @@ def _build_event_source_plan(
         if decl.where is not None
         else ()
     )
-    check_where_values_observed(
+    check_where_values_declared(
         sidecar,
         where,
         owner_kind,
         notice_sink,
-        partial(_where_value_unobserved_message, owner),
+        partial(_where_value_outside_domain_message, owner),
     )
     return SourceEventSourcePlan(
         item_type=_resolve_event_source_item_type(

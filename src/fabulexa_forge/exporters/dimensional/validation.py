@@ -2,7 +2,7 @@
 
 Enforces all business rules at build_query_specs time:
 SourceTableExists, KeyColumnsDeclared, ProjectionColumnExists,
-OrdinalRefsSiblings, TimestampSourceAvailable, DiscriminatorValueObserved,
+OrdinalRefsSiblings, TimestampSourceAvailable, PredicateValueDeclared,
 ExcludedKindNotSourced, ExcludedTableNotSourced, FkTargetIsDim,
 ReferencePathResolvable, MembershipEdgeResolvable, Scd2NeedsHistory,
 Scd2ColumnModeSupported, SliceOnlyColumnRefused
@@ -24,6 +24,7 @@ independently testable.
 from __future__ import annotations
 
 import logging
+from functools import partial
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -58,21 +59,29 @@ from fabulexa_forge.exporters.dimensional.fk import (
 )
 from fabulexa_forge.exporters.dimensional.populations import resolve_fk_surface
 from fabulexa_forge.exporters.election import check_surface_declared, resolve_election
-from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
     is_reserved_table_name,
 )
+from fabulexa_forge.exporters.selection_spine import notice_values_outside_domain
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
     slice_only_refusal_message,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
+    PROP_PREFIX,
+    RECORDS_TABLE_PREFIX,
+    REF_KIND_PREFIX,
     structural_instant_columns,
 )
 
 logger = logging.getLogger(__name__)
+
+#: The contract's records column naming the origin entry that made the row.
+_ORIGIN_COLUMN = "origin"
+#: The `origin` value of every engine-kind row (the contract's fixed origin id).
+_ENGINE_ORIGIN = "engine"
 
 # ---------------------------------------------------------------------------
 # Grain surface helpers
@@ -658,99 +667,175 @@ def check_elapsed_columns_exist(
             )
 
 
-def _predicate_elements(value: str | list[str]) -> list[str]:
-    """Normalize a predicate value to its element list, in config order.
+def declared_domain(
+    sidecar: "Sidecar", kind: str, column: str
+) -> tuple[str, ...] | None:
+    """The declared closed domain of one column of `records__<kind>`.
+
+    `origin`: the type's origin ids in position order (`("engine",)` for an
+    engine kind). `ref_kind__<name>`: the sibling `prop__<name>`'s
+    `references_kinds` (an empty tuple when the list is empty). A property
+    column `prop__<p>`: `enum_domains[kind][p]`. Any other column, matched
+    verbatim: None. Reads the registries and sidecar only, never rows.
 
     Args:
-        value: A scalar (treated as a one-element list) or a list.
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+        column: The column as the config names it.
 
     Returns:
-        The value's elements, in order.
+        The domain's values in declared order, or None when the column declares
+        none.
+
+    Raises:
+        Nothing.
     """
-    return [value] if isinstance(value, str) else list(value)
+    if column == _ORIGIN_COLUMN:
+        return _origin_domain(sidecar, kind)
+    if column.startswith(REF_KIND_PREFIX):
+        return _ref_kind_domain(
+            sidecar, kind, PROP_PREFIX + column.removeprefix(REF_KIND_PREFIX)
+        )
+    if column.startswith(PROP_PREFIX):
+        return (
+            sidecar.enum_domains().get(kind, {}).get(column.removeprefix(PROP_PREFIX))
+        )
+    return None
 
 
-def _unobserved_discriminator_notice_message(
-    kind: str, prop: str, element: str, wholly_unobserved: bool
-) -> str:
-    """Render one discriminator-value-unobserved notice's message.
-
-    The table-will-be-empty wording holds for a scalar or a wholly-unobserved
-    list (the table really is empty); a partially-observed list's still-observed
-    elements keep the table non-empty, so its unobserved elements take the
-    weaker per-element wording (§ The unobserved-value notice matrix).
+def _origin_domain(sidecar: "Sidecar", kind: str) -> tuple[str, ...] | None:
+    """The `origin` column's domain: a type's origin ids in position order,
+    `("engine",)` for an engine kind, None for a kind in neither registry.
 
     Args:
-        kind: The records kind the filter targets.
-        prop: The discriminator column name.
-        element: The unobserved filter value.
-        wholly_unobserved: Whether every element of the filter's value is
-            unobserved.
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+
+    Returns:
+        The origin ids, or None.
+    """
+    type_entry = sidecar.types().get(kind)
+    if type_entry is not None:
+        entries = sorted(type_entry.origins.values(), key=lambda o: o.position)
+        return tuple(o.origin_id for o in entries)
+    if kind in sidecar.engine_kinds():
+        return (_ENGINE_ORIGIN,)
+    return None
+
+
+def _ref_kind_domain(
+    sidecar: "Sidecar", kind: str, sibling: str
+) -> tuple[str, ...] | None:
+    """A `ref_kind__<name>` column's domain: its sibling id column's
+    `references_kinds`, or None when the sibling is absent or declares none.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+        sibling: The sibling `prop__<name>` column.
+
+    Returns:
+        The sibling's `references_kinds`, or None.
+    """
+    table_name = f"{RECORDS_TABLE_PREFIX}{kind}"
+    for table in sidecar.tables():
+        if table.name != table_name:
+            continue
+        for col in table.columns:
+            if col.name == sibling:
+                return col.references_kinds
+    return None
+
+
+def _outside_domain_message(
+    table: str, column: str, kind: str, element: str, wholly_outside: bool
+) -> str:
+    """Render one dimensional predicate-value-outside-domain notice's message.
+
+    A scalar or wholly-outside list empties the table; a partly-outside list's
+    outside elements only contribute no rows.
+
+    Args:
+        table: The output table name.
+        column: The predicate column as the config names it.
+        kind: The records kind whose domain the value falls outside.
+        element: The outside value.
+        wholly_outside: Whether no element of the value is in the domain.
 
     Returns:
         The notice message text.
     """
-    if wholly_unobserved:
-        return (
-            f"discriminator value '{element}' not observed for"
-            f" '{kind}.{prop}'; table will be empty"
-        )
+    consequence = (
+        "the table will be empty" if wholly_outside else "it contributes no rows"
+    )
     return (
-        f"discriminator value '{element}' not observed for"
-        f" '{kind}.{prop}'; it contributes no rows"
+        f"table '{table}': {column} value '{element}' is outside the declared"
+        f" domain of '{kind}'; {consequence}"
     )
 
 
-def check_discriminator_value_observed(
-    source: "SourceDecl",
+def _declared_predicates(
+    source: "SourceDecl", sidecar: "Sidecar"
+) -> list[tuple[str, "str | list[str]", tuple[str, ...]]]:
+    """Every checked predicate of a grain source with its declared domain, in
+    config order: each records `filter` key `declared_domain` answers for, or a
+    `history_point` `value` against `prop__<property>` on the source kind.
+
+    Args:
+        source: The table's grain source.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        (column, value, domain) per checked predicate.
+    """
+    if source.grain == "records" and source.filter:
+        candidates = list(source.filter.items())
+    elif source.grain == "history_point" and source.value is not None:
+        candidates = [(f"{PROP_PREFIX}{source.property}", source.value)]
+    else:
+        return []
+    checked = []
+    for column, value in candidates:
+        domain = declared_domain(sidecar, source.kind, column)
+        if domain is not None:
+            checked.append((column, value, domain))
+    return checked
+
+
+def check_predicate_values_declared(
+    table_decl: "TableDecl",
     sidecar: "Sidecar",
     notice_sink: "NoticeSink",
 ) -> None:
-    """Emit a 'discriminator-value-unobserved' Notice per unobserved element of
-    a records filter value.
+    """Notice each predicate value outside its column's declared domain.
 
-    The unobserved set is computed before any notice is emitted; notices follow
-    the filter's config element order. A scalar or wholly-unobserved list keeps
-    the `table will be empty` wording verbatim; a partially-observed list's
-    unobserved elements take the weaker per-element `it contributes no rows`
-    wording, since the table is not, in fact, empty (§ The unobserved-value
-    notice matrix).
+    Rule `PredicateValueDeclared`. Covers a records `filter` (every key
+    `declared_domain` answers for) and a `history_point` `value` (the domain
+    of `prop__<property>` on the source kind). One
+    `predicate-value-outside-domain` notice per outside element, in config
+    element order: "table '{table}': {column} value '{value}' is outside the
+    declared domain of '{kind}'; the table will be empty" when no element is
+    in the domain, "...; it contributes no rows" for an outside element of a
+    list that has one inside. A value inside the domain that no row holds
+    raises nothing.
 
     Args:
-        source: The grain source binding (must be records grain with a filter).
+        table_decl: The output table declaration (its name is in the message;
+            its source carries the predicates).
         sidecar: The open emit's sidecar.
-        notice_sink: Receiver for the notice.
+        notice_sink: Receiver for the notices.
 
     Raises:
-        Nothing. Never affects output data or exit code.
+        Nothing. Never affects output or exit code.
     """
-    if source.grain != "records" or not source.filter:
-        return
-
-    domains = sidecar.enum_domains()
-    kind_domains = domains.get(source.kind, {})
-
-    for prop, value in source.filter.items():
-        bare_prop = prop.removeprefix("prop__") if prop.startswith("prop__") else prop
-        observed_values = kind_domains.get(bare_prop, ()) or kind_domains.get(prop, ())
-        if not observed_values:
-            continue
-
-        elements = _predicate_elements(value)
-        unobserved = [e for e in elements if e not in observed_values]
-        if not unobserved:
-            continue
-
-        wholly_unobserved = len(unobserved) == len(elements)
-        for element in unobserved:
-            notice_sink(
-                Notice(
-                    code="discriminator-value-unobserved",
-                    message=_unobserved_discriminator_notice_message(
-                        source.kind, prop, element, wholly_unobserved
-                    ),
-                )
-            )
+    source = table_decl.source
+    for column, value, domain in _declared_predicates(source, sidecar):
+        notice_values_outside_domain(
+            value,
+            domain,
+            notice_sink,
+            partial(_outside_domain_message, table_decl.name, column, source.kind),
+        )
 
 
 def check_slice_only_filter_keys(
@@ -1160,7 +1245,7 @@ def validate_table(
     of TemporalRenderRequiresAnchor), TemporalRenderRequiresAnchor
     (reads a `date_ref` instant or bound shape's election), DateParseSourceColumn
     (reads a `date_ref` parse shape's `from_`), DecimalSourceIsDouble,
-    JsonPrecisionSourceIsVarchar, DiscriminatorValueObserved, FkTargetIsDim,
+    JsonPrecisionSourceIsVarchar, PredicateValueDeclared, FkTargetIsDim,
     ReferencePathResolvable, MembershipEdgeResolvable, Scd2NeedsHistory,
     Scd2ColumnModeSupported (admits date_ref), LookupColumnSafety,
     SliceOnlyColumnRefused (filter keys, column reads including
@@ -1182,7 +1267,7 @@ def validate_table(
         config: The dimensional config.
         sidecar: The open emit's sidecar.
         notice_sink: Receiver for plan notices (threaded to
-            check_discriminator_value_observed).
+            check_predicate_values_declared).
         anchor: The resolved EffectiveAnchor, or None — threaded to
             TemporalRenderRequiresAnchor.
         election: The resolved election, or None to resolve the all-default
@@ -1232,7 +1317,7 @@ def validate_table(
     source_table_name = check_source_table_exists(table_decl, sidecar)
     check_excluded_table_not_sourced(table_decl, source_table_name, config)
     check_key_columns_declared(table_decl)
-    check_discriminator_value_observed(source, sidecar, notice_sink)
+    check_predicate_values_declared(table_decl, sidecar, notice_sink)
     check_slice_only_filter_keys(source, table_decl, source_table_name, sidecar)
     check_reserved_presentation_name(table_decl)
     check_reserved_table_name(table_decl)

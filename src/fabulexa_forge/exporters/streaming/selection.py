@@ -15,7 +15,7 @@ Layer-direction invariant: imports the reader, config.models
 `KindStream` / `PredicateValue` TYPE_CHECKING only), `fabulexa_forge._sql`
 (`cast_predicate_element`), `derivations.guard` (`require_single_branch`),
 the mode-neutral `exporters.selection_spine` (`WhereEntry`, `build_selection_spine_sql`,
-`check_where_values_observed`, `where_predicate_elements`), `errors`, and
+`check_where_values_declared`, `where_predicate_elements`), `errors`, and
 `exporters.notices` (TYPE_CHECKING only). Never imports `exporters.source.*`.
 """
 
@@ -42,7 +42,7 @@ from fabulexa_forge.errors import (
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
     build_selection_spine_sql,
-    check_where_values_observed,
+    check_where_values_declared,
     where_predicate_elements,
 )
 
@@ -130,36 +130,34 @@ def _resolve_stream_where(
     return tuple(entries)
 
 
-def _where_unobserved_message(
-    stream_name: str, key: str, element: str, wholly_unobserved: bool
+def _where_outside_domain_message(
+    stream_name: str, key: str, element: str, wholly_outside: bool
 ) -> str:
-    """Render one stream `where`-value-unobserved notice's message.
+    """Render one stream `where`-value-outside-domain notice's message.
 
-    The shipped two-case wording (dimensional's
-    `check_discriminator_value_observed` granularity) with this design's
-    stream nouns: a wholly-unobserved entry states the declared-but-empty
-    topic; a partially-covered entry states only that this element
-    contributes no events.
+    The shared two-case wording with this design's stream nouns: a
+    wholly-outside entry states the declared-but-empty topic; a partly-outside
+    entry states only that this element contributes no events.
 
     Args:
         stream_name: The declaring stream's name.
         key: The `where` key as written.
-        element: The unobserved element.
-        wholly_unobserved: Whether every element of the entry's value is
-            unobserved.
+        element: The element outside the declared domain.
+        wholly_outside: Whether no element of the entry's value is in the
+            declared domain.
 
     Returns:
         The notice message text.
     """
     label = f"stream '{stream_name}'"
-    if wholly_unobserved:
+    if wholly_outside:
         return (
-            f"{label}: where value '{element}' for '{key}' not observed;"
-            " the topic will be empty"
+            f"{label}: where value '{element}' for '{key}' is outside the"
+            " declared domain; the topic will be empty"
         )
     return (
-        f"{label}: where value '{element}' for '{key}' not observed;"
-        " it contributes no events"
+        f"{label}: where value '{element}' for '{key}' is outside the"
+        " declared domain; it contributes no events"
     )
 
 
@@ -177,7 +175,7 @@ def resolve_stream_selection(
     the subject kind's records spine (via the shared selection-spine
     parent lookup for a membership stream); the constant-column gate and
     the plan-time value casts run first. Emits the per-element
-    `discriminator-value-unobserved` notice for each `where` element
+    `predicate-value-outside-domain` notice for each `where` element
     outside its column's declared `enum_domains` entry.
 
     Args:
@@ -209,12 +207,12 @@ def resolve_stream_selection(
     )
 
     entries = _resolve_stream_where(sidecar, stream.where, subject_kind, stream.name)
-    check_where_values_observed(
+    check_where_values_declared(
         sidecar,
         entries,
         subject_kind,
         notice_sink,
-        lambda key, element, wholly: _where_unobserved_message(
+        lambda key, element, wholly: _where_outside_domain_message(
             stream.name, key, element, wholly
         ),
     )

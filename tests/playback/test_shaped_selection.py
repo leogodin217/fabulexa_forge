@@ -23,6 +23,7 @@ import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 
 from exporters.dimensional.test_selection import (
+    _OUTSIDE_DOMAIN,
     _build_selection_emit,
     _duplicate_key_config,
     _selection_config,
@@ -321,7 +322,7 @@ def test_horizon_economy_dimensional_snapshot_only_delivers_notice_once(
         head = open_shaped_playback(emit, config, None, sink, supplements=())
         before = len(sink.notices)
         head.window(0, 100, tables={"dim_gadget"})
-    assert len(sink.notices) - before == 1
+    assert [n.code for n in sink.notices[before:]] == [_OUTSIDE_DOMAIN]
 
 
 def test_horizon_economy_dimensional_append_sibling_delivers_notice_twice(
@@ -334,7 +335,7 @@ def test_horizon_economy_dimensional_append_sibling_delivers_notice_twice(
         head = open_shaped_playback(emit, config, None, sink, supplements=())
         before = len(sink.notices)
         head.window(0, 100, tables={"dim_gadget", "fact_append"})
-    assert len(sink.notices) - before == 2
+    assert [n.code for n in sink.notices[before:]] == [_OUTSIDE_DOMAIN] * 2
 
 
 def test_horizon_economy_source_snapshot_only_delivers_notice_once(

@@ -265,8 +265,9 @@ def build_query_specs(
     New behavior: SliceOnlyColumnRefused runs always-on over every
     config-referenced source-column resolution; LookupColumnSafety keys on
     temporal_class: constant;
-    DiscriminatorValueObserved emits a 'discriminator-value-unobserved'
-    Notice through notice_sink instead of warnings.warn. Resolves the
+    PredicateValueDeclared emits a 'predicate-value-outside-domain'
+    Notice through notice_sink per predicate value outside its column's
+    declared domain (`check_predicate_values_declared`). Resolves the
     election once (`resolve_election(sidecar, config.keys)` by
     `ExportConfig.keys`-holding callers, or the all-default election when
     `election=None`), threads it to `validate_table` and `build_grain_sql`

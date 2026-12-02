@@ -518,17 +518,18 @@ class TestOutOfDomainNotices:
             [
                 _kind_stream(
                     "wholly", [], where={"region": "namer"}
-                ),  # every element unobserved
+                ),  # every element outside the domain
                 _kind_stream(
                     "partial", [], where={"region": ["emea", "namer"]}
-                ),  # 'emea' observed, 'namer' not
+                ),  # 'emea' inside the domain, 'namer' outside
             ]
         )
         sink = RecordingNoticeSink()
         with open_emit(emit_dir) as emit:
             events = list(iter_stream_events(emit, config, None, sink))
 
-        assert all(n.code == "discriminator-value-unobserved" for n in sink.notices)
+        assert all(n.code == "predicate-value-outside-domain" for n in sink.notices)
+        assert all("outside the declared domain" in n.message for n in sink.notices)
         wholly_msg = next(
             n.message for n in sink.notices if "stream 'wholly'" in n.message
         )
@@ -537,7 +538,7 @@ class TestOutOfDomainNotices:
         )
         assert "the topic will be empty" in wholly_msg
         assert "it contributes no events" in partial_msg
-        # 'partial' still carries its observed-value events ('emea' -> r1, r4).
+        # 'partial' still carries its inside-domain events ('emea' -> r1, r4).
         assert _record_ids([e for e in events if e.topic == "partial"]) == {
             "r1",
             "r4",
