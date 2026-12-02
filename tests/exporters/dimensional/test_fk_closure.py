@@ -18,13 +18,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from _support.emit_rows import structural_row
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
     OriginDecl,
     TypeDecl,
     key_space,
     partition_key,
+    prop_column,
     reference_columns,
     write_emit,
 )
@@ -274,6 +275,61 @@ def test_grain_destination_closes_over_its_distinct_record_ids(
 
     assert population == _dim_record_ids(spanning_dir, destination)
     assert _by_id(rows, "ref") == expected
+
+
+_GAUGE = TypeDecl(
+    name="gauge",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        prop_column(
+            "prop__level", "BIGINT", history_tracked=True, temporal_class="tracked"
+        ),
+    ),
+)
+
+_READING = TypeDecl(
+    name="reading",
+    role="fact",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=reference_columns(
+        "gauge", "gauge", history_tracked=False, temporal_class="constant"
+    ),
+)
+
+
+def test_history_interval_destination_nulls_a_target_outside_it(
+    tmp_path: Path,
+) -> None:
+    """Claim 17: gauge g1 carries a `level` series, g2 has no row in it — the
+    history_interval destination's population is {g1}, so reading x1 -> g1
+    keys it and x2 -> g2 is NULL."""
+    write_emit(
+        tmp_path,
+        types=(_GAUGE, _READING),
+        rows={
+            "records__gauge": [
+                {**structural_row("g1", 0, 0, 0, "listed", None), "prop__level": 1},
+                {**structural_row("g2", 1, 0, 0, "listed", None), "prop__level": None},
+            ],
+            "records__reading": [
+                {
+                    **structural_row(f"x{n}", n - 1, 10, 10, "listed", None),
+                    "prop__gauge": f"g{n}",
+                    "ref_index__gauge": n - 1,
+                }
+                for n in (1, 2)
+            ],
+            "history": [history_row("gauge", "g1", "level", 0, "1")],
+        },
+    )
+    destination = _dim("dim_level", "gauge", grain="history_interval", property="level")
+
+    population = _population(tmp_path, destination)
+    rows = _fact_rows(tmp_path, destination, _fact("reading", _fk("ref", "dim_level")))
+
+    assert population == _dim_record_ids(tmp_path, destination) == {"g1"}
+    assert _by_id(rows, "ref") == {"x1": "g1", "x2": None}
 
 
 # ---------------------------------------------------------------------------

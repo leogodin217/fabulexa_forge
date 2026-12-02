@@ -353,6 +353,13 @@ def test_resolve_path_hint_accepts(
             id="not_a_reference",
         ),
         pytest.param(
+            "ghost",
+            ["prop__customer"],
+            "customer",
+            "kind 'ghost' has no records table",
+            id="kind_without_records_table",
+        ),
+        pytest.param(
             _DECISION,
             ["prop__subject"],
             _DECISION,

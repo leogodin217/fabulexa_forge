@@ -36,6 +36,7 @@ from fabulexa_forge.derivations.properties import (
     split_any_kind_history_value,
 )
 from fabulexa_forge.errors import ExportError
+from fabulexa_forge.reader.records_columns import REF_KIND_PREFIX
 from fabulexa_forge.reader.sidecar import Sidecar
 from fabulexa_forge.reader.slice_only import is_slice_only
 
@@ -447,8 +448,8 @@ def build_truncated_records_sql(
             join_sql, trail_expr = _build_recorded_trail(fork_path, kind, at_sim_time)
             joins.append(join_sql)
             select_parts.append(f'{trail_expr} AS "last_mutation_sim_time"')
-        elif name.startswith("ref_kind__"):
-            prop = name[len("ref_kind__") :]
+        elif name.startswith(REF_KIND_PREFIX):
+            prop = name[len(REF_KIND_PREFIX) :]
             select_parts.append(f'{prop_kind_exprs[prop]} AS "{name}"')
         elif name.startswith("ref_index__"):
             prop = name[len("ref_index__") :]
