@@ -77,7 +77,7 @@ run under `asyncio.run(serve_mixer(...))`.
 | 3 | sync | Resolve bootstrap-servers (`--bootstrap-servers` → `kafka` block → `FABEXPORT_KAFKA_BOOTSTRAP`). | `KafkaBootstrapUnresolvable` → exit 1 |
 | 4 | sync | `open_emit`; resolve the effective anchor; enforce `KafkaRequiresAnchor` (anchor non-None). | `ReaderError` / `RebaseError` / `ExportError` → exit 1 |
 | 5 | sync | Build the per-event `render_value` closure (Debezium rules run here). | `ExportError` → exit 1 |
-| 6 | sync | Resolve `record_roles` from the sidecar, build the topic set, `seed_mixer_run(…)` — drain the engine into per-topic buffers, build `ControlState` + `FrontierState`. Close the emit. | `ExportError` → exit 1 |
+| 6 | sync | Build the topic set, `seed_mixer_run(…)` — drain the engine into per-topic buffers, build `ControlState` + `FrontierState`. Close the emit. | `ExportError` → exit 1 |
 | 7 | async | Probe the `[mixer]` extra — lazily import FastAPI + the ASGI server. | `MixerExtraUnavailable` → exit 1 (before the sink opens) |
 | 8 | async | `KafkaSink.open(…)` — client check, topic pre-creation, create producer. | `KafkaClientUnavailable` / `KafkaDeliveryError` → exit 1 |
 | 9 | async | Build the FastAPI app over the run state; bind the server to `host:port`. | `OSError` (e.g. port in use) → exit 1 |

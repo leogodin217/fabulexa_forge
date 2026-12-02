@@ -10,23 +10,23 @@
 The `mode: dimensional` exporter reshapes one base-layer emit into a star schema —
 `dim_*` + `fact_*` tables, typed columns, SCD-2 — declaratively and
 domain-agnostically. The dim-vs-fact role and the output grain are not in the base
-tables and no reference-topology rule recovers them (`actor` points nowhere yet is
-the central dimension; a terminal event record also points nowhere; a hybrid like
-`journey_instance` is tracked, pointed at, and points out), so the role and grain are
-author-declared (Principle #7). The sanitised emit declares warehouse role in its
-`record_roles` registry, so `init` seeds its candidate's role from the registry and the
-author confirms or flips it; the grain has no such declaration and `init` proposes it
-from table shape. A single generic export config declares the output schema *and* its
-binding to the emit's sources; the engine carries no domain knowledge, consumes no
-target-schema file, and reads `record_roles` only in `init` — the export path never
-consults it. It reads through the Stage-1 reader only.
+tables and no reference-topology rule recovers them (a central dimension may point
+nowhere; a terminal event record also points nowhere; a hybrid may be tracked, pointed
+at, and point out), so the role and grain are author-declared (Principle #7). The emit
+declares each kind's warehouse role in its type and engine-kind registries, so `init`
+seeds its candidate's role from `Sidecar.role_of` and the author confirms or flips it;
+the grain has no such declaration and `init` proposes it from table shape. A single
+generic export config declares the output schema *and* its binding to the emit's
+sources; the engine carries no domain knowledge, consumes no target-schema file, and
+reads the declared role only in `init` — the export path never consults it. It reads
+through the Stage-1 reader only.
 
 ```
 emit (run.duckdb + base.json @ the supported `base_format_version`)
    │  (reader: Emit + Sidecar; trunk-only — sole branch)
    ├─ fabulexa-forge init   ─▶ commented candidate export config (sidecar-driven)
    └─ fabulexa-forge export ─▶ build_query_specs → one QuerySpec per declared table
-          dim  → SCD-2 wide (versioned-intervals) | Type-1 sub-type split
+          dim  → SCD-2 wide (versioned-intervals) | Type-1 (filtered)
           fact → records grain (filtered) | history point | history interval | membership grain
           FK   → labeled-edge pathfind { reference | membership }
           col  → projection | dim FK | correlation key | derived | NULL-pad
@@ -159,23 +159,23 @@ its grain source:
 
 | `grain` | One output row = | Required source fields | Timestamp column(s) available | FK anchor record |
 |---|---|---|---|---|
-| `records` | one `records__<kind>` row | `kind`; optional `filter` (discriminator predicate) | `last_mutation_sim_time` (always), any `prop__<t>` | the grain record (kind = `kind`) |
+| `records` | one `records__<kind>` row | `kind`; optional `filter` (column predicate) | `last_mutation_sim_time` (always), any `prop__<t>` | the grain record (kind = `kind`) |
 | `history_point` | one matching `history` change event | `kind`, `property`; optional `value` | `sim_time` | the changed record (`record_id`, kind = `kind`) |
 | `history_interval` | one occupancy interval (LEAD-windowed) | `kind`, `property` | `sim_time` (interval start), `lead_sim_time` (interval end = `LEAD(sim_time)`, `NULL` on a series' last row) | the changed record |
 | `membership` | one membership-binding interval | `kind`, `property`; optional `where` (an `elem__` predicate) | `joined_sim_time`, `left_sim_time` | owner record (`record_id`, kind = `kind`) **and** bound member (`member__<f>__id`) |
 
-`filter` on a `records` grain is the discriminator-split mechanism: a predicate
-`{prop__decision_type: ed_arrival}` selects one slice of a kind into one named table.
-Discriminator values come from `SELECT DISTINCT` or the config — never from
-`enum_domains`; the modelling-event discriminator (`decision_type`) is absent from
-`enum_domains`. Sub-type discriminators *are* in `enum_domains` and drive Type-1 dim
-splits.
+`filter` on a `records` grain is how one kind splits into several output tables: a
+predicate `{prop__decision_type: ed_arrival}` selects one slice of a kind into one
+named table. Filter values come from the config, never from `enum_domains`; where the
+kind's `enum_domains` carries the filtered property, an element outside the observed
+values yields a `discriminator-value-unobserved` [notice](notices.md)
+(`DiscriminatorValueObserved`, § Validation Rules).
 
 Every predicate value in the grammar — records `filter`, membership `where`,
 history-point `value`, a membership FK's `where`, and an elapsed correlation's
 `other_where` — is a scalar or a non-empty list of alternatives, compiling to `=`
 or `IN` under one rule ([`row-predicates.md`](row-predicates.md)). A list is what
-projects several discriminator values into one named table:
+projects several values of one column into one named table:
 `{prop__decision_type: [ed_arrival, triage, ed_assessment]}` yields the domain's
 own grouping — a clinical-process dataset spanning several decision types — where
 a scalar would force one table per value. Entries over distinct columns are
@@ -220,12 +220,12 @@ raw may still be refused when asking to render it as wallclock.
 | Role + SCD | Output | Reconstruction |
 |---|---|---|
 | `dim`, `scd: type2` | One row per record-version | SCD-2 wide via `LEAD` over `history` (below) |
-| `dim`, `scd: type1` | One row per record (current state) | Direct projection of `records__<kind>` (optionally sub-type filtered) |
+| `dim`, `scd: type1` | One row per record (current state) | Direct projection of `records__<kind>` (optionally `filter`ed) |
 | `fact` | One row per grain-source row | Per-grain (above) |
 
-A Type-1 dim split from a sub-type (`dim_consultant` from `entity` filtered to
-`entity_type=consultant`) uses a `records` grain with a `filter` whose key is the
-synthesized `<kind>_type` discriminator present in `enum_domains`.
+A Type-1 dim over one slice of a kind (`dim_consultant` from `staff` filtered to
+`prop__grade: consultant`) uses a `records` grain with a `filter` on the column
+that separates the slice.
 
 ### SCD-2 wide reconstruction (the versioned-intervals primitive)
 
@@ -271,8 +271,7 @@ source value, with no cross-row read and no grain-surface semantics. The row
 surface that supplies the source value follows the source's class: a
 history-tracked `prop__<p>` reads **per version** from the versioned
 reconstruction's cast value; every other source (an untracked property, a
-structural column, a projection-introduced column, the exempt discriminator)
-reads **per record** from the composed records relation — a per-record value
+structural column, a projection-introduced column) reads **per record** from the composed records relation — a per-record value
 repeats identically across one record's version rows.
 
 | Column mode on a type2 table | Value semantics |
@@ -287,12 +286,9 @@ repeats identically across one record's version rows.
 (`Scd2ColumnModeSupported`, § Validation Rules), as is `lookup`
 (`LookupColumnSafety`, § Lookup) — each is a cross-row or grain-surface read,
 not a value rendering, and a version-grain answer for it is not defined
-(§ Boundaries). A non-exempt `slice_only` source is refused by the
-export-wide slice-only surface (`SliceOnlyColumnRefused`), on type2 exactly
-as elsewhere; the exempt sub-typed discriminator is untracked, so a
-`value_map` or `date_parse` over it renders per record from the current
-classification value — carried as a classification, never presented as an
-as-of value ([`slice-only.md`](slice-only.md)).
+(§ Boundaries). A `slice_only` source is refused by the export-wide
+slice-only surface (`SliceOnlyColumnRefused`, [`slice-only.md`](slice-only.md)),
+on type2 exactly as elsewhere.
 
 Per-version rendering is the same election applied per row:
 
@@ -344,7 +340,7 @@ destination dim's source kind. The same engine resolves two edge types:
 
 | `via` | Edge | On a `records`/`history` grain | On a `membership` grain |
 |---|---|---|---|
-| `reference` | a `prop__<x>` column with a `references` annotation | Pathfind from the grain record's kind to the dim's source kind, joining each hop on `prop__<x> = records__<next>.record_id`. Multi-hop allowed (e.g. `decision → journey_instance → actor`). | Pathfind from the **owner** record (`record_id`, kind = source `kind`) outward |
+| `reference` | a `prop__<x>` column with a `references` annotation | Pathfind from the grain record's kind to the dim's source kind, joining each hop on `prop__<x> = records__<next>.record_id`. Multi-hop allowed (e.g. `admission → spell → patient`). | Pathfind from the **owner** record (`record_id`, kind = source `kind`) outward |
 | `membership` | a membership table's `member__<f>__id`, reference field `<f>` named by `member_field` (inferred when the table has one reference field) | Locate `membership__<K>__<p>` (`<K>` = grain kind; `<p>` = `property`, inferred when the kind owns one collection-struct property), join on `record_id = grain.record_id` plus the `where` predicate over `elem__` columns, take `member__<member_field>__id` whose `member__<member_field>__kind` = the dim's source kind | The binding **is** the grain; project `member__<member_field>__id` directly (already narrowed by `source.where`) |
 
 The membership edge carries no contract-fixed field names beyond the four structural
@@ -355,7 +351,7 @@ bindings with a `where` predicate over the actual `elem__` columns
 (`where: {elem__role_name: surgeon}`), mirroring the records grain's `filter`. The
 engine verifies the edge lands on the destination dim's source kind by matching
 `member__<member_field>__kind` against that kind — so the author need not restate the
-member sub-type, and (because member kind is per-row) rows whose member kind differs
+member kind, and (because member kind is per-row) rows whose member kind differs
 do not join and emit `NULL` rather than a fabricated value. No 1:1 role→kind mapping
 is assumed.
 
@@ -378,54 +374,31 @@ is required (absence is a validation error — § Validation Rules).
 
 An anchor record with no FK value on some rows — e.g. a `history` grain keyed only on
 `record_id` whose path does not start resolvable from that record — emits `NULL` for
-the FK. This is a documented limitation, never fabricated: a discharge history row
-cannot reach `journey_instance`, so its `spell_id` FK is `NULL`.
+the FK. This is a documented limitation, never fabricated: a history row whose record
+carries no reference to the dim's kind cannot reach it, so its FK is `NULL`.
 
-**The destination dim's source population set.** An `fk` edge joins the
-destination dim's population-restricted identity relation, so the set exists to
-keep FK output closed over its target: an owner outside it resolves to `NULL`
-rather than to a key the dim does not contain. The set must therefore be exactly
-what the dim's `filter` selects — a wider set would let a fact render a key value
-its dim excludes, a dangling reference (Principle #4).
-
-For a dim on a sub-typed kind, the discriminator conjunct's **value set** — a
-scalar's singleton, or a list's elements in config order — selects exactly those
-populations; absent a discriminator conjunct, the set is the kind's whole
-population set. Selection is by value set where rendering is by form, so a
-one-element list renders `IN` and selects the same populations as the scalar, and
-the two reads of the conjunct never disagree on rows. Every element must be a
-declared sub-type of the kind's domain — the refusal is per element and names the
-offending one, because a population that cannot exist fails loudly rather than
-resolving to an empty set (Principle #7). A restriction spine is composed exactly
-when the selected set is a *strict* subset of the declared domain, so a list
-naming the full domain in any order composes none, identical to omitting the
-conjunct. Further conjuncts narrow rows *within* the selected set, never the set
-itself. On a kind that is not sub-typed, a discriminator-named conjunct is an
-ordinary column conjunct in either form.
-[`resolve_dim_source_populations`](../../src/fabulexa_forge/exporters/dimensional/populations.py)
-is the resolver; every consumer of the set — foreign-key surface inheritance, the
-edge union-safety gate, the identity-relation restriction spine, the uniqueness
-guard's dim-side leg, and the dim-key agreement check — ranges over any non-empty
-declared subset.
+**The destination dim's source kind.** An `fk` edge resolves over the destination
+dim's source kind as a whole — one population per kind. The identity relation a
+non-`record_id` edge joins is the kind's; the dim's `filter` narrows the dim's rows,
+never the edge. A dim that filters its kind to a slice therefore does not close FK
+output over its own rows: an anchor whose target record falls outside the filter
+renders that record's key, which the dim does not carry.
+[`resolve_fk_surface`](../../src/fabulexa_forge/exporters/dimensional/populations.py)
+is the resolver; FK rendering, the edge gates, and the guard consume its one answer.
 
 **The FK identity surface.** Which identity surface the resolved FK column
 *carries* is the key-election surface's contract
 ([`key-election.md`](key-election.md) § Rendering: dimensional). In brief:
 `fk.target_key` accepts `record_id` / `record_index` / `presentation_id`;
-absent, the edge inherits the election of the destination dim's source
-population set, refusing at plan time when that set carries more than
-one distinct election (`ElectionInheritanceAmbiguous`; a subset spanning differing
-elections hits it exactly as a full multi-election domain does, and its remedies —
-filter to a single sub-type, unify the election, set an explicit `target_key` —
-all apply). A non-`record_id`
-surface resolves through the record-index or presentation-key join relation
-restricted to that population set — an out-of-set target renders `NULL` — and
-`presentation_id` resolution requires every admitted population
-registry-declared and pairwise union-safe, with or without a config `keys`
-block. The dim-key agreement check (`ElectionDimKeyDisagrees`) forces an
-inheriting edge's destination dim to declare a `key` column sourced `from:`
-the elected contract column, so both sides of the join agree before any data
-is read.
+absent, the edge inherits the destination dim's source kind's elected surface
+(`record_id` when the kind carries no election). A non-`record_id` surface
+resolves through the kind's record-index or presentation-key join relation — an
+unresolved target renders `NULL` — and `presentation_id` resolution requires the
+kind's `presentation_keys` claim (`ElectionPresentationUndeclared`), with or
+without a config `keys` block. The dim-key agreement check
+(`ElectionDimKeyDisagrees`) forces an inheriting edge's destination dim to
+declare a `key` column sourced `from:` the elected contract column, so both
+sides of the join agree before any data is read.
 
 ### Lookup — type-1 record-attribute enrichment
 
@@ -459,22 +432,16 @@ if the property is contract-valid at every T, i.e. `temporal_class: constant`. A
 is unknowable outright; stamping either onto a past history-grain interval would
 fabricate a value that never (verifiably) held there. So `lookup` is gated to
 `temporal_class: constant` **along the entire path** — the terminal property and every
-reference hop column — the exempt sub-typed discriminator excepted (a classification
-read, any class — see [`slice-only.md`](slice-only.md) § The discriminator carve-out).
-The class is read per column through the sidecar's narrowing accessor.
+reference hop column ([`slice-only.md`](slice-only.md)). The class is read per column through the sidecar's narrowing accessor.
 
 | Path class (terminal or any hop) | Result |
 |---|---|
 | All `constant` | Allowed — the value is contract-valid at every T; projection is exact at any interval |
-| Exempt discriminator on the path, any class | Allowed — a classification read: the row's type tag at its current value, never presented as as-of. This admits a `tracked` discriminator terminal |
-| Any other `tracked` | Refused — a capability boundary: the slice value is the *final* value, and an as-of reconstruction is not a `lookup`; the error names the tracked column |
-| Any other `slice_only` | Refused — permanent: the value at the row's interval is unknowable; the error names the column and the class |
+| Any `tracked` | Refused — a capability boundary: the slice value is the *final* value, and an as-of reconstruction is not a `lookup`; the error names the tracked column |
+| Any `slice_only` | Refused — permanent: the value at the row's interval is unknowable; the error names the column and the class |
 | Temporal pair unavailable on a consulted column | Refused via the reader's `TemporalClassUnavailableError` — unverifiable is refused, never inferred |
 
-(A discriminator can appear on a `lookup` path only as the terminal property — hop
-columns carry references, and `prop__<K>_type` is an enum classification — but the
-exemption predicate is applied per consulted column, mechanically, with no
-terminal-vs-hop special case.) `Scd2NeedsHistory` keeps its `history_tracked` keying:
+`Scd2NeedsHistory` keeps its `history_tracked` keying:
 it asks the SCD-class question ("does this kind have priors in `history`?"), which is
 exactly what the bit answers; constancy questions — lookup safety, and
 `KeyColumnsStable` / fk-hop stability's `constant` admission (§ Validation Rules) —
@@ -507,9 +474,9 @@ composition is the contract.
 
 ### Degenerate correlation keys
 
-A `correlation: prop__journey_instance` column projects a reference-id column and
+A `correlation: prop__spell` column projects a reference-id column and
 renames it (`attendance_id`, `spell_id`, …). It links facts **to each other**, not to
-a dimension — there is no `dim_journey_instance`. It is a distinct column mode
+a dimension — there is no `dim_spell`. It is a distinct column mode
 precisely so validation does not require a target dim (unlike `fk`). The source column
 may carry a `references` annotation in the sidecar; the correlation key deliberately
 does not resolve it.
@@ -528,7 +495,7 @@ does not resolve it.
 | `json_precision: {from, leaves}` | A declared VARCHAR JSON payload column with named top-level numeric leaves rounded in place, every other byte preserved ([`value-rendering-elections.md`](value-rendering-elections.md)) | Pure value function via the registered scalar; payload guards fail loudly |
 
 `partition_by` and `order_by` name **sibling output columns** of the same table (e.g.
-`partition_by: patient_id` references the FK-resolved actor id; `order_by: timestamp`
+`partition_by: patient_id` references the FK-resolved patient id; `order_by: timestamp`
 references the anchored timestamp).
 
 **The ordinal amendment.** When `order_by` names a rendered-time column — a
@@ -785,35 +752,23 @@ the emit and emits a **commented candidate config** the author edits — a start
 (~70–80% on a clean scenario) whose every `role` / `scd` proposal is author-authoritative,
 confirmed or flipped, never a decision the engine enforces. The proposal is annotated
 with the emit's forwarded documentation as YAML comments — scenario narrative, table
-descriptions, per-property description/unit, discriminator glosses — under the shared
+descriptions, per-property description/unit — under the shared
 annotation contract ([`documentation-channel.md`](documentation-channel.md) § `init`
 annotations); comments are not grammar, so the self-gating posture is untouched.
 
-**Role is read from `record_roles`, never inferred from topology.** A bare-string kind
-takes its role from `record_roles[<kind>]`; the object-valued kind (today only `actor`)
-splits per declared sub-type, each sub-type's role resolved independently from
-`record_roles[<kind>][<sub_type>]`. The registry's contract tokens `"dimension"` /
-`"fact"` map to the config `role` tokens `dim` / `fact` — the only transformation between
-registry value and emitted token.
-
-**Splitting into per-sub-type stubs is a separate question from role, answered by
-`Sidecar.subtype_values`.** `record_roles`'s object-vs-string shape tells `init` whether
-*role* varies by sub-type (true only for `actor` — the only kind whose warehouse role the
-contract allows to differ by sub-type, `base-format.md` § Record roles); it does not tell
-`init` whether the kind is *sub-typed* at all. That is `Sidecar.subtype_values(kind)`
-(sourced from `enum_domains[<kind>][<kind>_type]`), independent of `record_roles[kind]`'s
-shape — a bare-string kind (`entity`, `resource`, `diary` in the nhs/retail example
-bundles) can still carry a real `<kind>_type` domain and split into per-sub-type stubs,
-each resolving the *same* uniform role via `record_roles.role_of(kind, sub_type)`. One
-combined stub over a polymorphic bare-role kind would union unrelated sub-type schemas
-into a mostly-NULL table — exactly the shape the nhs/retail example configs' `SPLIT`
-header notes hand-correct today.
+**Role is read from the registries, never inferred from topology.** `init` proposes one
+stub for every key of `Sidecar.types()` and `Sidecar.engine_kinds()` — one stub per kind,
+over its one `records__<kind>` table — and takes each kind's role from
+`Sidecar.role_of(kind)`. The registry's contract tokens `"dimension"` / `"fact"` map to
+the config `role` tokens `dim` / `fact` — the only transformation between registry
+value and emitted token. `init` proposes no `filter`: splitting one kind into several
+output tables is an author `source.filter` on its columns (§ Grain sources).
 
 **Every SCD-2 column proposal carries its versions-per-record evidence.** A tracked
 column with many versions per record is operational state wearing an attribute's
 name, and proposing it as an SCD-2 column materializes a dimension that many times
-its entity count — the nhs example's `resource.allocated` is 838.9 versions per
-record over 30 consultants. `init` states the ratio in the column's comment,
+its record count — a tracked allocation flag can run to hundreds of versions per
+record. `init` states the ratio in the column's comment,
 sourced from the sidecar's advisory `row_census` ([`reader.md`](reader.md)). It
 remains a comment: the proposal is unchanged, and moving the column to its own fact
 grain is the author's call, made against evidence instead of against a measurement
@@ -823,85 +778,56 @@ When the emit carries no census, or the census enumerates no rows for that serie
 the comment says so explicitly. Silence would read as *measured, and fine* on
 exactly the emits where nothing was measured.
 
-`init` trusts a C1–C15-conformant emit exactly as the engine does — it does not
-re-validate — and relies on these guarantees:
-
-- `record_roles` is present whenever the emit carries ≥ 1 records kind; its absence raises
-  [`InitRequiresRecordRoles`](../../src/fabulexa_forge/errors.py) before any proposal is
-  built, a fail-fast on malformed input rather than a degraded inference mode.
-- C12 guarantees every emitted records kind is covered, so `init` does not re-check coverage.
-- `record_roles["actor"]`'s keys are the **declared** sub-type set — a superset of the
-  *observed* `prop__actor_type` values a slice may narrow — so a declared-but-unobserved
-  sub-type still yields a stub that exports an empty typed table, consistent with the
-  every-declared-table-emitted invariant and `DiscriminatorValueObserved`.
-- Registry keys are lexicographically sorted at every level, fixing `init`'s output order.
+`init` trusts a conformant emit exactly as the engine does — it does not re-validate —
+and relies on C12's registry consistency: every records kind is a declared type or an
+engine kind, so `init` does not re-check coverage. A role outside the enum surfaces as
+the reader's `RegistryValueError` from `Sidecar.role_of`.
 
 The proposal per kind:
 
 | Emit condition | Proposal |
 |---|---|
-| `record_roles` absent | Raise `InitRequiresRecordRoles`; emit no output |
-| Bare-string kind, role `dimension`, no `history_tracked` column | One `role: dim`, `scd: type1` stub |
-| Bare-string kind, role `dimension`, ≥ 1 `history_tracked` column | One `role: dim`, `scd: type2` stub; tracked columns marked, `valid_from` / `valid_to` `scd_window` columns added |
-| Bare-string kind, role `fact`, no `prop__<kind>_type` discriminator | One `role: fact` stub; an FK-candidate comment per `references` column |
-| Bare-string kind, role `fact`, carries a `prop__<kind>_type` column but no declared `enum_domains[<kind>][<kind>_type]` domain | One `role: fact` stub per `SELECT DISTINCT` observed value (native order), `filter` pre-filled; FK-candidate comments |
-| Object-valued kind, sub-type role `dimension` | Per sub-type (from `record_roles[kind]`'s keys): a `role: dim` stub (`scd: type2` with window columns when the kind has a `history_tracked` column, else `scd: type1`), `filter: {prop__<kind>_type: <sub_type>}` |
-| Object-valued kind, sub-type role `fact` | Per such sub-type: one `role: fact` stub, `filter` pre-filled; FK-candidate comments |
-| Bare-string kind, role `dimension` or `fact`, carries a declared `enum_domains[<kind>][<kind>_type]` domain (`Sidecar.subtype_values(kind)` non-empty) | Per declared sub-type: one stub in the kind's uniform role (`role_of(kind, None)`), same shape as the object-valued row above — `entity`, `resource`, `diary` in the nhs/retail bundles |
+| Role `dimension`, no `history_tracked` column | One `role: dim`, `scd: type1` stub |
+| Role `dimension`, ≥ 1 `history_tracked` column | One `role: dim`, `scd: type2` stub; tracked columns marked, `valid_from` / `valid_to` `scd_window` columns added |
+| Role `fact` | One `role: fact` stub; an FK-candidate comment per `references` column |
 | Any proposed kind owning a `membership__<kind>__<property>` table | Membership-FK candidate comments appended |
-
-- **`scd` class is per-kind; role is per-sub-type.** `history_tracked` is a property of the
-  shared `records__<kind>` columns, so every dimension sub-type of a kind takes the same SCD
-  class; only the role varies.
-- **The fact fan-out reads observed values, not the registry.** A modelling discriminator (a
-  `prop__<kind>_type` on a bare-string fact kind that is not a sub-type taxonomy) fans out by
-  `SELECT DISTINCT`. Facts fan out only on `prop__<kind>_type`, never on an arbitrary
-  closed-domain property (`prop__status` / `prop__category` are plain columns).
-- **An object-valued fact sub-type yields exactly one stub.** Its `prop__<kind>_type` *is*
-  the sub-type taxonomy (consumed by the split) and a sub-type is a value of that column, not
-  a kind, so there is no second discriminator to fan out on — an `actor` fact sub-type (e.g.
-  `ride`) behaves like a bare-string fact with no modelling discriminator.
 
 **Column proposals are role-scoped.** The proposal loop classifies every
 records column through the reader's records-column taxonomy
 ([`reader.md`](reader.md) § The records-column taxonomy) and proposes **payload
 and presentation columns only**. Identity columns (`fork_path`, `record_id`,
-`record_index`, `ref_index__<name>`) are never proposed; lifecycle columns are
+`record_index`, `origin`, `origin_number`, `ref_kind__<name>`, `ref_index__<name>`)
+are never proposed; lifecycle columns are
 never proposed either — the SCD-2 stub's `valid_from` / `valid_to` are
-`history`-derived, not read from lifecycle columns. Non-exempt `slice_only`
-columns join them as never-proposed ([`slice-only.md`](slice-only.md)), each
-skip emitting one `slice-only-column-omitted` notice; the skip is column-level —
-it never removes a kind from proposal — and the exempt discriminator remains
-proposable and drives `filter` pre-fill. Any base column stays
+`history`-derived, not read from lifecycle columns. Engine-written `prop__`
+columns are payload and are proposed like any other. `slice_only` columns join
+the never-proposed set ([`slice-only.md`](slice-only.md)), each skip emitting
+one `slice-only-column-omitted` notice; the skip is column-level — it never
+removes a kind from proposal. Any base column is
 reachable by explicit author projection: identity columns are neither proposed
 nor specially forbidden in author config — a base column named explicitly
 projects faithfully, as any base value does.
 
 **The natural-key advisory and the `keys` proposal.** When the emit's
-`presentation_keys` block carries a whole-table claim for a proposed kind (a
-flat `key` entry, or a partitioned rollup with a `unique_within`), the kind's
-stub carries one comment naming `presentation_id` as the contract-declared
-natural key and its scope. No claim, no comment — and no config grammar change:
-the advisory is a comment, never a field. `init` also proposes the cross-mode
-`keys` election block and aligns its dim stubs with it: a proposed dim whose
-source population elects `presentation_id` sources its key column
-`from: presentation_id` directly — the claim consumed as a key source, so the
-dim-key agreement check holds by construction and the advisory comment is not
-emitted for that stub; the proposal is self-gated through the export's own
-election machinery ([`key-election.md`](key-election.md) § `init` proposals).
+`presentation_keys` block carries a claim for a proposed kind, the kind's stub
+carries one comment naming `presentation_id` as the contract-declared natural key
+and its `unique_within` scope. No claim, no comment — and no config grammar
+change: the advisory is a comment, never a field. `init` also proposes the
+cross-mode `keys` election block — `record_index` active for every kind, each
+kind's resolvable alternatives (`record_id` always, `presentation_id` where the
+kind carries a claim) offered as swap-not-join comments — and aligns its dim
+stubs with it: every proposed dim's `id` column sources `from: record_index`, so
+the dim-key agreement check holds by construction; FK candidates are comments,
+`target_key`-free ([`key-election.md`](key-election.md) § `init` proposals).
 `init` consults the reader's strict accessor and shares its strict-on-read
 behavior — an incoherent present block refuses `init` too
 ([`reader.md`](reader.md) § The presentation-keys registry is strict on read,
 [`declared-keys.md`](declared-keys.md)).
 
-`init` is a pure function of `(emit, code version)`: kind and sub-type order come from the
-registry's lexicographic key order, the fact fan-out from the reader's `SELECT DISTINCT`
-native-type order; no topology traversal, RNG, or clock participates.
-`InitRequiresRecordRoles` is a direct child of `ExporterError` (sibling of `ConfigError`,
-`ExportError`, `RebaseError`, `IncrementalError`), deliberately **not** an `ExportError` —
-that is the engine's "well-formed config does not fit the emit" failure, whereas `init`
-runs no engine and reads no config; the CLI `init` verb reports it (and any `ExporterError`)
-as a clear stderr message with a non-zero exit.
+`init` is a pure function of `(emit, code version)`: kinds are proposed in name order
+across both registries; no topology traversal, RNG, or clock participates. The CLI
+`init` verb reports any `ReaderError` or `ExporterError` as a clear stderr message with
+a non-zero exit.
 
 ## Invariants
 
@@ -924,27 +850,26 @@ as a clear stderr message with a non-zero exit.
 6. **Author owns role and grain.** The engine never infers `role` or grain; `init`
    only proposes a candidate.
 7. **Lookup enrichment is temporally exact.** An accepted `lookup` column reads only
-   `temporal_class: constant` columns along its entire path (the exempt discriminator
-   excepted — a classification read), so its projected value is independent of
-   `slice_at` and equals the value that held at the output row's interval. A path that
-   reads any other `tracked` or `slice_only` column, or a column whose temporal pair
+   `temporal_class: constant` columns along its entire path, so its projected value is
+   independent of `slice_at` and equals the value that held at the output row's
+   interval. A path that reads any `tracked` or `slice_only` column, or a column whose temporal pair
    is unavailable, is refused at `build_query_specs` — never silently approximated.
 8. **Authors no base-table SQL.** The engine names no base table in SQL it writes; it
    composes the reader's faithful-read builders and the derivations layer's interpretive
    relations and represents over them. A base-table name appears only inside an embedded
    reader or derivation relation.
-9. **`init` requires `record_roles`.** It reads warehouse role from the registry and has
-   no inference fallback; an emit whose sidecar omits `record_roles` is refused
-   (`InitRequiresRecordRoles`), not guessed.
+9. **`init` requires a declared role.** It reads warehouse role through
+   `Sidecar.role_of` and has no inference fallback; a role outside the enum is refused
+   (`RegistryValueError`), not guessed.
 10. **`init` derives role from the registry, never from topology.** Role for every kind
-    and sub-type is read from `record_roles`; reference topology influences no role or
-    exclusion decision.
+    is read from the type and engine-kind registries; reference topology influences no
+    role or exclusion decision.
 11. **`init` column proposals are role-scoped.** Only payload and presentation
-    columns are proposed; identity, lifecycle, and non-exempt `slice_only` columns
-    never are. Explicit author projection remains the path to any base column —
-    except a non-exempt `slice_only` column, which `SliceOnlyColumnRefused` rejects.
+    columns are proposed; identity, lifecycle, and `slice_only` columns never are.
+    Explicit author projection remains the path to any base column — except a
+    `slice_only` column, which `SliceOnlyColumnRefused` rejects.
 12. **The `slice_only` posture.** No config-referenced value-read resolves to a
-    non-exempt `slice_only` column; the rules run always-on, full export included
+    `slice_only` column; the rules run always-on, full export included
     ([`slice-only.md`](slice-only.md)).
 13. **Version structure is election-invariant.** No rendering election creates,
     merges, suppresses, renumbers, or reorders an SCD-2 version row; `valid_from` /
@@ -998,9 +923,8 @@ error message. The remaining business rules run against the sidecar in
 | `FkTargetIsDim` | Each `fk.to` names a declared `role: dim` table |
 | `ReferencePathResolvable` | A `via: reference` FK has exactly one `references` `prop__` chain from the anchor kind to the dim's source kind, or a `path` hint naming one (each entry a `references` column whose target is the next hop) |
 | `MembershipEdgeResolvable` | A `via: membership` FK resolves to exactly one `membership__<kind>__<property>` table (`property` names it when the kind owns several); every `where` column is a real `elem__` column; `member_field` is a reference field (inferred when unique); some rows' `member__<member_field>__kind` equals the dim's source kind |
-| `DiscriminatorValueObserved` | Each element of a records `filter` value is among the kind's observed `enum_domains` values for that property — evaluated per element, one `discriminator-value-unobserved` [`Notice`](notices.md) per unobserved element, in config element order. A notice, never an error: a declared-but-unobserved value is a legitimate way to write a config against a family of emits. The message states the table will be empty for a scalar and for a list no element of which was observed; for a partially-observed list, where the observed elements still contribute rows, it says only that the element contributes no rows. A property absent from `enum_domains` (e.g. a modelling discriminator like `decision_type`) carries no observed-value set, so its filter is not checked |
-| Dim-population domain gate | Every element of a sub-typed dim's discriminator conjunct is a declared sub-type of the kind's domain — per element, naming the offending one (§ Foreign keys). Distinct from `DiscriminatorValueObserved`: the domain is the declared sub-type registry rather than the observed-value set, and an out-of-domain population is an error, not a notice |
-| `SliceOnlyColumnRefused` | No config-referenced value-read resolves to a non-exempt `temporal_class: slice_only` column ([`slice-only.md`](slice-only.md)). The surface list is exhaustive over the grammar: `from`, `correlation`, records `filter` keys, `value_map.from`, `derived: timestamp` `source`, `derived: elapsed` `correlate_on` / `start_source` / `end_source` / `other_where` keys, `derived: date_parse` `from`, `derived: decimal` `from`, `derived: json_precision` `from`, `date_ref` `source` / `from` (the bound shape reads no base column and contributes no name), `fk via: reference` resolved-path hop columns (the check runs over the hops the resolution actually traverses), `fk via: membership` `member_path` hop columns and `as_of`. (`lookup` reads are `LookupColumnSafety`'s. Membership element predicates and history-grain scoping are outside the population — those columns carry no class.) Always-on, full export included |
+| `DiscriminatorValueObserved` | Each element of a records `filter` value is among the kind's observed `enum_domains` values for that property — evaluated per element, one `discriminator-value-unobserved` [`Notice`](notices.md) per unobserved element, in config element order. A notice, never an error: a declared-but-unobserved value is a legitimate way to write a config against a family of emits. The message states the table will be empty for a scalar and for a list no element of which was observed; for a partially-observed list, where the observed elements still contribute rows, it says only that the element contributes no rows. A property absent from `enum_domains` (e.g. `decision_type`) carries no observed-value set, so its filter is not checked |
+| `SliceOnlyColumnRefused` | No config-referenced value-read resolves to a `temporal_class: slice_only` column ([`slice-only.md`](slice-only.md)). The surface list is exhaustive over the grammar: `from`, `correlation`, records `filter` keys, `value_map.from`, `derived: timestamp` `source`, `derived: elapsed` `correlate_on` / `start_source` / `end_source` / `other_where` keys, `derived: date_parse` `from`, `derived: decimal` `from`, `derived: json_precision` `from`, `date_ref` `source` / `from` (the bound shape reads no base column and contributes no name), `fk via: reference` resolved-path hop columns (the check runs over the hops the resolution actually traverses), `fk via: membership` `member_path` hop columns and `as_of`. (`lookup` reads are `LookupColumnSafety`'s. Membership element predicates and history-grain scoping are outside the population — those columns carry no class.) Always-on, full export included |
 | `OrdinalRefsSiblings` | `ordinal.partition_by` / `order_by` name sibling output columns of the same table |
 | `TimestampSourceAvailable` | Each `derived: timestamp`'s `source` and each `date_ref` instant shape's `source` is available on the table's grain: an instant-carrying structural column of the grain's table category (resolved through the reader's structural-temporal surface, not a private list), the grain's virtual interval-end column where the grain defines one, or a `prop__<name>` present on the grain's projectable surface (§ Timestamp source) |
 | `TemporalRenderRequiresAnchor` | Every explicitly-elected instant rendering — `derived: timestamp`'s `as`, the `scd_window` object form, or a `date_ref` instant or bound shape (each inherently a `date` election) — has a resolved effective anchor; naming the column when it does not ([`temporal-elections.md`](temporal-elections.md)) |
@@ -1009,7 +933,7 @@ error message. The remaining business rules run against the sidecar in
 | `DecimalSourceIsDouble` / `JsonPrecisionSourceIsVarchar` | Each `derived: decimal`'s / `derived: json_precision`'s `from` resolves off the grain's projectable surface and carries a declared DOUBLE / VARCHAR type respectively ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) |
 | `Scd2ColumnModeSupported` | Every column of an `scd: type2` table uses an admitted mode — `from`, `null`, `derived: scd_window`, or a pure per-row value rendering (`derived: timestamp` / `date_parse` / `value_map` / `decimal` / `json_precision`, or `date_ref` in any shape — the bound shape reading the version relation's bounds directly), evaluated per record for untracked sources and per version for tracked ones (§ SCD-2 wide reconstruction). `fk`, `correlation`, `derived: ordinal`, and `derived: elapsed` are refused; the error names the column, the table, and the offending mode. The source-type gates (`DecimalSourceIsDouble`, `JsonPrecisionSourceIsVarchar`, `DateParseSourceColumn`, `TimestampSourceAvailable`) and the export-time guards apply to tracked sources through the same sidecar declared-type authority — the declared type is a sidecar fact independent of source class |
 | `Scd2NeedsHistory` | An `scd: type2` table declares a `valid_from` `derived: scd_window` column in `key` (a `date_ref {scd_window: valid_from}` key does not satisfy it — a date-grained key cannot identify a version), the emit carries the `history_tracked` flag, and the kind has at least one tracked column (flag-authoritative; a tracked-but-unchanged column qualifies). A flag-absent emit is refused — re-emit with `history_tracked` — never reconstructed by `history`-table inference |
-| `LookupColumnSafety` | A `lookup` column resolves and reads only temporally exact data: the terminal `records__<kind>` table and its `prop__<property>` exist; a unique reference path resolves from the anchor kind to `to` (or the `path` hint validates hop-by-hop); the terminal property plus every traversed hop column are `temporal_class: constant` (the exempt discriminator excepted, any class — § Lookup); a zero-hop self lookup is not on a `records` grain (redundant with `from`); and the table is not `scd: type2` (the SCD-2 wide builder does not project lookup columns) |
+| `LookupColumnSafety` | A `lookup` column resolves and reads only temporally exact data: the terminal `records__<kind>` table and its `prop__<property>` exist; a unique reference path resolves from the anchor kind to `to` (or the `path` hint validates hop-by-hop); the terminal property plus every traversed hop column are `temporal_class: constant`; a zero-hop self lookup is not on a `records` grain (redundant with `from`); and the table is not `scd: type2` (the SCD-2 wide builder does not project lookup columns) |
 | `ExcludedKindNotSourced` | No declared table sources an `exclude.kinds` kind |
 | `ExcludedTableNotSourced` | No declared table's source resolves to an `exclude.tables` sidecar table name |
 | `check_reserved_presentation_name` | No author-named output column is `last_mutation_sim_time` — a reserved output name (the presentation-name posture; § Output naming). The shared check in [`exporters/reserved_names.py`](../../src/fabulexa_forge/exporters/reserved_names.py); the value channels freely under any other name |
@@ -1017,7 +941,7 @@ error message. The remaining business rules run against the sidecar in
 | `KeyColumnsStable` | Every `key` column of every table is a horizon-invariant value channel under the windowing module's one reading ([`incremental.md`](incremental.md) § Horizon windowing — horizon-invariant value channels): a row keeps its key at every horizon at which it exists. Always-on, every delivery class, full export included — the declared `key` is the table's row identity and recorded warehouse PK, and an identity that changes is wrong one-shot exactly as under a window. Conservative: a channel whose constancy the sidecar cannot establish (a producer-added column outside the structural set, an undeclared `prop__` column, a `prop__` column declaring neither temporal attribute, a `via: reference` fk on an emit without `history_tracked` flags) is refused, not admitted, with the unknown constancy named as the varying source. Constancy keys on `temporal_class`, aligned with `LookupColumnSafety`: a `temporal_class: constant` property is admitted whatever its `history_tracked` flag — `history_tracked` answers the SCD-class question, not "does this value change" (contract § Column temporal semantics), so a projection-minted presentation column (`constant` with `history_tracked: true`; its history holds only its genesis row) is key-eligible — and the sidecar `immutable` flag is never consulted. Runs last among the per-table rules, after every rule the reading presumes (`KeyColumnsDeclared`, `ProjectionColumnExists`, `OrdinalRefsSiblings`, `FkTargetIsDim`, `ReferencePathResolvable`, `MembershipEdgeResolvable`, `LookupColumnSafety`), so those refuse under their own identities first — the position the delivery classifier occupies, reading the same function. The first varying channel in `key` order refuses, naming the table, the column, and the varying source. Stability, not uniqueness (§ Boundaries). A `date_ref` column in `key` is horizon-invariant iff its source column is, under the reading `derived: timestamp`'s `source` / `date_parse.from` share; a bound-shape `date_ref` is admitted for `valid_from` and refused for `valid_to`, the reading `derived: scd_window` has. Implementation: [`windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) `check_key_columns_stable` |
 | `DateRefOutOfRange` | The one data guard: every non-`NULL` `date_ref` value in every compiled relation lies in the declared `date_dimension` range, probed by `MIN` / `MAX` beside the two bound keys through the one key authority; the last pre-write gate of the invocation, the window, and the shaped ask ([`date-dimension.md`](date-dimension.md) § The range guard) |
 
-The engine does not validate author `role` against `record_roles`: role is
+The engine does not validate author `role` against the declared role: role is
 author-authoritative (Principle #7), and the registry informs only `init`'s proposal.
 
 `ReferencePathResolvable`, `MembershipEdgeResolvable`, and `LookupColumnSafety` share
@@ -1035,38 +959,21 @@ always receives a validated `Literal["csv","duckdb"]`.
 
 ## Rationale
 
-- **Discriminator split = per-table `filter` + `init` fan-out, no `split` shorthand.**
-  Each output fact is its own declaration with a discriminator `filter`; `init`
-  proposes one stub per `DISTINCT` value. This matches the heterogeneous reality of
-  per-decision facts (different correlation keys, extra columns, NULL-pads) and avoids
-  a second abstraction a homogeneous-only case would need. A `split` block fanning one
-  source into N templated tables is not added until a homogeneous case demands it
-  (Principle #8).
-- **`init` reads role from `record_roles`, not reference topology.** Role is not
-  recoverable from topology — `actor` points nowhere yet is the central dimension, a
-  terminal event record also points nowhere, `journey_instance` is a tracked, pointed-at,
-  outward-pointing hybrid — and a topology heuristic is right only ~70–80% of the time and
-  cannot express a `fact`-role `actor` sub-type, which one `records__actor` table can hold
-  beside a `dimension` sub-type. The sanitised emit declares the role, so `init` reads the
-  declaration directly: it runs no topology role heuristic and proposes no structural-island
-  `exclude` entry. The engine never reads `record_roles` — role is author-declared
-  (Principle #7) and the registry informs only `init`'s proposal.
-- **`init` sources the sub-type split from `enum_domains` via `Sidecar.subtype_values`, role
-  from `record_roles`.** These are two different questions the contract answers with two
-  different fields, and only `actor` happens to make them look like one: `record_roles`'s
-  object-vs-string shape is guaranteed to vary only for `actor` (`base-format.md` § Record
-  roles — "every other kind has one fixed role uniform across its sub-types"), but a
-  bare-role kind (`entity`, `resource`, `diary`) can still carry a real `<kind>_type`
-  domain and needs splitting just as much as `actor` does. An earlier revision sourced the
-  split from `record_roles`'s object-vs-string shape on the theory that the two fields
-  "agree in a conformant emit" and a divergence "could only degrade `init`'s proposal" —
-  that theory is false: `record_roles["entity"]` is a bare string by contract regardless of
-  `enum_domains["entity"]["entity_type"]`, so the two fields were never testing the same
-  condition, and the bare-role-but-subtyped case is not an edge-case divergence but the
-  contract's stated norm. For `actor`, `record_roles[kind]`'s keys remain the authoritative
-  sub-type set (they alone carry the per-sub-type role); for every other sub-typed kind,
-  `subtype_values` drives the split and `record_roles.role_of(kind, sub_type)` resolves the
-  one uniform role per stub.
+- **Kind split = per-table `filter`, no `split` shorthand.** Each output table over a
+  slice of a kind is its own declaration with a `filter` on the column that separates
+  the slice; `init` proposes one stub per kind and leaves the split to the author. This
+  matches the heterogeneous reality of per-decision facts (different correlation keys,
+  extra columns, NULL-pads) and avoids a second abstraction a homogeneous-only case
+  would need. A `split` block fanning one source into N templated tables is not added
+  until a homogeneous case demands it (Principle #8).
+- **`init` reads role from the registries, not reference topology.** Role is not
+  recoverable from topology — a central dimension may point nowhere, a terminal event
+  record also points nowhere, and a hybrid may be tracked, pointed at, and point out —
+  and a topology heuristic is right only ~70–80% of the time. The emit declares each
+  kind's role, so `init` reads the declaration directly through `Sidecar.role_of`: it
+  runs no topology role heuristic and proposes no structural-island `exclude` entry.
+  The engine never reads the declared role — role is author-declared (Principle #7)
+  and the registry informs only `init`'s proposal.
 - **SCD window columns are explicit `derived: scd_window` columns**, not columns
   synthesized implicitly from `scd: type2`. This keeps the column tier uniform — every
   output column names exactly one source mode — and lets the author choose the window
@@ -1083,7 +990,7 @@ always receives a validated `Literal["csv","duckdb"]`.
 - **Membership edges are selected by a `where` predicate over `elem__` columns, not a
   bare `role` string.** The contract fixes only four structural membership columns; the
   label, ordinal, and reference fields are all `element_schema` names the scenario
-  author chose (`elem__role_name` / `elem__pick_index` / `member__entity__id` are
+  author chose (`elem__role_name` / `elem__pick_index` / `member__clinician__id` are
   domain-specific, not contract columns — hardcoding them is a Principle #1/#2 hazard).
   So the membership FK takes `where` (mirrors the records-grain `filter`),
   `member_field` (which `member__<f>__id` to follow; inferred when unique), and
@@ -1112,7 +1019,7 @@ always receives a validated `Literal["csv","duckdb"]`.
 - **Every declared table is emitted, even at zero rows** — an empty typed table
   (DuckDB) or header-only file (CSV), uniform across both writers. "Skip empties" would
   make the two writers' table sets diverge for the same config and would surprise a
-  declared-but-unobserved discriminator (`DiscriminatorValueObserved`, a warn); the
+  declared-but-unobserved `filter` value (`DiscriminatorValueObserved`, a notice); the
   uniform rule falls out for free because a zero-row `Emit.query_arrow` result still
   carries its typed schema.
 - **`lookup` projects an attribute *value*; `fk` projects a *key*.** A history- or
@@ -1151,6 +1058,23 @@ always receives a validated `Literal["csv","duckdb"]`.
   bookkeeping table is wrong whether or not this invocation drips; refusing it at
   every load, as the source mode does at every plan build, makes a one-shot export and
   a later `--next` on the same target agree by construction.
+
+## Forward constraints
+
+- **Contract-added columns reach a table unvetted.** The columns the vendored contract
+  adds — `origin`, `origin_number`, `ref_kind__<name>`, `join_index`, and the
+  engine-written `prop__` lifecycle, capacity, booking, and parent-link columns — reach
+  a dimensional table only through the mode's existing column dispatch for their role:
+  engine-written `prop__` columns as payload, `origin` / `origin_number` /
+  `ref_kind__<name>` as identity, `join_index` as a membership-grain column the author
+  names. How they present — and presenting several tables from one type split by
+  state — is decided by the dimensional port. Retires when the dimensional port folds.
+- **A filtered dim does not close FK output over its rows.** An `fk` edge resolves over
+  the destination dim's whole source kind (§ The destination dim's source kind), so a
+  fact whose target record falls outside the dim's `filter` renders a key the dim does
+  not carry — a dangling reference, against Principle #4. The dimensional port closes
+  it: an edge into a filtered dim narrows to that dim's rows, or the configuration is
+  refused. Retires when the dimensional port folds.
 
 ## Boundaries
 
@@ -1202,8 +1126,9 @@ What the dimensional exporter deliberately does not own:
   `source` / `streaming` modes and corrupters are separate surfaces. CSV and DuckDB are
   the writers; Parquet is not.
 - **Conformance re-validation.** Neither the engine nor `init` re-validates the emit: the
-  engine consumes `history_tracked` (C11) and `init` reads `record_roles` (C12) on an emit
-  both trust to be conformant (as they trust all of C1–C15) — see
+  engine consumes `history_tracked` (C11) and `init` reads the type and engine-kind
+  registries (C12) on an emit both trust to be conformant (as they trust every
+  conformance check) — see
   [`conformance.md`](conformance.md) § Boundaries.
 
 ## Related
@@ -1215,7 +1140,7 @@ What the dimensional exporter deliberately does not own:
 | [`playback.md`](playback.md) | The seam whose tier-2 `state` compiles this mode over a truncated tape via `base_relations`; the presentation-name posture's companion |
 | [`reader.md`](reader.md) | The `Emit` / `Sidecar` surface this reads through — `query_arrow`, the `history_tracked` flag, the faithful-read builders, the per-type decode contract |
 | [`row-predicates.md`](row-predicates.md) | The scalar-or-list grammar and rendering authority the mode's five predicate surfaces share |
-| [`conformance.md`](conformance.md) | The C1–C15 contract the input is trusted to satisfy |
+| [`conformance.md`](conformance.md) | The conformance checks the input is trusted to satisfy |
 | [`key-election.md`](key-election.md) | The cross-mode key-election surface — FK `target_key` semantics, inheritance, the dim-key agreement check, `init`'s `keys` proposal |
 | [`temporal-elections.md`](temporal-elections.md) | The cross-mode election vocabulary `derived: timestamp` / `scd_window` / `elapsed` / `date_parse` render through — the full election set, anchor-requirement rule, and declared date-parse contract |
 | [`value-rendering-elections.md`](value-rendering-elections.md) | The value elections `derived: decimal` / `derived: json_precision` spell per column — semantics, guards, and the shared rendering authorities |

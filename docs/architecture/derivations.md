@@ -617,8 +617,10 @@ structurally-conformant input like the folds. No existing resident changes.
   interval still open at T, exactly as a slice-at-T emit renders it); every
   other column verbatim. A missing table raises `TableNotFoundError`.
 - `build_truncated_records_sql(sidecar, fork_path, kind, at_sim_time)` — one row
-  per record with `created_sim_time <= at_sim_time`. Identity columns and
-  `record_index` verbatim (`record_index` is slice-stable by contract);
+  per record with `created_sim_time <= at_sim_time`. `fork_path`, `record_id`,
+  `record_index`, `origin` and `origin_number` verbatim (`record_index` is
+  slice-stable by contract; `origin` and `origin_number` are set once at
+  creation, so a kept row holds at T its value at the slice);
   `active` / `deactivated_at` horizon-rendered; `constant` properties verbatim;
   `tracked` properties reconstructed as of T and `TRY_CAST` back to their
   sidecar-declared type (`NULL` where corrupted history text does not parse — a
@@ -628,9 +630,7 @@ structurally-conformant input like the folds. No existing resident changes.
   a target kind whose records table is absent from the sidecar — contract-legal
   for a kind with zero records in the slice — projects a typed `NULL` with no
   join, the value the no-dangling-references guarantee already forces).
-  `slice_only` columns are absent — except a sub-typed kind's `slice_only`
-  discriminator `prop__<kind>_type`, carried verbatim as the classification
-  column (invariant 5's carve-out, [`slice-only.md`](slice-only.md)) — and
+  `slice_only` columns are absent ([`slice-only.md`](slice-only.md)), and
   `last_mutation_sim_time` is presented as the recorded trail
   `greatest(created_sim_time, the latest tracked history instant <= T,
   deactivated_at when <= T)`, never the physical value ([`playback.md`](playback.md)
@@ -667,11 +667,14 @@ declares it; an emit with no `history` table has the trail
 `build_truncated_sidecar(sidecar)` is a pure `Sidecar` derivation identical to
 the physical sidecar except that each `records__<kind>` entry's column list
 drops exactly the columns its truncated relation lacks (every `slice_only`
-column bar the discriminator carve-out; `last_mutation_sim_time` remains declared
-— the relation presents it as the trail). It is T-independent — the dropped set
-is a function of the declared schema — and column-list agreement with the
-relation builders is a stated invariant of the surface. Every other sidecar
-field remains physical, the branch's slice bound included, which is why no compile
+column; `last_mutation_sim_time` remains declared — the relation presents it as
+the trail). It is T-independent — the dropped set is a function of the declared
+schema — and column-list agreement with the relation builders is a stated
+invariant of the surface for every records table but one carrying an any-kind
+reference (§ Forward constraints). The `types` / `lifecycles` / `engine_kinds` registries
+pass through verbatim — they are fixed for the run, so truncation never changes
+them. Every other sidecar field remains physical, the branch's slice bound
+included, which is why no compile
 path under `state` may read a slice bound from the sidecar: the truncated world's
 end is defined by its data, never by metadata.
 
@@ -749,6 +752,27 @@ filter on; it raises `ExportError` on zero or more than one branch.
   than its own event time" per surface led to ad-hoc, per-mode window analysis. The
   layer states it as one contract every derivation declares an event-time key
   against, so a cadence driver can window any derivation without re-deriving it.
+
+## Forward constraints
+
+- **Ledgered carve-out tests.** Two tests in
+  [`tests/derivations/test_truncated_tape.py`](../../tests/derivations/test_truncated_tape.py)
+  — `TestBuildTruncatedSidecar::test_drops_non_exempt_slice_only_and_keeps_discriminator`
+  and `::test_non_subtyped_kind_drops_its_slice_only_columns_too` — test a
+  discriminator carve-out the truncated sidecar does not have; both sit under the
+  `derivations` area of [`tests/port_ledger.yaml`](../../tests/port_ledger.yaml).
+  The derivations port rewrites them against the plain slice-only predicate
+  rather than removing their ledger entries. Retires with the derivations port.
+- **Any-kind references on the truncated tape.** Reconstructing a tracked
+  any-kind reference's `ref_kind__<name>` at T, re-deriving `ref_index__<name>`
+  through the row's `ref_kind__<name>`, and the reference pathfinder's any-kind
+  edges are the derivations port's. `build_truncated_records_sql` has no branch
+  for a `ref_kind__<name>` column, and its `ref_index__<name>` re-derivation
+  asserts the sibling `prop__<name>` carries `references` — which an any-kind
+  reference does not. Column-list agreement therefore holds for every records
+  table except one carrying an any-kind reference (an engine kind's only), and
+  `open_truncated_tape` over an emit with such a table raises `AssertionError`
+  while building that table's relation. Retires with the derivations port.
 
 ## Boundaries
 

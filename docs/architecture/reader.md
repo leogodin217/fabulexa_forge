@@ -12,8 +12,12 @@ opens a base-layer emit (`run.duckdb` + `base.json`), version-gates it to the
 supported `base_format_version`, parses the sidecar into typed handles, and opens the single
 sanctioned read-only query surface over `run.duckdb`. It depends on nothing outside
 the vendored [`contract/`](../../contract/base-format.md) — that is the only
-coupling. Conformance assessment (C1–C15) is a separate surface that reads through
-this one — see [`conformance.md`](conformance.md).
+coupling. The sidecar declares the scenario's record types, lifecycles and engine
+kinds in three registries, and every records table belongs to exactly one kind — a
+declared type or an engine kind. The reader exposes those registries verbatim, so a
+kind's warehouse role, its origins and its lifecycle states are read, never inferred
+from names or data. Conformance assessment (C1–C13, C15–C20) is a separate surface
+that reads through this one — see [`conformance.md`](conformance.md).
 
 ```
 open_emit(emit_dir)
@@ -29,8 +33,9 @@ open_emit(emit_dir)
 | Module | Owns |
 |---|---|
 | [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_arrow` columnar, `close`, context manager), the read-only DuckDB open |
-| [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the typed `RecordRoles` registry view + `Sidecar.record_roles()`; the typed `PresentationKeys` registry view (`KeySpace` / `PartitionKey` / `WholeColumnClaim`) + `Sidecar.presentation_keys()` and the union-safety algebra (`union_safe`, `combined_claim`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`) |
-| [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
+| [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the three registry views — `Sidecar.types()` (`TypeEntry` / `OriginEntry` / `CapacitySpec` / `QueueSpec`), `Sidecar.lifecycles()` (`LifecycleEntry` / `StateEntry`), `Sidecar.engine_kinds()` (`EngineKindEntry`) — and `Sidecar.role_of()`, the one narrowing point for a kind's `Role`; the typed `PresentationKeys` view (`KeyClaim` / `KeySpace`) + `Sidecar.presentation_keys()`; the advisory row census (`BranchCensus` / `SeriesCensus`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`), registries included |
+| [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`, `REF_KIND_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
+| [`slice_only.py`](../../src/fabulexa_forge/reader/slice_only.py) | `is_slice_only` — the declared-class predicate every mode's `slice_only` policy reads ([`slice-only.md`](slice-only.md)) |
 | [`relations.py`](../../src/fabulexa_forge/reader/relations.py) | The faithful-read SQL builders (`build_records_relation_sql`, `build_history_relation_sql`, `build_membership_relation_sql`) — the reader's compose-time surface, the sole faithful namer of base tables |
 | [`documentation.py`](../../src/fabulexa_forge/reader/documentation.py) | The documentation view — `Documentation` / `ColumnDoc` / `EnumOption`, the contract-pinned structural-column strings, `Sidecar.documentation()` construction (§ The documentation view) |
 | [`errors.py`](../../src/fabulexa_forge/reader/errors.py) | The reader error hierarchy — operational/structural failures only |
@@ -97,6 +102,24 @@ correspondence is conditional-required, so the floor populates those fields by
 presence alone (absent → `None`) and leaves the correspondence to C1 (schema) and C3
 (name composition).
 
+The floor extends to the three registries by the same rule. `types`, `lifecycles`
+and `engine_kinds` must each be present as a JSON object of JSON-object entries,
+and each entry must carry the members a frozen descriptor needs: a type's `key`,
+`role`, `lifecycles`, `collections`, `origins` (each origin entry's `form` and
+`position`) and `capacity` (null, or an object with a `form` and, when present, a
+`queue` with `discipline` and `on_full`); a lifecycle's `key`, `subject`,
+`initial_state` and `states` (each state's `name`, `terminal`, `occupies`); an
+engine kind's `role`, `description`, `machinery` and `collections`. A sidecar below
+the floor raises `SidecarStructureError` naming the registry, entry and member.
+Everything above it — names matching the author pattern, enum membership,
+conditional members, cross-registry consistency — is C1's and C12's. An optional
+registry member that is present but mis-typed (an origin entry's `name`, `parent`,
+`link`, `step` or `copies`; a queue's `shared_by`; a state's `deactivates_record`;
+any `description`) parses as absent, exactly as a column's optional attribute
+does. Enum-valued members — `role`, an origin's `form`, a capacity `form`,
+`discipline`, `on_full`, `engine_written` — are carried verbatim as strings: C1 must
+be able to see an out-of-enum value, so the parse never rejects or coerces one.
+
 ### The sidecar drives all discovery
 
 No column or table list is hard-coded from `contract/base-format.md`. Every consumer
@@ -106,14 +129,17 @@ learns what exists by reading the `Sidecar`:
 |---|---|
 | Which tables exist? | `Sidecar.tables()` (DuckDB-catalog order) |
 | What columns, in what order, what DuckDB type? | `TableSpec.columns` → `ColumnSpec.{name,type}` |
-| Is a column a foreign key, and to which kind? | `ColumnSpec.references` (the FK target kind, or `None`) |
+| Is a column a foreign key, and to which kind? | `ColumnSpec.references` (the FK target kind, or `None`); an any-kind reference names the kinds it may point at in `ColumnSpec.references_kinds` and its per-row kind column in `ColumnSpec.references_kind_column` |
+| Is a table or column written by the engine rather than the author? | `TableSpec.engine_owned`, `TableSpec.engine_written`, `ColumnSpec.engine_written` — never a name match |
+| Which records table do a membership element's ids belong to? | `ColumnSpec.ids_of_kind_in` (the owning kind's `prop__` column whose value is that kind) |
 | What record kind does a `records__*` / `membership__*` table carry? | `TableSpec.record_kind` |
 | What collection-struct property does a `membership__*` table project? | `TableSpec.property` |
-| Which branches, and where sliced? | `Sidecar.branches()` → `BranchEntry.{fork_path,parent,slice_at}` |
+| Which branches, and where sliced? | `Sidecar.branches()` → `BranchEntry.{fork_path,parent,slice_at,replication}` |
+| Which kinds exist, and what is each? | `Sidecar.types()`, `Sidecar.engine_kinds()`, `Sidecar.lifecycles()` (§ The declared registries) |
+| Is kind K a dimension or a fact? | `Sidecar.role_of(K)` |
 | Wallclock anchor for `sim_time`? | `Sidecar.runtime()` (`None` when no `runtime:` block) |
 | Author label → minted record id? | `Sidecar.pinned_ids()` (`{kind: {label: id}}`; empty when absent) |
 | Allowed values for a closed-domain property? | `Sidecar.enum_domains()` (`{kind: {prop: (opt,…)}}`; empty when absent) |
-| Is a kind sub-typed, and into which sub-types? | `Sidecar.subtype_values(kind)` (the `<kind>_type` domain in declaration order; `()` when not sub-typed) |
 | What is a column's point-in-time class? | `Sidecar.temporal_class(table, column)` — the single narrowing point; raises rather than infers (§ Per-column temporal semantics) |
 | What does a table, column, or declared value mean, in domain terms — and what is the run's narrative? | `Sidecar.documentation()` (§ The documentation view) |
 
@@ -130,12 +156,21 @@ by name family alone (no sidecar lookup, no table state):
 
 | Column name | Role |
 |---|---|
-| `fork_path`, `record_id`, `record_index` | `identity` |
-| `ref_index__<name>` (prefix match) | `identity` |
+| `fork_path`, `record_id`, `record_index`, `origin`, `origin_number` | `identity` |
+| `ref_index__<name>`, `ref_kind__<name>` (prefix match) | `identity` |
 | `presentation_id` | `presentation` |
 | `created_sim_time`, `active`, `deactivated_at`, `last_mutation_sim_time` | `lifecycle` |
-| `prop__<name>` (prefix match) | `payload` |
+| `prop__<name>` (prefix match) — engine-written columns included | `payload` |
 | anything else | **no role** (`None`) |
+
+The identity family is the contract's: `record_index`, `origin`, `origin_number`,
+`ref_kind__<name>` and `ref_index__<name>` are all identity columns. Engine-written
+columns — a lifecycle's `state__<L>` / `run__<L>` / `entered__<L>`, capacity and
+booking columns, parent links — are `prop__` columns and classify as `payload`;
+whether a column is engine-written is `ColumnSpec.engine_written`, never a name
+rule. No role exists beyond these four, so every dispatch site's exhaustive
+handling covers every contract column; a mode that presents only `record_id`
+among identity columns drops the others, which is a faithful reshape.
 
 *No role* is a first-class outcome every caller treats loudly: conformance
 records a C5 failure ([`conformance.md`](conformance.md) § C5 — the records
@@ -189,19 +224,22 @@ type, not a structural instant, and is outside the surface.
 the fact the incremental export needs to decide whether a column is safe to read
 once and treat as settled. `active`, `deactivated_at`, and
 `last_mutation_sim_time` may change; `created_sim_time`, `fork_path`,
-`record_id`, `record_index`, and `presentation_id` are set once.
+`record_id`, `record_index`, `origin`, `origin_number`, and `presentation_id` are
+set once.
 
 The mutability domain is closed, and covers the structural half only. A
 `prop__<name>` column's mutability is a sidecar question answered by its temporal
-pair (§ Per-column temporal semantics); a `ref_index__<name>` column tracks its
-sibling `prop__<name>` and resolves through the sibling's sidecar answer. "Structural"
+pair (§ Per-column temporal semantics); a `ref_index__<name>` or
+`ref_kind__<name>` column tracks its sibling `prop__<name>` and resolves through
+the sibling's sidecar answer. A membership table's `join_index` carries no
+instant. "Structural"
 is defined against the taxonomy's families: `identity`, `presentation`, and
-`lifecycle`, minus the ref-index prefix. Because the taxonomy classifies
-`ref_index__<name>` as `identity`, family alone does not isolate it, so a caller
-needing both halves dispatches on family *plus* the ref-index prefix rule —
-`payload` to the sidecar, an `identity` name matching the prefix to its sibling's
-sidecar answer, everything else in `identity` / `presentation` / `lifecycle` to
-this surface. Neither half subsumes the other.
+`lifecycle`, minus the sibling prefixes. Because the taxonomy classifies
+`ref_index__<name>` and `ref_kind__<name>` as `identity`, family alone does not
+isolate them, so a caller needing both halves dispatches on family *plus* the
+sibling prefix rule — `payload` to the sidecar, an `identity` name matching a
+sibling prefix to its sibling's sidecar answer, everything else in `identity` /
+`presentation` / `lifecycle` to this surface. Neither half subsumes the other.
 
 The two loud conditions differ in kind, and so do their signals:
 
@@ -227,119 +265,88 @@ Signatures, the `ValueError` contracts, and the pinned mappings are the
 definitions in
 [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py).
 
-### The record-role registry overlays roles on discovered kinds
+### The declared registries
 
-`Sidecar.record_roles()` exposes the optional `record_roles` registry as a typed
-`RecordRoles` view, or `None` when `base.json` omits it (an emit predating the
-registry — absence is "role unknown", not an error). The registry is read-only
-warehouse-role metadata a consumer overlays on the records tables it has already
-discovered from `tables()`; it never participates in table or column discovery.
+Three top-level registries say what kinds an emit carries and what each one is.
+The reader exposes each as a typed, frozen view, in name order:
 
-The registry is keyed by kind, and the read rule is asymmetric. `actor` is the one
-kind whose warehouse role varies by sub-type, so it maps to a `{sub_type: role}`
-object; every other kind maps to a bare role string (`"dimension"` or `"fact"`).
-Other kinds *have* sub-types (`entity_type`, etc.) but their role does not vary by
-them, so the contract collapses them to a single string — the reader resolves what
-the producer emitted and synthesizes no object entries it did not. `RecordRoles` owns
-this asymmetric read rule so no downstream module re-derives the object-vs-string
-branch (reader-first): `is_subtyped(kind)` reports whether a caller must read the
-row's `prop__<kind>_type` discriminator first, and `role_of(kind, sub_type)` resolves
-the role. An `actor` object MAY declare more sub-types than appear in data; the
-resolver answers for any declared sub-type.
+| Question | Answered by |
+|---|---|
+| Which types does the scenario declare, and how is each read? | `Sidecar.types()` — `{name: TypeEntry}`: the type's stable `key`, declared `role`, its lifecycles in listed order, its collections, its `origins`, its `capacity` |
+| Which lifecycles exist, with what states, run by which type? | `Sidecar.lifecycles()` — `{name: LifecycleEntry}`: `subject`, `initial_state`, the states in declared order (`terminal`, `occupies`, `deactivates_record`); `{}` when none |
+| Which engine kinds does this emit carry? | `Sidecar.engine_kinds()` — `{name: EngineKindEntry}` (`engine__<name>`); `{}` when none |
+| Is kind K a dimension or a fact? | `Sidecar.role_of(K)` |
+| Which origin entry made a row? | `TypeEntry.origins[row.origin]` — the row's `origin` value is the key, opaque and never parsed |
+| In which order do a type's parent-link columns appear? | `OriginEntry.position` ascending — the key order of `origins` carries no meaning |
+| Is this branch paired with a branch of another emit? | `BranchEntry.replication` |
 
-Consumers reach the registry through `emit.sidecar.record_roles()` — there is no
-`Emit` passthrough — the same way they reach `branches()`, `runtime()`, and
-`tables()`. The method signatures and their `KeyError`/`ValueError` contract are the
-definitions in [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py).
+A **kind** is a key of `types` or of `engine_kinds`, and each kind has exactly one
+records table, `records__<kind>`, and one membership table per collection. A kind
+is the unit every downstream surface addresses: a population, a stream's subject, a
+playback atom. Splitting one kind's rows across several outputs is an author filter
+on its columns, never a partition the reader declares.
 
-### The discriminator oracle answers sub-typed-ness
+**Role is read, never inferred.** `role_of` is the one narrowing point for a
+declared role, as `temporal_class` is for a class:
 
-`Sidecar.subtype_values(kind)` is the canonical answer to "is this kind sub-typed,
-and into which sub-types does it split?" It returns the declared `<kind>_type`
-discriminator values from `enum_domains[kind]["<kind>_type"]` in declaration order,
-or `()` when the kind carries no such domain. A kind is sub-typed — splits into one
-topic per sub-type downstream — iff the tuple is non-empty.
+| Condition | Result |
+|---|---|
+| K is a key of `types` | `types[K].role`, narrowed to `Role` |
+| K is a key of `engine_kinds` | `engine_kinds[K].role`, narrowed |
+| K is a key of both | the `types` answer; C3 fails the emit |
+| K is in neither | `KeyError` naming K |
+| the declared role is outside `{"dimension", "fact"}` | `RegistryValueError` (a `ReaderError`) naming K and the value, directing the caller to `fabulexa-forge validate` |
 
-The oracle reads intent, not observation: a declared sub-type is returned even when
-a slice materialises zero rows for it, so the sub-type set is stable across
-`slice_at`. `enum_domains[kind]["<kind>_type"]` is the contract's authoritative
-declared key set for routing per sub-type, and `subtype_values` is the one accessor
-that owns the `<kind>_type` naming convention, so no consumer re-derives it.
+No surface derives a role from table shape, name, or data. The descriptors carry
+`role` verbatim as a string — C1 must see an out-of-enum value — and `role_of` is
+where a consumer meets the narrowed literal.
 
-Sub-typed-ness is independent of `record_roles`. A kind's warehouse role (the role
-registry above) and its sub-typed-ness (this oracle) are orthogonal axes: `entity`
-carries a bare `"dimension"` role yet is sub-typed when it declares an `entity_type`
-domain. The role registry answers "does the warehouse role vary by sub-type?" — true
-only for `actor`; the discriminator oracle answers "does the kind split at all?" The
-two accessors keep the axes apart so no downstream module conflates them.
+**Registries are verbatim and slice-stable.** The contract fixes the registries for
+the run: a type with zero rows keeps its entry, a lifecycle no row has started
+keeps its states, and a truncated or sliced emit carries the same registries as the
+full one. No accessor narrows a registry to observed rows, infers an entry, or
+re-derives one from table or column names.
 
-The accessor is total — it never raises, returning `()` alike for a kind with no
-`<kind>_type` entry, an absent `enum_domains`, and an unknown kind. The first two are
-genuine not-sub-typed verdicts; the unknown-kind case is a convenience, since a
-caller needing unknown-kind diagnostics resolves the kind first (e.g. streaming's
-`StreamKindResolvable`, which requires `records__<kind>`) rather than reading a
-misleading `()` here. Totality — against the `KeyError`-raising `RecordRoles`
-accessors — suits a caller that asks for every selected kind, most of which are
-legitimately not sub-typed. The signature is the definition in
+Consumers reach the registries through `emit.sidecar` — there is no `Emit`
+passthrough. Field shapes are the dataclass definitions in
 [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py).
 
 ### The presentation-keys registry is strict on read
 
-`Sidecar.presentation_keys()` exposes the optional `presentation_keys` block —
-per kind, per minting declaration, the statically-derived key properties of the
-kind's `presentation_id` column (`unique_within` scope, `branch_stable` /
-`slice_stable`, and a `key_space` identity), plus a kind-level rollup for
-partitioned kinds — as a typed `PresentationKeys` view, or `None` when the
-sidecar carries no `presentation_keys` key ("no claims", the same absence
-posture as the sibling registries). The view is a verbatim carry: nothing is
-inferred, nothing re-derived from data, entry order is the sidecar's
-(contract-guaranteed lexicographic). A partitioned kind's declared sub-type set
-is never narrowed to sub-types with surviving rows (slice-stable, matching
-`sub_type_columns`).
+`Sidecar.presentation_keys()` exposes the optional `presentation_keys` block — one
+`key` claim per kind whose records table carries `presentation_id`: the claim's
+`unique_within` scope, `branch_stable` / `slice_stable`, and a `key_space`
+identity — as a typed `PresentationKeys` view (`kinds()`, `key(kind)` →
+`KeyClaim`), or `None` when the sidecar carries no `presentation_keys` key ("no
+claims"). The view is a verbatim carry: nothing is inferred, nothing re-derived
+from data, entry order is the sidecar's (contract-guaranteed lexicographic).
 
 Unlike the sibling registries, the parse is **strict**: construction (lazy, on
-first call) verifies the block's normative consistency rules, and a present but
-incoherent block raises `PresentationKeysInvalidError` rather than yielding
-claims a consumer would key on. Each clause names the kind (and sub-type) that
-violates it:
+first call) verifies the block's coherence clauses, and a present but incoherent
+block raises `PresentationKeysInvalidError` rather than yielding claims a consumer
+would key on. Each error names the kind and the violated clause:
 
 | Clause | Rule |
 |---|---|
 | Kind membership (both directions) | A kind appears in the block **iff** its declared `records__<kind>` table carries a `presentation_id` column |
-| Entry shape | `sub_types` entry iff the kind carries a synthesized `<kind>_type` discriminator domain in `enum_domains`; `key` entry iff not |
-| Sub-type domain | `sub_types` keys ⊆ the kind's discriminator domain |
-| Scalar–key-space coupling | `unique_within` and the stability pair equal the values `key_space.class` determines (`counter` → `emit`/`false`/`false`; every other class → `branch`/`true`/`true`) |
-| Key-space shape | `prefix`/`width` present iff the class is digit-rendered (`counter`/`record_index`) |
-| Rollup consistency | A partitioned kind's rollup equals `combined_claim` over its entries (including an omitted `unique_within` exactly when the algebra derives no claim) |
+| Entry shape | Each entry is exactly `{"key": …}`, and the claim carries `unique_within`, `branch_stable`, `slice_stable` and `key_space` |
+| Scalar–key-space coupling | `unique_within` and the stability pair equal the values `key_space.class` determines: `counter` → `emit` / `false` / `false`; `record_index` → `branch` / `false` / `true`; `uuid` and `record_id` → `branch` / `true` / `true` |
+| Key-space shape | `prefix`, `width` and `start` present iff the class is digit-rendered (`counter`, `record_index`); `gaps` only on a digit-rendered class |
 
 An error is raised only when the block is *present and incoherent*; absence
 never raises. Because construction is lazy, a defective block surfaces exactly
-on the paths that consult claims — the `declare_keys` capability and dimensional
-`init` ([`declared-keys.md`](declared-keys.md)) — never on an export that
-ignores them.
-
-Beside the view, `union_safe` and `combined_claim` implement the contract's
-normative union-safety algebra verbatim — pairwise safety over `key_space`
-identities (identical-`prefix`/`width` `record_index` pairs safe; `uuid`×`uuid`
-safe; `record_id`×`record_id` safe; digit-rendered pairs safe iff prefixes
-incomparable, where P₁, P₂ are comparable iff one equals the other plus a
-possibly-empty digit string; every cross-family pair unsafe) and the
-combined-set derivation (all-counter → `emit`/`false`/`false`; all-stable →
-`branch`/`true`/`true`; mixed → `branch`/`false`/`false`; any-pair-unsafe → no
-uniqueness claim, stability pair `true`/`true` iff every member stable). They
-are kind-scoped, as the contract scopes them; no cross-kind call is meaningful
-and none is provided. Their one consumer inside the reader is the
-rollup-consistency clause; they are public because they state
-contract-normative behavior tests must exercise directly. The method signatures
-and their `KeyError`/`ValueError` contract are the definitions in
+on the paths that consult claims — the `declare_keys` capability, key election's
+`presentation_id` checks, and dimensional `init` ([`declared-keys.md`](declared-keys.md),
+[`key-election.md`](key-election.md)) — never on an export that ignores them. The
+method signatures and their `KeyError` contract are the definitions in
 [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py).
 
 ### The row census is advisory evidence, never a guarantee
 
 `Sidecar.row_census` exposes the optional `row_census` block as a `BranchCensus`,
 or `None` when the emit carries none. It answers volume questions — rows per
-table, rows and distinct records per `(kind, property)` history series, rows per
-sub-type — and nothing else: the block counts emitted rows and record identities,
+table, and rows and distinct records per `(kind, property)` history series — and
+nothing else: the block counts emitted rows and record identities,
 never aggregates values. Aggregation over values is a consumer's own work.
 
 The block is keyed by `fork_path`, and the accessor resolves the emit's single
@@ -379,7 +386,9 @@ posture.
 contract-answered iff the vendored pinned strings carry an entry for its
 (family, name): the fixed `history` table's columns, the records-family
 structural names (the structural taxonomy's identity / presentation /
-lifecycle classes), and the membership-family structural names. Every other
+lifecycle classes — `origin`, `origin_number` and `ref_kind__<name>`
+included), and the membership-family structural names (`join_index`
+included). Every other
 declared column answers from its own sidecar entry — the `prop__` / `elem__`
 / `member__` families *and* any declared column matching no name family (the
 taxonomy's no-role outcome, e.g. a `schema_drift`-renamed payload column read
@@ -392,7 +401,7 @@ nor `unit` answers `None` — absence is silence, never placeholder prose.
 **Placeholder substitution.** A placeholder in a pinned string is substituted
 exactly when the concrete column instance binds it: the column name binds
 `<name>` (`ref_index__opened_by` renders "…the sibling `prop__opened_by`
-column…"), the table name binds `<K>` / `<kind>` for records- and
+column…"; `ref_kind__<name>` binds it the same way), the table name binds `<K>` / `<kind>` for records- and
 membership-family strings. The `history` family's placeholders vary per row,
 are bound by nothing, and are left verbatim — exactly the contract's
 "embed verbatim" license, no more. The pinned strings are a contract-pinned
@@ -414,8 +423,9 @@ values-only `enum_domains` surface — one parse floor
 shared by both views, so the value sequence of `enum_options` is exactly the
 typed tuple and the two surfaces can never disagree on the declared value
 set. The typed routing surface is values-only; glosses live in the
-documentation view alone. A sub-typed kind's discriminator glosses are
-`enum_options(kind, "<kind>_type")` — no special surface.
+documentation view alone. A lifecycle's state column is an ordinary
+closed-domain column, so its state glosses are `enum_options(type,
+"state__<L>")` — no lifecycle-specific documentation surface exists.
 
 `ColumnSpec` carries the contract's seven optional per-column documentation
 and value-declaration attributes (`description`, `unit`, `min`, `max`,
@@ -489,7 +499,7 @@ base-table rows that match.
 
 | Builder | Relation | Filtered to |
 |---|---|---|
-| `build_records_relation_sql` | `records__<kind>`, full sidecar column list | `fork_path` + a discriminator predicate |
+| `build_records_relation_sql` | `records__<kind>`, full sidecar column list | `fork_path` + a predicate over the kind's columns |
 | `build_history_relation_sql` | `history` (the six fixed columns) | `fork_path`, `kind`, `property`, and — when given — `value`, compared as a raw `VARCHAR` literal against `history.value`, never type-coerced, since `history.value` is always `VARCHAR` per contract |
 | `build_membership_relation_sql` | `membership__<owner_kind>__<property>`, full column list | `fork_path` + a `where` predicate over `elem__` columns |
 
@@ -655,11 +665,13 @@ elections emit invoke it.
    is loud everywhere: a recorded failure in conformance, a raised error in
    export planning. No consumer of records columns falls through on an unknown
    name.
-6. **Sub-typed-ness reads from the discriminator domain alone.** `subtype_values`
-   derives a kind's sub-type split from `enum_domains[kind]["<kind>_type"]` and
-   nothing else; a kind's `record_roles` warehouse role never affects whether it is
-   sub-typed. The accessor is total — `()` is the not-sub-typed verdict, never an
-   exception.
+6. **Registries are verbatim and slice-stable; role is read, never inferred.**
+   The `types`, `lifecycles` and `engine_kinds` descriptors carry the sidecar's
+   entries exactly; no accessor infers an entry, narrows one to observed rows, or
+   re-derives one from names. A kind's role comes from `Sidecar.role_of` alone, and
+   no surface derives it from table shape, name, or data. The kind is the finest
+   unit the reader declares: no reader surface accepts, derives, or emits a
+   partition of one kind's rows.
 7. **One owner of the structural-temporal facts.** Exactly one module answers
    "does this structural column carry an instant, and which one" and "may this
    records structural column change after creation". A mode that needs either
@@ -696,7 +708,7 @@ elections emit invoke it.
 | 1. Locate | `emit_dir`, `run.duckdb`, or `base.json` missing | `EmitNotFoundError` |
 | 2. JSON parse | `base.json` is not valid JSON | `SidecarParseError` |
 | 3. Version gate | `base_format_version` is a present integer ≠ `SUPPORTED_BASE_FORMAT_VERSION` | `UnsupportedBaseFormatVersionError(found_version=…)` — no auto-upgrade |
-| 4. Structural floor | `base_format_version` absent or non-integer; or a required floor field absent/mis-typed (branches a non-empty list; tables a list; each table has `name`/`category`/`columns`/`rows`; each column object has `name`/`type`; each branch has `fork_path`/`parent`/`slice_at`, `parent` present and `str` or `null`); or a table's `category` is outside `{fixed, records, membership}` | `SidecarStructureError` |
+| 4. Structural floor | `base_format_version` absent or non-integer; or a required floor field absent/mis-typed (branches a non-empty list; tables a list; each table has `name`/`category`/`columns`/`rows`; each column object has `name`/`type`; each branch has `fork_path`/`parent`/`slice_at`, `parent` present and `str` or `null`); or a table's `category` is outside `{fixed, records, membership}`; or a registry (`types` / `lifecycles` / `engine_kinds`) is absent, not an object, or has an entry missing a floor member (§ Opening is light) | `SidecarStructureError` naming the table, branch, or registry entry and member |
 | 5. Open DuckDB | `run.duckdb` present but not a readable DuckDB database | `RunDatabaseError` |
 | else | all of the above pass | an open `Emit` |
 
@@ -706,11 +718,16 @@ The reader error hierarchy is operational/structural only; the definitions and t
 never reader errors — they are failing `CheckResult`s (see
 [`conformance.md`](conformance.md)).
 
-One rule runs after open time: `Sidecar.presentation_keys()` verifies the block's
-six coherence clauses lazily, on first call, raising `PresentationKeysInvalidError`
-(a `ReaderError`) naming the kind, sub-type, and violated clause (§ The
-presentation-keys registry is strict on read). A defective block therefore fails
-the claim-consuming call, never the open.
+Two rules run after open time:
+
+| Call | Condition | Result |
+|---|---|---|
+| `Sidecar.presentation_keys()` (lazy, first call) | a present block violates a coherence clause | `PresentationKeysInvalidError` (a `ReaderError`) naming the kind and clause (§ The presentation-keys registry is strict on read) |
+| `Sidecar.role_of(kind)` | `kind` is in neither registry | `KeyError` |
+| `Sidecar.role_of(kind)` | the declared role is outside `{"dimension", "fact"}` | `RegistryValueError` (a `ReaderError`) |
+
+A defective block or role therefore fails the call that consumes it, never the
+open.
 
 The structural floor extends to the documentation attributes permissively: a
 mis-typed optional attribute (a non-string `description`, a boolean `min`)
@@ -786,10 +803,11 @@ answers a value the routing surface dropped.
   floor; it does not remove it, and it matches the observable behavior of a *missing*
   category.
 - **Strict on read where no conformance check owns the diagnosis.** The sibling
-  registry views (`record_roles`, `sub_type_columns`) parse leniently because
-  C12/C14 own their diagnosis; no check owns the `presentation_keys` block's
-  semantic rules — conformance is the published C1–C15, reimplemented verbatim,
-  and forge does not invent a C15 — and a silently-mended block would feed wrong
+  registry views (`types`, `lifecycles`, `engine_kinds`) parse leniently above
+  the floor because C1 and C12 own their diagnosis; no check owns the
+  `presentation_keys` block's coherence rules — conformance is the published
+  procedure, reimplemented verbatim, and forge invents no check of its own — and
+  a silently-mended block would feed wrong
   keys to a consumer building a merge or join key on them. So the accessor
   refuses instead, placing enforcement at the moment claims are about to be
   used: a defective block fails exactly the claim-consuming paths and no others.
@@ -809,11 +827,21 @@ answers a value the routing surface dropped.
 - **Exposing `pinned_ids` / `enum_domains` / `runtime` as typed accessors.** These are
   the reader's named deliverables, and `pinned_ids` is a conformance input (C9 reads
   it). Fixing them as typed accessors gives exporters a stable reader surface to build
-  against. Rebasing math off `runtime` and per-sub-type *routing* are downstream
-  consumers' work; the reader does own the sub-typed-ness *determination* — the
-  `subtype_values` oracle that reads the `<kind>_type` domain out of `enum_domains` —
-  because the `<kind>_type` naming convention and the intent-not-observation rule are
-  reader-first knowledge no consumer should re-derive.
+  against. Rebasing math off `runtime` is a downstream consumer's work.
+- **The kind is the atom.** The contract gives every distinct record shape its own
+  declared type with its own records table, so a kind's rows share one column
+  list, one role, and one set of origins. A partition inside a kind — reading a
+  `prop__<type>_type` column as a discriminator, say — would be a second type
+  system forge invented over author data; a `<type>_type` column is an ordinary
+  author property. Splitting one kind across several outputs is an author filter
+  on its columns, which every mode's predicate grammar already expresses.
+- **Registries are exposed, not summarised.** A consumer needing a type's origins,
+  its lifecycle states, or an engine kind's collections reads the declared entry,
+  because each is a contract fact a mode would otherwise reconstruct from column
+  names — exactly the inference the sidecar-authoritative rule forbids. Exposing
+  `role` verbatim and narrowing it only in `role_of` follows the `temporal_class`
+  pattern for the same reason: C1 must see an out-of-enum value, and every
+  consumer still meets one typed answer with a uniform refusal.
 
 ## Boundaries
 
@@ -841,7 +869,7 @@ What the reader deliberately does not own:
 - **Timestamp rebasing.** The reader exposes `RuntimeAnchor`; mapping `sim_time`
   through the anchor to wallclock is a downstream exporter concern.
 - **Conformance assessment.** The reader *opens*; assessing whether an emit conforms
-  (C1–C15) is [`conformance.md`](conformance.md)'s surface, which reads through the
+  (C1–C13, C15–C20) is [`conformance.md`](conformance.md)'s surface, which reads through the
   `Emit` this reader produces.
 - **Presentation-column detection.** The reader classifies columns by contract
   family, never by origin. The emit carries no marker distinguishing a
@@ -852,7 +880,7 @@ What the reader deliberately does not own:
   time is its creation or its close is the author's modelling decision (Principle
   #7); classifying kinds into archetypes to guess it would invent a mapping the
   author must specify.
-- **Key declaration policy.** The reader exposes the claims and the algebra;
+- **Key declaration policy.** The reader exposes the claims;
   whether and how an export turns them into declared constraints — the
   `declare_keys` capability, its per-table resolution rules, and the writer
   materialization — is [`declared-keys.md`](declared-keys.md)'s contract. The
@@ -868,14 +896,14 @@ What the reader deliberately does not own:
 
 | Document | Why |
 |---|---|
-| [`conformance.md`](conformance.md) | The C1–C15 conformance contract that reads through this reader |
+| [`conformance.md`](conformance.md) | The C1–C13, C15–C20 conformance contract that reads through this reader |
 | [`bundle.md`](bundle.md) | Consumer-side orientation to the format — the column temporal classes and the genesis guarantee the temporal accessors surface |
 | [`source.md`](source.md) | The audited-set resolution — the first consumer of `Sidecar.temporal_class` |
 | [`derivations.md`](derivations.md) | The interpretive layer that composes the faithful-read builders — the home for reads that reconstruct versions or resolve references |
 | [`row-predicates.md`](row-predicates.md) | The scalar-or-list predicate grammar and the rendering authority the builders' predicate conditions compile through |
 | [`dimensional.md`](dimensional.md) | The first reshaping consumer — uses `query_arrow`, the `history_tracked` flag, and the faithful-read builders |
 | [`corrupters.md`](corrupters.md) | The base-emit-writing consumer — materializes every table via `query_arrow`, reads column metadata and reference targets from the `Sidecar`, and reuses the single-branch guard |
-| [`declared-keys.md`](declared-keys.md) | The `declare_keys` capability — the consumer the strict `presentation_keys` accessor and the union-safety algebra exist for |
+| [`declared-keys.md`](declared-keys.md) | The `declare_keys` capability — the consumer the strict `presentation_keys` accessor exists for |
 | [`documentation-channel.md`](documentation-channel.md) | The downstream documentation channel — the inheritance/provenance rules and render sites built on the documentation view |
 | [`temporal-elections.md`](temporal-elections.md) | The session-zone pin's consumer — the elected temporal renderings whose zone-bearing serialization the pin makes machine-independent |
 | [`value-rendering-elections.md`](value-rendering-elections.md) | The value-election surface whose rendering scalar the reader registers at open — the session-zone pin's sibling species of connection-scoped setup |

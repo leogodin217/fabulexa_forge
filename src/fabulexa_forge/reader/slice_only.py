@@ -6,7 +6,7 @@ surfaces (dimensional refusal, source omission, streaming refusal, `init`'s
 proposal skip — re-exported from `fabulexa_forge.exporters.slice_only`) and
 the derivations truncated-tape surface (which cannot import exporters.* under
 the layer-direction invariant) share one implementation. See
-docs/architecture/pending/reader-over-declared-types.md § Slice-only policy.
+docs/architecture/slice-only.md.
 
 Layer-direction invariant: imports only reader submodules and stdlib. Never
 imports exporters.*, derivations.*, or config.

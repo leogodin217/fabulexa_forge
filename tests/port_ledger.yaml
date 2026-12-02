@@ -1,5 +1,5 @@
 # The port ledger: tests expected to fail until their area is ported.
-# See docs/architecture/pending/reader-over-declared-types.md § The port ledger.
+# See docs/architecture/README.md § The port ledger.
 dimensional:
   - "tests/exporters/dimensional/test_date_ref.py::test_build_query_specs_date_ref_sql_deterministic"
   - "tests/exporters/dimensional/test_date_ref.py::test_build_query_specs_scd_window_bound_sql_deterministic"

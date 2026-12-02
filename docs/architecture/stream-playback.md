@@ -132,7 +132,7 @@ ignored is still live and still snapshots with its state at T.
 | `u` at exactly T | Folded into the `r` after-image; not replayed |
 | Coincident `u` and `d` at exactly T | The `d` ≤ T retires the record — absent from the phase |
 | No record live at T | Empty phase, then the live stream |
-| Row outside the stream's `sub_types` / `where` scope | Absent, as everywhere |
+| Row outside the stream's `where` scope | Absent, as everywhere |
 
 **`membership-events` content — no snapshot phase.** `seek(T, end)` is
 `events(T + 1, end)` with an empty initial phase. The content is an
@@ -194,25 +194,19 @@ thereafter a pure per-event function:
   load-bearing: overlapping streams over one kind are legal with distinct
   `properties`, so under `source_table` identity one leaf carries a
   differently-fielded schema per covering stream — the leaf alone is not a
-  schema identity, and "the topic's schema" does not exist. Each message
-  embeds its own stream's schema. On a corrupted out-of-domain leaf the
-  schema is built identically from the event itself (permissive totality —
-  the message still embeds it, `route_table` the verbatim spine value), on
-  every sink. `None` when `fmt = jsonl` or schemas are disabled. Total over
-  the head's events, so no unknown-key ask exists.
+  schema identity. Each message embeds its own stream's schema. `None` when
+  `fmt = jsonl` or schemas are disabled. Total over the head's events, so no
+  unknown-key ask exists.
 - **`value_schemas()`** — the one run-level accessor: the declared-domain
   schema map itself, a read-only mapping keyed by the same
   `(topic, table-identity value)` pair, so a registry-registering adapter
   pre-registers what the messages will embed before the first event is
-  pulled. Insertion order is declaration order — streams as declared, a
-  sub-typed kind's leaves under `source_table` in the stream's declared
-  `sub_types` order (else the sidecar's domain order) — so the enumeration
-  is deterministic. Under `source_table` one topic may carry several keys
-  and one leaf may recur under several topics: the key is the pair, never
-  the topic alone. Every in-domain event's `value_schema_for` answer is the
-  enumerated entry under its own key. Empty when `fmt = jsonl` or schemas
-  are disabled (no message embeds one); a corrupted out-of-domain leaf's
-  per-event schema is outside the domain and is not enumerated.
+  pulled. Insertion order is stream declaration order, one entry per
+  stream, so the enumeration is deterministic. Under `source_table` one
+  leaf may recur under several topics: the key is the pair, never the leaf
+  alone. Every event's `value_schema_for` answer is the enumerated entry
+  under its own key. Empty when `fmt = jsonl` or schemas are disabled (no
+  message embeds one).
 
 Resolution is **self-vetting**: it runs streaming's eager business-rule pass
 exactly as `open_stream_playback` does — the per-stream naming/schema state
@@ -368,8 +362,7 @@ and [`playback/stream_render.py`](../../src/fabulexa_forge/playback/stream_rende
   kind with distinct `properties` are legal, so under `source_table`
   identity one `route_table` leaf legitimately carries a differently-fielded
   schema per covering stream — the leaf alone under-identifies, and keying
-  per event keeps schema ↔ row agreement unconditional (permissive totality
-  covers even a corrupted leaf).
+  per event keeps schema ↔ row agreement unconditional.
 - **A render-scoped anchor rule.** The sink-scoped (Kafka) and format-scoped
   (Debezium) anchor requirements cannot cover a sink-free anchorless render
   asked for an epoch timestamp; without its own rule the surface would have

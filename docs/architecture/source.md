@@ -23,7 +23,7 @@ source populations, its row selection, its columns — through a declared-table
 grammar: thing tables
 (`state` render), association tables (`junction` render), and one polymorphic
 audit log (the event-log render). Sidecar facts gate what a declaration may ask
-for (does the kind exist, is the sub-type declared, is the surface electable);
+for (does the kind exist, is the surface electable);
 they never decide layout. Defining output shape is this package's job, and in
 source mode the author holds that lever directly: bundle vocabulary reaches
 output through exactly one door — `init --mode source` proposals, which the
@@ -36,7 +36,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
    │  (reader: Emit + Sidecar; trunk-only — sole branch)
    ▼
 source config: tables + events (declared; `init --mode source` proposes)
-   │  resolve_populations — declaration → sub-type atoms (shared exporter layer)
+   │  check_kind_declared — declaration → its kind (shared exporter layer)
    ▼
 build_source_plan → per-table plans + the event-log plan (all gates run here)
    ▼  build_source_query_specs (full) · build_windowed_source_query_specs (per horizon)
@@ -54,11 +54,11 @@ writers (CSV | DuckDB — both via Emit.query_arrow)
 | Module | Owns |
 |---|---|
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `ExportConfig.source: SourceConfig \| None`; `SourceConfig` (`tables`, `events`, `declare_keys`), `SourceTableDecl`, `SourceEventsDecl`, `SourceEventSourceDecl`, `MembershipRef`; the `source_section_required`, `table_shape`, `source_shape`, `events_shape`, `kind_labels_shape`, and `table_source_exclusive` parse-time validators |
-| [`exporters/populations.py`](../../src/fabulexa_forge/exporters/populations.py) | `Population` (the sub-type atom) and `resolve_populations` — the shared-layer resolver from a config population address to its atoms. Shared because it resolves the same atoms key election addresses; source mode is its consumer. Election resolution keeps its own resolution gates (`ElectionKindUnknown` / `ElectionSubTypeUnknown`) and is not routed through it |
+| [`exporters/populations.py`](../../src/fabulexa_forge/exporters/populations.py) | `check_kind_declared` — the shared-layer kind-existence check every config population address passes (`SourceTableKindUnknown`); a population is a kind. Shared by `tables` entries and `events` sources; election resolution keeps its own gate (`ElectionKindUnknown`) and is not routed through it |
 | [`exporters/source/plan.py`](../../src/fabulexa_forge/exporters/source/plan.py) | `SourceStateTablePlan`, `SourceJunctionTablePlan`, `SourcePlan`; `build_source_plan` — declaration resolution, column classification through the records-column taxonomy, `columns` / `rename` resolution, the identity and edge gates, the row-selection gates and their plan-time predicate-literal casts, the audited-set resolution, the collision and reserved-name checks |
 | [`exporters/source/columns.py`](../../src/fabulexa_forge/exporters/source/columns.py) | The shared `prop__<p>` scalar-property lookup `plan.py` and the renders both need, so neither duplicates it |
 | [`exporters/source/renders.py`](../../src/fabulexa_forge/exporters/source/renders.py) | `build_state_render_sql` / `build_junction_render_sql` — the thing-table renders, each carrying its total `ORDER BY` and wallclock rendering through the shared anchor renderer |
-| [`exporters/selection_spine.py`](../../src/fabulexa_forge/exporters/selection_spine.py) | The mode-neutral row-selection spine source composes — `WhereEntry`, `build_selection_spine_sql` (the parent lookup every owner-keyed narrowing reads through), `needs_population_filter`, `where_predicate_elements`, `check_where_values_observed`. Shared with streaming; its contract is owned by [`selection-spine.md`](selection-spine.md) |
+| [`exporters/selection_spine.py`](../../src/fabulexa_forge/exporters/selection_spine.py) | The mode-neutral row-selection spine source composes — `WhereEntry`, `build_selection_spine_sql` (the parent lookup every owner-keyed narrowing reads through), `where_predicate_elements`, `check_where_values_observed`. Shared with streaming; its contract is owned by [`selection-spine.md`](selection-spine.md) |
 | [`exporters/source/events.py`](../../src/fabulexa_forge/exporters/source/events.py) | `SourceEventSourcePlan`, `SourceEventLogPlan`, `build_event_log_sql` — the event-log render: the row-state-events and membership-events folds composed with the previous-after-image diff and the deterministic JSON `changes` assembly, all rendered in SQL |
 | [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `export_source`, `build_source_query_specs` — plan → per-table render → optional windowing → dispatch to the shared writer. The compile is connection-free and pure; it carries no `base_relations` parameter — the playback seam applies its truncated-relation mapping as a post-compile SQL rewrite ([`playback.md`](playback.md) § The compile indirection) |
 | [`exporters/source/init.py`](../../src/fabulexa_forge/exporters/source/init.py) | `generate_source_init_config` — the `init --mode source` proposal engine |
@@ -82,8 +82,8 @@ writers (CSV | DuckDB — both via Emit.query_arrow)
   embedded reader relation (`build_records_relation_sql`,
   `build_membership_relation_sql`) or a derivations-layer fold (row-state-events,
   membership-events, state-at) — the mode composes, never hand-writes
-  `FROM records__…`. Source consumes no `record_roles`: neither the export path
-  nor `init --mode source` reads the registry.
+  `FROM records__…`. Source consumes no registry role: neither the export path
+  nor `init --mode source` reads `Sidecar.role_of`.
 - **Forbidden imports.** `exporters.source` never imports `exporters.dimensional`
   or `exporters.streaming`, and neither imports it back — the mode packages are
   independent leaves composing only the reader, the derivations layer, and the
@@ -94,41 +94,32 @@ writers (CSV | DuckDB — both via Emit.query_arrow)
 
 ### Populations and declared tables
 
-The unit a declaration resolves to is the **population** — the sub-type atom
-`(kind, sub_type)` where the sidecar declares a discriminator domain,
-degenerating to `(kind)` for a flat kind. Resolution is presence-driven from the
-sidecar, through the shared-layer resolver
-(`resolve_populations` in
+The unit a declaration resolves to is the **population**: one kind — a declared
+type or an engine kind, each with its one `records__<kind>` table. Resolution is
+presence-driven from the sidecar, through the shared-layer check
+(`check_kind_declared` in
 [`exporters/populations.py`](../../src/fabulexa_forge/exporters/populations.py)).
-A `tables` entry addresses populations of exactly one kind — tabular combination
-is same-kind-only, because column shape forces it:
+A `tables` entry addresses exactly one kind — tabular combination is
+same-kind-only, because column shape forces it:
 
-| Declaration | Population set |
+| Declaration | Population |
 |---|---|
-| `kind: K` (flat kind) | `(K)` — the whole kind |
-| `kind: K` (sub-typed kind) | Every declared sub-type of `K` — shorthand for the full discriminator domain |
-| `kind: K, sub_types: [a, b]` | `(K, a)` and `(K, b)` |
-| `kind: K, sub_types: […]` where `K` is flat | Error `SourceSubTypesOnFlatKind` — a flat kind has no populations to address |
-| `membership: {kind: K, property: p}` | The one `membership__<K>__<p>` table, over the owner kind's full declared population set |
-| `membership: {kind: K, property: p}, sub_types: [a, b]` | The same table, addressing the owner populations `(K, a)` and `(K, b)` — the intervals whose owner falls in those sub-types (§ Row selection) |
+| `kind: K` | The whole kind `K` |
+| `membership: {kind: K, property: p}` | The one `membership__<K>__<p>` table, owned by kind `K` |
 
-A declaration selects on two axes, and they compose. `sub_types` is the
-**population** axis: it narrows the set of `(kind, sub_type)` atoms the unit
-addresses, and every downstream gate and type resolution ranges over that
-narrowed set. `where` is the **value** axis: an optional row predicate over the
-subject kind's `constant`-class payload properties, which changes which rows
-render without changing the addressed population set at all (§ Row selection).
-Both are legal on a records-backed and a membership declaration alike; on a
-membership declaration the subject is the **owner** kind.
+A declaration selects rows by value: `where` is an optional row predicate over
+the subject kind's `constant`-class payload properties, which changes which rows
+render without changing the addressed kind (§ Row selection). It is legal on a
+records-backed and a membership declaration alike; on a membership declaration
+the subject is the **owner** kind.
 
 | Condition | Result |
 |---|---|
 | A declared kind has no `records__<kind>` table in the sidecar | Error `SourceTableKindUnknown` |
-| A declared sub-type is not in the kind's discriminator domain | Error `SourceTableSubTypeUnknown` |
 | A declared membership reference resolves to no sidecar table | Error `SourceTableMembershipUnknown` |
-| A declared population materializes zero rows | Its table (or its share of a combined table) is emitted empty — declared intent, not observed rows, drives table existence |
-| A kind (or sub-type) appears in no declaration | It is not exported. Omission is the exclusion mechanism; references *to* an undeclared kind from declared tables remain ordinary reference columns, rendered in the target population's elected surface as anywhere (an undeclared kind may still carry an election — the key-election exclusion posture) — a restricted extract, documented, not an error |
-| Two declared tables share a population | Legal — both render it (the dimensional posture for overlapping dims) |
+| A declared population materializes zero rows | Its table is emitted empty — declared intent, not observed rows, drives table existence |
+| A kind appears in no declaration | It is not exported. Omission is the exclusion mechanism; references *to* an undeclared kind from declared tables remain ordinary reference columns, rendered in the target kind's elected surface as anywhere (an undeclared kind may still carry an election — the key-election exclusion posture) — a restricted extract, documented, not an error |
+| Two declared tables share a kind | Legal — both render it (the dimensional posture for overlapping dims) |
 | Two output tables resolve one name, or two columns of one table resolve one name | Error `SourceNameCollision` — never a silent suffix or drop |
 
 Table names are author-verbatim (`name` is required); there are no default table
@@ -145,9 +136,8 @@ render for the same source shape ships.
 
 ### The `state` render
 
-The faithful records relation — the reader's records builder,
-discriminator-filtered to the table's declared populations and narrowed by its
-`where`, if any (§ Row selection). One row per record,
+The faithful records relation — the reader's records builder, narrowed by the
+table's `where`, if any (§ Row selection). One row per record,
 current state, with soft-delete lifecycle. The column set is classified through
 the reader's records-column taxonomy
 ([`reader.md`](reader.md) § The records-column taxonomy), never enumerated:
@@ -159,15 +149,14 @@ the reader's records-column taxonomy
 | `created_sim_time` | `created_at`, wallclock |
 | `last_mutation_sim_time` | `updated_at`, wallclock (under a window, the recorded trail at the cutoff — § Incremental composition) |
 | `active` / `deactivated_at` | Verbatim / wallclock — the soft-delete pair |
-| `prop__<p>` | `<p>`, native type; reference properties render the target population's elected surface per row |
-| `prop__<K>_type` (discriminator) | Retained as `<K>_type` when the table spans ≥ 2 populations; dropped when the table's population set is a single sub-type (constant — table identity carries it). Explicitly listing it in `columns` retains it either way |
+| `prop__<p>` | `<p>`, native type; reference properties render the target kind's elected surface per row |
 | `fork_path`, `record_index`, `ref_index__<name>` | Dropped — mechanism columns no operational system carries. `fork_path` / `ref_index__*` are never addressable; `record_index` renders only as a table's elected identity, never as payload (its one addressable use is the identity rename key, below) |
-| Non-exempt `slice_only` columns | Omitted with a `slice-only-column-omitted` notice (§ The `slice_only` posture) |
+| `slice_only` columns | Omitted with a `slice-only-column-omitted` notice (§ The `slice_only` posture) |
 | A records column with no taxonomy role | Error `SourceUnclassifiedColumn` |
 
 **Column selection and renames.** Per-table `columns` (optional) selects *which*
-source columns project — a subset of the taxonomy's projectable set plus the
-discriminator; the taxonomy still decides *representation*. Entries are source
+source columns project — a subset of the taxonomy's projectable set; the
+taxonomy still decides *representation*. Entries are source
 column names (`prop__status`, `created_sim_time`), never derived output names.
 The identity column is outside `columns`' reach: it always projects (a
 thing-table without identity is not a thing-table), and a `columns` entry naming
@@ -178,7 +167,7 @@ selectable column; `record_id` under a non-`record_id` election is a surface the
 election leaves unrendered — `SourceColumnUnresolved`, the message naming the
 election; `record_index` when not elected is a mechanism column —
 `SourceColumnNotAddressable`. Everything else — `presentation_id` (when not
-elected), the lifecycle columns, payload properties, the discriminator — is
+elected), the lifecycle columns, payload properties — is
 selectable and omittable. Absent `columns`, the full classified set projects.
 
 Per-table `rename` (optional) overrides the default output name of any projected
@@ -207,14 +196,13 @@ unified render map).
 ### The `junction` render
 
 One association row per membership interval — every interval of the table, or
-those whose owner satisfies the declaration's `sub_types` / `where` (§ Row
-selection): `record_id` → `<K>_id` (owner,
+those whose owner satisfies the declaration's `where` (§ Row selection): `record_id` → `<K>_id` (owner,
 rendered in the owner kind's elected surface), `joined_sim_time` /
 `left_sim_time` → `joined_at` / `left_at` wallclock (`left_at` NULL while the
 membership is open — the soft-delete idiom, faithful, never fabricated),
 `elem__<f>` → `<f>` native, `member__<f>__kind` / `member__<f>__id` →
-`<f>_kind` / `<f>_id` with the member id rendering the target population's
-elected surface per row.
+`<f>_kind` / `<f>_id` with the member id rendering the target kind's elected
+surface per row.
 
 Per-table `columns` / `rename` apply to the membership surface the same way: the
 owner column always projects and is addressed by its source name `record_id`
@@ -237,11 +225,11 @@ unified render map).
 
 ### Row selection
 
-`sub_types` and `where` narrow which rows a declared unit renders — a state
-table, a junction table, or an events source alike. Absent both, a unit renders
-every row its population source carries. A kind whose rows partition on an
-undeclared-but-constant property, and a sub-typed kind's membership estate, are
-each splittable into separate declared tables with separate audit streams.
+`where` narrows which rows a declared unit renders — a state table, a junction
+table, or an events source alike. Absent it, a unit renders every row its kind
+carries. A kind whose rows partition on a constant property, and that kind's
+membership estate, are each splittable into separate declared tables with
+separate audit streams.
 
 **The constant-column gate.** A `where` key names a payload property of the
 declaring unit's **subject kind** — the declared kind on a records-backed unit,
@@ -259,7 +247,6 @@ property.
 | A `constant`-class payload property of the subject kind | Accepted |
 | A `tracked`-class property | `SourceWhereNotConstant` — under a horizon reconstruction its as-of value and its current value select different rows |
 | A `slice_only` property | `SourceWhereNotConstant` — its past is unknowable, so row selection cannot read it (the [`slice_only`](slice-only.md) posture; `where` keys are this rule's to refuse, not `SourceSliceOnlyRead`'s) |
-| The subject kind's declared discriminator (`prop__<K>_type` / `<K>_type`) | `SourceWhereOnDiscriminator`, pointing at `sub_types` — including the slice-only-exempt sub-typed discriminator, and on membership units, where `sub_types` selects owner sub-types |
 | A structural column (`record_id`, `created_sim_time`, `active`, …) | `SourceWhereColumnUnresolved` — structural columns are not payload properties and are not predicate-addressable |
 | An element field of a membership unit, matching no owner property | `SourceWhereColumnUnresolved` — element fields carry no `temporal_class`; selection reads the owner |
 | A column not on the subject kind | `SourceWhereColumnUnresolved` — as any `columns` / `rename` key |
@@ -271,16 +258,15 @@ temporal-honesty exception — so the full export, every incremental window, and
 every event time select the same rows. The gate reads a column's declared class,
 never its values.
 
-**The key axes error; the value axis notices.** Every key failure above is an
-error: the key names the wrong axis or an unusable column, and no sensible export
-can ship. Predicate *values* follow dimensional's posture instead — an element
+**Keys error; values notice.** Every key failure above is an error: the key
+names an unusable column, and no sensible export can ship. Predicate *values* follow dimensional's posture instead — an element
 outside a `where` column's declared `enum_domains` entry draws a per-element
 `discriminator-value-unobserved` [notice](notices.md), never an error, and a
 column with no `enum_domains` entry is unchecked. A declared-but-unobserved value
 is a legitimate way to write one config against a family of emits, and the
 zero-match outcome is legal: declared intent drives existence.
 
-The value axis's tolerance ends at the column's declared type. Every `where`
+Value tolerance ends at the column's declared type. Every `where`
 element is cast to its resolved column's sidecar-declared DuckDB type at plan
 time — the same cast the rendering authority compiles into the predicate,
 constant-evaluated on every `where`-bearing unit, gated or not — and an element
@@ -294,43 +280,33 @@ results.
 **The parent lookup.** A membership unit's rows carry no owner attributes, so its
 selection evaluates against the owner: an identity join from the membership rows'
 owner column (`record_id`) to the owner kind's records spine, where the
-discriminator and the predicate columns live. The join is fan-out-free
-(`record_id` is unique on the spine) and horizon-free
-(the discriminator is creation-constant, `where` columns are constant-gated), so
-it is exactly the per-row records-spine device a records-source `sub_types`
-narrowing composes, applied from the membership side. It is a read for selection
+predicate columns live. The join is fan-out-free (`record_id` is unique on the
+spine) and horizon-free (`where` columns are constant-gated), so it is exactly
+the records-spine device a records-backed `where` composes, applied from the
+membership side. It is a read for selection
 only: no owner attribute is projected into the unit's columns, and the membership
 surface — interval columns, element fields, member pairs — is untouched. The
 relation is mode-neutral and shared with the streaming exporter, which resolves
 its own row scope through it; its contract lives in
 [`selection-spine.md`](selection-spine.md).
 
-Owner `sub_types` narrows the unit's **addressed owner population set**: the
-membership unit addresses exactly those `(kind, sub_type)` populations, as a
-records-backed declaration does — the set the item-type union-safety gate ranges
-over, and the surface union that types the junction owner column and the log's
-`item_id` under the junction-member-column rule. A mixed-election owner kind is
-therefore splittable per sub-type: each narrowed unit resolves its own
-populations' elections, and a narrowed junction whose populations agree on one
-declared type carries that type rather than falling to `VARCHAR`. `where` never
-narrows the addressed set — it is value-level, not population-level: a
-`where`-only membership unit addresses the owner kind's full declared population
-set for gates and type resolution, whatever rows the predicate then selects.
+`where` never narrows the addressed kind — it is value-level: a `where`-bearing
+membership unit's owner column, and a membership source's `item_id`, render the
+owner kind's one elected surface whatever rows the predicate then selects.
 
 **Selection outcomes.**
 
 | Condition | Result |
 |---|---|
-| State table with `where` | Renders the rows of its population set satisfying the conjunction; the taxonomy, `columns` / `rename`, lifecycle, and election semantics are unaffected by the selection |
-| Junction table with `sub_types` / `where` | Renders the membership intervals whose owner satisfies the selection, via the parent lookup; every other junction semantic is unaffected by it |
-| `where` and `sub_types` on one unit | AND-composed: the predicate narrows within the selected populations or owner sub-types |
-| Selection matches zero rows | The table is emitted empty — declared intent drives existence, as for an empty population |
+| State table with `where` | Renders the rows of its kind satisfying the conjunction; the taxonomy, `columns` / `rename`, lifecycle, and election semantics are unaffected by the selection |
+| Junction table with `where` | Renders the membership intervals whose owner satisfies the selection, via the parent lookup; every other junction semantic is unaffected by it |
+| Selection matches zero rows | The table is emitted empty — declared intent drives existence, as for a kind with no records |
 | A row whose predicated column is NULL | Never selected: `=` / `IN` is never satisfied by NULL and the grammar has no null test. Once a kind is split by `where`, a NULL-bearing partition column's rows land in no predicated unit and remain exportable only through an unpredicated declaration — omission-as-exclusion, applied by value |
 | Predicate column absent from `columns` | Legal — selection and projection are orthogonal; the predicate reads the subject relation, not the projected output |
 | Predicate on a reference-valued constant property | Legal, no special case: the comparison is over base-layer values (record ids), literal-typed from the sidecar, whatever surface the column *renders* |
-| Two declarations' selections overlap, or exhaust nothing | Legal — declared tables require neither disjointness nor coverage (two may already share a population); rows matching no declaration are not exported |
-| Events records source with `where` | The fold input narrows to the satisfying records through per-row records-spine resolution; every event of an excluded record is excluded, `create` and the deactivation update included |
-| Events membership source with `sub_types` / `where` | The fold input narrows to the intervals of satisfying owners via the parent lookup; every `join` / `leave` of an excluded owner's collection is excluded |
+| Two declarations' selections overlap, or exhaust nothing | Legal — declared tables require neither disjointness nor coverage (two may already share a kind); rows matching no declaration are not exported |
+| Events records source with `where` | The fold input narrows to the satisfying records through the records-spine semi-join; every event of an excluded record is excluded, `create` and the deactivation update included |
+| Events membership source with `where` | The fold input narrows to the intervals of satisfying owners via the parent lookup; every `join` / `leave` of an excluded owner's collection is excluded |
 | `where` beside `only` / `ignore` on one events source | Orthogonal: `where` selects *records* (or owners), `only` / `ignore` select the audited *property set*. A property may be predicated and ignored at once |
 
 Predicates evaluate over source (base-layer) values — before rename, before
@@ -346,41 +322,24 @@ idiom. Fixed columns; the author names the table, not the columns:
 | Column | Content |
 |---|---|
 | `id` | `BIGINT`, the audit table's key. The event's 1-based position in the log's total order (below) over the **whole tape** — every row the log emits, across every source, one counter. A row-number, never a value-based rank: two rows tying the order key take consecutive numbers. Assigned above changeset resolution (a suppressed update consumes no number, so `id` is dense) and beneath the window predicate (so an event's number does not depend on which window or invocation exported it). The log's emitted row order is `ORDER BY id` |
-| `item_type` | The population's **resolved** item-type: an events source's declared `item_type` override, else its kind's `source.kind_labels` label (the owner kind's label for a membership source, forming `<label>.<property>`), else the kind name verbatim (`<K>.<property>` for membership) — sidecar-derived by default, independent of which thing-tables are declared, unless an author declares it otherwise (§ Domain vocabulary). The contract identity everywhere item-type governs: this stamped column, the `item_id` dereference key, the union-safety gate's granularity, and the order-key component |
-| `item_id` | For a records source: the record's identity in its own population's elected surface (`record_id` verbatim absent an election); on a `d` (deactivation) row the value comes from the identity join relation, not the fold's nulled after-image, so it is never NULL. For a membership source: the **owner** record's identity in the owner kind's election — the junction-owner-column render, per-row resolved for a sub-typed owner. Column type per the junction-member-column rule over the union of every source's resolved surfaces: the common declared type when all agree, else `VARCHAR` with `record_index` digit-rendered |
+| `item_type` | The source's **resolved** item-type: an events source's declared `item_type` override, else its kind's `source.kind_labels` label (the owner kind's label for a membership source, forming `<label>.<property>`), else the kind name verbatim (`<K>.<property>` for membership) — sidecar-derived by default, independent of which thing-tables are declared, unless an author declares it otherwise (§ Domain vocabulary). The contract identity everywhere item-type governs: this stamped column, the `item_id` dereference key, and the order-key component |
+| `item_id` | For a records source: the record's identity in its kind's elected surface (`record_id` verbatim absent an election); on a `d` (deactivation) row the value comes from the identity join relation, not the fold's nulled after-image, so it is never NULL. For a membership source: the **owner** record's identity in the owner kind's election — the junction-owner-column render. Column type over every source's elected surface: the common declared type when all agree, else `VARCHAR` with `record_index` digit-rendered |
 | `event` | `create` / `update` / `destroy` — deterministic recode of the folds' ops: `c` → `create`; `u` → `update`; a records source's `d` (the record's deactivation) → `update` carrying the deactivation changeset (below) — the state render's lifecycle is soft-delete, so the log records the UPDATE the application actually wrote, never a hard delete the state tables refute. `destroy` is reserved for an item the source shape actually drops: membership `join` → `create`, `leave` → `destroy` of a membership in the named collection (the association itself ends; its closed interval is the *record of* that ended association), recorded against the owner — `item_type` is what separates collection changes from the owner's own lifecycle rows |
 | `occurred_at` | Wallclock `TIMESTAMP` through the anchor renderer, or the events block's `render:` election — the log's one legal `render` key is its own instant column `event_sim_time`, a constant of the log's published contract rather than a reader question |
 | `changes` | Serialized JSON text (codec `VARCHAR`): an object mapping each audited property's **output key** — its bare name, or its source's declared `rename` target (§ Domain vocabulary) — to `[old, new]` pairs — a membership reference field expands in place to its `<f>_kind` / `<f>_id` entry pair (the junction render's names, kind then id, each renamed in place by a `rename` targeting the bare field name; `only` / `ignore` still address the bare field name). Keys in sidecar column-declaration order of the *source* properties — rename relabels, never reorders; values are the folds' `CAST(… AS VARCHAR)` after-image strings verbatim or `null` — the row-state-events / membership-events rendering, the same strings streaming's payloads carry, never the conformance codec — reference-valued entries in the target's elected surface (below), render-elected properties in their elected text form (below), and `<f>_kind` entry values rendered through `source.kind_labels` (§ Domain vocabulary). The JSON assembly (object construction, string escaping) is mode-owned SQL, rendered deterministically in the SELECT |
 
 **The audited property set** per source: every `tracked` and `constant`-class
 property of the kind (the temporally honest set — `slice_only` is
-policy-omitted) **attributed to the source's addressed sub-types** by the
-sidecar's `sub_type_columns` partition, narrowed by `only` or
-widened-by-subtraction via `ignore` (mutually exclusive). A sub-typed kind's
-records table materializes the union of every sub-type's columns, so without
-the partition narrowing a sub-type-narrowed source would carry other
-sub-types' structurally inapplicable fields as `[null, null]` changeset
-entries — one bled dictionary across item-types instead of per-item-type
-changesets. The narrowing is the union over the source's addressed atoms,
-silent (a structurally inapplicable column carries no data for the addressed
-sub-types, so nothing is lost), with the kind-wide discriminator kept despite
-the partition's carve-out; an `only` entry is the author's explicit audited
-set and overrides it; absent the partition (an older emit, a flat kind, an
-uncovered address) the union-schema behaviour is preserved exactly. The folds' selected-property set *is* the audited set,
+policy-omitted), narrowed by `only` or widened-by-subtraction via `ignore`
+(mutually exclusive). The folds' selected-property set *is* the audited set,
 `history_tracked` or not: a tracked-flagged property reads as-of each event from
 its history rows; an untracked `constant`-class property renders the current
 spine value in every after-image (the folds' type-1 path) — temporally honest
 precisely because `constant` means current equals genesis. Selecting by
 `history_tracked` instead of by class would silently drop untracked constants
 from `create` (and membership `destroy`) changesets. For a membership source, the
-element-schema fields. The discriminator is in the set: a `constant`-class
-`prop__<K>_type` as any constant property, and the exempt sub-typed
-discriminator despite a `slice_only` class (the export-wide carve-out —
-exemption from the policy, not omission from the set); addressable by its bare
-name `<K>_type` under `only` / `ignore`, and — creation-constant — it appears in
-`create` changesets and never spawns an `update`. Each
-policy-omitted `slice_only` property emits one `slice-only-column-omitted`
-notice per events source.
+element-schema fields. Each policy-omitted `slice_only` property emits one
+`slice-only-column-omitted` notice per events source.
 
 | Event | `changes` content |
 |---|---|
@@ -423,17 +382,13 @@ be the author election that reintroduces it; none exists, so no knob is
 invented (CLAUDE.md Principle #8).
 
 **Elected rendering inside `changes`.** An audited reference-valued property
-renders its old/new values in the target population's elected surface — the
+renders its old/new values in the target kind's elected surface — the
 every-referencing-column rule applied to the diff — and a membership reference
-field's `<f>_id` entry renders the member population's election (`<f>_kind` is
+field's `<f>_id` entry renders the member kind's election (`<f>_kind` is
 the qualifier, as in the junction render). Elected surfaces are
 creation-constant, so the translation is one fan-out-free identity join per
 referenced kind, horizon-free, applied before the lag (lag-then-translate and
-translate-then-lag agree); a mixed-election target resolves per row through the
-records-spine discriminator; `NULL` stays `NULL`. The edge union-safety gate
-applies to every audited reference property exactly as to a tabular reference
-column, and the uniqueness guard ranges over these composed relations as over
-any the export composes. No type rule is needed: `changes` values are `VARCHAR`
+translate-then-lag agree); `NULL` stays `NULL`. No type rule is needed: `changes` values are `VARCHAR`
 strings, so a digit-rendered `record_index` is just another string. The
 `changes` column is plain `VARCHAR` JSON text rendered in the SELECT, so writers
 serialize it as any other column — no writer extension, no JSON column type.
@@ -460,20 +415,10 @@ collection for a membership source. It is a dereference key, not a per-row key:
 an owner's collection logs one `create` per joining member under the same pair,
 the association recovered from `changes`. `item_id` is a kind-targeted edge
 render — structurally the junction member column, with `item_type` as its
-qualifier: no identity-uniformity gate applies (it is not a thing-table identity
-column), and no gate of any kind applies **across** item-types — `item_type`
-makes cross-type collision structurally irrelevant, exactly as `<f>_kind` does.
-**Per item-type** the edge union-safety gate runs over the resolved surfaces of
-the **union of every source resolving to that item-type's addressed
-populations** (a records item-type: the union of its kind's sources'
-populations; a membership item-type: the owner kind's populations — the
-junction-owner-column gate). The gate's granularity follows the dereference key,
-not the declaration list: two sources addressing disjoint sub-types of one kind
-share an item-type, so their elections must be union-safe *jointly* — two
-bare-counter siblings both electing `presentation_id` are refused whether
-declared in one source or split across two (`ElectionUnionUnsafe`, naming the
-item-type). A mixed election within one item-type is legal exactly when
-union-safe. Under `declare_keys` the log declares `PRIMARY KEY (id)` — `id` is
+qualifier: it is not a thing-table identity column, and `item_type` makes
+cross-type collision structurally irrelevant, exactly as `<f>_kind` does. One
+item-type's `item_id` values share one identity space — its kind's one elected
+surface. Under `declare_keys` the log declares `PRIMARY KEY (id)` — `id` is
 per-row unique by construction, so the key stands on the render rather than on a
 contract guarantee or an author's claim ([`declared-keys.md`](declared-keys.md)
 § Key resolution per output table).
@@ -508,19 +453,14 @@ does not breach same-kind-only tabular combination: that rule governs
 `item_type`-qualified — the same reason a stream may interleave kinds on one
 topic. A delivery lane for events, not a population table.
 
-**Sources.** Each `events` source addresses populations exactly as a `tables`
-entry does (whole kind, `sub_types` subset, or membership) and resolves with the
-same errors. A `sub_types` subset narrows the fold's rows per record through the
-records-spine discriminator (per-row population resolution — the discriminator
-is creation-constant, so the filter is temporally honest at every event time),
-the same device the `state` render's population filter composes. A source's
-`where` — and, for a membership source, its owner `sub_types` — narrows which
-records (or which owners' intervals) feed the stream by the same per-row device,
-temporally honest at every event time because discriminators are
-creation-constant and `where` columns are constant-gated (§ Row selection).
-Sources resolve to **pairwise-disjoint** population sets (membership sources
-distinct by `(kind, property)`) — one audit stream per population, so no event is
-double-logged and no two *sources* contribute rows colliding on the order key.
+**Sources.** Each `events` source addresses a population exactly as a `tables`
+entry does (a kind, or a membership) and resolves with the same errors. A
+source's `where` narrows which records (or which owners' intervals) feed the
+stream through the selection spine's semi-join, temporally honest at every event
+time because `where` columns are constant-gated (§ Row selection). Sources
+auditing one item space must be selection-disjoint (below) — one audit stream
+per item, so no event is double-logged and no two *sources* contribute rows
+colliding on the order key.
 Within one source the key still ties exactly where the input permits duplicate
 rows (the contract's byte-identical membership intervals; a corrupter's
 duplicated records rows), which is why the log's key is `id` and not a composite
@@ -533,15 +473,13 @@ membership-events folds; the changeset diff and JSON serialization are source
 render concerns, single-consumer, and live in the mode.
 
 **Selection-aware disjointness.** Two sources can collide only where they audit
-one item space — two records sources of one kind with overlapping population
-sets, or two membership sources of one `(kind, property)`. Disjointness is
+one item space — two records sources of one kind, or two membership sources of
+one `(kind, property)`. Disjointness is
 decidable from the config alone, so exactly these shapes establish it:
 
 | Two sources auditing one item space | Result |
 |---|---|
 | Both declare a `where` entry on at least one **common column** whose two value sets are disjoint as **typed values** (a scalar is a one-element set) | Legal — no record can satisfy both, whatever their other entries do |
-| Membership sources of one `(kind, property)` with both-declared, disjoint owner `sub_types` sets | Legal — the owner sub-type is the population axis, read per row through the parent lookup |
-| Population sets already disjoint (records sources) | Legal — predicates are irrelevant to the gate |
 | Any other shape — no common predicated column, every common column's value sets intersecting, or only one source carrying a selection | `SourceEventSourceOverlap` at plan time |
 
 Legality is existential: one common column with typed-disjoint value sets
@@ -568,10 +506,10 @@ property names rendered as *values*, not as columns. Both default to
 engine-verbatim names (no invented mapping — CLAUDE.md Principle #7):
 
 - **Per events source, `item_type` and `rename`.** `item_type` overrides
-  that source's resolved item-type wholesale — per-population granularity,
-  naming each split of a kind for the sub-type concept it actually
-  represents (kinds are simulation machinery; sub-types are the first-class
-  domain concepts — § Rationale). `rename` maps an audited property (or
+  that source's resolved item-type wholesale — per-source granularity,
+  naming each `where`-split of a kind for the concept it actually represents
+  (kinds are the engine's grouping, not the consumer's vocabulary —
+  § Rationale). `rename` maps an audited property (or
   membership element field) bare name to its `changes` output key, mirroring
   the declared-table `rename` grammar; a reference field's entry renames its
   expanded `<f>_kind` / `<f>_id` pair in place.
@@ -602,11 +540,12 @@ dereference idiom (§ The event log) decides which are legal — refused as
 
 | Condition | Result |
 |---|---|
-| Two records sources of one kind resolve one item-type | Legal — the union-safety gate (§ Identity and key election) runs jointly over their populations |
+| Two records sources of one kind resolve one item-type | Legal — one item space behind one dereference key (a kind split across sources by `where`) |
+| Two membership sources of one `(kind, property)` resolve one item-type | Legal — the same shape at the membership grain |
 | Two records sources of different kinds resolve one item-type | Refused — two identity spaces behind one dereference key |
-| A membership source resolves the same item-type as any other source | Refused — item-type is what separates collection changes from the owner's own lifecycle rows |
-| Two records sources of one kind resolve different item-types | Legal — the union-safety gate re-partitions and runs per resolved item-type |
-| A source's resolved item-type equals the **rendered name of another kind** (that kind's label, or its verbatim name when unlabeled) | Refused — one rendered name identifies at most one kind's population space, audited or not |
+| A membership source resolves the same item-type as a source auditing another item space | Refused — item-type is what separates collection changes from the owner's own lifecycle rows |
+| Two records sources of one kind resolve different item-types | Legal — each item-type is its own dereference key |
+| A source's resolved item-type equals the **rendered name of another kind** (that kind's label, or its verbatim name when unlabeled) | Refused — one rendered name identifies at most one kind, audited or not |
 
 The rendered-kind-name clause ranges over the emit's whole kind universe,
 the same range as label injectivity (below) — an unaudited kind's rendered
@@ -621,7 +560,7 @@ never reorders. A membership reference field's rename renames its expanded
 `<f>_kind` / `<f>_id` pair in place; `only` / `ignore` still address the
 bare field name. Two properties resolving one output key, a `rename` key
 naming a non-property or a narrowed-away property, or a `rename` key naming
-a non-exempt `slice_only` property are each refused at plan time (never a
+a `slice_only` property are each refused at plan time (never a
 silent collision or drop) — the collision case joins the output-table /
 output-column collision `SourceNameCollision` already covers (§ Validation
 Rules).
@@ -672,21 +611,23 @@ The source-mode summary:
 
 | Rule | Behavior |
 |---|---|
-| State-table identity | The identity column renders the elected surface of the table's populations. The uniformity gate requires every population combined into the table to elect one surface; union safety applies under a uniform `presentation_id` election. Both run at plan time over *declared* tables |
-| Mixed-election kind | Legal — declare per-population tables; each table's populations elect uniformly |
-| Reference / junction-member columns | Render the target population's elected surface per row (kind-targeted mode semantics; the edge union-safety gate unchanged) |
-| Event log `item_id` / `changes` | Kind-targeted edge renders: the edge gate runs per item-type over the union of its sources' addressed populations, and per audited reference property over its target — no gate across item-types (§ The event log) |
-| `declare_keys` | State tables declare the identity-column primary key; `presentation_id` uniqueness follows `combined_claim` over the table's **resolved population set** — the registry algebra applied to exactly the populations the table combines ([`declared-keys.md`](declared-keys.md) § Key resolution per output table). The event log declares `PRIMARY KEY (id)`; junction tables declare nothing |
+| State-table identity | The identity column renders the kind's one elected surface |
+| Reference / junction-member columns | Render the target kind's elected surface per row (kind-targeted mode semantics) |
+| Event log `item_id` / `changes` | Kind-targeted edge renders: `item_id` in the audited (or owner) kind's surface, each audited reference property in its target kind's (§ The event log) |
+| `declare_keys` | State tables declare the identity-column primary key, plus `presentation_id` uniqueness when the kind's `presentation_keys` claim carries a `unique_within` and the column survives un-absorbed ([`declared-keys.md`](declared-keys.md) § Key resolution per output table). The event log declares `PRIMARY KEY (id)`; junction tables declare nothing |
+
+The election's gates — `ElectionKindUnknown` and `ElectionPresentationUndeclared` —
+run once when the export resolves its `keys` block, before the plan; the plan
+renders the resolved surfaces and adds no identity gate of its own.
 
 ### The `slice_only` posture
 
 Auto-projected surfaces — the `state` render's classified projection and the
-event log's audited set — narrow to `tracked` + `constant` columns plus the
-exempt sub-typed discriminator, per the export-wide policy
-([`slice-only.md`](slice-only.md)): a non-exempt `slice_only` column is
+event log's audited set — narrow to `tracked` + `constant` columns, per the
+export-wide policy ([`slice-only.md`](slice-only.md)): a `slice_only` column is
 **omitted** with one `slice-only-column-omitted` [notice](notices.md) per column
 per unit (per events source for the log), in plan order. A *declaration* entry —
-`columns`, `rename`, `only`, `ignore` — naming a non-exempt `slice_only` column
+`columns`, `rename`, `only`, `ignore` — naming a `slice_only` column
 is refused (`SourceSliceOnlyRead`): the entry is unsatisfiable, an error rather
 than a silent ignore. A `where` key is refused by the stricter constant-class
 gate instead (`SourceWhereNotConstant`, § Row selection), which admits only
@@ -828,8 +769,8 @@ delivered by a static class:
 | `junction` | `snapshot` | Every interval joined by the cutoff, an interval still open at the cutoff carrying a NULL `left_at` — replaced whole every window |
 | event log | `append` | The log over the tape at the cutoff minus the log over the tape at the previous cutoff: exactly the events in the window, each carrying its whole-tape `id` |
 
-The plan is the mode's unit of validation, and its data-dependent guards and
-notices are plan-scoped, not per output table, so the horizon compile builds
+The plan is the mode's unit of validation, and its gates and notices are
+plan-scoped, not per output table, so the horizon compile builds
 the whole plan at every horizon it opens. Its `tables` selection — the shaped
 playback head's per-ask projection ([`playback.md`](playback.md) § Shaped
 window); the incremental driver passes `None` — decides only which units'
@@ -839,8 +780,7 @@ shape with no event log, or an ask selecting only `state` / `junction` tables,
 compiles one horizon; its snapshots are the same relations either way. The
 floor of a source horizon compile is therefore one whole-config plan build per
 horizon opened, and the start-horizon plan's verdict is the end-horizon plan's
-(the plan-time uniqueness guard runs against the physical tape whichever
-truncated view the plan builds over), so opening one horizon loses no verdict.
+(no plan-time gate reads rows), so opening one horizon loses no verdict.
 
 No render sees a window, so there is no windowed render shape and no
 windowed refusal: a `columns` / `rename` entry naming `last_mutation_sim_time`
@@ -871,35 +811,31 @@ full export and a later incremental drip on the same target agree.
 
 `init` proposes; the author edits and owns. `generate_source_init_config` is a
 pure function of `(emit, code version)` emitting a commented candidate config.
-It consumes kinds, discriminator domains, membership tables, per-column temporal
-classes, and the `presentation_keys` registry — **not** `record_roles`. An emit
+It consumes the records kinds, membership tables, per-column temporal classes,
+and the `presentation_keys` registry — never a kind's registry role. An emit
 predating per-column `history_tracked` flags is refused
 (`SourceHistoryTrackedRequired`) — a candidate config that cannot export is not
 proposed. Proposal order follows the sidecar's table declaration order. Proposed
 names are verbatim; when two proposals resolve one name (underscore-bearing
 identifiers), the later proposal (sidecar declaration order) is emitted
 commented-out with a comment naming the collision — the emitted config always
-parses and plans clean, the key-election `init` self-gating posture. Splits are
-proposed exactly where the sidecar declares the partition — deterministic from
-the discriminator domain, with no value read — and nowhere else: no `where` is
-proposed on any unit. The proposal is annotated with the emit's forwarded
-documentation as YAML comments — scenario narrative, table descriptions,
-per-property description/unit, discriminator glosses — under the shared
+parses and plans clean, the key-election `init` self-gating posture. No split is
+proposed: one state table per records kind, one junction per membership table,
+and no `where` on any unit. The proposal is annotated with the emit's forwarded
+documentation as YAML comments — scenario narrative and table descriptions —
+under the shared
 annotation contract ([`documentation-channel.md`](documentation-channel.md)
 § `init` annotations); comments are not grammar, so the self-gating posture is
 untouched.
 
 | Emit condition | Proposal |
 |---|---|
-| Each `records__<kind>` table, flat (no declared `<kind>_type` domain) | One state table: `name: <kind>`, `kind: <kind>` |
-| Each `records__<kind>` table, sub-typed (`Sidecar.subtype_values(kind)` non-empty) | One state table per declared sub-type — `name: <kind>_<sub_type>`, `sub_types: [<sub_type>]` — `init`'s default split, matching dimensional's per-sub-type stubs. The first sub-type's stub carries a header comment naming the full domain; the last carries a commented combine-alternative (one shared table across every sub-type, `sub_types:` omitted) for a kind whose sub-types share an identical column set |
-| Each `membership__<K>__<p>` table, `K` flat | One junction table: `name: <K>_<p>` |
-| Each `membership__<K>__<p>` table, `K` sub-typed | One junction stub per declared sub-type — `name: <K>_<sub_type>_<p>`, `sub_types: [<sub_type>]` — aligned with the owner's per-sub-type state stubs; the last stub carries a commented combine-alternative (one whole junction, `sub_types:` omitted), mirroring the state stubs' posture |
+| Each `records__<kind>` table | One state table: `name: <kind>`, `kind: <kind>` |
+| Each `membership__<K>__<p>` table | One junction table: `name: <K>_<p>` |
 | ≥ 1 kind with a class-`tracked` property | One `events` stub named `versions`, one active source entry per such kind; membership sources and lifecycle-only kinds (no tracked property — spine `create` / deactivation only) appended as commented-out source entries |
-| Membership event-source entries (commented-out), owner sub-typed | One commented entry per declared sub-type (`sub_types: [<sub_type>]`). Uncommenting the full set is plan-clean: the entries share the default item-type `<K>.<p>` under the item-type sharing exception, and their both-declared disjoint `sub_types` sets satisfy the overlap gate |
 | No kind carries a tracked property | The `events` stub is emitted fully commented out (name and every per-kind source), under a comment noting the emit's auditable history is lifecycle-only; uncommenting opts in |
-| The registry declares a population | The `keys` proposal per the key-election `init` contract ([`key-election.md`](key-election.md) § `init` proposals), aligned with the declared tables |
-| Non-exempt `slice_only` columns | Never proposed; one `slice-only-column-omitted` notice each |
+| Every records kind | One `keys` entry per the key-election `init` contract ([`key-election.md`](key-election.md) § `init` proposals), aligned with the declared tables |
+| `slice_only` columns | Never proposed; one `slice-only-column-omitted` notice each |
 
 ## Invariants
 
@@ -932,8 +868,8 @@ untouched.
    event log sorts by `id` rather than restating its key, which does not weaken
    this: `id` is the row-number *of* that raw-ns order, computed over the raw
    keys and never over the rendered `occurred_at`.
-6. **No event is double-logged.** Event-log sources resolve pairwise-disjoint
-   population sets, so each population feeds exactly one audit stream and no two
+6. **No event is double-logged.** Event-log sources auditing one item space are
+   selection-disjoint, so each item feeds exactly one audit stream and no two
    sources contribute rows colliding on the log's order key. The key is total
    *up to permitted duplicates*, not unconditionally: within one source it ties
    exactly where the input permits duplicate rows — the contract's
@@ -966,19 +902,18 @@ untouched.
 12. **Row membership is horizon-invariant.** No output row's membership in a
     declared table, junction, or audit stream depends on the horizon, the
     window, or the invocation. Over a conformant emit the constant-column gate
-    and the creation-constant discriminator guarantee it, not evaluation
-    discipline. Every narrowing path nonetheless evaluates the records spine's
-    current values — the state-at type-1 render, the per-row spine resolution,
-    the parent lookup — so even over a corrupted emit, where a mutated
+    guarantees it, not evaluation discipline. Every narrowing path nonetheless
+    evaluates the records spine's current values — the state-at type-1 render,
+    the selection spine, the parent lookup — so even over a corrupted emit, where a mutated
     "constant" falsifies current-equals-genesis, selection stays consistent
     across windows and invocations: a corrupter can change *which* rows a
     predicate selects, never make the selection horizon-dependent.
 13. **Selection is value-blind at plan time.** Every `where` check — the class,
-    discriminator, castability, and disjointness gates, and the domain notice —
+    castability, and disjointness gates, and the domain notice —
     reads sidecar declarations and config literals only. The casts included:
     they type config literals by the sidecar's declaration and read no rows.
-14. **Selection filters, never transforms.** A `where` or an owner `sub_types`
-    changes which rows render; it never changes a rendered value, an ordering
+14. **Selection filters, never transforms.** A `where` changes which rows
+    render; it never changes a rendered value, an ordering
     key, or the log's tape-anchored numbering rule. The parent lookup in
     particular projects nothing.
 
@@ -995,7 +930,7 @@ The rules below state *what* is rejected and *when*.
 | Validator | Rejects |
 |---|---|
 | `source_section_required` (`SourceConfig`) | A `mode: source` config declaring no output — no `tables` entry and no `events` block (two-sided with the other modes' sections; there is no bare zero-config dump) |
-| `table_shape` (`SourceTableDecl`) · `source_shape` (`SourceEventSourceDecl`) | Anything but exactly one of `kind` / `membership` per declaration; empty `name` / `columns` / `rename` / `sub_types` / `only` / `ignore`; non-distinct entries; non-distinct `rename` values; `only` and `ignore` together; an events source's empty `item_type`; a `rename` or `where` mapping present-but-empty or carrying an empty key (and, for `rename`, an empty value). `sub_types` is valid with either population source; per-entry `where` value emptiness and duplication ride `PredicateValue` ([`row-predicates.md`](row-predicates.md)) and are reported at the offending entry's path |
+| `table_shape` (`SourceTableDecl`) · `source_shape` (`SourceEventSourceDecl`) | Anything but exactly one of `kind` / `membership` per declaration; empty `name` / `columns` / `rename` / `only` / `ignore`; non-distinct entries; non-distinct `rename` values; `only` and `ignore` together; an events source's empty `item_type`; a `rename` or `where` mapping present-but-empty or carrying an empty key (and, for `rename`, an empty value). Per-entry `where` value emptiness and duplication ride `PredicateValue` ([`row-predicates.md`](row-predicates.md)) and are reported at the offending entry's path |
 | `events_shape` (`SourceEventsDecl`) | An empty log `name`; an empty `sources` list. The single log is structural — `events` is one optional field, never a list |
 | `table_source_exclusive` (`SourceConfig`) | Two `tables` entries sharing one `name` — the cross-declaration check the per-declaration validators cannot see |
 | `kind_labels_shape` (`SourceConfig`) | An empty `kind_labels` map; an empty key or value; two kinds mapping to one label |
@@ -1009,21 +944,18 @@ for a `tables` entry, `events source #<n>` (1-based, declaration order) for an
 | Rule | Checks | Error |
 |---|---|---|
 | `SourceTableKindUnknown` | Every declared `kind` has a `records__<kind>` table | `"{owner}: kind '{kind}' not in this emit"` |
-| `SourceTableSubTypeUnknown` | Every `sub_types` entry is in the kind's discriminator domain — the **owner** kind's for a `membership:` declaration | `"{owner}: sub_type '{sub_type}' not declared for kind '{kind}'"` |
-| `SourceSubTypesOnFlatKind` | `sub_types` only on a sub-typed kind — the owner kind for a `membership:` declaration | `"{owner}: kind '{kind}' declares no sub-types"` |
 | `SourceWhereColumnUnresolved` | Every `where` key resolves to a payload property of the declaring unit's subject kind (source-name form on records-backed tables, bare form on events sources and membership units). Structural columns and membership element fields are not payload properties and fail here | `"{owner}: where key '{key}' not a payload property of kind '{kind}'"` |
 | `SourceWhereNotConstant` | Every resolved `where` column's `temporal_class` is `constant` | `tracked`: `"{owner}: where key '{key}' is temporal_class: tracked; under a horizon reconstruction its as-of and current values select different rows — row selection requires a constant column"`. `slice_only`: `"{owner}: where key '{key}' is temporal_class: slice_only; its past is unknowable, so row selection cannot read it"` |
-| `SourceWhereOnDiscriminator` | No `where` key names the subject kind's declared discriminator | `"{owner}: '{key}' is the sub-type discriminator; select sub-types via sub_types, not where"` |
 | `SourceWhereValueUncastable` | Every `where` element casts to its resolved column's sidecar-declared DuckDB type, constant-evaluated on every `where`-bearing unit (§ Row selection); the disjointness gate reuses these typed results | `"{owner}: where value '{element}' for '{key}' does not cast to {type}"` |
 | `discriminator-value-unobserved` (notice, per element) | For a `where` column with a declared `enum_domains` entry, each predicate element outside the domain draws one notice in config element order — never an error; a column with no entry is unchecked. Message granularity as dimensional's: a scalar, or a list no element of which is in the domain, states the unit will render no rows; a partially-covered list states only that the element contributes none | Through the [notice channel](notices.md), naming `{owner}`, `{key}`, and the element |
 | `SourceTableMembershipUnknown` | Every `membership` reference resolves to a sidecar membership table | `"{owner}: no membership table for ({kind}, {property})"` |
 | `SourceColumnUnresolved` | Every `columns` / `rename` key resolves on the table's source surface — a state table's identity column by its elected surface's contract name only, the junction owner column by its source name `record_id` whatever surface it carries; every `only` / `ignore` entry names a property (element field) of its source; an events source's `rename` key names an audited property (element field) of its source, surviving `only` / `ignore` narrowing | `"{owner}: '{entry}' not a column of its source"` (the unrendered-surface and narrowed-away-rename-key cases name the election / `only`-or-`ignore` entry) |
 | `SourceColumnNotAddressable` | No `columns` / `rename` entry names `fork_path` / `ref_index__*`, or `record_index` other than as the table's elected surface; no `columns` entry names the table's elected surface (identity is election-governed) — a non-elected, unrendered surface name (`record_id` under a `presentation_id` election) is `SourceColumnUnresolved` instead | `"table '{name}': '{column}' is not addressable here"`, naming why |
-| `SourceEventSourceOverlap` | `events.sources` resolve pairwise-disjoint population sets (membership sources distinct by `(kind, property)`); two sources auditing one item space are disjoint only via both-declared disjoint owner `sub_types` sets or a common predicated column with typed-value-disjoint value sets (§ The event log — selection-aware disjointness) | `"events: sources overlap on population '{population}'"`; the selection case appends `"; selections do not establish disjointness"` |
+| `SourceEventSourceOverlap` | Two `events.sources` auditing one item space — records sources of one kind, or membership sources of one `(kind, property)` — are disjoint via a common predicated column with typed-value-disjoint value sets (§ The event log — selection-aware disjointness) | `"events: sources overlap on population '{kind}'; selections do not establish disjointness"` |
 | `SourceKindLabelUnknown` | Every `kind_labels` key has a `records__<kind>` table in the sidecar | `"kind_labels: kind '{kind}' not in this emit"` |
 | `SourceKindLabelCollision` | After labeling, kind → rendered name is injective over the emit's whole kind universe (a label equals no other kind's label and no unlabeled kind's own name) | `"kind_labels: label '{label}' collides with kind '{kind}'"` |
 | `SourceItemTypeCollision` | Resolved item-types are pairwise distinct across sources, except that sources auditing one item space may share one — records sources of one kind, and membership sources of one `(kind, property)`; and no resolved item-type equals the rendered name of another kind (of any kind, for a membership source) — ranged over the emit's whole kind universe (§ Domain vocabulary) | `"events: sources #{m} and #{n} resolve one item_type '{item_type}' over two audited item spaces"`; the rendered-name clause: `"events source #{n}: item_type '{item_type}' collides with kind '{kind}'"` |
-| `SourceSliceOnlyRead` | No `columns` / `rename` / `only` / `ignore` entry names a non-exempt `slice_only` column. `where` keys are outside this rule's population — `SourceWhereNotConstant` refuses them, with the message the selection surface needs | Names the entry, the column, and the omission reason |
+| `SourceSliceOnlyRead` | No `columns` / `rename` / `only` / `ignore` entry names a `slice_only` column. `where` keys are outside this rule's population — `SourceWhereNotConstant` refuses them, with the message the selection surface needs | Names the entry, the column, and the omission reason |
 | `SourceUnclassifiedColumn` | Every projected records column classifies to a taxonomy role ([`reader.md`](reader.md) § The records-column taxonomy) | Names the table and column |
 | `SourceAnchorRequired` | An `EffectiveAnchor` resolved | `"source export renders wallclock timestamps and requires a resolved anchor: the emit declares no runtime block; supply rebase.base_date/timezone or --base-date/--timezone"` |
 | `RenderKeyResolves` | A declared-table `render` key resolves in its value form's domain: the bare shorthand names an instant-carrying structural column of the table's category (reader-sourced); the typed forms name payload columns of the table's kind (`elem__<f>` element columns on a junction; the member pair columns are outside the domain); the event log's key domain is mode-definitional (`event_sim_time` only). A key must also name a column the render emits ([`temporal-elections.md`](temporal-elections.md); [`value-rendering-elections.md`](value-rendering-elections.md)) | Per-form message shapes, e.g. `"render key '{column}' on '{table}': not an instant-carrying structural column of this table"` |
@@ -1032,38 +964,35 @@ for a `tables` entry, `events source #<n>` (1-based, declaration order) for an
 | `ElectionKindConflict` | Across the declared tables of one kind that emit a property the event log renders, every table declares the identical render election — a silent emitting table counts as differing ([`value-rendering-elections.md`](value-rendering-elections.md) § Event-log and after-image reach) | `"property '{column}' of kind '{kind}': '{a}' and '{b}' declare conflicting render elections"` (silent-table variant names the electing and silent tables) |
 | `SourceNameCollision` | Output table names (the event log's included) and per-table column names unique after defaults + renames; within one events source, resolved `changes` keys are distinct after renames (a membership pair's expanded `_kind` / `_id` names included; a records source's surface includes the fixed deactivation changeset keys `active` / `deactivated_at` — § The event log) | `"output name collision: {names}; resolve via rename"`; the `changes`-key case: `"{owner}: changes key collision: {keys}; resolve via rename"` |
 | Reserved-name check (`exporters/reserved_names.py`, raised as `ExportError`) | No output table name collides with bookkeeping names / suffixes; no output column named `last_mutation_sim_time` (§ Presentation-name posture) — checked at plan build over all output names, so a full export and a later `--next` on the same target agree | — |
-| `ElectionMixedIdentity` / `ElectionUnionUnsafe` | Identity gates per declared table; edge gates per referencing column, per event-log **resolved** item-type (over the union of its sources' addressed populations; the owner kind's for a membership item-type), and per audited reference property; no gate across item-types (polymorphic identity) | Per [`key-election.md`](key-election.md) |
+| `ElectionKindUnknown` / `ElectionPresentationUndeclared` | Resolved once per export, before the plan: every `keys` entry names a records kind, and a `presentation_id` election names a kind carrying a `presentation_keys` claim (§ Identity and key election) | Per [`key-election.md`](key-election.md) |
 | `SourceHistoryTrackedRequired` | The sidecar carries `history_tracked` flags (the events render consumes them) | `"source export requires per-column history_tracked flags; this emit predates them"` |
 | `TemporalClassUnavailableError` (reader-owned; see [`reader.md`](reader.md)) | Every consulted flagged column declares an in-enum `temporal_class` — audited-set resolution and the row-selection gate alike — a C13 breach surfaced on the consuming path | `"… declares history_tracked but no temporal_class; the emit is non-conformant (C13). Run \`fabulexa-forge validate\`."` |
 | Single-branch guard (`derivations/guard.py`, cross-mode) | Exactly one branch | — |
 
 `declare_keys` (`SourceConfig`, optional boolean, default false) is the opt-in
 key-declaration capability: state tables declare the identity-column primary key
-plus `presentation_id` uniqueness per `combined_claim` over the table's resolved
-population set; the event log declares `PRIMARY KEY (id)`; junction tables
+plus `presentation_id` uniqueness where the kind's `presentation_keys` claim
+carries a `unique_within`; the event log declares `PRIMARY KEY (id)`; junction tables
 declare nothing. Resolution rules,
 writer semantics, CSV posture, and incremental gating are owned by
 [`declared-keys.md`](declared-keys.md).
 
 ## Rationale
 
-- **The author declares layout; the sidecar gates it.** The sidecar's
-  `record_roles` vocabulary (`actor` / `entity` / `resource`) is state-machine
-  taxonomy — simulation machinery, not output vocabulary. Classifying output
-  layout from it outsources this package's entire job (defining output shape) to
-  the producer's internals, and leaves the author no lever: no way to combine
-  two sub-types into one table, split a kind, or choose which tables exist.
+- **The author declares layout; the sidecar gates it.** The sidecar's type
+  registry gives each kind a role (`dimension` / `fact`) — an analytical
+  classification, not app-database vocabulary. Classifying output layout from it
+  outsources this package's entire job (defining output shape) to the
+  producer's declarations, and leaves the author no lever: no way to split a
+  kind or choose which tables exist.
   The declared-table grammar puts the lever in the config; sidecar facts answer
   only "may this declaration resolve?".
-- **The partition line is author-declared, not sidecar-declared.** A producer's
-  declared sub-type domain marks structurally different things, and where it
-  exists `sub_types` expresses the split. But a kind can carry a de facto
-  discriminator the producer never declared — an interleaved table whose rows
-  belong to different subsystems with different lifecycles and different
-  consumers — and a mode whose thesis is output-that-looks-like-a-real-system
+- **The partition line is author-declared.** A kind can carry a property that
+  partitions its rows — an interleaved table whose rows belong to different
+  subsystems with different lifecycles and different consumers — and a mode whose thesis is output-that-looks-like-a-real-system
   cannot call that shape someone else's problem. Realism decides: the split must
-  be expressible, and the author, who knows which constant properties are de
-  facto discriminators, is the one who draws it. What that costs is bounded by
+  be expressible, and the author, who knows which constant properties partition
+  a kind, is the one who draws it. What that costs is bounded by
   what the sidecar keeps: layout is author-declared, the sidecar's
   contribution is a gate (the constant class) and never a decision, and `init`
   proposes no `where`, so the mode never manufactures a value-drawn split. The
@@ -1086,13 +1015,12 @@ writer semantics, CSV posture, and incremental gating are owned by
   owner column points into a different table row by row, or one audit stream
   spanning two concepts — the exact incoherence row selection exists to remove.
   Membership units read the owner because their rows carry no owner attributes;
-  discriminator splits spell `sub_types` and constant-property splits spell
-  `where` on every declaring unit, one rule with no membership-only carve-out.
-- **The key axes error; the value axis notices.** Whether a `where` value is
-  checkable at all is a producer choice: `enum_domains` covers a constant
-  property only where the scenario declared it closed-domain, and a de facto
-  discriminator typically declares none — the same non-declaration that left it
-  without sub-types. A hard out-of-domain error would make the mode's strictness
+  a split spells `where` on every declaring unit, one rule with no
+  membership-only carve-out.
+- **Keys error; values notice.** Whether a `where` value is checkable at all is
+  a producer choice: `enum_domains` covers a constant property only where the
+  scenario declared it closed-domain, and a property that partitions a kind's
+  rows typically declares none. A hard out-of-domain error would make the mode's strictness
   lottery-shaped (a typo on a registered column refuses the export while a typo
   on an unregistered one silently empties a table) and would diverge from
   dimensional's posture that a declared-but-unobserved value is a legitimate way
@@ -1145,27 +1073,15 @@ writer semantics, CSV posture, and incremental gating are owned by
   value is temporally honest in every after-image; selecting by the bit would
   silently drop untracked constants from `create` (and membership `destroy`)
   changesets.
-- **The per-population-tables escape.** A sub-typed kind whose populations elect
-  different surfaces can be declared as per-population tables, each electing
-  uniformly — a legal layout a forced single table per kind would structurally
-  deny (its only legal elections would be `record_index` everywhere, or none).
-- **The event-log edge gate follows the dereference key.** `(item_type,
-  item_id)` is what a consumer joins on, so union safety must hold per
-  item-type over every source addressing it — jointly, however the declaration
-  list splits them. Gating per declaration would admit collisions the consumer
-  actually hits; gating across item-types would refuse collisions `item_type`
-  already disambiguates.
-- **Sub-types are the concepts; kinds are the engine's grouping.** A kind
-  exists to let similar functionality share machinery; the `<K>_type`
-  sub-types are the first-class domain concepts and the expected default
-  shape of the data. That is why the per-source `item_type` override is the
-  primary naming surface (each split of a kind names its own concept), why
-  `kind_labels` is a convenience for the one-concept kind and for the
-  structurally kind-valued surfaces, and why sub-type discriminator
-  *values* render verbatim — they are already domain vocabulary.
+- **The author names the concepts.** A kind is the engine's grouping; the
+  concept a consumer recognizes may be the whole kind or one `where`-split of
+  it. That is why the per-source `item_type` override is the primary naming
+  surface (each split names its own concept), and why `kind_labels` is a
+  convenience for the one-concept kind and for the structurally kind-valued
+  surfaces.
 - **A naming surface, not a derivation.** Resolving `item_type` from the
-  declared state table for the same population is not viable: a kind split
-  by `sub_types` maps to several tables, a kind may be audited without any
+  declared state table for the same kind is not viable: a kind split by
+  `where` maps to several tables, a kind may be audited without any
   declared table, and coupling the log's vocabulary to table declarations
   would make it change silently when tables do. Item-type stays
   sidecar-derived, independent of which thing-tables are declared, by
@@ -1180,7 +1096,7 @@ writer semantics, CSV posture, and incremental gating are owned by
   consistent by construction. The per-source `item_type` stays the
   first-class naming over it; the rendered-name collision clause is what
   keeps the two layers from contradicting each other — no layer outranks
-  another, one rendered name identifies one population space.
+  another, one rendered name identifies one kind.
 - **Identity fall-through, not strictness, at render time.** Plan-time
   validation runs against the sidecar; render-time values may be corrupted
   by design (the dirty source dump, § Corrupter composition). A total
@@ -1229,6 +1145,26 @@ writer semantics, CSV posture, and incremental gating are owned by
   only sidecar-declared structure, and is verified by a dedicated integration
   test rather than asserted by inspection.
 
+## Forward constraints
+
+- **Contract-added columns ride the existing dispatch, unvetted.** The columns
+  the vendored contract adds reach source's output only through its existing
+  dispatch for their role. Engine-written `prop__` lifecycle (`state__<L>` /
+  `run__<L>` / `entered__<L>`), capacity, booking, and parent-link columns are
+  payload: each projects into its kind's state table and joins its events
+  source's audited set by `temporal_class` like any property, and a
+  `slice_only` one is omitted with a notice. `origin`, `origin_number`, and
+  `ref_kind__<name>` are identity columns outside the state render's identity
+  slot, so no state table or `changes` entry carries them — a `columns` entry
+  naming one passes the addressability check and selects nothing — and an
+  any-kind reference's `prop__<name>` carries no single `references` target, so
+  it renders its id verbatim, unelected, with no per-row kind beside it.
+  `join_index` is a membership column the junction's candidate set names no case
+  for: it falls through the member-pair name split and projects under the output
+  name `_id`; no events source audits it. How these columns present — and how
+  the any-kind reference graph presents — is decided by source's port.
+  Retirement trigger: the source port fold.
+
 ## Boundaries
 
 - **No warehouse features.** Source's feature-admission profile excludes
@@ -1258,8 +1194,7 @@ writer semantics, CSV posture, and incremental gating are owned by
   extension (see [`README.md`](README.md) § Staged roadmap).
 - **CSV + DuckDB only.** No Parquet — the cross-mode writer boundary
   (see [`writers.md`](writers.md)).
-- **No value mapping for property values, sub-type discriminator values, or
-  any payload cell.** Domain vocabulary (§ Domain vocabulary) covers kind
+- **No value mapping for property values or any payload cell.** Domain vocabulary (§ Domain vocabulary) covers kind
   names and `changes` keys only; a general value-map surface is
   dimensional's `derived` territory, outside source's fidelity posture.
 - **No streaming-mode vocabulary.** Streaming's payload keys and `kind`
@@ -1276,10 +1211,6 @@ writer semantics, CSV posture, and incremental gating are owned by
   or `slice_only` property is refused, not resolved to a horizon (§ Row
   selection); the grammar itself stops at equality and set membership
   ([`row-predicates.md`](row-predicates.md)).
-- **`sub_types` is the discriminator surface, uniformly.** A `where` key naming
-  the declared discriminator is refused with a pointer to `sub_types`, on
-  membership units exactly as on records-backed ones — one selection per
-  partition axis, no second spelling to drift.
 - **Element fields are never predicate-addressable.** Membership-unit selection
   reads the owner, never the element schema: element fields carry no
   `temporal_class`, so a `where` key naming one is unresolved.
@@ -1303,7 +1234,7 @@ writer semantics, CSV posture, and incremental gating are owned by
 | [`corrupters.md`](corrupters.md) | The corrupt → source composition — a source export over a corrupted emit surfaces declared defects unchanged |
 | [`writers.md`](writers.md) | The CSV / DuckDB adapters source shares with every mode |
 | [`declared-keys.md`](declared-keys.md) | The opt-in `declare_keys` capability — per-render declared primary-key / uniqueness constraints |
-| [`key-election.md`](key-election.md) | The cross-mode key-election surface — elected identity and edge rendering, the identity and edge gates source's plan runs |
+| [`key-election.md`](key-election.md) | The cross-mode key-election surface — elected identity and edge rendering, and the election gates source's export runs |
 | [`temporal-elections.md`](temporal-elections.md) | The cross-mode temporal election vocabulary the unified `render` map's temporal spellings render through |
 | [`value-rendering-elections.md`](value-rendering-elections.md) | The unified `render` map's grammar, the typed value elections (`instant` / `decimal` / `json_precision`), and the event-log election-reach rule |
 | [`slice-only.md`](slice-only.md) | The export-wide `slice_only` policy source's omit-with-notice, `SourceSliceOnlyRead` refusal, and row-selection class gate instantiate |

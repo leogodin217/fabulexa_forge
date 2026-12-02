@@ -7,8 +7,8 @@
 [`corrupters/engine.py`](../../src/fabulexa_forge/corrupters/engine.py) (`corrupt_emit`).
 
 The corrupter family reads a conformant base-layer emit and writes a realistically-broken
-one: a structurally-conformant (C1–C5, C8, C15) but semantically-broken (C6/C7/C9–C12) base
-emit, plus `defects.json` — a deterministic, label-grade ground-truth artifact naming
+one: a structurally-conformant (C1–C5, C8, C12, C15 — § The base-emit writer states the
+condition on C1, C3 and C12) but semantically-broken (C6/C7/C9–C11/C13/C16) base emit, plus `defects.json` — a deterministic, label-grade ground-truth artifact naming
 every defect it injected. A third top-level YAML envelope, `CorruptConfig`, sibling of
 `ExportConfig` / `StreamConfig`, declares a master `seed` and an ordered list of
 `kind`-discriminated operations. Every operation shares one domain-agnostic grammar: a
@@ -41,9 +41,9 @@ introduces two selection units
 beyond cell and row — the **event** (one `history` row) and the **series** (one `(kind,
 record_id, property)` change timeline) — and declares each defect's impact by mirroring
 C6's own predicate against the working state, so the label and the check cannot disagree.
-`mutate_cells` reuses that same C6 mirror for its `history.value` mutations, extended with
-one C12 predicate (an undeclared actor sub-type) — family A's first operation to mutate
-`history.value` and the family's first to reach C12. Family E introduces a third selection
+`mutate_cells` reuses that same C6 mirror for its `history.value` mutations — family A's
+first operation to mutate `history.value` — and mirrors C16's domain-closure clause for a
+records `prop__` cell it moves outside its `enum_domains` list. Family E introduces a third selection
 unit beyond cell and row — the **interval unit**, an adjacent pair or a single closed
 interval within one **member timeline** — and is the only operation, besides
 `dangle_reference`, whose defect can be a genuine C10 break rather than subconformance.
@@ -100,7 +100,7 @@ out/
 | [`corrupters/state.py`](../../src/fabulexa_forge/corrupters/state.py) | `WorkingTable`, `CorruptState`, `OperationOutcome`, `CorruptReport` — the in-flight working set and the per-operation report |
 | [`corrupters/operations/__init__.py`](../../src/fabulexa_forge/corrupters/operations/__init__.py) | The `Corrupter` protocol and the `kind → Corrupter` dispatch registry |
 | [`corrupters/operations/`](../../src/fabulexa_forge/corrupters/operations/) (`null_cells.py`, `duplicate_rows.py`, `delete_rows.py`, `insert_rows.py`, `schema_drift.py`, `dangle_reference.py`, `mispoint_reference.py`, `freeze_series.py`, `drop_events.py`, `shift_sim_time.py`, `mutate_cells.py`, `distort_intervals.py`) | One handler per operation kind |
-| [`corrupters/operations/_impact.py`](../../src/fabulexa_forge/corrupters/operations/_impact.py) | Shared impact-declaration helpers the handlers read the working state through, including the family-C C6-mirror oracle (`resolve_c6_anchor`, `series_round_trip_fails`) `mispoint_reference` also reads for its records-reference impact rule, series enumeration (`enumerate_series_units`), and the C12 actor-sub-type predicate `mutate_cells` reads (`actor_subtype_undeclared`) |
+| [`corrupters/operations/_impact.py`](../../src/fabulexa_forge/corrupters/operations/_impact.py) | Shared impact-declaration helpers the handlers read the working state through, including the family-C C6-mirror oracle (`resolve_c6_anchor`, `series_round_trip_fails`) `mispoint_reference` also reads for its records-reference impact rule, series enumeration (`enumerate_series_units`), and the C16 domain-closure predicate `mutate_cells` and `duplicate_rows` read (`enum_value_undeclared`) |
 | [`corrupters/engine.py`](../../src/fabulexa_forge/corrupters/engine.py) | `corrupt_emit` — the driver: guard single-branch, verify source conformance, validate the config, materialize the working set, thread the operations, write the output, assemble and write the manifest |
 | [`corrupters/base_writer.py`](../../src/fabulexa_forge/corrupters/base_writer.py) | `write_base_emit` — the base-emit writer; the one place in the package that writes base-format knowledge, deliberately kept out of the schema-agnostic `writers/` |
 | [`corrupters/manifest.py`](../../src/fabulexa_forge/corrupters/manifest.py) | The manifest value/model types — `ImpactCode`, `RowCategory`, `RowRef`, `Locator` (`ColumnLocator` / `RowLocator` / `CellLocator`), `DefectRecord`, `ManifestDefect`, `DefectSource`, `DefectCounts`, `DefectManifest` |
@@ -296,11 +296,11 @@ oracle (an uncastable literal fails loudly), and `resample`'s donor-pool orderin
 bytewise for `BLOB` and `NaN`-greatest for `DOUBLE` — DuckDB's own total order, never a
 Python-side sort that would invent a different one.
 
-The enum-domain sub-type discriminator (`prop__<kind>_type`) **is** eligible — a value
-mutation preserves structure (C5 categorization and the column's type are untouched), and
-mutating it is exactly the C12 / out-of-domain teaching case. This is deliberately looser
-than `schema_drift`, which excludes the discriminator because catalog-level drift there
-would orphan the domain declaration.
+An `enum_domains`-backed `prop__` column **is** eligible — a value mutation preserves
+structure (C5 categorization and the column's type are untouched), and mutating it is
+exactly the C16 / out-of-domain teaching case. This is deliberately looser than
+`schema_drift`, which excludes a kind's enum-domained `prop__<kind>_type` column
+(`DriftColumnsNonStructural`; § Forward constraints).
 
 ### Selection is faithful; sampling is deterministic
 
@@ -494,7 +494,7 @@ Each rewrite holds properties load-bearing for C10:
 | `left_before_join` violates C10 strictly: `left' < joined'` | the population requires `left > joined` strictly; the swap inverts it |
 | no two units rewrite one cell | pair units key on distinct earlier rows; single-row units are distinct rows |
 
-`B_end ≤ slice_at` is an **inherited producer guarantee**, not a C1–C15 predicate: the
+`B_end ≤ slice_at` is an **inherited producer guarantee**, not a conformance predicate: the
 producer constructs membership intervals from a slice-bounded series, so every non-NULL
 `joined_sim_time` / `left_sim_time` is ≤ the branch's `slice_at` — for `left_sim_time` the
 contract's NULL biconditional (non-NULL *means* the member left before the slice boundary)
@@ -683,8 +683,9 @@ and `mutate_cells` ever reach `history` — near-duplicate `jitter` is confined 
 
 ### What each operation breaks, and the impact it declares
 
-Every operation **preserves structural conformance (C1–C5, C8, C15) by construction** (§ The
-base-emit writer) and breaks only semantic conformance and/or the pin surface, or falls
+Every operation **preserves structural conformance** — C2, C4, C5, C8 and C15 by
+construction, and C1, C3 and C12 whenever its input passed them and its operations leave
+column names and types alone (§ The base-emit writer) — and breaks only semantic conformance and/or the pin surface, or falls
 outside the impact vocabulary entirely. The manifest requires each operation to declare
 the **complete, correct** `impact` set for each defect it injects — the set of semantic
 codes it *actually* trips, computed per-defect from the target's metadata, the operation
@@ -693,17 +694,17 @@ mutations visible, later ones not). When that set is empty, and only then, the i
 the lone sentinel `beyond-c1-c12`; codes compose by set union, and the sentinel is never
 unioned with a real code.
 
-**C13 is in the impact vocabulary; C14 is not.** C13's genesis clause is breakable, so an
+**C13 and C16 are in the impact vocabulary.** C13's genesis clause is breakable, so an
 operation that leaves a record without its genesis `history` row (its row at the record's
 own `created_sim_time`) declares `C13` — a phantom `records__` row (no `history` rows at
 all), a `history_tracked` round-trippable column renamed off its history property, a
 genesis row shifted off `created_sim_time`, or a dropped genesis row. `C13` composes by
 set union like any other code: a renamed tracked column declares `[C11, C13]`, and an
 emptied `history` series declares `[C11, C13]` (zero rows fails both C11's converse and
-C13's genesis clause). The sentinel keeps its historical spelling `beyond-c1-c12` and now
-means "no C6–C13 code fired". The sole conformance check still outside the vocabulary is
-C14 (a sidecar-only sub-type partition no corrupter can break), which — like C13 before
-this — folds silently into the sentinel when it is the only break.
+C13's genesis clause). C16's domain-closure clause is breakable by a cell rewrite: a
+`mutate_cells` defect or a `duplicate_rows` `mutation` copy that stores a non-NULL string
+outside an `enum_domains`-declared option list declares `C16`. The sentinel keeps its
+historical spelling `beyond-c1-c12` and means "no code in the impact vocabulary fired".
 
 A multi-table operation declares each defect with the impact rules of *its own* table — a
 pooled `null_cells` over `category: records` declares `C6` for a tracked round-trippable
@@ -721,7 +722,7 @@ location vocabulary of any defect.
 | `duplicate_rows` exact on `records__<kind>`, sampled row's `record_id` is pinned | `duplicate_row` | row | `C9` |
 | `duplicate_rows` exact, otherwise | `duplicate_row` | row | `beyond-c1-c12` (C9 counts only `records__<kind>` rows) |
 | `duplicate_rows` near (`jitter`) | `near_duplicate_row` | row | recomputed independently of the exact case: `C9` iff the target is `records__<kind>` and the copy's id is pinned, unioned with `C6` iff a perturbed column is a tracked `prop__` whose copy has a history series **and the perturbation actually changed the stored value** (a delta can vanish under rounding/float absorption); `beyond-c1-c12` iff that union is empty |
-| `duplicate_rows` `mutation` (conflicting duplicate) | `conflicting_duplicate_row` | row | recomputed independently: `C9` iff the target is `records__<kind>` and the copy's id is pinned; unioned with `C6` iff a mutated column is a `history_tracked` `prop__` whose current type is round-trippable, the copy's record has a history series with a non-empty C6 view, and the transform actually changed the stored value; unioned with `C12` iff the table is `records__actor`, a mutated column is `prop__actor_type`, `record_roles` declares sub-types, and the post-mutation value is undeclared; `beyond-c1-c12` iff that union is empty (§ `duplicate_rows` — the `mutation` mode) |
+| `duplicate_rows` `mutation` (conflicting duplicate) | `conflicting_duplicate_row` | row | recomputed independently: `C9` iff the target is `records__<kind>` and the copy's id is pinned; unioned with `C6` iff a mutated column is a `history_tracked` `prop__` whose current type is round-trippable, the copy's record has a history series with a non-empty C6 view, and the transform actually changed the stored value; unioned with `C16` iff a mutated enum-domained `prop__` holds a non-NULL string outside its declared options post-mutation; `beyond-c1-c12` iff that union is empty (§ `duplicate_rows` — the `mutation` mode) |
 | `delete_rows`, `records__<kind>` row | `deleted_row` | row (source coordinate) | the wake, evaluated against the post-operation state: `C9` iff the id is pinned and zero copies survive in a non-empty table; unioned with `C6` iff zero copies survive and a working history series' C6 view exists on a round-trippable tracked property; unioned with `C10` iff zero copies survive and a surviving membership row still resolves to the id; `beyond-c1-c12` iff that union is empty (§ `delete_rows`) |
 | `delete_rows`, membership row | `deleted_row` | row (source coordinate) | `beyond-c1-c12` always — removing an interval removes the check subject |
 | `insert_rows`, kind with a `history_tracked` round-trippable `prop__` | `phantom_row` | row (post-corruption coordinate) | `C13` — the phantom carries no `history`, so it lacks its genesis row for that property (phantom isolation still guarantees no series, reference, or pin touches the fresh id, and C11's converse holds — it quantifies per `(kind, property)`, not per record) |
@@ -734,7 +735,7 @@ location vocabulary of any defect.
 | `dangle_reference`, records `prop__` reference | `dangling_reference` | cell | `C6` iff the column is `history_tracked` and the dangled row's series exists; `beyond-c1-c12` otherwise |
 | `mispoint_reference`, membership `member__<f>__id` | `mispointed_reference` / `point_in_time_dangling_reference` (constrained) | cell | `beyond-c1-c12` always — the donor resolves in `records__<kind>` by construction, so C10 and C7 cannot fail |
 | `mispoint_reference`, records `prop__` reference | `mispointed_reference` / `point_in_time_dangling_reference` (constrained) | cell | `C6` iff the column is `history_tracked`, the table has a `record_kind`, and `series_round_trip_fails` on the post-write state; `beyond-c1-c12` otherwise. `constraint` changes the `class`, never the `impact` |
-| `mutate_cells`, records `prop__<p>` / `history.value` | one of eleven kinds (§ What mutate_cells does) | cell | `C6` and/or `C12` per the anchor-participant / actor-sub-type rules (§ mutate_cells' impact rule: mirroring C6 and C12); `beyond-c1-c12` otherwise |
+| `mutate_cells`, records `prop__<p>` / `history.value` | one of eleven kinds (§ What mutate_cells does) | cell | `C6` and/or `C16` per the anchor-participant / domain-closure rules (§ mutate_cells' impact rule: mirroring C6 and C16); `beyond-c1-c12` otherwise |
 | `mutate_cells`, `presentation_id` / `elem__*` | one of eleven kinds | cell | `beyond-c1-c12` always |
 | `distort_intervals`, `overlap` | `overlapping_interval` | cell (`left_sim_time`) | `beyond-c1-c12` always |
 | `distort_intervals`, `gap` | `interval_gap` | cell (`left_sim_time`) | `beyond-c1-c12` always |
@@ -742,12 +743,12 @@ location vocabulary of any defect.
 
 **`distort_intervals`'s impact is closed by construction**, the same unconditional
 declaration `insert_rows`' phantom isolation makes: `overlap` / `gap` touch no reference,
-no pin, no `history`, and no `records__actor` discriminator, so neither can trip anything
+no pin, no `history`, and no records `prop__`, so neither can trip anything
 but `beyond-c1-c12`; `left_before_join` trips exactly `C10` on its own mutated rows, by
 the strict `left > join` population filter the swap inverts. The impact universe is
 closed the same way for every other code: C6 — membership tables carry no history
 series; C7 — `member__<f>__kind`/`id` and `deactivated_at` are never written; C9 —
-`record_id` is untouched; C11/C12 (and C13) — `history` and `records__<kind>` are
+`record_id` is untouched; C11, C13 and C16 — `history` and `records__<kind>` are
 untouched.
 `overlap` and `gap` locate their defect at a **cell** on the earlier row, column
 `left_sim_time`, at the post-corruption coordinate — which equals the source coordinate,
@@ -945,7 +946,7 @@ post-corruption row locator. Impact is the union of:
 |---|
 | `C9` — the target is `records__<kind>` and the copied `record_id` is pinned (the exact/near rule above) |
 | `C6` — a mutated column is a `history_tracked` `prop__` whose current working type is round-trippable, the copy's record has a history series with a non-empty C6 view, **and** the transform actually changed the stored value — the same actual-divergence rule near mode follows, stated explicitly here because `jitter`'s numeric-only eligibility left the round-trippable gate implicit, while `mutation`'s any-type kinds (`sentinel`, `resample`) do not: a `sentinel` on a `DATE`-typed tracked column would otherwise declare a `C6` the check skips |
-| `C12` — the table is `records__actor`, a mutated column is `prop__actor_type`, the sidecar's `record_roles` registers `"actor"` with declared sub-types, and the copy's post-mutation value is undeclared (`actor_subtype_undeclared`, § mutate_cells' impact rule: mirroring C6 and C12) — reachable here because `mutation`, unlike numeric `jitter`, can transform the VARCHAR discriminator |
+| `C16` — a mutated column is a `prop__<p>` whose `(kind, p)` has an `enum_domains` entry, and the copy's post-mutation value is a non-NULL string outside the declared options (`enum_value_undeclared`, § mutate_cells' impact rule: mirroring C6 and C16) — reachable here because `mutation`, unlike numeric `jitter`, can transform a VARCHAR value |
 | `beyond-c1-c12` — that union is empty |
 
 ### `delete_rows`
@@ -973,7 +974,7 @@ operation's own removals apply, so same-operation removals compose correctly:
 | `records__<K>` row, `record_id` R | `C6` iff zero rows carrying R survive **and** ≥ 1 working `history` series `(K, R, p)` has a non-empty C6 view whose `prop__<p>` exists in the working `records__<K>` schema with a round-trippable type — the C6 oracle's own gates (§ Family-C's impact rule: mirroring C6), mirrored gate-for-gate: an orphaned series is an *unresolved* series, which C6 fails, never skips |
 | `records__<K>` row, `record_id` R | `C10` iff zero rows carrying R survive **and** ≥ 1 surviving membership row anywhere in the working set carries a non-NULL member pair resolving to (K, R) |
 | `records__<K>` row — dangling records-prop references from other tables, an orphaned series outside the C6 gates, an intact pin via a surviving copy | none of these trip a check — contributes nothing to the union |
-| membership row | always `beyond-c1-c12` — removing an interval removes the check subject; no C1–C15 check quantifies over interval existence |
+| membership row | always `beyond-c1-c12` — removing an interval removes the check subject; no conformance check quantifies over interval existence |
 
 Codes compose by set union; an empty union declares the lone sentinel
 `beyond-c1-c12`. The dangling records-prop reference and the removed membership interval
@@ -1062,8 +1063,8 @@ carries no `history`, so it lacks its genesis row for that property — and the 
 asserted per-defect: no series to break (C6 skips), no pin (C9), no reference resolution
 touched (C10/C7), no history *change* (C11's converse quantifies per `(kind, property)`,
 not per record), and clone-or-resample payload comes from the working state, so a phantom
-fails no check its donor's values did not already fail (C12 included — an inherited
-out-of-domain discriminator is the originating defect's declaration, not this one's;
+fails no check its donor's values did not already fail (C16 included — an inherited
+out-of-domain value is the originating defect's declaration, not this one's;
 § Invariants). The detection signature is the anti-join — a records row with no history
 trail — the orphan-detection lesson inverted, and exactly the C13 genesis gap.
 
@@ -1141,7 +1142,7 @@ two records. The unit remains what `amount` pooled over, within the same manifes
 
 Every family-C defect declares `C6`, `C11`, `C13`, or `beyond-c1-c12` — never another
 code: no pin target changes for C9; no membership row or reference changes for C7/C10;
-`record_roles` and the records data are untouched for C12. C11's *forward* clause
+the records data are untouched for C16. C11's *forward* clause
 quantifies over the distinct `(kind, property)` pairs in `history`, and removing rows or
 rewriting `sim_time` never adds a pair, so the forward clause cannot start failing. Its
 **converse** clause can: a draw that removes a `(kind, property)` series' every row —
@@ -1253,9 +1254,9 @@ mutation anyway since `sim_time` is not touched. `units_affected == len(defects)
 for `mutate_cells` — one mutated cell, one defect, the same strict 1:1 the
 pre-family-C operations keep.
 
-### mutate_cells' impact rule: mirroring C6 and C12
+### mutate_cells' impact rule: mirroring C6 and C16
 
-Every `mutate_cells` defect declares a subset of `{C6, C12}`, or the sentinel — never
+Every `mutate_cells` defect declares a subset of `{C6, C16}`, or the sentinel — never
 another code: C7 is structurally unreachable (NULL-invariance, § Invariants), C9 compares
 pinned `record_id`s and no structural column is ever mutated, C10 resolves reference
 columns, which the name class excludes, and C11 quantifies over the distinct `(kind,
@@ -1268,9 +1269,9 @@ operation-start and the post-operation states; the round-trip verdict is post-op
 only. Codes compose by set union; an empty union declares the lone sentinel
 `beyond-c1-c12`.
 
-| Mutated cell | `C6` ∈ impact iff | `C12` ∈ impact iff |
+| Mutated cell | `C6` ∈ impact iff | `C16` ∈ impact iff |
 |---|---|---|
-| records `prop__<p>` | `series_round_trip_fails` on the **post-operation** state for the cell's `(kind, p, record_id)` series — the oracle's own gates (empty C6 view, absent series, non-round-trippable type) apply | the table is `records__actor`, the column is `prop__actor_type`, the sidecar's `record_roles` registers `"actor"` with declared sub-types, and the post-mutation value is not one of them (`actor_subtype_undeclared`) |
+| records `prop__<p>` | `series_round_trip_fails` on the **post-operation** state for the cell's `(kind, p, record_id)` series — the oracle's own gates (empty C6 view, absent series, non-round-trippable type) apply | the sidecar's `enum_domains` declares `(kind, p)` and the post-mutation value is a non-NULL string outside its options (`enum_value_undeclared`) |
 | `history.value` | the mutated row holds the series' anchor in the **operation-start** state (`resolve_c6_anchor` on the state the operation began with) **or** its post-mutation `(sim_time, value)` pair equals the **post-operation** anchor — **and** `series_round_trip_fails` on the post-operation state. A rewrite is a removal plus an insertion: it can break the round-trip by being, becoming, or ceasing to be the anchor (only the `value DESC` tie-break can move ranking — `sim_time` is never touched) | never |
 | `presentation_id`, `elem__*` | never | never |
 
@@ -1281,8 +1282,8 @@ Consequences worth stating:
 | Mutating an untracked / non-round-trippable records `prop__` cell | `beyond-c1-c12` — C6 skips or never sees the series |
 | Mutating a post-`slice_at` `history.value` row | `beyond-c1-c12` — the row is outside the C6 view, so it cannot be the anchor |
 | A resample that draws back the value a prior operation corrupted away | the oracle reports no failure → `beyond-c1-c12`; the prior defect's `C6` becomes a sound over-declaration (the shipped healing stance) |
-| A mutation on a tracked `prop__actor_type` cell | can declare `{C6, C12}` — the union case |
-| `record_roles` absent, or `"actor"` unregistered / not sub-typed | C12 is false — never an empty-registry over-declaration |
+| A mutation on a tracked enum-domained `prop__` cell | can declare `{C6, C16}` — the union case |
+| `enum_domains` absent, or `(kind, p)` unregistered | C16 is false — never an empty-registry over-declaration |
 | Mutating a same-tick non-anchor `history.value` row to a value ranking above the anchor | the row becomes the post-state anchor → participation holds → `C6` iff the round-trip now fails |
 | Mutating the operation-start anchor to a value ranking below a same-tick sibling | the sibling becomes the post-state anchor — operation-start participation holds → `C6` iff the round-trip now fails (the demotion break) |
 
@@ -1346,15 +1347,14 @@ Each record names one or more `impact` codes:
 
 | `impact` entry | Meaning | Visible to `validate`? |
 |---|---|---|
-| `C6`, `C7`, `C9`–`C13` | This defect causes that named *semantic* check to fail on the corrupted emit. `C13` covers a lost genesis `history` row (a phantom row, a renamed tracked column, a dropped or shifted genesis tick). | Yes |
-| `beyond-c1-c12` | No C6–C13 check fails from this defect. A C14 break — a sidecar-only sub-type partition, outside the vocabulary — cannot arise from a corrupter; the sentinel keeps its historical spelling (§ What each operation breaks). | Not via C6–C13; C14 unreachable. |
+| `C6`, `C7`, `C9`–`C11`, `C13`, `C16` | This defect causes that named *semantic* check to fail on the corrupted emit. `C13` covers a lost genesis `history` row (a phantom row, a renamed tracked column, a dropped or shifted genesis tick); `C16` a value written outside its `enum_domains` list. | Yes |
+| `beyond-c1-c12` | No code in the impact vocabulary fails from this defect; the sentinel keeps its historical spelling (§ What each operation breaks). | Not via the vocabulary's checks |
 
-A corrupter preserves structural conformance (C1–C5, C8, C15, and C13's structural clauses)
-by construction, so `ImpactCode` omits the structural codes entirely — Principle #3 is
-enforced by the type, not by convention. `ImpactCode` spans C6, C7, C9–C12 plus the
-sentinel; C13 is outside it, and naming C13 breaks would widen the vocabulary — a
-manifest schema-version decision, since a label consumers read as the sentinel would
-start reading as a real code. `impact` is **operator-declared**, not computed by the driver: an operation
+A corrupter preserves structural conformance (C1–C5, C8, C12, C15, and C13's structural
+clauses — § The base-emit writer states the condition on C1, C3 and C12), so `ImpactCode`
+omits the structural codes it never declares — Principle #3 is enforced by the type, not
+by convention. `ImpactCode` spans C6, C7, C9–C13 and C16 plus the sentinel; no operation
+declares `C12` (§ Forward constraints). `impact` is **operator-declared**, not computed by the driver: an operation
 must declare the exact set of semantic codes it trips (the table above). `impact` is a
 **set**: `normalize_impact` sorts and de-duplicates it and rejects any mix of
 `beyond-c1-c12` with a real code, so two declarations naming the same guarantees render
@@ -1364,12 +1364,11 @@ discriminator.
 ### Manifest / validate agreement invariant
 
 Given a **conformant source emit**, the set of check ids `fabulexa-forge validate`
-reports as failing on the corrupted emit, **restricted to the manifest's C1–C12 impact
-vocabulary**, is **contained in** the union of `impact` entries across all manifest
-records, excluding `beyond-c1-c12` (`validate_failing ⊆ impact_union`). C13 sits outside
-the vocabulary and outside this invariant: an operation that breaks C13 carries the
-sentinel (or a real co-fired code), so `validate` may name C13 while no manifest record
-does — the agreement suite excludes C13 from the failing set for exactly this reason
+reports as failing on the corrupted emit, **restricted to C1–C13 and C16** — the
+manifest's impact vocabulary plus the structural codes below it — is **contained in** the
+union of `impact` entries across all manifest records, excluding `beyond-c1-c12`
+(`validate_failing ⊆ impact_union`). C15 and C17–C20 sit outside the restriction and
+outside this invariant (§ Forward constraints)
 ([`tests/corrupters/test_agreement.py`](../../tests/corrupters/test_agreement.py)).
 Within the vocabulary the **soundness** direction is load-bearing: every
 check `validate` finds failing is accounted for by a declared defect, so the corrupter
@@ -1393,8 +1392,8 @@ equality on the curated recipe fixtures** (configs where every declared code fir
 giving graders a strong equality guarantee without resting the whole family on a brittle
 bidirectional contract. The precondition — a conformant source — is enforced by the
 engine: `corrupt_emit` runs `conformance.validate` on the source emit up front and raises
-`CorruptValidationError` naming the failing check ids when any check fails (C13
-included), before any table is materialized or written.
+`CorruptValidationError` naming the failing check ids when any of C1–C13, C15–C20
+fails, before any table is materialized or written.
 
 ### Determinism, canonical ordering, and the config fingerprint
 
@@ -1459,23 +1458,32 @@ never touched — in source table order, each table's columns in working-schema 
 `rows` is the written row count and each column's `{name, type}` is read back from what
 was written (this holds whether an operation grows a table, as `duplicate_rows` does, or
 shrinks one, as `drop_events` and a `freeze_series` tail do — `rows` is simply the count
-actually written), while table-level `category` / `record_kind` / `property` /
-`description` and per-column `references` / `history_tracked` / `temporal_class` — plus
-the documentation and value-declaration attributes (`description`, `unit`, `min`, `max`,
-`immutable`, `required`, `extra_data`) — are carried from the (drift-updated)
-`WorkingTable.spec`, joined to the written catalog by post-drift name — never re-looked-up
-from the source sidecar by name, so a renamed column carries its metadata on its relabeled
-spec and a dropped column drops it. A retyped column keeps its documentation — the meaning
-claim outlives the type, which is realistic drift. Every other top-level sidecar field
-(`base_format_version`, `branches`, `runtime`, `pinned_ids`, `enum_domains`,
-`record_roles`) is copied verbatim from the source `Sidecar.raw`.
+actually written), while every other attribute is rendered from the reader's descriptors
+— the (drift-updated) `WorkingTable.spec` `TableSpec` / `ColumnSpec`, joined to the
+written catalog by post-drift name, never re-looked-up from the source sidecar by name.
+The table entry renders `category`, `record_kind`, `property`, `description`,
+`engine_owned` and `engine_written`; each column entry renders `references`,
+`history_tracked`, `temporal_class`, the documentation and value-declaration attributes
+(`description`, `unit`, `min`, `max`, `immutable`, `required`, `extra_data`),
+`engine_written`, `references_kinds` (in its sorted order), `references_kind_column` and
+`ids_of_kind_in`. A `None` member renders no key — never a `null`. A column `schema_drift`
+renames or retypes carries every one of these attributes on its relabeled spec, exactly as
+its others, and a dropped column drops them all. A retyped column keeps its documentation —
+the meaning claim outlives the type, which is realistic drift. The sidecar's top level is
+copied verbatim from the source `Sidecar.raw`, `tables` alone replaced: `base_format_version`,
+`branches`, `runtime`, the `types` / `lifecycles` / `engine_kinds` registries,
+`enum_domains`, `pinned_ids`, `presentation_keys`, the scenario prose (`scenario_name`,
+`scenario_description`) and `row_census` all pass through. `row_census` is advisory — no
+conformance check reads it — so after an operation that changes a table's row count it
+describes the source's rows, not the written ones.
 
-**The writer round-trips every sidecar column attribute the reader models** — a declared
+**The writer round-trips every sidecar attribute the reader models** — a declared
 attribute is carried verbatim, an absent attribute stays absent. Identity columns
-(`fork_path`, `record_id`, `record_index`, `ref_index__<name>`) therefore regenerate as
-bare `{name, type}` entries — no `references` annotation, no temporal pair, and no
-documentation (structural columns carry no sidecar documentation by contract) — a stated,
-test-guarded invariant. The documentation carriage is what keeps a corrupted emit's data
+(`fork_path`, `record_id`, `record_index`, `origin`, `origin_number`, `ref_kind__<name>`,
+`ref_index__<name>`) therefore regenerate with no `references` annotation, no temporal
+pair, and no documentation (structural columns carry no sidecar documentation by
+contract), and with exactly the `engine_written` the source declared (a parent link's
+`ref_index__<name>` keeps its `parent_link`) — a stated, test-guarded invariant. The documentation carriage is what keeps a corrupted emit's data
 dictionary intact for every corrupt→export composition — the documentation channel reads
 the regenerated sidecar like any other emit's
 ([`documentation-channel.md`](documentation-channel.md)). Both halves are
@@ -1488,8 +1496,12 @@ fails C1 — representable only by omission.
 
 Because the sidecar is regenerated from the catalog the writer just wrote, **C2 holds by
 construction**; because fixed/identity/lifecycle columns are never operation targets,
-**C3/C4/C5 hold**; because `branches` is copied and never mutated, **C8 holds**; because
-attributes ride the spec as a unit, **C13's structural clauses hold** — a corrupter may
+**C4/C5 hold**; because `branches` is copied and never mutated, **C8 holds**. Because the
+registries are fixed for the run and no corrupter adds, removes or renames a kind or a
+table, **a corrupted emit passes C1, C3 and C12 whenever its input did and its operations
+leave column names and types alone** — C1 needs `engine_owned` on every records and
+membership entry, which the table entry renders from its spec. Because attributes ride
+the spec as a unit, **C13's structural clauses hold** — a corrupter may
 break C13's *semantic* clause (a dropped genesis row) or C11's converse (an emptied
 series), which is a corrupter doing its declared job, never the pairing or the enum. The
 writer runs no conformance check itself and makes no semantic promise — the semantic
@@ -1517,11 +1529,12 @@ what makes the generated schema, `defects.json`, the round-trip read, and the
 
 ## Invariants
 
-1. **Structural preservation.** Corrupt output opens under `open_emit` and passes C1–C5,
-   C8, C15, and C13's structural clauses; it is a valid emit at the supported
-   `base_format_version`. The
-   base-emit writer round-trips every sidecar column attribute the reader models —
-   declared attributes verbatim, absent attributes absent (§ The base-emit writer).
+1. **Structural preservation.** Corrupt output opens under `open_emit` and passes C2, C4,
+   C5, C8, C15, and C13's structural clauses, and C1, C3 and C12 whenever its input did
+   and its operations leave column names and types alone; it is a valid emit at the
+   supported `base_format_version`. The base-emit writer round-trips every sidecar
+   attribute the reader models — declared attributes verbatim, absent attributes absent
+   (§ The base-emit writer).
 2. **Break locality.** An operation changes only cells/rows/columns of its `target`;
    every other table and column has identical *content* (same rows, same values) as the
    source — content-locality, not byte-locality, since the base format pins no binary row
@@ -1534,9 +1547,8 @@ what makes the generated schema, `defects.json`, the round-trip read, and the
    reverse-engineers a clean-vs-corrupted diff. A diff cannot recover the class, the
    originating rule, or the intended conformance impact — only the operation can.
 5. **Manifest / validate soundness.** `validate_failing ⊆ impact_union` — the failing
-   set restricted to the manifest's C1–C12 impact vocabulary, the union excluding
-   `beyond-c1-c12` — holds for every conformant source, universally; C13 is outside the
-   vocabulary and outside the invariant (§ Manifest / validate agreement invariant).
+   set restricted to C1–C13 and C16, the union excluding `beyond-c1-c12` — holds for
+   every conformant source, universally (§ Manifest / validate agreement invariant).
 6. `Emit.query_arrow` is a faithful, verbatim passthrough — the corrupter's one faithful
    read, and the guarantee every later working-set selection rests on.
 7. Arrow write-back preserves each untouched column's source DuckDB type — the load-bearing
@@ -1557,8 +1569,8 @@ what makes the generated schema, `defects.json`, the round-trip read, and the
     gates, tie-break, and codec as `_check_c6`; a family-C or `mutate_cells` `C6`
     declaration and the check's verdict can disagree only through the declared
     sound-over-declaration cases (healing; joint participants), never by
-    under-declaration. `mutate_cells`'s C12 declaration mirrors `_check_c12`'s actor
-    sub-type clause the same way.
+    under-declaration. `mutate_cells`'s and `duplicate_rows`' C16 declarations mirror
+    `_check_c16`'s domain-closure clause the same way.
 13. **Timeline locality.** A family-C operation changes only `history` rows of the series
     its drawn units belong to — removed rows and rewritten `sim_time` cells; `value` and
     every other cell of every kept row is byte-identical to the state the operation began
@@ -1593,7 +1605,7 @@ what makes the generated schema, `defects.json`, the round-trip read, and the
     `insert_rows`' `beyond-c1-c12` declaration holds by construction for the insertion's
     own act, and no earlier defect is healed or resurrected. Isolation covers the
     id-linked surfaces only: payload inherited from an already-corrupted donor (a
-    C7-broken lifecycle pair; an out-of-domain discriminator, cloned or drawn from a
+    C7-broken lifecycle pair; an out-of-domain enum value, cloned or drawn from a
     working donor pool) is not re-declared — the originating defect already names the
     code, the same stance `duplicate_rows` exact mode takes.
 21. **Delete-wake soundness.** A `delete_rows` defect's impact, evaluated on the
@@ -1683,7 +1695,7 @@ against `WorkingTable.spec` agrees with the simulation by construction. Each rul
 | `NullableColumns` | `null_cells` targets only value columns (`prop__*`, `elem__*`, `member__*`, `presentation_id`, `deactivated_at`, `left_sim_time`) — never a structural column |
 | `ReferenceColumns` | `dangle_reference` / `mispoint_reference` target only reference columns — a membership `member__<f>__id`, or a records `prop__` column whose `ColumnSpec.references` is set |
 | `MutableColumns` | `mutate_cells` targets only the family-wide name class (records `prop__*` without `references`, `presentation_id`, membership `elem__*`, the fixed-category `value` column) narrowed by the mutation kind's type gate — and, for `out_of_domain`, an `enum_domains` gate — per the simulated schema at this position (§ mutate_cells vocabulary and eligibility) |
-| `DriftColumnsNonStructural` | `schema_drift` renames/retypes/drops only payload columns, positively enumerated: a records `prop__*` without `references` that is not an `enum_domains` discriminator, or a membership `elem__*`. Every structural column, every reference column, and every discriminator column is ineligible — this positive enumeration is what keeps an eligible column's drift capable of tripping only C6/C11 or nothing, never an unrepresentable structural break, and never C10 (reference columns stay `dangle_reference`'s alone) |
+| `DriftColumnsNonStructural` | `schema_drift` renames/retypes/drops only payload columns, positively enumerated: a records `prop__*` without `references` that is not a kind's enum-domained `prop__<kind>_type`, or a membership `elem__*`. Every structural column, every reference column, and that enum column is ineligible — this positive enumeration is what keeps an eligible column's drift capable of tripping only C6/C11 or nothing, never an unrepresentable structural break, and never C10 (reference columns stay `dangle_reference`'s alone) |
 | `DriftRenamePreservesCategory` | a rename target keeps the source column's structural category (`prop__` → `prop__`, `elem__` → `elem__`), so a rename never lands a foreign-category column in the records or membership block. Complete given `DriftColumnsNonStructural` already restricts sources to those two prefixes |
 | `JitterColumnsNumeric` | when `jitter` is set, every `target.columns` entry is a numeric (`BIGINT`/`DOUBLE`) payload column (`prop__*`/`elem__*`) — never a `*_sim_time` or other structural column, even when numeric. Perturbing `joined_sim_time`/`left_sim_time` would break C10 and shift the membership row-identity prefix. Reference columns are excluded by an **explicit clause**, not by the numeric-type gate alone — reference ids happen to be non-numeric, but pair atomicity (§ Reference pairs: one edge, two encodings) must not rest on a type coincidence; the exclusion is declared and negatively tested |
 | `HistoryOnlyTarget` | for the three family-C kinds (`freeze_series`, `drop_events`, `shift_sim_time`), every resolved table is the fixed-category `history` table |
@@ -1973,6 +1985,28 @@ corrupter family's tests assert directly against `validate`'s output.
   on a membership `member__<f>__id` already declares `C10` with a guaranteed-absent
   sentinel; a second mechanism would create two rules for one defect.
 
+## Forward constraints
+
+- **The `prop__<kind>_type` drift exclusion.**
+  [`corrupters/validate.py`](../../src/fabulexa_forge/corrupters/validate.py)`::_is_enum_discriminator`
+  treats a kind's enum-domained `prop__<kind>_type` column as a discriminator and
+  `DriftColumnsNonStructural` excludes it from `schema_drift` — a remnant of a sub-type
+  axis the contract does not have. The corrupters port removes it. Retires with the
+  corrupters port.
+- **Operations and manifest grammar over the registries.** The corrupter operations and
+  the defect-manifest grammar adapt to the `types` / `lifecycles` / `engine_kinds`
+  registries, to `engine__` kind names, and to C17–C20 as breakable semantic guarantees in
+  the corrupters port. Until then a defect's declared `impact` names none of C17–C20, even
+  where the defect trips one; `DriftColumnsNonStructural` admits an engine-written
+  `prop__` column, so a `schema_drift` that renames or drops one C12 requires breaks C12
+  undeclared; and `ImpactCode` carries `C12`, which no operation declares. Retires with
+  the corrupters port.
+- **The `history_series` fixture.** Its checks
+  ([`tests/corrupters/test_history_series_fixture.py`](../../tests/corrupters/test_history_series_fixture.py)
+  `TestHistorySeries`, five ids) sit under the `corrupters` area of
+  [`tests/port_ledger.yaml`](../../tests/port_ledger.yaml); the fixture's shape is the
+  corrupters port's to design. Retires with the corrupters port.
+
 ## Boundaries
 
 What the corrupter family deliberately does not own:
@@ -1982,13 +2016,11 @@ What the corrupter family deliberately does not own:
   expressed through `placement`, which preserves `amount`'s exactness (§ Rationale).
 - **String edit-distance ("typo") jitter.** Near-duplicate perturbation is numeric-additive
   only, via `Distribution`; no string-mutation perturbation exists.
-- **C12 breakage is narrow.** `mutate_cells`'s `out_of_domain` kind is the only operation
-  that can trip C12 — mutating a tracked `records__actor.prop__actor_type` cell outside
-  its declared sub-types (§ mutate_cells' impact rule: mirroring C6 and C12). No
-  `null_cells`, `duplicate_rows`, `schema_drift`, `dangle_reference`, or family-C defect
-  reaches it: C12 reads `record_roles` — copied verbatim by the writer — against the
-  sub-type discriminator's data, skips when the discriminator column is absent, and
-  ignores NULL discriminator values.
+- **C16 breakage is cell-rewrite only.** `mutate_cells` and `duplicate_rows`' `mutation`
+  mode are the operations that declare C16 — storing a non-NULL string outside an
+  enum-domained records `prop__`'s declared options (§ mutate_cells' impact rule:
+  mirroring C6 and C16). `null_cells` writes NULL, which C16 ignores; `enum_domains` is
+  copied verbatim by the writer.
 - **Reference-column mutation.** `mutate_cells`'s name class excludes every reference
   column — a records `prop__` with `references` set, and every membership `member__*` —
   the same territory `schema_drift` stays out of. Resampling a reference id is
@@ -2053,7 +2085,7 @@ What the corrupter family deliberately does not own:
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Principles (#1 domain-agnostic, #3 the corrupter exception, #7 no invented defaults, #8 no scaffolding, #9 the base contract is not ours to extend), the boundary, vocabulary |
 | [`../../contract/base-format.md`](../../contract/base-format.md) | The base format the writer regenerates and the operations break; base row identity columns and the duplicate-tick / multiplicity legality the locator scheme accounts for |
 | [`reader.md`](reader.md) | `Emit.query_arrow` (the one faithful materialization), the typed `Sidecar` the selector reads metadata from, the `to_csv_text` codec `RowRef` renders through, and the row-order / binary-determinism caveat |
-| [`conformance.md`](conformance.md) | The C1–C15 split (structural preserved, semantic broken) this design targets, and the C1–C15-is-narrower-than-QA boundary the `impact` field and `beyond-c1-c12` sentinel build on |
+| [`conformance.md`](conformance.md) | The C1–C13, C15–C20 split (structural preserved, semantic broken) this design targets, and the conformance-is-narrower-than-QA boundary the `impact` field and `beyond-c1-c12` sentinel build on |
 | [`config-docstrings.md`](config-docstrings.md) | The three-channel docstring convention the corrupter config models adopt |
 | [`../CAPABILITIES.md`](../CAPABILITIES.md) | Stage 4 corrupter inventory and status |
 | [`README.md`](README.md) | Design index, package layout, staged roadmap |

@@ -242,7 +242,7 @@ schema-identical to the one-shot table.
 collection of declared table names, or `None` for every declared table; every
 caller states its selection, and this driver passes `None`. A selection is a
 projection over the whole-shape compile: every declaration remains visible to
-resolution (fk targets, the election, sub-type domains), while the per-table
+resolution (fk targets, the election), while the per-table
 loop — `validate_table`, the SQL compile, `WindowKeyDuplicate`, the fk-edge
 elected-key guard, and plan notices — runs for the selected tables only, and
 the dim-side leg guard runs for exactly the dims a selected table's guarded

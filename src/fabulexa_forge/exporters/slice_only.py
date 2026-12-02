@@ -6,8 +6,7 @@ derivations truncated-tape surface needs the same predicate but cannot import
 exporters.* under the layer-direction invariant — and adds the export-message
 renderer `slice_only_refusal_message`. Every policing surface (dimensional
 refusal, source omission, streaming refusal, `init`'s proposal skip) imports
-from here — see docs/architecture/pending/reader-over-declared-types.md
-§ Slice-only policy.
+from here — see docs/architecture/slice-only.md.
 """
 
 from __future__ import annotations

@@ -179,7 +179,7 @@ The exact messages are the contract of the raising sites; the tests in
   default would invent a policy the author did not state (Principle #7).
 - **`ClockSpeedUnresolvable` is a direct `ExporterError` child, not an `ExportError`.**
   Clock resolution runs no engine and reads no config, so it is placed exactly as
-  `InitRequiresRecordRoles` — a sibling of `ConfigError` / `ExportError` /
+  `StreamInitNothingToStream` — a sibling of `ConfigError` / `ExportError` /
   `ExportRuntimeError` / `RebaseError` / `IncrementalError`. A single clock-resolution
   error needs no `ClockError` base class (Principle #8); the existing
   `(ReaderError, ExporterError)` funnel reports it as exit 1, mirroring the `Rebase*`

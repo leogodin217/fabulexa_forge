@@ -3,7 +3,7 @@
 A pytest plugin. `tests/port_ledger.yaml` maps an area name to the node ids of
 the tests expected to fail until that area is ported; the collection hook marks
 each as `xfail(strict=True)` and refuses stale ids. Design:
-`docs/architecture/pending/reader-over-declared-types.md` § The port ledger.
+`docs/architecture/README.md` § The port ledger.
 """
 
 from __future__ import annotations
