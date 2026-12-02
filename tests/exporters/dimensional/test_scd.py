@@ -18,12 +18,17 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import duckdb
 import pytest
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, prop_column, write_emit
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    identity_column,
+    prop_column,
+    write_emit,
+)
 
-from exporters._emit_fixtures import _create_ddl, _table_spec
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.config.models import (
@@ -56,14 +61,7 @@ from fabulexa_forge.reader.sidecar import Sidecar
 # Column definitions for SCD-2 test emits
 # ---------------------------------------------------------------------------
 
-_ACTOR_COLUMNS_WITH_FLAGS = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
+_PATIENT_PROPERTIES = [
     prop_column(
         "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
     ),
@@ -78,20 +76,11 @@ _ACTOR_COLUMNS_WITH_FLAGS = [
     ),
 ]
 
-_HISTORY_COLUMNS = [
-    identity_column("fork_path", "VARCHAR"),
-    {"name": "kind", "type": "VARCHAR"},
-    identity_column("record_id", "VARCHAR"),
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
 # Adds the untracked per-record derived-mode sources (Phase 2) to the flags
 # fixture: prop__birth_date / prop__admitted_at_str for derived: date_parse
 # (date-only vs. datetime-denoting formats), prop__region for derived: value_map.
-_ACTOR_COLUMNS_WITH_DERIVED = [
-    *_ACTOR_COLUMNS_WITH_FLAGS,
+_PATIENT_PROPERTIES_WITH_DERIVED = [
+    *_PATIENT_PROPERTIES,
     prop_column(
         "prop__birth_date", "VARCHAR", history_tracked=False, temporal_class="constant"
     ),
@@ -106,14 +95,21 @@ _ACTOR_COLUMNS_WITH_DERIVED = [
     ),
 ]
 
-_SCD2_SOURCE_TABLE = "records__actor"
+# Values of the derived-mode sources, shared by every derived-mode emit row.
+_DERIVED_SOURCE_VALUES = {
+    "prop__birth_date": "1990-05-12",
+    "prop__admitted_at_str": "2024-06-01 08:30:00",
+    "prop__region": "north",
+}
+
+_SCD2_SOURCE_TABLE = "records__patient"
 _SCD2_TABLE_LABEL = "dim_patient"
 
 
 def _scd2_column_expr_sidecar() -> Sidecar:
     """Sidecar for build_scd2_column_expr_flag unit tests: prop__ columns
     across the DuckDB types the tracked-path CAST wrapping exercises, plus
-    the untracked derived-mode sources _ACTOR_COLUMNS_WITH_DERIVED adds."""
+    the untracked derived-mode sources _PATIENT_PROPERTIES_WITH_DERIVED adds."""
     raw: dict = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "types": {},
@@ -124,9 +120,16 @@ def _scd2_column_expr_sidecar() -> Sidecar:
             {
                 "name": _SCD2_SOURCE_TABLE,
                 "category": "records",
-                "record_kind": "actor",
+                "record_kind": "patient",
                 "columns": [
-                    *_ACTOR_COLUMNS_WITH_DERIVED,
+                    identity_column("fork_path", "VARCHAR"),
+                    identity_column("record_id", "VARCHAR"),
+                    {"name": "created_sim_time", "type": "BIGINT"},
+                    {"name": "active", "type": "BOOLEAN"},
+                    {"name": "deactivated_at", "type": "BIGINT"},
+                    {"name": "last_mutation_sim_time", "type": "BIGINT"},
+                    identity_column("record_index", "BIGINT"),
+                    *_PATIENT_PROPERTIES_WITH_DERIVED,
                     prop_column(
                         "prop__surgical_referred",
                         "BOOLEAN",
@@ -147,7 +150,7 @@ def _make_scd2_table_decl(name: str = "dim_patient") -> TableDecl:
         name=name,
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="actor"),
+        source=SourceDecl(grain="records", kind="patient"),
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -186,7 +189,7 @@ def _make_scd2_table_decl_elected(
         name=name,
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="actor"),
+        source=SourceDecl(grain="records", kind="patient"),
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -209,53 +212,62 @@ def _make_scd2_table_decl_elected(
     )
 
 
+def _patient_row(
+    record_id: str,
+    record_index: int,
+    created: int,
+    last_mutation: int,
+    name: str,
+    status: str,
+    admission_count: int,
+) -> dict[str, object]:
+    """One listed, active records__patient row on the trunk."""
+    return {
+        **structural_row(
+            record_id, record_index, created, last_mutation, "listed", None
+        ),
+        "prop__name": name,
+        "prop__status": status,
+        "prop__admission_count": admission_count,
+    }
+
+
+def _status(record_id: str, sim_time: int, value: str) -> dict[str, object]:
+    """One patient status history row."""
+    return history_row("patient", record_id, "status", sim_time, value)
+
+
 def _build_scd2_emit(
     tmp_path: Path,
-    actor_columns: list[dict],
-    actor_rows: list[tuple],
-    history_rows: list[tuple],
+    properties: list[dict[str, object]],
+    patient_rows: list[dict[str, object]],
+    history_rows: list[dict[str, object]],
 ) -> Path:
-    """Build a test emit for SCD-2 tests.
+    """Build a test emit for SCD-2 tests: one listed dimension type `patient`.
 
     Args:
         tmp_path: Directory for the emit.
-        actor_columns: Column specs for records__actor (must have flags).
-        actor_rows: List of tuples to insert into records__actor.
-        history_rows: List of tuples to insert into history.
+        properties: The patient type's prop__ columns (must have flags).
+        patient_rows: Rows of records__patient.
+        history_rows: Rows of history.
 
     Returns:
         tmp_path.
     """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_create_ddl("records__actor", actor_columns))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-
-    for row in actor_rows:
-        placeholders = ", ".join(["?"] * len(row))
-        conn.execute(
-            f'INSERT INTO "records__actor" VALUES ({placeholders})',
-            list(row),
-        )
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor",
-                "records",
-                actor_columns,
-                len(actor_rows),
-                record_kind="actor",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, len(history_rows)),
+        types=[
+            TypeDecl(
+                name="patient",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                properties=tuple(properties),
+            )
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
+        rows={"records__patient": patient_rows, "history": history_rows},
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
+        ],
     )
     return tmp_path
 
@@ -267,17 +279,17 @@ def _build_scd2_emit(
 
 def test_n_versions_from_n_change_points(tmp_path: Path) -> None:
     """A record with N distinct tracked sim_times reconstructs to N versions."""
-    # actor a001 has status change at t=10, t=20, t=30 → 3 versions
+    # patient a001 has status change at t=10, t=20, t=30 → 3 versions
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[
-            ("trunk", "a001", 0, True, None, 30, 0, "Alice", "discharged", 3),
+        _PATIENT_PROPERTIES,
+        patient_rows=[
+            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
         ],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "under_treatment"),
-            ("trunk", "actor", "a001", "status", 30, "discharged"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "under_treatment"),
+            _status("a001", 30, "discharged"),
         ],
     )
 
@@ -306,14 +318,14 @@ def test_valid_from_to_windowing(tmp_path: Path) -> None:
     """valid_from equals change sim_time; valid_to equals LEAD(sim_time); last is NULL."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[
-            ("trunk", "a001", 0, True, None, 30, 0, "Alice", "discharged", 3),
+        _PATIENT_PROPERTIES,
+        patient_rows=[
+            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
         ],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "under_treatment"),
-            ("trunk", "actor", "a001", "status", 30, "discharged"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "under_treatment"),
+            _status("a001", 30, "discharged"),
         ],
     )
 
@@ -343,14 +355,14 @@ def test_tracked_column_takes_per_version_value(tmp_path: Path) -> None:
     """A tracked column takes the most-recent history.value at or before version start."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[
-            ("trunk", "a001", 0, True, None, 30, 0, "Alice", "discharged", 3),
+        _PATIENT_PROPERTIES,
+        patient_rows=[
+            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
         ],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "under_treatment"),
-            ("trunk", "actor", "a001", "status", 30, "discharged"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "under_treatment"),
+            _status("a001", 30, "discharged"),
         ],
     )
 
@@ -375,14 +387,14 @@ def test_static_column_constant_across_versions(tmp_path: Path) -> None:
     """A static column (history_tracked: false) is constant across all versions."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[
-            ("trunk", "a001", 0, True, None, 30, 0, "Alice", "discharged", 3),
+        _PATIENT_PROPERTIES,
+        patient_rows=[
+            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
         ],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "under_treatment"),
-            ("trunk", "actor", "a001", "status", 30, "discharged"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "under_treatment"),
+            _status("a001", 30, "discharged"),
         ],
     )
 
@@ -413,13 +425,13 @@ def test_flag_authoritative_tracked_but_unchanged_single_version(
     # but admission_count appears as the snapshot value across that single version
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[
-            ("trunk", "a001", 0, True, None, 10, 0, "Alice", "admitted", 1),
+        _PATIENT_PROPERTIES,
+        patient_rows=[
+            _patient_row("a001", 0, 0, 10, "Alice", "admitted", 1),
         ],
         history_rows=[
             # Only status changes; admission_count never changes
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
+            _status("a001", 10, "admitted"),
         ],
     )
 
@@ -450,13 +462,13 @@ def test_projection_introduced_column_never_tracked(tmp_path: Path) -> None:
     # record_id is not a prop__ column → always static (direct projection)
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[
-            ("trunk", "a001", 0, True, None, 30, 0, "Alice", "discharged", 3),
+        _PATIENT_PROPERTIES,
+        patient_rows=[
+            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
         ],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "under_treatment"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "under_treatment"),
         ],
     )
 
@@ -482,15 +494,15 @@ def test_total_order_by_record_id_valid_from(tmp_path: Path) -> None:
     """SCD-2 output carries total ORDER BY (record_id, version_start)."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[
-            ("trunk", "a001", 0, True, None, 20, 0, "Alice", "discharged", 2),
-            ("trunk", "a002", 0, True, None, 10, 1, "Bob", "admitted", 1),
+        _PATIENT_PROPERTIES,
+        patient_rows=[
+            _patient_row("a001", 0, 0, 20, "Alice", "discharged", 2),
+            _patient_row("a002", 1, 0, 10, "Bob", "admitted", 1),
         ],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "discharged"),
-            ("trunk", "actor", "a002", "status", 10, "admitted"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "discharged"),
+            _status("a002", 10, "admitted"),
         ],
     )
 
@@ -516,9 +528,9 @@ def test_build_twice_yields_identical_sql(tmp_path: Path) -> None:
     """Building query specs twice yields identical SQL."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[("trunk", "a001", 0, True, None, 10, 0, "Alice", "admitted", 1)],
-        history_rows=[("trunk", "actor", "a001", "status", 10, "admitted")],
+        _PATIENT_PROPERTIES,
+        patient_rows=[_patient_row("a001", 0, 0, 10, "Alice", "admitted", 1)],
+        history_rows=[_status("a001", 10, "admitted")],
     )
 
     with open_emit(emit_dir) as emit:
@@ -550,7 +562,7 @@ def test_build_twice_yields_identical_sql(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _make_sidecar_with_flags(kind: str = "actor") -> Sidecar:
+def _make_sidecar_with_flags(kind: str = "patient") -> Sidecar:
     """Build a minimal Sidecar with history_tracked flags."""
     raw: dict = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
@@ -579,7 +591,7 @@ def _make_sidecar_with_flags(kind: str = "actor") -> Sidecar:
     return Sidecar.from_raw(raw)
 
 
-def _make_sidecar_no_flags(kind: str = "actor") -> Sidecar:
+def _make_sidecar_no_flags(kind: str = "patient") -> Sidecar:
     """Build a minimal Sidecar without history_tracked flags."""
     raw: dict = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
@@ -610,7 +622,7 @@ def test_scd2_needs_history_raises_missing_valid_from_key(tmp_path: Path) -> Non
         name="dim_patient",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="actor"),
+        source=SourceDecl(grain="records", kind="patient"),
         key=["id"],  # valid_from NOT in key
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -621,7 +633,7 @@ def test_scd2_needs_history_raises_missing_valid_from_key(tmp_path: Path) -> Non
     sidecar = _make_sidecar_with_flags()
 
     with pytest.raises(ExportError, match="scd type2 table 'dim_patient' needs"):
-        check_scd2_needs_history(table_decl, "records__actor", sidecar)
+        check_scd2_needs_history(table_decl, "records__patient", sidecar)
 
 
 def test_scd2_needs_history_raises_no_tracked_column(tmp_path: Path) -> None:
@@ -635,9 +647,9 @@ def test_scd2_needs_history_raises_no_tracked_column(tmp_path: Path) -> None:
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
         "tables": [
             {
-                "name": "records__actor",
+                "name": "records__patient",
                 "category": "records",
-                "record_kind": "actor",
+                "record_kind": "patient",
                 "columns": [
                     identity_column("fork_path", "VARCHAR"),
                     identity_column("record_id", "VARCHAR"),
@@ -652,7 +664,7 @@ def test_scd2_needs_history_raises_no_tracked_column(tmp_path: Path) -> None:
         name="dim_patient",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="actor"),
+        source=SourceDecl(grain="records", kind="patient"),
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -662,7 +674,7 @@ def test_scd2_needs_history_raises_no_tracked_column(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ExportError, match="scd type2 table 'dim_patient' needs"):
-        check_scd2_needs_history(table_decl, "records__actor", sidecar)
+        check_scd2_needs_history(table_decl, "records__patient", sidecar)
 
 
 def test_scd2_needs_history_passes_valid_config() -> None:
@@ -670,7 +682,7 @@ def test_scd2_needs_history_passes_valid_config() -> None:
     table_decl = _make_scd2_table_decl()
     sidecar = _make_sidecar_with_flags()
     # Should not raise
-    check_scd2_needs_history(table_decl, "records__actor", sidecar)
+    check_scd2_needs_history(table_decl, "records__patient", sidecar)
 
 
 def test_scd2_needs_history_refuses_flag_absent_emit() -> None:
@@ -678,7 +690,7 @@ def test_scd2_needs_history_refuses_flag_absent_emit() -> None:
     table_decl = _make_scd2_table_decl()
     sidecar = _make_sidecar_no_flags()
     with pytest.raises(ExportError, match="re-emit with history_tracked"):
-        check_scd2_needs_history(table_decl, "records__actor", sidecar)
+        check_scd2_needs_history(table_decl, "records__patient", sidecar)
 
 
 # ---------------------------------------------------------------------------
@@ -692,15 +704,15 @@ def test_multiple_records_multiple_versions(tmp_path: Path) -> None:
     # a002: 1 version (status changes at t=15)
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[
-            ("trunk", "a001", 0, True, None, 20, 0, "Alice", "discharged", 2),
-            ("trunk", "a002", 0, True, None, 15, 1, "Bob", "admitted", 1),
+        _PATIENT_PROPERTIES,
+        patient_rows=[
+            _patient_row("a001", 0, 0, 20, "Alice", "discharged", 2),
+            _patient_row("a002", 1, 0, 15, "Bob", "admitted", 1),
         ],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "discharged"),
-            ("trunk", "actor", "a002", "status", 15, "admitted"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "discharged"),
+            _status("a002", 15, "admitted"),
         ],
     )
 
@@ -739,9 +751,9 @@ def test_scd_window_open_interval_valid_to_null_under_every_election(
     date, time, and timestamptz alike."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[("trunk", "a001", 0, True, None, 10, 0, "Alice", "admitted", 1)],
-        history_rows=[("trunk", "actor", "a001", "status", 10, "admitted")],
+        _PATIENT_PROPERTIES,
+        patient_rows=[_patient_row("a001", 0, 0, 10, "Alice", "admitted", 1)],
+        history_rows=[_status("a001", 10, "admitted")],
     )
     anchor = EffectiveAnchor(
         start_instant=datetime.fromisoformat("2024-06-01T00:00:00+00:00"),
@@ -773,12 +785,12 @@ def test_scd_window_date_grained_same_day_versions_collapse(tmp_path: Path) -> N
     t3 = 108_000_000_000_000  # +30h -> 2024-06-02 06:00 UTC (next day)
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[("trunk", "a001", 0, True, None, t3, 0, "Alice", "discharged", 3)],
+        _PATIENT_PROPERTIES,
+        patient_rows=[_patient_row("a001", 0, 0, t3, "Alice", "discharged", 3)],
         history_rows=[
-            ("trunk", "actor", "a001", "status", t1, "admitted"),
-            ("trunk", "actor", "a001", "status", t2, "under_treatment"),
-            ("trunk", "actor", "a001", "status", t3, "discharged"),
+            _status("a001", t1, "admitted"),
+            _status("a001", t2, "under_treatment"),
+            _status("a001", t3, "discharged"),
         ],
     )
     anchor = EffectiveAnchor(
@@ -836,14 +848,14 @@ def test_scd_window_bare_literal_unchanged_by_election_grammar(tmp_path: Path) -
     `timestamp` rendering, unaffected by the new election grammar."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[
-            ("trunk", "a001", 0, True, None, 30, 0, "Alice", "discharged", 3),
+        _PATIENT_PROPERTIES,
+        patient_rows=[
+            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
         ],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "under_treatment"),
-            ("trunk", "actor", "a001", "status", 30, "discharged"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "under_treatment"),
+            _status("a001", 30, "discharged"),
         ],
     )
     with open_emit(emit_dir) as emit:
@@ -990,27 +1002,16 @@ def test_derived_date_parse_untracked_exports_date_constant_across_versions(
     column on a type2 dim, constant across one record's version rows."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_DERIVED,
-        actor_rows=[
-            (
-                "trunk",
-                "a001",
-                0,
-                True,
-                None,
-                20,
-                0,
-                "Alice",
-                "discharged",
-                2,
-                "1990-05-12",
-                "2024-06-01 08:30:00",
-                "north",
-            ),
+        _PATIENT_PROPERTIES_WITH_DERIVED,
+        patient_rows=[
+            {
+                **_patient_row("a001", 0, 0, 20, "Alice", "discharged", 2),
+                **_DERIVED_SOURCE_VALUES,
+            },
         ],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "discharged"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "discharged"),
         ],
     )
     table_decl = _make_scd2_table_decl_with(
@@ -1046,25 +1047,14 @@ def test_derived_date_parse_datetime_format_exports_timestamp_on_type2_dim(
     type2 dim (composes Phase 1)."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_DERIVED,
-        actor_rows=[
-            (
-                "trunk",
-                "a001",
-                0,
-                True,
-                None,
-                10,
-                0,
-                "Alice",
-                "admitted",
-                1,
-                "1990-05-12",
-                "2024-06-01 08:30:00",
-                "north",
-            ),
+        _PATIENT_PROPERTIES_WITH_DERIVED,
+        patient_rows=[
+            {
+                **_patient_row("a001", 0, 0, 10, "Alice", "admitted", 1),
+                **_DERIVED_SOURCE_VALUES,
+            },
         ],
-        history_rows=[("trunk", "actor", "a001", "status", 10, "admitted")],
+        history_rows=[_status("a001", 10, "admitted")],
     )
     table_decl = _make_scd2_table_decl_with(
         ColumnDecl(
@@ -1103,27 +1093,18 @@ def test_derived_timestamp_elected_with_anchor_constant_across_versions(
     version row; identical value across versions."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_DERIVED,
-        actor_rows=[
-            (
-                "trunk",
-                "a001",
-                3_600_000_000_000,
-                True,
-                None,
-                20,
-                0,
-                "Alice",
-                "discharged",
-                2,
-                "1990-05-12",
-                "2024-06-01 08:30:00",
-                "north",
-            ),
+        _PATIENT_PROPERTIES_WITH_DERIVED,
+        patient_rows=[
+            {
+                **_patient_row(
+                    "a001", 0, 3_600_000_000_000, 20, "Alice", "discharged", 2
+                ),
+                **_DERIVED_SOURCE_VALUES,
+            },
         ],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "discharged"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "discharged"),
         ],
     )
     table_decl = _make_scd2_table_decl_with(
@@ -1161,25 +1142,16 @@ def test_derived_timestamp_default_unelected_no_anchor_renders_raw_ns(
     ns integer."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_DERIVED,
-        actor_rows=[
-            (
-                "trunk",
-                "a001",
-                3_600_000_000_000,
-                True,
-                None,
-                10,
-                0,
-                "Alice",
-                "admitted",
-                1,
-                "1990-05-12",
-                "2024-06-01 08:30:00",
-                "north",
-            ),
+        _PATIENT_PROPERTIES_WITH_DERIVED,
+        patient_rows=[
+            {
+                **_patient_row(
+                    "a001", 0, 3_600_000_000_000, 10, "Alice", "admitted", 1
+                ),
+                **_DERIVED_SOURCE_VALUES,
+            },
         ],
-        history_rows=[("trunk", "actor", "a001", "status", 10, "admitted")],
+        history_rows=[_status("a001", 10, "admitted")],
     )
     table_decl = _make_scd2_table_decl_with(
         ColumnDecl(
@@ -1210,27 +1182,16 @@ def test_derived_value_map_untracked_exports_typed_case_constant_across_versions
     value, constant across versions."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_DERIVED,
-        actor_rows=[
-            (
-                "trunk",
-                "a001",
-                0,
-                True,
-                None,
-                20,
-                0,
-                "Alice",
-                "discharged",
-                2,
-                "1990-05-12",
-                "2024-06-01 08:30:00",
-                "north",
-            ),
+        _PATIENT_PROPERTIES_WITH_DERIVED,
+        patient_rows=[
+            {
+                **_patient_row("a001", 0, 0, 20, "Alice", "discharged", 2),
+                **_DERIVED_SOURCE_VALUES,
+            },
         ],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "discharged"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "discharged"),
         ],
     )
     table_decl = _make_scd2_table_decl_with(
@@ -1324,9 +1285,9 @@ def test_build_scd2_sql_flag_path_uses_cast_for_bigint(tmp_path: Path) -> None:
     """build_scd2_sql with BIGINT tracked column emits CAST(... AS BIGINT) in SQL."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[("trunk", "a001", 0, True, None, 10, 0, "Alice", "admitted", 1)],
-        history_rows=[("trunk", "actor", "a001", "status", 10, "admitted")],
+        _PATIENT_PROPERTIES,
+        patient_rows=[_patient_row("a001", 0, 0, 10, "Alice", "admitted", 1)],
+        history_rows=[_status("a001", 10, "admitted")],
     )
     with open_emit(emit_dir) as emit:
         config = _make_config(_make_scd2_table_decl())
@@ -1350,13 +1311,13 @@ def test_scd2_bigint_column_execution_succeeds(tmp_path: Path) -> None:
     """SCD-2 query with BIGINT tracked column executes without error."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[("trunk", "a001", 0, True, None, 20, 0, "Alice", "discharged", 3)],
+        _PATIENT_PROPERTIES,
+        patient_rows=[_patient_row("a001", 0, 0, 20, "Alice", "discharged", 3)],
         history_rows=[
-            ("trunk", "actor", "a001", "status", 10, "admitted"),
-            ("trunk", "actor", "a001", "status", 20, "discharged"),
-            ("trunk", "actor", "a001", "admission_count", 10, "1"),
-            ("trunk", "actor", "a001", "admission_count", 20, "3"),
+            _status("a001", 10, "admitted"),
+            _status("a001", 20, "discharged"),
+            history_row("patient", "a001", "admission_count", 10, "1"),
+            history_row("patient", "a001", "admission_count", 20, "3"),
         ],
     )
     with open_emit(emit_dir) as emit:
@@ -1389,9 +1350,9 @@ def test_build_scd2_sql_no_tracked_props_yields_empty_filter() -> None:
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
         "tables": [
             {
-                "name": "records__actor",
+                "name": "records__patient",
                 "category": "records",
-                "record_kind": "actor",
+                "record_kind": "patient",
                 "columns": [
                     identity_column("fork_path", "VARCHAR"),
                     identity_column("record_id", "VARCHAR"),
@@ -1404,7 +1365,9 @@ def test_build_scd2_sql_no_tracked_props_yields_empty_filter() -> None:
     sidecar = Sidecar.from_raw(raw)
     table_decl = _make_scd2_table_decl()
 
-    sql = build_scd2_sql(table_decl, "records__actor", sidecar, None, fork_path="trunk")
+    sql = build_scd2_sql(
+        table_decl, "records__patient", sidecar, None, fork_path="trunk"
+    )
     # When no props are tracked, the versioned-intervals derivation sources FROM ()
     # (empty union) → no version rows; the derivation is still composed in the SQL.
     assert "_versions" in sql
@@ -1415,9 +1378,9 @@ def test_scd2_sql_embeds_versioned_intervals_derivation(tmp_path: Path) -> None:
     """Generated SQL embeds the versioned-intervals derivation (no raw FROM history)."""
     emit_dir = _build_scd2_emit(
         tmp_path,
-        _ACTOR_COLUMNS_WITH_FLAGS,
-        actor_rows=[("trunk", "a001", 0, True, None, 10, 0, "Alice", "admitted", 1)],
-        history_rows=[("trunk", "actor", "a001", "status", 10, "admitted")],
+        _PATIENT_PROPERTIES,
+        patient_rows=[_patient_row("a001", 0, 0, 10, "Alice", "admitted", 1)],
+        history_rows=[_status("a001", 10, "admitted")],
     )
     with open_emit(emit_dir) as emit:
         config = _make_config(_make_scd2_table_decl())

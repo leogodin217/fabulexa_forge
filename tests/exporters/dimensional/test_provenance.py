@@ -18,13 +18,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-import duckdb
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, prop_column, write_emit
+from _support.sidecar_builder import (
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    reference_columns,
+    write_emit,
+)
 
-from exporters._emit_fixtures import _create_ddl, _table_spec
-from exporters.base._base_fixtures import build_base_test_emit
-from exporters.source._source_fixtures import build_source_test_emit
 from fabulexa_forge.anchor import EffectiveAnchor, resolve_effective_anchor
 from fabulexa_forge.config.models import (
     ColumnDecl,
@@ -61,78 +65,50 @@ _ANCHOR = EffectiveAnchor(
 )
 
 # ---------------------------------------------------------------------------
-# Fixture emit: team / actor (+ a status change) / tick_decision
+# Fixture emit: team / clinician (+ a status change) / engine__decision
 # ---------------------------------------------------------------------------
 
-_TEAM_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__team_name", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
 
-_ACTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__full_name", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-    prop_column(
-        "prop__team_id",
-        "VARCHAR",
-        references="team",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
-    identity_column("ref_index__team_id", "BIGINT"),
-]
+def _constant_property(name: str) -> dict[str, object]:
+    """An untracked, constant-class VARCHAR author property column."""
+    return prop_column(
+        f"prop__{name}", "VARCHAR", history_tracked=False, temporal_class="constant"
+    )
 
-_DECISION_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__journey_id", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__decision_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
-]
 
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+_TEAM = TypeDecl(
+    name="team",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(_constant_property("team_name"),),
+)
+
+_CLINICIAN = TypeDecl(
+    name="clinician",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        _constant_property("full_name"),
+        prop_column(
+            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
+        *reference_columns(
+            "team_id", "team", history_tracked=False, temporal_class="constant"
+        ),
+    ),
+)
+
+_DECISION = EngineKindDecl(
+    name="engine__decision",
+    role="fact",
+    description="A decision taken on a journey",
+    columns=(_constant_property("journey_id"), _constant_property("decision_type")),
+)
 
 
 def _build_provenance_emit(tmp_path: Path) -> Path:
-    """Build a fixture emit: one team, one actor with a tracked status
-    change, and two tick_decisions in the same journey.
+    """Build a fixture emit: one team, one clinician with a tracked status
+    change, and two engine__decision rows in the same journey.
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -140,73 +116,52 @@ def _build_provenance_emit(tmp_path: Path) -> Path:
     Returns:
         tmp_path (the emit directory).
     """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_create_ddl("records__team", _TEAM_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__team" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "t1", 0, True, None, 0, 0, "Cardiology"],
-    )
-
-    conn.execute(_create_ddl("records__actor", _ACTOR_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [
-            "trunk",
-            "a1",
-            10,
-            True,
-            None,
-            25,
-            0,
-            "Dr. Smith",
-            "under_treatment",
-            "t1",
-            0,
-        ],
-    )
-
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "actor", "a1", "status", 15, "admitted"],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "actor", "a1", "status", 25, "under_treatment"],
-    )
-
-    conn.execute(_create_ddl("records__tick_decision", _DECISION_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__tick_decision" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "d1", 100, True, None, 100, 0, "j1", "arrival"],
-    )
-    conn.execute(
-        'INSERT INTO "records__tick_decision" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "d2", 145, True, None, 145, 1, "j1", "triage"],
-    )
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__team", "records", _TEAM_COLUMNS, 1, record_kind="team"
-            ),
-            _table_spec(
-                "records__actor", "records", _ACTOR_COLUMNS, 1, record_kind="actor"
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 2),
-            _table_spec(
-                "records__tick_decision",
-                "records",
-                _DECISION_COLUMNS,
-                2,
-                record_kind="tick_decision",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
+        types=(_TEAM, _CLINICIAN),
+        engine_kinds=(_DECISION,),
+        rows={
+            "records__team": [
+                {
+                    **structural_row("t1", 0, 0, 0, "listed", None),
+                    "prop__team_name": "Cardiology",
+                }
+            ],
+            "records__clinician": [
+                {
+                    **structural_row("a1", 0, 10, 25, "listed", None),
+                    "prop__full_name": "Dr. Smith",
+                    "prop__status": "under_treatment",
+                    "prop__team_id": "t1",
+                    "ref_index__team_id": 0,
+                }
+            ],
+            "records__engine__decision": [
+                {
+                    **structural_row("d1", 0, 100, 100, "engine", None),
+                    "prop__journey_id": "j1",
+                    "prop__decision_type": "arrival",
+                },
+                {
+                    **structural_row("d2", 1, 145, 145, "engine", None),
+                    "prop__journey_id": "j1",
+                    "prop__decision_type": "triage",
+                },
+            ],
+            "history": [
+                history_row("clinician", "a1", "status", 15, "admitted"),
+                history_row("clinician", "a1", "status", 25, "under_treatment"),
+            ],
+        },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""},
+        ),
+        extra={
+            "runtime": {
+                "timezone": "UTC",
+                "start_datetime": "2024-01-01T00:00:00+00:00",
+            }
+        },
     )
     return tmp_path
 
@@ -216,17 +171,17 @@ def _build_provenance_emit(tmp_path: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def _dim_actor_table_decl() -> TableDecl:
-    """dim_actor (type1): from, correlation (rename), derived: timestamp,
+def _dim_clinician_table_decl() -> TableDecl:
+    """dim_clinician (type1): from, correlation (rename), derived: timestamp,
     and lookup column modes -- every column faithfully carried."""
     return TableDecl(
-        name="dim_actor",
+        name="dim_clinician",
         role="dim",
         scd="type1",
-        source=SourceDecl(grain="records", kind="actor"),
-        key=["actor_id"],
+        source=SourceDecl(grain="records", kind="clinician"),
+        key=["clinician_id"],
         columns=[
-            ColumnDecl(name="actor_id", **{"from": "record_id"}),
+            ColumnDecl(name="clinician_id", **{"from": "record_id"}),
             ColumnDecl(name="display_name", correlation="prop__full_name"),
             ColumnDecl(
                 name="joined_at",
@@ -240,14 +195,14 @@ def _dim_actor_table_decl() -> TableDecl:
     )
 
 
-def _dim_actor_scd_table_decl() -> TableDecl:
-    """dim_actor_scd (type2): carried id/status plus computed SCD-2
+def _dim_clinician_scd_table_decl() -> TableDecl:
+    """dim_clinician_scd (type2): carried id/status plus computed SCD-2
     valid_from/valid_to bounds."""
     return TableDecl(
-        name="dim_actor_scd",
+        name="dim_clinician_scd",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="actor"),
+        source=SourceDecl(grain="records", kind="clinician"),
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -263,7 +218,7 @@ def _fact_decision_table_decl() -> TableDecl:
     return TableDecl(
         name="fact_decision",
         role="fact",
-        source=SourceDecl(grain="records", kind="tick_decision"),
+        source=SourceDecl(grain="records", kind="engine__decision"),
         key=["decision_id"],
         columns=[
             ColumnDecl(name="decision_id", **{"from": "record_id"}),
@@ -331,10 +286,10 @@ def test_dim_pass_through_column_carries_source(tmp_path: Path) -> None:
     """A `from` column stamps (records__<kind>, <source column>)."""
     emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        specs = _compile_specs(emit, _build_config(_dim_actor_table_decl()))
+        specs = _compile_specs(emit, _build_config(_dim_clinician_table_decl()))
 
-    assert specs["dim_actor"].provenance["actor_id"] == ColumnProvenance(
-        source_table="records__actor", source_column="record_id"
+    assert specs["dim_clinician"].provenance["clinician_id"] == ColumnProvenance(
+        source_table="records__clinician", source_column="record_id"
     )
 
 
@@ -342,10 +297,10 @@ def test_renamed_column_keyed_by_output_name(tmp_path: Path) -> None:
     """A `correlation` (rename) column's entry keys on the output name."""
     emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        specs = _compile_specs(emit, _build_config(_dim_actor_table_decl()))
+        specs = _compile_specs(emit, _build_config(_dim_clinician_table_decl()))
 
-    assert specs["dim_actor"].provenance["display_name"] == ColumnProvenance(
-        source_table="records__actor", source_column="prop__full_name"
+    assert specs["dim_clinician"].provenance["display_name"] == ColumnProvenance(
+        source_table="records__clinician", source_column="prop__full_name"
     )
 
 
@@ -354,9 +309,9 @@ def test_lookup_column_carries_looked_up_source(tmp_path: Path) -> None:
     column) -- not the grain's source table."""
     emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        specs = _compile_specs(emit, _build_config(_dim_actor_table_decl()))
+        specs = _compile_specs(emit, _build_config(_dim_clinician_table_decl()))
 
-    assert specs["dim_actor"].provenance["team_name"] == ColumnProvenance(
+    assert specs["dim_clinician"].provenance["team_name"] == ColumnProvenance(
         source_table="records__team", source_column="prop__team_name"
     )
 
@@ -365,10 +320,10 @@ def test_temporal_rendered_column_keeps_provenance_entry(tmp_path: Path) -> None
     """A `derived: timestamp` column still stamps its source column."""
     emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        specs = _compile_specs(emit, _build_config(_dim_actor_table_decl()))
+        specs = _compile_specs(emit, _build_config(_dim_clinician_table_decl()))
 
-    assert specs["dim_actor"].provenance["joined_at"] == ColumnProvenance(
-        source_table="records__actor", source_column="created_sim_time"
+    assert specs["dim_clinician"].provenance["joined_at"] == ColumnProvenance(
+        source_table="records__clinician", source_column="created_sim_time"
     )
 
 
@@ -376,11 +331,11 @@ def test_dim_key_column_stamped_like_any_carried_column(tmp_path: Path) -> None:
     """A dim's declared `key` column is an ordinary carried column -- the
     key list narrows nothing about which columns get a provenance entry."""
     emit_dir = _build_provenance_emit(tmp_path)
-    table_decl = _dim_actor_table_decl()
+    table_decl = _dim_clinician_table_decl()
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, _build_config(table_decl))
 
-    assert set(table_decl.key) <= specs["dim_actor"].provenance.keys()
+    assert set(table_decl.key) <= specs["dim_clinician"].provenance.keys()
 
 
 def test_scd2_valid_from_valid_to_have_no_entry(tmp_path: Path) -> None:
@@ -388,16 +343,16 @@ def test_scd2_valid_from_valid_to_have_no_entry(tmp_path: Path) -> None:
     the carried id/status columns still stamp."""
     emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        specs = _compile_specs(emit, _build_config(_dim_actor_scd_table_decl()))
+        specs = _compile_specs(emit, _build_config(_dim_clinician_scd_table_decl()))
 
-    provenance = specs["dim_actor_scd"].provenance
+    provenance = specs["dim_clinician_scd"].provenance
     assert "valid_from" not in provenance
     assert "valid_to" not in provenance
     assert provenance["id"] == ColumnProvenance(
-        source_table="records__actor", source_column="record_id"
+        source_table="records__clinician", source_column="record_id"
     )
     assert provenance["status"] == ColumnProvenance(
-        source_table="records__actor", source_column="prop__status"
+        source_table="records__clinician", source_column="prop__status"
     )
 
 
@@ -407,10 +362,10 @@ def test_date_ref_bound_shape_has_no_provenance_entry(tmp_path: Path) -> None:
     status columns still stamp as before."""
     emit_dir = _build_provenance_emit(tmp_path)
     table_decl = TableDecl(
-        name="dim_actor_scd",
+        name="dim_clinician_scd",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="actor"),
+        source=SourceDecl(grain="records", kind="clinician"),
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -427,15 +382,15 @@ def test_date_ref_bound_shape_has_no_provenance_entry(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, _build_config(table_decl), anchor=_ANCHOR)
 
-    provenance = specs["dim_actor_scd"].provenance
+    provenance = specs["dim_clinician_scd"].provenance
     assert "valid_from" not in provenance
     assert "valid_from_key" not in provenance
     assert "valid_to_key" not in provenance
     assert provenance["id"] == ColumnProvenance(
-        source_table="records__actor", source_column="record_id"
+        source_table="records__clinician", source_column="record_id"
     )
     assert provenance["status"] == ColumnProvenance(
-        source_table="records__actor", source_column="prop__status"
+        source_table="records__clinician", source_column="prop__status"
     )
 
 
@@ -448,13 +403,13 @@ def test_fact_grain_columns_carried_computed_columns_absent(tmp_path: Path) -> N
 
     provenance = specs["fact_decision"].provenance
     assert provenance["decision_id"] == ColumnProvenance(
-        source_table="records__tick_decision", source_column="record_id"
+        source_table="records__engine__decision", source_column="record_id"
     )
     assert provenance["journey_id"] == ColumnProvenance(
-        source_table="records__tick_decision", source_column="prop__journey_id"
+        source_table="records__engine__decision", source_column="prop__journey_id"
     )
     assert provenance["changed_at"] == ColumnProvenance(
-        source_table="records__tick_decision", source_column="last_mutation_sim_time"
+        source_table="records__engine__decision", source_column="last_mutation_sim_time"
     )
     assert "seq" not in provenance
     assert "wait_minutes" not in provenance
@@ -468,7 +423,7 @@ def test_value_map_column_stamps_source_and_applied_map(tmp_path: Path) -> None:
     table_decl = TableDecl(
         name="fact_event",
         role="fact",
-        source=SourceDecl(grain="records", kind="tick_decision"),
+        source=SourceDecl(grain="records", kind="engine__decision"),
         key=["event_id"],
         columns=[
             ColumnDecl(name="event_id", **{"from": "record_id"}),
@@ -487,7 +442,7 @@ def test_value_map_column_stamps_source_and_applied_map(tmp_path: Path) -> None:
         specs = _compile_specs(emit, _build_config(table_decl))
 
     assert specs["fact_event"].provenance["event_type"] == ColumnProvenance(
-        source_table="records__tick_decision",
+        source_table="records__engine__decision",
         source_column="prop__decision_type",
         value_map=(("arrival", "patient_arrived"), ("triage", "triaged")),
     )
@@ -503,7 +458,7 @@ def test_kind_values_empty_on_every_dimensional_spec(tmp_path: Path) -> None:
     stays empty on every compiled spec (a pinned fact, not a default left to
     chance)."""
     emit_dir = _build_provenance_emit(tmp_path)
-    config = _build_config(_dim_actor_table_decl(), _fact_decision_table_decl())
+    config = _build_config(_dim_clinician_table_decl(), _fact_decision_table_decl())
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, config)
 
@@ -523,16 +478,16 @@ def test_dim_table_descriptions_stamped_for_entries_carrying_one(
     keyed by the entry's own output name -- no rename translation applies."""
     emit_dir = _build_provenance_emit(tmp_path)
     table_decl = TableDecl(
-        name="dim_actor",
+        name="dim_clinician",
         role="dim",
         scd="type1",
-        source=SourceDecl(grain="records", kind="actor"),
-        key=["actor_id"],
+        source=SourceDecl(grain="records", kind="clinician"),
+        key=["clinician_id"],
         columns=[
             ColumnDecl(
-                name="actor_id",
+                name="clinician_id",
                 **{"from": "record_id"},
-                description="The actor's identity.",
+                description="The clinician's identity.",
             ),
             ColumnDecl(name="display_name", correlation="prop__full_name"),
         ],
@@ -540,8 +495,8 @@ def test_dim_table_descriptions_stamped_for_entries_carrying_one(
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, _build_config(table_decl))
 
-    assert specs["dim_actor"].author_descriptions == {
-        "actor_id": "The actor's identity."
+    assert specs["dim_clinician"].author_descriptions == {
+        "clinician_id": "The clinician's identity."
     }
 
 
@@ -550,17 +505,17 @@ def test_dim_derived_and_null_column_description_stamped(tmp_path: Path) -> None
     stamp -- every column entry mode may carry one."""
     emit_dir = _build_provenance_emit(tmp_path)
     table_decl = TableDecl(
-        name="dim_actor",
+        name="dim_clinician",
         role="dim",
         scd="type1",
-        source=SourceDecl(grain="records", kind="actor"),
-        key=["actor_id"],
+        source=SourceDecl(grain="records", kind="clinician"),
+        key=["clinician_id"],
         columns=[
-            ColumnDecl(name="actor_id", **{"from": "record_id"}),
+            ColumnDecl(name="clinician_id", **{"from": "record_id"}),
             ColumnDecl(
                 name="joined_at",
                 derived=DerivedSpec(timestamp=TimestampSpec(source="created_sim_time")),
-                description="When the actor joined.",
+                description="When the clinician joined.",
             ),
             ColumnDecl(
                 name="placeholder",
@@ -572,8 +527,8 @@ def test_dim_derived_and_null_column_description_stamped(tmp_path: Path) -> None
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, _build_config(table_decl))
 
-    assert specs["dim_actor"].author_descriptions == {
-        "joined_at": "When the actor joined.",
+    assert specs["dim_clinician"].author_descriptions == {
+        "joined_at": "When the clinician joined.",
         "placeholder": "Reserved for future use.",
     }
 
@@ -582,9 +537,9 @@ def test_dim_table_with_no_descriptions_stamps_empty_map(tmp_path: Path) -> None
     """A table whose entries carry no `description` stamps an empty map."""
     emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        specs = _compile_specs(emit, _build_config(_dim_actor_table_decl()))
+        specs = _compile_specs(emit, _build_config(_dim_clinician_table_decl()))
 
-    assert specs["dim_actor"].author_descriptions == {}
+    assert specs["dim_clinician"].author_descriptions == {}
 
 
 # ---------------------------------------------------------------------------
@@ -597,34 +552,34 @@ def test_dim_described_table_stamps_declaration_prose(tmp_path: Path) -> None:
     `author_table_description` verbatim."""
     emit_dir = _build_provenance_emit(tmp_path)
     table_decl = TableDecl(
-        name="dim_actor",
+        name="dim_clinician",
         role="dim",
         scd="type1",
-        source=SourceDecl(grain="records", kind="actor"),
-        key=["actor_id"],
-        description="The actor dimension.",
-        columns=[ColumnDecl(name="actor_id", **{"from": "record_id"})],
+        source=SourceDecl(grain="records", kind="clinician"),
+        key=["clinician_id"],
+        description="The clinician dimension.",
+        columns=[ColumnDecl(name="clinician_id", **{"from": "record_id"})],
     )
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, _build_config(table_decl))
 
-    assert specs["dim_actor"].author_table_description == "The actor dimension."
+    assert specs["dim_clinician"].author_table_description == "The clinician dimension."
 
 
 def test_dim_undescribed_table_stamps_none(tmp_path: Path) -> None:
     """A table declaration with no `description` stamps `None`."""
     emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        specs = _compile_specs(emit, _build_config(_dim_actor_table_decl()))
+        specs = _compile_specs(emit, _build_config(_dim_clinician_table_decl()))
 
-    assert specs["dim_actor"].author_table_description is None
+    assert specs["dim_clinician"].author_table_description is None
 
 
 def test_dim_event_log_false_on_every_spec(tmp_path: Path) -> None:
     """Dimensional has no event log: `event_log` stays False on every
     compiled spec."""
     emit_dir = _build_provenance_emit(tmp_path)
-    config = _build_config(_dim_actor_table_decl(), _fact_decision_table_decl())
+    config = _build_config(_dim_clinician_table_decl(), _fact_decision_table_decl())
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, config)
 
@@ -636,7 +591,7 @@ def test_provenance_deterministic_across_compiles(tmp_path: Path) -> None:
     """Two compiles of the same plan against the same emit yield equal
     provenance maps."""
     emit_dir = _build_provenance_emit(tmp_path)
-    config = _build_config(_dim_actor_table_decl(), _fact_decision_table_decl())
+    config = _build_config(_dim_clinician_table_decl(), _fact_decision_table_decl())
 
     with open_emit(emit_dir) as emit:
         first = _compile_specs(emit, config)
@@ -658,13 +613,13 @@ def test_date_ref_instant_shape_stamps_source_provenance(tmp_path: Path) -> None
     explicit `derived: timestamp` election stamps."""
     emit_dir = _build_provenance_emit(tmp_path)
     table_decl = TableDecl(
-        name="dim_actor",
+        name="dim_clinician",
         role="dim",
         scd="type1",
-        source=SourceDecl(grain="records", kind="actor"),
-        key=["actor_id"],
+        source=SourceDecl(grain="records", kind="clinician"),
+        key=["clinician_id"],
         columns=[
-            ColumnDecl(name="actor_id", **{"from": "record_id"}),
+            ColumnDecl(name="clinician_id", **{"from": "record_id"}),
             ColumnDecl(
                 name="joined_date_key", date_ref=DateRefSpec(source="created_sim_time")
             ),
@@ -673,8 +628,8 @@ def test_date_ref_instant_shape_stamps_source_provenance(tmp_path: Path) -> None
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, _build_config(table_decl), anchor=_ANCHOR)
 
-    assert specs["dim_actor"].provenance["joined_date_key"] == ColumnProvenance(
-        source_table="records__actor", source_column="created_sim_time"
+    assert specs["dim_clinician"].provenance["joined_date_key"] == ColumnProvenance(
+        source_table="records__clinician", source_column="created_sim_time"
     )
 
 
@@ -683,13 +638,13 @@ def test_date_ref_parse_shape_stamps_source_provenance(tmp_path: Path) -> None:
     source table and `date_ref.from_` -- no anchor required."""
     emit_dir = _build_provenance_emit(tmp_path)
     table_decl = TableDecl(
-        name="dim_actor",
+        name="dim_clinician",
         role="dim",
         scd="type1",
-        source=SourceDecl(grain="records", kind="actor"),
-        key=["actor_id"],
+        source=SourceDecl(grain="records", kind="clinician"),
+        key=["clinician_id"],
         columns=[
-            ColumnDecl(name="actor_id", **{"from": "record_id"}),
+            ColumnDecl(name="clinician_id", **{"from": "record_id"}),
             ColumnDecl(
                 name="name_date_key",
                 date_ref=DateRefSpec(**{"from": "prop__full_name"}, format="%Y-%m-%d"),
@@ -699,8 +654,8 @@ def test_date_ref_parse_shape_stamps_source_provenance(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, _build_config(table_decl))
 
-    assert specs["dim_actor"].provenance["name_date_key"] == ColumnProvenance(
-        source_table="records__actor", source_column="prop__full_name"
+    assert specs["dim_clinician"].provenance["name_date_key"] == ColumnProvenance(
+        source_table="records__clinician", source_column="prop__full_name"
     )
 
 
@@ -723,12 +678,12 @@ def test_references_stamps_fk_and_date_ref_in_declaration_order(tmp_path: Path) 
         columns=[ColumnDecl(name="team_id", **{"from": "record_id"})],
     )
     fact = TableDecl(
-        name="fact_actor",
+        name="fact_clinician",
         role="fact",
-        source=SourceDecl(grain="records", kind="actor"),
-        key=["actor_id"],
+        source=SourceDecl(grain="records", kind="clinician"),
+        key=["clinician_id"],
         columns=[
-            ColumnDecl(name="actor_id", **{"from": "record_id"}),
+            ColumnDecl(name="clinician_id", **{"from": "record_id"}),
             ColumnDecl(name="team_key", fk=FkClause(to="dim_team", via="reference")),
             ColumnDecl(
                 name="joined_date_key", date_ref=DateRefSpec(source="created_sim_time")
@@ -738,7 +693,7 @@ def test_references_stamps_fk_and_date_ref_in_declaration_order(tmp_path: Path) 
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, _build_config(dim_team, fact), anchor=_ANCHOR)
 
-    assert list(specs["fact_actor"].references.items()) == [
+    assert list(specs["fact_clinician"].references.items()) == [
         ("team_key", "dim_team"),
         ("joined_date_key", "dim_date"),
     ]
@@ -760,11 +715,11 @@ def test_references_stamps_bound_shape_date_ref_in_declaration_order(
         key=["team_id"],
         columns=[ColumnDecl(name="team_id", **{"from": "record_id"})],
     )
-    dim_actor_scd = TableDecl(
-        name="dim_actor_scd",
+    dim_clinician_scd = TableDecl(
+        name="dim_clinician_scd",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="actor"),
+        source=SourceDecl(grain="records", kind="clinician"),
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -777,35 +732,39 @@ def test_references_stamps_bound_shape_date_ref_in_declaration_order(
             ),
         ],
     )
-    fact_actor = TableDecl(
-        name="fact_actor",
+    fact_clinician = TableDecl(
+        name="fact_clinician",
         role="fact",
-        source=SourceDecl(grain="records", kind="actor"),
-        key=["actor_id"],
+        source=SourceDecl(grain="records", kind="clinician"),
+        key=["clinician_id"],
         columns=[
-            ColumnDecl(name="actor_id", **{"from": "record_id"}),
+            ColumnDecl(name="clinician_id", **{"from": "record_id"}),
             ColumnDecl(name="team_key", fk=FkClause(to="dim_team", via="reference")),
         ],
     )
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(
-            emit, _build_config(dim_team, dim_actor_scd, fact_actor), anchor=_ANCHOR
+            emit,
+            _build_config(dim_team, dim_clinician_scd, fact_clinician),
+            anchor=_ANCHOR,
         )
 
-    assert list(specs["dim_actor_scd"].references.items()) == [
+    assert list(specs["dim_clinician_scd"].references.items()) == [
         ("valid_from_key", "dim_date"),
         ("valid_to_key", "dim_date"),
     ]
-    assert list(specs["fact_actor"].references.items()) == [("team_key", "dim_team")]
+    assert list(specs["fact_clinician"].references.items()) == [
+        ("team_key", "dim_team")
+    ]
 
 
 def test_table_with_no_fk_or_date_ref_has_empty_references(tmp_path: Path) -> None:
     """A table declaring neither `fk` nor `date_ref` stamps `references={}`."""
     emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        specs = _compile_specs(emit, _build_config(_dim_actor_table_decl()))
+        specs = _compile_specs(emit, _build_config(_dim_clinician_table_decl()))
 
-    assert specs["dim_actor"].references == {}
+    assert specs["dim_clinician"].references == {}
 
 
 # ---------------------------------------------------------------------------
@@ -821,10 +780,10 @@ def test_window_bounds_stamps_bound_shape_date_ref_in_declaration_order(
     mapped to `dim_date`."""
     emit_dir = _build_provenance_emit(tmp_path)
     table_decl = TableDecl(
-        name="dim_actor_scd",
+        name="dim_clinician_scd",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="actor"),
+        source=SourceDecl(grain="records", kind="clinician"),
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -840,7 +799,7 @@ def test_window_bounds_stamps_bound_shape_date_ref_in_declaration_order(
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, _build_config(table_decl), anchor=_ANCHOR)
 
-    spec = specs["dim_actor_scd"]
+    spec = specs["dim_clinician_scd"]
     assert list(spec.window_bounds.items()) == [
         ("valid_from_key", "valid_from"),
         ("valid_to_key", "valid_to"),
@@ -855,15 +814,15 @@ def test_table_with_no_bound_shape_date_ref_has_empty_window_bounds(
     """A table declaring no bound-shape `date_ref` stamps `window_bounds={}`."""
     emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        specs = _compile_specs(emit, _build_config(_dim_actor_table_decl()))
+        specs = _compile_specs(emit, _build_config(_dim_clinician_table_decl()))
 
-    assert specs["dim_actor"].window_bounds == {}
+    assert specs["dim_clinician"].window_bounds == {}
 
 
 def test_base_mode_spec_has_empty_window_bounds(tmp_path: Path) -> None:
     """A non-dimensional (base) compiled QuerySpec's `window_bounds` stays
     empty -- only the dimensional engine stamps it."""
-    emit_dir = build_base_test_emit(tmp_path)
+    emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         specs = build_base_query_specs(
             emit,
@@ -879,10 +838,12 @@ def test_base_mode_spec_has_empty_window_bounds(tmp_path: Path) -> None:
 def test_source_mode_spec_has_empty_window_bounds(tmp_path: Path) -> None:
     """A non-dimensional (source) compiled QuerySpec's `window_bounds` stays
     empty."""
-    emit_dir = build_source_test_emit(tmp_path)
+    emit_dir = _build_provenance_emit(tmp_path)
     config = ExportConfig(
         mode="source",
-        source=SourceConfig(tables=(SourceTableDecl(name="visit", kind="visit"),)),
+        source=SourceConfig(
+            tables=(SourceTableDecl(name="clinician", kind="clinician"),)
+        ),
     )
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
@@ -897,7 +858,7 @@ def test_source_mode_spec_has_empty_window_bounds(tmp_path: Path) -> None:
 def test_base_mode_spec_has_empty_references(tmp_path: Path) -> None:
     """A non-dimensional (base) compiled QuerySpec's `references` stays
     empty -- only the dimensional engine stamps `references`."""
-    emit_dir = build_base_test_emit(tmp_path)
+    emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         specs = build_base_query_specs(
             emit,
@@ -913,10 +874,12 @@ def test_base_mode_spec_has_empty_references(tmp_path: Path) -> None:
 def test_source_mode_spec_has_empty_references(tmp_path: Path) -> None:
     """A non-dimensional (source) compiled QuerySpec's `references` stays
     empty."""
-    emit_dir = build_source_test_emit(tmp_path)
+    emit_dir = _build_provenance_emit(tmp_path)
     config = ExportConfig(
         mode="source",
-        source=SourceConfig(tables=(SourceTableDecl(name="visit", kind="visit"),)),
+        source=SourceConfig(
+            tables=(SourceTableDecl(name="clinician", kind="clinician"),)
+        ),
     )
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)

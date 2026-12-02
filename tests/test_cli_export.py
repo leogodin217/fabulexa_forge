@@ -28,12 +28,14 @@ from pathlib import Path
 import duckdb
 import pytest
 import yaml
+from _support.sidecar_builder import Defect
 from _support.sidecar_builder import identity_column as _identity_column
 from _support.sidecar_builder import write_emit as _write_sidecar
 
 import fabulexa_forge.cli
 from exporters._emit_fixtures import _create_ddl, _table_spec
 from exporters.base._base_fixtures import build_base_test_emit
+from exporters.dimensional._spanning import write_dimensional_spanning
 from exporters.source._source_fixtures import build_day_scale_source_emit
 from fabulexa_forge.cli import cmd_export, main
 from fabulexa_forge.config.models import (
@@ -49,71 +51,42 @@ from fabulexa_forge.config.models import (
 # Emit builder helpers
 # ---------------------------------------------------------------------------
 
-_ACTOR_COLUMNS: list[dict[str, object]] = [
-    _identity_column("fork_path", "VARCHAR"),
-    _identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT", "history_tracked": False},
-    {"name": "active", "type": "BOOLEAN", "history_tracked": False},
-    {"name": "deactivated_at", "type": "BIGINT", "history_tracked": False},
-    {"name": "last_mutation_sim_time", "type": "BIGINT", "history_tracked": False},
-    _identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__name",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-]
+
+def _drop_runtime(sidecar: dict[str, object]) -> dict[str, object]:
+    """Remove the sidecar's `runtime` anchor (an emit with no anchor)."""
+    del sidecar["runtime"]
+    return sidecar
 
 
-def build_single_branch_emit(tmp_path: Path) -> Path:
-    """Build a minimal single-branch emit with one records__actor table."""
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__actor", _ACTOR_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "a001", 50, True, 100, 0, "Alice"],
+def _add_second_branch(sidecar: dict[str, object]) -> dict[str, object]:
+    """Append a forked branch, so the emit trips the single-branch rule."""
+    branches = sidecar["branches"]
+    assert isinstance(branches, list)
+    branches.append(
+        {
+            "fork_path": "trunk@branch_a",
+            "parent": "trunk",
+            "slice_at": 50,
+            "replication": "",
+        }
     )
-    conn.close()
-
-    _write_sidecar(
-        tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor", "records", _ACTOR_COLUMNS, 1, record_kind="actor"
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 200}],
-    )
-    return tmp_path
+    return sidecar
 
 
-def build_two_branch_emit(tmp_path: Path) -> Path:
-    """Build a two-branch emit that triggers the SingleBranch business rule."""
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__actor", _ACTOR_COLUMNS))
-    conn.close()
+_NO_RUNTIME = Defect("no_runtime", sidecar=_drop_runtime)
+# The vendored schema pins branches to exactly one entry; the multi-branch
+# guard fixture is schema-invalid by construction.
+_TWO_BRANCHES = Defect("two_branches", sidecar=_add_second_branch, schema_valid=False)
 
-    _write_sidecar(
-        tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor", "records", _ACTOR_COLUMNS, 0, record_kind="actor"
-            ),
-        ],
-        branches=[
-            {"fork_path": "trunk", "parent": None, "slice_at": 0},
-            {"fork_path": "trunk@branch_a", "parent": "trunk", "slice_at": 50},
-        ],
-        # The vendored schema pins branches to exactly one entry; the
-        # multi-branch guard fixture is schema-invalid by construction.
-        schema_valid=False,
-    )
-    return tmp_path
+
+def build_spanning_emit(dest: Path, defect: Defect | None = None) -> Path:
+    """Write the spanning dimensional fixture (UTC `runtime` anchor from
+    2024-01-01; customers k01, k02) into a fresh `dest`, optionally varied by
+    one defect.
+    """
+    dest.mkdir(parents=True)
+    write_dimensional_spanning(dest, defect)
+    return dest
 
 
 def write_minimal_config(config_path: Path) -> None:
@@ -123,10 +96,10 @@ def write_minimal_config(config_path: Path) -> None:
         dimensional=DimensionalConfig(
             tables=[
                 TableDecl(
-                    name="dim_actor",
+                    name="dim_customer",
                     role="dim",
                     scd="type1",
-                    source=SourceDecl(grain="records", kind="actor"),
+                    source=SourceDecl(grain="records", kind="customer"),
                     key=["id"],
                     columns=[ColumnDecl(name="id", **{"from": "record_id"})],
                 )
@@ -186,7 +159,7 @@ def test_cmd_export_csv_success(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """cmd_export with valid config + emit writes CSV and returns 0."""
-    emit_dir = build_single_branch_emit(tmp_path / "emit")
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_minimal_config(config_path)
     out_dir = tmp_path / "out_csv"
@@ -194,14 +167,14 @@ def test_cmd_export_csv_success(
 
     exit_code = cmd_export(emit_dir, config_path, out_dir, "csv")
     assert exit_code == 0
-    assert (out_dir / "dim_actor.csv").exists()
+    assert (out_dir / "dim_customer.csv").exists()
 
 
 def test_cmd_export_duckdb_success(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """cmd_export with valid config + emit writes DuckDB and returns 0."""
-    emit_dir = build_single_branch_emit(tmp_path / "emit")
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_minimal_config(config_path)
     out_db = tmp_path / "out.duckdb"
@@ -229,9 +202,7 @@ def test_cmd_export_pins_session_when_anchor_resolves(
 
     monkeypatch.setattr(fabulexa_forge.cli, "pin_session_timezone", _recording_pin)
 
-    emit_dir = build_runtime_emit(
-        tmp_path / "emit", "2024-01-15T12:00:00+00:00", "America/New_York"
-    )
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_minimal_config(config_path)
     out_dir = tmp_path / "out_csv"
@@ -253,7 +224,7 @@ def test_cmd_export_does_not_pin_when_anchor_is_none(
         lambda emit, anchor: calls.append(anchor),
     )
 
-    emit_dir = build_single_branch_emit(tmp_path / "emit")
+    emit_dir = build_spanning_emit(tmp_path / "emit", _NO_RUNTIME)
     config_path = tmp_path / "config.yaml"
     write_minimal_config(config_path)
     out_dir = tmp_path / "out_csv"
@@ -288,7 +259,7 @@ def test_cmd_export_export_error_surfaces(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """cmd_export surfaces an ExportError (multi-branch emit) to stderr with non-zero exit."""
-    emit_dir = build_two_branch_emit(tmp_path / "emit")
+    emit_dir = build_spanning_emit(tmp_path / "emit", _TWO_BRANCHES)
     config_path = tmp_path / "config.yaml"
     write_minimal_config(config_path)
     out_dir = tmp_path / "out_csv"
@@ -309,7 +280,7 @@ def test_main_export_dispatches(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """main(['export', ...]) dispatches to cmd_export correctly."""
-    emit_dir = build_single_branch_emit(tmp_path / "emit")
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_minimal_config(config_path)
     out_dir = tmp_path / "out_csv"
@@ -334,45 +305,6 @@ def test_main_unknown_verb_rejected(capsys: pytest.CaptureFixture[str]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def build_runtime_emit(tmp_path: Path, start_datetime: str, timezone_str: str) -> Path:
-    """Build a single-branch emit with a runtime anchor.
-
-    Args:
-        tmp_path: Directory to write the emit artifacts into.
-        start_datetime: ISO-8601 tz-aware start datetime string for the sidecar.
-        timezone_str: IANA timezone string for the sidecar.
-
-    Returns:
-        tmp_path (the emit directory).
-    """
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__actor", _ACTOR_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "a001", 0, True, 10_000_000_000, 0, "Alice"],
-    )
-    conn.close()
-
-    _write_sidecar(
-        tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor", "records", _ACTOR_COLUMNS, 1, record_kind="actor"
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 200_000_000_000}],
-        extra={
-            "runtime": {
-                "timezone": timezone_str,
-                "start_datetime": start_datetime,
-            },
-        },
-    )
-    return tmp_path
-
-
 def write_timestamp_config(
     config_path: Path, rebase_block: dict[str, object] | None = None
 ) -> None:
@@ -387,10 +319,10 @@ def write_timestamp_config(
         "dimensional": {
             "tables": [
                 {
-                    "name": "dim_actor",
+                    "name": "dim_customer",
                     "role": "dim",
                     "scd": "type1",
-                    "source": {"grain": "records", "kind": "actor"},
+                    "source": {"grain": "records", "kind": "customer"},
                     "key": ["id"],
                     "columns": [
                         {"name": "id", "from": "record_id"},
@@ -411,9 +343,9 @@ def write_timestamp_config(
 
 
 def _read_ts_column(db_path: Path) -> list[object]:
-    """Read ts column from dim_actor in a DuckDB output file."""
+    """Read the ts column of dim_customer in a DuckDB output file, by id."""
     conn = duckdb.connect(str(db_path), read_only=True)
-    rows = conn.execute('SELECT "ts" FROM "dim_actor" ORDER BY "ts"').fetchall()
+    rows = conn.execute('SELECT "ts" FROM "dim_customer" ORDER BY "id"').fetchall()
     conn.close()
     return [r[0] for r in rows]
 
@@ -427,11 +359,7 @@ def test_cmd_export_rebase_flags_exit_zero(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """--base-date + --timezone rebase end-to-end returns exit 0."""
-    emit_dir = build_runtime_emit(
-        tmp_path / "emit",
-        start_datetime="2024-01-01T00:00:00+00:00",
-        timezone_str="UTC",
-    )
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_timestamp_config(config_path)
     out_db = tmp_path / "out.duckdb"
@@ -450,11 +378,7 @@ def test_cmd_export_rebase_flags_exit_zero(
 
 def test_cmd_export_rebase_flags_shift_timestamp(tmp_path: Path) -> None:
     """--base-date shifts the rendered timestamp by exactly the origin delta."""
-    emit_dir = build_runtime_emit(
-        tmp_path / "emit",
-        start_datetime="2024-01-01T00:00:00+00:00",
-        timezone_str="UTC",
-    )
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_timestamp_config(config_path)
     out_identity = tmp_path / "identity.duckdb"
@@ -477,25 +401,20 @@ def test_cmd_export_rebase_flags_shift_timestamp(tmp_path: Path) -> None:
 
     ts_identity = _read_ts_column(out_identity)
     ts_rebased = _read_ts_column(out_rebased)
-    assert len(ts_identity) == len(ts_rebased) == 1
+    assert len(ts_identity) == len(ts_rebased) == 2
 
-    orig_dt = datetime.fromisoformat(str(ts_identity[0]))
-    reb_dt = datetime.fromisoformat(str(ts_rebased[0]))
-    orig_wall = orig_dt.replace(tzinfo=None)
-    reb_wall = reb_dt.replace(tzinfo=None)
-    delta = reb_wall - orig_wall
-    assert abs(delta - timedelta(days=31)) < timedelta(seconds=1), (
-        f"Expected 31-day shift, got {delta}"
-    )
+    for orig, reb in zip(ts_identity, ts_rebased, strict=True):
+        orig_wall = datetime.fromisoformat(str(orig)).replace(tzinfo=None)
+        reb_wall = datetime.fromisoformat(str(reb)).replace(tzinfo=None)
+        delta = reb_wall - orig_wall
+        assert abs(delta - timedelta(days=31)) < timedelta(seconds=1), (
+            f"Expected 31-day shift, got {delta}"
+        )
 
 
 def test_cmd_export_cli_overrides_config_rebase(tmp_path: Path) -> None:
     """--base-date / --timezone override a config rebase block."""
-    emit_dir = build_runtime_emit(
-        tmp_path / "emit",
-        start_datetime="2024-01-01T00:00:00+00:00",
-        timezone_str="UTC",
-    )
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     # Config has a rebase to March 1; CLI overrides to June 1
     write_timestamp_config(
@@ -515,10 +434,10 @@ def test_cmd_export_cli_overrides_config_rebase(tmp_path: Path) -> None:
     assert exit_code == 0
 
     ts_rows = _read_ts_column(out_cli)
-    assert len(ts_rows) == 1
-    ts_str = str(ts_rows[0])
-    # Should reflect June origin (sim_time=10s → 2024-06-01T00:00:10), not March
-    assert "2024-06" in ts_str, f"Expected June origin (CLI wins), got {ts_str}"
+    assert len(ts_rows) == 2
+    # Each row reflects the June origin (CLI wins), not March
+    for ts in ts_rows:
+        assert "2024-06" in str(ts), f"Expected June origin (CLI wins), got {ts}"
 
 
 # ---------------------------------------------------------------------------
@@ -530,11 +449,7 @@ def test_cmd_export_tz_aware_base_date_rejected(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """tz-aware --base-date -> RebaseDateNotNaive (exit 1)."""
-    emit_dir = build_runtime_emit(
-        tmp_path / "emit",
-        start_datetime="2024-01-01T00:00:00+00:00",
-        timezone_str="UTC",
-    )
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_timestamp_config(config_path)
     out_db = tmp_path / "out.duckdb"
@@ -556,11 +471,7 @@ def test_main_malformed_base_date_argparse_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """malformed --base-date -> argparse usage error (exit 2)."""
-    emit_dir = build_runtime_emit(
-        tmp_path / "emit",
-        start_datetime="2024-01-01T00:00:00+00:00",
-        timezone_str="UTC",
-    )
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_timestamp_config(config_path)
     out_db = tmp_path / "out.duckdb"
@@ -584,11 +495,7 @@ def test_cmd_export_bogus_timezone_rejected(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """bogus --timezone -> RebaseUnknownTimezone (exit 1)."""
-    emit_dir = build_runtime_emit(
-        tmp_path / "emit",
-        start_datetime="2024-01-01T00:00:00+00:00",
-        timezone_str="UTC",
-    )
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_timestamp_config(config_path)
     out_db = tmp_path / "out.duckdb"
@@ -605,7 +512,7 @@ def test_cmd_export_empty_rebase_block_config_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """rebase: {} -> ConfigError (exit 1)."""
-    emit_dir = build_single_branch_emit(tmp_path / "emit")
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     # Write a YAML config with an empty rebase block
     config_path.write_text(
@@ -613,12 +520,12 @@ def test_cmd_export_empty_rebase_block_config_error(
         "rebase: {}\n"
         "dimensional:\n"
         "  tables:\n"
-        "  - name: dim_actor\n"
+        "  - name: dim_customer\n"
         "    role: dim\n"
         "    scd: type1\n"
         "    source:\n"
         "      grain: records\n"
-        "      kind: actor\n"
+        "      kind: customer\n"
         "    key: [id]\n"
         "    columns:\n"
         "    - name: id\n"
@@ -999,9 +906,9 @@ def test_no_incremental_flags_full_export_unchanged(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Without --next/--from/--to the existing full export path is unchanged."""
-    emit_dir = build_incremental_emit(tmp_path, slice_at=250)
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
-    write_no_incremental_config(config_path)
+    write_minimal_config(config_path)
     out = tmp_path / "full.duckdb"
 
     exit_code = cmd_export(emit_dir, config_path, out, "duckdb")
@@ -1183,7 +1090,7 @@ def test_mode_cdc_config_rejected(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """mode: cdc config is rejected at load time (exit 1, ERROR on stderr)."""
-    emit_dir = build_single_branch_emit(tmp_path / "emit")
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         "mode: cdc\ncdc:\n  table: change_events\n", encoding="utf-8"
@@ -1504,7 +1411,7 @@ _REGION_CODE_CSV_TEXT = "code,label\nUS,United States\n"
 
 
 def write_config_with_supplements(config_path: Path) -> None:
-    """Write a `mode: dimensional` config declaring dim_actor plus a file
+    """Write a `mode: dimensional` config declaring dim_customer plus a file
     supplement (`region_code.csv`, resolved beside `config_path`) and an
     inline supplement (`rate_tier`).
 
@@ -1516,10 +1423,10 @@ def write_config_with_supplements(config_path: Path) -> None:
         dimensional=DimensionalConfig(
             tables=[
                 TableDecl(
-                    name="dim_actor",
+                    name="dim_customer",
                     role="dim",
                     scd="type1",
-                    source=SourceDecl(grain="records", kind="actor"),
+                    source=SourceDecl(grain="records", kind="customer"),
                     key=["id"],
                     columns=[ColumnDecl(name="id", **{"from": "record_id"})],
                 )
@@ -1548,7 +1455,7 @@ def test_cmd_export_full_export_with_supplements_csv(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A file + inline supplement export end-to-end under CSV, exit 0, counts printed."""
-    emit_dir = build_single_branch_emit(tmp_path / "emit")
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_config_with_supplements(config_path)
     (config_path.parent / "region_code.csv").write_text(
@@ -1560,7 +1467,7 @@ def test_cmd_export_full_export_with_supplements_csv(
     exit_code = cmd_export(emit_dir, config_path, out_dir, "csv")
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert (out_dir / "dim_actor.csv").exists()
+    assert (out_dir / "dim_customer.csv").exists()
     assert (out_dir / "region_code.csv").exists()
     assert (out_dir / "rate_tier.csv").exists()
     assert "region_code: 1 rows" in captured.out
@@ -1571,7 +1478,7 @@ def test_cmd_export_full_export_with_supplements_duckdb(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A file + inline supplement export end-to-end under DuckDB, exit 0, counts printed."""
-    emit_dir = build_single_branch_emit(tmp_path / "emit")
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_config_with_supplements(config_path)
     (config_path.parent / "region_code.csv").write_text(
@@ -1591,7 +1498,7 @@ def test_cmd_export_supplement_file_missing_exits_1_no_output(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A missing supplement file exits 1 with 'file not found' and writes nothing."""
-    emit_dir = build_single_branch_emit(tmp_path / "emit")
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     write_config_with_supplements(config_path)
     # region_code.csv is deliberately not written
@@ -1612,7 +1519,7 @@ def test_cmd_export_supplement_source_is_output_exits_1_target_empty(
 ) -> None:
     """A supplement source sitting inside the CSV output dir exits 1, no export
     output written (the pre-existing source file itself is untouched)."""
-    emit_dir = build_single_branch_emit(tmp_path / "emit")
+    emit_dir = build_spanning_emit(tmp_path / "emit")
     out_dir = tmp_path / "out_csv"
     out_dir.mkdir()
     config_path = out_dir / "config.yaml"
@@ -1623,7 +1530,7 @@ def test_cmd_export_supplement_source_is_output_exits_1_target_empty(
     captured = capsys.readouterr()
     assert exit_code == 1
     assert "ERROR" in captured.err
-    assert not (out_dir / "dim_actor.csv").exists()
+    assert not (out_dir / "dim_customer.csv").exists()
     assert not (out_dir / "rate_tier.csv").exists()
     assert not (out_dir / "dimensional-readme.md").exists()
     assert not (out_dir / "dimensional-manifest.json").exists()

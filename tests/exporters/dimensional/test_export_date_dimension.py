@@ -17,10 +17,10 @@ from zoneinfo import ZoneInfo
 
 import duckdb
 import pytest
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, prop_column, write_emit
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
-from exporters._emit_fixtures import _create_ddl, _table_spec
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.config.models import (
     ColumnDecl,
@@ -46,49 +46,42 @@ _ANCHOR = EffectiveAnchor(
     timezone=ZoneInfo("UTC"),
 )
 
-_PATIENT_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__dob", "VARCHAR", history_tracked=False, temporal_class="constant"
+_LISTED = (OriginDecl("listed", "listed"),)
+
+_PATIENT_TYPE = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=_LISTED,
+    properties=(
+        prop_column(
+            "prop__dob", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
     ),
-]
+)
 
 
 def _build_emit(tmp_path: Path, *, p002_dob: str = "1990-05-14") -> Path:
     """Two patients: p001 dob 1985-03-02 (always in range), p002 dob
     `p002_dob` (in range by default; the violation tests override it)."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__patient", _PATIENT_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__patient" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "p001", 0, True, None, 0, 0, "1985-03-02"],
-    )
-    conn.execute(
-        'INSERT INTO "records__patient" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "p002", 0, True, None, 0, 1, p002_dob],
-    )
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__patient",
-                "records",
-                _PATIENT_COLUMNS,
-                2,
-                record_kind="patient",
-            ),
+        types=(_PATIENT_TYPE,),
+        rows={
+            "records__patient": [
+                {
+                    **structural_row("p001", 0, 0, 0, "listed", None),
+                    "prop__dob": "1985-03-02",
+                },
+                {
+                    **structural_row("p002", 1, 0, 0, "listed", None),
+                    "prop__dob": p002_dob,
+                },
+            ],
+        },
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""}
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
     )
     return tmp_path
 
@@ -149,27 +142,16 @@ def _config(
 
 _DAY = 86_400_000_000_000
 
-_PATIENT_SCD_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+_PATIENT_SCD_TYPE = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=_LISTED,
+    properties=(
+        prop_column(
+            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
     ),
-]
-
-_SCD_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+)
 
 
 def _build_scd_emit(tmp_path: Path) -> Path:
@@ -177,37 +159,29 @@ def _build_scd_emit(tmp_path: Path) -> Path:
     (2024-01-02), "active" at day 2 (2024-01-03, open) -- two SCD-2
     versions."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__patient", _PATIENT_SCD_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__patient" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "p001", _DAY, True, _DAY, 0, "active"],
-    )
-    conn.execute(_create_ddl("history", _SCD_HISTORY_COLUMNS))
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "patient", "p001", "status", _DAY, "pending"],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "patient", "p001", "status", 2 * _DAY, "active"],
-    )
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__patient",
-                "records",
-                _PATIENT_SCD_COLUMNS,
-                1,
-                record_kind="patient",
-            ),
-            _table_spec("history", "fixed", _SCD_HISTORY_COLUMNS, 2),
+        types=(_PATIENT_SCD_TYPE,),
+        rows={
+            "records__patient": [
+                {
+                    **structural_row("p001", 0, _DAY, _DAY, "listed", None),
+                    "prop__status": "active",
+                },
+            ],
+            "history": [
+                history_row("patient", "p001", "status", _DAY, "pending"),
+                history_row("patient", "p001", "status", 2 * _DAY, "active"),
+            ],
+        },
+        branches=[
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 3 * _DAY,
+                "replication": "",
+            }
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 3 * _DAY}],
     )
     return tmp_path
 
