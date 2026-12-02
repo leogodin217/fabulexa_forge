@@ -626,8 +626,12 @@ proposed, and every key column is horizon-invariant.
 ### Tests and the port ledger
 
 The mode's tests are rebuilt over the declaration fixture builder (`write_emit` from
-`TypeDecl` / `LifecycleDecl` / `EngineKindDecl`); no dimensional test writes DDL or a
-sidecar by hand. A test whose subject is a deleted capability is deleted, never
+`TypeDecl` / `LifecycleDecl` / `EngineKindDecl`); no dimensional test builds an emit
+by hand, that is, writes a `run.duckdb` table or a `base.json` other than through
+`write_emit`. A column-SQL unit test that evaluates one expression over a scratch
+in-memory table builds no emit and keeps its table (`test_columns.py`);
+`test_elapsed.py`, which writes a `run.duckdb` by hand in the four-kind vocabulary,
+is rebuilt. A test whose subject is a deleted capability is deleted, never
 ledgered. One spanning dimensional fixture gives every rule above live input: a
 dimension type with a lifecycle and two origin entries; a fact type with a lifecycle
 and a fixed reference to the dimension; a made-by child type with a parent link; a
@@ -639,7 +643,15 @@ The port removes every `dimensional` entry of the port ledger, and every entry i
 another area whose test passes because of this port — at least the reference
 resolver's own tests and the truncated-records tests the any-kind carriage makes
 pass (derivations area), the dimensional subjects of the CLI `init` and `export`
-tests (cli area). Decision 18's rename also edits the one active test outside this
+tests (cli area), and the three dimensional domain-notice tests of
+`tests/exporters/test_notices.py` (exporters area, `test_discriminator_*`), which
+assert the retired code; that file's window-threading test is the incremental
+driver's and stays. A `dimensional` entry whose subject is another mode's (the base-
+and source-mode cases of `test_provenance.py`; the incremental-driver and
+shaped-playback threading cases of `test_election_fk.py`) is rebuilt on the builder
+like the rest; if it still fails for its own mode's reason, its id moves to that
+mode's area of the ledger, so the `dimensional` area empties without anything being
+silenced. Decision 18's rename also edits the one active test outside this
 area that asserts the old wording,
 `tests/exporters/streaming/test_selection.py::test_two_case_wording_never_an_error`.
 The ledgered source, streaming and playback tests that mention the old code fail on
@@ -1295,7 +1307,7 @@ Every rule above that a test can decide.
 **Tests, ledger, QA gates (§ Tests and the port ledger)**
 
 66. The `dimensional` area of the port ledger is empty, and every ledger entry the port makes pass is removed.
-67. No test under `tests/exporters/dimensional/`, and no dimensional case of the CLI `init` / `export` tests, issues `CREATE TABLE` or writes `base.json` other than through `write_emit`.
+67. No test under `tests/exporters/dimensional/`, and no dimensional case of the CLI `init` / `export` tests, builds an emit other than through `write_emit`: none writes a `run.duckdb` table or a `base.json` by hand (a scratch in-memory table that one column expression is evaluated against is not an emit).
 68. C12's `engine_written` clause on a booking-capacity type's membership tables is exercised by a positive fixture and fails on a negative variant.
 69. The refs gate passes on a dimensional dataset whose FK points into a filtered dimension, and fails on a dataset with a dangling FK.
 70. The trace gate passes on a type-2 dimension that versions a tracked any-kind reference, recognising it from the bundle sidecar's `references_kinds` on that `prop__<name>` entry, and fails when a version row carries an id the history never held.
