@@ -392,8 +392,10 @@ def build_membership_sql(
             no collection named by its property.
     """
     source = table_decl.source
+    property_name = source.property
+    assert property_name is not None, "membership grain: parse requires 'property'"
     membership = find_membership_table(
-        sidecar, source.kind, source.property, table_decl.name
+        sidecar, source.kind, property_name, table_decl.name
     )
 
     col_exprs, join_clauses = _collect_column_exprs_and_joins(
@@ -416,7 +418,7 @@ def build_membership_sql(
         sidecar=sidecar,
         fork_path=fork_path,
         owner_kind=source.kind,
-        property_name=source.property or "",
+        property_name=property_name,
         where_predicate=where_predicate,
     )
     return (

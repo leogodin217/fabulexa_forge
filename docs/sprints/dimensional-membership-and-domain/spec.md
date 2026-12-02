@@ -43,8 +43,9 @@ mention the old code stay ledgered (the doc's § Tests and the port ledger).
 ## Breaking Changes
 
 - The notice code `discriminator-value-unobserved` is gone; `predicate-value-outside-domain`
-  replaces it on stderr, from the dimensional mode, the source plan and the streaming
-  eager pass. A consumer matching the old code must match the new one.
+  replaces it, from the dimensional mode, the source plan and the streaming eager pass
+  (the CLI prints a notice's message, not its code). A consumer matching the old code
+  must match the new one.
 - A dimensional records `filter` on `origin`, on `ref_kind__<name>`, or a
   `history_point` `value`, can now raise that notice (it was never checked). It never
   changes output or the exit code.
@@ -418,8 +419,9 @@ history-point table over the tracked any-kind reference, and prints those rows.
   start, decision rows naming both kinds, the tracked any-kind history naming two
   kinds).
 - Claim 68: the positive fixture's booking membership tables carry the contract's
-  `engine_written` and pass C12; a `Defect` removing (and one changing)
-  `engine_written` on a booking membership table fails C12 and only C12.
+  `engine_written` and pass C12; a `Defect` removing `engine_written` on a booking
+  membership table fails C1 and C12 (the vendored schema requires the field), and one
+  changing it fails C12 only.
 - Claim 47: `from: origin`, `from: origin_number`, `from: ref_kind__subject` (on the
   decision kind, constant sibling) project the contract values row for row.
 - Claim 48: `derived: value_map` over `origin` relabels each origin id; an unmapped id
@@ -473,7 +475,9 @@ refusal listing `roles__bound` and `roles__output`.
   table, not an `engine__<k>` kind's, for a membership grain's source and for a
   membership FK alike; a membership FK with no `property` on a kind owning several
   collections is refused, listing them; a membership grain with no `property` is
-  refused at parse.
+  refused at parse. The vendored schema forbids the type name `engine`, so the test
+  uses a schema-invalid emit; the property tested is location by sidecar entry, not
+  by name.
 - Claim 30: a `via: membership` FK (records grain, and membership grain) whose
   destination kind is not in `member__<f>__kind`'s `references_kinds` raises
   MembershipEdgeResolvable with the doc's message, before any query executes.

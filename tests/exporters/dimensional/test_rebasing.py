@@ -185,11 +185,10 @@ def test_utc_identity_anchor_same_values(tmp_path: Path, spanning_dir: Path) -> 
     With UTC timezone and start_datetime=2024-01-01T00:00:00+00:00, the
     customers' last_mutation_sim_time (15 and 40 ns) render on 2024-01-01.
     """
-    emit_dir = spanning_dir
     config = make_timestamp_config()
     out_path = tmp_path / "out.duckdb"
 
-    with open_emit(emit_dir) as emit:
+    with open_emit(spanning_dir) as emit:
         sidecar_runtime = emit.sidecar.runtime()
         anchor = resolve_effective_anchor(sidecar_runtime, None, None, None)
         export_dimensional(
@@ -270,14 +269,13 @@ def test_rebase_origin_shift_moves_all_timestamps(
 
     Inter-event deltas must remain invariant under the shift.
     """
-    emit_dir = spanning_dir
     config = make_timestamp_config()
 
     out_original = tmp_path / "original.duckdb"
     out_rebased = tmp_path / "rebased.duckdb"
 
     # Original: identity anchor (2024-01-01 UTC)
-    with open_emit(emit_dir) as emit:
+    with open_emit(spanning_dir) as emit:
         sidecar_runtime = emit.sidecar.runtime()
         anchor_original = resolve_effective_anchor(sidecar_runtime, None, None, None)
         export_dimensional(
@@ -293,7 +291,7 @@ def test_rebase_origin_shift_moves_all_timestamps(
 
     # Rebased: 7 days later (still UTC)
     later_base = datetime(2024, 1, 8, 0, 0, 0)  # naive, 7 days later
-    with open_emit(emit_dir) as emit:
+    with open_emit(spanning_dir) as emit:
         sidecar_runtime = emit.sidecar.runtime()
         anchor_rebased = resolve_effective_anchor(
             sidecar_runtime, None, later_base, "UTC"
@@ -366,14 +364,13 @@ def test_rezone_same_instant_different_wall_clock(
     UTC vs America/New_York (UTC-5 in January): timestamps differ by 5 hours wall-clock
     but represent the same absolute instants.
     """
-    emit_dir = spanning_dir
     config = make_timestamp_config()
 
     out_utc = tmp_path / "utc.duckdb"
     out_ny = tmp_path / "ny.duckdb"
 
     # Identity anchor (UTC)
-    with open_emit(emit_dir) as emit:
+    with open_emit(spanning_dir) as emit:
         sidecar_runtime = emit.sidecar.runtime()
         anchor_utc = resolve_effective_anchor(sidecar_runtime, None, None, None)
         export_dimensional(
@@ -388,7 +385,7 @@ def test_rezone_same_instant_different_wall_clock(
         )
 
     # Re-zone to America/New_York (no base_date override)
-    with open_emit(emit_dir) as emit:
+    with open_emit(spanning_dir) as emit:
         sidecar_runtime = emit.sidecar.runtime()
         anchor_ny = resolve_effective_anchor(
             sidecar_runtime, None, None, "America/New_York"

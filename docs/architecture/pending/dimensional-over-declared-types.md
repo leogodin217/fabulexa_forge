@@ -434,9 +434,10 @@ Refusing in one mode now would make the modes disagree. This port fixes the prem
 and the coverage, not the severity.
 
 **Decision 12 (control ruling): the notice code is renamed.** `discriminator-value-unobserved`
-is retired and `predicate-value-outside-domain` replaces it, in the notices registry and
-on stderr. Its old name described sub-types and observed values, neither of which the
-check reads any more; a consumer matching the old code on stderr matches the new one.
+is retired and `predicate-value-outside-domain` replaces it in the notices registry
+(the CLI prints a notice's message, not its code). Its old name described sub-types and
+observed values, neither of which the check reads any more; a consumer matching the old
+code matches the new one.
 
 **Decision 18: the rename reaches every emitter of the code.** The source plan and
 the streaming eager pass emit the same code through the selection spine, for a `where`
@@ -1254,7 +1255,7 @@ Every rule above that a test can decide.
 
 27. A membership grain table is ordered by `record_id`, then `join_index`; two rows joining at one instant keep their `join_index` order.
 28. `from: join_index` projects the contract column; a membership table keyed on `[owner, join_index]` loads.
-29. A membership table, for an edge and for a membership grain's source alike, is found by its entry's `record_kind` and `property`, never its name: a type named `engine` with a collection resolves its own table, not an `engine__<k>` kind's. A membership `fk` with no `property` on a kind owning several collections is refused, listing them (a membership grain's source always names `property`; parse refuses it otherwise).
+29. A membership table, for an edge and for a membership grain's source alike, is found by its entry's `record_kind` and `property`, never its name: a type named `engine` with a collection resolves its own table, not an `engine__<k>` kind's (the vendored schema forbids the type name `engine`, so this example is expressible only on a schema-invalid emit; its test uses one, and the property it tests is location by sidecar entry, not by name). A membership `fk` with no `property` on a kind owning several collections is refused, listing them (a membership grain's source always names `property`; parse refuses it otherwise).
 30. A membership edge whose member kind is not in `member__<f>__kind`'s `references_kinds` is refused at validation, reading no data.
 31. A point-in-time (`as_of`) membership FK locates its table under the destination kind and checks the `member_path`'s terminal kind as the member: a valid one loads, and one whose terminal kind is not a declared member kind is refused.
 32. A reference field is identified by its `member__<f>__kind` column's `references_kinds`; several fields with no `member_field` are refused.
@@ -1308,7 +1309,7 @@ Every rule above that a test can decide.
 
 66. The `dimensional` area of the port ledger is empty, and every ledger entry the port makes pass is removed.
 67. No test under `tests/exporters/dimensional/`, and no dimensional case of the CLI `init` / `export` tests, builds an emit other than through `write_emit`: none writes a `run.duckdb` table or a `base.json` by hand (a scratch in-memory table that one column expression is evaluated against is not an emit).
-68. C12's `engine_written` clause on a booking-capacity type's membership tables is exercised by a positive fixture and fails on a negative variant.
+68. C12's `engine_written` clause on a booking-capacity type's membership tables is exercised by a positive fixture and fails on a negative variant: removing the field fails C1 and C12 (the vendored schema requires it); changing it fails C12 only.
 69. The refs gate passes on a dimensional dataset whose FK points into a filtered dimension, and fails on a dataset with a dangling FK.
 70. The trace gate passes on a type-2 dimension that versions a tracked any-kind reference, recognising it from the bundle sidecar's `references_kinds` on that `prop__<name>` entry, and fails when a version row carries an id the history never held.
 71. The refs and trace gates read a dimension's elected surface from the config's `keys` entry for its kind alone: on a dataset whose config elects `record_index` for a kind, refs passes and trace reads `record_index` keys.

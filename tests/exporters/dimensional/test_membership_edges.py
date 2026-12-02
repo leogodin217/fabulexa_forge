@@ -293,6 +293,22 @@ def test_membership_fk_without_property_on_several_collections_refused(
     )
 
 
+def test_membership_fk_without_property_on_no_collection_refused(
+    spanning_dir: Path,
+) -> None:
+    """Claim 29: a membership FK with no `property` on `parcel`, which owns no
+    collection, is refused."""
+    message = _refusal(
+        spanning_dir,
+        _dim("dim_courier", "courier"),
+        _records_fact("parcel", {"to": "dim_courier", "via": "membership"}),
+    )
+    assert message == (
+        "membership 'fact_edge.ref' is unresolvable: kind 'parcel' owns no"
+        " collection in emit"
+    )
+
+
 def test_membership_grain_without_property_refused_at_parse() -> None:
     """Claim 29: a membership grain naming no `property` fails config parse."""
     with pytest.raises(ValidationError, match="property"):
@@ -487,4 +503,26 @@ def test_member_id_without_declared_kind_is_not_a_reference_field(
     assert message == (
         "membership FK 'fact_edge.ref' is unresolvable: member_field 'spare' not"
         " found on 'membership__engine__queue__members'"
+    )
+
+
+def test_collection_without_reference_field_refused(spanning_dir: Path) -> None:
+    """Claim 32: `depot.booking__free_list` carries only `elem__` columns, so a
+    membership FK over it, naming no `member_field`, finds no reference field
+    and is refused."""
+    message = _refusal(
+        spanning_dir,
+        _dim("dim_courier", "courier"),
+        _records_fact(
+            "depot",
+            {
+                "to": "dim_courier",
+                "via": "membership",
+                "property": "booking__free_list",
+            },
+        ),
+    )
+    assert message == (
+        "membership FK 'fact_edge.ref' is unresolvable: no reference field found"
+        " on 'membership__depot__booking__free_list'"
     )
