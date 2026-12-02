@@ -1,0 +1,56 @@
+sprint: dimensional-scd2-output-boundaries
+parent_branch: base-format-15
+baseline_sha: 6ea99ffa107486b747e4978eace36b7c23bcfd00
+started: 2026-12-02
+current_phase: 1
+capabilities:
+  - dimensional: [scd2-boundaries-over-projected-tracked-columns, scd2-refuses-table-without-projected-tracked-column, scd2-merge-repeated-any-kind-id]
+  - test-infrastructure: [scd2-boundary-builder-emits]
+gates:
+  tests:
+    # READ EVERY GATE BEFORE ANY COMMIT: the command's own exit code (make's,
+    # never a trailing echo's) and, for pytest runs, the final summary line.
+    # Non-zero exit, XPASS(strict), a stale-id collection error, or any
+    # failed/error count is red; nothing is committed on red, fixes included. A
+    # fix commits only after a fresh gate run on the fixed tree reads green.
+    # Record make check's summary line in the phase report.
+    #
+    # 1. The SCD-2 tests (claims 72-76) and every file the sprint migrates, plus
+    #    the windowing, FK-closure and derivation tests that read versions.
+    #    Targeted; no gate script.
+    - "uv run pytest tests/exporters/dimensional/test_scd.py tests/exporters/dimensional/test_scd2_renderings.py tests/exporters/dimensional/test_scd2_source_filter.py tests/exporters/dimensional/test_date_ref.py tests/exporters/dimensional/test_provenance.py tests/exporters/dimensional/test_fk_closure.py tests/exporters/dimensional/test_windowing.py tests/exporters/dimensional/test_spanning_fk_closure.py tests/derivations/test_versioned_intervals.py -q -p no:randomly"
+    # 2. The QA gates (five-gate run on init's proposal; trace on a type-2 dim
+    #    versioning a tracked any-kind reference): runs tools/qa/run_gates.sh,
+    #    so it goes through composite control2's gate script.
+    - "~/.claude/handoffs/control2/gate uv run pytest tests/qa -q -p no:randomly"
+    # 3. make check = lint + mypy strict over src + the whole suite with the
+    #    port ledger in force: exactly CI's "lint + typecheck + test" job.
+    #    Through composite control2's gate script (memory is shared with
+    #    composite's sessions; it runs up to three long suites at a time and
+    #    waits for a free slot). Run it in the background. Never flock the lock
+    #    files directly. Pre-commit and targeted pytest need no gate.
+    - "~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: pending
+    name: "Versions over projected tracked columns"
+    demo: "docs/sprints/dimensional-scd2-output-boundaries/demos/phase_1_projected_boundaries.py"
+    steps:
+      - kind: source
+        summary: "projected_tracked_props replaces _collect_tracked_props in build_scd2_sql; check_scd2_needs_history refuses a type-2 table projecting no tracked column (split messages); _scd2_emits.write_lifecycle_dimension_emit; the phase demo"
+      - kind: migrate
+        tactic: fan-out
+        change: "A type-2 table that projects no tracked column is now refused by Scd2NeedsHistory: give each such table one `from: prop__<p>` column of a tracked property its emit already declares (or add one to the test's emit); keep the test's subject and assertions"
+        files:
+          - "tests/exporters/dimensional/test_date_ref.py"
+          - "tests/exporters/dimensional/test_provenance.py"
+          - "tests/exporters/dimensional/test_fk_closure.py"
+          - "tests/exporters/dimensional/test_scd2_renderings.py"
+      - kind: author
+        summary: "test_scd.py: delete the unreachable empty-set build test; update the two Scd2NeedsHistory message matches; claims 72, 74 (security-logs emit), 75; projected_tracked_props unit cases"
+        files:
+          - "tests/exporters/dimensional/test_scd.py"
+  2:
+    status: pending
+    name: "Merge where an any-kind id repeats, and the horizon"
+    demo: "docs/sprints/dimensional-scd2-output-boundaries/demos/phase_2_any_kind_merge.py"
