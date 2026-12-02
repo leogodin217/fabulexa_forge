@@ -1,0 +1,1324 @@
+---
+status: draft
+---
+
+# Source and base over declared record types
+
+The source and base exporters ported to the vendored contract's declared record types.
+Every referencing column resolves over the kinds the sidecar declares it can name, so
+an any-kind reference presents as an id beside its kind, at every horizon and in every
+changeset; the contract-added columns (`origin`, `origin_number`, `ref_kind__<name>`,
+`join_index`) each get a settled presentation; source's row selection reads any
+creation-constant column, `origin` included, and checks its values against every
+declared domain; source runs the elected-key uniqueness guard the other modes run;
+source's `updated_at` is the recorded trail in every export; and `init --mode source`
+proposes from the type and engine-kind registries. The tests of both modes are rebuilt
+over the declaration fixture builder, which empties the `source` and `base` areas of
+the port ledger.
+
+---
+
+## Problem
+
+The reader answers from the `types`, `lifecycles` and `engine_kinds` registries and
+the sub-type axis is gone from both modes, but source and base still read the emit as
+if every reference named one fixed kind, every kind's universe were whatever tables
+happen to exist, and the only creation-constant column worth selecting on were an
+author property. Seven things are wrong or missing.
+
+**1. An any-kind reference renders wrong or half.** `engine__queue.head` is a tracked
+any-kind reference: its `history.value` is `<kind>:<id>` (`order:o03`). The state-at
+and row-state-events folds read that text verbatim, so base's flat table carries
+`prop__head = 'order:o03'` and source's event log carries
+`"head": [null, "order:o03"]` — neither is the id the records table holds. A
+constant any-kind reference (`engine__decision.subject`) reads the id, but no
+`ref_kind__subject` reaches either mode's output, so a consumer holding
+`subject = 'k01'` cannot tell a host from an order. Base emits no index key for an
+any-kind reference at all, and source renders its id unelected.
+
+**2. Contract-added columns fall through.** A source `columns: [origin]` passes the
+addressability check and projects nothing; `ref_kind__<name>` likewise. A junction
+over a membership table projects `join_index` under the output name `_id` (the column
+falls through the member-pair name split). Base never carries `origin` or
+`origin_number`, the one per-row provenance format 15 adds.
+
+**3. Source cannot split by origin.** Dimensional splits a type by `origin` (the
+payoff slice's `dim_fleet_host`); source's `where` admits only `constant` author
+properties, and its domain notice checks only `enum_domains`. The domain notice's
+source wording has no active test.
+
+**4. Source publishes elected surfaces unguarded.** Base, dimensional and streaming
+assert, before any write, that every non-`record_id` identity surface they render is a
+bijection on `record_id`. Source composes the same identity relations and asserts
+nothing, so a duplicated elected `presentation_id` fans its state table out silently.
+
+**5. Source's `updated_at` drifts between a full export and a drained warehouse.** At
+format 15 `prop__entered__<L>` is untracked but advances `last_mutation_sim_time`.
+A full export renders the physical value; every window renders the recorded trail.
+After the tape drains, the warehouse's `updated_at` differs from the one-shot export's
+on every record whose lifecycle re-entered a state — the horizon-honesty invariant
+fails on a conformant emit.
+
+**6. Edge resolution is shaped by what tables exist, not what is declared.** A
+junction member's admitted kinds are "every kind with a records table" rather than
+`member__<f>__kind`'s `references_kinds`; base keeps an absent-target branch and a
+`reference-key-target-absent` notice; source keeps `SourceHistoryTrackedRequired`;
+base's `exclude` has two lists that check the same names. At format 15 every declared
+target has a records table, every kind has exactly one, and `history_tracked` is
+mandatory, so these branches are dead.
+
+**7. `init --mode source` and the tests are four-kind-shaped.** `init` proposes an
+active state table for every engine kind and an active junction named `<K>_<p>` for
+every membership table — `engine__queue_waiters`, `ward_capacity__holders` — though
+every collection is now engine-written. All 340 ledgered tests (263 `source`, 77
+`base`) fail on the retired fixture API before reaching the code.
+
+## Solution
+
+Both modes resolve every referencing column through the reference graph's declared
+targets and present an any-kind reference as its records-table pair. The two folds
+they compose (state-at, row-state-events) split a tracked any-kind history value and
+carry `ref_kind__<name>` beside its id, the same presentation the truncated tape
+already makes. Source treats the contract's identity labels as opt-in columns and as
+row-selection keys checked against the shared declared-domain resolver; base projects
+them. Source gains the elected-key guard, the recorded trail for `updated_at`, and an
+`init` that proposes only domain-named tables active. One emit-free spanning fixture,
+shared with dimensional, drives both modes' rebuilt tests.
+
+```
+records__<kind> / history / membership__<K>__<p>   (+ base.json registries)
+        │
+        ├─ reference graph (derivations) ── declared targets per referencing column
+        ├─ membership locator (reader) ──── a collection by (record_kind, property)
+        ├─ declared domains (shared) ────── enum_domains · origin ids · references_kinds
+        │
+        ├─ state-at (any-kind pair) ─────────────┐
+        ├─ record-index ── self + edge keys ─────┼─▶ BASE  one flat table per kind
+        ├─ records spine ── origin, origin_number┘        (+ ref_kind__, <p>_key per kind)
+        │
+        ├─ records relation · selection spine ───┐
+        ├─ recorded trail ── updated_at ─────────┤
+        ├─ row-state-events (any-kind pair) ─────┼─▶ SOURCE  state · junction · event log
+        ├─ membership-events ────────────────────┤          (<p>/<p>_kind pairs, join_index)
+        └─ identity relations + uniqueness guard ┘
+```
+
+```yaml
+mode: source
+keys: {host: record_index}
+source:
+  kind_labels: {engine__decision: security_event}
+  tables:
+    - {name: hosts, kind: host, where: {origin: listed}, columns: [presentation_id, origin, prop__hostname]}
+    - {name: fleet_hosts, kind: host, where: {origin: generated}}
+    - {name: security_events, kind: engine__decision,
+       rename: {record_id: event_id, prop__subject: host_id, ref_kind__subject: subject_type}}
+    - {name: event_bindings, membership: {kind: engine__decision, property: bindings},
+       rename: {record_id: event_id}}            # carries join_index
+  events:
+    name: versions
+    sources:
+      - {kind: host, where: {origin: listed}, item_type: managed_host}
+      - {kind: host, where: {origin: generated}, item_type: fleet_host}
+```
+
+## Affected Subsystems
+
+- **Reader** — gains the membership locator as a sidecar accessor: a membership table
+  is found by its entry's `record_kind` and `property`, never its name, and its
+  reference fields are read from `member__<f>__kind` columns carrying
+  `references_kinds`. Dimensional's locator delegates to it; behavior there is
+  unchanged.
+- **Derivations** — state-at (both entry points) and row-state-events carry an
+  any-kind reference as the pair `prop__<name>` (the id) and `ref_kind__<name>`
+  (its kind), splitting a tracked history value at its first colon; the one
+  after-image column-order producer lists the kind column, so every row-state-events
+  consumer (source, streaming, playback) receives it. A recorded-trail resident
+  (record id → greatest of creation, last tracked history instant, deactivation) with
+  a horizoned and an end-of-tape entry point replaces the truncated records builder's
+  private copy. The reference graph answers, for any referencing column (records
+  `prop__`, any-kind `prop__`, membership `member__<f>__id`), the kinds it can name.
+- **Shared exporter layer** — the declared-domain resolver (`enum_domains` for a
+  property, origin ids for `origin`, `references_kinds` for `ref_kind__<name>`) moves
+  from dimensional into the mode-neutral selection-spine module; the source and
+  streaming `where` domain checks use it. The population check reads the kind
+  registries.
+- **Source exporter** — referencing columns render per-row elected surfaces over their
+  declared targets; any-kind references project as `<p>` and `<p>_kind`; `origin` and
+  `origin_number` are opt-in columns and `where` keys; `ref_kind__<name>` is a column
+  and, beside a constant sibling, a `where` key; `join_index` projects in junctions
+  and leads their order; `where` keys are source column names on every unit; create
+  and join changesets drop null-to-null entries; `updated_at` is the recorded trail;
+  the elected-key guard runs before any write; `init` proposes from the registries.
+  `SourceHistoryTrackedRequired` retires.
+- **Base exporter** — an any-kind reference ships `prop__<p>`, `ref_kind__<p>` and a
+  per-row `<p>_key`; `origin` and `origin_number` ship on every table; the
+  absent-target branch and its notice retire; `exclude` is one list of kinds.
+- **Config grammar** — `base.exclude` becomes a list of kind names; source `where`
+  keys on events sources and membership units take source column names (`prop__<p>`,
+  `origin`) instead of bare property names; `columns` / `rename` admit `origin`,
+  `origin_number`, `ref_kind__<name>` and `join_index`.
+- **Dimensional exporter** — imports the moved domain resolver and delegates
+  membership location to the reader; no behavior change.
+- **Tests and the port ledger** — both modes' tests rebuilt over the declaration
+  fixture builder; the `source` and `base` areas empty.
+
+## What Doesn't Change
+
+- The source mode's shape: declared state, junction and event-log renders; the
+  event log's fixed columns, `id` numbering, ordering, deactivation changeset, update
+  suppression, disjointness gate, item-type and label rules; the anchor requirement;
+  render elections; `declare_keys` (a junction still declares no key).
+- The base mode's shape: one flat table per records kind, the three horizons, the
+  self and edge keys from the record-index resident, `slice_only` omission, rename
+  and render grammar, `declare_keys`, the absent anchor's raw-ns fallback.
+- Membership-events and its column order; the event log does not audit `join_index`.
+- Streaming's own presentation of the new columns, its `where` grammar and its
+  notice wording; playback's selection; the corrupters; the incremental driver's
+  window mechanics; the companion artifacts (the dictionary's name-based
+  membership-family lookup stays with the companion port).
+- No new mode, render or config block; no split by lifecycle state in source (a
+  `where` on a tracked column stays refused; that split is plan section 7).
+- Examples and recipes other than the security-logs `source.yaml` and `base.yaml` the
+  real-emit check writes (plan section 5 owns the rest).
+
+## Semantics
+
+### Scope and process
+
+**Decision 1: source and base are one doc.** Both compose the same two folds whose
+any-kind presentation is wrong (state-at for base, row-state-events for source), both
+resolve reference edges per row over declared targets, and both settle the same
+contract-added identity columns. Two docs would design the fold change twice or make
+the second depend on the first. Base alone is small (77 ledgered tests).
+
+**Decision 2: checkpoint 1 is taken here.** Per the control rules the problem and
+direction above are this doc's own approval; nothing in them drops scope, removes an
+ability outside the list in § Abilities this doc removes, or contradicts an owner
+decision.
+
+### Any-kind references in the folds
+
+A column is an **any-kind reference** when its sidecar entry carries
+`references_kind_column` (and `references_kinds`). State-at and row-state-events carry
+each selected any-kind property as two columns, `prop__<name>` then
+`ref_kind__<name>`, adjacent, in the property's sidecar position:
+
+| Sibling class | `prop__<name>` | `ref_kind__<name>` |
+|---|---|---|
+| untracked (`constant`) | the records value, codec `VARCHAR` | the records `ref_kind__<name>` value |
+| tracked | the as-of history value's text after its first colon | the as-of history value's text before its first colon |
+| tracked, as-of value `NULL` | `NULL` | `NULL` |
+| tracked, as-of value with no colon | `NULL` | `NULL` (total, as every tracked cast is) |
+| row-state-events `d` row | `NULL` | `NULL` |
+
+A `slice_only` property is never selected by either mode, so its pair never appears.
+The as-of lookback, horizon, genesis fold and event membership are the folds' own and
+unchanged: the split reads the one history value the property's lookback already
+selects. A fixed reference is unchanged (one column, the id). The after-image
+column-order producer lists `ref_kind__<name>` immediately after `prop__<name>` for an
+any-kind property, so the fold's SELECT and every consumer keying its after-image
+agree by construction; a row-state-events consumer whose port has not decided the
+kind column's presentation receives it in the fold relation regardless.
+
+**Decision 3: this doc owns the fold change.** Source and base are the first modes to
+present an any-kind reference from these folds; without the split neither exports a
+correct value, so neither stands alone without it (the precedent: Doc 2 took the
+truncated tape's any-kind carriage). The split is the truncated records builder's
+rule, so the three relations that reconstruct a records row agree.
+
+### Referencing columns resolve over declared targets
+
+The kinds a referencing column can name — its **declared targets** — come from the
+reference graph, never from which tables exist or from data:
+
+| Column | Declared targets |
+|---|---|
+| records `prop__<p>` with `references: k` | `(k)` |
+| records `prop__<p>` with `references_kinds: [k1, …]` | that list, in its order (possibly empty) |
+| membership `member__<f>__id` | its `member__<f>__kind` column's `references_kinds` |
+| junction owner column `record_id` | the table entry's `record_kind` |
+
+Every declared target has a records table (contract), so no "target absent" outcome
+exists. A referencing column renders, per row, the elected surface of the kind that
+row names: the single target for a fixed reference and the owner column; the row's
+kind column (`ref_kind__<p>`, `member__<f>__kind`) otherwise. One **rendered-type
+rule** covers every referencing column and the event log's `item_id`:
+
+| Elected surfaces of the declared targets | Column type |
+|---|---|
+| one target, or every target's surface of one type | that type (`VARCHAR` for `record_id`, `BIGINT` for `record_index`, the declared `presentation_id` type) |
+| targets whose surface types differ | `VARCHAR`, a `record_index` digit-rendered |
+| no target (`references_kinds: []`) | `VARCHAR`; every value is `NULL` (no rule can fill the column) |
+
+A row whose kind column names a kind outside the declared targets (a corrupted cell)
+renders its id verbatim, untranslated — the label render's identity fall-through
+applied to identity; the render never errors on it.
+
+**Decision 4: declared targets, one type rule.** The junction member's old admitted
+set (every kind with a table) was a format-13 workaround for an undeclared member
+kind; format 15 declares it. With declared targets a member field of one kind gets
+that kind's surface type instead of a forced `VARCHAR`, and the any-kind records
+reference reuses the junction's per-row mechanism instead of a second one.
+
+### Source: presenting the contract-added columns
+
+The state render's **default set** (absent `columns`) and its **projectable set**
+(what `columns` may name) now differ by exactly the opt-in identity labels:
+
+| Base column | Default set | Projectable | Output name | Notes |
+|---|---|---|---|---|
+| `record_id` / elected surface | yes | identity, election-governed | `id` | unchanged |
+| `presentation_id` | yes (unless elected) | yes | `presentation_id` | unchanged |
+| lifecycle columns | yes | yes | `created_at`, `updated_at`, `active`, `deactivated_at` | `updated_at` is the recorded trail (§ updated_at) |
+| `origin` | no | yes | `origin` | verbatim; never parsed |
+| `origin_number` | no | yes | `origin_number` | verbatim `BIGINT` |
+| `prop__<p>` | yes | yes | `<p>` | engine-written columns verbatim (`state__triage`) |
+| `ref_kind__<p>` (any-kind sibling) | yes, with its sibling | yes | `<p>_kind` | values through `kind_labels`; class is its sibling's |
+| `fork_path`, `ref_index__<p>`, `record_index` (unelected) | no | no — `SourceColumnNotAddressable` | — | unchanged |
+
+`columns`, when present, lists exactly the columns that project (identity always
+projects); it may name any projectable column, so naming `origin` adds it. Projected
+columns keep records-table order whatever the `columns` order. `<p>` and `<p>_kind`
+select and rename independently, as the junction member pair does; omitting
+`<p>_kind` is a legal restricted extract. A `columns` / `rename` / `where` entry naming
+`ref_kind__<p>` whose sibling is `slice_only` is refused under the sibling's rule
+(`SourceSliceOnlyRead`, or `SourceWhereNotConstant` for `where`); a `slice_only`
+any-kind property is omitted with its kind column under one notice.
+
+**Decision 5: an any-kind reference is a polymorphic pair in source.** `<p>` carries
+the id (a fixed reference's own output name) and `<p>_kind` the target kind — the
+`commentable_id` / `commentable_type` idiom the junction member pair already follows.
+The id alone is ambiguous across kinds, so the pair is in the default set.
+
+**Decision 6: `origin` and `origin_number` are opt-in.** Identity columns are never
+auto-projected by a publishing layer that states what it publishes; on a one-origin
+type `origin` is the same value on every row. Naming them in `columns` projects them,
+which settles the forward constraint that a `columns` entry naming one "is accepted
+but projects nothing". `init` comments a multi-origin type's origin ids instead of
+writing a `columns` list (§ `init --mode source`).
+
+The **junction render** adds `join_index`:
+
+| Membership column | Output | Notes |
+|---|---|---|
+| `record_id` | `<K>_id`, owner's elected surface | unchanged |
+| `joined_sim_time` / `left_sim_time` | `joined_at` / `left_at` | unchanged |
+| `join_index` | `join_index`, `BIGINT` | default set; selectable, omittable, renameable (key `join_index`); not a `render` key |
+| `elem__<f>` | `<f>` | unchanged; an `ids_of_kind_in` field projects its text verbatim |
+| `member__<f>__kind` / `member__<f>__id` | `<f>_kind` / `<f>_id` | declared targets (Decision 4) |
+
+The junction orders by `(record_id, join_index)`, then the previous tail
+(`joined_sim_time`, element fields `VARCHAR`-compared, `NULLS FIRST`) as a tie-break
+that only a corrupted emit's repeated `join_index` reaches.
+
+**Decision 7: `join_index` projects under its own name.** It is the row's position in
+its owner's join order, set once; no app idiom names that exactly (`position` in an
+ordered association moves when a member leaves), so the contract's name is the honest
+default and `rename` relabels it. It is the junction's row key with the owner, which
+is why it leads the order. The event log does not audit it: `(item_type, item_id)`
+names the owner's collection and the changeset carries what joined or left; a leave
+among identical members closes the lowest `join_index`, so a replay stays
+deterministic without it. A declared junction key over `(owner, join_index)` is not
+added here (plan section 7's queue-state work is its consumer).
+
+**Decision 8: engine-written columns present under their property names.**
+`state__<L>`, `run__<L>`, `entered__<L>`, capacity and booking columns, and parent
+links are payload: they project as `<p>` (never colliding with an author name, which
+contains no `__`), audit by their class, and render by their declared type.
+`entered__<L>` is an instant but stays a raw `BIGINT` unless the author elects
+`{instant: …}`; its default class is `slice_only`, so it is usually omitted with a
+notice.
+
+### Source: row selection
+
+A `where` key names a **records column of the unit's subject kind** (the declared kind,
+or the owner kind on a membership unit) by its source name, on every unit — tables,
+junctions and events sources alike:
+
+| Key | Result |
+|---|---|
+| `prop__<p>`, `temporal_class: constant` | accepted |
+| `prop__<p>`, `tracked` or `slice_only` | `SourceWhereNotConstant` (message by class) |
+| `origin`, `origin_number` | accepted (set once at creation) |
+| `ref_kind__<p>` whose sibling is `constant` | accepted |
+| `ref_kind__<p>` whose sibling is `tracked` or `slice_only` | `SourceWhereNotConstant`, naming both columns |
+| `record_id`, `presentation_id`, `record_index`, `created_sim_time`, `active`, `deactivated_at`, `last_mutation_sim_time`, `fork_path`, `ref_index__<p>` | `SourceWhereColumnUnresolved` (identity and lifecycle columns are not row-selection keys) |
+| `elem__<f>`, `member__…`, a bare property name, or any name not on the subject kind's records table | `SourceWhereColumnUnresolved` |
+
+Each element is cast at plan time to the column's declared type
+(`SourceWhereValueUncastable` as before); `origin`, `ref_kind__<p>` are `VARCHAR`,
+`origin_number` `BIGINT`. The disjointness gate compares typed values on any common
+key, so two events sources split by `origin` are disjoint. Every accepted key is
+horizon-invariant, so row membership stays window-invariant by construction.
+
+**Domain notice.** A `where` element outside its column's declared domain draws one
+`predicate-value-outside-domain` notice per element, in config element order, never an
+error; the scalar / wholly-outside / partly-outside wording is unchanged:
+
+| Key | Declared domain |
+|---|---|
+| `prop__<p>` | `enum_domains[kind][p]` when present (a lifecycle state column's states) |
+| `origin`, kind a type | the type's origin ids |
+| `origin`, kind an engine kind | `engine` |
+| `ref_kind__<p>` | the sibling's `references_kinds` (empty = declared and empty: every element is outside) |
+| `origin_number`, or a `prop__` with no `enum_domains` entry | not checked |
+
+The resolver is the one dimensional uses, moved to the shared selection-spine module;
+source, dimensional and streaming read the same answer.
+
+**Decision 9: `where` keys are source column names everywhere.** A bare key on an
+events source cannot tell an author property named `origin` from the `origin` column;
+the source name can. The membership unit's old rule ("a bare key naming both an owner
+property and an element field resolves to the owner") disappears with the ambiguity.
+`only` / `ignore` / events `rename` keep bare property names: they address the
+changeset vocabulary, not the records spine.
+
+**Decision 10: the domain resolver moves to the shared layer.** Source cannot import
+dimensional; a second resolver would drift. Moving it settles the forward constraint
+that widens source's domain check to origin ids and `references_kinds`, and the
+source wording gets active tests in this port.
+
+### Source: the event log
+
+**Any-kind entries.** An audited any-kind property expands in place to two `changes`
+entries, `<p>` (the id, in the per-row target's elected surface) then `<p>_kind`
+(through `kind_labels`), each `[old, new]`; the halves render independently, as a
+membership pair's do. A source `rename` of `<p>` renames the pair (`<r>`, `<r>_kind`);
+`only` / `ignore` address `<p>`. A records source's changes-key collision check
+includes `<p>_kind`.
+
+**Null-to-null entries are dropped.** An entry records a value that changed:
+
+| Event | Entry for an audited property (field) | When omitted |
+|---|---|---|
+| `create` | `[null, value]` | `value` is `NULL` |
+| `update` | `[old, new]` for each differing property | unchanged rule |
+| membership `create` (join) | `[null, value]` | `value` is `NULL` |
+| membership `destroy` (leave) | `[value, null]` | `value` is `NULL` |
+| deactivation `update` | the fixed pair | never |
+
+A `create` whose every audited value is `NULL` still emits, with `changes = {}`.
+Omission is decided on raw values before rendering, like update suppression, so the
+event set and `id` numbering are unaffected. A record whose lifecycle starts after
+creation therefore shows no `state__<L>` entry at `create` and `[null, <first state>]`
+at its start; its `run__<L>` shows `[null, "0"]` at `create`.
+
+**Decision 11: an audit entry is a change.** `[null, null]` records nothing (the
+ActiveRecord audit idiom omits unset attributes from a create), and at format 15 every
+never-started lifecycle and every `NULL` engine column put one in every create.
+Replaying the log reads an absent key at create as `NULL`, so nothing is lost.
+
+### Source: `updated_at` is the recorded trail
+
+`updated_at` renders, in every export and every window, the **recorded trail**: the
+greatest of the record's `created_sim_time`, its latest `history` instant at or before
+the horizon (every tracked column of the kind), and `deactivated_at` when at or before
+the horizon. The full export composes the trail's end-of-tape entry point over the
+physical tables; a windowed compile composes it over the truncated tape's relations,
+which yields the trail at the cutoff. `last_mutation_sim_time` itself is not read by
+the state render; a `columns` / `rename` entry naming it addresses `updated_at` as
+before.
+
+**Decision 12: the trail, not the physical value.** The physical value exceeds the
+trail only through writes the history does not record, which at format 15 are writes
+to `slice_only` columns (`entered__<L>` by default) — columns source omits. The trail
+is the high-water mark over everything the export can show, and it makes the drained
+warehouse equal the full export by construction rather than by a producer condition
+the reference producer no longer holds. One resident computes it for the truncated
+records builder and for source.
+
+### Source: the elected-key uniqueness guard
+
+Before any writer runs, the source export asserts, for every kind whose elected
+surface is not `record_id` and which some rendered column carries — a state table's
+identity, a referencing column's declared target, a junction owner or member target,
+the event log's `item_id` or a `changes` reference — that the kind's identity relation
+has `rows = COUNT(DISTINCT record_id) = COUNT(DISTINCT value)` with no `NULL` value.
+Each `(kind, surface)` relation is checked once per compiled horizon (the end of tape
+for a full export, the window's end horizon for a windowed compile; a
+creation-constant surface unique on a horizon's rows is unique on any earlier
+horizon's). Violation raises `ElectedKeyDuplicate` naming the kind and surface; no
+file is written. The connection-free compile (`build_source_query_specs`, which the
+playback seam rewrites) does not run it; the two entry points that hold the emit do —
+`export_source` and the windowed compile (`build_windowed_source_query_specs`), so
+any caller of the windowed compile (the incremental driver, the shaped playback head)
+meets the same guard base's compile already runs.
+
+**Decision 13: source runs the guard.** Election makes the surface the output's join
+identity; source is the one mode that renders it unguarded, which settles that forward
+constraint. A corrupted elected surface now refuses the source export instead of
+landing in the dirty dump (see § Abilities this doc removes); the escape is to drop the
+election, as in every other mode.
+
+### Source: references and the closure question
+
+**Decision 14: source references are not closed over declared tables.** A source
+reference column names a kind, not a table: with a kind split across tables by `where`
+there is no one destination to close over, and an undeclared kind has none at all.
+The column carries the target record's identity whether or not a declared table holds
+that record — the existing restricted-extract posture, which the reshape itself never
+creates (every value is a records value of the emit). Doc 2's closure is the answer
+for a declared foreign key to a named table, which source does not have.
+
+### Never-started lifecycles and empty kinds
+
+| Situation | Source | Base |
+|---|---|---|
+| A lifecycle never started on a record | state table: `state__<L>` `NULL`, `run__<L>` `0`; log: no `state__<L>` entry at `create` (Decision 11) | `prop__state__<L>` `NULL`, `prop__run__<L>` `0` at every horizon before its start |
+| A type or engine kind with zero rows | every table declared over it is emitted empty; an events source over it contributes no rows | its flat table is emitted empty |
+| `init` over a zero-row kind | its stub is proposed as for any kind, with a comment stating it has no rows in this emit | — |
+
+**Decision 15: empty kinds keep their tables.** The table set is fixed by the scenario
+in every emit and every slice, and an incremental run must not grow a table mid-run;
+dropping a zero-row kind would make the output's shape depend on rows. The QA zero-row
+gate's per-example allowlist names such tables with a reason; `init`'s comment lets the
+author drop a stub before exporting.
+
+**Decision 16: never-started lifecycles are faithful.** The `NULL` state is the
+contract's value for a record whose lifecycle has not started; neither mode filters
+it (source cannot: a state column is tracked). Decision 11 keeps it out of changesets.
+
+### Base
+
+**Columns.** A kind's flat table carries, in order: the self key `<kind>_key`; the
+state-at prefix (identity, `presentation_id` when carried, `created_sim_time`,
+`active`, `deactivated_at`); `origin`; `origin_number`; then each surviving property
+in sidecar order, a fixed reference followed by `<p>_key`, an any-kind reference by
+`ref_kind__<p>` then `<p>_key`.
+
+| Column | Source | Horizon |
+|---|---|---|
+| `origin`, `origin_number` | the reader's records relation, `LEFT JOIN` on `record_id` | creation-constant: identical at every horizon at which the row exists |
+| `ref_kind__<p>` | state-at's any-kind pair | the value relation's horizon |
+| `<p>_key` (any-kind) | the record-index relation of the kind the row's `ref_kind__<p>` names, over the property's declared targets, at the value relation's horizon | same |
+| `<p>_key`, empty `references_kinds` | a typed `NULL` `BIGINT` | — |
+
+The any-kind key resolves exactly like a fixed one — `NULL` for no reference, for a
+target created at or after the horizon, or for an id no row of the named kind holds;
+creation-time filtering only; one-to-one per spine row — and the id-space value column
+follows the per-row target kind's election under the rendered-type rule. Base keeps
+contract column names except `id`, the keys and the table name, so `origin`,
+`origin_number` and `ref_kind__<p>` are verbatim and renameable (rename keys `origin`,
+`origin_number`, `ref_kind__<p>`, `ref_index__<p>` for every surviving reference). A
+`slice_only` any-kind property is omitted with its kind and key columns under its one
+notice. A never-started lifecycle reconstructs `NULL` / `0` (§ Never-started
+lifecycles).
+
+**Decision 17: base carries `origin` and `origin_number`.** Base is the faithful flat
+landing of what a record carries; `origin` is its declared cause and the only per-row
+provenance the format adds, and with `origin_number` it forms the contract's natural
+key for non-listed rows. They are read by a join onto the records relation rather than
+by widening state-at, whose tuple other consumers read; a creation-constant column
+needs no horizon. Invariant "two residents are the whole engine" becomes "state-at for
+every reconstructed value, record-index for every key, the records relation for the
+creation-constant labels".
+
+**Decision 18: dead branches retire.** The absent-target branch and the
+`reference-key-target-absent` notice (every declared target has a records table) and
+source's `SourceHistoryTrackedRequired` (the version gate admits only emits on which
+`history_tracked` is mandatory; a missing attribute is a C13 breach the reader's
+per-column accessor already surfaces) are deleted, not left dormant.
+
+**Decision 19: `base.exclude` is one list of kinds.** Kinds and tables are one-to-one,
+so the `kinds` and `tables` lists checked the same names; `exclude: [<kind>, …]`
+replaces both (`BaseExcludeUnresolved` names an entry that is not a kind).
+
+### `init --mode source`
+
+`generate_source_init_config` reads the registries, never table names:
+
+| Proposal | Content |
+|---|---|
+| `keys` | the cross-mode `keys` proposal, unchanged |
+| one state table per type, in type-name order | active; `name: <type>`, `kind: <type>`; a comment with the type's description; on a multi-origin type a comment listing each origin id with its form and name and noting that `columns` and `where` can read `origin`; on a zero-row type a comment saying so |
+| one state table per engine kind, in name order | commented out; `name` left for the author; the kind's registry description beside it |
+| one junction per membership table, in sidecar order | commented out; `name` left for the author; the table's description beside it (every collection is engine-written) |
+| `events` stub `versions` | one active source per type with a `tracked` column; types with none, engine kinds, and membership sources as commented-out entries; fully commented when no type has a tracked column |
+| a name equal to an earlier active proposal's | the later one commented with a collision note (unchanged rule) |
+| `slice_only` columns | never proposed; one notice each (unchanged) |
+
+No active table name carries the base layer's machinery vocabulary: every active name
+is a type the scenario named. `init` proposes no `where` and no `columns`. The active
+part, unedited, plans and exports clean on a conformant emit.
+
+**Decision 20: `init` mirrors dimensional's registry proposal.** Engine kinds and
+engine-written collections have no domain name for `init` to propose, so they are
+offered commented with the name left to the author, as dimensional's `init` does.
+This changes only the proposal; no export ability changes.
+
+### Determinism and memory
+
+The modes stay pure functions of `(emit, config, code version)`, with determinism
+judged per writer: **CSV output is byte-identical** across runs; **DuckDB output is
+content-identical** — the same tables, column names and types, and rows in the same
+order — not file-byte-identical (a DuckDB file differs in bytes between two writes of
+the same tables). The notice sequence is identical.
+
+**Decision 21: memory is measured, not designed for.** Per the plan's third principle
+no performance mechanism is designed here. The real-emit check records each export's
+peak resident memory on the world's widest table (security-logs' `host`, whose
+lifecycle columns drive the event log's after-image width); above 4 GB on the shared
+15 GB box it is a finding for control, naming the table and the render.
+
+### Tests and the port ledger
+
+Both modes' tests are rebuilt over the declaration fixture builder; no source or base
+test writes a `run.duckdb` or `base.json` other than through `write_emit`. A test whose
+subject is a retired capability (the absent-target notice, `SourceHistoryTrackedRequired`,
+`exclude.tables`, bare `where` keys on events sources, member admitted sets over the
+kind universe) is deleted, never ledgered. Dimensional's spanning fixture moves to a
+shared test-support location and is the acceptance input for both modes: it carries a
+dimension type with a lifecycle and two origins, a fact type whose lifecycle starts
+after creation, a made-by child with a parent link, unit and booking capacity
+(`join_index` disagreeing with element order), an engine kind with a constant any-kind
+reference, an engine kind with a tracked any-kind reference, and a waiters collection.
+It is extended, not forked, by what this doc needs and it lacks: a zero-row engine
+kind, and a `slice_only` column written after creation so `last_mutation_sim_time`
+exceeds the trail.
+
+**Decision 22: the port takes every test its change makes pass.** The strict ledger
+fails the run on a listed test that passes, so the sprints remove every `source` and
+`base` entry, and every entry in another area whose test passes because of this work
+(at least the state-at, row-state-events and record-index resident tests the any-kind
+split touches, which are rebuilt here). A source or base entry whose subject is another
+area's (incremental threading, playback shaped state, companion provenance, recipes,
+the CLI) is rebuilt on the builder like the rest; if it still fails for its own area's
+reason its id moves to that area, so the two areas empty without anything silenced.
+
+### Real-emit check
+
+The cut's last sprint (or control) runs it once, in the spirit of the payoff slice, on
+composite `d03cd379`'s `security-logs` emit, produced as the payoff slice produced it:
+a private clone at that commit in scratch, the world regenerated under
+`~/.claude/handoffs/control2/gate --exclusive`, never touching composite's checkout,
+never committed.
+
+**Decision 23: the check's world and configs.** `security-logs` carries everything
+this doc changes: a two-origin dimension type (`host`: listed and generated), an
+any-kind reference from the event engine kind (`engine__decision.subject`, every value
+a host), a collection with `join_index` (`bindings`), lifecycle-heavy types with
+never-started lifecycles, and a zero-row engine kind (`engine__pairing`). The check
+writes `docs/examples/security-logs/source.yaml` and `base.yaml` from scratch in the
+new grammar (replacing the format-13 files) and adds `source:` and `base:` entries to
+`expected-empty.yaml`.
+
+It must show:
+
+1. `fabulexa-forge validate` passes every check on the emit.
+2. `init --mode source`'s proposal exports unedited to DuckDB; every active table is
+   named for a type.
+3. `source.yaml` — domain-named state tables, `host` split by `origin` into two tables
+   with two disjoint events sources, the decision kind as an event table carrying the
+   `subject` / `subject` kind pair, the `bindings` junction with `join_index` — and
+   `base.yaml` each export to DuckDB and CSV twice: CSV byte-identical, DuckDB
+   content-identical.
+4. `tools/qa/run_gates.sh --dataset … --config … --bundle … --expected-empty …` PASSes
+   all five gates for both DuckDB datasets; the zero-row gate admits exactly the
+   allowlisted tables (base's `engine__pairing`, with its reason).
+5. A profile reads sensibly: per-table rows and null rates; the two host tables
+   partition the hosts; every decision's `subject` renders the host's elected surface
+   with its kind column the host label; base's `subject_key` is non-`NULL` on every
+   decision row; each junction's `(owner, join_index)` is unique; the log's `id` runs
+   `1..N`; no `create` changeset carries a `[null, null]` entry; `updated_at` is never
+   earlier than `created_at`.
+6. Each export's peak resident memory (`/usr/bin/time -v`) is reported with its widest
+   table; at most 4 GB, or a finding for control (Decision 21).
+
+## Configuration
+
+### Source
+
+```yaml
+mode: source
+keys: {host: record_index, account: record_index}
+source:
+  kind_labels: {engine__decision: security_event}
+  tables:
+    - name: managed_hosts
+      kind: host
+      where: {origin: listed}                 # origin id; domain-checked
+      columns: [presentation_id, origin, prop__hostname, prop__zone]
+    - name: fleet_hosts
+      kind: host
+      where: {origin: generated}
+    - name: accounts
+      kind: account
+      rename: {prop__owner: owner_host_id}
+    - name: security_events
+      kind: engine__decision
+      columns: [created_sim_time, prop__decision_type, prop__subject, ref_kind__subject]
+      rename: {created_sim_time: occurred_at, prop__subject: host_id, ref_kind__subject: subject_type}
+    - name: event_bindings
+      membership: {kind: engine__decision, property: bindings}
+      rename: {record_id: event_id, join_index: binding_order}
+  events:
+    name: versions
+    sources:
+      - {kind: host, where: {origin: listed}, item_type: managed_host}
+      - {kind: host, where: {origin: generated}, item_type: fleet_host, ignore: [run__browse]}
+      - {kind: account, where: {prop__kind: service}}   # source column name on an events source
+```
+
+| Field | Change | Description |
+|---|---|---|
+| `tables[].where` / `events.sources[].where` keys | changed on events sources and membership units | A source column name of the subject kind's records table: a `constant` `prop__<p>`, `origin`, `origin_number`, or a `ref_kind__<p>` beside a `constant` sibling |
+| `tables[].columns` | widened | Exactly the projected columns; may name `origin`, `origin_number`, `ref_kind__<p>`, and on a junction `join_index` |
+| `tables[].rename` keys | widened | Also `origin`, `origin_number`, `ref_kind__<p>`, `join_index` |
+| `kind_labels` keys | clarified | Any kind of the emit (a type or an engine kind) |
+
+### Base
+
+```yaml
+mode: base
+base:
+  exclude: [engine__pairing]                  # one list of kind names
+  rename:
+    - table: records__engine__decision
+      name: decision
+      columns: {ref_kind__subject: subject_kind, ref_index__subject: subject_key, origin: cause}
+```
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `base.exclude` | `list[str]` | No | Kind names whose tables are not exported; non-empty, distinct when present |
+| `base.rename[].columns` keys | — | — | Also `origin`, `origin_number`, `ref_kind__<p>`, and `ref_index__<p>` for an any-kind reference |
+
+## Interface Contracts
+
+### Config Models
+
+```python
+class BaseConfig(StrictBaseModel):
+    """The base-mode section: presentation escape hatches plus an optional point-in-time slice."""
+
+    exclude: list[str] | None = None
+    """Kind names whose flat tables are not exported. Absent -> every kind."""
+    rename: list[RenameEntry] | None = None
+    render: list[BaseRenderDecl] | None = None
+    slice_at: int | None = None
+    declare_keys: bool | None = None
+```
+
+`ExcludeDecl` is deleted. `SourceTableDecl.where` and `SourceEventSourceDecl.where`
+keep their type (`dict[str, PredicateValue] | None`); their docstrings state the
+source-column key form. `SourceConfig.kind_labels` keeps its type; its docstring
+states "kind name (a type or an engine kind) -> domain label".
+
+### Runtime Types
+
+```python
+@dataclass(frozen=True)
+class SourceEdgeSurface:
+    """One referencing source column's resolved target elections.
+
+    `per_kind_surfaces` pairs each declared target of the column (the
+    reference graph's answer: a fixed reference's one kind, an any-kind
+    column's `references_kinds`, a member field's `member__<f>__kind`
+    `references_kinds`, a junction owner's `record_kind`) with that kind's
+    elected surface. `kind_column` names the per-row kind column
+    (`ref_kind__<p>` or `member__<f>__kind`), None for a single-target column.
+    `rendered_type` is the rendered-type rule's verdict."""
+
+    source_column: str
+    per_kind_surfaces: "tuple[tuple[str, KeySurface], ...]"
+    kind_column: str | None
+    rendered_type: str
+
+
+@dataclass(frozen=True)
+class ReferenceKey:
+    """One surviving base reference property's index-space edge.
+
+    `target_kinds` replaces the single `target_kind`: the property's declared
+    targets (one for a fixed reference; the `references_kinds` list, possibly
+    empty, for an any-kind one). `kind_column` is `ref_kind__<p>` for an
+    any-kind reference, None otherwise. `per_kind_surfaces` replaces the single
+    `surface`: each target's elected surface, which the id-space value column
+    renders per row. An empty `target_kinds` renders a typed NULL key."""
+
+    property_name: str
+    target_kinds: tuple[str, ...]
+    kind_column: str | None
+    per_kind_surfaces: "tuple[tuple[str, KeySurface], ...]"
+    value_column_shipped: bool
+    rendered_type: str
+```
+
+### Functions — reader
+
+```python
+class Sidecar:
+    def membership_tables(self, owner_kind: str) -> tuple["TableSpec", ...]:
+        """Every membership table entry whose `record_kind` is `owner_kind`, in
+        sidecar order, selected by entry fields, never by name.
+
+        Args:
+            owner_kind: A kind name (a type or an engine kind).
+
+        Returns:
+            The entries; empty when the kind owns no collection or is unknown.
+        """
+
+    def membership_table(self, owner_kind: str, property_name: str) -> "TableSpec":
+        """The membership table entry for `(owner_kind, property_name)`.
+
+        Args:
+            owner_kind: The owning kind.
+            property_name: The collection property (may contain `__`).
+
+        Returns:
+            The entry whose `category` is membership, `record_kind` is
+            `owner_kind` and `property` is `property_name`.
+
+        Raises:
+            TableNotFoundError: No such entry.
+        """
+
+
+def membership_reference_fields(table: "TableSpec") -> tuple[str, ...]:
+    """The reference fields of a membership table, in column order.
+
+    A field `<f>` is a `member__<f>__kind` column carrying `references_kinds`
+    whose `member__<f>__id` sibling is present.
+
+    Args:
+        table: A membership table entry.
+
+    Returns:
+        The field names `<f>`.
+    """
+```
+
+### Functions — derivations
+
+```python
+def build_state_at_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    properties: frozenset[str],
+    horizon_ns: int,
+) -> str:
+    """One row per record of `kind` created before `horizon_ns`, as of it.
+
+    Columns: STATE_AT_COLUMNS, then per selected property in sidecar order
+    `prop__<p>` (codec VARCHAR) — followed, for an any-kind reference, by
+    `ref_kind__<p>`: for a tracked one the as-of history value split at its
+    first colon (kind before, id after; both NULL for a NULL value or one with
+    no colon), for an untracked one the records pair verbatim.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        kind: The records kind.
+        properties: Selected bare property names.
+        horizon_ns: Exclusive horizon.
+
+    Returns:
+        A SELECT ordered (created_sim_time, record_id).
+
+    Raises:
+        TableNotFoundError: `records__<kind>` is not in the sidecar.
+        ExportError: A selected property has no `prop__` column on the kind.
+    """
+
+
+def build_state_at_end_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    properties: frozenset[str],
+) -> str:
+    """The structural end-of-tape entry point of state-at: no horizon
+    predicate; the same columns, any-kind pair included, and order.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        kind: The records kind.
+        properties: Selected bare property names.
+
+    Returns:
+        A SELECT ordered (created_sim_time, record_id).
+
+    Raises:
+        TableNotFoundError: `records__<kind>` is not in the sidecar.
+        ExportError: A selected property has no `prop__` column on the kind.
+    """
+
+
+def resolve_stream_columns(
+    sidecar: "Sidecar", kind: str, properties: frozenset[str]
+) -> list[str]:
+    """The one after-image column-order producer: `record_id`,
+    `presentation_id` when carried, then per projected property in sidecar
+    order `prop__<p>`, followed by `ref_kind__<p>` for an any-kind reference.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+        properties: The projection scope, bare names.
+
+    Returns:
+        The ordered column names.
+
+    Raises:
+        ExportError: A property has no `prop__` column on the kind.
+    """
+
+
+RECORDED_TRAIL_COLUMNS: tuple[str, ...] = ("record_id", "recorded_trail")
+
+
+def build_recorded_trail_at_sql(fork_path: str, kind: str, at_sim_time: int) -> str:
+    """The recorded trail at an inclusive position T: per record created at or
+    before T, greatest(created_sim_time, its latest `history` sim_time <= T,
+    deactivated_at when <= T). A join relation with no ORDER BY.
+
+    Args:
+        fork_path: The sole branch.
+        kind: The records kind.
+        at_sim_time: Inclusive position T (ns).
+
+    Returns:
+        A SELECT of RECORDED_TRAIL_COLUMNS.
+    """
+
+
+def build_recorded_trail_end_sql(fork_path: str, kind: str) -> str:
+    """The recorded trail at the tape's end: structural, no horizon predicate,
+    so composed over truncated relations it is the trail at the truncation.
+
+    Args:
+        fork_path: The sole branch.
+        kind: The records kind.
+
+    Returns:
+        A SELECT of RECORDED_TRAIL_COLUMNS.
+    """
+
+
+def column_target_kinds(
+    sidecar: "Sidecar", table_name: str, column_name: str
+) -> tuple[str, ...] | None:
+    """The declared targets of a referencing column, from sidecar attributes
+    alone: `(references,)` for a fixed reference `prop__`; the
+    `references_kinds` list for an any-kind `prop__`; for a membership
+    `member__<f>__id`, its `member__<f>__kind` sibling's `references_kinds`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        table_name: A records or membership table.
+        column_name: A column of it.
+
+    Returns:
+        The kinds in declared order (possibly empty), or None when the column
+        is not a referencing column.
+
+    Raises:
+        TableNotFoundError: The table is not in the sidecar.
+    """
+```
+
+### Functions — shared exporter layer
+
+```python
+def declared_domain(
+    sidecar: "Sidecar", kind: str, column: str
+) -> tuple[str, ...] | None:
+    """The declared closed domain of one column of `records__<kind>`.
+
+    `origin`: the type's origin ids in position order (`("engine",)` for an
+    engine kind). `ref_kind__<name>`: the sibling `prop__<name>`'s
+    `references_kinds`. `prop__<p>`: `enum_domains[kind][p]`. Any other
+    column: None. Reads the registries only, never rows. Moved from the
+    dimensional mode; dimensional, source and streaming share it.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+        column: The column's source name.
+
+    Returns:
+        The domain in declared order, or None when none is declared.
+    """
+
+
+def check_where_values_declared(
+    sidecar: "Sidecar",
+    entries: "tuple[WhereEntry, ...]",
+    subject_kind: str,
+    notice_sink: "NoticeSink",
+    message: Callable[[str, str, bool], str],
+) -> None:
+    """Emit `predicate-value-outside-domain` per `where` element outside its
+    column's declared domain (`declared_domain` over `entry.source_column`);
+    a column with none is unchecked. Never an error.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        entries: The unit's resolved `where` entries.
+        subject_kind: The subject kind.
+        notice_sink: Receiver for the notices.
+        message: Renders one notice from `(key, element, wholly_outside)`.
+    """
+
+
+def check_kind_declared(sidecar: "Sidecar", owner: str, kind: str) -> None:
+    """Refuse a config population address naming no kind of the emit (a key of
+    `types` or `engine_kinds`).
+
+    Args:
+        sidecar: The open emit's sidecar.
+        owner: The declaring unit's message label.
+        kind: The addressed kind.
+
+    Raises:
+        SourceTableKindUnknown: `kind` is in neither registry.
+    """
+```
+
+`WhereEntry.source_column` is any records column of the subject kind the gate admits
+(`prop__<p>`, `origin`, `origin_number`, `ref_kind__<p>`).
+
+### Functions — source
+
+```python
+def build_source_plan(
+    emit: "Emit",
+    config: "ExportConfig",
+    anchor: "EffectiveAnchor",
+    election: "Election",
+    notices: "NoticeSink",
+) -> "SourcePlan":
+    """Resolve the declared tables and event log against the open emit.
+
+    Resolves each declaration to its kind (registries) or membership table
+    (reader locator); classifies every column; resolves `columns` / `rename`
+    including the opt-in identity labels and any-kind pairs; resolves each
+    referencing column over its declared targets; gates and types `where`
+    keys and emits domain notices; resolves audited sets with any-kind pair
+    expansion; runs the disjointness, item-type, collision and reserved-name
+    checks. Reads the sidecar only.
+
+    Args:
+        emit: The open emit.
+        config: The export config (mode: source).
+        anchor: The resolved wallclock anchor.
+        election: The resolved key-election view.
+        notices: Sink for omissions and domain notices.
+
+    Returns:
+        The resolved plan.
+
+    Raises:
+        SourceTableKindUnknown, SourceTableMembershipUnknown, SourceColumnUnresolved,
+        SourceColumnNotAddressable, SourceSliceOnlyRead, SourceWhereColumnUnresolved,
+        SourceWhereNotConstant, SourceWhereValueUncastable, SourceEventSourceOverlap,
+        SourceUnclassifiedColumn, SourceKindLabelUnknown, SourceKindLabelCollision,
+        SourceItemTypeCollision, SourceNameCollision, ElectionKindConflict,
+        TemporalClassUnavailableError, PresentationKeysInvalidError: as their
+            rules state (§ Validation Rules).
+        ExportError: reserved output names; the single-branch guard.
+    """
+
+
+def export_source(
+    emit: "Emit",
+    config: "ExportConfig",
+    out: "Path",
+    fmt: Literal["csv", "duckdb"],
+    anchor: "EffectiveAnchor | None",
+    notice_sink: "NoticeSink",
+    overlay: "ReadmeOverlay | None",
+) -> "ExportReport":
+    """Plan, compile, guard, write (signature unchanged).
+
+    After compiling and before any writer runs, runs the elected-key guard
+    once per (kind, surface) the compiled tables render with a non-record_id
+    surface.
+
+    Args:
+        emit: The open emit.
+        config: The export config (mode: source).
+        out: Output directory (csv) or file (duckdb).
+        fmt: The writer.
+        anchor: The resolved anchor; None is refused.
+        notice_sink: Notice sink.
+        overlay: The companion README overlay, or None.
+
+    Returns:
+        The export report (output table name -> row count, companion data).
+
+    Raises:
+        SourceAnchorRequired: No anchor resolved.
+        ElectedKeyDuplicate: A guarded identity relation is not a bijection on
+            record_id; nothing is written.
+        ExportError: Any plan-time rule of build_source_plan.
+    """
+
+
+def generate_source_init_config(emit: "Emit", notices: "NoticeSink") -> str:
+    """A commented candidate `mode: source` config, a pure function of
+    (emit, code version): the keys proposal; an active state table per type
+    (name = the type), commented stubs for engine kinds and every junction
+    with names left for the author; the `versions` events stub with an
+    active source per type carrying a tracked column. Multi-origin and
+    zero-row types are annotated. The active part plans and exports clean.
+
+    Args:
+        emit: The open emit.
+        notices: Sink for `slice-only-column-omitted` notices.
+
+    Returns:
+        The YAML text.
+
+    Raises:
+        PresentationKeysInvalidError: The presentation_keys block is incoherent.
+    """
+```
+
+The windowed source compile keeps its signature; under it every referencing-column
+and identity relation, the recorded trail, and the guard compose over the truncated
+tape at the end horizon.
+
+### Functions — base
+
+```python
+def build_base_plan(
+    sidecar: "Sidecar",
+    config: "BaseConfig | None",
+    notice_sink: "NoticeSink",
+    *,
+    election: "Election | None" = None,
+    anchor: "EffectiveAnchor | None" = None,
+) -> "BasePlan":
+    """The time-agnostic base plan (signature unchanged): one flat table per
+    non-excluded kind, in sidecar order, with `origin` / `origin_number`,
+    any-kind pairs and one key per surviving reference over its declared
+    targets.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        config: The base section, or None for a bare dump.
+        notice_sink: Sink for `slice-only-column-omitted` notices.
+        election: The resolved key-election view (None = every kind record_id).
+        anchor: The resolved anchor, for the temporal-render anchor rule.
+
+    Returns:
+        The plan.
+
+    Raises:
+        BaseExcludeUnresolved: An `exclude` entry names no kind.
+        BaseRenameUnresolved, BaseRenameSliceOnly, BaseNameCollision,
+        RenderKeyResolves, DateParseSourceColumn, DecimalSourceIsDouble,
+        InstantSourceIsBigint, JsonPrecisionSourceIsVarchar,
+        TemporalRenderRequiresAnchor: as their rules state.
+        ExportError: reserved output names; the single-branch guard.
+    """
+
+
+def build_base_render_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    spec: "BaseTableSpec",
+    anchor: "EffectiveAnchor | None",
+    horizon_ns: int | None,
+) -> str:
+    """One flat table at one horizon: state-at (any-kind pairs included), the
+    records relation for `origin` / `origin_number`, and the record-index
+    relation per key — the self key, a fixed edge's target, and for an
+    any-kind edge the relation of the kind each row names over the declared
+    targets — all at the same horizon (None = end of tape).
+
+    Signature unchanged.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        spec: The table spec.
+        anchor: Wallclock anchor or None (raw ns).
+        horizon_ns: Exclusive horizon, or None for the tape's end.
+
+    Returns:
+        A SELECT ordered (created_sim_time, record_id).
+    """
+```
+
+`NOTICE_REFERENCE_KEY_TARGET_ABSENT`, `SourceHistoryTrackedRequired` and `ExcludeDecl`
+are deleted.
+
+## Validation Rules
+
+### Parse-Time (Pydantic)
+
+| Validator | Rejects |
+|---|---|
+| `BaseConfig.exclude_shape` | A present `exclude` that is empty, holds an empty string, or repeats a name |
+| `BaseConfig.at_least_one_field` | Unchanged (an empty `base: {}`) |
+| `SourceTableDecl.table_shape` / `SourceEventSourceDecl.source_shape` | Unchanged; a `where` key's form is a business rule, not a parse rule |
+
+### Business Rules
+
+| Rule | Checks | Error / notice |
+|---|---|---|
+| `SourceTableKindUnknown` | A declared `kind`, events source kind, or membership owner is a key of `types` or `engine_kinds` | `"{owner}: kind '{kind}' not in this emit"` |
+| `SourceTableMembershipUnknown` | `membership: {kind, property}` resolves through the reader locator | `"{owner}: no membership table for ({kind}, {property})"` |
+| `SourceWhereColumnUnresolved` | A `where` key is a records column of the subject kind and not an identity or lifecycle column other than `origin` / `origin_number` / `ref_kind__<p>` | `"{owner}: where key '{key}' is not a records column of kind '{kind}' that row selection can read"` |
+| `SourceWhereNotConstant` | A `prop__<p>` key is `constant`; a `ref_kind__<p>` key's sibling is `constant` | by class, as before; a `ref_kind__` key names its sibling and the sibling's class |
+| `SourceWhereValueUncastable` | Each element casts to the key column's declared type | unchanged |
+| `predicate-value-outside-domain` (notice) | Each element inside the key's declared domain (§ Source: row selection) | unchanged wording, per element |
+| `SourceColumnUnresolved` | `columns` / `rename` keys name the table's projectable set (now with `origin`, `origin_number`, `ref_kind__<p>`, `join_index`) | unchanged |
+| `SourceSliceOnlyRead` | No `columns` / `rename` / `only` / `ignore` entry names a `slice_only` column or a `ref_kind__<p>` beside one | names the entry and both columns for a kind column |
+| `SourceNameCollision` | Output names unique, `<p>_kind` included; a records source's changes keys unique after any-kind expansion | unchanged |
+| `ElectedKeyDuplicate` | Before any write: every rendered `(kind, non-record_id surface)` relation has rows = distinct record ids = distinct values, no NULL value | names the kind and the surface |
+| `BaseExcludeUnresolved` | Every `exclude` entry is a records kind | `"exclude names '{name}', which base does not emit"` |
+| `BaseRenameUnresolved` | `columns` keys name a column the kind's table carries, `origin`, `origin_number`, `ref_kind__<p>` and every surviving reference's `ref_index__<p>` included | unchanged |
+| `BaseRenameSliceOnly` | No rename key names a `slice_only` column or its `ref_kind__` / `ref_index__` shadow | unchanged |
+| Retired | `SourceHistoryTrackedRequired`; `reference-key-target-absent` | — |
+
+## Abilities this doc removes
+
+For control (each is also a numbered decision above):
+
+1. **A source export over a corrupted elected surface now refuses** (Decision 13).
+   Today the dirty source dump lands a duplicated elected `presentation_id` as fanned
+   rows; after this doc it raises `ElectedKeyDuplicate`. Options: (a) guard, as every
+   other mode — the escape is exporting without the election; (b) no guard, leaving
+   source the one mode that publishes an unchecked join identity. Impact of (a): a
+   corrupt-then-source teaching config that elects `presentation_id` over a
+   `mutate_cells` defect on it must drop the election. Recommendation: (a).
+2. **Source's full export no longer shows the physical `last_mutation_sim_time` as
+   `updated_at`** where it exceeds the recorded trail (Decision 12). Options: (a) the
+   trail everywhere; (b) the physical value in a full export and the trail in windows,
+   accepting a drained warehouse that differs from the one-shot export. The physical
+   excess comes only from writes to `slice_only` columns source omits.
+   Recommendation: (a).
+
+Proposal-only changes that remove no export ability: `init` no longer proposes engine
+kinds or junctions active (Decision 20). Consumer-visible changes that remove nothing:
+create and join changesets drop `[null, null]` entries (Decision 11); a member field's
+column type follows its declared targets (Decision 4); `where` keys on events sources
+and membership units take source column names (Decision 9); `base.exclude` is one list
+(Decision 19).
+
+## Open questions
+
+1. **Streaming receives the any-kind pair from row-state-events.** Decision 3 makes the
+   fold carry `ref_kind__<name>` after an any-kind `prop__<name>` and corrects the id
+   text of a tracked one; the one column-order producer lists it, so streaming's
+   after-image keying and value schema gain the key for an any-kind property when the
+   streaming port runs. Streaming is ledgered; its port confirms or projects the column
+   away. Informational for control; no answer is needed for this doc to proceed.
+
+## Claims
+
+Every rule above that a test can decide.
+
+**Folds (§ Any-kind references in the folds)**
+
+1. State-at (horizoned and end-of-tape) carries `ref_kind__<p>` immediately after `prop__<p>` for every selected any-kind property, and no kind column for a fixed reference.
+2. For a tracked any-kind property, state-at's `prop__<p>` is the as-of history value's text after its first colon and `ref_kind__<p>` the text before; on the spanning fixture `engine__queue` q02 reads (`o03`, `order`) at horizon 40 and (`k02`, `customer`) at the tape's end.
+3. A `NULL` as-of value, and a history value with no colon, give `NULL` in both columns of the pair.
+4. For a constant any-kind property, state-at carries the records `prop__<p>` and `ref_kind__<p>` verbatim at every horizon.
+5. Row-state-events carries the pair in every `c` / `u` after-image with the same split, and `NULL` in both on a `d` row; the event set is unchanged by the split.
+6. `resolve_stream_columns` lists `ref_kind__<p>` after `prop__<p>` for an any-kind property, and the fold's SELECT columns equal its output.
+7. The recorded trail's end-of-tape entry point equals greatest(created, last history instant, deactivated_at) per record; composed over the truncated tape at T it equals the horizoned entry point at T and the truncated records relation's `last_mutation_sim_time`.
+
+**Declared targets (§ Referencing columns resolve over declared targets)**
+
+8. `column_target_kinds` returns `(references,)` for a fixed reference, the `references_kinds` list (empty included) for an any-kind one, the `member__<f>__kind` list for a member id column, and None for a non-referencing column, reading no data.
+9. A junction member column whose declared targets elect one surface type renders that type; mixed surface types render `VARCHAR` with `record_index` digit-rendered.
+10. A referencing column with no declared target renders `VARCHAR`, every value `NULL`.
+11. A row naming a kind outside the declared targets renders its id verbatim and does not error.
+12. The event log's `item_id` follows the same rendered-type rule.
+
+**Source columns (§ Source: presenting the contract-added columns)**
+
+13. Absent `columns`, a state table projects no `origin` or `origin_number`; `columns: [origin, origin_number]` projects both verbatim, in records order.
+14. An any-kind reference projects as `<p>` then `<p>_kind` by default; `<p>` renders the per-row target's elected surface; `<p>_kind` renders through `kind_labels`.
+15. `<p>` and `<p>_kind` select and rename independently (keys `prop__<p>`, `ref_kind__<p>`); omitting `<p>_kind` is legal.
+16. A `columns` / `rename` entry naming `ref_kind__<p>` beside a `slice_only` sibling raises `SourceSliceOnlyRead`; a `slice_only` any-kind property is omitted with its kind column under one notice.
+17. `fork_path`, `ref_index__<p>` and an unelected `record_index` in `columns` raise `SourceColumnNotAddressable`.
+18. Engine-written columns project under their property names (`state__<L>`, `run__<L>`, `capacity__units`), typed as declared; `entered__<L>` (`slice_only`) is omitted with a notice.
+19. A junction projects `join_index` as `BIGINT` under `join_index`; it is selectable, omittable and renameable; a `render` key naming it raises `RenderKeyResolves`.
+20. A junction is ordered by owner `record_id` then `join_index`: on the spanning fixture r01's holders come out o02 then o01, against element order.
+21. The event log audits no `join_index`.
+
+**Source row selection (§ Source: row selection)**
+
+22. `where: {origin: listed}` on a state table selects exactly the listed rows; the same key on an events source and on a junction (over the owner) selects the same records.
+23. `where` on `origin_number` and on `ref_kind__<p>` beside a constant sibling are accepted and select by value.
+24. `where` on a `tracked` `prop__`, and on `ref_kind__<p>` beside a tracked sibling, raises `SourceWhereNotConstant`, the latter naming both columns.
+25. `where` on a bare property name, an `elem__` field, `record_id`, `created_sim_time` or `active` raises `SourceWhereColumnUnresolved`.
+26. Two events sources of one kind split by `origin: listed` / `origin: generated` are disjoint; two sharing an origin value raise `SourceEventSourceOverlap`.
+27. An `origin` element outside the type's origin ids draws one `predicate-value-outside-domain` notice in source's wording; on an engine kind every element other than `engine` does.
+28. A `ref_kind__<p>` element outside `references_kinds` draws the notice; an empty `references_kinds` makes every element outside.
+29. A constant `prop__<p>` element outside its `enum_domains` entry draws the notice; a constant property with no entry is unchecked.
+30. A partly-outside list draws the weaker wording per outside element; a declared value no row holds draws nothing; no domain notice changes output or exit code.
+31. Dimensional's and source's domain checks call one `declared_domain`; dimensional's domain-notice tests pass unchanged.
+
+**Source event log (§ Source: the event log)**
+
+32. An audited any-kind property expands to `<p>` then `<p>_kind`, each `[old, new]`; a tracked one's halves are split ids and kinds, never `<kind>:<id>` text.
+33. A source `rename` of an any-kind property renames both entries; `only` / `ignore` address the bare name.
+34. A `create` carries no entry whose new value is `NULL`; a never-started lifecycle's `state__<L>` first appears as `[null, <first state>]` on the update at its start.
+35. A membership join omits `NULL` fields; a leave omits fields whose old value is `NULL`.
+36. A `create` whose audited values are all `NULL` emits with `changes = {}`; the deactivation changeset is unchanged.
+37. Dropping null entries changes neither the event set nor `id` numbering (same `id`s with and without a null-valued audited property).
+
+**`updated_at` (§ Source: updated_at is the recorded trail)**
+
+38. On a record whose `slice_only` write advanced `last_mutation_sim_time` past its last history instant, the full export's `updated_at` is the recorded trail, not the physical value.
+39. The windowed compile's `updated_at` at the final window equals the full export's on every record.
+
+**Guard (§ Source: the elected-key uniqueness guard)**
+
+40. With `presentation_id` elected and a duplicated value on the kind, `export_source` raises `ElectedKeyDuplicate` naming the kind and surface, and writes no file.
+41. The guard covers a kind reached only as a referencing column's target (not a declared table) and the event log's `item_id` kind.
+42. A kind under `record_id` is not guarded; `build_source_query_specs` runs no guard.
+43. A windowed compile runs the guard at the end horizon.
+
+**Empty kinds and lifecycles (§ Never-started lifecycles and empty kinds)**
+
+44. A state table, junction and events source over a zero-row engine kind emit empty tables and no events; base emits its flat table empty.
+45. A never-started lifecycle's record shows `state__<L>` `NULL` and `run__<L>` `0` in source's state table and in base's table.
+
+**Base (§ Base)**
+
+46. Every base table carries `origin` and `origin_number` after `deactivated_at`, equal to the records values at every horizon at which the row exists.
+47. An any-kind reference ships `prop__<p>`, `ref_kind__<p>`, `<p>_key` in that order; the key is the `record_index` of the record of the row's named kind.
+48. Under `slice_at` before a target's creation the any-kind key is `NULL` and the id stays; a tracked any-kind reference's pair and key reflect the as-of value (spanning `engine__queue.head`).
+49. An any-kind reference with empty `references_kinds` ships a typed `NULL` `BIGINT` key.
+50. A row whose kind column names an undeclared kind has a `NULL` key and keeps its id.
+51. An any-kind edge's `prop__<p>` follows the per-row target's election under the rendered-type rule; the key column is unaffected by the election.
+52. Key resolution preserves the state-at row count for any-kind edges.
+53. `rename` accepts `origin`, `origin_number`, `ref_kind__<p>` and an any-kind `ref_index__<p>`; a `slice_only` any-kind property's `ref_kind__` / `ref_index__` in `rename` raises `BaseRenameSliceOnly`.
+54. `exclude: [engine__pairing]` drops that table; an entry naming no kind raises `BaseExcludeUnresolved`; an `exclude` mapping or empty list is refused at parse.
+55. No base code path emits `reference-key-target-absent`; no source code path raises `SourceHistoryTrackedRequired`.
+
+**Reader and locator (§ Affected Subsystems)**
+
+56. `Sidecar.membership_table` finds a table by `record_kind` and `property` (a property containing `__` included) and raises `TableNotFoundError` for an absent pair; `membership_tables` lists a kind's collections in sidecar order.
+57. Source's `membership:` declaration and dimensional's membership edges resolve through the same accessor; dimensional's locator tests pass unchanged.
+
+**`init` (§ `init --mode source`)**
+
+58. `init --mode source` proposes one active state table per type named for the type, in type-name order, and every engine kind and junction commented with no name.
+59. A multi-origin type's stub carries a comment listing its origin ids; a zero-row type's stub says it has no rows.
+60. The `versions` stub has one active source per type with a tracked column; engine kinds, types without one, and membership sources are commented.
+61. `init` output is a pure function of the emit: two runs are byte-identical.
+62. The active proposal, unedited, plans and exports clean on the spanning fixture (DuckDB and CSV).
+
+**Determinism**
+
+63. Two exports of one config (source and base, full and windowed) are byte-identical as CSV and content-identical as DuckDB, with identical notice sequences.
+
+**Ledger (§ Tests and the port ledger)**
+
+64. The `source` and `base` areas of `tests/port_ledger.yaml` are empty and the strict ledger run passes; no source or base test builds an emit except through `write_emit`.
+
+**Real-emit check (§ Real-emit check)**
+
+65. On security-logs at composite `d03cd379`: `validate` passes; `init --mode source` exports unedited; `source.yaml` and `base.yaml` export deterministically (CSV byte, DuckDB content); the five QA gates pass with the committed allowlist; the profile outcomes of § Real-emit check item 5 hold; each export's peak memory is reported and at most 4 GB or raised to control.
