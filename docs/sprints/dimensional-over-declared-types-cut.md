@@ -1,8 +1,8 @@
 # Doc 2 cut: the dimensional mode over declared record types
 
 Design: `docs/architecture/pending/dimensional-over-declared-types.md` (cited below as
-"the doc"). Three sprints, in order; each is accepted and tagged before the next is
-planned. Sprint 4 was added after the payoff slice (Decision 25). Every sprint's phases are held to `make check` (lint, mypy strict over
+"the doc"). Five sprints, in order; each is accepted and tagged before the next is
+planned. Sprint 4 was added after the payoff slice (Decision 25), sprint 5 before the fold (Decision 26). Every sprint's phases are held to `make check` (lint, mypy strict over
 `src`, the whole suite with the port ledger in force), run under the shared gate
 lock. The payoff slice (plan § 4; the doc's § Payoff slice) follows sprint 3 and is
 not a sprint of this cut: control runs it on a composite emit at `d03cd379`.
@@ -15,6 +15,7 @@ not a sprint of this cut: control runs it on a composite emit at `d03cd379`.
 | 2 | `dimensional-reference-edges` | The reference graph of `(column, kind)` hops with `PathHop` hints, through FK, `lookup`, the slice-only hop check and the windowing reading; FK closure over the destination population for every FK form and surface; the truncated tape's any-kind carriage; the SCD-2 id split and `Scd2TrackedSiblingRefused`; identity siblings read by their sibling's class; the rest of the dimensional tests rebuilt; the `dimensional` ledger area emptied | 1 | 4.5 h |
 | 3 | `dimensional-init-and-gates` | `init` rebuilt from the registries; the CLI `init` tests rebuilt; the refs and trace QA gates on format 15 (no sub-type branch, elected surface from `keys`, any-kind history domain from `base.json`); the five QA gates run on a dimensional export of the spanning fixture | 2 | 3 h |
 | 4 | `dimensional-init-lifecycle-dims` | `init`'s `dim_<T>` stub proposes none of its type's lifecycle columns and is type-2 exactly when a column it proposes is tracked (Decision 25, a control ruling after the payoff slice found `dim_host` at 756,968 versions for 121 hosts); the `init` tests updated; the five-gate run's `init` emit gains a tracked author property so its type-2 assertion keeps its meaning | 3 | 1 h |
+| 5 | `dimensional-scd2-output-boundaries` | A type-2 table's version boundaries are the change instants of the tracked columns it projects, not of every tracked column of its kind (Decision 26, a control ruling: on a security-logs-shaped builder emit `init`'s `dim_host` falls from 63.00 to 3.00 versions per host); a type-2 table projecting no tracked column refused by `Scd2NeedsHistory` (Decision 27); versions merged where a tracked any-kind reference's id portion repeats (Decision 28); the six tests that used a type-2 table of static columns given a projected tracked column | 4 | 2 h |
 
 Why this order: the fixture comes first because every later claim that names "the
 spanning fixture" (21, 26, 64, 68) reads it. Membership and the domain notice are
@@ -31,13 +32,16 @@ payoff-readiness proof, needs a config, which `init` proposes.
 
 Sprint 4 is a design change found by the payoff slice, owned by this doc: the
 slice ran on `init`'s proposal, so the rule it changed is decided where `init` lives.
+Sprint 5 is a design change found by sprint 4's planner and ruled into this doc by
+control: the rule that made `init`'s lifecycle-dimension stubs explode also versioned
+every author-written type-2 table on columns it does not output.
 
 Estimates are calibrated on Doc 1, whose three sprints took 2.4, 4.2 and 2.9 h
 against 8, 8 and 6 h planned.
 
 ## Claims
 
-The doc's 71 claims, unrenumbered, with the sprint that decides each. Claims decided
+The doc's 76 claims, unrenumbered, with the sprint that decides each. Claims decided
 by a gate rather than a test are under § Gates.
 
 | Doc section | Claims | Sprint |
@@ -52,8 +56,9 @@ by a gate rather than a test are under § Gates.
 | `init` (§ `init` proposal) | 52–65 | S3; 53 and 57 amended by Decision 25 and decided again by S4 |
 | Ledger and no hand-built emits (§ Tests and the port ledger) | 66, 67 | S3 (S1 and S2 each leave their own files compliant; S3 closes both claims) |
 | QA gates (§ Affected Subsystems → QA gates) | 69–71 | S3 |
+| SCD-2 version boundaries (§ SCD-2 version boundaries) | 72–76 | S5 |
 
-Count: S1 20, S2 32, S3 19; S4 re-decides 2 of S3's.
+Count: S1 20, S2 32, S3 19, S5 5; S4 re-decides 2 of S3's.
 
 ## Ledger entries each sprint takes
 
@@ -63,6 +68,7 @@ Count: S1 20, S2 32, S3 19; S4 re-decides 2 of S3's.
 | S2 | `test_fk`, `test_lookup`, `test_windowing` (89 ids): the area is empty at S2's end | derivations: the other ten tests of `test_reference_resolution.py`, all twelve of `test_truncated_records.py` |
 | S3 | — | cli: every `test_cli_init.py` case but the source and streaming dispatch cases |
 | S4 | — | — |
+| S5 | — | — (sprint 5's planning probe of the rule ran the dimensional, incremental, QA, playback, derivations, recipe and CLI suites: no ledgered test passes) |
 
 A dimensional-area test whose subject is another mode's is rebuilt like the rest and,
 if it still fails for its own mode's reason, moves to that mode's area (the doc's §
@@ -73,15 +79,16 @@ removed from the ledger by that sprint (the doc's Decision 11).
 
 | Gate | Sprints | Proves |
 |---|---|---|
-| `make check` through `~/.claude/handoffs/control2/gate` (earlier sprints: the shared lock), every phase | 1–4 | Lint and mypy strict over `src` are clean, and every test passes except the ledgered ones, which fail as expected; strictness plus the stale-id check prove the ledger exact in both directions |
+| `make check` through `~/.claude/handoffs/control2/gate` (earlier sprints: the shared lock), every phase | 1–5 | Lint and mypy strict over `src` are clean, and every test passes except the ledgered ones, which fail as expected; strictness plus the stale-id check prove the ledger exact in both directions |
 | The spanning fixture's own test (`tests/exporters/dimensional/test_spanning_fixture.py`), every phase from the phase that adds it | 1–3 | The fixture every later claim reads stays conformant (all nineteen checks), and C12's booking clause holds on it and fails on its negative variant |
 | The spanning config's FK-validity test (claim 21's), every phase from the phase that adds it | 2–3 | Principle #4 for the mode on live input: every non-`NULL` FK value is a key of its destination, filtered dimensions and the any-kind edge included |
 | No `discriminator-value-unobserved` in `src/` at S1's end | 1 | The retired code is emitted nowhere (claim 40); absence is decided by a search, not a test |
 | No `dimensional:` key in `tests/port_ledger.yaml` at S2's end and after | 2–3 | The doc's "empties the `dimensional` ledger area" (claim 66) |
 | `tools/qa/run_gates.sh` on a DuckDB export of the spanning fixture, with `init`'s proposal plus a filtered dimension and an FK into it, all five gates PASS | 3 | The gates the payoff slice runs work on a format-15 dimensional dataset before control points them at a composite emit |
-| `tests/qa/test_run_gates.py` (`run_gates.sh` on `init`'s unedited proposal over the gate-run emit), all five gates PASS, and a type-2 table of that export holds more than one version of some record | 4 | The rule change keeps the proposal gate-clean, and the scd2 gate is not vacuous: the gate-run emit's `member` type carries a tracked author property, so `dim_member` stays type-2 over a proposed column |
-| CI on the pushed commit (control) | 1–4 | The "lint + typecheck + test" and Kafka rig jobs are as green as the ledger says |
-| Each claim above mapped to a test, or listed as a gap, in the sprint's delivery check | 1–4 | The sprint built what it claims |
+| `tests/qa/test_run_gates.py` (`run_gates.sh` on `init`'s unedited proposal over the gate-run emit), all five gates PASS, and a type-2 table of that export holds more than one version of some record | 4–5 | The rule change keeps the proposal gate-clean, and the scd2 gate is not vacuous: the gate-run emit's `member` type carries a tracked author property, so `dim_member` stays type-2 over a proposed column |
+| The SCD-2 tests (`tests/exporters/dimensional/test_scd.py`) on the two builder emits of the doc's Decision 31, every phase | 5 | Claims 72–76 on emits that witness them: the spanning fixture's versions do not move under the rule, so it cannot (the doc's measure) |
+| CI on the pushed commit (control) | 1–5 | The "lint + typecheck + test" and Kafka rig jobs are as green as the ledger says |
+| Each claim above mapped to a test, or listed as a gap, in the sprint's delivery check | 1–5 | The sprint built what it claims |
 
 ## What sprint 3 leaves for the payoff slice
 

@@ -8,7 +8,8 @@ The dimensional exporter ported to the vendored contract's declared record types
 reference edges that follow every reference the emit declares (any-kind references
 included), foreign keys that close over the rows of the dimension they point at,
 membership facts keyed on join order, predicate values checked against the declared
-domains, the contract-added columns given a settled presentation, and an `init` that
+domains, the contract-added columns given a settled presentation, type-2 tables
+versioned only on the tracked columns they output, and an `init` that
 proposes from the type, lifecycle, origin and engine-kind registries. The tests of
 the mode are rebuilt over the declaration fixture builder, which empties the
 `dimensional` area of the port ledger.
@@ -147,7 +148,10 @@ compile would move nothing the contract changed.
 - **Dimensional exporter — SCD-2 surface.** A tracked any-kind reference read per
   version presents the id portion of its history value; a `ref_index__` or
   `ref_kind__` column whose sibling property is tracked is refused on a type-2 table
-  (`Scd2TrackedSiblingRefused`).
+  (`Scd2TrackedSiblingRefused`). A type-2 table's version boundaries are the change
+  instants of the tracked columns it projects, not of every tracked column of its
+  kind; a version whose projected values equal the one before merges into it; a
+  type-2 table projecting no tracked column is refused (§ SCD-2 version boundaries).
 - **Dimensional exporter — windowing reading.** `ref_kind__<name>` and
   `ref_index__<name>` follow their sibling property's class (a `slice_only` sibling
   refuses them); an FK into a narrowed
@@ -191,7 +195,8 @@ compile would move nothing the contract changed.
 ## What Doesn't Change
 
 - The compile: two-tier model, grain set (`records`, `history_point`,
-  `history_interval`, `membership`), column modes, SCD-2 reconstruction,
+  `history_interval`, `membership`), column modes, SCD-2 reconstruction (save the
+  set of tracked columns its boundaries read, § SCD-2 version boundaries),
   representation step, anchor and temporal elections, value elections, supplements,
   the date dimension, writers, companion artifacts, determinism and ordering rules
   outside the membership grain.
@@ -530,6 +535,128 @@ the sibling on a type-1 dimension or a records fact, where it is the slice value
 alongside the slice value of its property. Refusing was chosen over rebuilding the
 sibling per version, which would need a record-index join the mode does not
 otherwise make.
+
+### SCD-2 version boundaries
+
+A type-2 table's versions of a record start at the change instants of the tracked
+columns the table **projects**, and nowhere else. A tracked column is projected when
+some column of the table carries it as its single source
+(`resolve_carried_source_column`: `from`, a `derived` value rendering, an instant- or
+parse-shape `date_ref`). A `filter` key, a bound-shape `date_ref`,
+`derived: scd_window` and `null` project nothing. A tracked column of the kind that
+the table does not project (a lifecycle's `state__<L>` or `run__<L>`, an author
+property left out, a capacity column) starts no version. The versioned-intervals
+derivation is unchanged: the mode hands it the projected set (`projected_tracked_props`)
+instead of the kind's whole tracked set.
+
+The rule this replaces drew boundaries from every tracked column of the kind
+(`dimensional.md` § SCD-2 wide reconstruction; `scd.py` `_collect_tracked_props`). On
+format 15 every lifecycle column is tracked, so a type-2 table on a type that runs a
+lifecycle got a version at each lifecycle change, identical to the one before in every
+column it outputs except the window.
+
+**Decision 26 (control ruling, before the fold): a type-2 table versions on the
+tracked columns it outputs.** Its version boundaries are the change instants of its
+projected tracked columns, after the any-kind split (Decision 13's per-version read)
+and the identity-sibling rules (Decisions 13 and 20). Nothing an export author writes
+changes meaning, except Decision 27's corner; what a consumer reads changes: fewer
+versions, none repeating the one before. No export ability is removed. Evidence,
+measured with forge's derivation over builder emits, before (the kind's tracked set)
+and after (the projected set):
+
+| Emit | Type-2 table (projected tracked columns) | Kind's tracked columns | Versions per record before | After |
+|---|---|---|---|---|
+| Security-logs-shaped builder emit: 120 hosts of a dimension type, lifecycle `posture` flipping 60 times, tracked author property `os_version` changing twice between flips | `init`'s `dim_host` (`os_version`) | `os_version`, `state__posture`, `run__posture` | 63.00 (7,200 versions repeat the one before in `os_version`) | 3.00 |
+| Spanning fixture | `init`'s `dim_courier` (`capacity__allocated`, `capacity__units`) | those and `capacity__queue` | 2.00 | 2.00 |
+| Spanning fixture | `init`'s `dim_depot` (`booking__next_opening`) | the same | 2.00 | 2.00 |
+| Spanning fixture | an author's `dim_customer` over `state__loyalty` | that and `run__loyalty` | 1.50 | 1.50 |
+| Spanning fixture | an author's type-2 table over `engine__queue`'s any-kind `head` | the same | 2.00 | 2.00 |
+
+The payoff slice's `dim_host` (756,968 versions for 121 hosts on composite
+`d03cd379`, Decision 25) was this mechanism at scale. The spanning fixture does not
+move: none of its tracked columns changes at an instant of its own outside a table's
+projected set (Decision 31).
+
+Each knock-on effect, probed against the code:
+
+| Surface | Under the rule |
+|---|---|
+| Repeated versions | Within one property's series consecutive `history` rows always differ in value (the contract: a value-unchanged write is a no-op), so every boundary changes at least one projected column's history value. The one presentation that can hide such a change is a tracked any-kind reference's id portion (Decision 28). |
+| Tracked any-kind reference (Decision 13's per-version split) | Merged where the id portion repeats (Decision 28). |
+| Identity siblings (Decisions 13, 20) | A `ref_index__` or `ref_kind__` whose sibling is tracked is refused on a type-2 table, so it is never projected; one whose sibling is untracked reads per record and sets no boundary. Unchanged. |
+| Value renderings | Invariant 13 stands (Decision 29). |
+| A table projecting no tracked column | Refused (Decision 27). |
+| FK into a type-2 dimension | Its population is the destination's filtered records relation (`fk_destination_population_sql`), not its versions, so it is unchanged. The creation seed (every tracked property of every record has a `history` row at `created_sim_time`) gives every record at least one version under any non-empty projected set, so the dimension carries every key its population admits. Claims 16 and 21 stand. |
+| Windowing: `valid_from` in a key, delivery class | A version starts at a change instant of a projected column at or before the horizon, fixed once on the tape, and the merge reads only the version before; so the versions at horizon T are a prefix of those at every later horizon, each with the same `valid_from`. `KeyColumnsStable` still admits `valid_from` and refuses `valid_to`; a type-2 table stays `upsert`, its `valid_to` closing later (claim 76). |
+| Incremental driver | A drip begun before this change and resumed after it is refused by the drip fingerprint, which covers the code version; no target mixes the two rules. |
+| Truncated tape at a horizon | The compile reads `history` through the shadow wrap truncated at T; the derivation reads it unchanged, so the rule holds at T as at the slice. |
+| SCD-2 QA gate (`tools/qa/scd2_windows.py`) | Unchanged; its checks still hold (Decision 30). |
+| Trace gate | Unchanged: it checks each output value against the source domain and counts no versions; a merged version's id is the id portion of a history value, so claim 70 stands. |
+| `history_interval` grain | Unchanged: it composes the derivation over its one property. |
+| `init` | Unchanged. A type-2 stub's tracked-column comment states that property's own versions per record, which under the rule is what the column contributes; Decision 25's figures stand (the table above). |
+| Other modes | None reads `_collect_tracked_props`, the versioned-intervals derivation or SCD-2 versions (by reference search): source, base, streaming and playback have no type-2 surface, and the incremental driver and the shaped playback head reach versions only by compiling this mode. |
+
+**Decision 27: a type-2 table that projects no tracked column is refused at load.**
+`Scd2NeedsHistory` checks the projected set instead of the kind's. Under Decision 26
+such a table has no version boundaries; under the old rule each of its versions
+repeated the one before in every output column but the window, the defect itself.
+Tightening the existing rule adds no mechanism. The message's remedy is to project a
+tracked column or declare `scd: type1`, which carries the same columns once per
+record. The alternative, one version per record from its creation, is a type-1 table
+with a window and needs a creation-instant read the mode does not otherwise make. Six
+tests used this shape incidentally (a type-2 table of static columns, in tests of date
+keys, provenance stamps, FK closure and one rendering); they gain a projected tracked
+column. A config that loads today and declares such a table is refused after this
+change: the one case where what an author writes changes, and only for a table whose
+whole output was the defect.
+
+**Decision 28: a version whose projected values all equal the one before merges into
+it.** The contract makes `record_id` unique only within a kind, so a tracked any-kind
+reference can change from `order:x1` to `customer:x1`: a real history change whose
+presented id (Decision 8's split) does not change, giving two consecutive versions
+identical in every output column. Where a projected tracked column is an any-kind
+reference, the mode merges: a version whose presented source value of every projected
+tracked column (the id portion for an any-kind reference, the history value otherwise)
+equals the previous version's of the same record (`NULL` equal to `NULL`) is dropped,
+and each remaining version ends where the next remaining one starts. Like the id
+split, the merge is a representation step over the versioned relation, not a change to
+the derivation (Decision 8). It is composed only where an any-kind reference is
+projected: for every other tracked column the contract already makes consecutive
+history values differ, so the merge would drop nothing.
+
+**Decision 29: sameness is judged on source values; Invariant 13 stands.** The ruling's
+"consecutive versions identical in every output column do not occur" is read over the
+columns other than the window (which differ by construction) and on source values. A
+rendering that maps two source values to one output (`value_map` of two states to one
+label, `decimal` rounding 4.801 and 4.804 to 4.80) still emits both versions, as
+`dimensional.md` Invariant 13 requires: merging on rendered values would make version
+structure, and so `valid_from`, depend on a rendering election. The ruling's cause,
+columns a table does not output, is removed whole; a lossy rendering on a versioned
+column is the author's choice and stays visible.
+
+**Decision 30: the SCD-2 QA gate is unchanged.** Its checks (inverted, overlapping and
+open-row failures, gap warnings) hold under the rule: versions stay contiguous with one
+open version per record. It looks for no repeated version, and passed the slice's
+756,968-version `dim_host`; from the data alone it cannot tell an exporter's repeat
+from a lossy rendering's (Decision 29), so claims 72–76 are decided by tests, not by
+the gate.
+
+**Decision 31: the claims are decided on test-local builder emits; the spanning
+fixture is unchanged.** The spanning fixture cannot witness the rule (the measure
+above), and extending it would reach every test that reads it. Two `write_emit` emits
+in a helper beside it carry the claims: a security-logs-shaped one (a dimension type
+with a tracked author property and a lifecycle changing between that property's
+changes), and one whose tracked any-kind reference keeps its id across a change of
+kind.
+
+Where the old rule is written, edited at the fold: `dimensional.md` § SCD-2 wide
+reconstruction (its first paragraph's "any **history-tracked** column of the record"
+and "over the dim's kind and its tracked properties"), § Validation Rules
+`Scd2NeedsHistory`, and Invariant 13 (the merge of Decision 28 reads source values,
+never a rendering); `derivations.md` § the versioned-intervals derivation, the
+consumer table's "More than one" row (the union is over the tracked properties a
+type-2 table projects). The code's own statements of it (`scd.py`'s module docstring,
+`build_scd2_sql`, `check_scd2_needs_history`) change with the code.
 
 ### Windowing reading
 
@@ -1236,7 +1363,40 @@ def generate_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
         PresentationKeysInvalidError: The `presentation_keys` block is incoherent.
         TemporalClassUnavailableError: A consulted column's pair is unavailable.
     """
+
+
+def projected_tracked_props(
+    table_decl: "TableDecl",
+    sidecar: "Sidecar",
+    source_table_name: str,
+) -> frozenset[str]:
+    """The history-tracked properties a type-2 table projects: its version boundaries.
+
+    `<p>` is in the set when some column of `table_decl` carries `prop__<p>` as
+    its single source (`resolve_carried_source_column`) and the sidecar marks
+    `prop__<p>` of `source_table_name` `history_tracked: true`. Replaces
+    `_collect_tracked_props`; read by `build_scd2_sql` and
+    `check_scd2_needs_history` (§ SCD-2 version boundaries). Reads the sidecar
+    only.
+
+    Args:
+        table_decl: The `scd: type2` records-grain table.
+        sidecar: The open emit's sidecar.
+        source_table_name: The table's `records__<kind>` name.
+
+    Returns:
+        Property names without the `prop__` prefix; empty when the table
+        projects no tracked column.
+
+    Raises:
+        TableNotFoundError: `source_table_name` is not in the sidecar.
+    """
 ```
+
+`build_scd2_sql` (changed): boundaries are `projected_tracked_props`; where one of
+them is a tracked any-kind reference it composes Decision 28's merge over the
+versioned relation. `check_scd2_needs_history` (changed): refuses a table whose
+`projected_tracked_props` is empty (Decision 27).
 
 ## Validation Rules
 
@@ -1259,6 +1419,7 @@ New or changed rules; every other rule of the mode is unchanged.
 | `MembershipEdgeResolvable` | The table is found by `(record_kind, property)` with the edge form's owner kind; `member_field` resolves among the reference fields; the edge form's member kind (§ Locating membership tables) is in `member__<f>__kind`'s `references_kinds` | `"membership FK '{table}.{column}' is unresolvable: kind '{kind}' is not a declared member kind of '{membership_table}.member__{f}__kind' ({declared})"` and the existing messages |
 | `PredicateValueDeclared` (notice, replaces `DiscriminatorValueObserved`) | § Domain notice; the selection spine's source and streaming checks emit the same code (Decision 18) | notice `predicate-value-outside-domain`: `"table '{table}': {column} value '{value}' is outside the declared domain of '{kind}'; the table will be empty"` / `"…; it contributes no rows"` |
 | `Scd2TrackedSiblingRefused` | A column on an `scd: type2` table any of whose value reads is `ref_index__<name>` or `ref_kind__<name>` whose sibling `prop__<name>` is history-tracked. The reads are those of `SliceOnlyColumnRefused`'s surface that a type-2 table admits: `from`, the `derived` value renderings (`value_map`, `timestamp`, `date_parse`, `decimal`, `json_precision`) and `date_ref`; `correlation`, `derived: elapsed` and `derived: ordinal` never reach it, because `Scd2ColumnModeSupported` refuses them on a type-2 table first. Raises `ExportError` at validation, before any SQL; runs in the per-column loop after `Scd2ColumnModeSupported` | `"column '{name}' on table '{table}': {source} is the identity sibling of tracked property '{prop}' and has no per-version value on an scd: type2 table; project '{prop}' here, or read {source} on a type-1 dimension or a records fact"` |
+| `Scd2NeedsHistory` | As today (the emit carries `history_tracked`; a `valid_from` `derived: scd_window` column is in `key`), and the table projects at least one tracked column (`projected_tracked_props` non-empty), not merely its kind (Decision 27). Raises `ExportError` at validation, before any SQL | `"scd type2 table '{table}' projects no history-tracked column, so it has no versions to keep; project a tracked column here, or declare scd: type1"`; a missing key column: `"scd type2 table '{table}' needs a valid_from scd_window column in its key"` |
 | `SliceOnlyColumnRefused` | As today, and also refuses every read of `ref_kind__<name>` or `ref_index__<name>` (a value source or a filter key; a `key` entry names an output column, refused through that column's own value read) whose sibling `prop__<name>` is `slice_only` (Decision 20) | today's message, naming the identity column and its `slice_only` sibling |
 | `KeyColumnsStable` | The windowing reading above (`ref_kind__` and `ref_index__` by their sibling's class, `join_index`, set-once identity columns, FKs into narrowed populations) | unchanged form: names the table, column and varying source |
 
@@ -1360,3 +1521,11 @@ Every rule above that a test can decide.
 69. The refs gate passes on a dimensional dataset whose FK points into a filtered dimension, and fails on a dataset with a dangling FK.
 70. The trace gate passes on a type-2 dimension that versions a tracked any-kind reference, recognising it from the bundle sidecar's `references_kinds` on that `prop__<name>` entry, and fails when a version row carries an id the history never held.
 71. The refs and trace gates read a dimension's elected surface from the config's `keys` entry for its kind alone: on a dataset whose config elects `record_index` for a kind, refs passes and trace reads `record_index` keys.
+
+**SCD-2 version boundaries (§ SCD-2 version boundaries)**
+
+72. On a type-2 table, a record's versions start at exactly the distinct change instants of the tracked columns the table projects (through `from`, a `derived` value rendering, or an instant- or parse-shape `date_ref`); a change of a tracked column of the kind that the table does not project (a lifecycle's `state__<L>` or `run__<L>`, an author property) starts no version. On the security-logs-shaped emit, `init`'s type-2 stub, exported unedited, holds 3 versions per record where the kind's whole tracked set gives 63.
+73. When a tracked any-kind reference projected on a type-2 table changes kind but keeps its id, and no other projected tracked column changes at that instant, no version starts there: the version before runs to the next version's `valid_from`, or stays open.
+74. No two consecutive versions of one record on a type-2 table carry the same source value in every projected tracked column (on both claim emits of Decision 31); two versions whose rendered values collide still both emit.
+75. A type-2 table that projects no tracked column is refused by `Scd2NeedsHistory` before any SQL, naming the table and stating the remedy, also when its kind has tracked columns.
+76. Compiled over the truncated tape at a horizon T, a type-2 table holds exactly the full export's versions that start at or before T, each with the same `valid_from`, the last one open, on both claim emits (the merge included).
