@@ -62,6 +62,13 @@ _TABLE_INDENT = "    "
 #: Indentation of a column entry under a stub's `columns:`.
 _COLUMN_INDENT = "        "
 
+#: The contract's `engine_written` values of a type's lifecycle columns
+#: (`prop__state__<L>`, `prop__run__<L>`, `prop__entered__<L>`); a dimension stub
+#: proposes none of them (the doc, Decision 25).
+_LIFECYCLE_ENGINE_WRITTEN: frozenset[str] = frozenset(
+    {"lifecycle_state", "lifecycle_run", "lifecycle_entered"}
+)
+
 
 def _versions_per_record(sidecar: Sidecar, kind: str, prop: str) -> str:
     """Render the versions-per-record evidence for one tracked property.
@@ -134,23 +141,24 @@ def _presentation_id_advisory_comment(
     )
 
 
-def _is_type2(sidecar: Sidecar, kind: str) -> bool:
+def _is_type2(sidecar: Sidecar, kind: str, proposed: Sequence[ColumnSpec]) -> bool:
     """Whether a kind's records stub is proposed `scd: type2`.
 
-    A dimension-role kind with at least one `history_tracked` column on its
-    records table; never a fact-role kind.
+    A dimension-role kind one of whose proposed columns is `history_tracked`;
+    never a fact-role kind. A dimension tracked only through lifecycle or
+    reference columns is type-1.
 
     Args:
         sidecar: The open emit's sidecar.
         kind: The record kind name.
+        proposed: The stub's proposed columns (`_proposed_columns`).
 
     Returns:
         True for a type-2 stub.
     """
     if sidecar.role_of(kind) != "dimension":
         return False
-    columns = sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}")
-    return any(col.history_tracked is True for col in columns)
+    return any(col.history_tracked is True for col in proposed)
 
 
 def _is_reference_column(column: ColumnSpec) -> bool:
@@ -164,8 +172,12 @@ def _proposed_columns(
     """The payload and presentation columns a kind's records stub proposes.
 
     In sidecar column order, less `slice_only` columns (one
-    `slice-only-column-omitted` notice each, naming kind and column) and
-    reference columns (offered as candidates instead).
+    `slice-only-column-omitted` notice each, naming kind and column), reference
+    columns (offered as candidates instead) and, on a dimension-role kind, every
+    column whose `engine_written` is in `_LIFECYCLE_ENGINE_WRITTEN` (the journey
+    facts carry the lifecycle). The slice-only check comes first, so a
+    `slice_only` lifecycle column still gives its notice. Called once per stub:
+    its notices are emitted once.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -175,6 +187,7 @@ def _proposed_columns(
     Returns:
         The proposed column entries.
     """
+    is_dimension = sidecar.role_of(kind) == "dimension"
     proposed: list[ColumnSpec] = []
     for col in sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}"):
         if records_column_role(col.name) not in ("payload", "presentation"):
@@ -191,6 +204,8 @@ def _proposed_columns(
             )
             continue
         if _is_reference_column(col):
+            continue
+        if is_dimension and col.engine_written in _LIFECYCLE_ENGINE_WRITTEN:
             continue
         proposed.append(col)
     return proposed
@@ -351,9 +366,11 @@ def _records_stub(
     hops: Sequence[ReferenceHop],
     collections: Sequence[str],
     origins: Mapping[str, OriginEntry],
-    notice_sink: NoticeSink,
+    proposed: Sequence[ColumnSpec],
 ) -> list[str]:
     """The records-grain stub of one type or engine kind, uncommented.
+
+    `scd` is decided by `_is_type2` over the proposed columns.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -362,20 +379,20 @@ def _records_stub(
         hops: The kind's reference-graph hops.
         collections: The kind's collection property names.
         origins: The kind's origin registry; empty for an engine kind.
-        notice_sink: Receiver for slice-only notices.
+        proposed: The stub's proposed columns (`_proposed_columns`).
 
     Returns:
         The stub's lines, from `- name:` on.
     """
     table_name = f"{RECORDS_TABLE_PREFIX}{kind}"
-    type2 = _is_type2(sidecar, kind)
+    type2 = _is_type2(sidecar, kind, proposed)
     lines = [f"{_TABLE_INDENT}- name: {name_entry}"]
     if sidecar.role_of(kind) == "dimension":
         lines.append("      role: dim  # proposal: dimension kind")
         lines.append(
-            "      scd: type2  # proposal: history_tracked columns present"
+            "      scd: type2  # proposal: a proposed column is history_tracked"
             if type2
-            else "      scd: type1  # proposal: no history_tracked column"
+            else "      scd: type1  # proposal: no proposed column is history_tracked"
         )
         id_surface = _DIM_ID_SURFACE
     else:
@@ -394,7 +411,7 @@ def _records_stub(
             [_origin_comment(origins), column_doc_text(sidecar, table_name, "origin")]
         )
         lines.append(_column_line(f"{{name: origin, from: origin}}{origin_suffix}"))
-    for col in _proposed_columns(sidecar, kind, notice_sink):
+    for col in proposed:
         short = col.name.removeprefix(PROP_PREFIX)
         tracked_fragment = (
             f"tracked -> per-version; {_versions_per_record(sidecar, kind, short)}"
@@ -524,10 +541,11 @@ def _type_section(
     """
     kind = type_entry.name
     name = _type_stub_name(sidecar, kind)
+    proposed = _proposed_columns(sidecar, kind, notice_sink)
     if sidecar.role_of(kind) == "fact":
         label = "fact"
-    elif _is_type2(sidecar, kind):
-        label = "type-2 dim (history_tracked columns detected)"
+    elif _is_type2(sidecar, kind, proposed):
+        label = "type-2 dim (a proposed column is history_tracked)"
     else:
         label = "type-1 dim"
     description = table_description(sidecar, f"{RECORDS_TABLE_PREFIX}{kind}")
@@ -538,7 +556,7 @@ def _type_section(
         graph.get(kind, ()),
         type_entry.collections,
         type_entry.origins,
-        notice_sink,
+        proposed,
     )
     if description is not None:
         body.insert(0, f"      # {description}")
@@ -583,7 +601,7 @@ def _engine_kind_section(
         graph.get(kind, ()),
         entry.collections,
         {},
-        notice_sink,
+        _proposed_columns(sidecar, kind, notice_sink),
     )
     return [
         f"{_TABLE_INDENT}# --- engine kind {kind}: uncomment and name it to keep it",
@@ -610,13 +628,18 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     proposed name equal to an earlier stub's makes the later stub written
     commented out with a note naming the collision.
 
-    Records stubs: a dimension with >= 1 history-tracked column is `scd:
-    type2`, `key: [id, valid_from]`, with `valid_from` / `valid_to`; one with
-    none is `scd: type1`, `key: [id]`; both take `id` from `record_index`. A
-    fact is `key: [id]`, `id` from `record_id`. Proposed columns, in sidecar
-    order: the payload and presentation columns, less `slice_only` columns
-    (one `slice-only-column-omitted` notice each) and reference columns; each
-    as `{name: <p>, from: prop__<p>}` (a presentation column keeps its name).
+    Records stubs: a dimension one of whose proposed columns is
+    history-tracked is `scd: type2`, `key: [id, valid_from]`, with
+    `valid_from` / `valid_to`; one with none is `scd: type1`, `key: [id]` (a
+    dimension tracked only through lifecycle or reference columns is type-1);
+    both take `id` from `record_index`. A fact is `key: [id]`, `id` from
+    `record_id`. Proposed columns, in sidecar order: the payload and
+    presentation columns, less `slice_only` columns (one
+    `slice-only-column-omitted` notice each), reference columns and, on a
+    dimension stub, its type's lifecycle columns (`engine_written`
+    `lifecycle_state` / `lifecycle_run` / `lifecycle_entered`: the journey
+    facts carry them); each as `{name: <p>, from: prop__<p>}` (a presentation
+    column keeps its name).
     Identity columns are never proposed except `id` and, on a type with more
     than one origin entry, `{name: origin, from: origin}` whose comment lists
     each origin id with its form and name. A type-2 stub's tracked column

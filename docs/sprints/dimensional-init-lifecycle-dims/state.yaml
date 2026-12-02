@@ -2,7 +2,7 @@ sprint: dimensional-init-lifecycle-dims
 parent_branch: base-format-15
 baseline_sha: d63a5be31dc88a3b027ed9090a809dcf87252a20
 started: 2026-12-02
-current_phase: 1
+current_phase: 2
 capabilities:
   - dimensional: [init-dim-stub-omits-lifecycle-columns, init-type2-over-proposed-columns]
   - test-infrastructure: [five-gate-run-init-emit-tracked-property]
@@ -31,6 +31,6 @@ gates:
     - "~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "Dimension stubs without lifecycle columns"
     demo: "docs/sprints/dimensional-init-lifecycle-dims/demos/phase_1_lifecycle_dims.py"

@@ -40,6 +40,7 @@ from fabulexa_forge.exporters.dimensional.engine import export_dimensional
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import RegistryValueError
+from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -54,6 +55,9 @@ _CANDIDATE_TAIL = "  # candidate: "
 
 _NOTICE_SUBJECT = re.compile(r"kind '([^']+)': column '([^']+)'")
 """The (kind, column) a `slice-only-column-omitted` notice names."""
+
+_LIFECYCLE_ENGINE_WRITTEN = {"lifecycle_state", "lifecycle_run", "lifecycle_entered"}
+"""The contract's `engine_written` values of a type's lifecycle columns."""
 
 
 @dataclass(frozen=True)
@@ -289,13 +293,13 @@ def test_journey_facts_follow_the_types_lifecycle_order(local_text: str) -> None
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["dim_customer", "dim_courier", "dim_depot"])
+@pytest.mark.parametrize("name", ["dim_courier", "dim_depot"])
 def test_dimension_with_a_tracked_column_is_type2(
     spanning_text: str, name: str
 ) -> None:
-    """Claim 53: a dimension with a lifecycle (`customer`) or a tracked
-    capacity / booking column (`courier`, `depot`) is a type-2 dim keyed on
-    `[id, valid_from]`, with its window columns."""
+    """Claim 53 as amended: a dimension one of whose proposed columns is
+    tracked (a capacity / booking column of `courier`, `depot`) is a type-2 dim
+    keyed on `[id, valid_from]`, with its window columns."""
     table = stub_named(spanning_text, name).table
     assert (table["role"], table["scd"], table["key"]) == (
         "dim",
@@ -306,6 +310,52 @@ def test_dimension_with_a_tracked_column_is_type2(
     assert columns_of(table)[-2:] == [
         {"name": "valid_from", "derived": {"scd_window": "valid_from"}},
         {"name": "valid_to", "derived": {"scd_window": "valid_to"}},
+    ]
+
+
+def test_dimension_tracked_only_through_a_lifecycle_is_type1(
+    spanning_text: str,
+) -> None:
+    """Claim 53 as amended: `customer`, tracked only through its lifecycle
+    `loyalty`, is a type-1 dim keyed on `[id]`, with no window columns."""
+    table = stub_named(spanning_text, "dim_customer").table
+    assert (table["role"], table["scd"], table["key"]) == ("dim", "type1", ["id"])
+    assert column_names(table) == ["id", "origin", "segment"]
+
+
+def test_dimension_tracked_only_through_a_reference_is_type1_with_candidates(
+    spanning_text: str,
+) -> None:
+    """Claim 53 as amended: the commented `engine__queue` stub, tracked only
+    through its any-kind reference `head`, is type-1 and carries its
+    candidates: the `courier` fk, `head`'s fk, correlation and kind, and the
+    `waiters` membership fk."""
+    stub = stub_of_kind(spanning_text, "engine__queue")
+    assert (stub.table["scd"], stub.table["key"]) == ("type1", ["id"])
+    assert candidates(stub.lines) == [
+        {
+            "name": "courier_id",
+            "fk": {"to": "dim_courier", "via": "reference", "path": ["prop__courier"]},
+        },
+        {
+            "name": "head_customer_id",
+            "fk": {
+                "to": "dim_customer",
+                "via": "reference",
+                "path": [{"column": "prop__head", "kind": "customer"}],
+            },
+        },
+        {"name": "head_id", "correlation": "prop__head"},
+        {"name": "head_kind", "from": "ref_kind__head"},
+        {
+            "name": "waiter_customer_id",
+            "fk": {
+                "to": "dim_customer",
+                "via": "membership",
+                "property": "waiters",
+                "member_field": "waiter",
+            },
+        },
     ]
 
 
@@ -430,14 +480,60 @@ def test_no_active_table_name_carries_a_double_underscore(
 def test_customer_dim_proposes_payload_columns_less_slice_only(
     spanning_text: str,
 ) -> None:
-    """Claim 57: `dim_customer` proposes `state__loyalty`, `run__loyalty` and
-    `segment`, each from its `prop__` column, and not `entered__loyalty`."""
+    """Claim 57 as amended: `dim_customer` proposes `segment` from its `prop__`
+    column and none of its lifecycle columns `state__loyalty`, `run__loyalty`,
+    `entered__loyalty`, by name or by `from`."""
     table = stub_named(spanning_text, "dim_customer").table
     proposed = {c["name"]: c.get("from") for c in columns_of(table)}
-    for name in ("state__loyalty", "run__loyalty", "segment"):
-        assert proposed[name] == f"prop__{name}"
-    assert "entered__loyalty" not in proposed
-    assert "prop__entered__loyalty" not in proposed.values()
+    assert proposed["segment"] == "prop__segment"
+    for name in ("state__loyalty", "run__loyalty", "entered__loyalty"):
+        assert name not in proposed
+        assert f"prop__{name}" not in proposed.values()
+
+
+def test_no_dim_stub_reads_a_lifecycle_column(
+    spanning_dir: Path, spanning_text: str
+) -> None:
+    """Claim 57 as amended: no active `dim_` stub's column reads a column the
+    sidecar marks `engine_written` `lifecycle_state`, `lifecycle_run` or
+    `lifecycle_entered`."""
+    dims = [t for t in active_tables(spanning_text) if t["role"] == "dim"]
+    assert [t["name"] for t in dims] == ["dim_courier", "dim_customer", "dim_depot"]
+    with open_emit(spanning_dir) as emit:
+        sidecar = emit.sidecar
+        read = [
+            sidecar.column(
+                f"{RECORDS_TABLE_PREFIX}{source_of(t)['kind']}", str(c["from"])
+            )
+            for t in dims
+            for c in columns_of(t)
+            if str(c.get("from", "")).startswith("prop__")
+        ]
+    assert read
+    assert [c.name for c in read if c.engine_written in _LIFECYCLE_ENGINE_WRITTEN] == []
+
+
+@pytest.mark.parametrize(
+    ("text_fixture", "name", "lifecycles"),
+    [
+        ("spanning_text", "fact_order", ["fulfilment"]),
+        ("local_text", "fact_ticket", ["triage", "billing"]),
+    ],
+)
+def test_fact_stub_keeps_its_lifecycle_columns(
+    request: pytest.FixtureRequest,
+    text_fixture: str,
+    name: str,
+    lifecycles: list[str],
+) -> None:
+    """Claim 57 as amended: a fact type's stub still proposes `state__<L>` and
+    `run__<L>` for each lifecycle it runs, each from its `prop__` column."""
+    text: str = request.getfixturevalue(text_fixture)
+    table = stub_named(text, name).table
+    proposed = {c["name"]: c.get("from") for c in columns_of(table)}
+    for lifecycle in lifecycles:
+        for name_ in (f"state__{lifecycle}", f"run__{lifecycle}"):
+            assert proposed[name_] == f"prop__{name_}"
 
 
 def test_reference_columns_are_not_proposed(spanning_text: str) -> None:
@@ -658,11 +754,10 @@ def test_candidate_into_an_engine_kind_names_its_table_by_placeholder(
     ]
 
 
-@pytest.mark.parametrize("kind", ["customer", "courier", "depot", "engine__queue"])
+@pytest.mark.parametrize("kind", ["courier", "depot"])
 def test_type2_stub_carries_no_edge_candidate(spanning_text: str, kind: str) -> None:
     """Claim 62: a type-2 stub carries no candidate, though `courier` has the
-    `capacity__queue` reference and `capacity__holders` collection and
-    `engine__queue` the `courier` / `head` references and `waiters`."""
+    `capacity__queue` reference and `capacity__holders` collection."""
     stub = stub_of_kind(spanning_text, kind)
     assert stub.table["scd"] == "type2"
     assert candidates(stub.lines) == []

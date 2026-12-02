@@ -9,7 +9,9 @@ Two runs, one test:
   test-local `write_emit` emit whose sim times are whole seconds in
   nanoseconds under a `runtime` anchor, so every type-2 window has a real
   length: a dimension type `member` (lifecycle `tier`, origins `listed` and
-  `arrives:join`) whose stub is type-2 and versions m01 twice; a fact type
+  `arrives:join`, a tracked author property `plan`) whose stub is type-2 over
+  `plan` (its lifecycle columns are not proposed) and versions m01 twice, m01
+  going `basic` -> `plus` at 20 s; a fact type
   `ticket` (lifecycle `service`, a constant fixed reference `member`); and an
   engine kind `engine__note` with a constant any-kind reference `about` (a
   commented stub).
@@ -34,6 +36,7 @@ from _support.sidecar_builder import (
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
+    prop_column,
     reference_columns,
     write_emit,
 )
@@ -81,7 +84,8 @@ _SERVICE = LifecycleDecl(
 
 
 def _seconds_types() -> tuple[TypeDecl, ...]:
-    """`member` (dimension, two origins, lifecycle) and `ticket` (fact)."""
+    """`member` (dimension, two origins, lifecycle, tracked `plan`) and
+    `ticket` (fact)."""
     roles = {"roles__bound": role_elements(), "roles__output": role_elements()}
     member = TypeDecl(
         name="member",
@@ -89,6 +93,11 @@ def _seconds_types() -> tuple[TypeDecl, ...]:
         origins=(
             OriginDecl("listed", "listed"),
             OriginDecl("arrives:join", "arrives", name="join"),
+        ),
+        properties=(
+            prop_column(
+                "prop__plan", "VARCHAR", history_tracked=True, temporal_class="tracked"
+            ),
         ),
         lifecycles=("tier",),
         element_columns=roles,
@@ -152,21 +161,28 @@ def _note_row(
 
 
 def _seconds_rows() -> dict[str, list[dict[str, object]]]:
-    """Every records table and the history: m01 goes bronze -> silver at 20 s."""
+    """Every records table and the history: m01 goes bronze -> silver and
+    basic -> plus at 20 s; m02 is on `basic` from 10 s."""
     return {
         "records__member": [
-            _lifecycle_row(
-                structural_row("m01", 0, 0, 20 * _S, "listed", None),
-                "tier",
-                "silver",
-                20 * _S,
-            ),
-            _lifecycle_row(
-                structural_row("m02", 1, 10 * _S, 10 * _S, "arrives:join", 0),
-                "tier",
-                "bronze",
-                10 * _S,
-            ),
+            {
+                **_lifecycle_row(
+                    structural_row("m01", 0, 0, 20 * _S, "listed", None),
+                    "tier",
+                    "silver",
+                    20 * _S,
+                ),
+                "prop__plan": "plus",
+            },
+            {
+                **_lifecycle_row(
+                    structural_row("m02", 1, 10 * _S, 10 * _S, "arrives:join", 0),
+                    "tier",
+                    "bronze",
+                    10 * _S,
+                ),
+                "prop__plan": "basic",
+            },
         ],
         "records__ticket": [
             {
@@ -197,9 +213,12 @@ def _seconds_rows() -> dict[str, list[dict[str, object]]]:
         "history": [
             history_row("member", "m01", "state__tier", 0, "bronze"),
             history_row("member", "m01", "run__tier", 0, "1"),
+            history_row("member", "m01", "plan", 0, "basic"),
             history_row("member", "m01", "state__tier", 20 * _S, "silver"),
+            history_row("member", "m01", "plan", 20 * _S, "plus"),
             history_row("member", "m02", "state__tier", 10 * _S, "bronze"),
             history_row("member", "m02", "run__tier", 10 * _S, "1"),
+            history_row("member", "m02", "plan", 10 * _S, "basic"),
             history_row("ticket", "t01", "state__service", 5 * _S, "open"),
             history_row("ticket", "t01", "run__service", 5 * _S, "1"),
             history_row("ticket", "t01", "state__service", 30 * _S, "closed"),
