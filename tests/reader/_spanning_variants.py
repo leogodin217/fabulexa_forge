@@ -822,6 +822,18 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
     ),
     _variant(
         _sidecar_defect(
+            "c12_booking_block_missing",
+            partial(
+                _set_path, path=("types", "ward", "capacity"), value={"form": "booking"}
+            ),
+        ),
+        "types.ward.capacity declares form booking, but records__ward lacks the "
+        "booking__ column block and ward's collections are not booking__free_list, "
+        "booking__supply_modulations",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
             "c12_collections_out_of_order",
             partial(
                 _set_path,

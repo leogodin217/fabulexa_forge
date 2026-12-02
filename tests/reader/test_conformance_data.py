@@ -19,7 +19,10 @@ from _support.sidecar_builder import enum_options
 from fabulexa_forge.reader.conformance import to_csv_text
 
 from ._spanning_variants import (
+    _NURSE_TYPE,
     _database_defect,
+    _drop_column_defect,
+    _set_column,
     _set_path,
     _set_table,
     _shift_rows,
@@ -399,6 +402,30 @@ _VICARIOUS_GENESIS = _local(
 )
 
 
+_C13_CATALOG_SKIPS: dict[str, tuple[SpanningVariant, str]] = {
+    "c13_history_column_absent": (
+        _local(
+            _drop_column_defect("c13_history_column_absent", "history", "sim_time"),
+            "history lacks sim_time in the sidecar and the catalog (C4 requires "
+            "it, so C4 fails)",
+            "C4",
+        ),
+        "history table missing columns ['sim_time']",
+    ),
+    "c13_records_column_absent": (
+        _local(
+            _drop_column_defect(
+                "c13_records_column_absent", "records__ward", "created_sim_time"
+            ),
+            "records__ward lacks created_sim_time in the sidecar and the catalog "
+            "(C5 requires it, so C5 fails)",
+            "C5",
+        ),
+        "table 'records__ward' missing record_id/created_sim_time",
+    ),
+}
+
+
 class TestC11:
     """C11: history maps to tracked prop__ columns, and back."""
 
@@ -470,6 +497,18 @@ class TestC13Genesis:
     def test_no_tracked_column_passes_without_skip(self, tmp_path: Path) -> None:
         """With no tracked column C13 still runs: passed, no skip."""
         _assert_passes_clean(_write_variant(tmp_path, _NO_TRACKED_COLUMN), "C13")
+
+    @pytest.mark.parametrize("name", sorted(_C13_CATALOG_SKIPS))
+    def test_catalog_lacks_column_is_skipped(self, name: str, tmp_path: Path) -> None:
+        """A history or records table the catalog carries without a column the
+        genesis clause reads: C13 passes with a skip naming the table and
+        column; validate fails exactly the variant's set."""
+        variant, skip = _C13_CATALOG_SKIPS[name]
+        emit_dir = _write_variant(tmp_path, variant)
+        result = _check(emit_dir, "C13")
+        assert result.passed is True, result.messages
+        assert any(skip in s for s in result.skips), result.skips
+        assert _failed_checks(emit_dir) == variant.fails
 
 
 # ---------------------------------------------------------------------------
@@ -620,6 +659,26 @@ _C17_INACTIVE_TARGET = _local(
 )
 
 
+_C17_ELIGIBLE_KIND_WITHOUT_TABLE = _local(
+    _database_defect(
+        "c17_eligible_kind_without_records_table",
+        ("UPDATE records__engine__queue SET prop__serves = 'nurse'",),
+        partial(
+            _set_column,
+            table="membership__engine__queue__waiters",
+            column="elem__eligible",
+            members={"references_kinds": ["nurse", "ward"]},
+        ),
+        partial(_set_path, path=_SERVES_PATH, value=enum_options("nurse", "ward")),
+    ),
+    "the waiters' elem__eligible kind, the queue's serves, is nurse, which its "
+    "references_kinds lists but no records table carries (C3 requires every "
+    "references_kinds entry to be a kind, so C3 fails)",
+    "C3",
+    "C17",
+)
+
+
 class TestC17:
     """C17: every reference resolves to exactly one row of its target."""
 
@@ -644,6 +703,21 @@ class TestC17:
         emit_dir = _write_variant(tmp_path, _C17_INACTIVE_TARGET)
         _assert_passes_clean(emit_dir, "C17")
         assert _failed_checks(emit_dir) == frozenset()
+
+    def test_ids_of_kind_in_kind_without_records_table_fails(
+        self, tmp_path: Path
+    ) -> None:
+        """An ids_of_kind_in kind with no records table fails C17 naming the
+        membership table, column and kind."""
+        _assert_variant(
+            _write_variant(tmp_path, _C17_ELIGIBLE_KIND_WITHOUT_TABLE),
+            _C17_ELIGIBLE_KIND_WITHOUT_TABLE,
+            "C17",
+            (
+                "table 'membership__engine__queue__waiters' column 'elem__eligible'",
+                "kind 'nurse', which has no records table",
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -687,6 +761,44 @@ _C18_DECISION_REASONS: dict[str, str] = {
     "c18_decision_subject_row_absent": "subject row absent",
     "c18_decision_lifecycle_not_run": "lifecycle not run by subject",
     "c18_decision_run_out_of_bounds": "run 3 outside 1..2",
+}
+
+
+def _list_undeclared_lifecycle(sidecar: dict[str, object]) -> dict[str, object]:
+    """Append triage, which the lifecycle registry does not declare, to
+    patient's lifecycles."""
+    types = sidecar["types"]
+    assert isinstance(types, dict)
+    types["patient"]["lifecycles"].append("triage")
+    return sidecar
+
+
+_C18_LOCAL_SKIPS: dict[str, tuple[SpanningVariant, str]] = {
+    "c18_decision_subject_without_records_table": (
+        _local(
+            _database_defect(
+                "c18_decision_subject_without_records_table",
+                ("UPDATE records__engine__decision SET ref_kind__subject = 'nurse'",),
+                partial(_set_path, path=("types", "nurse"), value=_NURSE_TYPE),
+            ),
+            "decision d01's subject kind is the declared type nurse, which has no "
+            "records table (C3 and C12 require records__nurse; nurse is outside "
+            "prop__subject's references_kinds, so C17 fails)",
+            "C3",
+            "C12",
+            "C17",
+        ),
+        "kind 'nurse' has no records table",
+    ),
+    "c18_lifecycle_undeclared": (
+        _local(
+            _sidecar_defect("c18_lifecycle_undeclared", _list_undeclared_lifecycle),
+            "patient lists lifecycle triage, which the registry does not declare "
+            "(C12 requires each listed lifecycle, so C12 fails)",
+            "C12",
+        ),
+        "type 'patient' lists lifecycle 'triage', which the registry does not declare",
+    ),
 }
 
 
@@ -740,6 +852,18 @@ class TestC18:
     def test_no_engine_tables_passes_without_skip(self, emit_dir: Path) -> None:
         """The minimal emit (no engine tables) passes C18 with no skip."""
         _assert_passes_clean(emit_dir, "C18")
+
+    @pytest.mark.parametrize("name", sorted(_C18_LOCAL_SKIPS))
+    def test_unresolvable_input_is_skipped(self, name: str, tmp_path: Path) -> None:
+        """A decision subject whose type has no records table, or a listed
+        lifecycle the registry lacks: C18 passes with a skip naming it;
+        validate fails exactly the variant's set."""
+        variant, skip = _C18_LOCAL_SKIPS[name]
+        emit_dir = _write_variant(tmp_path, variant)
+        result = _check(emit_dir, "C18")
+        assert result.passed is True, result.messages
+        assert any(skip in s for s in result.skips), result.skips
+        assert _failed_checks(emit_dir) == variant.fails
 
 
 # ---------------------------------------------------------------------------
@@ -873,6 +997,16 @@ _CATALOG_ABSENT: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
             "C2",
         ),
         ("C10", "C17", "C20"),
+    ),
+    "records__ward": (
+        _local(
+            _database_defect("probe_ward_absent", ('DROP TABLE "records__ward"',)),
+            "the sidecar names records__ward; the catalog lacks it (C9's pinned "
+            "ward type then cannot resolve, which fails C9)",
+            "C2",
+            "C9",
+        ),
+        ("C6", "C7", "C11", "C13", "C17", "C19"),
     ),
 }
 

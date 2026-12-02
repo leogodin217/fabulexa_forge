@@ -726,6 +726,11 @@ _C12_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
         "lacks column 'prop__capacity__retiring'",
         "capacity",
     ),
+    "c12_booking_block_missing": (
+        "type 'ward' table 'records__ward'",
+        "lacks column 'prop__booking__slot_interval'",
+        "booking_supply",
+    ),
     "c12_collections_out_of_order": ("type 'patient'", "collections", "in order"),
     "c12_collection_missing_engine_written": (
         "type 'patient'",
