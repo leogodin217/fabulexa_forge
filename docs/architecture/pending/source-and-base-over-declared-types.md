@@ -10,7 +10,8 @@ an any-kind reference presents as an id beside its kind, at every horizon and in
 changeset; the contract-added columns (`origin`, `origin_number`, `ref_kind__<name>`,
 `join_index`) each get a settled presentation; source's row selection reads any
 creation-constant column, `origin` included, and checks its values against every
-declared domain; source runs the elected-key uniqueness guard the other modes run;
+declared domain; source runs the elected-key uniqueness check the other modes run, as a
+notice rather than a refusal;
 source's `updated_at` is the recorded trail in every export; and `init --mode source`
 proposes from the type and engine-kind registries. The tests of both modes are rebuilt
 over the declaration fixture builder, which empties the `source` and `base` areas of
@@ -47,10 +48,11 @@ payoff slice's `dim_fleet_host`); source's `where` admits only `constant` author
 properties, and its domain notice checks only `enum_domains`. The domain notice's
 source wording has no active test.
 
-**4. Source publishes elected surfaces unguarded.** Base, dimensional and streaming
+**4. Source publishes elected surfaces unchecked.** Base, dimensional and streaming
 assert, before any write, that every non-`record_id` identity surface they render is a
-bijection on `record_id`. Source composes the same identity relations and asserts
-nothing, so a duplicated elected `presentation_id` fans its state table out silently.
+bijection on `record_id`. Source composes the same identity relations and checks
+nothing, so a duplicated elected `presentation_id` fans its state table out with no
+word to the author.
 
 **5. Source's `updated_at` drifts between a full export and a drained warehouse.** At
 format 15 `prop__entered__<L>` is untracked but advances `last_mutation_sim_time`.
@@ -81,7 +83,7 @@ they compose (state-at, row-state-events) split a tracked any-kind history value
 carry `ref_kind__<name>` beside its id, the same presentation the truncated tape
 already makes. Source treats the contract's identity labels as opt-in columns and as
 row-selection keys checked against the shared declared-domain resolver; base projects
-them. Source gains the elected-key guard, the recorded trail for `updated_at`, and an
+them. Source gains the elected-key check (a notice), the recorded trail for `updated_at`, and an
 `init` that proposes only domain-named tables active. One emit-free spanning fixture,
 shared with dimensional, drives both modes' rebuilt tests.
 
@@ -100,7 +102,7 @@ records__<kind> / history / membership__<K>__<p>   (+ base.json registries)
         ├─ recorded trail ── updated_at ─────────┤
         ├─ row-state-events (any-kind pair) ─────┼─▶ SOURCE  state · junction · event log
         ├─ membership-events ────────────────────┤          (<p>/<p>_kind pairs, join_index)
-        └─ identity relations + uniqueness guard ┘
+        └─ identity relations + uniqueness notice┘
 ```
 
 ```yaml
@@ -149,7 +151,8 @@ source:
   and, beside a constant sibling, a `where` key; `join_index` projects in junctions
   and leads their order; `where` keys are source column names on every unit; create
   and join changesets drop null-to-null entries; `updated_at` is the recorded trail;
-  the elected-key guard runs before any write; `init` proposes from the registries.
+  the elected-key check runs before any write and reports a duplicate as a notice;
+  `init` proposes from the registries.
   `SourceHistoryTrackedRequired` retires.
 - **Base exporter** — an any-kind reference ships `prop__<p>`, `ref_kind__<p>` and a
   per-row `<p>_key`; `origin` and `origin_number` ship on every table; the
@@ -194,8 +197,7 @@ the second depend on the first. Base alone is small (77 ledgered tests).
 
 **Decision 2: checkpoint 1 is taken here.** Per the control rules the problem and
 direction above are this doc's own approval; nothing in them drops scope, removes an
-ability outside the list in § Abilities this doc removes, or contradicts an owner
-decision.
+ability (§ Abilities this doc removes lists none), or contradicts an owner decision.
 
 ### Any-kind references in the folds
 
@@ -420,7 +422,7 @@ which yields the trail at the cutoff. `last_mutation_sim_time` itself is not rea
 the state render; a `columns` / `rename` entry naming it addresses `updated_at` as
 before.
 
-**Decision 12: the trail, not the physical value.** The physical value exceeds the
+**Decision 12 (control ruling, option (a) accepted): the trail, not the physical value.** The physical value exceeds the
 trail only through writes the history does not record, which at format 15 are writes
 to `slice_only` columns (`entered__<L>` by default) — columns source omits. The trail
 is the high-water mark over everything the export can show, and it makes the drained
@@ -428,9 +430,9 @@ warehouse equal the full export by construction rather than by a producer condit
 the reference producer no longer holds. One resident computes it for the truncated
 records builder and for source.
 
-### Source: the elected-key uniqueness guard
+### Source: the elected-key uniqueness notice
 
-Before any writer runs, the source export asserts, for every kind whose elected
+Before any writer runs, the source export checks, for every kind whose elected
 surface is not `record_id` and which some rendered column carries — a state table's
 identity, a referencing column's declared target, a junction owner or member target,
 the event log's `item_id` or a `changes` reference — that the kind's identity relation
@@ -438,18 +440,32 @@ has `rows = COUNT(DISTINCT record_id) = COUNT(DISTINCT value)` with no `NULL` va
 Each `(kind, surface)` relation is checked once per compiled horizon (the end of tape
 for a full export, the window's end horizon for a windowed compile; a
 creation-constant surface unique on a horizon's rows is unique on any earlier
-horizon's). Violation raises `ElectedKeyDuplicate` naming the kind and surface; no
-file is written. The connection-free compile (`build_source_query_specs`, which the
-playback seam rewrites) does not run it; the two entry points that hold the emit do —
-`export_source` and the windowed compile (`build_windowed_source_query_specs`), so
-any caller of the windowed compile (the incremental driver, the shaped playback head)
-meets the same guard base's compile already runs.
+horizon's). A relation that fails the equality draws one `elected-key-duplicate`
+[notice](notices.md) and the export proceeds unchanged — the duplicated rows land in
+the output exactly as the emit carries them:
 
-**Decision 13: source runs the guard.** Election makes the surface the output's join
-identity; source is the one mode that renders it unguarded, which settles that forward
-constraint. A corrupted elected surface now refuses the source export instead of
-landing in the dirty dump (see § Abilities this doc removes); the escape is to drop the
-election, as in every other mode.
+| Condition | Result |
+|---|---|
+| Every checked relation passes | No notice; output unchanged |
+| A relation fails (a value shared by two records, two rows of one record with different values, or a `NULL` value) | One `elected-key-duplicate` notice per `(kind, surface)` per compiled horizon, naming the kind, the surface, every output table and column that renders it, and the counts (relation rows, distinct `record_id`s, distinct non-`NULL` values, `NULL` values); exit status and output unchanged |
+| Several relations fail | One notice each, in `(kind, surface)` name order, after the plan's notices and before any data is written |
+| A conformant emit | Never fires: the contract makes every identity surface a bijection on `record_id` |
+
+The connection-free compile (`build_source_query_specs`, which the playback seam
+rewrites) does not run the check; the two entry points that hold the emit do —
+`export_source` and the windowed compile (`build_windowed_source_query_specs`), so
+every caller of the windowed compile (the incremental driver, the shaped playback
+head) gets the same notices, once per invocation like any compile notice.
+
+**Decision 13 (control ruling): source checks elected keys and reports, never
+refuses.** Election makes the surface the output's join identity, so the author must
+be told when a corrupted emit breaks it; that settles the forward constraint that
+source runs no check. It is a notice, not `ElectedKeyDuplicate`, because
+corrupt → source is a documented teaching pipeline: the dirty source dump lands a
+corrupter's duplicated rows on purpose, with `defects.json` as the answer key, and
+refusing would take that away from every config that carries an election. Base,
+dimensional and streaming keep their refusal; their outputs make no such promise.
+Nothing is removed (§ Abilities this doc removes).
 
 ### Source: references and the closure question
 
@@ -621,7 +637,7 @@ It must show:
    with its kind column the host label; base's `subject_key` is non-`NULL` on every
    decision row; each junction's `(owner, join_index)` is unique; the log's `id` runs
    `1..N`; no `create` changeset carries a `[null, null]` entry; `updated_at` is never
-   earlier than `created_at`.
+   earlier than `created_at`; no `elected-key-duplicate` notice is emitted.
 6. Each export's peak resident memory (`/usr/bin/time -v`) is reported with its widest
    table; at most 4 GB, or a finding for control (Decision 21).
 
@@ -1033,11 +1049,12 @@ def export_source(
     notice_sink: "NoticeSink",
     overlay: "ReadmeOverlay | None",
 ) -> "ExportReport":
-    """Plan, compile, guard, write (signature unchanged).
+    """Plan, compile, check, write (signature unchanged).
 
-    After compiling and before any writer runs, runs the elected-key guard
-    once per (kind, surface) the compiled tables render with a non-record_id
-    surface.
+    After compiling and before any writer runs, checks the elected key once
+    per (kind, surface) the compiled tables render with a non-record_id
+    surface, emitting one `elected-key-duplicate` notice per failing
+    relation; the export proceeds either way.
 
     Args:
         emit: The open emit.
@@ -1053,8 +1070,6 @@ def export_source(
 
     Raises:
         SourceAnchorRequired: No anchor resolved.
-        ElectedKeyDuplicate: A guarded identity relation is not a bijection on
-            record_id; nothing is written.
         ExportError: Any plan-time rule of build_source_plan.
     """
 
@@ -1080,7 +1095,7 @@ def generate_source_init_config(emit: "Emit", notices: "NoticeSink") -> str:
 ```
 
 The windowed source compile keeps its signature; under it every referencing-column
-and identity relation, the recorded trail, and the guard compose over the truncated
+and identity relation, the recorded trail, and the elected-key check compose over the truncated
 tape at the end horizon.
 
 ### Functions — base
@@ -1172,7 +1187,7 @@ are deleted.
 | `SourceColumnUnresolved` | `columns` / `rename` keys name the table's projectable set (now with `origin`, `origin_number`, `ref_kind__<p>`, `join_index`) | unchanged |
 | `SourceSliceOnlyRead` | No `columns` / `rename` / `only` / `ignore` entry names a `slice_only` column or a `ref_kind__<p>` beside one | names the entry and both columns for a kind column |
 | `SourceNameCollision` | Output names unique, `<p>_kind` included; a records source's changes keys unique after any-kind expansion | unchanged |
-| `ElectedKeyDuplicate` | Before any write: every rendered `(kind, non-record_id surface)` relation has rows = distinct record ids = distinct values, no NULL value | names the kind and the surface |
+| `elected-key-duplicate` (notice, source only) | Before any write: every rendered `(kind, non-record_id surface)` relation has rows = distinct record ids = distinct values, no NULL value; a failure is reported, never refused | names the kind, the surface, the rendering tables and columns, and the counts |
 | `BaseExcludeUnresolved` | Every `exclude` entry is a records kind | `"exclude names '{name}', which base does not emit"` |
 | `BaseRenameUnresolved` | `columns` keys name a column the kind's table carries, `origin`, `origin_number`, `ref_kind__<p>` and every surviving reference's `ref_index__<p>` included | unchanged |
 | `BaseRenameSliceOnly` | No rename key names a `slice_only` column or its `ref_kind__` / `ref_index__` shadow | unchanged |
@@ -1180,37 +1195,39 @@ are deleted.
 
 ## Abilities this doc removes
 
-For control (each is also a numbered decision above):
-
-1. **A source export over a corrupted elected surface now refuses** (Decision 13).
-   Today the dirty source dump lands a duplicated elected `presentation_id` as fanned
-   rows; after this doc it raises `ElectedKeyDuplicate`. Options: (a) guard, as every
-   other mode — the escape is exporting without the election; (b) no guard, leaving
-   source the one mode that publishes an unchecked join identity. Impact of (a): a
-   corrupt-then-source teaching config that elects `presentation_id` over a
-   `mutate_cells` defect on it must drop the election. Recommendation: (a).
-2. **Source's full export no longer shows the physical `last_mutation_sim_time` as
-   `updated_at`** where it exceeds the recorded trail (Decision 12). Options: (a) the
-   trail everywhere; (b) the physical value in a full export and the trail in windows,
-   accepting a drained warehouse that differs from the one-shot export. The physical
-   excess comes only from writes to `slice_only` columns source omits.
-   Recommendation: (a).
+None (control rulings, 2026-12-02). The two candidates the first draft listed are
+settled: source reports a corrupted elected key as a notice and still exports the
+dirty dump (Decision 13), and `updated_at` is the recorded trail in every export
+(Decision 12, control accepted option (a): the physical value exceeds the trail only
+through writes to `slice_only` columns, which source omits, and the trail makes the
+drained warehouse equal the one-shot export).
 
 Proposal-only changes that remove no export ability: `init` no longer proposes engine
 kinds or junctions active (Decision 20). Consumer-visible changes that remove nothing:
 create and join changesets drop `[null, null]` entries (Decision 11); a member field's
 column type follows its declared targets (Decision 4); `where` keys on events sources
 and membership units take source column names (Decision 9); `base.exclude` is one list
-(Decision 19).
+(Decision 19); an any-kind reference gains its kind column in both modes (Decision 5,
+§ Base).
 
-## Open questions
+## Forward constraints introduced
 
-1. **Streaming receives the any-kind pair from row-state-events.** Decision 3 makes the
-   fold carry `ref_kind__<name>` after an any-kind `prop__<name>` and corrects the id
-   text of a tracked one; the one column-order producer lists it, so streaming's
-   after-image keying and value schema gain the key for an any-kind property when the
-   streaming port runs. Streaming is ledgered; its port confirms or projects the column
-   away. Informational for control; no answer is needed for this doc to proceed.
+- **Streaming receives the any-kind pair from row-state-events.** Decision 3 makes the
+  fold carry `ref_kind__<name>` after an any-kind `prop__<name>` and corrects a tracked
+  one's id text; the one after-image column-order producer lists the kind column, so
+  streaming's after-image keying and value schema carry it for an any-kind property
+  until streaming decides its presentation. Whether a stream publishes the kind column,
+  projects it away, or presents the pair some other way is the streaming port's
+  decision (control ruling). *Retirement trigger:* the streaming port's fold.
+
+## Notes for this doc's fold
+
+- The incremental doc (§ horizon economy: "the source plan-time uniqueness guard runs
+  against the physical tape …") and the playback doc (shaped playback's data guards:
+  "a source plan's data-dependent rules") describe a source uniqueness guard that has
+  never existed. At the fold they are rewritten to this doc's rule: source's elected-key
+  check runs in `export_source` and the windowed compile and reports by notice, so a
+  source shape has no data-level refusal (control ruling).
 
 ## Claims
 
@@ -1273,12 +1290,12 @@ Every rule above that a test can decide.
 38. On a record whose `slice_only` write advanced `last_mutation_sim_time` past its last history instant, the full export's `updated_at` is the recorded trail, not the physical value.
 39. The windowed compile's `updated_at` at the final window equals the full export's on every record.
 
-**Guard (§ Source: the elected-key uniqueness guard)**
+**Elected-key notice (§ Source: the elected-key uniqueness notice)**
 
-40. With `presentation_id` elected and a duplicated value on the kind, `export_source` raises `ElectedKeyDuplicate` naming the kind and surface, and writes no file.
-41. The guard covers a kind reached only as a referencing column's target (not a declared table) and the event log's `item_id` kind.
-42. A kind under `record_id` is not guarded; `build_source_query_specs` runs no guard.
-43. A windowed compile runs the guard at the end horizon.
+40. With `presentation_id` elected and one value shared by two records of the kind, `export_source` emits one `elected-key-duplicate` notice naming the kind, the surface, the rendering table and column, and the four counts; it exits successfully and writes both rows.
+41. A duplicated record row whose elected values differ, and a `NULL` elected value, each draw the notice; on the spanning fixture with elections and no defect, no `elected-key-duplicate` notice is emitted.
+42. The check covers a kind reached only as a referencing column's target (not a declared table) and the event log's `item_id` kind; a kind under `record_id` is not checked; `build_source_query_specs` runs no check.
+43. A windowed compile runs the check at its end horizon, and the notice repeats once per invocation; with several failing relations the notices come in `(kind, surface)` order before any table is written.
 
 **Empty kinds and lifecycles (§ Never-started lifecycles and empty kinds)**
 
@@ -1321,4 +1338,4 @@ Every rule above that a test can decide.
 
 **Real-emit check (§ Real-emit check)**
 
-65. On security-logs at composite `d03cd379`: `validate` passes; `init --mode source` exports unedited; `source.yaml` and `base.yaml` export deterministically (CSV byte, DuckDB content); the five QA gates pass with the committed allowlist; the profile outcomes of § Real-emit check item 5 hold; each export's peak memory is reported and at most 4 GB or raised to control.
+65. On security-logs at composite `d03cd379`: `validate` passes; `init --mode source` exports unedited; `source.yaml` and `base.yaml` export deterministically (CSV byte, DuckDB content); the five QA gates pass with the committed allowlist; the profile outcomes of § Real-emit check item 5 hold (no `elected-key-duplicate` notice among them); each export's peak memory is reported and at most 4 GB or raised to control.
