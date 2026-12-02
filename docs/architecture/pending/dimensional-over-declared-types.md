@@ -579,18 +579,38 @@ stub), and the proposal's active part carries only names the emit's own types gi
 
 | Kind | Stub |
 |---|---|
-| role `dimension`, ≥ 1 tracked column | `role: dim`, `scd: type2`, records grain, `key: [id, valid_from]`, `id` from `record_index`, the proposed columns, `valid_from` / `valid_to` |
-| role `dimension`, no tracked column | `role: dim`, `scd: type1`, records grain, `key: [id]`, `id` from `record_index`, the proposed columns |
+| role `dimension`, ≥ 1 tracked proposed column | `role: dim`, `scd: type2`, records grain, `key: [id, valid_from]`, `id` from `record_index`, the proposed columns, `valid_from` / `valid_to` |
+| role `dimension`, no tracked proposed column | `role: dim`, `scd: type1`, records grain, `key: [id]`, `id` from `record_index`, the proposed columns |
 | role `fact` | `role: fact`, records grain, `key: [id]`, `id` from `record_id`, the proposed columns |
 | type running lifecycle `L` | a journey fact: `role: fact`, `grain: history_interval`, `kind: T`, `property: state__<L>`; columns: `<T>_id` (an `fk` to `dim_<T>` via `reference` when `T` is a dimension, else `from: record_id`), `state` from `value`, `entered_sim_time` from `sim_time`, `entered_at` and `left_at` as `derived: timestamp` of `sim_time` and `lead_sim_time`; `key: [<T>_id, entered_sim_time]` |
 
-Every lifecycle-bearing dimension is proposed `scd: type2`, since its state and run
-columns are always tracked.
+A dimension stub is type-2 exactly when one of the columns it proposes is tracked.
+Its type's lifecycle columns are not among them (Decision 25), and reference columns
+are offered as candidates, so a dimension whose only tracked columns are lifecycle or
+reference columns is proposed `scd: type1` and carries its candidates.
 
 A journey fact holds every interval of the state series verbatim. A record whose
 lifecycle did not start at its creation instant has a first interval with `state`
 `NULL`, from creation until the lifecycle starts (the contract's creation row); it is
-kept, as the history grain keeps every row.
+kept, as the history grain keeps every row. Kept by design, faithful to the emit: the
+recipes section 5 writes teach `WHERE state IS NOT NULL` for a query over the
+lifecycle's states.
+
+**Decision 25 (control ruling, after the payoff slice): a dimension stub proposes no
+lifecycle columns.** On a `dim_<T>` stub, `init` does not propose `T`'s lifecycle
+columns (`state__<L>`, `run__<L>`, `entered__<L>`: the columns the sidecar marks
+`engine_written` `lifecycle_state`, `lifecycle_run` and `lifecycle_entered`); the
+journey facts carry each lifecycle's states over time. Evidence: on composite
+`d03cd379`'s security-logs emit, the earlier rule (type-2 whenever any column is
+tracked, so every lifecycle-bearing dimension) proposed `dim_host` as 756,968 versions
+for 121 hosts, and the export peaked at 7.5 GB of memory; the author's edited config
+keeps `dim_host` type-1. On the spanning fixture the rule turns `dim_customer` from
+type-2 at 1.50 versions per record to type-1 at 1.00, and leaves `dim_courier` and
+`dim_depot` type-2 at 2.00 (their tracked capacity and booking columns are proposed).
+No export ability is removed: an author who wants a lifecycle's state on the
+dimension adds the column, read at the slice on a type-1 table or versioned on a
+type-2 one. A fact stub (`fact_<T>`) keeps its lifecycle columns: a fact is never
+type-2, so they cost one value per record.
 
 **Decision 21: the journey fact's record column is `<T>_id`, in both forms.** The
 name comes from the type, the author's domain word, and stays the same whether the
@@ -600,8 +620,9 @@ the column name.
 **Proposed columns.** On every records stub, the payload and presentation columns of
 the kind in sidecar order — its `prop__` columns and presentation-property columns —
 less: `slice_only` columns (one `slice-only-column-omitted` notice each, as today),
-and reference columns (a `prop__` column carrying `references` or `references_kinds`),
-which are offered as candidates instead (below). Identity columns (`record_index`,
+reference columns (a `prop__` column carrying `references` or `references_kinds`),
+which are offered as candidates instead (below), and, on a dimension stub, the type's
+lifecycle columns (Decision 25). Identity columns (`record_index`,
 `origin_number`, `ref_kind__<name>`, `ref_index__<name>`) are never proposed, save
 `record_index` as the dim key and `origin` by the rule below. On a type with more than one origin entry,
 `{name: origin, from: origin}` is proposed, its comment listing each origin id with its
@@ -719,12 +740,15 @@ The run should show:
    no table named for the base layer's vocabulary.
 3. After the author names the engine-kind tables they keep and adds one filtered
    dimension (a split by `origin` or by a lifecycle state) with an FK into it,
-   `export` to DuckDB and to CSV succeeds and is byte-identical on a second run.
+   `export` to DuckDB and to CSV succeeds and is identical on a second run: CSV
+   byte-identical, DuckDB content-identical (a DuckDB file differs in bytes between
+   two writes of the same tables even with no forge code involved; the determinism
+   gate judges content).
 4. `tools/qa/run_gates.sh --dataset … --config … --bundle … --expected-empty
    docs/examples/security-logs/expected-empty.yaml` reports PASS on all five gates
    (scd2, refs, trace, zero-row, determinism) for the DuckDB dataset; the zero-row
    gate admits exactly the tables the allowlist names (Decision 24). The gates read
-   the DuckDB output only; the CSV export is covered by outcome 3's byte-identity.
+   the DuckDB output only; the CSV export is covered by outcome 3's CSV byte-identity.
 5. A profile reads sensibly for the domain: one dimension per dimension type, a
    journey fact per lifecycle whose non-`NULL` states are the declared states, the
    decision fact joined to `dim_host` through the any-kind `prop__subject` edge
@@ -1185,14 +1209,14 @@ def generate_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
     """A commented candidate dimensional config, proposed from the registries.
 
     The `keys` block; one stub per type in name order (role from `role_of`,
-    `scd` from the presence of a tracked column), each followed by one
+    `scd` from the presence of a tracked proposed column), each followed by one
     `history_interval` journey fact per lifecycle the type runs, named
     `fact_<type>_<lifecycle>` and keyed on its `<type>_id` column and
     `entered_sim_time`; then one commented stub per engine kind in name
     order, its `name` left to the author beside the kind's description. Stubs
     propose the kind's payload and presentation columns less `slice_only` columns
-    (one 'slice-only-column-omitted' notice each), reference columns and
-    identity columns; `origin`
+    (one 'slice-only-column-omitted' notice each), reference columns, identity
+    columns and, on a dimension stub, the type's lifecycle columns; `origin`
     is proposed on a type with more than one origin entry. Reference edges and
     membership reference fields are offered as comment candidates: `fk` to a
     dimension-role target, `correlation` to a fact-role one. A proposed name equal
@@ -1314,11 +1338,11 @@ Every rule above that a test can decide.
 **`init` (§ `init` proposal)**
 
 52. Stubs come in order: the `keys` block, each type in name order followed by its journey facts in lifecycle order, then each engine kind in name order.
-53. A type's stub is `dim_<T>` or `fact_<T>` by its declared role; type-2 exactly when a column is tracked, so every lifecycle-bearing dimension is type-2.
+53. A type's stub is `dim_<T>` or `fact_<T>` by its declared role; a `dim_<T>` stub is type-2 exactly when a column it proposes is tracked, so a dimension whose only tracked columns are lifecycle or reference columns is type-1 (Decision 25).
 54. Each lifecycle `L` of type `T` yields an active `fact_<T>_<L>` journey fact over `state__<L>`, keyed `[<T>_id, entered_sim_time]`, its `<T>_id` column an `fk` to `dim_<T>` when `T` is a dimension and `from: record_id` otherwise.
 55. Each engine kind yields a commented-out stub with no active name, its description beside it.
 56. No active table name contains `engine__` or any `__`.
-57. Every records stub proposes its kind's payload and presentation columns except `slice_only` columns (one notice each) and reference columns, and proposes no `ref_kind__`, `ref_index__` or `origin_number` column.
+57. Every records stub proposes its kind's payload and presentation columns except `slice_only` columns (one notice each) and reference columns, and proposes no `ref_kind__`, `ref_index__` or `origin_number` column; a `dim_<T>` stub proposes none of its type's lifecycle columns, and a `fact_<T>` stub keeps them.
 58. A type with more than one origin entry gets `{name: origin, from: origin}`, its comment listing each origin id with form and name; a single-origin type does not.
 59. A fixed reference to a dimension-role kind gets an `fk` candidate named `<p>_id` with `path: [prop__<p>]`; to a fact-role kind a `correlation` candidate.
 60. An any-kind reference gets one `fk` candidate per dimension-role kind in `references_kinds`, named `<p>_<kind>_id`, and a `correlation` plus `ref_kind__` candidate when any listed kind is fact-role.
