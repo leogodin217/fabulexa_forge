@@ -62,12 +62,23 @@ _VIA_CUSTOMER = ["prop__customer"]
 # ---------------------------------------------------------------------------
 
 
+_COURIER_TRACKED = "prop__capacity__allocated"
+"""A courier property the spanning emit declares history-tracked; a type-2
+courier dim projects it so it has versions to keep."""
+
+
 def _dim(
-    name: str, kind: str, *, scd: str = "type1", **source: object
+    name: str,
+    kind: str,
+    *,
+    scd: str = "type1",
+    tracked: tuple[str, ...] = (),
+    **source: object,
 ) -> dict[str, object]:
     """A dim over `kind` keyed on `id` (`from: record_id`), and on its
-    `valid_from` window under `scd: type2`; `source` adds to the records grain
-    (or replaces it, under `grain`)."""
+    `valid_from` window under `scd: type2`, projecting each `tracked` column
+    under its own name; `source` adds to the records grain (or replaces it,
+    under `grain`)."""
     bounds = ("valid_from", "valid_to") if scd == "type2" else ()
     return {
         "name": name,
@@ -77,6 +88,7 @@ def _dim(
         "key": ["id", *bounds[:1]],
         "columns": [
             {"name": "id", "from": "record_id"},
+            *({"name": column, "from": column} for column in tracked),
             *({"name": bound, "derived": {"scd_window": bound}} for bound in bounds),
         ],
     }
@@ -214,7 +226,13 @@ def test_type2_filtered_dim_closes_over_filtered_records(spanning_dir: Path) -> 
     filtered records — r01 is in, r02 (agency) is NULL."""
     rows = _fact_rows(
         spanning_dir,
-        _dim("dim_staff", "courier", scd="type2", filter=_STAFF),
+        _dim(
+            "dim_staff",
+            "courier",
+            scd="type2",
+            tracked=(_COURIER_TRACKED,),
+            filter=_STAFF,
+        ),
         _fact("order", _fk("staff", "dim_staff")),
     )
 
@@ -354,8 +372,9 @@ def test_unfiltered_records_dim_compiles_unnarrowed_sql(
     """Claim 18: into an unfiltered records dim (any `scd`) the population
     helper returns None and the FK's SQL is byte-identical to the SQL compiled
     with no narrowing at all."""
-    unfiltered = _dim("dim_courier", "courier", scd=scd)
-    filtered = _dim("dim_courier", "courier", scd=scd, filter=_STAFF)
+    tracked = (_COURIER_TRACKED,) if scd == "type2" else ()
+    unfiltered = _dim("dim_courier", "courier", scd=scd, tracked=tracked)
+    filtered = _dim("dim_courier", "courier", scd=scd, tracked=tracked, filter=_STAFF)
     table = _config(unfiltered).tables[0]
     with open_emit(spanning_dir) as emit:
         population = fk_destination_population_sql(

@@ -269,7 +269,7 @@ def build_row_state_events_sql(
     (str-or-NULL). On a 'd' row the after-image columns are NULL. Both
     `properties` and `change_scope` are partitioned into history-tracked vs
     current-value classes by reading each column's sidecar history_tracked
-    flag, applying the shipped `is True` convention (_collect_tracked_props,
+    flag, applying the shipped `is True` convention (projected_tracked_props,
     scd.py): a flag of exactly True is type-2 (history); anything else —
     False, or None on a non-conformant emit — is type-1 (current value); a
     current-value name in `change_scope` contributes no 'u' events. The class

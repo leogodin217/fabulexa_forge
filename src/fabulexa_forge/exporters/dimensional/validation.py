@@ -59,6 +59,7 @@ from fabulexa_forge.exporters.dimensional.fk import (
     find_membership_table,
 )
 from fabulexa_forge.exporters.dimensional.populations import resolve_fk_surface
+from fabulexa_forge.exporters.dimensional.scd import projected_tracked_props
 from fabulexa_forge.exporters.election import check_surface_declared, resolve_election
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
@@ -1046,12 +1047,12 @@ def check_scd2_needs_history(
     source_table_name: str,
     sidecar: "Sidecar",
 ) -> None:
-    """Enforce Scd2NeedsHistory: scd: type2 table has valid_from and tracked columns.
+    """Enforce Scd2NeedsHistory: an scd: type2 table can be versioned.
 
-    A scd: type2 table must declare a valid_from scd_window column in its key,
-    and the emit must carry the history_tracked flag, and the kind must have at
-    least one tracked column (flag-authoritative). A flag-absent emit is refused
-    with a clear message — re-emit with history_tracked to use scd: type2.
+    Refuses, in this order: a flag-absent emit (re-emit with history_tracked to
+    use scd: type2); no `derived: scd_window` `valid_from` column in `key`; and a
+    table projecting no history-tracked column (`projected_tracked_props` empty),
+    whatever its kind declares — it has no version boundaries.
 
     Args:
         table_decl: The output table declaration (must be scd: type2).
@@ -1059,8 +1060,8 @@ def check_scd2_needs_history(
         sidecar: The open emit's sidecar.
 
     Raises:
-        ExportError: Missing valid_from scd_window key column, flag-absent emit,
-            or no tracked column.
+        ExportError: Any of the three refusals above; also when
+            source_table_name is not in the sidecar.
     """
     # Refuse flag-absent emits — the SCD-2 reconstruction is flag-only.
     if not sidecar.history_tracked_available():
@@ -1070,38 +1071,31 @@ def check_scd2_needs_history(
             " type2"
         )
 
-    # Check valid_from scd_window column in key.
     key_set = set(table_decl.key)
-    has_valid_from_key = False
-    for col_decl in table_decl.columns:
-        if (
-            col_decl.name in key_set
-            and col_decl.derived is not None
-            and scd_window_bound(col_decl.derived.scd_window) == "valid_from"
-        ):
-            has_valid_from_key = True
-            break
+    if not any(
+        col_decl.name in key_set
+        and col_decl.derived is not None
+        and scd_window_bound(col_decl.derived.scd_window) == "valid_from"
+        for col_decl in table_decl.columns
+    ):
+        raise ExportError(
+            f"scd type2 table '{table_decl.name}' needs a valid_from scd_window"
+            " column in its key"
+        )
 
-    # Flag-authoritative: any column with history_tracked=True qualifies,
-    # even if it has no history rows (flag is authoritative).
-    has_tracked = False
     try:
-        cols = sidecar.columns(source_table_name)
+        tracked = projected_tracked_props(table_decl, sidecar, source_table_name)
     except TableNotFoundError as exc:
         raise ExportError(
             f"Source table '{source_table_name}' not found while checking"
             f" history-tracked columns; check the source binding in your"
             f" scenario config."
         ) from exc
-    for col_spec in cols:
-        if col_spec.history_tracked is True and col_spec.name.startswith("prop__"):
-            has_tracked = True
-            break
-
-    if not has_valid_from_key or not has_tracked:
+    if not tracked:
         raise ExportError(
-            f"scd type2 table '{table_decl.name}' needs a valid_from scd_window"
-            " column and at least one tracked column"
+            f"scd type2 table '{table_decl.name}' projects no history-tracked"
+            " column, so it has no versions to keep; project a tracked column"
+            " here, or declare scd: type1"
         )
 
 

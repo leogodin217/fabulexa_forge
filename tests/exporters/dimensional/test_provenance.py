@@ -723,6 +723,7 @@ def test_references_stamps_bound_shape_date_ref_in_declaration_order(
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
+            ColumnDecl(name="status", **{"from": "prop__status"}),
             ColumnDecl(name="valid_from", derived=DerivedSpec(scd_window="valid_from")),
             ColumnDecl(
                 name="valid_from_key", date_ref=DateRefSpec(scd_window="valid_from")
@@ -787,6 +788,7 @@ def test_window_bounds_stamps_bound_shape_date_ref_in_declaration_order(
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
+            ColumnDecl(name="status", **{"from": "prop__status"}),
             ColumnDecl(name="valid_from", derived=DerivedSpec(scd_window="valid_from")),
             ColumnDecl(
                 name="valid_from_key", date_ref=DateRefSpec(scd_window="valid_from")

@@ -9,6 +9,9 @@ Tracked/static split rules:
 - Read ColumnSpec.history_tracked per column (flag-authoritative).
 - A projection-introduced column (no upstream property) is never tracked.
 - Emits with history_tracked absent are refused by check_scd2_needs_history.
+- Version boundaries are the projected tracked properties
+  (projected_tracked_props): a tracked column of the kind that no output
+  column carries sets no boundary.
 """
 
 from __future__ import annotations
@@ -118,7 +121,7 @@ def build_scd2_column_expr_flag(
         version_alias: Alias of the versioned-intervals derivation subquery.
         records_alias: Alias of the records-relation subquery.
         tracked_props: History-tracked property names (without the prop__
-            prefix), from _collect_tracked_props.
+            prefix), from projected_tracked_props.
         anchor: The resolved EffectiveAnchor, or None.
         sidecar: The emit's typed sidecar, for source-column declared-type
             reads (tracked-path casts, value_map literal typing).
@@ -204,27 +207,42 @@ def build_scd2_column_expr_flag(
     return f'{source_expr} AS "{col_decl.name}"'
 
 
-def _collect_tracked_props(
+def projected_tracked_props(
+    table_decl: "TableDecl",
     sidecar: "Sidecar",
     source_table_name: str,
 ) -> frozenset[str]:
-    """Collect the set of history-tracked property names from the sidecar flag.
+    """The history-tracked properties a type2 table projects: its version boundaries.
 
-    Returns property names (without the prop__ prefix) whose sidecar ColumnSpec
-    has history_tracked=True. Reads the sidecar column list; always flag-authoritative.
+    `<p>` is in the set when some column of `table_decl` carries `prop__<p>` as its
+    single source (`resolve_carried_source_column`: `from`, a `derived` value
+    rendering, an instant- or parse-shape `date_ref`) and the sidecar marks
+    `prop__<p>` of `source_table_name` `history_tracked: true`. A `filter` key, a
+    bound-shape `date_ref`, `derived: scd_window` and `null` project nothing. A
+    tracked column of the kind that no column carries is not in the set, so it sets
+    no version boundary. Reads the sidecar only; never reads data.
 
     Args:
+        table_decl: The `scd: type2` records-grain table.
         sidecar: The open emit's sidecar.
-        source_table_name: The resolved records__<kind> DuckDB table name.
+        source_table_name: The table's resolved `records__<kind>` name.
 
     Returns:
-        A frozenset of tracked property names (without prop__ prefix).
+        Property names without the `prop__` prefix; empty when the table projects no
+        tracked column (refused earlier by `check_scd2_needs_history`).
+
+    Raises:
+        TableNotFoundError: `source_table_name` is not in the sidecar.
     """
-    tracked: set[str] = set()
-    for col_spec in sidecar.columns(source_table_name):
-        if col_spec.history_tracked is True and col_spec.name.startswith("prop__"):
-            tracked.add(col_spec.name[len("prop__") :])
-    return frozenset(tracked)
+    tracked_columns = {
+        col_spec.name
+        for col_spec in sidecar.columns(source_table_name)
+        if col_spec.history_tracked is True and col_spec.name.startswith("prop__")
+    }
+    carried = {
+        resolve_carried_source_column(col_decl) for col_decl in table_decl.columns
+    }
+    return frozenset(src[len("prop__") :] for src in carried if src in tracked_columns)
 
 
 def build_scd2_sql(
@@ -237,16 +255,19 @@ def build_scd2_sql(
     """Build the SELECT SQL for an scd: type2 records grain.
 
     Composes the versioned-intervals derivation (build_versioned_intervals_sql)
-    for version bounds and tracked prop__<p> values, and the reader records relation
-    (build_records_relation_sql) for static columns. The format authors no
-    base-table SQL.
+    over projected_tracked_props — the tracked properties the table projects, its
+    version boundaries — for version bounds and tracked prop__<p> values, and the
+    reader records relation (build_records_relation_sql) for static columns. The
+    format authors no base-table SQL. Precondition: the projected set is
+    non-empty (check_scd2_needs_history).
 
     Tracked columns read per version from the derivation's pre-computed
     prop__<p> columns; static columns LEFT JOIN the reader records relation
     on record_id. Column expressions — including the pure per-row value
     renderings, evaluated per version over tracked sources and per record
     otherwise — compile through build_scd2_column_expr_flag, which resolves
-    each column's source class from the sidecar tracked set.
+    each column's source class from the projected tracked set (a column's own
+    source is in the set exactly when it is tracked).
 
     Honors table_decl.source.filter: a filtered source restricts both the
     derivation's version rows and the records relation to the filtered
@@ -271,7 +292,7 @@ def build_scd2_sql(
     source = table_decl.source
     kind = source.kind
 
-    tracked_props = _collect_tracked_props(sidecar, source_table_name)
+    tracked_props = projected_tracked_props(table_decl, sidecar, source_table_name)
 
     # discriminator_filter from source.filter — a filtered scd: type2 dim must
     # contain only the filtered records' rows.

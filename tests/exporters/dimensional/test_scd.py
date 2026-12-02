@@ -12,7 +12,9 @@ untracked sources only) and their expression identity with the
 records-grain builders (scd2-derived-temporal-parse sprint Phase 2). Also a
 tracked any-kind reference's per-version id over the spanning fixture's
 `engine__queue`, and Scd2TrackedSiblingRefused over its identity siblings
-(dimensional-reference-edges sprint Phase 4).
+(dimensional-reference-edges sprint Phase 4). Also version boundaries over
+the projected tracked columns only, on the security-logs-shaped emit, and the
+refusal of a type2 table projecting no tracked column (claims 72, 74, 75).
 """
 
 from __future__ import annotations
@@ -22,7 +24,9 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import duckdb
 import pytest
+import yaml
 from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
@@ -33,8 +37,14 @@ from _support.sidecar_builder import (
     write_emit,
 )
 
+from exporters.dimensional._scd2_emits import (
+    change_instants,
+    flip_instants,
+    write_lifecycle_dimension_emit,
+)
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.anchor import EffectiveAnchor
+from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DateParseSpec,
@@ -47,16 +57,23 @@ from fabulexa_forge.config.models import (
     TimestampSpec,
     ValueMapSpec,
 )
+from fabulexa_forge.derivations.versioned_intervals import (
+    build_versioned_intervals_sql,
+)
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.columns import (
     build_date_parse_expr,
     build_timestamp_expr,
     build_value_map_expr,
 )
-from fabulexa_forge.exporters.dimensional.engine import build_query_specs
+from fabulexa_forge.exporters.dimensional.engine import (
+    build_query_specs,
+    export_dimensional,
+)
+from fabulexa_forge.exporters.dimensional.init import generate_init_config
 from fabulexa_forge.exporters.dimensional.scd import (
     build_scd2_column_expr_flag,
-    build_scd2_sql,
+    projected_tracked_props,
 )
 from fabulexa_forge.exporters.dimensional.validation import (
     check_scd2_needs_history,
@@ -624,6 +641,14 @@ def _make_sidecar_no_flags(kind: str = "patient") -> Sidecar:
     return Sidecar.from_raw(raw)
 
 
+def _no_tracked_refusal(table: str) -> str:
+    """Scd2NeedsHistory's refusal of a type2 table projecting no tracked column."""
+    return (
+        f"scd type2 table '{table}' projects no history-tracked column, so it has"
+        " no versions to keep; project a tracked column here, or declare scd: type1"
+    )
+
+
 def test_scd2_needs_history_raises_missing_valid_from_key(tmp_path: Path) -> None:
     """scd: type2 without a valid_from scd_window column in key raises."""
     table_decl = TableDecl(
@@ -639,13 +664,16 @@ def test_scd2_needs_history_raises_missing_valid_from_key(tmp_path: Path) -> Non
         ],
     )
     sidecar = _make_sidecar_with_flags()
+    expected = (
+        "scd type2 table 'dim_patient' needs a valid_from scd_window column in its key"
+    )
 
-    with pytest.raises(ExportError, match="scd type2 table 'dim_patient' needs"):
+    with pytest.raises(ExportError, match=re.escape(expected)):
         check_scd2_needs_history(table_decl, "records__patient", sidecar)
 
 
 def test_scd2_needs_history_raises_no_tracked_column(tmp_path: Path) -> None:
-    """scd: type2 with no tracked column raises."""
+    """scd: type2 over a kind with no tracked column raises the no-tracked refusal."""
     # All columns have history_tracked: False
     raw: dict = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
@@ -681,7 +709,9 @@ def test_scd2_needs_history_raises_no_tracked_column(tmp_path: Path) -> None:
         ],
     )
 
-    with pytest.raises(ExportError, match="scd type2 table 'dim_patient' needs"):
+    with pytest.raises(
+        ExportError, match=re.escape(_no_tracked_refusal("dim_patient"))
+    ):
         check_scd2_needs_history(table_decl, "records__patient", sidecar)
 
 
@@ -699,6 +729,27 @@ def test_scd2_needs_history_refuses_flag_absent_emit() -> None:
     sidecar = _make_sidecar_no_flags()
     with pytest.raises(ExportError, match="re-emit with history_tracked"):
         check_scd2_needs_history(table_decl, "records__patient", sidecar)
+
+
+def test_scd2_needs_history_refuses_table_projecting_no_tracked_column(
+    tmp_path: Path,
+) -> None:
+    """Claim 75: over `host`, whose kind declares tracked columns, a type2
+    table projecting only static columns and the window is refused naming the
+    table with the remedy; the same table plus `from: prop__os_version` passes."""
+    emit_dir = _lifecycle_emit(tmp_path, 1, 2, 1)
+    static_only = _host_scd2_table_decl(
+        ColumnDecl(name="origin", **{"from": "origin"}), name="dim_host_static"
+    )
+    with_tracked = _host_scd2_table_decl(
+        ColumnDecl(name="origin", **{"from": "origin"}), _OS_VERSION_COLUMN
+    )
+    with open_emit(emit_dir) as emit:
+        with pytest.raises(
+            ExportError, match=re.escape(_no_tracked_refusal("dim_host_static"))
+        ):
+            check_scd2_needs_history(static_only, _HOST_SOURCE_TABLE, emit.sidecar)
+        check_scd2_needs_history(with_tracked, _HOST_SOURCE_TABLE, emit.sidecar)
 
 
 # ---------------------------------------------------------------------------
@@ -1345,43 +1396,6 @@ def test_scd2_bigint_column_execution_succeeds(tmp_path: Path) -> None:
     assert result.num_rows >= 1
 
 
-def test_build_scd2_sql_no_tracked_props_yields_empty_filter() -> None:
-    """build_scd2_sql with history_tracked flags but none tracked uses 1=0 filter."""
-    # Build a sidecar where history_tracked_available() is True (has the flag)
-    # but no column is flagged history_tracked=True → tracked_props is empty → 1=0.
-    # We call build_scd2_sql directly, bypassing validation, to test this branch.
-    raw: dict = {
-        "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "types": {},
-        "lifecycles": {},
-        "engine_kinds": {},
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        "tables": [
-            {
-                "name": "records__patient",
-                "category": "records",
-                "record_kind": "patient",
-                "columns": [
-                    identity_column("fork_path", "VARCHAR"),
-                    identity_column("record_id", "VARCHAR"),
-                    {"name": "prop__name", "type": "VARCHAR", "history_tracked": False},
-                ],
-                "rows": 0,
-            }
-        ],
-    }
-    sidecar = Sidecar.from_raw(raw)
-    table_decl = _make_scd2_table_decl()
-
-    sql = build_scd2_sql(
-        table_decl, "records__patient", sidecar, None, fork_path="trunk"
-    )
-    # When no props are tracked, the versioned-intervals derivation sources FROM ()
-    # (empty union) → no version rows; the derivation is still composed in the SQL.
-    assert "_versions" in sql
-    assert "FROM ()" in sql
-
-
 def test_scd2_sql_embeds_versioned_intervals_derivation(tmp_path: Path) -> None:
     """Generated SQL embeds the versioned-intervals derivation (no raw FROM history)."""
     emit_dir = _build_scd2_emit(
@@ -1550,3 +1564,228 @@ def test_constant_sibling_read_per_record_on_type2(spanning_dir: Path) -> None:
     assert [row["courier_index"] for row in rows] == [
         by_record[row["queue_id"]] for row in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Version boundaries are the projected tracked columns, over the
+# security-logs-shaped emit: `host`'s lifecycle flips between changes of its
+# tracked `os_version` (claims 72, 74)
+# ---------------------------------------------------------------------------
+
+_HOST_SOURCE_TABLE = "records__host"
+
+_OS_VERSION_COLUMN = ColumnDecl(name="os_version", **{"from": "prop__os_version"})
+
+
+def _lifecycle_emit(tmp_path: Path, records: int, flips: int, changes: int) -> Path:
+    """Write the security-logs-shaped emit under `tmp_path`; its directory."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_lifecycle_dimension_emit(emit_dir, records, flips, changes)
+    return emit_dir
+
+
+def _host_scd2_table_decl(*columns: ColumnDecl, name: str = "dim_host") -> TableDecl:
+    """A scd: type2 table over `host`: its id, `columns`, and the window."""
+    return TableDecl(
+        name=name,
+        role="dim",
+        scd="type2",
+        source=SourceDecl(grain="records", kind="host"),
+        key=["host_id", "valid_from"],
+        columns=[
+            ColumnDecl(name="host_id", **{"from": "record_id"}),
+            *columns,
+            ColumnDecl(name="valid_from", derived=DerivedSpec(scd_window="valid_from")),
+            ColumnDecl(name="valid_to", derived=DerivedSpec(scd_window="valid_to")),
+        ],
+    )
+
+
+def _host_versions(emit_dir: Path, table_decl: TableDecl) -> dict[str, list[dict]]:
+    """Export `table_decl` (raw sim-time window); each host's versions by valid_from."""
+    with open_emit(emit_dir) as emit:
+        (spec,) = build_query_specs(
+            emit,
+            _make_config(table_decl),
+            None,
+            None,
+            notice_sink=discard_notice_sink,
+            base_relations=None,
+            tables=None,
+        )
+        rows = emit.query_arrow(spec.sql, ()).to_pylist()
+    by_host: dict[str, list[dict]] = {}
+    for row in sorted(rows, key=lambda row: (row["host_id"], row["valid_from"])):
+        by_host.setdefault(row["host_id"], []).append(row)
+    return by_host
+
+
+def _version_starts(by_host: dict[str, list[dict]]) -> dict[str, list[int]]:
+    """Each host's version starts (valid_from) in order."""
+    return {
+        host: [row["valid_from"] for row in versions]
+        for host, versions in by_host.items()
+    }
+
+
+def _whole_tracked_set_ratio(emit_dir: Path, kind: str) -> float:
+    """Versions per record the derivation composes over `kind`'s whole tracked set
+    (read from the sidecar)."""
+    with open_emit(emit_dir) as emit:
+        sidecar = emit.sidecar
+        whole = frozenset(
+            spec.name[len("prop__") :]
+            for spec in sidecar.columns(f"records__{kind}")
+            if spec.history_tracked is True and spec.name.startswith("prop__")
+        )
+        sql = build_versioned_intervals_sql(sidecar, "trunk", kind, whole, {})
+        ((versions, records),) = emit.query(
+            f"SELECT count(*), count(DISTINCT record_id) FROM ({sql})", ()
+        )
+    return float(versions / records)
+
+
+def _init_export_ratio(emit_dir: Path, root: Path, table: str) -> float:
+    """Export `init`'s proposal unedited to DuckDB; `table`'s versions per record."""
+    with open_emit(emit_dir) as emit:
+        proposal = generate_init_config(emit, discard_notice_sink)
+    config_path = root / "dimensional.yaml"
+    config_path.write_text(proposal, encoding="utf-8")
+    db_path = root / "out.duckdb"
+    with open_emit(emit_dir) as emit:
+        export_dimensional(
+            emit,
+            load_export_config(config_path),
+            db_path,
+            "duckdb",
+            None,
+            discard_notice_sink,
+            None,
+            supplements=(),
+        )
+    (decl,) = (
+        t
+        for t in yaml.safe_load(proposal)["dimensional"]["tables"]
+        if t["name"] == table
+    )
+    with duckdb.connect(str(db_path), read_only=True) as con:
+        row = con.execute(
+            f'SELECT count(*), count(DISTINCT "{decl["key"][0]}") FROM "{table}"'
+        ).fetchone()
+    assert row is not None
+    return float(row[0] / row[1])
+
+
+def test_projected_tracked_column_sets_the_only_boundaries(tmp_path: Path) -> None:
+    """Claim 72: projecting `os_version` only, each host holds 3 versions,
+    starting at 0 and at the two change instants; none starts at a flip."""
+    emit_dir = _lifecycle_emit(tmp_path, 3, 6, 2)
+    starts = _version_starts(
+        _host_versions(emit_dir, _host_scd2_table_decl(_OS_VERSION_COLUMN))
+    )
+
+    expected = [0, *change_instants(6, 2)]
+    assert starts == {host: expected for host in ("h000", "h001", "h002")}
+    assert not set(expected) & set(flip_instants(6))
+
+
+def test_projected_lifecycle_column_versions_only_at_flips(tmp_path: Path) -> None:
+    """Claim 72: projecting `state__posture` only, each host versions at 0 and
+    at each flip (7 versions), and none at an `os_version` change."""
+    emit_dir = _lifecycle_emit(tmp_path, 3, 6, 2)
+    starts = _version_starts(
+        _host_versions(
+            emit_dir,
+            _host_scd2_table_decl(
+                ColumnDecl(name="posture", **{"from": "prop__state__posture"})
+            ),
+        )
+    )
+
+    expected = [0, *flip_instants(6)]
+    assert starts == {host: expected for host in ("h000", "h001", "h002")}
+    assert not set(expected) & set(change_instants(6, 2))
+
+
+def test_value_map_rendering_projects_its_tracked_source(tmp_path: Path) -> None:
+    """Claim 72: `os_version` projected only through `derived: value_map`
+    counts as projected — the same 3 versions per host."""
+    emit_dir = _lifecycle_emit(tmp_path, 3, 6, 2)
+    rendered = ColumnDecl(
+        name="os_major",
+        derived=DerivedSpec(
+            value_map=ValueMapSpec(
+                **{"from": "prop__os_version"},
+                map={"build-0": 0, "build-1": 1, "build-2": 2},
+            )
+        ),
+    )
+    by_host = _host_versions(emit_dir, _host_scd2_table_decl(rendered))
+
+    expected = [0, *change_instants(6, 2)]
+    assert _version_starts(by_host) == {
+        host: expected for host in ("h000", "h001", "h002")
+    }
+    assert [row["os_major"] for row in by_host["h000"]] == [0, 1, 2]
+
+
+def test_init_type2_proposal_versions_per_record_vs_whole_tracked_set(
+    tmp_path: Path,
+) -> None:
+    """Claim 72, the measure: on (120, 60, 2), `init`'s proposal exported
+    unedited gives `dim_host` 3.00 versions per record; the derivation composed
+    over the kind's whole tracked set gives 63.00 on the same emit."""
+    emit_dir = _lifecycle_emit(tmp_path, 120, 60, 2)
+
+    assert round(_init_export_ratio(emit_dir, tmp_path, "dim_host"), 2) == 3.00
+    assert round(_whole_tracked_set_ratio(emit_dir, "host"), 2) == 63.00
+
+
+def test_consecutive_versions_differ_in_projected_tracked_value(
+    tmp_path: Path,
+) -> None:
+    """Claim 74: on the security-logs emit, no two consecutive versions of one
+    host (by valid_from) carry the same `os_version`."""
+    emit_dir = _lifecycle_emit(tmp_path, 3, 6, 2)
+    by_host = _host_versions(
+        emit_dir,
+        _host_scd2_table_decl(
+            ColumnDecl(name="origin", **{"from": "origin"}), _OS_VERSION_COLUMN
+        ),
+    )
+
+    for versions in by_host.values():
+        values = [row["os_version"] for row in versions]
+        assert all(prev != curr for prev, curr in zip(values, values[1:]))
+
+
+def test_projected_tracked_props_reads_carried_tracked_sources(tmp_path: Path) -> None:
+    """projected_tracked_props returns {os_version} for a table carrying
+    `prop__os_version`, ignoring a `filter` key on tracked `state__posture`,
+    a bound-shape `date_ref` and a `null` column."""
+    emit_dir = _lifecycle_emit(tmp_path, 1, 2, 1)
+    decl = _host_scd2_table_decl(
+        _OS_VERSION_COLUMN,
+        ColumnDecl(
+            name="valid_from_key", date_ref=DateRefSpec(scd_window="valid_from")
+        ),
+        ColumnDecl(name="placeholder", null=True),
+    )
+    filtered = decl.model_copy(
+        update={
+            "source": SourceDecl(
+                grain="records", kind="host", filter={"prop__state__posture": "clean"}
+            )
+        }
+    )
+    with open_emit(emit_dir) as emit:
+        assert projected_tracked_props(
+            filtered, emit.sidecar, _HOST_SOURCE_TABLE
+        ) == frozenset({"os_version"})
+        assert (
+            projected_tracked_props(
+                _host_scd2_table_decl(), emit.sidecar, _HOST_SOURCE_TABLE
+            )
+            == frozenset()
+        )

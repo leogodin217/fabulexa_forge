@@ -797,6 +797,7 @@ def test_scd_window_bound_key_without_sibling_compiles_and_executes(
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
+            ColumnDecl(name="status", **{"from": "prop__status"}),
             ColumnDecl(
                 name="valid_from",
                 derived=DerivedSpec(

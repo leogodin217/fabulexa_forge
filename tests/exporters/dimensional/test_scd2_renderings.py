@@ -598,7 +598,21 @@ def test_decimal_source_class_blind_constant_matches_records_grain(
             decimal=DecimalSpec(**{"from": "prop__balance", "as": [5, 2]})
         ),
     )
-    dim_decl = _scd2_table_decl(balance_col)
+    # The dim projects the tracked engagement_score so it has versions to keep.
+    dim_decl = TableDecl(
+        name="dim_patient",
+        role="dim",
+        scd="type2",
+        source=SourceDecl(grain="records", kind="customer"),
+        key=["id", "valid_from"],
+        columns=[
+            ColumnDecl(name="id", **{"from": "record_id"}),
+            balance_col,
+            ColumnDecl(name="engagement_score", **{"from": "prop__engagement_score"}),
+            ColumnDecl(name="valid_from", derived=DerivedSpec(scd_window="valid_from")),
+            ColumnDecl(name="valid_to", derived=DerivedSpec(scd_window="valid_to")),
+        ],
+    )
     fact_decl = _records_fact_table_decl(balance_col)
 
     dim_rows, fact_rows = _export_all(emit_dir, [dim_decl, fact_decl])
