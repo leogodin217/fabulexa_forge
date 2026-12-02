@@ -675,7 +675,7 @@ def build_column_expr(
             table_decl=table_decl,
             source_grain=source_grain,
             anchor_kind=anchor_kind,
-            target_kind=target_kind,
+            destination=target_table_decl,
             sidecar=sidecar,
             resolved_surface=resolved_surface,
         )

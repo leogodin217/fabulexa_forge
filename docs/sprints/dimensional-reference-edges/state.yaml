@@ -2,7 +2,7 @@ sprint: dimensional-reference-edges
 parent_branch: base-format-15
 baseline_sha: f4f9d5a458549f8ffdc7b5ff0f3317ded001a9ed
 started: 2026-12-02
-current_phase: 3
+current_phase: 4
 capabilities:
   - derivations: [reference-graph-of-hops, path-hint-resolution, truncated-tape-any-kind-carriage, any-kind-history-split]
   - config: [path-hop-entries]
@@ -76,7 +76,7 @@ phases:
           - "tests/exporters/dimensional/test_reference_edges.py"
           - "tests/port_ledger.yaml"
   3:
-    status: pending
+    status: complete
     name: "FK closure over the destination population"
     demo: "docs/sprints/dimensional-reference-edges/demos/phase_3_fk_closure.py"
     steps:

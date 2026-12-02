@@ -9,6 +9,10 @@ Builds JOIN SQL fragments for two edge types:
                       + the where predicate, project member__<member_field>__id
                       whose kind = dim's source kind.
 
+Every builder closes over its destination's population: the resolved
+record_id is narrowed to `fk_destination_population_sql` (a target outside it
+is NULL) before the elected surface is projected.
+
 `check_fk_slice_only` enforces SliceOnlyColumnRefused over the traversed hop
 chain (and, for point-in-time membership FKs, the as_of column) — called from
 validate_table immediately after build_fk_expr.
@@ -43,6 +47,7 @@ from fabulexa_forge.derivations.reference_resolution import (
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.populations import (
     dim_identity_relation_at_end_sql,
+    fk_destination_population_sql,
 )
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
@@ -52,6 +57,43 @@ from fabulexa_forge.exporters.slice_only import (
 # ---------------------------------------------------------------------------
 # FK surface dispatch (shared by all four builders)
 # ---------------------------------------------------------------------------
+
+
+def _narrow_to_population(
+    record_id_expr: str,
+    sidecar: "Sidecar",
+    fork_path: str,
+    destination: "TableDecl",
+    population_alias: str,
+) -> "tuple[str, list[str]]":
+    """Narrow a resolved record_id to the FK destination's population.
+
+    LEFT JOINs `fk_destination_population_sql` on `record_id_expr`; the
+    narrowed expression is the population's `record_id`, NULL for a target
+    outside it. The population is distinct, so the join never fans out. An
+    unfiltered records destination has no population (the whole kind): the
+    expression is returned verbatim and no join is composed.
+
+    Args:
+        record_id_expr: A qualified SQL expression producing the resolved
+            target's record_id (or NULL when unresolved).
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch, from `get_fork_path_from_sidecar`.
+        destination: The fk's destination dim declaration.
+        population_alias: A unique alias for the population join.
+
+    Returns:
+        (narrowed_record_id_expr, join_clauses) — join_clauses is empty when
+        the destination has no population.
+    """
+    population_sql = fk_destination_population_sql(sidecar, fork_path, destination)
+    if population_sql is None:
+        return record_id_expr, []
+    join = (
+        f'LEFT JOIN ({population_sql}) AS "{population_alias}"'
+        f' ON "{population_alias}"."record_id" = {record_id_expr}'
+    )
+    return f'"{population_alias}"."record_id"', [join]
 
 
 def _dispatch_fk_surface(
@@ -74,8 +116,9 @@ def _dispatch_fk_surface(
     the LEFT JOIN, no CASE logic.
 
     Args:
-        record_id_expr: A qualified SQL expression producing the resolved
-            target's record_id (or NULL when unresolved/kind-mismatched).
+        record_id_expr: A qualified SQL expression producing the resolved,
+            population-narrowed target's record_id (or NULL when
+            unresolved/kind-mismatched/outside the population).
         sidecar: The open emit's sidecar.
         fork_path: The sole branch, from `get_fork_path_from_sidecar`.
         resolved_surface: The FK's one resolved surface.
@@ -143,7 +186,7 @@ def build_reference_fk_expr(
     table_decl: "TableDecl",
     anchor_kind: str,
     anchor_alias: str,
-    target_kind: str,
+    destination: "TableDecl",
     sidecar: "Sidecar",
     source_grain: str,
     resolved_surface: "KeySurface",
@@ -153,7 +196,8 @@ def build_reference_fk_expr(
     Composes the reference-path derivation: resolves the hop chain, calls
     build_reference_path_sql to produce a subquery resolving to record_id,
     and LEFT JOINs it on record_id. Fan-out-free: the derivation guarantees
-    at most one resolved per anchor record_id. The resolved record_id is then
+    at most one resolved per anchor record_id. The resolved record_id is
+    narrowed to the destination's population (`_narrow_to_population`), then
     projected through `_dispatch_fk_surface` — verbatim under `record_id`, or
     LEFT JOINed against the target kind's identity relation under
     `record_index` / `presentation_id`.
@@ -170,7 +214,8 @@ def build_reference_fk_expr(
         table_decl: The output table declaration (for error messages).
         anchor_kind: The anchor grain's record kind.
         anchor_alias: SQL alias for the grain's base table (e.g. "_grain").
-        target_kind: The dim's source kind (the FK lands here).
+        destination: The fk's destination dim declaration; its source kind is
+            where the FK lands, its grain the population it closes over.
         sidecar: The open emit's sidecar.
         source_grain: The grain type ('records', 'history_point',
             'history_interval', 'membership'); only 'records' skips the
@@ -186,6 +231,7 @@ def build_reference_fk_expr(
         ExportError: ReferencePathResolvable (`resolve_reference_path`).
     """
     assert col_decl.fk is not None
+    target_kind = destination.source.kind
 
     hops = resolve_reference_path(
         anchor_kind,
@@ -206,12 +252,20 @@ def build_reference_fk_expr(
     )
     deriv_alias = f"{alias_ns}_rp"
 
+    narrowed, narrow_joins = _narrow_to_population(
+        f'"{deriv_alias}"."resolved"',
+        sidecar,
+        fork_path,
+        destination,
+        f"{alias_ns}_pop",
+    )
     join_clauses = [
         f'LEFT JOIN ({deriv_sql}) AS "{deriv_alias}"'
-        f' ON "{deriv_alias}"."record_id" = "{anchor_alias}"."record_id"'
+        f' ON "{deriv_alias}"."record_id" = "{anchor_alias}"."record_id"',
+        *narrow_joins,
     ]
     select_expr, extra_join = _dispatch_fk_surface(
-        f'"{deriv_alias}"."resolved"',
+        narrowed,
         sidecar,
         fork_path,
         resolved_surface,
@@ -457,7 +511,7 @@ def build_membership_fk_expr_on_records(
     col_decl: "ColumnDecl",
     table_decl: "TableDecl",
     anchor_kind: str,
-    target_kind: str,
+    destination: "TableDecl",
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
 ) -> tuple[str, list[str]]:
@@ -466,13 +520,15 @@ def build_membership_fk_expr_on_records(
     Composes the membership-edge derivation: resolves membership table and
     member_field, calls build_membership_edge_sql to produce a subquery
     resolving to the member's record_id, and LEFT JOINs it on record_id. The
-    resolved record_id is then projected through `_dispatch_fk_surface`.
+    resolved record_id is narrowed to the destination's population, then
+    projected through `_dispatch_fk_surface`.
 
     Args:
         col_decl: The FK column declaration (fk.via == 'membership').
         table_decl: The output table declaration (for error messages).
         anchor_kind: The anchor grain's record kind.
-        target_kind: The dim's source kind.
+        destination: The fk's destination dim declaration (the member kind is
+            its source kind).
         sidecar: The open emit's sidecar.
         resolved_surface: The FK's one resolved surface.
 
@@ -485,6 +541,7 @@ def build_membership_fk_expr_on_records(
     assert col_decl.fk is not None
     fk = col_decl.fk
     where = fk.where or {}
+    target_kind = destination.source.kind
 
     membership, member_field = _resolve_membership_edge(
         col_decl, table_decl, anchor_kind, target_kind, sidecar
@@ -502,12 +559,20 @@ def build_membership_fk_expr_on_records(
     )
     mem_alias = f"_fk_{col_decl.name}_mem"
 
+    narrowed, narrow_joins = _narrow_to_population(
+        f'"{mem_alias}"."resolved"',
+        sidecar,
+        fork_path,
+        destination,
+        f"_fk_{col_decl.name}_pop",
+    )
     join_clauses = [
         f'LEFT JOIN ({deriv_sql}) AS "{mem_alias}"'
-        f' ON "{mem_alias}"."record_id" = "_grain"."record_id"'
+        f' ON "{mem_alias}"."record_id" = "_grain"."record_id"',
+        *narrow_joins,
     ]
     select_expr, extra_join = _dispatch_fk_surface(
-        f'"{mem_alias}"."resolved"',
+        narrowed,
         sidecar,
         fork_path,
         resolved_surface,
@@ -524,15 +589,16 @@ def build_membership_fk_expr_on_membership(
     col_decl: "ColumnDecl",
     table_decl: "TableDecl",
     anchor_kind: str,
-    target_kind: str,
+    destination: "TableDecl",
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
 ) -> tuple[str, list[str]]:
     """Build SELECT expr for a via:membership FK when the grain IS a membership grain.
 
     The binding is already the grain — member__<member_field>__id, filtered
-    by target_kind (a row whose member kind mismatches resolves to NULL), is
-    the resolved record_id; projected through `_dispatch_fk_surface`.
+    by the destination's kind (a row whose member kind mismatches resolves to
+    NULL), is the resolved record_id; narrowed to the destination's population,
+    then projected through `_dispatch_fk_surface`.
 
     `fk.where` never reaches this builder: there is no separate membership
     relation left to narrow here, so `TableDecl.membership_grain_fk_where_refused`
@@ -543,18 +609,21 @@ def build_membership_fk_expr_on_membership(
         col_decl: The FK column declaration (fk.via == 'membership').
         table_decl: The output table declaration (for error messages).
         anchor_kind: The anchor grain's record kind (the membership owner kind).
-        target_kind: The dim's source kind.
+        destination: The fk's destination dim declaration (the member kind is
+            its source kind).
         sidecar: The open emit's sidecar.
         resolved_surface: The FK's one resolved surface.
 
     Returns:
-        (select_expr, join_clauses) — [] under a `record_id` resolution (the
-        grain already carries the value); the identity-relation join
-        otherwise.
+        (select_expr, join_clauses) — the population join when the
+        destination has a population, then the identity-relation join under a
+        non-`record_id` surface; [] when neither applies (the grain already
+        carries the value).
 
     Raises:
         ExportError: MembershipEdgeResolvable.
     """
+    target_kind = destination.source.kind
     _membership, member_field = _resolve_membership_edge(
         col_decl, table_decl, anchor_kind, target_kind, sidecar
     )
@@ -567,8 +636,15 @@ def build_membership_fk_expr_on_membership(
         f'CASE WHEN "_grain"."{kind_col}" = \'{target_kind}\''
         f' THEN "_grain"."{id_col}" ELSE NULL END'
     )
-    select_expr, extra_join = _dispatch_fk_surface(
+    narrowed, join_clauses = _narrow_to_population(
         record_id_expr,
+        sidecar,
+        fork_path,
+        destination,
+        f"_fk_{col_decl.name}_pop",
+    )
+    select_expr, extra_join = _dispatch_fk_surface(
+        narrowed,
         sidecar,
         fork_path,
         resolved_surface,
@@ -576,7 +652,9 @@ def build_membership_fk_expr_on_membership(
         f"_fk_{col_decl.name}_ident",
         col_decl.name,
     )
-    return select_expr, [extra_join] if extra_join is not None else []
+    if extra_join is not None:
+        join_clauses.append(extra_join)
+    return select_expr, join_clauses
 
 
 # ---------------------------------------------------------------------------
@@ -588,7 +666,7 @@ def build_point_in_time_membership_fk_expr(
     col_decl: "ColumnDecl",
     table_decl: "TableDecl",
     anchor_kind: str,
-    target_kind: str,
+    destination: "TableDecl",
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
 ) -> tuple[str, list[str]]:
@@ -598,20 +676,22 @@ def build_point_in_time_membership_fk_expr(
     grain column carrying firing time T; `fk.member_path` is the ordered
     reference chain from the grain kind to the MEMBER identity.
 
-    The OWNER is the dim's source kind (`target_kind`): the membership table
-    is located under it, and the terminal kind of `member_path` (the anchor
-    kind when it is empty) must be a declared member kind.
+    The OWNER is the destination dim's source kind: the membership table is
+    located under it, and the terminal kind of `member_path` (the anchor kind
+    when it is empty) must be a declared member kind.
 
-    The correlated scalar subquery is DETERMINISTIC (ORDER BY joined_sim_time
-    DESC, record_id ASC LIMIT 1) — guarantees ≤1 result per grain row, no
-    fan-out. Under a non-`record_id` resolved surface, the subquery JOINs the
-    target kind's identity relation to project the elected surface.
+    The correlated pick is DETERMINISTIC (ORDER BY joined_sim_time DESC,
+    record_id ASC LIMIT 1) — guarantees ≤1 owner per grain row, no fan-out.
+    Pick, then admit: the picked owner (not the candidates) is narrowed to the
+    destination's population, then projected through `_dispatch_fk_surface`,
+    all inside one scalar subquery over the pick.
 
     Args:
         col_decl: The FK column declaration (fk.via=='membership', fk.as_of set).
         table_decl: The output table declaration (for error messages).
         anchor_kind: The anchor grain's record kind.
-        target_kind: The dim's source kind (the OWNER kind in the membership).
+        destination: The fk's destination dim declaration (its source kind is
+            the OWNER kind in the membership).
         sidecar: The open emit's sidecar.
         resolved_surface: The FK's one resolved surface.
 
@@ -629,6 +709,7 @@ def build_point_in_time_membership_fk_expr(
     assert fk.member_path is not None
 
     as_of = fk.as_of
+    target_kind = destination.source.kind
     context_label = f"{table_decl.name}.{col_decl.name}"
 
     # --- Validate as_of column exists on the grain surface ---
@@ -693,34 +774,36 @@ def build_point_in_time_membership_fk_expr(
     # INT64 max sentinel for open-interval containment
     _INT64_MAX = 9223372036854775807
 
-    # Determine what to project and whether we need an identity-relation join
-    if resolved_surface != "record_id":
-        relation_sql = dim_identity_relation_at_end_sql(
-            sidecar, fork_path, target_kind, resolved_surface
-        )
-        rec_join = f'JOIN ({relation_sql}) AS r ON r."record_id" = h."record_id"'
-        proj = f'r."{resolved_surface}"'
-        inner = (
-            f'SELECT {proj} FROM "{mem_table_name}" h\n'
-            f"   {rec_join}\n"
-            f' WHERE h."{mf_id_col}" = {member_id_expr}\n'
-            f"   AND h.\"{mf_kind_col}\" = '{member_kind}'\n"
-            f"{extra_where}"
-            f'   AND h."joined_sim_time" <= "_grain"."{as_of}"\n'
-            f'   AND "_grain"."{as_of}" < COALESCE(h."left_sim_time", {_INT64_MAX})\n'
-            f' ORDER BY h."joined_sim_time" DESC, h."record_id" ASC LIMIT 1'
-        )
-    else:
-        proj = 'h."record_id"'
-        inner = (
-            f'SELECT {proj} FROM "{mem_table_name}" h\n'
-            f' WHERE h."{mf_id_col}" = {member_id_expr}\n'
-            f"   AND h.\"{mf_kind_col}\" = '{member_kind}'\n"
-            f"{extra_where}"
-            f'   AND h."joined_sim_time" <= "_grain"."{as_of}"\n'
-            f'   AND "_grain"."{as_of}" < COALESCE(h."left_sim_time", {_INT64_MAX})\n'
-            f' ORDER BY h."joined_sim_time" DESC, h."record_id" ASC LIMIT 1'
-        )
+    pick = (
+        f'SELECT h."record_id" FROM "{mem_table_name}" h\n'
+        f' WHERE h."{mf_id_col}" = {member_id_expr}\n'
+        f"   AND h.\"{mf_kind_col}\" = '{member_kind}'\n"
+        f"{extra_where}"
+        f'   AND h."joined_sim_time" <= "_grain"."{as_of}"\n'
+        f'   AND "_grain"."{as_of}" < COALESCE(h."left_sim_time", {_INT64_MAX})\n'
+        f' ORDER BY h."joined_sim_time" DESC, h."record_id" ASC LIMIT 1'
+    )
+    pick_alias = f"_fk_{col_decl.name}_pick"
+    narrowed, admit_joins = _narrow_to_population(
+        f'"{pick_alias}"."record_id"',
+        sidecar,
+        fork_path,
+        destination,
+        f"_fk_{col_decl.name}_pop",
+    )
+    proj, ident_join = _dispatch_fk_surface(
+        narrowed,
+        sidecar,
+        fork_path,
+        resolved_surface,
+        target_kind,
+        f"_fk_{col_decl.name}_ident",
+        col_decl.name,
+    )
+    pick_joins = [*admit_joins, *([ident_join] if ident_join is not None else [])]
+    inner = f'SELECT {proj} FROM ({pick}) AS "{pick_alias}"' + "".join(
+        f" {j}" for j in pick_joins
+    )
 
     select_expr = f'({inner}) AS "{col_decl.name}"'
     return select_expr, join_clauses
@@ -736,7 +819,7 @@ def build_fk_expr(
     table_decl: "TableDecl",
     source_grain: str,
     anchor_kind: str,
-    target_kind: str,
+    destination: "TableDecl",
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
 ) -> tuple[str, list[str]]:
@@ -754,7 +837,8 @@ def build_fk_expr(
         source_grain: The table's grain type ('records', 'history_point',
             'history_interval', or 'membership').
         anchor_kind: The record kind of the grain's anchor row.
-        target_kind: The dim's source kind (from the target TableDecl).
+        destination: The fk's destination dim declaration (`check_fk_target_is_dim`);
+            the FK lands on its source kind and closes over its population.
         sidecar: The open emit's sidecar.
         resolved_surface: The FK's one resolved surface (inherited or the
             explicit `target_key`).
@@ -774,7 +858,7 @@ def build_fk_expr(
             table_decl=table_decl,
             anchor_kind=anchor_kind,
             anchor_alias="_grain",
-            target_kind=target_kind,
+            destination=destination,
             sidecar=sidecar,
             source_grain=source_grain,
             resolved_surface=resolved_surface,
@@ -786,7 +870,7 @@ def build_fk_expr(
             col_decl=col_decl,
             table_decl=table_decl,
             anchor_kind=anchor_kind,
-            target_kind=target_kind,
+            destination=destination,
             sidecar=sidecar,
             resolved_surface=resolved_surface,
         )
@@ -795,7 +879,7 @@ def build_fk_expr(
             col_decl=col_decl,
             table_decl=table_decl,
             anchor_kind=anchor_kind,
-            target_kind=target_kind,
+            destination=destination,
             sidecar=sidecar,
             resolved_surface=resolved_surface,
         )
@@ -803,7 +887,7 @@ def build_fk_expr(
         col_decl=col_decl,
         table_decl=table_decl,
         anchor_kind=anchor_kind,
-        target_kind=target_kind,
+        destination=destination,
         sidecar=sidecar,
         resolved_surface=resolved_surface,
     )

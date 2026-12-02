@@ -207,12 +207,15 @@ def build_history_point_sql(
     join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
     order_by = '"_grain"."record_id"'
 
+    property_name = source.property
+    assert property_name is not None, "history_point grain: parse requires 'property'"
+
     # Compose the reader relation: the format authors no base-table SQL.
     reader_sql = build_history_relation_sql(
         sidecar=sidecar,
         fork_path=fork_path,
         kind=source.kind,
-        property_name=source.property or "",
+        property_name=property_name,
         value_filter=source.value,
     )
     return (
@@ -310,7 +313,10 @@ def build_history_interval_sql(
     assert sidecar is not None, "build_history_interval_sql: sidecar is required"
     source = table_decl.source
     kind = source.kind
-    property_name = source.property or ""
+    property_name = source.property
+    assert property_name is not None, (
+        "history_interval grain: parse requires 'property'"
+    )
 
     # Build the versioned-intervals derivation for the single tracked property.
     # No discriminator filter: source.filter is records-grain-only (the config

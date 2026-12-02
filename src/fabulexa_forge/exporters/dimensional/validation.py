@@ -1360,7 +1360,7 @@ def validate_table(
                 table_decl=table_decl,
                 source_grain=source.grain,
                 anchor_kind=source.kind,
-                target_kind=target_kind,
+                destination=target_table_decl,
                 sidecar=sidecar,
                 resolved_surface=resolved_surface,
             )

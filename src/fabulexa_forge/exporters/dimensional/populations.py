@@ -1,4 +1,4 @@
-"""Dimensional key election: an FK edge's resolved surface.
+"""Dimensional key election and FK closure: an FK edge's surface and population.
 
 `resolve_fk_surface` / `dim_identity_relation_at_end_sql` are the doc's
 Dimensional-rendering rule (§ Rendering per mode) as pure functions: an `fk` edge
@@ -6,11 +6,13 @@ targets a declared dim *table*, and the identity relation it joins is its source
 A population is a kind, so the edge's surface is the kind's one elected surface unless
 the edge overrides it. One resolution, three consumers: FK rendering (`columns.py` /
 `fk.py`), the dimensional edge gates (`validation.py`), and the guard (`engine.py`).
+`fk_destination_population_sql` is the set an FK into a dim closes over: the
+distinct `record_id`s of the destination's own grain relation.
 
-Layer-direction invariant: imports `config.models` (`KeySurface`),
-the reader, `derivations.record_index` / `derivations.presentation_key`, and
-`exporters.election`. Importable by `fk.py`, `validation.py`, and `engine.py`
-with no cycle.
+Layer-direction invariant: imports `config.models` (`KeySurface`,
+`TableDecl`), the reader (`reader.relations`), `derivations.record_index` /
+`derivations.presentation_key`, and `exporters.election`. Importable by
+`fk.py`, `validation.py`, and `engine.py` with no cycle.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from fabulexa_forge.config.models import KeySurface
+    from fabulexa_forge.config.models import KeySurface, TableDecl
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -26,6 +28,11 @@ from fabulexa_forge.derivations.presentation_key import (
     build_presentation_key_at_end_sql,
 )
 from fabulexa_forge.derivations.record_index import build_record_index_at_end_sql
+from fabulexa_forge.reader.relations import (
+    build_history_relation_sql,
+    build_membership_relation_sql,
+    build_records_relation_sql,
+)
 
 
 def resolve_fk_surface(
@@ -93,3 +100,68 @@ def dim_identity_relation_at_end_sql(
     if surface == "record_index":
         return build_record_index_at_end_sql(sidecar, fork_path, kind)
     return build_presentation_key_at_end_sql(sidecar, fork_path, kind)
+
+
+def fk_destination_population_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    destination: "TableDecl",
+) -> str | None:
+    """The population an FK into `destination` closes over.
+
+    The distinct `record_id`s of the destination's grain relation, composed
+    through the reader relations the destination's own compile uses
+    (`build_records_relation_sql` with its `filter`; `build_history_relation_sql`
+    with `property` and `value` for history_point, `property` alone for
+    history_interval; `build_membership_relation_sql` with `property` and
+    `where`), reading base tables by name so a truncated-tape compile's shadow
+    wrap substitutes into it. A history or membership destination's `property`
+    is parse-required (asserted, as the grain builders do).
+
+    Args:
+        sidecar: The open emit's sidecar (the tape's view under a truncated
+            compile).
+        fork_path: The sole branch.
+        destination: The fk's destination dim declaration.
+
+    Returns:
+        `SELECT DISTINCT "record_id" FROM (...)`, or None for an unfiltered
+        records grain (any `scd`), whose population is the whole kind.
+
+    Raises:
+        ExportError: A predicate column's type is not one the typed-literal
+            renderer recognizes (propagated).
+        TableNotFoundError: A relation's table is absent (propagated).
+    """
+    source = destination.source
+    if source.grain == "records":
+        if not source.filter:
+            return None
+        relation_sql = build_records_relation_sql(
+            sidecar=sidecar,
+            fork_path=fork_path,
+            kind=source.kind,
+            discriminator_filter=dict(source.filter),
+        )
+    else:
+        property_name = source.property
+        assert property_name is not None, (
+            f"{source.grain} grain: parse requires 'property'"
+        )
+        if source.grain == "membership":
+            relation_sql = build_membership_relation_sql(
+                sidecar=sidecar,
+                fork_path=fork_path,
+                owner_kind=source.kind,
+                property_name=property_name,
+                where_predicate=dict(source.where) if source.where else {},
+            )
+        else:
+            relation_sql = build_history_relation_sql(
+                sidecar=sidecar,
+                fork_path=fork_path,
+                kind=source.kind,
+                property_name=property_name,
+                value_filter=source.value,
+            )
+    return f'SELECT DISTINCT "record_id" FROM ({relation_sql}) AS "_population"'
