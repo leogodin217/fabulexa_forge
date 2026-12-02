@@ -87,6 +87,21 @@ def test_validate_conforming_exits_zero(
     assert f"PASS: all {len(checks)} checks passed" in captured.out
 
 
+def test_validate_help_names_the_checks_validate_runs(
+    cli_fixtures: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The verb list and `validate --help` name the check range validate runs."""
+    with open_emit(cli_fixtures["spanning"]) as emit:
+        checks = [r.check for r in conformance.validate(emit).results]
+    check_range = f"C1-{checks[-1]}"
+    main(["--help"])
+    verb_list = capsys.readouterr().out
+    main(["validate", "--help"])
+    verb_help = capsys.readouterr().out
+    assert f"Run {check_range} conformance checks" in verb_list
+    assert f"Run {check_range} conformance checks" in verb_help
+
+
 def test_validate_nonconforming_exits_nonzero(
     cli_fixtures: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
