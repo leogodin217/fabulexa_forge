@@ -5,8 +5,7 @@ heal (null both halves of a membership pair across two operations) -- validate's
 failing-check set is contained in the manifest's impact union. Set *equality* is
 asserted only on the curated corrupt recipes
 (tests/recipes/test_corrupt_recipes.py); containment holds universally, per
-docs/architecture/pending/corrupter-engine-and-manifest.md § Manifest / validate
-agreement invariant.
+docs/architecture/corrupters.md § Manifest / validate agreement invariant.
 """
 
 from __future__ import annotations
