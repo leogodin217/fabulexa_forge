@@ -14,7 +14,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Mapping
 
 if TYPE_CHECKING:
-    from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import _sql_literal, render_predicate_condition
@@ -194,49 +193,3 @@ def build_membership_relation_sql(
 
     where = " AND ".join(conditions)
     return f'SELECT {col_list} FROM "{table_name}" WHERE {where}'
-
-
-def distinct_prop_values(
-    emit: "Emit",
-    kind: str,
-    property_name: str,
-) -> list[str]:
-    """Return the distinct prop__<property_name> values observed in records__<kind>.
-
-    The faithful SELECT DISTINCT that init's discriminator fan-out uses — the sole
-    base-table SELECT DISTINCT the format authors today. No business rule needs it:
-    DiscriminatorValueObserved reads the sidecar's enum_domains, not the emit.
-    Executed against the emit's read-only connection. Takes no fork_path and does not
-    filter to a branch — matching the existing helper; trunk-only, records__<kind>
-    holds the sole branch's records, so the unfiltered read and a branch-filtered one
-    coincide. Excludes NULL and emits `ORDER BY 1`, so values return sorted by the
-    source column's native DuckDB type — not a Python string sort — byte-identical to
-    the existing `SELECT DISTINCT <col> WHERE <col> IS NOT NULL ORDER BY 1`.
-
-    Args:
-        emit: The open emit.
-        kind: The record kind; resolves to records__<kind>.
-        property_name: The property whose distinct values are read; resolves to
-            prop__<property_name>. (init's discriminator fan-out passes <kind>_type,
-            the one call site this records-kind / prop__ shape must cover.)
-
-    Returns:
-        The observed distinct non-NULL values as strings, in the source column's
-        native-type `ORDER BY 1` order (deterministic). Callers must not re-sort: a
-        Python string sort would reorder numeric discriminators.
-
-    Raises:
-        TableNotFoundError: records__<kind> is not in the sidecar.
-    """
-    table_name = f"records__{kind}"
-    col_name = f"prop__{property_name}"
-
-    # Validate that the table is in the sidecar before querying
-    emit.sidecar.columns(table_name)  # raises TableNotFoundError if absent
-
-    sql = (
-        f'SELECT DISTINCT "{col_name}" FROM "{table_name}"'
-        f' WHERE "{col_name}" IS NOT NULL ORDER BY 1'
-    )
-    rows = emit.query(sql, ())
-    return [str(row[0]) for row in rows]

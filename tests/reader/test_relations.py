@@ -1,37 +1,24 @@
-"""Tests for reader/relations.py: faithful-read SQL builders + distinct_prop_values.
+"""Tests for reader/relations.py: faithful-read SQL builders.
 
 Verifies that each builder produces correct SQL — scalar and list-valued
 predicates alike, the latter rendering `IN` via the shared
-`render_predicate_condition` authority — and that distinct_prop_values
-returns values in native-type ORDER BY 1 order.
+`render_predicate_condition` authority.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
-from _support.sidecar_builder import (
-    OriginDecl,
-    TypeDecl,
-    identity_column,
-    prop_column,
-    write_emit,
-)
+from _support.sidecar_builder import identity_column
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.errors import ExportError
-from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
     build_records_relation_sql,
-    distinct_prop_values,
 )
 from fabulexa_forge.reader.sidecar import Sidecar
-
-from ._emit_helpers import write_minimal_emit
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -520,129 +507,3 @@ def test_membership_relation_missing_table_raises() -> None:
     sidecar = _make_sidecar()
     with pytest.raises(TableNotFoundError, match="membership__missing__prop"):
         build_membership_relation_sql(sidecar, "trunk", "missing", "prop", {})
-
-
-# ---------------------------------------------------------------------------
-# distinct_prop_values
-# ---------------------------------------------------------------------------
-
-
-def _build_records_emit(
-    tmp_path: Path,
-    rows: list[tuple[str, str, str | None]],
-    col_type: str = "VARCHAR",
-) -> Path:
-    """Write an emit with a records__entity table having a prop__code column.
-
-    Args:
-        tmp_path: Target directory.
-        rows: List of (fork_path, record_id, prop_value) tuples.
-        col_type: DuckDB type for the prop__code column.
-
-    Returns:
-        tmp_path.
-    """
-    entity = TypeDecl(
-        name="entity",
-        role="dimension",
-        origins=(OriginDecl("listed", "listed"),),
-        properties=(
-            prop_column(
-                "prop__code", col_type, history_tracked=False, temporal_class="constant"
-            ),
-        ),
-    )
-    records = [
-        {
-            "fork_path": fork_p,
-            "record_id": rec_id,
-            "created_sim_time": 0,
-            "active": True,
-            "deactivated_at": None,
-            "last_mutation_sim_time": 0,
-            "record_index": idx,
-            "origin": "listed",
-            "origin_number": idx,
-            "prop__code": val,
-        }
-        for idx, (fork_p, rec_id, val) in enumerate(rows)
-    ]
-    write_emit(tmp_path, types=(entity,), rows={"records__entity": records})
-    return tmp_path
-
-
-def test_distinct_prop_values_returns_string_sorted_varchar(tmp_path: Path) -> None:
-    """distinct_prop_values returns VARCHAR values in ORDER BY 1 order."""
-    emit_dir = _build_records_emit(
-        tmp_path,
-        [
-            ("trunk", "e001", "consultant"),
-            ("trunk", "e002", "nurse"),
-            ("trunk", "e003", "admin"),
-        ],
-    )
-    with open_emit(emit_dir) as emit:
-        values = distinct_prop_values(emit, "entity", "code")
-    assert values == ["admin", "consultant", "nurse"]
-
-
-def test_distinct_prop_values_excludes_null(tmp_path: Path) -> None:
-    """distinct_prop_values excludes NULL values."""
-    emit_dir = _build_records_emit(
-        tmp_path,
-        [
-            ("trunk", "e001", "consultant"),
-            ("trunk", "e002", "nurse"),
-            ("trunk", "e003", None),
-        ],
-    )
-    with open_emit(emit_dir) as emit:
-        values = distinct_prop_values(emit, "entity", "code")
-    assert None not in values
-    assert len(values) == 2
-
-
-def test_distinct_prop_values_deduplicates(tmp_path: Path) -> None:
-    """distinct_prop_values returns DISTINCT values."""
-    emit_dir = _build_records_emit(
-        tmp_path,
-        [
-            ("trunk", "e001", "consultant"),
-            ("trunk", "e002", "consultant"),
-            ("trunk", "e003", "nurse"),
-        ],
-    )
-    with open_emit(emit_dir) as emit:
-        values = distinct_prop_values(emit, "entity", "code")
-    assert values == ["consultant", "nurse"]
-
-
-def test_distinct_prop_values_missing_table_raises(tmp_path: Path) -> None:
-    """distinct_prop_values raises TableNotFoundError for unknown kind."""
-    # Write a minimal emit with no records__missing table
-    write_minimal_emit(tmp_path)
-    with open_emit(tmp_path) as emit:
-        with pytest.raises(TableNotFoundError, match="records__missing"):
-            distinct_prop_values(emit, "missing", "code")
-
-
-def test_distinct_prop_values_integer_order(tmp_path: Path) -> None:
-    """distinct_prop_values returns BIGINT values in numeric ORDER BY 1 order.
-
-    Native DuckDB ORDER BY 1 on BIGINT is numeric (1, 2, 10), not string ('1',
-    '10', '2'). The caller receives the values as strings; callers must not
-    re-sort.
-    """
-    emit_dir = _build_records_emit(
-        tmp_path,
-        [
-            ("trunk", "e001", "2"),
-            ("trunk", "e002", "10"),
-            ("trunk", "e003", "1"),
-        ],
-        col_type="BIGINT",
-    )
-    with open_emit(emit_dir) as emit:
-        values = distinct_prop_values(emit, "entity", "code")
-    # Numeric order: 1, 2, 10 (not string order: 1, 10, 2)
-    assert values == ["1", "2", "10"]

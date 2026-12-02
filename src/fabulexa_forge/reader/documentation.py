@@ -353,8 +353,7 @@ class Documentation:
         Membership and order equal the typed values-only enum_domains
         surface — one parse floor shared by both views (a malformed value
         object drops whole from both; a mis-shaped gloss parses as
-        gloss-absent). A sub-typed kind's discriminator is `<kind>_type`.
-        A lifecycle state's gloss is `enum_options(type, "state__<L>")` —
+        gloss-absent). A lifecycle state's gloss is `enum_options(type, "state__<L>")` —
         the state column is an ordinary closed-domain column.
 
         Args:

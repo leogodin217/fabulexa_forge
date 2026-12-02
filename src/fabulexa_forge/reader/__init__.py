@@ -39,7 +39,6 @@ from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
     build_records_relation_sql,
-    distinct_prop_values,
 )
 from fabulexa_forge.reader.sidecar import (
     BranchCensus,
@@ -110,7 +109,6 @@ __all__ = [
     "build_history_relation_sql",
     "build_membership_relation_sql",
     "build_records_relation_sql",
-    "distinct_prop_values",
     "open_emit",
     "pin_session_timezone",
     "records_column_role",

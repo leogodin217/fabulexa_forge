@@ -60,8 +60,8 @@ class ColumnNotFoundError(ReaderError):
 class PresentationKeysInvalidError(ReaderError):
     """The sidecar's presentation_keys block is present but incoherent.
 
-    Raised by Sidecar.presentation_keys() naming the kind (and sub-type)
-    and the violated clause. Absence of the block never raises.
+    Raised by Sidecar.presentation_keys() naming the kind and the violated
+    clause. Absence of the block never raises.
     """
 
 

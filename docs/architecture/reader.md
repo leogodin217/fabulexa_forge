@@ -31,7 +31,7 @@ open_emit(emit_dir)
 | [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_arrow` columnar, `close`, context manager), the read-only DuckDB open |
 | [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the typed `RecordRoles` registry view + `Sidecar.record_roles()`; the typed `PresentationKeys` registry view (`KeySpace` / `PartitionKey` / `WholeColumnClaim`) + `Sidecar.presentation_keys()` and the union-safety algebra (`union_safe`, `combined_claim`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`) |
 | [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
-| [`relations.py`](../../src/fabulexa_forge/reader/relations.py) | The faithful-read SQL builders (`build_records_relation_sql`, `build_history_relation_sql`, `build_membership_relation_sql`) and the faithful introspection helper `distinct_prop_values` — the reader's compose-time surface, the sole faithful namer of base tables |
+| [`relations.py`](../../src/fabulexa_forge/reader/relations.py) | The faithful-read SQL builders (`build_records_relation_sql`, `build_history_relation_sql`, `build_membership_relation_sql`) — the reader's compose-time surface, the sole faithful namer of base tables |
 | [`documentation.py`](../../src/fabulexa_forge/reader/documentation.py) | The documentation view — `Documentation` / `ColumnDoc` / `EnumOption`, the contract-pinned structural-column strings, `Sidecar.documentation()` construction (§ The documentation view) |
 | [`errors.py`](../../src/fabulexa_forge/reader/errors.py) | The reader error hierarchy — operational/structural failures only |
 
@@ -503,13 +503,8 @@ producer-custom array or struct — is refused with an `ExportError` naming the
 type on the records and membership builders, rather than compared as a `VARCHAR`
 literal that would quietly match nothing.
 
-A missing table raises `TableNotFoundError`. The faithful introspection helper
-`distinct_prop_values(emit, kind, property_name)` *executes* (rather than returning
-SQL) the `SELECT DISTINCT prop__<property> FROM records__<kind> WHERE … IS NOT NULL
-ORDER BY 1` that the dimensional `init` discriminator fan-out needs — non-`NULL` values
-in the source column's native-type order, so a numeric discriminator is not reordered
-by a Python string sort. Field shapes and the exact SQL are the function definitions in
-[`relations.py`](../../src/fabulexa_forge/reader/relations.py).
+A missing table raises `TableNotFoundError`. Field shapes and the exact SQL are the
+function definitions in [`relations.py`](../../src/fabulexa_forge/reader/relations.py).
 
 These builders are faithful by construction — they name a base table and return its
 rows narrowed only by branch and author predicates. A read that narrows by a

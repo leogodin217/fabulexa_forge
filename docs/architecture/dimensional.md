@@ -91,8 +91,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   the reader's faithful-read builders and the derivations layer's interpretive
   relations (§ Composition) and applies a representation step over them. The writers
   materialize each `QuerySpec` through `Emit.query_arrow` — never a raw connection —
-  and own only their *output* target. The engine's own introspection (distinct
-  discriminator values) runs through the reader's `distinct_prop_values`.
+  and own only their *output* target.
 - **Forbidden imports.** No dependency on the bundle's producer; the vendored
   `contract/` is the only coupling.
 

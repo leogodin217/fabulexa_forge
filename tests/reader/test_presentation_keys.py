@@ -275,3 +275,92 @@ def test_gaps_on_non_digit_class_refused() -> None:
     _assert_refused(
         _ward_claim_sidecar(partition_key(space)), "ward", "key-space shape"
     )
+
+
+# ---------------------------------------------------------------------------
+# Mistyped-member refusals — entry shape and key-space shape
+# ---------------------------------------------------------------------------
+
+
+def _counter_claim(**overrides: object) -> dict[str, object]:
+    """A conformant counter claim with members of its key_space overridden."""
+    return {
+        **partition_key(_counter_space()),
+        "key_space": {**_counter_space(), **overrides},
+    }
+
+
+@pytest.mark.parametrize(
+    ("entry", "clause"),
+    [
+        pytest.param({"key": "not-an-object"}, "entry shape", id="claim-not-object"),
+        pytest.param(
+            {"key": {**_counter_claim(), "unique_within": "global"}},
+            "entry shape",
+            id="unique_within-out-of-domain",
+        ),
+        pytest.param(
+            {"key": {**_counter_claim(), "branch_stable": "no"}},
+            "entry shape",
+            id="branch_stable-not-bool",
+        ),
+        pytest.param(
+            {"key": {**_counter_claim(), "slice_stable": 0}},
+            "entry shape",
+            id="slice_stable-not-bool",
+        ),
+        pytest.param(
+            {"key": {**_counter_claim(), "key_space": "counter"}},
+            "key-space shape",
+            id="key_space-not-object",
+        ),
+        pytest.param(
+            {"key": _counter_claim(**{"class": "serial"})},
+            "key-space shape",
+            id="class-out-of-enum",
+        ),
+        pytest.param(
+            {"key": _counter_claim(prefix=3)},
+            "key-space shape",
+            id="prefix-not-string",
+        ),
+        pytest.param(
+            {"key": _counter_claim(width=True)},
+            "key-space shape",
+            id="width-bool",
+        ),
+        pytest.param(
+            {"key": _counter_claim(start=-1)},
+            "key-space shape",
+            id="start-negative",
+        ),
+        pytest.param(
+            {"key": _counter_claim(start="1")},
+            "key-space shape",
+            id="start-not-integer",
+        ),
+        pytest.param(
+            {"key": _counter_claim(gaps="sparse")},
+            "key-space shape",
+            id="gaps-not-object",
+        ),
+        pytest.param(
+            {"key": _counter_claim(gaps={"rate": 0.1})},
+            "key-space shape",
+            id="gaps-missing-max",
+        ),
+        pytest.param(
+            {"key": _counter_claim(gaps={"rate": True, "max": 2})},
+            "key-space shape",
+            id="gaps-rate-bool",
+        ),
+        pytest.param(
+            {"key": _counter_claim(gaps={"rate": 0.1, "max": 2.0})},
+            "key-space shape",
+            id="gaps-max-not-integer",
+        ),
+    ],
+)
+def test_mistyped_member_refused(entry: object, clause: str) -> None:
+    """A present but mistyped claim or key-space member is refused."""
+    _assert_refused(_ward_sidecar(entry), "ward", clause)
