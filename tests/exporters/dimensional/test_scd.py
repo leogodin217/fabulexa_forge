@@ -9,11 +9,15 @@ collapse, and the open interval's `valid_to` staying NULL under every
 election (temporal-elections sprint Phase 4). Also the per-record derived
 modes admitted on a type2 dim (derived: timestamp / date_parse / value_map,
 untracked sources only) and their expression identity with the
-records-grain builders (scd2-derived-temporal-parse sprint Phase 2).
+records-grain builders (scd2-derived-temporal-parse sprint Phase 2). Also a
+tracked any-kind reference's per-version id over the spanning fixture's
+`engine__queue`, and Scd2TrackedSiblingRefused over its identity siblings
+(dimensional-reference-edges sprint Phase 4).
 """
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -34,6 +38,7 @@ from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DateParseSpec,
+    DateRefSpec,
     DerivedSpec,
     DimensionalConfig,
     ScdWindowSpec,
@@ -53,7 +58,10 @@ from fabulexa_forge.exporters.dimensional.scd import (
     build_scd2_column_expr_flag,
     build_scd2_sql,
 )
-from fabulexa_forge.exporters.dimensional.validation import check_scd2_needs_history
+from fabulexa_forge.exporters.dimensional.validation import (
+    check_scd2_needs_history,
+    validate_table,
+)
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -1401,3 +1409,144 @@ def test_scd2_sql_embeds_versioned_intervals_derivation(tmp_path: Path) -> None:
     assert "_records" in sql
     # version_start is the derivation's column name for the change point
     assert "version_start" in sql
+
+
+# ---------------------------------------------------------------------------
+# Identity siblings on a type2 dim over the spanning fixture's engine__queue:
+# the tracked any-kind `prop__head` reads per version as its id (claim 41);
+# a read of a tracked property's identity sibling is refused
+# (Scd2TrackedSiblingRefused, claim 42)
+# ---------------------------------------------------------------------------
+
+
+def _queue_scd2_table_decl(extra_column: ColumnDecl | None = None) -> TableDecl:
+    """A scd: type2 dim_queue over engine__queue projecting the tracked
+    any-kind `prop__head`, plus `extra_column` when given."""
+    columns = [
+        ColumnDecl(name="queue_id", **{"from": "record_id"}),
+        ColumnDecl(name="head", **{"from": "prop__head"}),
+        ColumnDecl(name="valid_from", derived=DerivedSpec(scd_window="valid_from")),
+        ColumnDecl(name="valid_to", derived=DerivedSpec(scd_window="valid_to")),
+    ]
+    if extra_column is not None:
+        columns.append(extra_column)
+    return TableDecl(
+        name="dim_queue",
+        role="dim",
+        scd="type2",
+        source=SourceDecl(grain="records", kind="engine__queue"),
+        key=["queue_id", "valid_from"],
+        columns=columns,
+    )
+
+
+def _queue_scd2_rows(spanning_dir: Path, table_decl: TableDecl) -> list[dict]:
+    """Export `table_decl` over the spanning fixture; its rows in
+    (queue_id, valid_from) order."""
+    with open_emit(spanning_dir) as emit:
+        (spec,) = build_query_specs(
+            emit,
+            _make_config(table_decl),
+            None,
+            None,
+            notice_sink=discard_notice_sink,
+            base_relations=None,
+            tables=None,
+        )
+        rows = emit.query_arrow(spec.sql, ()).to_pylist()
+    return sorted(rows, key=lambda row: (row["queue_id"], row["valid_from"]))
+
+
+def test_tracked_any_kind_reference_reads_per_version_id(spanning_dir: Path) -> None:
+    """Claim 41: a type2 dim over engine__queue projecting the tracked
+    any-kind `prop__head` carries q02's head per version as the id part of
+    its versioned `<kind>:<id>` value — NULL at q02's mint (10), then `o03`
+    (20), then `k02` (60) — and each record's current version equals the
+    records column."""
+    rows = _queue_scd2_rows(spanning_dir, _queue_scd2_table_decl())
+    with open_emit(spanning_dir) as emit:
+        records = emit.query_arrow(
+            "SELECT record_id, prop__head FROM records__engine__queue", ()
+        ).to_pylist()
+
+    assert [row["head"] for row in rows if row["queue_id"] == "q02"] == [
+        None,
+        "o03",
+        "k02",
+    ]
+    current = {row["queue_id"]: row["head"] for row in rows if row["valid_to"] is None}
+    assert current == {row["record_id"]: row["prop__head"] for row in records}
+
+
+@pytest.mark.parametrize(
+    ("column", "source"),
+    [
+        (
+            ColumnDecl(name="head_index", **{"from": "ref_index__head"}),
+            "ref_index__head",
+        ),
+        (
+            ColumnDecl(
+                name="head_kind",
+                derived=DerivedSpec(
+                    value_map=ValueMapSpec(
+                        **{"from": "ref_kind__head"},
+                        map={"customer": "C", "order": "O"},
+                    )
+                ),
+            ),
+            "ref_kind__head",
+        ),
+        (
+            ColumnDecl(
+                name="head_date", date_ref=DateRefSpec(source="ref_index__head")
+            ),
+            "ref_index__head",
+        ),
+    ],
+    ids=["from", "value_map", "date_ref"],
+)
+def test_tracked_sibling_read_refused_on_type2(
+    spanning_dir: Path, column: ColumnDecl, source: str
+) -> None:
+    """Claim 42: on a type2 dim, `from: ref_index__head`, a `derived:
+    value_map` over `ref_kind__head` and a `date_ref` over `ref_index__head`
+    are each refused by validate_table (Scd2TrackedSiblingRefused) before any
+    SQL is built, naming the table, the column and the tracked `prop__head`
+    with the remedy."""
+    table_decl = _queue_scd2_table_decl(column)
+    expected = (
+        f"column '{column.name}' on table 'dim_queue': {source} is the identity"
+        " sibling of tracked property 'prop__head' and has no per-version value"
+        " on an scd: type2 table; project 'prop__head' here, or read"
+        f" {source} on a type-1 dimension or a records fact"
+    )
+    with (
+        open_emit(spanning_dir) as emit,
+        pytest.raises(ExportError, match=re.escape(expected)),
+    ):
+        validate_table(
+            table_decl, _make_config(table_decl), emit.sidecar, discard_notice_sink
+        )
+
+
+def test_constant_sibling_read_per_record_on_type2(spanning_dir: Path) -> None:
+    """Claim 42: `ref_index__courier` on a type2 dim — its sibling
+    `prop__courier` constant — is admitted and reads per record: every
+    version of a queue carries its records row's value."""
+    rows = _queue_scd2_rows(
+        spanning_dir,
+        _queue_scd2_table_decl(
+            ColumnDecl(name="courier_index", **{"from": "ref_index__courier"})
+        ),
+    )
+    with open_emit(spanning_dir) as emit:
+        records = emit.query_arrow(
+            "SELECT record_id, ref_index__courier FROM records__engine__queue", ()
+        ).to_pylist()
+
+    by_record = {row["record_id"]: row["ref_index__courier"] for row in records}
+    assert [row["queue_id"] for row in rows] == ["q01", "q02", "q02", "q02"]
+    assert [row["courier_index"] for row in rows] == [
+        by_record[row["queue_id"]] for row in rows
+    ]

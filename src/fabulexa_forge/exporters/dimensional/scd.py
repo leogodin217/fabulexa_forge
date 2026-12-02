@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Literal
 
 from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import scd_window_bound, scd_window_render
+from fabulexa_forge.derivations.properties import split_any_kind_history_value
 from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
 )
@@ -95,7 +96,11 @@ def build_scd2_column_expr_flag(
       expression per the source class: tracked ->
       CAST("<version_alias>"."prop__<p>" AS <sidecar declared type>) — the
       derivation serves tracked values as codec VARCHAR; the cast is the
-      same representation step the tracked `from` path performs — untracked
+      same representation step the tracked `from` path performs; a tracked
+      any-kind reference (one carrying `references_kind_column`) first takes
+      the id part of split_any_kind_history_value over the versioned
+      `<kind>:<id>` value, so a version row carries the records column's
+      form — untracked
       -> "<records_alias>"."<src>". The rendered SQL for an untracked
       source is byte-identical to the records grain's modulo alias; for the
       same source value the rendered output is byte-identical across source
@@ -161,7 +166,10 @@ def build_scd2_column_expr_flag(
         source_col_type = resolve_source_column_type(
             sidecar, source_table_name, src, f"tracked column '{col_decl.name}'"
         )
-        source_expr = f'CAST("{version_alias}"."{src}" AS {source_col_type})'
+        versioned_expr = f'"{version_alias}"."{src}"'
+        if sidecar.column(source_table_name, src).references_kind_column is not None:
+            _, versioned_expr = split_any_kind_history_value(versioned_expr)
+        source_expr = f"CAST({versioned_expr} AS {source_col_type})"
     else:
         source_expr = f'"{records_alias}"."{src}"'
         source_col_type = (

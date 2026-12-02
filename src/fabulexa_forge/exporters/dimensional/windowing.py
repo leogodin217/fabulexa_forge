@@ -33,16 +33,21 @@ from fabulexa_forge.config.models import (
     scd_window_bound,
     timestamp_render,
 )
+from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.derivations.reference_resolution import resolve_reference_path
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.columns import resolve_date_ref_source
 from fabulexa_forge.exporters.dimensional.fk import check_fk_target_is_dim
+from fabulexa_forge.exporters.dimensional.populations import (
+    fk_destination_population_sql,
+)
 from fabulexa_forge.exporters.dimensional.validation import check_source_table_exists
 from fabulexa_forge.exporters.horizon import WindowDelivery
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
-    REF_INDEX_PREFIX,
+    PROP_PREFIX,
     records_structural_column_is_mutable,
+    ref_sibling_property,
 )
 
 #: Each grain's raw event-time key: the column a row's existence is
@@ -85,30 +90,39 @@ def _source_variance(
     (no trail to replay; the slice value is carried verbatim under
     truncation), and a tracked read on a versioned (SCD-2) table, where a
     version row carries its version's value. A property declaring neither
-    answer is of unknown constancy and refused. A `ref_index__` sibling
-    follows its `prop__`; interval ends vary; everything else on a history or
-    membership surface is verbatim under truncation.
+    answer is of unknown constancy and refused. A `ref_index__` /
+    `ref_kind__` identity sibling changes only with its `prop__` sibling and
+    is invariant iff that sibling is `temporal_class: constant` — a type-2
+    read does not excuse it, since history carries no per-version identity.
+    Interval ends vary; everything else on a history or membership surface
+    (`join_index` included) is verbatim under truncation.
     """
     if name in _VARYING_SURFACE_COLUMNS:
         return f"is the interval end {name}"
     if grain == "records":
-        prop_name = name
-        if name.startswith(REF_INDEX_PREFIX):
-            prop_name = "prop__" + name[len(REF_INDEX_PREFIX) :]
-        if prop_name.startswith("prop__"):
+        sibling = ref_sibling_property(name)
+        if sibling is not None:
+            if sidecar.column(source_table_name, sibling).temporal_class == "constant":
+                return None
+            return (
+                f"reads identity sibling of '{sibling[len(PROP_PREFIX) :]}',"
+                " which is not constant"
+            )
+        if name.startswith(PROP_PREFIX):
+            prop = name[len(PROP_PREFIX) :]
             try:
                 for col in sidecar.columns(source_table_name):
-                    if col.name == prop_name:
+                    if col.name == name:
                         if col.temporal_class == "constant":
                             return None
                         if col.history_tracked is False or versioned:
                             return None
                         if col.history_tracked is True:
-                            return f"reads tracked property '{prop_name[6:]}'"
+                            return f"reads tracked property '{prop}'"
                         break
             except TableNotFoundError:
                 pass
-            return f"reads property '{prop_name[6:]}' of unknown constancy"
+            return f"reads property '{prop}' of unknown constancy"
         try:
             if records_structural_column_is_mutable(name):
                 return f"reads {name}, which advances after creation"
@@ -179,6 +193,11 @@ def _channel_variance(
             source, grain, sidecar, source_table_name, table_decl.scd == "type2"
         )
     if col_decl.fk is not None:
+        population_variance = _fk_population_variance(
+            col_decl, table_decl, config, sidecar
+        )
+        if population_variance is not None:
+            return population_variance
         if col_decl.fk.via == "membership":
             if grain == "membership" and col_decl.fk.as_of is None:
                 return None
@@ -220,6 +239,40 @@ def _ordinal_variance(
             f" which {partition_variance}"
         )
     return None
+
+
+def _fk_population_variance(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    config: "DimensionalConfig",
+    sidecar: "Sidecar",
+) -> str | None:
+    """Why an fk's destination population may admit its target later, or None.
+
+    An fk closes over its destination's population
+    (`fk_destination_population_sql`). The whole kind (None) never changes a
+    resolved target's admission; nor does a records `filter` every one of
+    whose keys is horizon-invariant by `_source_variance` (membership fixed
+    at creation). Any other narrowed population — a filter on a changing
+    column, a history or membership grain — may admit the target at a later
+    horizon.
+    """
+    destination = check_fk_target_is_dim(col_decl, table_decl, config)
+    population_sql = fk_destination_population_sql(
+        sidecar, require_single_branch(sidecar), destination
+    )
+    if population_sql is None:
+        return None
+    source = destination.source
+    if source.grain == "records":
+        assert source.filter is not None, "a narrowed records population is filtered"
+        destination_table_name = check_source_table_exists(destination, sidecar)
+        if all(
+            _source_variance(key, "records", sidecar, destination_table_name) is None
+            for key in source.filter
+        ):
+            return None
+    return "the target may enter the destination's population later"
 
 
 def _reference_fk_variance(

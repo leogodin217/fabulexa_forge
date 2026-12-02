@@ -133,6 +133,26 @@ def ref_index_sibling(prop_column_name: str) -> str:
     return REF_INDEX_PREFIX + prop_column_name[len(PROP_PREFIX) :]
 
 
+def ref_sibling_property(column_name: str) -> str | None:
+    """
+    The `prop__<name>` an identity sibling column follows.
+
+    Pure name rule, the inverse of `ref_index_sibling` for both sibling
+    prefixes.
+
+    Args:
+        column_name: A records-category column name.
+
+    Returns:
+        `prop__<name>` for `ref_index__<name>` or `ref_kind__<name>`; None for
+        any other name.
+    """
+    for prefix in _REF_SIBLING_PREFIXES:
+        if column_name.startswith(prefix) and len(column_name) > len(prefix):
+            return PROP_PREFIX + column_name[len(prefix) :]
+    return None
+
+
 StructuralInstant = Literal[
     "created", "closed", "last_touched", "changed", "joined", "left"
 ]

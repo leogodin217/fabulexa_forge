@@ -19,6 +19,7 @@ from _support.sidecar_builder import (
     enum_options,
     identity_column,
     prop_column,
+    reference_columns,
     write_emit,
 )
 
@@ -71,6 +72,7 @@ from fabulexa_forge.exporters.dimensional.validation import (
     validate_table,
 )
 from fabulexa_forge.exporters.selection_spine import PREDICATE_VALUE_OUTSIDE_DOMAIN
+from fabulexa_forge.exporters.slice_only import slice_only_refusal_message
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -1879,6 +1881,124 @@ def test_filter_key_refuses_slice_only() -> None:
     with pytest.raises(ExportError) as exc_info:
         check_slice_only_filter_keys(tbl.source, tbl, "records__actor", sidecar)
     _assert_slice_only_message(str(exc_info.value))
+
+
+# ---------------------------------------------------------------------------
+# SliceOnlyColumnRefused — identity siblings read through their prop__
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def slice_only_reference_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """An emit with a slice_only fixed reference `actor.owner` (to `site`) and
+    a slice_only any-kind reference `engine__probe.target` (over `site`)."""
+    dest = tmp_path_factory.mktemp("slice_only_reference")
+    site = TypeDecl(
+        name="site", role="dimension", origins=(OriginDecl("listed", "listed"),)
+    )
+    actor = TypeDecl(
+        name="actor",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=reference_columns(
+            "owner", "site", history_tracked=False, temporal_class="slice_only"
+        ),
+    )
+    probe = EngineKindDecl(
+        name="engine__probe",
+        role="fact",
+        description="A probe naming a site",
+        columns=any_kind_reference_columns(
+            "target", ("site",), history_tracked=False, temporal_class="slice_only"
+        ),
+    )
+    write_emit(dest, types=(site, actor), engine_kinds=(probe,), rows={})
+    return dest
+
+
+#: (kind, identity column, its slice_only sibling): on a fixed reference and
+#: on an any-kind one, each identity prefix the kind carries.
+_SLICE_ONLY_SIBLING_READS = [
+    pytest.param("actor", "ref_index__owner", "prop__owner", id="fixed-index"),
+    pytest.param(
+        "engine__probe", "ref_index__target", "prop__target", id="any-kind-index"
+    ),
+    pytest.param(
+        "engine__probe", "ref_kind__target", "prop__target", id="any-kind-kind"
+    ),
+]
+
+
+def _validate_sibling_table(
+    emit_dir: Path,
+    table_decl: TableDecl,
+    surface: str,
+    kind: str,
+    identity: str,
+    sibling: str,
+) -> None:
+    """validate_table refuses `table_decl` with SliceOnlyColumnRefused, naming
+    the identity column as the read on `surface` and its sibling as the base
+    column."""
+    expected = slice_only_refusal_message("t", identity, surface, kind, sibling)
+    with open_emit(emit_dir) as emit, pytest.raises(ExportError) as exc_info:
+        validate_table(
+            table_decl,
+            DimensionalConfig(tables=[table_decl]),
+            emit.sidecar,
+            discard_notice_sink,
+        )
+    assert str(exc_info.value) == expected
+
+
+@pytest.mark.parametrize(("kind", "identity", "sibling"), _SLICE_ONLY_SIBLING_READS)
+def test_identity_sibling_column_read_refused(
+    slice_only_reference_dir: Path,
+    kind: str,
+    identity: str,
+    sibling: str,
+) -> None:
+    """Claim 44: `from: <identity>` is refused when its sibling `prop__<p>` is
+    slice_only, the message naming the identity column, then its sibling."""
+    columns = [
+        ColumnDecl(name="id", **{"from": "record_id"}),
+        ColumnDecl(name="reached", **{"from": identity}),
+    ]
+    tbl = _make_table_decl(kind=kind, columns=columns)
+    _validate_sibling_table(
+        slice_only_reference_dir, tbl, "column", kind, identity, sibling
+    )
+
+
+@pytest.mark.parametrize(("kind", "identity", "sibling"), _SLICE_ONLY_SIBLING_READS)
+def test_identity_sibling_filter_key_refused(
+    slice_only_reference_dir: Path,
+    kind: str,
+    identity: str,
+    sibling: str,
+) -> None:
+    """Claim 44: a records filter key on `<identity>` is refused when its
+    sibling `prop__<p>` is slice_only, naming the key, then its sibling."""
+    tbl = _make_table_decl(kind=kind, source_kwargs={"filter": {identity: "0"}})
+    _validate_sibling_table(
+        slice_only_reference_dir, tbl, "filter key", kind, identity, sibling
+    )
+
+
+@pytest.mark.parametrize(("kind", "identity", "sibling"), _SLICE_ONLY_SIBLING_READS)
+def test_identity_sibling_key_column_refused(
+    slice_only_reference_dir: Path,
+    kind: str,
+    identity: str,
+    sibling: str,
+) -> None:
+    """Claim 44: a `key` column reading `<identity>` is refused by
+    SliceOnlyColumnRefused when its sibling `prop__<p>` is slice_only."""
+    columns = [ColumnDecl(name="reached", **{"from": identity})]
+    tbl = _make_table_decl(kind=kind, columns=columns, key=["reached"])
+    _validate_sibling_table(
+        slice_only_reference_dir, tbl, "column", kind, identity, sibling
+    )
 
 
 # ---------------------------------------------------------------------------

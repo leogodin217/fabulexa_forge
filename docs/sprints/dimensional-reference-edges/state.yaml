@@ -93,7 +93,7 @@ phases:
           - "tests/exporters/dimensional/test_spanning_fk_closure.py"
           - "tests/port_ledger.yaml"
   4:
-    status: pending
+    status: complete
     name: "SCD-2 and windowing over identity siblings"
     demo: "docs/sprints/dimensional-reference-edges/demos/phase_4_scd2_windowing.py"
     steps:

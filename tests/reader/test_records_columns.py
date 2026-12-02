@@ -1,5 +1,5 @@
 """Tests for the records-column taxonomy (`records_column_role`,
-`ref_index_sibling`) and the structural-temporal surface
+`ref_index_sibling`, `ref_sibling_property`) and the structural-temporal surface
 (`structural_instant_columns`, `records_structural_column_is_mutable`).
 
 Pure name classification — no sidecar, no DuckDB, no emit fixtures.
@@ -15,6 +15,7 @@ from fabulexa_forge.reader.records_columns import (
     records_column_role,
     records_structural_column_is_mutable,
     ref_index_sibling,
+    ref_sibling_property,
     structural_instant_columns,
 )
 
@@ -134,6 +135,48 @@ def test_ref_index_sibling_raises_for_non_prop_name(name: str) -> None:
     """A non-prop__-prefixed name raises ValueError."""
     with pytest.raises(ValueError, match="prop__"):
         ref_index_sibling(name)
+
+
+# ---------------------------------------------------------------------------
+# ref_sibling_property
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("ref_index__head", "prop__head"),
+        ("ref_kind__head", "prop__head"),
+        ("ref_index__capacity__queue", "prop__capacity__queue"),
+    ],
+)
+def test_ref_sibling_property_names_the_followed_prop(name: str, expected: str) -> None:
+    """Both identity-sibling prefixes map to the `prop__<name>` they follow."""
+    assert ref_sibling_property(name) == expected
+
+
+def test_ref_sibling_property_inverts_ref_index_sibling() -> None:
+    """ref_sibling_property undoes ref_index_sibling."""
+    assert ref_sibling_property(ref_index_sibling("prop__group")) == "prop__group"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "prop__head",
+        "record_index",
+        "origin",
+        "ref_index__",
+        "ref_kind__",
+        "ref_index_head",
+        "ref_kind_head",
+        "",
+    ],
+)
+def test_ref_sibling_property_none_for_non_sibling_name(name: str) -> None:
+    """Any name that is not `ref_index__<name>` / `ref_kind__<name>` -> None,
+    an empty-suffix prefix hit and a single-underscore near-miss included."""
+    assert ref_sibling_property(name) is None
 
 
 # ---------------------------------------------------------------------------

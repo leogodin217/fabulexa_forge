@@ -5,8 +5,9 @@ SourceTableExists, KeyColumnsDeclared, ProjectionColumnExists,
 OrdinalRefsSiblings, TimestampSourceAvailable, PredicateValueDeclared,
 ExcludedKindNotSourced, ExcludedTableNotSourced, FkTargetIsDim,
 ReferencePathResolvable, MembershipEdgeResolvable, Scd2NeedsHistory,
-Scd2ColumnModeSupported, SliceOnlyColumnRefused
-(filter keys, column reads, and fk hops), ReservedPresentationName
+Scd2ColumnModeSupported, Scd2TrackedSiblingRefused, SliceOnlyColumnRefused
+(filter keys, column reads — identity siblings through their `prop__` — and
+fk hops), ReservedPresentationName
 (last_mutation_sim_time — always-on, full export included),
 ReservedTableName (`_export_meta` / `_export_windows` — always-on, full
 export included), KeyColumnsStable (every `key` column a stable row
@@ -73,6 +74,7 @@ from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
     RECORDS_TABLE_PREFIX,
     REF_KIND_PREFIX,
+    ref_sibling_property,
     structural_instant_columns,
 )
 
@@ -847,7 +849,9 @@ def check_slice_only_filter_keys(
     """Enforce SliceOnlyColumnRefused over records `filter` keys.
 
     Row membership derives from the value, so a slice_only filter
-    key is refused. No-op unless grain is records with a filter.
+    key is refused, as is a `ref_index__<p>` / `ref_kind__<p>` key whose
+    sibling `prop__<p>` is slice_only. No-op unless grain is records with a
+    filter.
 
     Args:
         source: The grain source binding.
@@ -863,12 +867,39 @@ def check_slice_only_filter_keys(
     if source.grain != "records" or not source.filter:
         return
     for filter_key in source.filter:
-        if is_slice_only(sidecar, source.kind, filter_key):
+        reached = _slice_only_column_reached(sidecar, source.kind, filter_key)
+        if reached is not None:
             raise ExportError(
                 slice_only_refusal_message(
-                    table_decl.name, filter_key, "filter key", source.kind, filter_key
+                    table_decl.name, filter_key, "filter key", source.kind, reached
                 )
             )
+
+
+def _slice_only_column_reached(
+    sidecar: "Sidecar", kind: str, column_name: str
+) -> str | None:
+    """The slice_only column a read of `column_name` reaches, or None.
+
+    A `ref_index__<p>` / `ref_kind__<p>` identity sibling takes its sibling
+    `prop__<p>`'s class (it changes only with it), so the read reaches the
+    sibling; every other name reaches itself.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records-category kind owning the column.
+        column_name: The read's column name.
+
+    Returns:
+        The slice_only column name the read reaches, or None when it reaches
+        none.
+
+    Raises:
+        TemporalClassUnavailableError: Propagated from `is_slice_only`.
+    """
+    sibling = ref_sibling_property(column_name)
+    reached = sibling if sibling is not None else column_name
+    return reached if is_slice_only(sidecar, kind, reached) else None
 
 
 def _collect_value_read_sources(col_decl: "ColumnDecl") -> list[str]:
@@ -933,7 +964,8 @@ def check_slice_only_column_reads(
     Covers from, correlation, resolved value_map.from, derived: timestamp
     source, derived: elapsed correlate_on/start_source/end_source/other_where
     keys. Only prop__-named references on the kind's records table are in the
-    population (the predicate scopes); membership/history grain surface
+    population (the predicate scopes), a `ref_index__<p>` / `ref_kind__<p>`
+    read through its sibling `prop__<p>`; membership/history grain surface
     columns are classless and pass untouched. lookup is
     check_lookup_temporal_safety's; fk hops are check_fk_slice_only's.
     Always-on — runs in full and windowed exports alike.
@@ -953,12 +985,16 @@ def check_slice_only_column_reads(
         TemporalClassUnavailableError: Propagated.
     """
     for ref in _collect_value_read_sources(col_decl):
-        if is_slice_only(sidecar, source.kind, ref):
-            raise ExportError(
-                slice_only_refusal_message(
-                    table_decl.name, col_decl.name, "column", source.kind, ref
-                )
+        reached = _slice_only_column_reached(sidecar, source.kind, ref)
+        if reached is None:
+            continue
+        # An identity-sibling read names the identity column, then its sibling.
+        output_column = col_decl.name if reached == ref else ref
+        raise ExportError(
+            slice_only_refusal_message(
+                table_decl.name, output_column, "column", source.kind, reached
             )
+        )
 
 
 def check_excluded_kind_not_sourced(
@@ -1115,6 +1151,55 @@ def check_scd2_column_mode_supported(
             " value renderings derived: timestamp, derived: date_parse,"
             " derived: value_map, derived: decimal, and derived: json_precision"
         )
+
+
+def check_scd2_tracked_sibling_refused(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+) -> None:
+    """Enforce Scd2TrackedSiblingRefused (the doc's Decision 13).
+
+    No-op unless `table_decl.scd == "type2"`. For each value read of the
+    column that a type-2 table admits (`from`, the `derived` value renderings
+    value_map / timestamp / date_parse / decimal / json_precision, and
+    `date_ref`'s source), refuse a `ref_index__<p>` or `ref_kind__<p>` whose
+    sibling `prop__<p>` is `history_tracked: true`. Runs in `validate_table`'s
+    per-column loop right after `check_scd2_column_mode_supported` (which
+    refuses the reads a type-2 table does not admit first); reads only the
+    sidecar.
+
+    Args:
+        col_decl: The column declaration.
+        table_decl: The output table declaration (gate applies iff
+            scd: type2; also used for error messages).
+        source_table_name: The resolved records__<kind> DuckDB table name.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        ExportError: "column '{name}' on table '{table}': {source} is the
+            identity sibling of tracked property '{prop}' and has no
+            per-version value on an scd: type2 table; project '{prop}' here, or
+            read {source} on a type-1 dimension or a records fact".
+    """
+    if table_decl.scd != "type2":
+        return
+    tracked = {
+        col.name
+        for col in sidecar.columns(source_table_name)
+        if col.history_tracked is True
+    }
+    for ref in _collect_value_read_sources(col_decl):
+        sibling = ref_sibling_property(ref)
+        if sibling in tracked:
+            raise ExportError(
+                f"column '{col_decl.name}' on table '{table_decl.name}': {ref} is"
+                f" the identity sibling of tracked property '{sibling}' and has"
+                " no per-version value on an scd: type2 table; project"
+                f" '{sibling}' here, or read {ref} on a type-1 dimension or a"
+                " records fact"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -1329,6 +1414,9 @@ def validate_table(
 
     for col_decl in table_decl.columns:
         check_scd2_column_mode_supported(col_decl, table_decl)
+        check_scd2_tracked_sibling_refused(
+            col_decl, table_decl, source_table_name, sidecar
+        )
         check_projection_column_exists(col_decl, table_decl, surface)
         check_ordinal_refs_siblings(col_decl, table_decl)
         check_timestamp_source_available(col_decl, table_decl, source, surface)
