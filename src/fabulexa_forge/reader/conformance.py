@@ -1,8 +1,9 @@
 """Conformance checks C1–C11, C13, C15 and C16 for base-layer emits.
 
-Independent reimplementation of the base-format conformance procedure.
-Zero imports outside the vendored contract. Reads the vendored JSON Schema and DuckDB
-catalog/data via Emit.query; never raises on a conformance failure.
+Independent reimplementation of the vendored base-format conformance procedure
+(`contract/base-format.md` § Conformance procedure). Zero imports outside the
+vendored contract. Reads the vendored JSON Schema and DuckDB catalog/data via
+Emit.query; never raises on a conformance failure.
 """
 
 from __future__ import annotations
@@ -15,11 +16,18 @@ import jsonschema
 
 from fabulexa_forge._sql import quote_identifier as _quote_identifier
 from fabulexa_forge.reader._schema import _load_vendored_schema
-from fabulexa_forge.reader.records_columns import records_column_role, ref_index_sibling
+from fabulexa_forge.reader.records_columns import (
+    PROP_PREFIX,
+    REF_INDEX_PREFIX,
+    REF_KIND_PREFIX,
+    records_column_role,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
+    from fabulexa_forge.reader.sidecar import TableSpec
 
 from fabulexa_forge.reader.sidecar import ColumnSpec, TemporalClass
 
@@ -79,13 +87,30 @@ _PS_RECORDS_PREFIX_COLUMNS: tuple[tuple[str, str], ...] = (
     ("last_mutation_sim_time", "BIGINT"),
 )
 
-# records__K: the dense-index column immediately following the (possibly
-# shifted) lifecycle prefix (§ Dense record index). Nullability is not
-# compared (existing C2/C5 stance).
-_PS_RECORD_INDEX_COLUMN: tuple[str, str] = ("record_index", "BIGINT")
+# records__K: the identity columns immediately following the (possibly
+# shifted) lifecycle prefix (§ Records-category tables, positions 7-9).
+# Nullability is not compared (existing C2/C5 stance).
+_PS_RECORDS_IDENTITY_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("record_index", "BIGINT"),
+    ("origin", "VARCHAR"),
+    ("origin_number", "BIGINT"),
+)
 
-# records__K: the type pinned for every ref_index__<name> sibling column.
+# records__K: the types pinned for a reference's identity columns.
+_PS_REF_KIND_TYPE: str = "VARCHAR"
 _PS_REF_INDEX_TYPE: str = "BIGINT"
+
+# records__K: column-name prefixes no records table may carry (C5).
+_FORBIDDEN_RECORDS_PREFIXES: tuple[str, ...] = ("created_by_", "deactivated_by_")
+
+# membership__K__p: the 5 fixed prefix columns (C4).
+_PS_MEMBERSHIP_PREFIX_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("fork_path", "VARCHAR"),
+    ("record_id", "VARCHAR"),
+    ("joined_sim_time", "BIGINT"),
+    ("left_sim_time", "BIGINT"),
+    ("join_index", "BIGINT"),
+)
 
 # The three declared temporal_class values for C13's enum clause — sourced from
 # the sidecar's own TemporalClass alias so the enum is stated once.
@@ -173,12 +198,11 @@ def _normalize_type(type_str: str) -> str:
 
 
 def _check_c1(emit: "Emit") -> CheckResult:
-    """C1: base.json validates against the vendored JSON Schema.
+    """C1: base.json validates against the unmodified vendored JSON Schema.
 
-    Unknown top-level fields are recorded in skips, not failures.
-    Unknown nested fields inside branch / table / runtime fail C1. The column object
-    is open in the schema, so an unknown column attribute passes — that openness is
-    what makes a new optional column attribute a version-compatible extension.
+    The schema's top level and column object are open, so an unknown top-level
+    member or column attribute validates and records nothing; a registry entry
+    or table entry is closed, so an unknown member there fails C1.
 
     Args:
         emit: An open emit.
@@ -186,21 +210,9 @@ def _check_c1(emit: "Emit") -> CheckResult:
     Returns:
         A CheckResult for C1.
     """
-    schema = _load_vendored_schema()
-    raw = emit.sidecar.raw
-
-    # Step 1: record unknown top-level keys as skips
-    schema_properties = schema.get("properties", {})
-    assert isinstance(schema_properties, dict)
-    known_top_keys = set(schema_properties.keys())
-    unknown_top = sorted(set(raw.keys()) - known_top_keys)
-    skips = tuple(f"unknown top-level field: {k!r}" for k in unknown_top)
-
-    # Step 2: validate with top-level additionalProperties relaxed to true
-    relaxed_schema: dict[str, object] = {**schema, "additionalProperties": True}
     messages: list[str] = []
     try:
-        jsonschema.validate(instance=raw, schema=relaxed_schema)
+        jsonschema.validate(instance=emit.sidecar.raw, schema=_load_vendored_schema())
     except jsonschema.ValidationError as exc:
         messages.append(str(exc.message))
     except jsonschema.SchemaError as exc:
@@ -210,7 +222,7 @@ def _check_c1(emit: "Emit") -> CheckResult:
         check="C1",
         passed=len(messages) == 0,
         messages=tuple(messages),
-        skips=skips,
+        skips=(),
     )
 
 
@@ -300,11 +312,147 @@ def _check_c2(emit: "Emit") -> CheckResult:
     )
 
 
-def _check_c3(emit: "Emit") -> CheckResult:
-    """C3: Required tables present; table names well-formed per category.
+def _check_c3_registry_tables(
+    tables: tuple["TableSpec", ...],
+    types: frozenset[str],
+    engine_kinds: frozenset[str],
+    messages: list[str],
+) -> None:
+    """C3's registry clauses over the table set.
 
-    history must exist. records__<kind> and membership__<kind>__<property>
-    name composition must match record_kind/property fields.
+    No name keys both registries; every records/membership entry's record_kind
+    is a kind and its engine_owned equals membership of engine_kinds; name
+    composition; every kind has records__<kind>.
+
+    Args:
+        tables: The sidecar's table entries.
+        types: The `types` registry's names.
+        engine_kinds: The `engine_kinds` registry's names.
+        messages: Accumulator; failures are appended here.
+    """
+    kinds = types | engine_kinds
+    for name in sorted(types & engine_kinds):
+        messages.append(f"C3: {name!r} is a key of both types and engine_kinds")
+
+    for table_spec in tables:
+        if table_spec.category not in ("records", "membership"):
+            continue
+        tname = table_spec.name
+        rk = table_spec.record_kind
+        if rk not in kinds:
+            messages.append(
+                f"C3: table {tname!r}: record_kind {rk!r} is not a kind "
+                f"(a key of types or engine_kinds)"
+            )
+            continue
+        expected_owned = rk in engine_kinds
+        if table_spec.engine_owned is not expected_owned:
+            messages.append(
+                f"C3: table {tname!r}: engine_owned is {table_spec.engine_owned!r}, "
+                f"expected {expected_owned!r} (record_kind {rk!r} "
+                f"{'is' if expected_owned else 'is not'} an engine kind)"
+            )
+        if table_spec.category == "records":
+            expected = f"records__{rk}"
+        else:
+            expected = f"membership__{rk}__{table_spec.property}"
+        if tname != expected:
+            messages.append(
+                f"C3: table {tname!r}: name does not compose from its "
+                f"{table_spec.category} entry (expected {expected!r})"
+            )
+
+
+def _check_c3_kind_tables(
+    tables: tuple["TableSpec", ...],
+    collections: dict[str, tuple[str, ...]],
+    messages: list[str],
+) -> None:
+    """C3's per-kind clauses: records__<kind> exists, and the kind's membership
+    tables' properties equal its registry `collections`.
+
+    Args:
+        tables: The sidecar's table entries.
+        collections: Kind name -> its registry `collections`.
+        messages: Accumulator; failures are appended here.
+    """
+    records_kinds = {t.record_kind for t in tables if t.category == "records"}
+    for kind in sorted(collections):
+        if kind not in records_kinds:
+            messages.append(f"C3: kind {kind!r} has no table 'records__{kind}'")
+        table_properties = sorted(
+            str(t.property)
+            for t in tables
+            if t.category == "membership" and t.record_kind == kind
+        )
+        if table_properties != sorted(collections[kind]):
+            messages.append(
+                f"C3: kind {kind!r}: membership table properties "
+                f"{table_properties!r} != its collections "
+                f"{sorted(collections[kind])!r}"
+            )
+
+
+def _check_c3_column(
+    table_spec: "TableSpec",
+    idx: int,
+    kinds: frozenset[str],
+    owner_columns: frozenset[str] | None,
+    messages: list[str],
+) -> None:
+    """C3's column-entry clauses for one column of one table.
+
+    Args:
+        table_spec: The owning table entry.
+        idx: The column's position in the table's column list.
+        kinds: Every kind name (types and engine kinds).
+        owner_columns: The column names of the owning kind's records table, or
+            None when the sidecar declares none.
+        messages: Accumulator; failures are appended here.
+    """
+    tname = table_spec.name
+    columns = table_spec.columns
+    col = columns[idx]
+    where = f"C3: table {tname!r} column {col.name!r}"
+    if col.references is not None and col.references not in kinds:
+        messages.append(f"{where}: references {col.references!r} is not a kind")
+    for listed in col.references_kinds or ():
+        if listed not in kinds:
+            messages.append(f"{where}: references_kinds entry {listed!r} is not a kind")
+    if col.references_kind_column is not None:
+        if not col.name.startswith(PROP_PREFIX):
+            messages.append(
+                f"{where}: carries references_kind_column but is not a prop__ column"
+            )
+        else:
+            expected = REF_KIND_PREFIX + col.name[len(PROP_PREFIX) :]
+            following = columns[idx + 1].name if idx + 1 < len(columns) else None
+            if col.references_kind_column != expected or following != expected:
+                messages.append(
+                    f"{where}: references_kind_column "
+                    f"{col.references_kind_column!r} must be {expected!r}, the "
+                    f"name of the column after it (got {following!r})"
+                )
+    if col.ids_of_kind_in is not None and (
+        owner_columns is None or col.ids_of_kind_in not in owner_columns
+    ):
+        messages.append(
+            f"{where}: ids_of_kind_in {col.ids_of_kind_in!r} names no column of "
+            f"'records__{table_spec.record_kind}'"
+        )
+
+
+def _check_c3(emit: "Emit") -> CheckResult:
+    """C3: required tables, registry names and reference targets (sidecar only).
+
+    history exists; no firings table; no name keys both `types` and
+    `engine_kinds`; every records/membership entry's record_kind is a kind and
+    its engine_owned equals membership of engine_kinds; name composition;
+    every kind has records__<kind> and exactly its registry `collections` as
+    membership tables; every `references` / `references_kinds` entry is a
+    kind; a `references_kind_column` names `ref_kind__<n>`, the next column;
+    an `ids_of_kind_in` names a column of the owning kind's records table. One
+    message per violation, naming table, column and clause.
 
     Args:
         emit: An open emit.
@@ -313,53 +461,35 @@ def _check_c3(emit: "Emit") -> CheckResult:
         A CheckResult for C3.
     """
     messages: list[str] = []
-    table_names = {t.name for t in emit.sidecar.tables()}
+    sidecar = emit.sidecar
+    tables = sidecar.tables()
+    table_names = {t.name for t in tables}
 
-    # Required fixed table
     if "history" not in table_names:
-        messages.append("required table 'history' not declared in sidecar")
+        messages.append("C3: required table 'history' not declared in sidecar")
+    if "firings" in table_names:
+        messages.append("C3: table 'firings' must not exist")
 
-    # Name composition for records and membership tables
-    for table_spec in emit.sidecar.tables():
-        tname = table_spec.name
-        cat = table_spec.category
+    types = frozenset(sidecar.types())
+    engine_kinds = frozenset(sidecar.engine_kinds())
+    _check_c3_registry_tables(tables, types, engine_kinds, messages)
 
-        if cat == "records":
-            rk = table_spec.record_kind
-            if rk is None:
-                messages.append(
-                    f"table '{tname}': category 'records' requires record_kind "
-                    f"but it is absent/None — name-composition mismatch"
-                )
-            else:
-                expected = f"records__{rk}"
-                if tname != expected:
-                    messages.append(
-                        f"table '{tname}': name does not match "
-                        f"records__{{record_kind}} (expected '{expected}')"
-                    )
+    collections = {name: entry.collections for name, entry in sidecar.types().items()}
+    for name, engine_entry in sidecar.engine_kinds().items():
+        collections.setdefault(name, engine_entry.collections)
+    _check_c3_kind_tables(tables, collections, messages)
 
-        elif cat == "membership":
-            rk = table_spec.record_kind
-            prop = table_spec.property
-            if rk is None:
-                messages.append(
-                    f"table '{tname}': category 'membership' requires record_kind "
-                    f"but it is absent/None — name-composition mismatch"
-                )
-            elif prop is None:
-                messages.append(
-                    f"table '{tname}': category 'membership' requires property "
-                    f"but it is absent/None — name-composition mismatch"
-                )
-            else:
-                expected = f"membership__{rk}__{prop}"
-                if tname != expected:
-                    messages.append(
-                        f"table '{tname}': name does not match "
-                        f"membership__{{record_kind}}__{{property}} "
-                        f"(expected '{expected}')"
-                    )
+    records_columns = {
+        t.record_kind: frozenset(c.name for c in t.columns)
+        for t in tables
+        if t.category == "records"
+    }
+    for table_spec in tables:
+        owner_columns = records_columns.get(table_spec.record_kind)
+        for idx in range(len(table_spec.columns)):
+            _check_c3_column(
+                table_spec, idx, types | engine_kinds, owner_columns, messages
+            )
 
     return CheckResult(
         check="C3",
@@ -369,163 +499,29 @@ def _check_c3(emit: "Emit") -> CheckResult:
     )
 
 
-def _check_c4(emit: "Emit") -> CheckResult:
-    """C4: history cols 1-6 match the pinned spec exactly.
-
-    Args:
-        emit: An open emit.
-
-    Returns:
-        A CheckResult for C4.
-    """
-    messages: list[str] = []
-    sidecar = emit.sidecar
-    table_names = {t.name for t in sidecar.tables()}
-
-    # Check history base 6 columns
-    if "history" in table_names:
-        history_cols = list(sidecar.columns("history"))
-        base_ps = _PS_HISTORY_BASE_COLUMNS
-        if len(history_cols) < len(base_ps):
-            messages.append(
-                f"history: expected at least {len(base_ps)} columns, "
-                f"got {len(history_cols)}"
-            )
-        else:
-            for idx, (ps_name, ps_type) in enumerate(base_ps):
-                sc_col = history_cols[idx]
-                if sc_col.name != ps_name:
-                    messages.append(
-                        f"history col[{idx}]: name mismatch "
-                        f"(sidecar={sc_col.name!r}, spec={ps_name!r})"
-                    )
-                elif _normalize_type(sc_col.type) != _normalize_type(ps_type):
-                    messages.append(
-                        f"history col[{idx}] '{ps_name}': type mismatch "
-                        f"(sidecar={sc_col.type!r}, spec={ps_type!r})"
-                    )
-
-    return CheckResult(
-        check="C4",
-        passed=len(messages) == 0,
-        messages=tuple(messages),
-        skips=(),
-    )
-
-
-def _check_c5_property_block(
-    tname: str,
-    block: list[ColumnSpec],
-    block_offset: int,
-    messages: list[str],
-) -> None:
-    """Check the property block: prop__<name>, each reference-annotated one
-    immediately followed by its ref_index__<name> sibling.
-
-    Every column is classified through `records_column_role`. A no-role name
-    fails loudly; a column that classifies but is not a `prop__` column at this
-    position (a duplicated identity/lifecycle name, a `ref_index__` with no
-    reference-annotated predecessor, …) fails the block-shape clause — not the
-    no-role clause.
-
-    Args:
-        tname: Table name (for error messages).
-        block: The column list following `record_index`.
-        block_offset: The absolute column index of `block[0]` (for messages).
-        messages: Accumulator; failures are appended here.
-    """
-    i = 0
-    n = len(block)
-    while i < n:
-        col = block[i]
-        idx = block_offset + i
-        role = records_column_role(col.name)
-        if role is None:
-            messages.append(
-                f"table '{tname}' col[{idx}] '{col.name}': column matches no "
-                f"records-column taxonomy role"
-            )
-            i += 1
-            continue
-        if role != "payload":
-            messages.append(
-                f"table '{tname}' col[{idx}] '{col.name}': expected a prop__ "
-                f"column in the property block (classifies as {role!r})"
-            )
-            i += 1
-            continue
-
-        if col.references is None:
-            i += 1
-            continue
-
-        sibling_name = ref_index_sibling(col.name)
-        if i + 1 >= n or block[i + 1].name != sibling_name:
-            messages.append(
-                f"table '{tname}' col[{idx}] '{col.name}': reference-annotated "
-                f"prop__ column missing its ref_index__ sibling '{sibling_name}'"
-            )
-            i += 1
-            continue
-
-        sibling = block[i + 1]
-        if _normalize_type(sibling.type) != _normalize_type(_PS_REF_INDEX_TYPE):
-            messages.append(
-                f"table '{tname}' col[{idx + 1}] '{sibling.name}': type "
-                f"mismatch (got={sibling.type!r}, spec={_PS_REF_INDEX_TYPE!r})"
-            )
-        i += 2
-
-
-def _check_c5_table(
+def _check_pinned_columns(
     tname: str,
     cols: list[ColumnSpec],
+    pinned: tuple[tuple[str, str], ...],
+    start: int,
     messages: list[str],
 ) -> None:
-    """Check C5 shape for a single records table column list.
-
-    The positional prefix is head -> optional presentation_id -> lifecycle tail
-    -> record_index: head = (fork_path, record_id) at idx 0-1; an optional
-    projection-minted presentation_id at idx 2 (scalar; its type is taken from
-    the sidecar, not pinned — C2 guarantees sidecar/catalog agreement); the
-    lifecycle tail (created_sim_time, active, deactivated_at,
-    last_mutation_sim_time) at the next four (possibly shifted) slots; then
-    `record_index` (BIGINT). The property block follows: `prop__<name>`
-    columns in declaration order, each reference-annotated one immediately
-    followed by its `ref_index__<name>` sibling — classified via the taxonomy
-    (`records_column_role`), never by fall-through. A presentation_id anywhere
-    but idx 2 is not consumed here and so fails: it displaces a pinned
-    lifecycle column (name mismatch) or lands in the property block as a
-    no-role/wrong-role column.
+    """Compare `cols[start:]` position by position against a pinned column list.
 
     Args:
         tname: Table name (for error messages).
-        cols: Ordered column list (from the sidecar).
+        cols: The table's ordered sidecar columns.
+        pinned: The (name, type) pairs the positions from `start` must carry.
+        start: The position of `pinned[0]`.
         messages: Accumulator; failures are appended here.
     """
-    head_ps = _PS_RECORDS_PREFIX_COLUMNS[:2]  # fork_path, record_id
-    # tail = created_sim_time, active, deactivated_at, last_mutation_sim_time
-    tail_ps = _PS_RECORDS_PREFIX_COLUMNS[2:]
-
-    # Optional presentation_id occupies idx 2 (right after record_id) when present.
-    has_pid = len(cols) > len(head_ps) and cols[len(head_ps)].name == "presentation_id"
-    prefix_len = len(_PS_RECORDS_PREFIX_COLUMNS) + (1 if has_pid else 0)
-
-    # Must have the full positional prefix (head + optional presentation_id + tail)
-    if len(cols) < prefix_len:
-        messages.append(
-            f"table '{tname}': expected at least {prefix_len} columns, got {len(cols)}"
-        )
-        return
-
-    # Head (fork_path, record_id) at idx 0-1, then the tail at its shifted slots.
-    # presentation_id at idx 2 is checked by name + position only; its type is
-    # sidecar-declared and verified against the catalog by C2.
-    tail_start = len(head_ps) + (1 if has_pid else 0)
-    pinned = list(enumerate(head_ps)) + [
-        (tail_start + j, pc) for j, pc in enumerate(tail_ps)
-    ]
-    for idx, (ps_name, ps_type) in pinned:
+    for offset, (ps_name, ps_type) in enumerate(pinned):
+        idx = start + offset
+        if idx >= len(cols):
+            messages.append(
+                f"table '{tname}' col[{idx}]: missing (spec={ps_name!r} {ps_type})"
+            )
+            continue
         sc_col = cols[idx]
         if sc_col.name != ps_name:
             messages.append(
@@ -538,36 +534,200 @@ def _check_c5_table(
                 f"(got={sc_col.type!r}, spec={ps_type!r})"
             )
 
-    # record_index sits immediately after the (possibly shifted) lifecycle prefix.
-    record_index_idx = prefix_len
-    ri_name, ri_type = _PS_RECORD_INDEX_COLUMN
-    if record_index_idx >= len(cols) or cols[record_index_idx].name != ri_name:
-        got_name = cols[record_index_idx].name if record_index_idx < len(cols) else None
-        messages.append(
-            f"table '{tname}' col[{record_index_idx}]: name mismatch "
-            f"(got={got_name!r}, spec={ri_name!r})"
-        )
-        block_start = record_index_idx
-    else:
-        ri_col = cols[record_index_idx]
-        if _normalize_type(ri_col.type) != _normalize_type(ri_type):
-            messages.append(
-                f"table '{tname}' col[{record_index_idx}] '{ri_name}': type "
-                f"mismatch (got={ri_col.type!r}, spec={ri_type!r})"
-            )
-        block_start = record_index_idx + 1
 
-    _check_c5_property_block(tname, cols[block_start:], block_start, messages)
+def _check_c4(emit: "Emit") -> CheckResult:
+    """C4: history columns 1-6 exactly; every membership table begins
+    (fork_path VARCHAR, record_id VARCHAR, joined_sim_time BIGINT,
+    left_sim_time BIGINT, join_index BIGINT).
+
+    Args:
+        emit: An open emit.
+
+    Returns:
+        A CheckResult for C4.
+    """
+    messages: list[str] = []
+    for table_spec in emit.sidecar.tables():
+        cols = list(table_spec.columns)
+        if table_spec.name == "history":
+            _check_pinned_columns(
+                "history", cols, _PS_HISTORY_BASE_COLUMNS, 0, messages
+            )
+            surplus = cols[len(_PS_HISTORY_BASE_COLUMNS) :]
+            for offset, col in enumerate(surplus, start=len(_PS_HISTORY_BASE_COLUMNS)):
+                messages.append(
+                    f"table 'history' col[{offset}] '{col.name}': history carries "
+                    f"columns 1..6 and no others"
+                )
+        elif table_spec.category == "membership":
+            _check_pinned_columns(
+                table_spec.name, cols, _PS_MEMBERSHIP_PREFIX_COLUMNS, 0, messages
+            )
+
+    return CheckResult(
+        check="C4",
+        passed=len(messages) == 0,
+        messages=tuple(messages),
+        skips=(),
+    )
+
+
+def _consume_identity_columns(
+    tname: str,
+    cols: list[ColumnSpec],
+    pos: int,
+    siblings: tuple[tuple[str, str], ...],
+    messages: list[str],
+) -> int:
+    """Consume a reference's required identity columns starting at `pos`.
+
+    Each sibling must sit at the next position with its pinned type; the first
+    one absent there is reported and ends consumption, so the column found in
+    its place is judged as the next property-block column.
+
+    Args:
+        tname: Table name (for error messages).
+        cols: The table's ordered sidecar columns.
+        pos: The position the first sibling must occupy.
+        siblings: The (name, type) pairs required, in order.
+        messages: Accumulator; failures are appended here.
+
+    Returns:
+        The position after the last consumed sibling.
+    """
+    for name, ps_type in siblings:
+        if pos >= len(cols) or cols[pos].name != name:
+            got = cols[pos].name if pos < len(cols) else None
+            messages.append(
+                f"table '{tname}' col[{pos}]: expected reference identity column "
+                f"{name!r} (got={got!r})"
+            )
+            return pos
+        if _normalize_type(cols[pos].type) != _normalize_type(ps_type):
+            messages.append(
+                f"table '{tname}' col[{pos}] '{name}': type mismatch "
+                f"(got={cols[pos].type!r}, spec={ps_type!r})"
+            )
+        pos += 1
+    return pos
+
+
+def _check_c5_property_block(
+    tname: str,
+    cols: list[ColumnSpec],
+    start: int,
+    messages: list[str],
+) -> None:
+    """Check the property block from `start`: prop__<name> columns, each
+    followed by its reference identity columns.
+
+    An entry carrying `references_kind_column` is followed by ref_kind__<name>
+    VARCHAR then ref_index__<name> BIGINT; an entry carrying `references` by an
+    optional ref_index__<name> BIGINT; any other entry by nothing. The sibling
+    names derive from the prop__ column's own name. Every column is classified
+    through `records_column_role`: a no-role name fails loudly; a column that
+    classifies but is not a prop__ column at this position (a duplicated
+    identity/lifecycle name, a ref_index__ with no reference before it, …)
+    fails the block-shape clause. A created_by_* / deactivated_by_* name is
+    left to `_check_c5_table`'s own clause.
+
+    Args:
+        tname: Table name (for error messages).
+        cols: The table's ordered sidecar columns.
+        start: The position of the block's first column.
+        messages: Accumulator; failures are appended here.
+    """
+    pos = start
+    while pos < len(cols):
+        col = cols[pos]
+        pos += 1
+        if col.name.startswith(_FORBIDDEN_RECORDS_PREFIXES):
+            continue
+        role = records_column_role(col.name)
+        if role is None:
+            messages.append(
+                f"table '{tname}' col[{pos - 1}] '{col.name}': column matches no "
+                f"records-column taxonomy role"
+            )
+            continue
+        if role != "payload":
+            messages.append(
+                f"table '{tname}' col[{pos - 1}] '{col.name}': expected a prop__ "
+                f"column in the property block (classifies as {role!r})"
+            )
+            continue
+        suffix = col.name[len(PROP_PREFIX) :]
+        ref_index = (REF_INDEX_PREFIX + suffix, _PS_REF_INDEX_TYPE)
+        if col.references_kind_column is not None:
+            ref_kind = (REF_KIND_PREFIX + suffix, _PS_REF_KIND_TYPE)
+            pos = _consume_identity_columns(
+                tname, cols, pos, (ref_kind, ref_index), messages
+            )
+        elif (
+            col.references is not None
+            and pos < len(cols)
+            and cols[pos].name == ref_index[0]
+        ):
+            pos = _consume_identity_columns(tname, cols, pos, (ref_index,), messages)
+
+
+def _check_c5_table(
+    tname: str,
+    cols: list[ColumnSpec],
+    messages: list[str],
+) -> None:
+    """Check C5 shape for a single records table column list.
+
+    Columns 1-2 are (fork_path, record_id); an optional presentation_id at
+    column 3 (scalar; its type is the sidecar's, not pinned — C2 guarantees
+    sidecar/catalog agreement) shifts the rest by one; then the lifecycle
+    prefix (created_sim_time, active, deactivated_at, last_mutation_sim_time);
+    then record_index BIGINT, origin VARCHAR, origin_number BIGINT; then the
+    property block (`_check_c5_property_block`). No column is named
+    created_by_* or deactivated_by_*. A presentation_id anywhere but column 3
+    displaces a pinned column or lands in the property block, and fails.
+
+    Args:
+        tname: Table name (for error messages).
+        cols: Ordered column list (from the sidecar).
+        messages: Accumulator; failures are appended here.
+    """
+    head_ps = _PS_RECORDS_PREFIX_COLUMNS[:2]  # fork_path, record_id
+    # tail = created_sim_time, active, deactivated_at, last_mutation_sim_time
+    tail_ps = _PS_RECORDS_PREFIX_COLUMNS[2:]
+
+    has_pid = len(cols) > len(head_ps) and cols[len(head_ps)].name == "presentation_id"
+    tail_start = len(head_ps) + (1 if has_pid else 0)
+    identity_start = tail_start + len(tail_ps)
+
+    _check_pinned_columns(tname, cols, head_ps, 0, messages)
+    _check_pinned_columns(tname, cols, tail_ps, tail_start, messages)
+    _check_pinned_columns(
+        tname, cols, _PS_RECORDS_IDENTITY_COLUMNS, identity_start, messages
+    )
+    _check_c5_property_block(
+        tname, cols, identity_start + len(_PS_RECORDS_IDENTITY_COLUMNS), messages
+    )
+
+    for idx, col in enumerate(cols):
+        if col.name.startswith(_FORBIDDEN_RECORDS_PREFIXES):
+            messages.append(
+                f"table '{tname}' col[{idx}] '{col.name}': no records column is "
+                f"named created_by_* or deactivated_by_*"
+            )
 
 
 def _check_c5(emit: "Emit") -> CheckResult:
-    """C5: records__K shape: head + optional presentation_id + lifecycle tail +
-    record_index, then the property block (§ Contracts).
+    """C5: records__K shape, read from the sidecar's column lists.
 
-    Checks the sidecar ColumnSpec list against the pinned spec (PS) and the
-    records-column taxonomy. C5 no longer re-checks the catalog's property
-    block against the sidecar — C2's element-wise catalog↔sidecar agreement is
-    the sole catalog carrier.
+    Per records table: (fork_path, record_id), optional presentation_id at
+    column 3, the lifecycle prefix, then record_index BIGINT, origin VARCHAR,
+    origin_number BIGINT; then prop__<n> columns, each followed by
+    ref_kind__<n> VARCHAR then ref_index__<n> BIGINT when its entry carries
+    references_kind_column, an optional ref_index__<n> BIGINT otherwise; no
+    created_by_* / deactivated_by_* column. Messages name table, position and
+    column. C2's element-wise catalog/sidecar agreement is the sole catalog
+    carrier.
 
     Args:
         emit: An open emit.
@@ -576,13 +736,9 @@ def _check_c5(emit: "Emit") -> CheckResult:
         A CheckResult for C5.
     """
     messages: list[str] = []
-    sidecar = emit.sidecar
-
-    for table_spec in sidecar.tables():
-        if table_spec.category != "records":
-            continue
-
-        _check_c5_table(table_spec.name, list(table_spec.columns), messages)
+    for table_spec in emit.sidecar.tables():
+        if table_spec.category == "records":
+            _check_c5_table(table_spec.name, list(table_spec.columns), messages)
 
     return CheckResult(
         check="C5",
@@ -640,31 +796,8 @@ def to_csv_text(value: object, duckdb_type: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# C6–C10 helpers
+# Data checks (C6–C10)
 # ---------------------------------------------------------------------------
-
-
-def _table_and_col_present(
-    emit: "Emit",
-    catalog_tables: set[str],
-    table_name: str,
-    col_name: str,
-) -> bool:
-    """Return True iff table exists in the catalog AND has the named column.
-
-    Args:
-        emit: An open emit.
-        catalog_tables: Pre-fetched set of table names.
-        table_name: Table to check.
-        col_name: Column to check within that table.
-
-    Returns:
-        True if both are present.
-    """
-    if table_name not in catalog_tables:
-        return False
-    cat_cols = {name for name, _ in _catalog_columns(emit, table_name)}
-    return col_name in cat_cols
 
 
 def _check_c6(emit: "Emit") -> CheckResult:
@@ -672,7 +805,11 @@ def _check_c6(emit: "Emit") -> CheckResult:
 
     For every (fork_path, kind, record_id, property) series in history, the latest
     pre-slice history.value decodes to the same Python value as
-    records__<kind>.prop__<property> at the same (fork_path, record_id). "Latest
+    records__<kind>.prop__<property> at the same (fork_path, record_id); a tracked
+    any-kind reference (its sidecar entry carries references_kind_column) compares
+    history.value against ref_kind__<property> || ':' || prop__<property> as text.
+    A series whose kind has no records table in the catalog is a recorded skip
+    (C11 fails it). "Latest
     pre-slice" is bounded by BranchEntry.slice_at, not MAX(sim_time). NULL is a
     legal history-entry value (a never-supplied tracked property reads NULL in its
     genesis row and its records cell alike), so NULL history.value against a NULL
@@ -736,6 +873,13 @@ def _check_c6(emit: "Emit") -> CheckResult:
         bounds_params.append(b.fork_path)
         bounds_params.append(b.slice_at)
 
+    any_kind_columns = {
+        (table_spec.name, col.name)
+        for table_spec in emit.sidecar.tables()
+        for col in table_spec.columns
+        if col.references_kind_column is not None
+    }
+
     # Distinct (kind, property) series-classes drive one set query each.
     pair_rows = emit.query("SELECT DISTINCT kind, property FROM history", ())
     pairs = sorted((str(r[0]), str(r[1])) for r in pair_rows)
@@ -777,8 +921,21 @@ def _check_c6(emit: "Emit") -> CheckResult:
             )
             continue
 
+        cell_expr = f"r.{_quote_identifier(prop_col)}"
+        if (records_table, prop_col) in any_kind_columns:
+            # An any-kind reference's history.value is <kind>:<id>: compare it
+            # against ref_kind__<n> || ':' || prop__<n> as text.
+            kind_col = REF_KIND_PREFIX + prop
+            if kind_col not in records_col_types:
+                skips.append(
+                    f"column {kind_col!r} absent from {records_table!r} catalog — "
+                    f"C6 series (kind={kind!r}, property={prop!r}) skipped"
+                )
+                continue
+            cell_expr = f"(r.{_quote_identifier(kind_col)} || ':' || {cell_expr})"
+            prop_col_type = "VARCHAR"
+
         tq = _quote_identifier(records_table)
-        cq = _quote_identifier(prop_col)
         rows = emit.query(
             f"WITH bounds AS ({bounds_select}), "
             f"latest AS ("
@@ -794,7 +951,7 @@ def _check_c6(emit: "Emit") -> CheckResult:
             f"  JOIN bounds b ON h.fork_path = b.fork_path "
             f"  WHERE h.kind = ? AND h.property = ? AND h.sim_time <= b.slice_at"
             f") "
-            f'SELECT l.fp, l.rid, l.val, r."record_id", r.{cq} '
+            f'SELECT l.fp, l.rid, l.val, r."record_id", {cell_expr} '
             f"FROM latest l "
             f'LEFT JOIN {tq} r ON r."fork_path" = l.fp AND r."record_id" = l.rid '
             f"WHERE l.rn = 1",
@@ -996,12 +1153,42 @@ def _check_c7_membership_ref_pairs(
             )
 
 
+def _reference_groups(table_spec: "TableSpec") -> list[tuple[str, ...]]:
+    """The NULL all-or-none reference groups of one records table.
+
+    (prop__<n>, ref_kind__<n>, ref_index__<n>) per any-kind reference (its
+    entry carries references_kind_column); (prop__<n>, ref_index__<n>) per
+    fixed reference with a ref_index__<n> column. Sibling names derive from the
+    prop__ column's own name.
+
+    Args:
+        table_spec: A records-category table entry.
+
+    Returns:
+        The groups, in column order.
+    """
+    names = {col.name for col in table_spec.columns}
+    groups: list[tuple[str, ...]] = []
+    for col in table_spec.columns:
+        if not col.name.startswith(PROP_PREFIX):
+            continue
+        suffix = col.name[len(PROP_PREFIX) :]
+        ref_index = REF_INDEX_PREFIX + suffix
+        if col.references_kind_column is not None:
+            groups.append((col.name, REF_KIND_PREFIX + suffix, ref_index))
+        elif col.references is not None and ref_index in names:
+            groups.append((col.name, ref_index))
+    return groups
+
+
 def _check_c7(emit: "Emit") -> CheckResult:
     """C7: NULL all-or-none on column groups.
 
     Groups checked:
     - records__K.deactivated_at NULL iff active
-    - membership member__f__kind/id pairs (all-NULL or all-non-NULL)
+    - records__K.(prop__<n>, ref_index__<n>) per fixed reference with a sibling
+    - records__K.(prop__<n>, ref_kind__<n>, ref_index__<n>) per any-kind reference
+    - membership member__f__kind/id pairs
 
     Args:
         emit: An open emit.
@@ -1016,6 +1203,10 @@ def _check_c7(emit: "Emit") -> CheckResult:
     for table_spec in emit.sidecar.tables():
         if table_spec.category == "records":
             _check_c7_deactivated_at(emit, table_spec.name, catalog_tables, messages)
+            for group in _reference_groups(table_spec):
+                _check_null_group(
+                    emit, table_spec.name, group, messages, skips, catalog_tables
+                )
         elif table_spec.category == "membership":
             _check_c7_membership_ref_pairs(
                 emit, table_spec.name, catalog_tables, messages, skips
@@ -1090,11 +1281,13 @@ def _check_c8(emit: "Emit") -> CheckResult:
 
 
 def _check_c9(emit: "Emit") -> CheckResult:
-    """C9: Pinned IDs resolve to exactly one row per (id x fork_path) in records.
+    """C9: pin surface consistency.
 
-    For each (kind, label, id) in pinned_ids, records__<kind> must exist and must
-    contain exactly one row per (id x fork_path present in that table). An absent
-    records__<kind> is a C9 failure (not a skip).
+    Per pinned (type, label, id): records__<type> exists in the catalog (its
+    absence fails C9, not a skip); per branch, at most one row carries the id
+    on the branch's fork_path; a row that does has created_sim_time <= the
+    branch's slice_at. Zero rows conforms — a listed id whose record is not
+    created yet at the slice has no row. A no-op when pinned_ids is absent.
 
     Args:
         emit: An open emit.
@@ -1110,47 +1303,46 @@ def _check_c9(emit: "Emit") -> CheckResult:
         return CheckResult(check="C9", passed=True, messages=(), skips=())
 
     catalog_tables = _catalog_tables(emit)
+    branches = emit.sidecar.branches()
 
     for kind, labels in pinned_ids.items():
         records_table = f"records__{kind}"
         if records_table not in catalog_tables:
             messages.append(
                 f"C9: records__{kind!r} absent from catalog — "
-                f"pinned kind {kind!r} cannot resolve"
+                f"pinned type {kind!r} cannot resolve"
             )
             continue
 
         cat_col_names = {name for name, _ in _catalog_columns(emit, records_table)}
-        if "record_id" not in cat_col_names or "fork_path" not in cat_col_names:
+        needed = ("fork_path", "record_id", "created_sim_time")
+        if any(c not in cat_col_names for c in needed):
             skips.append(
-                f"C9: table {records_table!r} missing record_id/fork_path columns — "
+                f"C9: table {records_table!r} missing one of {list(needed)!r} — "
                 f"pin resolution skipped"
             )
             continue
 
         tq = _quote_identifier(records_table)
-        # Get all distinct fork_paths present in this records table
-        fp_rows = emit.query(
-            f'SELECT DISTINCT "fork_path" FROM {tq} WHERE "fork_path" IS NOT NULL',
-            (),
-        )
-        table_fork_paths = [str(r[0]) for r in fp_rows]
-
         for label, record_id in labels.items():
-            for fork_path in table_fork_paths:
-                count_rows = emit.query(
-                    f"SELECT count(*) FROM {tq} "
-                    f'WHERE "record_id" = ? AND "fork_path" = ?',
-                    (record_id, fork_path),
+            for branch in branches:
+                rows = emit.query(
+                    f'SELECT "created_sim_time" FROM {tq} '
+                    f'WHERE "fork_path" = ? AND "record_id" = ?',
+                    (branch.fork_path, record_id),
                 )
-                _count_val = count_rows[0][0]
-                assert isinstance(_count_val, (int, str))
-                count = int(_count_val)
-                if count != 1:
+                where = (
+                    f"C9: pinned id type={kind!r} label={label!r} id={record_id!r} "
+                    f"fork_path={branch.fork_path!r}"
+                )
+                if len(rows) > 1:
+                    messages.append(f"{where}: {len(rows)} rows carry it, at most 1")
+                    continue
+                created = rows[0][0] if rows else None
+                if rows and (not isinstance(created, int) or created > branch.slice_at):
                     messages.append(
-                        f"C9: pinned id kind={kind!r} label={label!r} "
-                        f"id={record_id!r} fork_path={fork_path!r}: "
-                        f"expected 1 row, got {count}"
+                        f"{where}: created_sim_time {created!r} is not <= "
+                        f"slice_at {branch.slice_at}"
                     )
 
     return CheckResult(
@@ -1295,40 +1487,13 @@ def _check_c10(emit: "Emit") -> CheckResult:
     )
 
 
-def _any_records_prop_history_tracked(sidecar: "Sidecar") -> bool:
-    """Whether any records-category prop__ column carries history_tracked.
-
-    The published additive-field skip guard C11 and C13 share verbatim: "no
-    records-category prop__ column carries history_tracked". Computed INLINE over
-    records-category prop__ columns only — never Sidecar.history_tracked_available(),
-    which returns True if ANY column anywhere carries the flag (too broad; diverges
-    on malformed emits).
-
-    Args:
-        sidecar: The emit's sidecar.
-
-    Returns:
-        True iff at least one records-category prop__ column declares
-        history_tracked (True or False; not None).
-    """
-    for table_spec in sidecar.tables():
-        if table_spec.category != "records":
-            continue
-        for col in table_spec.columns:
-            if col.name.startswith("prop__") and col.history_tracked is not None:
-                return True
-    return False
-
-
 def _check_c11(emit: "Emit") -> CheckResult:
-    """C11: Column SCD class consistency, bidirectional.
-
-    Skips when no records-category prop__ column carries history_tracked (the
-    published additive-field guard).
+    """C11: Column SCD class consistency, bidirectional. No skip guard.
 
     Forward clause (verbatim rule, contract base-format.md §C11): for each distinct
-    (kind, property) in history (columns 2, 4), the prop__<property> column on
-    records__<kind> is present in the sidecar and flagged history_tracked true.
+    (kind, property) in history (columns 2, 4), the sidecar declares a
+    records__<kind> table carrying prop__<property> flagged history_tracked true —
+    a history kind with no records table fails.
 
     Converse clause: for each records__<kind> with at least one row, each
     prop__<property> column flagged history_tracked true has at least one history
@@ -1350,13 +1515,6 @@ def _check_c11(emit: "Emit") -> CheckResult:
     messages: list[str] = []
     skips: list[str] = []
     sidecar = emit.sidecar
-
-    if not _any_records_prop_history_tracked(sidecar):
-        skips.append(
-            "no records-category prop__ column carries history_tracked — "
-            "producer predates the attribute; C11 skipped"
-        )
-        return CheckResult(check="C11", passed=True, messages=(), skips=tuple(skips))
 
     # --- Light guard: history table absent → skip ---
     catalog_tables = _catalog_tables(emit)
@@ -1384,8 +1542,8 @@ def _check_c11(emit: "Emit") -> CheckResult:
             continue
         props: dict[str, bool | None] = {}
         for col in table_spec.columns:
-            if col.name.startswith("prop__"):
-                prop_name = col.name[len("prop__") :]
+            if col.name.startswith(PROP_PREFIX):
+                prop_name = col.name[len(PROP_PREFIX) :]
                 props[prop_name] = col.history_tracked
         prop_map[kind] = props
 
@@ -1404,10 +1562,9 @@ def _check_c11(emit: "Emit") -> CheckResult:
         kind_props = prop_map.get(kind)
 
         if kind_props is None:
-            # records__<kind> not in sidecar → not C11's problem (C3/C9 territory)
-            skips.append(
-                f"C11: records__{kind!r} not declared in sidecar — "
-                f"(kind={kind!r}, property={prop!r}) skipped"
+            messages.append(
+                f"C11: history (kind={kind!r}, property={prop!r}) maps to no "
+                f"records table — records__{kind} is not declared in the sidecar"
             )
             continue
 
@@ -1483,13 +1640,13 @@ def _check_c11_converse(
         return  # converse clause only applies when records__<kind> has rows
 
     for col in table_spec.columns:
-        if not col.name.startswith("prop__"):
+        if not col.name.startswith(PROP_PREFIX):
             continue
         if col.history_tracked is not True:
             continue
         if col.type.upper().strip() not in _ROUND_TRIPPABLE_TYPES:
             continue
-        prop = col.name[len("prop__") :]
+        prop = col.name[len(PROP_PREFIX) :]
         if (kind, prop) not in seen_pairs:
             messages.append(
                 f"C11: prop__{prop} on records__{kind} is flagged history_tracked "
@@ -1501,12 +1658,12 @@ def _check_c11_converse(
 def _check_c13_structural(
     table_name: str, col: ColumnSpec, messages: list[str]
 ) -> None:
-    """Check C13's structural clauses for one records-category prop__ column.
+    """Check C13's pairing, enum and implication clauses for one records prop__ column.
 
-    Verbatim rule (contract base-format.md §C13): (history_tracked present) ==
-    (temporal_class present); when present, temporal_class is one of the three
-    declared values; temporal_class == "tracked" implies history_tracked == true;
-    temporal_class == "slice_only" implies history_tracked == false. The three
+    Verbatim rule (contract base-format.md §C13): history_tracked and
+    temporal_class are both present; temporal_class is one of the three
+    declared values; temporal_class == "tracked" implies history_tracked ==
+    true; temporal_class == "slice_only" implies history_tracked == false. The
     requires are independent — none is conditioned on another passing.
 
     Args:
@@ -1516,11 +1673,11 @@ def _check_c13_structural(
     """
     history_tracked_present = col.history_tracked is not None
     temporal_class_present = col.temporal_class is not None
-    if history_tracked_present != temporal_class_present:
+    if not (history_tracked_present and temporal_class_present):
         messages.append(
             f"C13: {table_name}.{col.name}: history_tracked present "
-            f"({history_tracked_present}) != temporal_class present "
-            f"({temporal_class_present})"
+            f"({history_tracked_present}) and temporal_class present "
+            f"({temporal_class_present}) must both hold"
         )
 
     if not temporal_class_present:
@@ -1542,6 +1699,51 @@ def _check_c13_structural(
         messages.append(
             f"C13: {table_name}.{col.name}: temporal_class='slice_only' requires "
             f"history_tracked=False, got {col.history_tracked!r}"
+        )
+
+
+def _is_identity_attribute_free_column(category: str, name: str) -> bool:
+    """Whether C13 holds this column to carry neither temporal attribute.
+
+    The records origin, origin_number, ref_kind__<n> and ref_index__<n> columns
+    and the membership join_index column.
+
+    Args:
+        category: The owning table's category.
+        name: The column name.
+
+    Returns:
+        True for a column C13's attribute-absence clause covers.
+    """
+    if category == "records":
+        return name in ("origin", "origin_number") or name.startswith(
+            (REF_KIND_PREFIX, REF_INDEX_PREFIX)
+        )
+    return category == "membership" and name == "join_index"
+
+
+def _check_c13_attribute_absence(
+    table_name: str, col: ColumnSpec, messages: list[str]
+) -> None:
+    """Check that an identity column carries neither temporal attribute.
+
+    Args:
+        table_name: The owning table, for error messages.
+        col: A column `_is_identity_attribute_free_column` covers.
+        messages: Accumulator; failures are appended here.
+    """
+    carried = [
+        attribute
+        for attribute, value in (
+            ("history_tracked", col.history_tracked),
+            ("temporal_class", col.temporal_class),
+        )
+        if value is not None
+    ]
+    if carried:
+        messages.append(
+            f"C13: {table_name}.{col.name}: carries {carried!r}; it must carry "
+            f"neither history_tracked nor temporal_class"
         )
 
 
@@ -1635,29 +1837,24 @@ def _check_c13_genesis(
 
 
 def _check_c13(emit: "Emit") -> CheckResult:
-    """C13: Temporal-class consistency.
+    """C13: Temporal-class consistency. No skip guard.
 
-    Skips when no records-category prop__ column carries history_tracked (the
-    published additive-field guard; unreachable against a producer-written
-    emit, retained so the checker is a correct standalone implementation of the
-    procedure).
-
-    Structural clauses, over every records-category prop__ column: history_tracked
-    is present iff temporal_class is present; a present temporal_class is one of
-    the three declared values; 'tracked' implies history_tracked true; 'slice_only'
-    implies history_tracked false.
+    Structural clauses, from the sidecar: every records-category prop__ column
+    carries both history_tracked and temporal_class; temporal_class is one of
+    the three declared values; 'tracked' implies history_tracked true;
+    'slice_only' implies history_tracked false. Every records origin,
+    origin_number, ref_kind__<n> and ref_index__<n> column and every membership
+    join_index column carries neither attribute.
 
     Semantic clause, over every prop__ column flagged history_tracked true (any
     class), for every record of that kind: history carries a row for (kind,
     record_id, property) at that record's own created_sim_time — the genesis row.
-    Runs exhaustively (every record), the same strictness choice C6 makes, rather
-    than the published procedure's sample of up to ten records.
+    Runs exhaustively (every record) rather than the published procedure's
+    sample of up to ten records.
 
     Collection-struct properties stay outside the semantic clause's input set —
-    excluded by the same round-trippable-type gate shipped C6 uses (BIGINT,
-    DOUBLE, BOOLEAN, VARCHAR); their changes emit membership tables, not history
-    rows. The structural clauses have no history side and run ungated, over every
-    records-category prop__ column.
+    excluded by the same round-trippable-type gate C6 uses (BIGINT, DOUBLE,
+    BOOLEAN, VARCHAR); their changes emit membership tables, not history rows.
 
     Args:
         emit: An open emit.
@@ -1669,19 +1866,12 @@ def _check_c13(emit: "Emit") -> CheckResult:
     skips: list[str] = []
     sidecar = emit.sidecar
 
-    if not _any_records_prop_history_tracked(sidecar):
-        skips.append(
-            "no records-category prop__ column carries history_tracked — "
-            "producer predates the attribute; C13 skipped"
-        )
-        return CheckResult(check="C13", passed=True, messages=(), skips=tuple(skips))
-
     for table_spec in sidecar.tables():
-        if table_spec.category != "records":
-            continue
         for col in table_spec.columns:
-            if col.name.startswith("prop__"):
+            if table_spec.category == "records" and col.name.startswith(PROP_PREFIX):
                 _check_c13_structural(table_spec.name, col, messages)
+            elif _is_identity_attribute_free_column(table_spec.category, col.name):
+                _check_c13_attribute_absence(table_spec.name, col, messages)
 
     catalog_tables = _catalog_tables(emit)
     if _c13_history_ready(emit, catalog_tables, skips):
@@ -1692,13 +1882,13 @@ def _check_c13(emit: "Emit") -> CheckResult:
             if kind is None:
                 continue  # C3 owns this; avoid double-reporting
             for col in table_spec.columns:
-                if not col.name.startswith("prop__"):
+                if not col.name.startswith(PROP_PREFIX):
                     continue
                 if col.history_tracked is not True:
                     continue
                 if col.type.upper().strip() not in _ROUND_TRIPPABLE_TYPES:
                     continue
-                prop = col.name[len("prop__") :]
+                prop = col.name[len(PROP_PREFIX) :]
                 _check_c13_genesis(
                     emit, table_spec.name, kind, prop, catalog_tables, messages, skips
                 )
@@ -1711,18 +1901,37 @@ def _check_c13(emit: "Emit") -> CheckResult:
     )
 
 
+def _hidden_columns(raw: "Mapping[str, object]") -> list[str]:
+    """The `<table>.<column>` names of every column entry carrying `hidden`.
+
+    Read from the raw sidecar: `hidden` is a member the published surface
+    refuses, so the parsed column model does not carry it.
+
+    Args:
+        raw: The raw base.json mapping.
+
+    Returns:
+        The offending column names, in sidecar order.
+    """
+    tables = raw.get("tables")
+    found: list[str] = []
+    for table in tables if isinstance(tables, list) else ():
+        columns = table.get("columns") if isinstance(table, dict) else None
+        for column in columns if isinstance(columns, list) else ():
+            if isinstance(column, dict) and "hidden" in column:
+                found.append(f"{table.get('name')}.{column.get('name')}")
+    return found
+
+
 def _check_c15(emit: "Emit") -> CheckResult:
     """C15: Surface consistency.
 
-    A published emit's `surface` MUST be the string "published", and it MUST
-    carry neither a `projection` block nor a top-level `rule_docs` block — the
-    anchors of the latter (`firings`, machinery tables) are stripped surfaces.
-    The other invariants of a published emit (no `firings` table, no machinery
-    kinds, no provenance column group) are owned by C3 and C5; C15
-    checks only the `surface` discriminator itself and the two block absences
-    the contract pairs with it.
+    surface == "published"; no `projection` block; no top-level `rule_docs`
+    block; every engine_kinds entry's machinery is false; no column entry
+    carries `hidden`. The other invariants of a published emit (no `firings`
+    table, no provenance column group) are owned by C3 and C5.
 
-    Reads only the raw sidecar; runs no data query.
+    Reads only the sidecar; runs no data query.
 
     Args:
         emit: An open emit.
@@ -1746,6 +1955,16 @@ def _check_c15(emit: "Emit") -> CheckResult:
     if "rule_docs" in raw:
         messages.append(
             "C15: sidecar carries a 'rule_docs' block — a published emit must not"
+        )
+    for name, entry in emit.sidecar.engine_kinds().items():
+        if entry.machinery is not False:
+            messages.append(
+                f"C15: engine_kinds entry {name!r} is machinery — a published "
+                f"emit's engine kinds are all machinery false"
+            )
+    for column in _hidden_columns(raw):
+        messages.append(
+            f"C15: column {column!r} carries 'hidden' — a published emit's do not"
         )
 
     return CheckResult(

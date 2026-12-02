@@ -40,7 +40,7 @@ REF_KIND_PREFIX: Final[str] = "ref_kind__"
 _REF_SIBLING_PREFIXES: Final[tuple[str, ...]] = (REF_INDEX_PREFIX, REF_KIND_PREFIX)
 
 #: Prefix marking a records-table scalar-property (payload) column.
-_PROP_PREFIX: Final[str] = "prop__"
+PROP_PREFIX: Final[str] = "prop__"
 
 #: Bare identity column names (`ref_index__<name>` and `ref_kind__<name>` are
 #: matched by prefix, not enumerated here).
@@ -103,7 +103,7 @@ def records_column_role(name: str) -> RecordsColumnRole | None:
         for prefix in _REF_SIBLING_PREFIXES
     ):
         return "identity"
-    if name.startswith(_PROP_PREFIX) and len(name) > len(_PROP_PREFIX):
+    if name.startswith(PROP_PREFIX) and len(name) > len(PROP_PREFIX):
         return "payload"
     return None
 
@@ -125,12 +125,12 @@ def ref_index_sibling(prop_column_name: str) -> str:
     Raises:
         ValueError: `prop_column_name` is not `prop__`-prefixed.
     """
-    if not prop_column_name.startswith(_PROP_PREFIX):
+    if not prop_column_name.startswith(PROP_PREFIX):
         raise ValueError(
             f"'{prop_column_name}' is not prop__-prefixed; ref_index_sibling"
             " requires a records payload column name"
         )
-    return REF_INDEX_PREFIX + prop_column_name[len(_PROP_PREFIX) :]
+    return REF_INDEX_PREFIX + prop_column_name[len(PROP_PREFIX) :]
 
 
 StructuralInstant = Literal[

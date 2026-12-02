@@ -1,10 +1,12 @@
 """Fixture builder for base-reader conformance tests.
 
-Synthesizes the spanning positive emit and several deliberately-broken
-variants into a caller-supplied directory. `build_spanning` declares types,
-lifecycles and an engine kind and writes through
-`_support.sidecar_builder.write_emit` only; the broken variants still carry
-their literal column lists (sprint 3 rebuilds them over the builder).
+`build_spanning` declares types, lifecycles and engine kinds and writes the
+spanning positive emit through `_support.sidecar_builder.write_emit` only;
+`build_spanning_variant` writes it with one `SpanningVariant`'s defect applied
+and `build_all_fixtures` builds the spanning emit plus every variant.
+`build_history_series` and `build_membership_intervals` still carry their
+literal column lists (the corrupters port rebuilds them over the builder) and
+stay out of `build_all_fixtures`.
 
 All builder functions are module-level so they can be tested independently.
 """
@@ -12,12 +14,10 @@ All builder functions are module-level so they can be tested independently.
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import duckdb
 from _support.sidecar_builder import (
-    UNSUPPORTED_VERSION_SENTINEL,
     EngineKindDecl,
     LifecycleDecl,
     OriginDecl,
@@ -32,6 +32,15 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
+
+from ._spanning_variants import SPANNING_VARIANTS
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from _support.sidecar_builder import Defect
+
+    from ._spanning_variants import SpanningVariant
 
 # ---------------------------------------------------------------------------
 # Column lists — match base-format.md exactly (sanitised: no firings, no provenance)
@@ -252,75 +261,6 @@ def _spanning_tables(
 # ---------------------------------------------------------------------------
 
 
-def _populate_history(conn: duckdb.DuckDBPyConnection) -> int:
-    """Insert rows into history (6 base columns, no provenance); return row count.
-
-    a001's genesis row for the history-tracked `prop__name` (C13's per-record
-    sample).
-    """
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a001", "name", 10, "Alice"],
-    )
-    return 1
-
-
-def _populate_history_a002_genesis(conn: duckdb.DuckDBPyConnection) -> int:
-    """Insert a002's `name` genesis row into history; return row count.
-
-    a002 is the spanning fixture's NULL-doctor-reference row
-    (`_populate_records_actor`) -- C13 samples every records row of a kind
-    carrying a history-tracked column, so it too needs its own genesis row.
-    """
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a002", "name", 15, "Bob"],
-    )
-    return 1
-
-
-def _populate_history_a003_null_genesis(conn: duckdb.DuckDBPyConnection) -> int:
-    """Insert a003's NULL-valued name genesis row into history; return row count.
-
-    The sole row of the (actor, a003, name) series -- its own genesis row is
-    therefore also the latest pre-slice row, so the emit exercises C6's
-    NULL-against-NULL case: a never-supplied tracked property reads NULL in
-    its genesis history row *and* in its records__ cell
-    (`_populate_records_actor_null_tracked_cell`), and the two round-trip.
-    """
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a003", "name", 20, None],
-    )
-    return 1
-
-
-def _populate_records_actor_null_tracked_cell(conn: duckdb.DuckDBPyConnection) -> int:
-    """Insert a003's records__actor row (NULL prop__name); return row count.
-
-    Pairs with `_populate_history_a003_null_genesis` -- a003's tracked
-    prop__name has never been supplied, so both its sole history row and its
-    records cell are NULL (C6-conformant NULL-against-NULL).
-    """
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, NULL, ?)",
-        [
-            "trunk",  # fork_path
-            "a003",  # record_id
-            20,  # created_sim_time
-            True,  # active
-            # deactivated_at = NULL
-            20,  # last_mutation_sim_time
-            2,  # record_index
-            None,  # prop__name -- never supplied, NULL
-            "pending",  # prop__status
-            # prop__doctor_id = NULL, ref_index__doctor_id = NULL (NULL-together)
-            "nurse",  # prop__actor_type
-        ],
-    )
-    return 1
-
-
 def _history_series_actor_columns() -> list[dict[str, object]]:
     """records__actor columns for build_history_series.
 
@@ -489,84 +429,6 @@ def _populate_history_series(conn: duckdb.DuckDBPyConnection) -> int:
     return len(rows)
 
 
-def _populate_records_actor(conn: duckdb.DuckDBPyConnection) -> int:
-    """Insert rows into records__actor; return row count.
-
-    Columns (12 total): fork_path, record_id, created_sim_time, active,
-    deactivated_at(NULL), last_mutation_sim_time, record_index, prop__name,
-    prop__status, prop__doctor_id, ref_index__doctor_id, prop__actor_type.
-
-    Two rows: a001 (references d001 -- `ref_index__doctor_id` resolves to
-    d001's record_index) and a002 (a NULL-together pair -- both
-    `prop__doctor_id` and `ref_index__doctor_id` NULL, exercising the pair's
-    NULL-together invariant on a genuinely unreferenced actor).
-    """
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            "trunk",  # fork_path
-            "a001",  # record_id
-            10,  # created_sim_time
-            True,  # active
-            # deactivated_at = NULL
-            10,  # last_mutation_sim_time
-            0,  # record_index
-            "Alice",  # prop__name
-            "active",  # prop__status
-            "d001",  # prop__doctor_id
-            0,  # ref_index__doctor_id -- d001's record_index
-            "patient",  # prop__actor_type
-        ],
-    )
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, NULL, ?)",
-        [
-            "trunk",  # fork_path
-            "a002",  # record_id
-            15,  # created_sim_time
-            True,  # active
-            # deactivated_at = NULL
-            15,  # last_mutation_sim_time
-            1,  # record_index
-            "Bob",  # prop__name
-            "active",  # prop__status
-            # prop__doctor_id = NULL, ref_index__doctor_id = NULL (NULL-together)
-            "nurse",  # prop__actor_type
-        ],
-    )
-    return 2
-
-
-def _populate_records_doctor(conn: duckdb.DuckDBPyConnection) -> int:
-    """Insert rows into records__doctor; return row count.
-
-    Three doctors mixing record_id shapes -- d001 (a hex-valid alnum id),
-    "1005" (a pure decimal-string id), and "9f2ab1" (a hex-digest id) -- so no
-    id/index-conflating implementation can resolve `ref_index__doctor_id` by
-    coincidentally parsing `record_id` as an integer.
-    """
-    rows = [
-        ("d001", 5, "Dr. Smith"),
-        ("1005", 6, "Dr. Numeric"),
-        ("9f2ab1", 7, "Dr. Hex"),
-    ]
-    for record_index, (record_id, created_sim_time, name) in enumerate(rows):
-        conn.execute(
-            "INSERT INTO records__doctor VALUES (?, ?, ?, ?, NULL, ?, ?, ?)",
-            [
-                "trunk",  # fork_path
-                record_id,  # record_id
-                created_sim_time,  # created_sim_time
-                True,  # active
-                # deactivated_at = NULL
-                created_sim_time,  # last_mutation_sim_time
-                record_index,  # record_index
-                name,  # prop__name
-            ],
-        )
-    return len(rows)
-
-
 def _populate_records_doctor_history_series(conn: duckdb.DuckDBPyConnection) -> int:
     """Insert records__doctor's rows for build_history_series; return row count.
 
@@ -692,27 +554,6 @@ def _populate_oncall(conn: duckdb.DuckDBPyConnection) -> int:
     return len(rows)
 
 
-def _build_spanning_db(conn: duckdb.DuckDBPyConnection) -> tuple[int, int, int, int]:
-    """Create and populate all spanning-fixture tables; return row counts."""
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    conn.execute(_create_table_ddl("records__doctor", _RECORDS_DOCTOR_COLUMNS))
-    conn.execute(
-        _create_table_ddl("membership__actor__appointments", _MEMBERSHIP_COLUMNS)
-    )
-    history_rows = (
-        _populate_history(conn)
-        + _populate_history_a002_genesis(conn)
-        + _populate_history_a003_null_genesis(conn)
-    )
-    actor_rows = _populate_records_actor(
-        conn
-    ) + _populate_records_actor_null_tracked_cell(conn)
-    doctor_rows = _populate_records_doctor(conn)
-    membership_rows = _populate_membership(conn)
-    return history_rows, actor_rows, doctor_rows, membership_rows
-
-
 # ---------------------------------------------------------------------------
 # The spanning positive fixture (declared types, through the builder)
 # ---------------------------------------------------------------------------
@@ -818,26 +659,67 @@ def _spanning_types() -> tuple[TypeDecl, ...]:
 
 
 def _spanning_engine_kinds() -> tuple[EngineKindDecl, ...]:
-    """`engine__queue`: a fixed reference to its ward and an any-kind tracked head."""
-    return (
-        EngineKindDecl(
-            name="engine__queue",
-            role="dimension",
-            description="A ward's admission queue",
-            columns=(
-                *reference_columns(
-                    "ward", "ward", history_tracked=False, temporal_class="constant"
-                ),
-                *any_kind_reference_columns(
-                    "head",
-                    ("patient", "ward"),
-                    history_tracked=True,
-                    temporal_class="tracked",
-                ),
+    """The spanning fixture's engine kinds.
+
+    `engine__decision`: a lifecycle, a run and an any-kind subject, all
+    constant. `engine__queue`: a fixed reference to its ward, an any-kind
+    tracked head, the kind it serves, and waiters whose `elem__eligible`
+    holds ids of the kind named in the owning row's `prop__serves`.
+    """
+    decision = EngineKindDecl(
+        name="engine__decision",
+        role="fact",
+        description="A decision made on a record's lifecycle run",
+        columns=(
+            prop_column(
+                "prop__lifecycle",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
             ),
-            element_columns={"waiters": _member_columns("waiter", ("patient",))},
+            prop_column(
+                "prop__run", "BIGINT", history_tracked=False, temporal_class="constant"
+            ),
+            *any_kind_reference_columns(
+                "subject",
+                ("patient", "ward"),
+                history_tracked=False,
+                temporal_class="constant",
+            ),
         ),
     )
+    eligible: dict[str, object] = {
+        "name": "elem__eligible",
+        "type": "VARCHAR",
+        "ids_of_kind_in": "prop__serves",
+        "references_kinds": ["ward"],
+    }
+    queue = EngineKindDecl(
+        name="engine__queue",
+        role="dimension",
+        description="A ward's admission queue",
+        columns=(
+            *reference_columns(
+                "ward", "ward", history_tracked=False, temporal_class="constant"
+            ),
+            *any_kind_reference_columns(
+                "head",
+                ("patient", "ward"),
+                history_tracked=True,
+                temporal_class="tracked",
+            ),
+            prop_column(
+                "prop__serves",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+        ),
+        element_columns={
+            "waiters": (*_member_columns("waiter", ("patient",)), eligible)
+        },
+    )
+    return (decision, queue)
 
 
 def _structural(
@@ -911,7 +793,7 @@ def _queue_row(
     head: tuple[str, str, int] | None,
     last_mutation: int,
 ) -> dict[str, object]:
-    """One engine__queue row; `head` is (kind, id, index) or None."""
+    """One engine__queue row serving wards; `head` is (kind, id, index) or None."""
     return {
         **_structural(record_id, record_index, 0, last_mutation, "engine", None),
         "prop__ward": ward,
@@ -919,6 +801,7 @@ def _queue_row(
         "prop__head": head[1] if head is not None else None,
         "ref_kind__head": head[0] if head is not None else None,
         "ref_index__head": head[2] if head is not None else None,
+        "prop__serves": "ward",
     }
 
 
@@ -955,12 +838,13 @@ def _history(
 
 
 def _spanning_records() -> dict[str, list[dict[str, object]]]:
-    """The records rows: two listed wards, four patients, two queues.
+    """The records rows: two listed wards, four patients, two queues, one decision.
 
     a01 is listed and never started care (state NULL, run 0); a02 is a named
     generated row admitted at 15; a03 arrived, was admitted at 15, discharged
     at 22 and re-started at 30 (run 2); a04 was made by a02 (link `mother`,
-    ward copied) and is discharged.
+    ward copied) and is discharged. The decision d01 was made on a03's care
+    run 2 at 30.
     """
     return {
         "records__ward": [
@@ -991,11 +875,25 @@ def _spanning_records() -> dict[str, list[dict[str, object]]]:
             _queue_row("c01", 0, "b01", ("patient", "a03", 2), 30),
             _queue_row("c02", 1, "b02", None, 0),
         ],
+        "records__engine__decision": [
+            {
+                **_structural("d01", 0, 30, 30, "engine", None),
+                "prop__lifecycle": "care",
+                "prop__run": 2,
+                "prop__subject": "a03",
+                "ref_kind__subject": "patient",
+                "ref_index__subject": 2,
+            },
+        ],
     }
 
 
 def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
-    """The membership rows; a02 and a03 join b01's holders at one instant (15)."""
+    """The membership rows; a02 and a03 join b01's holders at one instant (15).
+
+    a03 is bound on its care run 2 and a02 output on its care run 1; a03 waits
+    on c01, eligible for ward b01 only.
+    """
     return {
         "membership__ward__capacity__holders": [
             _interval(
@@ -1021,6 +919,12 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                 },
             ),
         ],
+        "membership__patient__roles__bound": [
+            _interval("a03", 30, None, 0, {"elem__lifecycle": "care", "elem__run": 2}),
+        ],
+        "membership__patient__roles__output": [
+            _interval("a02", 15, None, 0, {"elem__lifecycle": "care", "elem__run": 1}),
+        ],
         "membership__patient__presence__claims": [
             _interval("a02", 15, None, 0, {"elem__claim": "care:admitted:occupy"}),
             _interval("a03", 15, 22, 0, {"elem__claim": "care:admitted:occupy"}),
@@ -1031,7 +935,11 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                 30,
                 None,
                 0,
-                {"member__waiter__kind": "patient", "member__waiter__id": "a03"},
+                {
+                    "member__waiter__kind": "patient",
+                    "member__waiter__id": "a03",
+                    "elem__eligible": "b01",
+                },
             ),
         ],
     }
@@ -1069,8 +977,9 @@ def _spanning_history() -> list[dict[str, object]]:
 
 
 def _spanning_extra() -> dict[str, object]:
-    """runtime, pinned_ids (a01 listed with a row, a0f listed with none) and
-    presentation_keys for `ward` alone."""
+    """runtime, pinned_ids (a01 listed with a row, a0f listed with none),
+    presentation_keys for `ward` alone, and the author enum_domains of
+    `engine__queue.serves` and `engine__decision.lifecycle`."""
     return {
         "runtime": {
             "timezone": "UTC",
@@ -1085,6 +994,10 @@ def _spanning_extra() -> dict[str, object]:
                 "key": partition_key(key_space("counter", prefix="W", width=3, start=1))
             },
         },
+        "enum_domains": {
+            "engine__decision": {"lifecycle": enum_options("care")},
+            "engine__queue": {"serves": enum_options("ward")},
+        },
     }
 
 
@@ -1098,8 +1011,13 @@ def build_spanning(dest: Path) -> None:
     occupying state, one record never started (a01) and one re-started (a03);
     `patient`'s made_by origin, its parent link `mother` and a copies map
     beside listed, generated and arrives entries; the unit-capacity `ward`
-    with its queue and holders; `engine__queue` with a fixed reference and an
-    any-kind tracked reference; holders joining at one instant; pinned_ids
+    with its queue and holders; a `roles__bound` row (a03, care run 2) and a
+    `roles__output` row (a02, care run 1); `engine__queue` with a fixed
+    reference, an any-kind tracked reference, `prop__serves` and a waiters
+    `elem__eligible` column carrying `ids_of_kind_in`; `engine__decision`
+    with an any-kind subject, a lifecycle and a run, one row on a03's care
+    run 2; author enum_domains for `engine__queue.serves` and
+    `engine__decision.lifecycle`; holders joining at one instant; pinned_ids
     including a listed id with no row (a0f); presentation_keys for `ward`.
     Deterministic: building twice writes byte-identical base.json and
     identical row sets.
@@ -1107,6 +1025,24 @@ def build_spanning(dest: Path) -> None:
     Args:
         dest: An existing, empty directory.
     """
+    _write_spanning(dest, None)
+
+
+def build_spanning_variant(dest: Path, variant: SpanningVariant) -> None:
+    """Write the spanning fixture's declarations and rows into dest with the
+    variant's defect applied (sidecar transform before writing, database
+    transform after). A defect that changes row counts updates the sidecar's
+    `rows` so only its named clause breaks.
+
+    Args:
+        dest: An existing, empty directory.
+        variant: The negative variant to write.
+    """
+    _write_spanning(dest, variant.defect)
+
+
+def _write_spanning(dest: Path, defect: Defect | None) -> None:
+    """Write the spanning declarations and rows into dest, with `defect` if any."""
     write_emit(
         dest,
         types=_spanning_types(),
@@ -1119,6 +1055,7 @@ def build_spanning(dest: Path) -> None:
         },
         branches=_SPANNING_TRUNK,
         extra=_spanning_extra(),
+        defect=defect,
     )
 
 
@@ -1279,585 +1216,9 @@ def build_membership_intervals(dest: Path) -> None:
     write_emit(dest, tables=tables, branches=_SPANNING_BRANCHES, extra=extra)
 
 
-def build_wrong_version(dest: Path) -> None:
-    """Build the wrong_version fixture into dest.
-
-    An otherwise-valid emit whose base_format_version is not
-    SUPPORTED_BASE_FORMAT_VERSION (UNSUPPORTED_VERSION_SENTINEL instead).
-    open_emit raises UnsupportedBaseFormatVersionError on this fixture.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.close()
-
-    write_emit(
-        dest,
-        tables=[_table_spec("history", "fixed", _HISTORY_COLUMNS, 0)],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-        base_format_version=UNSUPPORTED_VERSION_SENTINEL,
-        schema_valid=False,
-    )
-
-
-def build_c4_wrong_history_type(dest: Path) -> None:
-    """Build the c4_wrong_history_type fixture into dest.
-
-    history col 1 (fork_path) is BIGINT instead of VARCHAR in DuckDB; sidecar
-    edited to match the DuckDB (so C2 passes, C4 fails because the type is wrong).
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-
-    broken_columns = copy.deepcopy(_HISTORY_COLUMNS)
-    broken_columns[0] = {"name": "fork_path", "type": "BIGINT"}
-
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", broken_columns))
-    conn.close()
-
-    write_emit(
-        dest,
-        tables=[_table_spec("history", "fixed", broken_columns, 0)],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-    )
-
-
-def build_c5_prop_missing(dest: Path) -> None:
-    """Build the c5_prop_missing fixture into dest.
-
-    A prop__* column dropped from the records DuckDB table but still declared
-    in the sidecar (itself a well-formed records shape). C2 fails alone: C5's
-    removed catalog re-check no longer sees the sidecar/catalog mismatch --
-    C2's element-wise catalog<->sidecar agreement is the sole catalog carrier.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-
-    db_columns = [c for c in _RECORDS_ACTOR_COLUMNS if c["name"] != "prop__name"]
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", db_columns))
-    conn.close()
-
-    write_emit(
-        dest,
-        tables=[
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 0),
-            _table_spec(
-                "records__actor",
-                "records",
-                _RECORDS_ACTOR_COLUMNS,
-                0,
-                record_kind="actor",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-    )
-
-
-def build_c7_half_null_member(dest: Path) -> None:
-    """Build the c7_half_null_member fixture into dest.
-
-    A membership row where member__doctor__kind is set but member__doctor__id
-    is NULL. C7 fails because the member reference pair is partially populated.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        _create_table_ddl("membership__actor__appointments", _MEMBERSHIP_COLUMNS)
-    )
-
-    # member__doctor__kind is non-NULL but member__doctor__id is NULL
-    conn.execute(
-        "INSERT INTO membership__actor__appointments VALUES (?, ?, ?, NULL, ?, ?, NULL)",
-        [
-            "trunk",
-            "a001",
-            10,
-            "morning",
-            "doctor",  # member__doctor__kind — non-NULL
-            # member__doctor__id — NULL (partial pair)
-        ],
-    )
-    conn.close()
-
-    write_emit(
-        dest,
-        tables=[
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 0),
-            _table_spec(
-                "membership__actor__appointments",
-                "membership",
-                _MEMBERSHIP_COLUMNS,
-                1,
-                record_kind="actor",
-                property_name="appointments",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-    )
-
-
-def build_schema_mismatch(dest: Path) -> None:
-    """Build the schema_mismatch fixture into dest.
-
-    A phantom prop__phantom_column is declared in the sidecar (itself a
-    well-formed records shape -- an unreferenced trailing prop__ column) but
-    absent in the DuckDB records table. C2 fails alone: C5's removed catalog
-    re-check no longer sees the sidecar/catalog mismatch.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    conn.close()
-
-    phantom_columns = copy.deepcopy(_RECORDS_ACTOR_COLUMNS)
-    phantom_columns.append(
-        prop_column(
-            "prop__phantom_column",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-        )
-    )
-    write_emit(
-        dest,
-        tables=[
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 0),
-            _table_spec(
-                "records__actor",
-                "records",
-                phantom_columns,
-                0,
-                record_kind="actor",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-    )
-
-
-def build_history_duplicate_tick(dest: Path) -> None:
-    """Build the history_duplicate_tick fixture into dest.
-
-    history has two rows for the same (fork_path, kind, record_id, property, sim_time).
-    This is an I3 invariant violation but is outside every check, so validate passes.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-
-    for value in ("active", "pending"):
-        conn.execute(
-            "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-            ["trunk", "actor", "a001", "status", 10, value],
-        )
-    conn.close()
-
-    write_emit(
-        dest,
-        tables=[_table_spec("history", "fixed", _HISTORY_COLUMNS, 2)],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-    )
-
-
-def build_refs_dangling(dest: Path) -> None:
-    """Build the refs_dangling fixture into dest.
-
-    A records__actor row has a prop__doctor_id that does not exist in any
-    records__doctor table (its ref_index__doctor_id sibling is likewise
-    dangling -- pair resolution is producer-guaranteed, not conformance-verified).
-    This is a dangling records-prop reference, which is outside every check (C10
-    resolves only membership references; C11 checks the history_tracked flag,
-    not prop reference integrity). validate passes. The tracked prop__name
-    column carries its own unconditional genesis row at a001's
-    created_sim_time=10 -- required so this fixture fails nothing but the
-    dangling-reference boundary it exists to exercise.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-
-    history_rows = _populate_history(conn)  # a001's prop__name genesis row
-
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            "trunk",
-            "a001",
-            10,
-            True,
-            10,  # last_mutation_sim_time
-            0,  # record_index
-            "Alice",
-            "active",
-            "nonexistent_doctor_id",  # dangling reference
-            -1,  # ref_index__doctor_id -- likewise dangling, never verified
-            "patient",
-        ],
-    )
-    conn.close()
-
-    write_emit(
-        dest,
-        tables=[
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, history_rows),
-            _table_spec(
-                "records__actor",
-                "records",
-                _RECORDS_ACTOR_COLUMNS,
-                1,
-                record_kind="actor",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-    )
-
-
-def _c13_records_actor_columns(prop_col: dict[str, object]) -> list[dict[str, object]]:
-    """Build a minimal records__actor column list carrying exactly one prop__ column.
-
-    Shared by the C11/C13 negative fixtures below, which each isolate their
-    defect to a single flagged prop__ column rather than the spanning
-    fixture's four. Carries `record_index` (required on every
-    records-category table) so these C11/C13 negatives fail only the check
-    they are named for, never C5.
-    """
-    return [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-        prop_col,
-    ]
-
-
-def _c13_populate_records_actor(conn: duckdb.DuckDBPyConnection, value: str) -> int:
-    """Insert one records__actor row (a001, created_sim_time=10); return row count."""
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, value],
-    )
-    return 1
-
-
-def _c13_populate_history_name_series(
-    conn: duckdb.DuckDBPyConnection, rows: list[tuple[int, str | None]]
-) -> int:
-    """Insert (sim_time, value) rows for the (actor, a001, name) series."""
-    for sim_time, value in rows:
-        conn.execute(
-            "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-            ["trunk", "actor", "a001", "name", sim_time, value],
-        )
-    return len(rows)
-
-
-def build_c13_broken_pairing(dest: Path) -> None:
-    """Build the c13_broken_pairing fixture into dest.
-
-    prop__name declares history_tracked=True with no paired temporal_class --
-    built via prop_column, then mutated (the constructor cannot express the
-    defect: it requires both attributes together). A genesis history row keeps
-    C11's converse and C13's semantic clause satisfied, so this fails C13's
-    structural clause alone -- the vendored schema does not enforce the pairing
-    (C1 passes).
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    prop_col = prop_column(
-        "prop__name", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    )
-    del prop_col["temporal_class"]
-    columns = _c13_records_actor_columns(prop_col)
-
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", columns))
-    history_rows = _c13_populate_history_name_series(conn, [(10, "Alice")])
-    _c13_populate_records_actor(conn, "Alice")
-    conn.close()
-
-    write_emit(
-        dest,
-        tables=[
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, history_rows),
-            _table_spec("records__actor", "records", columns, 1, record_kind="actor"),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-    )
-
-
-def build_c13_out_of_enum_class(dest: Path) -> None:
-    """Build the c13_out_of_enum_class fixture into dest.
-
-    prop__name declares a temporal_class outside the three-value enum -- built
-    via prop_column, then mutated. Fails C13's enum clause and necessarily C1
-    (the vendored schema enum-constrains the value); written with
-    schema_valid=False since the defect is schema-level. A genesis history row
-    keeps C11's converse and C13's semantic clause satisfied, so the
-    expectation names exactly C1 and C13.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    prop_col = prop_column(
-        "prop__name", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    )
-    prop_col["temporal_class"] = "bogus"
-    columns = _c13_records_actor_columns(prop_col)
-
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", columns))
-    history_rows = _c13_populate_history_name_series(conn, [(10, "Alice")])
-    _c13_populate_records_actor(conn, "Alice")
-    conn.close()
-
-    write_emit(
-        dest,
-        tables=[
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, history_rows),
-            _table_spec("records__actor", "records", columns, 1, record_kind="actor"),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        schema_valid=False,
-    )
-
-
-def build_c13_missing_genesis(dest: Path) -> None:
-    """Build the c13_missing_genesis fixture into dest.
-
-    prop__name is properly paired and tracked; history carries two later rows
-    for (actor, name) but none at a001's own created_sim_time=10. C11's
-    converse still sees rows for the pair (passes); C13's semantic clause
-    fails alone -- no row matches the genesis (kind, record_id, property,
-    created_sim_time) key.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    prop_col = prop_column(
-        "prop__name", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    )
-    columns = _c13_records_actor_columns(prop_col)
-
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", columns))
-    history_rows = _c13_populate_history_name_series(
-        conn, [(20, "Alice-v1"), (30, "Alice")]
-    )
-    _c13_populate_records_actor(conn, "Alice")
-    conn.close()
-
-    write_emit(
-        dest,
-        tables=[
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, history_rows),
-            _table_spec("records__actor", "records", columns, 1, record_kind="actor"),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-    )
-
-
-def build_c11_emptied_series(dest: Path) -> None:
-    """Build the c11_emptied_series fixture into dest.
-
-    prop__name is properly paired and tracked; records__actor has a row but
-    history carries zero rows for (actor, name). C11's converse fails (zero
-    rows on a kind with records rows); C13's genesis clause fails too -- zero
-    rows implies no genesis row.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    prop_col = prop_column(
-        "prop__name", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    )
-    columns = _c13_records_actor_columns(prop_col)
-
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", columns))
-    _c13_populate_records_actor(conn, "Alice")
-    conn.close()
-
-    write_emit(
-        dest,
-        tables=[
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 0),
-            _table_spec("records__actor", "records", columns, 1, record_kind="actor"),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-    )
-
-
-def build_c16_out_of_domain(dest: Path) -> None:
-    """Build the c16_out_of_domain fixture into dest.
-
-    The spanning fixture with one live records__actor prop__status value
-    ('archived') outside the declared enum_domains["actor"]["status"] options
-    (active / discharged / pending). The value is otherwise well-formed
-    (prop__status is slice_only, untracked, and carries no reference), so this
-    fails C16 alone.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    history_rows, actor_rows, doctor_rows, membership_rows = _build_spanning_db(conn)
-    conn.execute(
-        "UPDATE records__actor SET prop__status = 'archived' WHERE record_id = 'a002'"
-    )
-    conn.close()
-
-    tables = _spanning_tables(history_rows, actor_rows, doctor_rows, membership_rows)
-    write_emit(
-        dest,
-        tables=tables,
-        branches=_SPANNING_BRANCHES,
-        extra=_base_extra(),
-    )
-
-
-# ---------------------------------------------------------------------------
-# C5 shape negatives — each isolates one clause of the amended
-# _check_c5_table positional check to records__actor alone.
-# ---------------------------------------------------------------------------
-
-
-def _write_c5_negative(dest: Path, columns: list[dict[str, object]]) -> None:
-    """Shared harness for the C5 shape negatives below.
-
-    Each negative supplies a deliberately mis-shaped records__actor column
-    list; the DuckDB catalog carries the identical (broken) shape so C2 stays
-    silent and only C5's positional check can fail. Zero rows -- the defect
-    is purely structural, so no row data is needed. write_emit's own
-    records-shape assertion is the same net C5 enforces at read time, so it
-    is opted out here via records_shape_valid=False -- the deliberate defect
-    this harness exists to write.
-
-    Args:
-        dest: The emit directory.
-        columns: The (broken) records__actor column list, used for both the
-            DuckDB catalog and the sidecar.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", columns))
-    conn.close()
-
-    write_emit(
-        dest,
-        tables=[
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 0),
-            _table_spec("records__actor", "records", columns, 0, record_kind="actor"),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-        records_shape_valid=False,
-    )
-
-
-def build_c5_missing_record_index(dest: Path) -> None:
-    """Build the c5_missing_record_index fixture into dest.
-
-    record_index is dropped entirely from records__actor; the property block
-    starts one slot early. C5 fails alone.
-    """
-    columns = [c for c in _RECORDS_ACTOR_COLUMNS if c["name"] != "record_index"]
-    _write_c5_negative(dest, columns)
-
-
-def build_c5_misplaced_record_index(dest: Path) -> None:
-    """Build the c5_misplaced_record_index fixture into dest.
-
-    record_index is moved to the end of the column list instead of sitting
-    immediately after the lifecycle prefix. C5 fails alone.
-    """
-    columns = [c for c in _RECORDS_ACTOR_COLUMNS if c["name"] != "record_index"]
-    record_index_col = next(
-        c for c in _RECORDS_ACTOR_COLUMNS if c["name"] == "record_index"
-    )
-    columns.append(record_index_col)
-    _write_c5_negative(dest, columns)
-
-
-def build_c5_prop_without_ref_index(dest: Path) -> None:
-    """Build the c5_prop_without_ref_index fixture into dest.
-
-    The reference-annotated prop__doctor_id column's ref_index__doctor_id
-    sibling is dropped; prop__doctor_id's own `references` annotation is
-    unchanged. C5 fails alone.
-    """
-    columns = [c for c in _RECORDS_ACTOR_COLUMNS if c["name"] != "ref_index__doctor_id"]
-    _write_c5_negative(dest, columns)
-
-
-def build_c5_ref_index_without_reference(dest: Path) -> None:
-    """Build the c5_ref_index_without_reference fixture into dest.
-
-    A ref_index__ column is appended after a non-reference-annotated prop__
-    column (prop__actor_type carries no `references`), so it has no
-    reference-annotated predecessor to pair with. C5 fails alone.
-    """
-    columns = copy.deepcopy(_RECORDS_ACTOR_COLUMNS)
-    columns.append(identity_column("ref_index__actor_type", "BIGINT"))
-    _write_c5_negative(dest, columns)
-
-
-def build_c5_ref_index_wrong_type(dest: Path) -> None:
-    """Build the c5_ref_index_wrong_type fixture into dest.
-
-    ref_index__doctor_id is declared VARCHAR instead of the pinned BIGINT.
-    C5 fails alone.
-    """
-    columns = copy.deepcopy(_RECORDS_ACTOR_COLUMNS)
-    for col in columns:
-        if col["name"] == "ref_index__doctor_id":
-            col["type"] = "VARCHAR"
-    _write_c5_negative(dest, columns)
-
-
-# ---------------------------------------------------------------------------
-# Top-level: build all fixtures
-# ---------------------------------------------------------------------------
-
-_BUILDERS: dict[str, Callable[[Path], None]] = {
-    "spanning": build_spanning,
-    "history_series": build_history_series,
-    "membership_intervals": build_membership_intervals,
-    "wrong_version": build_wrong_version,
-    "c4_wrong_history_type": build_c4_wrong_history_type,
-    "c5_prop_missing": build_c5_prop_missing,
-    "c7_half_null_member": build_c7_half_null_member,
-    "schema_mismatch": build_schema_mismatch,
-    "history_duplicate_tick": build_history_duplicate_tick,
-    "refs_dangling": build_refs_dangling,
-    "c16_out_of_domain": build_c16_out_of_domain,
-    "c13_broken_pairing": build_c13_broken_pairing,
-    "c13_out_of_enum_class": build_c13_out_of_enum_class,
-    "c13_missing_genesis": build_c13_missing_genesis,
-    "c11_emptied_series": build_c11_emptied_series,
-    "c5_missing_record_index": build_c5_missing_record_index,
-    "c5_misplaced_record_index": build_c5_misplaced_record_index,
-    "c5_prop_without_ref_index": build_c5_prop_without_ref_index,
-    "c5_ref_index_without_reference": build_c5_ref_index_without_reference,
-    "c5_ref_index_wrong_type": build_c5_ref_index_wrong_type,
-}
-
-
 def build_all_fixtures(root: Path) -> dict[str, Path]:
-    """Build every fixture into subdirectories of root.
+    """Build the spanning fixture ("spanning") and every SPANNING_VARIANTS entry
+    (by defect name) into subdirectories of root.
 
     Args:
         root: Parent directory; each fixture gets its own named subdirectory.
@@ -1866,10 +1227,13 @@ def build_all_fixtures(root: Path) -> dict[str, Path]:
         A mapping of {fixture_name: fixture_path} for all built fixtures.
     """
     root.mkdir(parents=True, exist_ok=True)
-    result: dict[str, Path] = {}
-    for name, builder in _BUILDERS.items():
-        fixture_path = root / name
+    spanning = root / "spanning"
+    spanning.mkdir()
+    build_spanning(spanning)
+    result = {"spanning": spanning}
+    for variant in SPANNING_VARIANTS:
+        fixture_path = root / variant.defect.name
         fixture_path.mkdir()
-        builder(fixture_path)
-        result[name] = fixture_path
+        build_spanning_variant(fixture_path, variant)
+        result[variant.defect.name] = fixture_path
     return result

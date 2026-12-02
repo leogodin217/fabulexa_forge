@@ -197,12 +197,11 @@ def test_c11_positive_tracked_col_with_history_row_passes(tmp_path: Path) -> Non
     assert result.messages == ()
 
 
-def test_c11_skip_no_history_tracked_flags(tmp_path: Path) -> None:
-    """C11 skips when no records-category prop__ column carries history_tracked."""
+def test_c11_no_skip_guard_without_history_tracked_flags(tmp_path: Path) -> None:
+    """C11 has no skip guard: a history row whose prop__ column lacks
+    history_tracked fails the forward clause, with no skip recorded."""
     from fabulexa_forge.reader.conformance import run_check
 
-    # prop_history_tracked=None → omit the field → predates the attribute → skip
-    # Even with history rows, C11 skips because no prop__ column has history_tracked set
     emit_dir = _write_patient_emit(
         tmp_path,
         history_tracked=True,
@@ -212,8 +211,9 @@ def test_c11_skip_no_history_tracked_flags(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         result = run_check(emit, "C11")
-    assert result.passed, f"C11 should pass (skip); messages={result.messages}"
-    assert len(result.skips) > 0
+    assert not result.passed
+    assert any("status" in m for m in result.messages), str(result.messages)
+    assert result.skips == ()
 
 
 def test_c11_negative_absent_prop_column(tmp_path: Path) -> None:
