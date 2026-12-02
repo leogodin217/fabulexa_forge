@@ -684,6 +684,16 @@ dimensional:
 """
 
 
+def spanning_dimensional_config_text() -> str:
+    """The spanning dimensional export config as YAML text (the module docstring
+    describes it); `spanning_dimensional_config()` validates this text.
+
+    Returns:
+        The `mode: dimensional` config YAML, `keys` block included.
+    """
+    return _SPANNING_DIMENSIONAL_CONFIG
+
+
 def spanning_dimensional_config() -> ExportConfig:
     """The spanning dimensional export config (see the module docstring).
 
@@ -694,4 +704,6 @@ def spanning_dimensional_config() -> ExportConfig:
     Returns:
         The validated `mode: dimensional` ExportConfig, `keys` block included.
     """
-    return ExportConfig.model_validate(yaml.safe_load(_SPANNING_DIMENSIONAL_CONFIG))
+    return ExportConfig.model_validate(
+        yaml.safe_load(spanning_dimensional_config_text())
+    )

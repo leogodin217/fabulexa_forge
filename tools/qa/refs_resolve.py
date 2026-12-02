@@ -17,7 +17,7 @@ elects for the target's source population — overridable per edge by
 it is whichever of the target's columns declares `from: <that surface>`, and
 it is frequently not `id` (`dim_patient` calls it `patient_id`). This script
 therefore resolves the surface the way the exporter does (target_key wins;
-else the election inherited from the target dim's population set; else
+else the `keys:` entry for the target dim's source kind; else
 `record_id`) and reads the key column name out of the config rather than
 assuming either.
 
@@ -84,48 +84,22 @@ def dimensional_fk_maps(cfg: dict) -> list[tuple[str, str, dict]]:
     return out
 
 
-def elected_surface(cfg: dict, target_decl: dict) -> tuple[str | None, str | None]:
-    """Resolve the identity surface `target_decl`'s population set elects.
+def elected_surface(cfg: dict, kind: str) -> str:
+    """The identity surface the config's `keys` block elects for `kind`.
 
-    Mirrors the exporter's inheritance rule (key-election.md): no `keys:`
-    entry for the kind -> record_id; a scalar election -> that surface for
-    every population of the kind; a per-sub-type map -> resolved over the
-    dim's own sub-type population set (its `prop__<kind>_type` filter),
-    unlisted sub-types defaulting to record_id.
+    The scalar `keys` entry for the kind, else `record_id` (key-election.md's
+    inheritance rule; the grammar admits only scalar entries).
+    `resolve_target_key` calls it with the target table's `source.kind` when
+    the FK carries no `target_key`.
+
+    Args:
+        cfg: The parsed export config.
+        kind: The destination table's source kind.
 
     Returns:
-        (surface, None) when one coherent surface resolves, or (None, reason)
-        when this checker cannot know it (no filter to name the population
-        set, or the set elects differing surfaces). A reason is never a data
-        defect.
+        `record_id`, `record_index` or `presentation_id`.
     """
-    source = target_decl.get("source") or {}
-    kind = source.get("kind")
-    election = (cfg.get("keys") or {}).get(kind)
-    if election is None:
-        return _DEFAULT_SURFACE, None
-    if isinstance(election, str):
-        return election, None
-    # Per-sub-type map: the surface depends on which sub-types the dim holds.
-    discriminator = f"prop__{kind}_type"
-    sub_types = (source.get("filter") or {}).get(discriminator)
-    if sub_types is None:
-        return None, (
-            f"kind {kind!r} carries a per-sub-type `keys:` election but the"
-            f" target dim declares no {discriminator} filter, so its population"
-            " set (and elected surface) is unknown to this checker"
-        )
-    if not isinstance(sub_types, list):
-        sub_types = [sub_types]
-    resolved = {s: election.get(s, _DEFAULT_SURFACE) for s in sub_types}
-    surfaces = set(resolved.values())
-    if len(surfaces) > 1:
-        pairs = ", ".join(f"{s}={v}" for s, v in sorted(resolved.items()))
-        return None, (
-            f"target dim's population set for kind {kind!r} elects differing"
-            f" surfaces ({pairs}); nothing coherent to inherit"
-        )
-    return surfaces.pop(), None
+    return (cfg.get("keys") or {}).get(kind, _DEFAULT_SURFACE)
 
 
 def resolve_target_key(
@@ -145,11 +119,9 @@ def resolve_target_key(
             f"target table {target!r} is not declared in this config, so its key"
             " column is unknown"
         )
-    surface = fk_decl.get("target_key")
-    if surface is None:
-        surface, reason = elected_surface(cfg, tables_by_name[target])
-        if surface is None:
-            return None, reason
+    surface = fk_decl.get("target_key") or elected_surface(
+        cfg, tables_by_name[target]["source"]["kind"]
+    )
     keys = [
         col["name"]
         for col in tables_by_name[target]["columns"]

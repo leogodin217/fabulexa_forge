@@ -51,6 +51,6 @@ phases:
           - "tests/test_cli_init.py"
           - "tests/port_ledger.yaml"
   2:
-    status: pending
+    status: complete
     name: "QA gates on format 15"
     demo: "docs/sprints/dimensional-init-and-gates/demos/phase_2_qa_gates.py"
