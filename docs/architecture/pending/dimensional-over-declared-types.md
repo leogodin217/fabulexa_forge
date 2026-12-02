@@ -339,12 +339,19 @@ identity columns as follows:
 | `slice_only` | dropped, as any `slice_only` column | verbatim (every read of it is refused: § Contract-added columns) | re-derived from the verbatim pair, as for a fixed reference today (every read of it is refused likewise) |
 | `tracked` | the as-of history value's text after its first colon, cast to the column type | the as-of history value's text before its first colon | re-derived from the split pair |
 
-A `NULL` as-of value gives `NULL` in all three. `ref_index__<name>` is re-derived
+A `NULL` as-of value gives `NULL` in all three, and so does a value with no colon
+(a corrupted one: the split is total, as the cast of a tracked value is).
+`ref_index__<name>` is re-derived
 against the truncated spine of the kind the row's `ref_kind__<name>` names: the
 `record_index` of the row of `records__<k>` (created at or before T, on the sole
 branch) whose `record_id` is the `prop__<name>` value, where `k` is the row's kind
 value and ranges over the column's `references_kinds`; `NULL` when no such row exists
-or the kind value is `NULL`. An empty `references_kinds` gives a typed `NULL`. The
+or the kind value is `NULL`. An empty `references_kinds` gives a typed `NULL`. Every
+kind a reference names, fixed or any-kind, has a records table at every slice
+(contract § Required tables, § References), so the re-derivation always joins; the
+format-13 branch that projected a typed `NULL` for a fixed reference whose target
+table was absent is retired with this change, as is the recorded trail's branch for
+an emit with no `history` table. The
 truncated sidecar view is unchanged: it already drops only `slice_only` `prop__`
 columns.
 
@@ -499,7 +506,7 @@ port removes that read: a config projecting, filtering on or keying on such a
 | Column on an `scd: type2` table | Per-version value |
 |---|---|
 | tracked fixed reference `prop__<name>` | the history value: the target id, as today |
-| tracked any-kind reference `prop__<name>` | the id portion of the history value — the text after its first colon — so a version row carries the same form as the records column (source-class-blind rendering) |
+| tracked any-kind reference `prop__<name>` | the id portion of the history value — the text after its first colon, `NULL` for a value with no colon — so a version row carries the same form as the records column (source-class-blind rendering); the split is the truncated tape's, one shared helper |
 | `ref_index__<name>` or `ref_kind__<name>` whose sibling is tracked | refused (`Scd2TrackedSiblingRefused`): history carries no per-version value for it, and a per-record read would stamp the slice value on every version |
 | `ref_index__<name>` or `ref_kind__<name>` whose sibling is untracked | per record, as any untracked source |
 
@@ -898,8 +905,22 @@ def find_reference_paths(
     """
 
 
+class HopHint(Protocol):
+    """An object hint entry: the structural shape of the config's `PathHop`.
+
+    Derivations never import config, so the hint is typed by shape; `PathHop`
+    satisfies it without conversion.
+    """
+
+    @property
+    def column(self) -> str: ...
+
+    @property
+    def kind(self) -> str: ...
+
+
 def resolve_path_hint(
-    path_hint: "Sequence[str | PathHop]",
+    path_hint: "Sequence[str | HopHint]",
     from_kind: str,
     destination_kind: str | None,
     sidecar: "Sidecar",
@@ -910,8 +931,8 @@ def resolve_path_hint(
     A string entry naming a fixed reference column hops to its `references`. A
     string entry naming an any-kind column is admitted only as the last entry and
     only when `destination_kind` is given; it hops to `destination_kind`, which
-    must be in the column's `references_kinds`. A `PathHop` names an any-kind
-    column and one of its `references_kinds`.
+    must be in the column's `references_kinds`. An object entry (`PathHop`) names
+    an any-kind column and one of its `references_kinds`.
 
     Args:
         path_hint: The ordered hint entries.
@@ -935,7 +956,6 @@ def resolve_path_hint(
 
 
 def build_reference_path_sql(
-    sidecar: "Sidecar",
     fork_path: str,
     anchor_kind: str,
     hops: "Sequence[ReferenceHop]",
@@ -946,10 +966,10 @@ def build_reference_path_sql(
     Chains one LEFT JOIN per hop, each keyed on the target's `record_id` and, for
     an any-kind hop, on the previous row's kind column equalling the hop's target
     kind. Fan-out-free; an anchor whose chain breaks resolves NULL. The zero-hop
-    case projects off the anchor's own row.
+    case projects off the anchor's own row. Each hop carries its column and
+    kind column, so no sidecar read is needed.
 
     Args:
-        sidecar: The open emit's sidecar.
         fork_path: The sole branch.
         anchor_kind: The kind the chain starts from.
         hops: The resolved hops; empty for the zero-hop case.
@@ -1212,7 +1232,7 @@ New or changed rules; every other rule of the mode is unchanged.
 | `MembershipEdgeResolvable` | The table is found by `(record_kind, property)` with the edge form's owner kind; `member_field` resolves among the reference fields; the edge form's member kind (§ Locating membership tables) is in `member__<f>__kind`'s `references_kinds` | `"membership FK '{table}.{column}' is unresolvable: kind '{kind}' is not a declared member kind of '{membership_table}.member__{f}__kind' ({declared})"` and the existing messages |
 | `PredicateValueDeclared` (notice, replaces `DiscriminatorValueObserved`) | § Domain notice; the selection spine's source and streaming checks emit the same code (Decision 18) | notice `predicate-value-outside-domain`: `"table '{table}': {column} value '{value}' is outside the declared domain of '{kind}'; the table will be empty"` / `"…; it contributes no rows"` |
 | `Scd2TrackedSiblingRefused` | A column on an `scd: type2` table any of whose value reads is `ref_index__<name>` or `ref_kind__<name>` whose sibling `prop__<name>` is history-tracked. The reads are those of `SliceOnlyColumnRefused`'s surface that a type-2 table admits: `from`, the `derived` value renderings (`value_map`, `timestamp`, `date_parse`, `decimal`, `json_precision`) and `date_ref`; `correlation`, `derived: elapsed` and `derived: ordinal` never reach it, because `Scd2ColumnModeSupported` refuses them on a type-2 table first. Raises `ExportError` at validation, before any SQL; runs in the per-column loop after `Scd2ColumnModeSupported` | `"column '{name}' on table '{table}': {source} is the identity sibling of tracked property '{prop}' and has no per-version value on an scd: type2 table; project '{prop}' here, or read {source} on a type-1 dimension or a records fact"` |
-| `SliceOnlyColumnRefused` | As today, and also refuses every read of `ref_kind__<name>` or `ref_index__<name>` (a value source, a filter key, a `key` column) whose sibling `prop__<name>` is `slice_only` (Decision 20) | today's message, naming the identity column and its `slice_only` sibling |
+| `SliceOnlyColumnRefused` | As today, and also refuses every read of `ref_kind__<name>` or `ref_index__<name>` (a value source or a filter key; a `key` entry names an output column, refused through that column's own value read) whose sibling `prop__<name>` is `slice_only` (Decision 20) | today's message, naming the identity column and its `slice_only` sibling |
 | `KeyColumnsStable` | The windowing reading above (`ref_kind__` and `ref_index__` by their sibling's class, `join_index`, set-once identity columns, FKs into narrowed populations) | unchanged form: names the table, column and varying source |
 
 ## Claims
@@ -1247,8 +1267,8 @@ Every rule above that a test can decide.
 21. In every export of the spanning fixture's config, every non-`NULL` FK value is a key value of its destination dimension (full export, DuckDB and CSV).
 22. Under a compile over the truncated tape at a horizon, every non-`NULL` FK value is a key of the destination's rows at that horizon, through a fixed and through an any-kind edge.
 23. The elected-key guard checks the destination kind's whole identity relation for an FK into a filtered dimension, as for an unfiltered one (Decision 22): an emit whose elected key is duplicated only on records outside the dimension's `filter` still raises `ElectedKeyDuplicate` on that FK.
-24. The truncated records relation of a kind with an any-kind reference projects `ref_kind__<name>` verbatim beside a `constant` sibling, and its `ref_index__<name>` is the `record_index` of the target in the kind the row names, `NULL` when that target was created after T.
-25. Beside a tracked any-kind reference, the truncated relation at T splits the as-of history value: `ref_kind__` the text before the first colon, `prop__` the text after; all three `NULL` for a `NULL` value.
+24. The truncated records relation of a kind with an any-kind reference projects `ref_kind__<name>` verbatim beside a `constant` sibling, and its `ref_index__<name>` is the `record_index` of the target in the kind the row names, `NULL` when that target has no row on the truncated spine (created after T: non-conformant input, which the re-derivation answers totally).
+25. Beside a tracked any-kind reference, the truncated relation at T splits the as-of history value: `ref_kind__` the text before the first colon, `prop__` the text after; all three `NULL` for a `NULL` value or a value with no colon.
 26. A windowed export of the spanning fixture (which carries an any-kind reference) over at least two windows completes without error, and at each horizon the engine kind's truncated records relation carries `ref_kind__<name>`.
 
 **Membership (§ Membership grain identity and order; § Locating membership tables)**
@@ -1276,7 +1296,7 @@ Every rule above that a test can decide.
 41. On a type-2 table, a tracked any-kind reference reads per version as the id portion of its history value, equal to its records-column form on the current version.
 42. On a type-2 table, a column reading `ref_index__<p>` or `ref_kind__<p>` (through `from`, a `derived` value rendering such as `value_map`, or `date_ref`) with a tracked sibling raises `ExportError` (`Scd2TrackedSiblingRefused`) before any SQL, naming the table, the column and the sibling and stating the remedy; with an untracked sibling it reads per record.
 43. `ref_kind__<p>` or `ref_index__<p>` in a `key` is admitted when its sibling is `constant` and refused when its sibling is tracked.
-44. `from:`, a filter key or a `key` entry naming `ref_kind__<p>` or `ref_index__<p>` is refused by `SliceOnlyColumnRefused` when its sibling is `slice_only`, naming both columns; on a fixed reference as on an any-kind one.
+44. `from:` or a filter key naming `ref_kind__<p>` or `ref_index__<p>` is refused by `SliceOnlyColumnRefused` when its sibling is `slice_only`, naming both columns, and so is a `key` column reading one; on a fixed reference as on an any-kind one.
 45. `origin`, `origin_number` and `record_index` in a records `key` are admitted; `join_index` in a membership `key` is admitted.
 46. An FK into a records dimension filtered on `constant` columns or `origin` is horizon-invariant; into one filtered on a tracked column or on `active`, or into a non-records grain dimension, it varies — refused in a `key`, and its table delivered `upsert`.
 
