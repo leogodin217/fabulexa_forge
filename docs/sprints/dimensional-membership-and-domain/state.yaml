@@ -2,7 +2,7 @@ sprint: dimensional-membership-and-domain
 parent_branch: base-format-15
 baseline_sha: c6f0d1ab61da06a5b1e63ad7b82b899b9c505e29
 started: 2026-12-02
-current_phase: 2
+current_phase: 3
 capabilities:
   - dimensional: [membership-grain-join-index, membership-locator, member-kind-check, domain-notice, contract-added-columns-presentation]
   - derivations: [membership-edge-over-table-spec]
@@ -42,7 +42,7 @@ phases:
           - "tests/exporters/dimensional/test_spanning_fixture.py"
           - "tests/exporters/dimensional/test_contract_columns.py"
   2:
-    status: pending
+    status: complete
     name: "Membership identity and the one locator"
     demo: "docs/sprints/dimensional-membership-and-domain/demos/phase_2_membership.py"
     steps:

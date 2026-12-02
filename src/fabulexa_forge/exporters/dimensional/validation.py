@@ -52,7 +52,10 @@ from fabulexa_forge.errors import (
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.dimensional.columns import resolve_date_ref_source
-from fabulexa_forge.exporters.dimensional.fk import check_fk_target_is_dim
+from fabulexa_forge.exporters.dimensional.fk import (
+    check_fk_target_is_dim,
+    find_membership_table,
+)
 from fabulexa_forge.exporters.dimensional.populations import resolve_fk_surface
 from fabulexa_forge.exporters.election import check_surface_declared, resolve_election
 from fabulexa_forge.exporters.notices import Notice
@@ -136,21 +139,20 @@ _TIMESTAMP_SOURCES_BY_GRAIN: dict[str, frozenset[str]] = {
 
 
 def _resolve_source_table_name(source: "SourceDecl") -> str:
-    """Return the expected sidecar table name for a source declaration.
+    """Return the sidecar table name a records or history source reads.
+
+    A membership grain's table is located by its sidecar entry instead
+    (`find_membership_table`, in `check_source_table_exists`).
 
     Args:
-        source: The grain source binding.
+        source: A records, history_point or history_interval grain source.
 
     Returns:
         The DuckDB table name this source maps to.
     """
-    grain = source.grain
-    if grain == "records":
+    if source.grain == "records":
         return f"records__{source.kind}"
-    if grain in ("history_point", "history_interval"):
-        return "history"
-    # membership
-    return f"membership__{source.kind}__{source.property}"
+    return "history"
 
 
 def _grain_projectable_surface(
@@ -198,21 +200,27 @@ def _grain_projectable_surface(
 
 
 def check_source_table_exists(
-    source: "SourceDecl",
+    table_decl: "TableDecl",
     sidecar: "Sidecar",
 ) -> str:
     """Enforce SourceTableExists: the grain's DuckDB table is in the sidecar.
 
     Args:
-        source: The grain source binding.
+        table_decl: The output table declaration (its grain source).
         sidecar: The open emit's sidecar.
 
     Returns:
         The resolved DuckDB table name.
 
     Raises:
-        ExportError: The expected source table is not in the sidecar.
+        ExportError: The expected source table is not in the sidecar
+            (MembershipEdgeResolvable for a membership grain).
     """
+    source = table_decl.source
+    if source.grain == "membership":
+        return find_membership_table(
+            sidecar, source.kind, source.property, table_decl.name
+        ).name
     table_name = _resolve_source_table_name(source)
     known = {t.name for t in sidecar.tables()}
     if table_name not in known:
@@ -1221,7 +1229,7 @@ def validate_table(
 
     # --- Table-level rules (always) ---
     check_excluded_kind_not_sourced(table_decl, config)
-    source_table_name = check_source_table_exists(source, sidecar)
+    source_table_name = check_source_table_exists(table_decl, sidecar)
     check_excluded_table_not_sourced(table_decl, source_table_name, config)
     check_key_columns_declared(table_decl)
     check_discriminator_value_observed(source, sidecar, notice_sink)

@@ -22,7 +22,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Mapping
 
 if TYPE_CHECKING:
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
 from fabulexa_forge._sql import render_predicate_condition
 from fabulexa_forge.errors import ExportError
@@ -274,65 +274,49 @@ def build_reference_path_sql(
 
 
 def build_membership_edge_sql(
-    sidecar: "Sidecar",
     fork_path: str,
-    owner_kind: str,
-    property_name: str,
+    membership: "TableSpec",
     member_field: str,
     member_kind: str,
     where_predicate: Mapping[str, str | list[str]],
 ) -> str:
-    """Build the membership-edge derivation SELECT.
+    """The membership-edge relation over a located membership table.
 
-    Reproduces today's LEFT JOIN over the membership table, narrowing by
-    member__<field>__kind = member_kind (the interpretive act that keeps
-    this out of the faithful membership relation). Projects record_id (owner)
-    and member__<field>__id as resolved. Not fan-out-free: an owner matching
-    several member rows yields several result rows, and a list-valued
-    predicate can admit more of them than a scalar — narrowing is the
-    author's responsibility via where_predicate.
+    The table is the entry `find_membership_table` returned; its name and
+    column types are read from it. Narrows by member__<field>__kind =
+    member_kind (the interpretive act that keeps this out of the faithful
+    membership relation). Projects record_id (owner) and member__<field>__id
+    as resolved. Not fan-out-free: an owner matching several member rows
+    yields several result rows, and a list-valued predicate can admit more of
+    them than a scalar — narrowing is the author's responsibility via
+    where_predicate.
 
     Args:
-        sidecar: The open emit's sidecar (column types for literal rendering).
-        fork_path: The sole branch, from require_single_branch.
-        owner_kind: The membership owner's record kind.
-        property_name: The collection-struct property naming the membership table.
-        member_field: The member field name (the <f> in member__<f>__id).
-        member_kind: The target member record kind to narrow on.
-        where_predicate: Element column -> required value or list of
-            alternatives; an empty mapping applies no narrowing.
+        fork_path: The sole branch.
+        membership: The located membership table entry.
+        member_field: The reference field `<f>`.
+        member_kind: The member kind to narrow on.
+        where_predicate: Element column -> value or list of alternatives; an
+            empty mapping applies no narrowing.
 
     Returns:
-        A complete SELECT producing (record_id, resolved) — record_id is the owner,
-        resolved is member__<field>__id.
+        A complete SELECT producing (record_id, resolved).
 
     Raises:
-        ExportError: the membership table, member_field, or a predicate column
-            is unresolvable, or a predicate column's sidecar type is not one
-            the shared typed-literal renderer recognizes (§ Consolidating
-            the literal renderers).
+        ExportError: `member__<f>__id` or a predicate column is absent from the
+            entry, or a predicate column's type is not one the typed-literal
+            renderer recognizes.
     """
-    from fabulexa_forge.reader.errors import TableNotFoundError
-
-    mem_table = f"membership__{owner_kind}__{property_name}"
+    mem_table = membership.name
     id_col = f"member__{member_field}__id"
     kind_col = f"member__{member_field}__kind"
 
-    # Verify member_field columns exist
-    try:
-        cols = sidecar.columns(mem_table)
-    except TableNotFoundError:
-        raise ExportError(
-            f"membership-edge derivation: table '{mem_table}' not found in emit"
-        )
-
-    col_names = {c.name for c in cols}
-    if id_col not in col_names:
+    col_types: dict[str, str] = {c.name: c.type for c in membership.columns}
+    if id_col not in col_types:
         raise ExportError(
             f"membership-edge derivation: '{id_col}' not found on '{mem_table}'"
         )
 
-    col_types: dict[str, str] = {c.name: c.type for c in cols}
     escaped_fp = fork_path.replace("'", "''")
 
     conditions: list[str] = [

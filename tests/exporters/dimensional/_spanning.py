@@ -98,7 +98,7 @@ _FULFILMENT = LifecycleDecl(
 )
 
 
-def _constant(name: str, duckdb_type: str) -> dict[str, object]:
+def constant_property(name: str, duckdb_type: str) -> dict[str, object]:
     """An untracked, constant-class author property column."""
     return prop_column(
         f"prop__{name}", duckdb_type, history_tracked=False, temporal_class="constant"
@@ -115,7 +115,7 @@ def _spanning_types() -> tuple[TypeDecl, ...]:
             OriginDecl("listed", "listed"),
             OriginDecl("arrives:signup", "arrives", name="signup"),
         ),
-        properties=(_constant("segment", "VARCHAR"),),
+        properties=(constant_property("segment", "VARCHAR"),),
         lifecycles=("loyalty",),
         element_columns=roles,
     )
@@ -126,7 +126,7 @@ def _spanning_types() -> tuple[TypeDecl, ...]:
             OriginDecl("listed", "listed"),
             OriginDecl("arrives:agency", "arrives", name="agency"),
         ),
-        properties=(_constant("name", "VARCHAR"),),
+        properties=(constant_property("name", "VARCHAR"),),
         capacity="units",
         queue={"discipline": "fifo", "on_full": "queue"},
         element_columns={
@@ -140,7 +140,7 @@ def _spanning_types() -> tuple[TypeDecl, ...]:
         name="depot",
         role="dimension",
         origins=(OriginDecl("listed", "listed"),),
-        properties=(_constant("name", "VARCHAR"),),
+        properties=(constant_property("name", "VARCHAR"),),
         capacity="booking",
         element_columns={
             "booking__free_list": (
@@ -194,8 +194,8 @@ def _spanning_engine_kinds() -> tuple[EngineKindDecl, ...]:
         role="fact",
         description="A decision made on a record's lifecycle run",
         columns=(
-            _constant("lifecycle", "VARCHAR"),
-            _constant("run", "BIGINT"),
+            constant_property("lifecycle", "VARCHAR"),
+            constant_property("run", "BIGINT"),
             *any_kind_reference_columns(
                 "subject",
                 ("customer", "order"),

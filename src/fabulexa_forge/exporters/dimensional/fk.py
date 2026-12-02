@@ -3,10 +3,11 @@
 Builds JOIN SQL fragments for two edge types:
   - via: reference  — transitive equality joins along prop__<x> columns that
                       carry a `references` annotation in the sidecar. Multi-hop.
-  - via: membership — locate the membership__<kind>__<property> table for the
-                      anchor kind, join on record_id + the where predicate,
-                      project member__<member_field>__id whose kind = dim's
-                      source kind.
+  - via: membership — locate the owner kind's membership table by its sidecar
+                      entry (`find_membership_table`), refuse a member kind
+                      its reference field never declares, join on record_id
+                      + the where predicate, project member__<member_field>__id
+                      whose kind = dim's source kind.
 
 `check_fk_slice_only` enforces SliceOnlyColumnRefused over the traversed hop
 chain (and, for point-in-time membership FKs, the as_of column) — called from
@@ -20,13 +21,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from fabulexa_forge.config.models import (
         ColumnDecl,
         DimensionalConfig,
         KeySurface,
         TableDecl,
     )
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
 from fabulexa_forge._sql import render_predicate_condition
 from fabulexa_forge.derivations.reference_resolution import (
@@ -45,7 +48,6 @@ from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
     slice_only_refusal_message,
 )
-from fabulexa_forge.reader.errors import TableNotFoundError
 
 # ---------------------------------------------------------------------------
 # FK surface dispatch (shared by all four builders)
@@ -241,80 +243,138 @@ def build_reference_fk_expr(
 # ---------------------------------------------------------------------------
 
 
-def _find_membership_table(
-    anchor_kind: str,
-    property_hint: str | None,
+def find_membership_table(
     sidecar: "Sidecar",
-    table_decl: "TableDecl",
-    col_decl: "ColumnDecl",
-) -> "tuple[str, str]":
-    """Locate the membership__<anchor_kind>__<property> table for an FK.
+    owner_kind: str,
+    property_name: str | None,
+    context_label: str,
+) -> "TableSpec":
+    """The membership table an edge or grain over `owner_kind` reads.
 
-    When property_hint is given, use it directly; otherwise infer from the
-    single collection-struct property owned by anchor_kind.
+    Selected by the sidecar entry's `category` ("membership"), `record_kind`
+    (== owner_kind) and `property` (== property_name), never by table-name
+    matching. The membership grain's source and every membership FK form call
+    it; the owner kind is the edge form's (the anchor kind for `via:
+    membership` on a records, history or membership grain; the destination
+    kind for the point-in-time `as_of` form).
 
     Args:
-        anchor_kind: The anchor grain's record kind.
-        property_hint: FK's property field, or None when to be inferred.
         sidecar: The open emit's sidecar.
-        table_decl: The output table declaration (for error messages).
-        col_decl: The FK column declaration (for error messages).
+        owner_kind: The owning kind.
+        property_name: The collection property, or None to take the kind's sole
+            collection.
+        context_label: `table.column` (or `table` for a grain), for messages.
 
     Returns:
-        (table_name, property_name) — resolved membership table name and property.
+        The membership table's entry.
 
     Raises:
-        ExportError: MembershipEdgeResolvable — the table cannot be resolved uniquely.
+        ExportError: MembershipEdgeResolvable — no entry for the pair; or
+            `property_name` is None and the kind owns no collection or several
+            (the message lists them).
     """
-    prefix = f"membership__{anchor_kind}__"
-    matching: list[str] = []
-    for t in sidecar.tables():
-        if t.name.startswith(prefix):
-            matching.append(t.name)
-
-    if property_hint is not None:
-        expected = f"{prefix}{property_hint}"
-        if expected not in matching:
-            raise ExportError(
-                f"membership FK '{table_decl.name}.{col_decl.name}' is unresolvable:"
-                f" table '{expected}' not found in emit"
-            )
-        return expected, property_hint
-
-    if not matching:
+    owned = [
+        t
+        for t in sidecar.tables()
+        if t.category == "membership" and t.record_kind == owner_kind
+    ]
+    if property_name is not None:
+        for table in owned:
+            if table.property == property_name:
+                return table
         raise ExportError(
-            f"membership FK '{table_decl.name}.{col_decl.name}' is unresolvable:"
-            f" no membership table for kind '{anchor_kind}' found in emit"
+            f"membership '{context_label}' is unresolvable: kind '{owner_kind}'"
+            f" owns no collection '{property_name}' in emit"
         )
-    if len(matching) > 1:
+    if not owned:
         raise ExportError(
-            f"membership FK '{table_decl.name}.{col_decl.name}' is unresolvable:"
-            f" kind '{anchor_kind}' owns multiple collection-struct properties"
-            f" {[t[len(prefix) :] for t in matching]};"
+            f"membership '{context_label}' is unresolvable: kind '{owner_kind}'"
+            " owns no collection in emit"
+        )
+    if len(owned) > 1:
+        raise ExportError(
+            f"membership '{context_label}' is unresolvable: kind '{owner_kind}'"
+            f" owns several collections {[t.property for t in owned]};"
             " supply 'property' to disambiguate"
         )
-    prop_name = matching[0][len(prefix) :]
-    return matching[0], prop_name
+    return owned[0]
+
+
+def check_member_kind_declared(
+    membership: "TableSpec",
+    member_field: str,
+    member_kind: str,
+    context_label: str,
+) -> None:
+    """Refuse a membership edge whose member kind can never be a member.
+
+    Called by every membership FK form after the member field resolves,
+    before any SQL is built; reads only the sidecar entry.
+
+    Args:
+        membership: The edge's membership table entry.
+        member_field: The reference field `<f>`.
+        member_kind: The kind the edge needs as member: the fk destination
+            dim's source kind, or for the point-in-time form the terminal kind
+            of `member_path` (the anchor kind when it is empty).
+        context_label: `table.column`, for error messages.
+
+    Raises:
+        ExportError: MembershipEdgeResolvable — `member_kind` is not in the
+            `references_kinds` of `member__<f>__kind`.
+    """
+    kind_col = f"member__{member_field}__kind"
+    declared = next(
+        c.references_kinds for c in membership.columns if c.name == kind_col
+    )
+    assert declared is not None
+    if member_kind not in declared:
+        raise ExportError(
+            f"membership FK '{context_label}' is unresolvable: kind"
+            f" '{member_kind}' is not a declared member kind of"
+            f" '{membership.name}.{kind_col}' ({', '.join(declared)})"
+        )
+
+
+def _reference_fields(membership: "TableSpec") -> list[str]:
+    """The reference fields of a membership table, in column order.
+
+    A field `<f>` is a `member__<f>__kind` column carrying `references_kinds`
+    whose `member__<f>__id` sibling is present.
+
+    Args:
+        membership: The membership table entry.
+
+    Returns:
+        The field names `<f>`.
+    """
+    names = {c.name for c in membership.columns}
+    fields: list[str] = []
+    for col in membership.columns:
+        if col.references_kinds is None:
+            continue
+        if not (col.name.startswith("member__") and col.name.endswith("__kind")):
+            continue
+        field = col.name[len("member__") : -len("__kind")]
+        if f"member__{field}__id" in names:
+            fields.append(field)
+    return fields
 
 
 def _find_member_field(
-    mem_table_name: str,
+    membership: "TableSpec",
     member_field_hint: str | None,
-    sidecar: "Sidecar",
-    table_decl: "TableDecl",
-    col_decl: "ColumnDecl",
+    context_label: str,
 ) -> str:
     """Resolve the member_field (the reference field) on the membership table.
 
-    When member_field_hint is given, verify it exists; otherwise infer from
-    the single member__<f>__id column on the table.
+    When member_field_hint is given, verify it is a reference field; otherwise
+    take the table's sole reference field (`_reference_fields`).
 
     Args:
-        mem_table_name: The resolved membership table name.
+        membership: The located membership table entry.
         member_field_hint: The FK's member_field, or None when to be inferred.
-        sidecar: The open emit's sidecar.
-        table_decl: The output table declaration (for error messages).
-        col_decl: The FK column declaration (for error messages).
+        context_label: `table.column`, for error messages.
 
     Returns:
         The member field name (the <f> in member__<f>__id).
@@ -322,77 +382,89 @@ def _find_member_field(
     Raises:
         ExportError: MembershipEdgeResolvable — field absent or ambiguous.
     """
-    try:
-        cols = sidecar.columns(mem_table_name)
-    except Exception:
-        raise ExportError(
-            f"membership FK '{table_decl.name}.{col_decl.name}' is unresolvable:"
-            f" cannot read columns for '{mem_table_name}'"
-        )
-
-    ref_fields: list[str] = []
-    for c in cols:
-        if c.name.startswith("member__") and c.name.endswith("__id"):
-            # member__<f>__id -> <f>
-            inner = c.name[len("member__") : -len("__id")]
-            ref_fields.append(inner)
+    ref_fields = _reference_fields(membership)
 
     if member_field_hint is not None:
         if member_field_hint not in ref_fields:
             raise ExportError(
-                f"membership FK '{table_decl.name}.{col_decl.name}' is unresolvable:"
-                f" member_field '{member_field_hint}' not found on '{mem_table_name}'"
+                f"membership FK '{context_label}' is unresolvable:"
+                f" member_field '{member_field_hint}' not found on"
+                f" '{membership.name}'"
             )
         return member_field_hint
 
     if not ref_fields:
         raise ExportError(
-            f"membership FK '{table_decl.name}.{col_decl.name}' is unresolvable:"
-            f" no member__<f>__id column found on '{mem_table_name}'"
+            f"membership FK '{context_label}' is unresolvable:"
+            f" no reference field found on '{membership.name}'"
         )
     if len(ref_fields) > 1:
         raise ExportError(
-            f"membership FK '{table_decl.name}.{col_decl.name}' is unresolvable:"
-            f" multiple reference fields {ref_fields} on '{mem_table_name}';"
+            f"membership FK '{context_label}' is unresolvable:"
+            f" multiple reference fields {ref_fields} on '{membership.name}';"
             " supply 'member_field' to disambiguate"
         )
     return ref_fields[0]
 
 
 def _check_where_columns_exist(
-    where: dict[str, str | list[str]],
-    mem_table_name: str,
-    sidecar: "Sidecar",
-    table_decl: "TableDecl",
-    col_decl: "ColumnDecl",
+    where: "Mapping[str, str | list[str]]",
+    membership: "TableSpec",
+    context_label: str,
 ) -> None:
     """Verify that all where predicate columns are elem__ columns on the table.
 
     Args:
         where: The FK's where dict (col_name -> value).
-        mem_table_name: The resolved membership table name.
-        sidecar: The open emit's sidecar.
-        table_decl: The output table declaration (for error messages).
-        col_decl: The FK column declaration (for error messages).
+        membership: The located membership table entry.
+        context_label: `table.column`, for error messages.
 
     Raises:
         ExportError: MembershipEdgeResolvable — a where column is not an elem__ column.
     """
-    try:
-        cols = sidecar.columns(mem_table_name)
-    except TableNotFoundError as exc:
-        raise ExportError(
-            f"membership FK '{table_decl.name}.{col_decl.name}' is unresolvable:"
-            f" cannot read columns for '{mem_table_name}'"
-        ) from exc
-    col_names = {c.name for c in cols}
+    col_names = {c.name for c in membership.columns}
     for where_col in where:
         if where_col not in col_names or not where_col.startswith("elem__"):
             raise ExportError(
-                f"membership FK '{table_decl.name}.{col_decl.name}' is unresolvable:"
+                f"membership FK '{context_label}' is unresolvable:"
                 f" where column '{where_col}' is not an elem__ column"
-                f" on '{mem_table_name}'"
+                f" on '{membership.name}'"
             )
+
+
+def _resolve_membership_edge(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    owner_kind: str,
+    member_kind: str,
+    sidecar: "Sidecar",
+) -> "tuple[TableSpec, str]":
+    """Locate a membership FK's table and field, and check its member kind.
+
+    The shared front half of every membership FK form: `find_membership_table`
+    under the form's owner kind, the member field, then
+    `check_member_kind_declared` — before any SQL is built.
+
+    Args:
+        col_decl: The FK column declaration (fk.via == 'membership').
+        table_decl: The output table declaration (for error messages).
+        owner_kind: The form's owner kind.
+        member_kind: The kind the edge needs as member.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        (membership table entry, member field).
+
+    Raises:
+        ExportError: MembershipEdgeResolvable.
+    """
+    assert col_decl.fk is not None
+    fk = col_decl.fk
+    context_label = f"{table_decl.name}.{col_decl.name}"
+    membership = find_membership_table(sidecar, owner_kind, fk.property, context_label)
+    member_field = _find_member_field(membership, fk.member_field, context_label)
+    check_member_kind_declared(membership, member_field, member_kind, context_label)
+    return membership, member_field
 
 
 def build_membership_fk_expr_on_records(
@@ -428,21 +500,16 @@ def build_membership_fk_expr_on_records(
     fk = col_decl.fk
     where = fk.where or {}
 
-    mem_table_name, prop_name = _find_membership_table(
-        anchor_kind, fk.property, sidecar, table_decl, col_decl
+    membership, member_field = _resolve_membership_edge(
+        col_decl, table_decl, anchor_kind, target_kind, sidecar
     )
-    member_field = _find_member_field(
-        mem_table_name, fk.member_field, sidecar, table_decl, col_decl
-    )
-    _check_where_columns_exist(where, mem_table_name, sidecar, table_decl, col_decl)
+    _check_where_columns_exist(where, membership, f"{table_decl.name}.{col_decl.name}")
 
     fork_path = get_fork_path_from_sidecar(sidecar)
 
     deriv_sql = build_membership_edge_sql(
-        sidecar=sidecar,
         fork_path=fork_path,
-        owner_kind=anchor_kind,
-        property_name=prop_name,
+        membership=membership,
         member_field=member_field,
         member_kind=target_kind,
         where_predicate=dict(where),
@@ -502,14 +569,8 @@ def build_membership_fk_expr_on_membership(
     Raises:
         ExportError: MembershipEdgeResolvable.
     """
-    assert col_decl.fk is not None
-    fk = col_decl.fk
-
-    mem_table_name, _prop = _find_membership_table(
-        anchor_kind, fk.property, sidecar, table_decl, col_decl
-    )
-    member_field = _find_member_field(
-        mem_table_name, fk.member_field, sidecar, table_decl, col_decl
+    _membership, member_field = _resolve_membership_edge(
+        col_decl, table_decl, anchor_kind, target_kind, sidecar
     )
 
     id_col = f"member__{member_field}__id"
@@ -551,8 +612,9 @@ def build_point_in_time_membership_fk_expr(
     grain column carrying firing time T; `fk.member_path` is the ordered
     reference chain from the grain kind to the MEMBER identity.
 
-    The OWNER is the dim's source kind (`target_kind`).  The membership table
-    is `membership__<target_kind>__<property>`.
+    The OWNER is the dim's source kind (`target_kind`): the membership table
+    is located under it, and the terminal kind of `member_path` (the anchor
+    kind when it is empty) must be a declared member kind.
 
     The correlated scalar subquery is DETERMINISTIC (ORDER BY joined_sim_time
     DESC, record_id ASC LIMIT 1) — guarantees ≤1 result per grain row, no
@@ -621,15 +683,11 @@ def build_point_in_time_membership_fk_expr(
     # member_kind is the kind of the terminal hop (the MEMBER kind)
     member_id_expr = f'"{prev_alias}"."record_id"'
 
-    # --- Resolve membership table (owner = target_kind) ---
-    mem_table_name, _prop = _find_membership_table(
-        target_kind, fk.property, sidecar, table_decl, col_decl
+    # --- Resolve membership table (owner = target_kind) and member_field ---
+    membership, member_field = _resolve_membership_edge(
+        col_decl, table_decl, target_kind, member_kind, sidecar
     )
-
-    # --- Resolve member_field ---
-    member_field = _find_member_field(
-        mem_table_name, fk.member_field, sidecar, table_decl, col_decl
-    )
+    mem_table_name = membership.name
 
     mf_id_col = f"member__{member_field}__id"
     mf_kind_col = f"member__{member_field}__kind"
@@ -641,8 +699,8 @@ def build_point_in_time_membership_fk_expr(
     where = fk.where or {}
     extra_where = ""
     if where:
-        _check_where_columns_exist(where, mem_table_name, sidecar, table_decl, col_decl)
-        mem_col_types = {c.name: c.type for c in sidecar.columns(mem_table_name)}
+        _check_where_columns_exist(where, membership, context_label)
+        mem_col_types = {c.name: c.type for c in membership.columns}
         for where_col, value in where.items():
             condition = render_predicate_condition(
                 where_col, value, mem_col_types[where_col], "h"

@@ -3,10 +3,12 @@
 Covers:
   - build_reference_path_sql: zero-hop, single-hop, multi-hop; terminal_projection
     'record_id' and 'prop__<p>'; fan-out-free; unresolvable → NULL; invalid terminal.
-  - build_membership_edge_sql: member_kind narrowing; scalar and list-valued where
-    predicate (list renders IN); not fan-out-free; missing table → ExportError;
-    bad member_field → ExportError; a where_predicate column whose sidecar type
-    passes a naive prefix test but fails the shared anchored grammar → ExportError.
+  - build_membership_edge_sql over a located membership TableSpec (an emit
+    written through the sidecar builder): member_kind narrowing; scalar,
+    list-valued (renders IN) and BIGINT-cast where predicate; not fan-out-free;
+    absent member field → ExportError; a where_predicate column whose sidecar
+    type passes a naive prefix test but fails the shared anchored grammar →
+    ExportError. A missing membership table is `find_membership_table`'s case.
   - Shared helpers (_collect_reference_columns, _find_all_reference_paths,
     _path_hint_to_cols): BFS, zero-hop, ambiguous path, path-hint validation.
 """
@@ -18,6 +20,8 @@ from typing import Any
 
 import duckdb
 import pytest
+from _support.emit_rows import member_columns, membership_row, structural_row
+from _support.sidecar_builder import EngineKindDecl, OriginDecl, TypeDecl, write_emit
 from _support.sidecar_builder import identity_column as _identity_column
 from _support.sidecar_builder import write_emit as _write_sidecar
 
@@ -430,92 +434,98 @@ def test_build_reference_path_sql_invalid_terminal_raises() -> None:
 # build_membership_edge_sql
 # ---------------------------------------------------------------------------
 
-_MEM_COLS: list[dict[str, object]] = [
-    _identity_column("fork_path", "VARCHAR"),
-    _identity_column("record_id", "VARCHAR"),
-    {"name": "elem__role", "type": "VARCHAR"},
-    {"name": "member__person__id", "type": "VARCHAR"},
-    {"name": "member__person__kind", "type": "VARCHAR"},
-]
+_TEAM_MEMBERS = "membership__engine__team__members"
 
 
-def _build_membership_emit(
-    tmp_path: Path,
-    mem_rows: list[tuple[Any, ...]],
-    owner_rows: list[tuple[Any, ...]],
-) -> Path:
-    owner_cols: list[dict[str, object]] = _records_prefix()
-    tables = [
-        _table_spec(
-            "membership__team__members",
-            "membership",
-            _MEM_COLS,
-            len(mem_rows),
-            property_name="members",
+def _write_team_emit(dest: Path, members: list[dict[str, object]]) -> None:
+    """An emit whose engine kind `engine__team` owns the collection `members`
+    (reference field `player` over `person` and `other`; element columns
+    `elem__role` VARCHAR and `elem__rank` BIGINT), holding `members` for team
+    t01 — each a (join_index-ordered) mapping of the element columns."""
+    listed = (OriginDecl("listed", "listed"),)
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(name="person", role="dimension", origins=listed),
+            TypeDecl(name="other", role="dimension", origins=listed),
         ),
-        _table_spec("records__team", "records", owner_cols, len(owner_rows), "team"),
-    ]
-    return _build_emit(
-        tmp_path,
-        tables,
-        {
-            "membership__team__members": mem_rows,
-            "records__team": owner_rows,
+        engine_kinds=(
+            EngineKindDecl(
+                name="engine__team",
+                role="dimension",
+                description="A team of players",
+                columns=(),
+                element_columns={
+                    "members": (
+                        *member_columns("player", ("other", "person")),
+                        {"name": "elem__role", "type": "VARCHAR"},
+                        {"name": "elem__rank", "type": "BIGINT"},
+                    )
+                },
+            ),
+        ),
+        rows={
+            "records__person": [
+                structural_row(f"p00{n}", n - 1, 0, 0, "listed", None)
+                for n in (1, 2, 3)
+            ],
+            "records__other": [structural_row("z001", 0, 0, 0, "listed", None)],
+            "records__engine__team": [structural_row("t01", 0, 0, 0, "engine", None)],
+            _TEAM_MEMBERS: [
+                membership_row("t01", 0, None, join_index, elements)
+                for join_index, elements in enumerate(members)
+            ],
         },
-        {
-            "membership__team__members": _MEM_COLS,
-            "records__team": owner_cols,
-        },
-        # The membership table spec omits record_kind (fixture content, unchanged
-        # by migration); the vendored schema requires it, so this fixture is
-        # schema-invalid by construction.
-        schema_valid=False,
     )
 
 
-def test_build_membership_edge_sql_narrows_by_kind(tmp_path: Path) -> None:
-    """Narrows to member__kind = member_kind; excludes other kinds."""
-    mem_rows: list[tuple[Any, ...]] = [
-        ("trunk", "team1", "lead", "p001", "person"),
-        ("trunk", "team1", "member", "p002", "other_kind"),  # wrong kind
-    ]
-    owner_rows: list[tuple[Any, ...]] = [_prefix_values("team1", 0)]
-    emit_dir = _build_membership_emit(tmp_path, mem_rows, owner_rows)
-    with open_emit(emit_dir) as emit:
+def _member(kind: str, record_id: str, role: str, rank: int) -> dict[str, object]:
+    """One `members` element: the player reference, role and rank."""
+    return {
+        "member__player__kind": kind,
+        "member__player__id": record_id,
+        "elem__role": role,
+        "elem__rank": rank,
+    }
+
+
+def _team_edge(
+    tmp_path: Path,
+    members: list[dict[str, object]],
+    where_predicate: dict[str, str | list[str]],
+) -> tuple[str, list[tuple[Any, ...]]]:
+    """Build the `player` edge to `person` over the team emit under
+    `where_predicate`; return its SQL and its rows."""
+    _write_team_emit(tmp_path, members)
+    with open_emit(tmp_path) as emit:
         sql = build_membership_edge_sql(
-            sidecar=emit.sidecar,
             fork_path="trunk",
-            owner_kind="team",
-            property_name="members",
-            member_field="person",
+            membership=emit.sidecar.table(_TEAM_MEMBERS),
+            member_field="player",
             member_kind="person",
-            where_predicate={},
+            where_predicate=where_predicate,
         )
-        result = dict(emit.query(sql, ()))
-    # Only the row with member__person__kind = 'person' is included
-    assert result == {"team1": "p001"}
+        return sql, emit.query(sql, ())
+
+
+def test_build_membership_edge_sql_narrows_by_kind(tmp_path: Path) -> None:
+    """Narrows to member__player__kind = member_kind; excludes other kinds."""
+    _, result = _team_edge(
+        tmp_path,
+        [_member("person", "p001", "lead", 1), _member("other", "z001", "member", 2)],
+        {},
+    )
+    assert result == [("t01", "p001")]
 
 
 def test_build_membership_edge_sql_with_where_predicate(tmp_path: Path) -> None:
-    """where_predicate filters elem__ columns further."""
-    mem_rows: list[tuple[Any, ...]] = [
-        ("trunk", "team1", "lead", "p001", "person"),
-        ("trunk", "team1", "member", "p002", "person"),
-    ]
-    owner_rows: list[tuple[Any, ...]] = [_prefix_values("team1", 0)]
-    emit_dir = _build_membership_emit(tmp_path, mem_rows, owner_rows)
-    with open_emit(emit_dir) as emit:
-        sql = build_membership_edge_sql(
-            sidecar=emit.sidecar,
-            fork_path="trunk",
-            owner_kind="team",
-            property_name="members",
-            member_field="person",
-            member_kind="person",
-            where_predicate={"elem__role": "lead"},
-        )
-        result = emit.query(sql, ())
-    assert result == [("team1", "p001")]
+    """A scalar where_predicate filters elem__ columns further."""
+    _, result = _team_edge(
+        tmp_path,
+        [_member("person", "p001", "lead", 1), _member("person", "p002", "member", 2)],
+        {"elem__role": "lead"},
+    )
+    assert result == [("t01", "p001")]
 
 
 def test_build_membership_edge_sql_list_where_predicate_renders_in(
@@ -523,26 +533,17 @@ def test_build_membership_edge_sql_list_where_predicate_renders_in(
 ) -> None:
     """A list-valued where_predicate entry renders `IN` and admits every listed
     alternative — while excluding a role not in the list."""
-    mem_rows: list[tuple[Any, ...]] = [
-        ("trunk", "team1", "lead", "p001", "person"),
-        ("trunk", "team1", "member", "p002", "person"),
-        ("trunk", "team1", "observer", "p003", "person"),
-    ]
-    owner_rows: list[tuple[Any, ...]] = [_prefix_values("team1", 0)]
-    emit_dir = _build_membership_emit(tmp_path, mem_rows, owner_rows)
-    with open_emit(emit_dir) as emit:
-        sql = build_membership_edge_sql(
-            sidecar=emit.sidecar,
-            fork_path="trunk",
-            owner_kind="team",
-            property_name="members",
-            member_field="person",
-            member_kind="person",
-            where_predicate={"elem__role": ["lead", "member"]},
-        )
-        result = emit.query(sql, ())
+    sql, result = _team_edge(
+        tmp_path,
+        [
+            _member("person", "p001", "lead", 1),
+            _member("person", "p002", "member", 2),
+            _member("person", "p003", "observer", 3),
+        ],
+        {"elem__role": ["lead", "member"]},
+    )
     assert "\"elem__role\" IN ('lead', 'member')" in sql
-    assert set(result) == {("team1", "p001"), ("team1", "p002")}
+    assert set(result) == {("t01", "p001"), ("t01", "p002")}
 
 
 def test_build_membership_edge_sql_prefix_passing_type_refused() -> None:
@@ -582,10 +583,8 @@ def test_build_membership_edge_sql_prefix_passing_type_refused() -> None:
     )
     with pytest.raises(ExportError, match="unrecognized SQL type"):
         build_membership_edge_sql(
-            sidecar=sidecar,
             fork_path="trunk",
-            owner_kind="team",
-            property_name="members",
+            membership=sidecar.table("membership__team__members"),
             member_field="person",
             member_kind="person",
             where_predicate={"elem__weird": "1"},
@@ -594,115 +593,37 @@ def test_build_membership_edge_sql_prefix_passing_type_refused() -> None:
 
 def test_build_membership_edge_sql_bigint_where_predicate_cast(tmp_path: Path) -> None:
     """A BIGINT elem__ where_predicate value renders as a CAST and filters rows."""
-    mem_cols: list[dict[str, object]] = [
-        _identity_column("fork_path", "VARCHAR"),
-        _identity_column("record_id", "VARCHAR"),
-        {"name": "elem__rank", "type": "BIGINT"},
-        {"name": "member__person__id", "type": "VARCHAR"},
-        {"name": "member__person__kind", "type": "VARCHAR"},
-    ]
-    owner_cols: list[dict[str, object]] = _records_prefix()
-    tables = [
-        _table_spec(
-            "membership__team__members",
-            "membership",
-            mem_cols,
-            2,
-            property_name="members",
-        ),
-        _table_spec("records__team", "records", owner_cols, 1, "team"),
-    ]
-    emit_dir = _build_emit(
+    sql, result = _team_edge(
         tmp_path,
-        tables,
-        {
-            "membership__team__members": [
-                ("trunk", "team1", 1, "p001", "person"),
-                ("trunk", "team1", 2, "p002", "person"),
-            ],
-            "records__team": [_prefix_values("team1", 0)],
-        },
-        {
-            "membership__team__members": mem_cols,
-            "records__team": owner_cols,
-        },
-        # The membership table spec omits record_kind (fixture content, unchanged
-        # by migration); the vendored schema requires it, so this fixture is
-        # schema-invalid by construction.
-        schema_valid=False,
+        [_member("person", "p001", "lead", 1), _member("person", "p002", "lead", 2)],
+        {"elem__rank": "1"},
     )
-    with open_emit(emit_dir) as emit:
-        sql = build_membership_edge_sql(
-            sidecar=emit.sidecar,
-            fork_path="trunk",
-            owner_kind="team",
-            property_name="members",
-            member_field="person",
-            member_kind="person",
-            where_predicate={"elem__rank": "1"},
-        )
-        result = emit.query(sql, ())
     assert "CAST('1' AS BIGINT)" in sql
-    assert result == [("team1", "p001")]
+    assert result == [("t01", "p001")]
 
 
 def test_build_membership_edge_sql_not_fan_out_free(tmp_path: Path) -> None:
     """Without a narrowing where, multiple members per owner fan out the result."""
-    mem_rows: list[tuple[Any, ...]] = [
-        ("trunk", "team1", "lead", "p001", "person"),
-        ("trunk", "team1", "member", "p002", "person"),
-    ]
-    owner_rows: list[tuple[Any, ...]] = [_prefix_values("team1", 0)]
-    emit_dir = _build_membership_emit(tmp_path, mem_rows, owner_rows)
-    with open_emit(emit_dir) as emit:
-        sql = build_membership_edge_sql(
-            sidecar=emit.sidecar,
-            fork_path="trunk",
-            owner_kind="team",
-            property_name="members",
-            member_field="person",
-            member_kind="person",
-            where_predicate={},
-        )
-        result = emit.query(sql, ())
-    # Both rows come through — not fan-out-free
-    assert len(result) == 2
-    assert {r[0] for r in result} == {"team1"}
-
-
-def test_build_membership_edge_sql_missing_table(tmp_path: Path) -> None:
-    """Missing membership table raises ExportError."""
-    owner_cols: list[dict[str, object]] = _records_prefix()
-    tables = [_table_spec("records__team", "records", owner_cols, 0, "team")]
-    emit_dir = _build_emit(tmp_path, tables, {}, {"records__team": owner_cols})
-    with open_emit(emit_dir) as emit:
-        with pytest.raises(ExportError, match="not found in emit"):
-            build_membership_edge_sql(
-                sidecar=emit.sidecar,
-                fork_path="trunk",
-                owner_kind="team",
-                property_name="members",
-                member_field="person",
-                member_kind="person",
-                where_predicate={},
-            )
+    _, result = _team_edge(
+        tmp_path,
+        [_member("person", "p001", "lead", 1), _member("person", "p002", "member", 2)],
+        {},
+    )
+    assert sorted(result) == [("t01", "p001"), ("t01", "p002")]
 
 
 def test_build_membership_edge_sql_bad_member_field(tmp_path: Path) -> None:
-    """Bad member_field (not present on table) raises ExportError."""
-    mem_rows: list[tuple[Any, ...]] = [
-        ("trunk", "team1", "lead", "p001", "person"),
-    ]
-    owner_rows: list[tuple[Any, ...]] = [_prefix_values("team1", 0)]
-    emit_dir = _build_membership_emit(tmp_path, mem_rows, owner_rows)
-    with open_emit(emit_dir) as emit:
-        with pytest.raises(ExportError, match="not found"):
-            build_membership_edge_sql(
-                sidecar=emit.sidecar,
-                fork_path="trunk",
-                owner_kind="team",
-                property_name="members",
-                member_field="nonexistent",
-                member_kind="person",
-                where_predicate={},
-            )
+    """A member_field with no member__<f>__id on the entry raises ExportError."""
+    _write_team_emit(tmp_path, [_member("person", "p001", "lead", 1)])
+    with open_emit(tmp_path) as emit:
+        membership = emit.sidecar.table(_TEAM_MEMBERS)
+    with pytest.raises(
+        ExportError, match=f"'member__nonexistent__id' not found on '{_TEAM_MEMBERS}'"
+    ):
+        build_membership_edge_sql(
+            fork_path="trunk",
+            membership=membership,
+            member_field="nonexistent",
+            member_kind="person",
+            where_predicate={},
+        )

@@ -294,7 +294,7 @@ def window_delivery_class(
     Returns:
         'snapshot', 'upsert', or 'append'.
     """
-    source_table_name = check_source_table_exists(table_decl.source, sidecar)
+    source_table_name = check_source_table_exists(table_decl, sidecar)
     if table_decl.role == "dim" and table_decl.scd == "type1":
         return "snapshot"
     if _filter_reads_mutable_column(table_decl, sidecar, source_table_name):
@@ -344,7 +344,7 @@ def check_key_columns_stable(
             over the run ({variance}); a key identifies the row for the
             whole run".
     """
-    source_table_name = check_source_table_exists(table_decl.source, sidecar)
+    source_table_name = check_source_table_exists(table_decl, sidecar)
     columns = {c.name: c for c in table_decl.columns}
     for key_col in table_decl.key:
         variance = _channel_variance(
