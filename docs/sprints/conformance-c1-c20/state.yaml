@@ -2,7 +2,7 @@ sprint: conformance-c1-c20
 parent_branch: base-format-15
 baseline_sha: f7102a53eba13529b9c9b844e5220884962c5c27
 started: 2026-12-01
-current_phase: 3
+current_phase: 4
 capabilities:
   - conformance: [c1-c13-c15-c20, c12-registry-consistency, c17-reference-resolution, c18-lifecycle-state, c19-origin-and-links, c20-join-order]
   - test-infrastructure: [spanning-fixture-live-input, spanning-negative-variants, conformance-ledger-area-emptied]
@@ -71,6 +71,6 @@ phases:
           - "tests/reader/test_conformance_data.py"
           - "tests/reader/test_conformance_fixtures.py"
   3:
-    status: pending
+    status: complete
     name: "Attribute carriage"
     demo: "docs/sprints/conformance-c1-c20/demos/phase_3_carriage.py"

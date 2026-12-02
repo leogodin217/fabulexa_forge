@@ -1,8 +1,8 @@
 """Tests for derivations.truncated_tape.
 
 Covers build_truncated_history_sql, build_truncated_membership_sql, and
-build_truncated_sidecar — the truncated-tape surface minus the records
-builder (Phase 4).
+build_truncated_sidecar, and build_truncated_records_sql's carriage of the
+origin columns.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from _support.sidecar_builder import (
 from fabulexa_forge.derivations.truncated_tape import (
     build_truncated_history_sql,
     build_truncated_membership_sql,
+    build_truncated_records_sql,
     build_truncated_sidecar,
 )
 from fabulexa_forge.reader.emit import Emit, open_emit
@@ -502,3 +503,140 @@ class TestBuildTruncatedSidecar:
             assert rows == []  # no widget rows in this fixture; the query succeeds
         finally:
             truncated_emit.close()
+
+
+# ---------------------------------------------------------------------------
+# build_truncated_records_sql — origin carriage
+# ---------------------------------------------------------------------------
+
+_ORIGIN_T = 20
+
+
+def _origin_row(
+    record_id: str,
+    created: int,
+    record_index: int,
+    origin: str,
+    origin_number: int | None,
+) -> dict[str, object]:
+    """One `records__patient` row of the origin-carriage emit."""
+    return {
+        "fork_path": FORK_PATH,
+        "record_id": record_id,
+        "created_sim_time": created,
+        "active": True,
+        "deactivated_at": None,
+        "last_mutation_sim_time": created,
+        "record_index": record_index,
+        "origin": origin,
+        "origin_number": origin_number,
+        "prop__status": "new",
+        "prop__note": "n/a",
+    }
+
+
+def _build_origin_emit(dest: Path) -> None:
+    """Build, through the fixture builder, one type with listed and generated
+    origins, a tracked and a slice_only property and no any-kind reference:
+    one listed row, two generated rows by T and one generated row after T."""
+    rows = [
+        _origin_row("p01", 0, 0, "listed", None),
+        _origin_row("p02", 5, 1, "gen", 0),
+        _origin_row("p03", 15, 2, "gen", 2),
+        _origin_row("p04", 30, 3, "gen", 3),
+    ]
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="patient",
+                role="fact",
+                origins=(
+                    OriginDecl("listed", "listed"),
+                    OriginDecl("gen", "generated"),
+                ),
+                properties=(
+                    prop_column(
+                        "prop__status",
+                        "VARCHAR",
+                        history_tracked=True,
+                        temporal_class="tracked",
+                    ),
+                    prop_column(
+                        "prop__note",
+                        "VARCHAR",
+                        history_tracked=False,
+                        temporal_class="slice_only",
+                    ),
+                ),
+            ),
+        ),
+        rows={
+            "records__patient": rows,
+            "history": [
+                {
+                    "fork_path": FORK_PATH,
+                    "kind": "patient",
+                    "record_id": row["record_id"],
+                    "property": "status",
+                    "sim_time": row["created_sim_time"],
+                    "value": "new",
+                }
+                for row in rows
+            ],
+        },
+    )
+
+
+class TestBuildTruncatedRecordsSqlOrigin:
+    """build_truncated_records_sql projects origin / origin_number verbatim."""
+
+    def test_origin_columns_equal_physical_values_on_kept_rows(
+        self, tmp_path: Path
+    ) -> None:
+        """Every row kept at T carries its physical origin and origin_number
+        (listed NULL and generated numbers alike); a row created after T is
+        not kept."""
+        _build_origin_emit(tmp_path)
+        with open_emit(tmp_path) as emit:
+            truncated = emit.query_arrow(
+                build_truncated_records_sql(
+                    emit.sidecar, FORK_PATH, "patient", _ORIGIN_T
+                ),
+                (),
+            )
+            physical = emit.query(
+                'SELECT "record_id", "origin", "origin_number"'
+                ' FROM "records__patient" WHERE "created_sim_time" <= ?',
+                (_ORIGIN_T,),
+            )
+        kept = {
+            row["record_id"]: (row["origin"], row["origin_number"])
+            for row in truncated.to_pylist()
+        }
+        assert kept == {
+            record_id: (origin, number) for record_id, origin, number in physical
+        }
+        assert set(kept) == {"p01", "p02", "p03"}
+
+    def test_truncated_sidecar_columns_agree_with_relation(
+        self, tmp_path: Path
+    ) -> None:
+        """The truncated sidecar's records column list, origin columns
+        included, is exactly the relation's column list."""
+        _build_origin_emit(tmp_path)
+        with open_emit(tmp_path) as emit:
+            truncated = emit.query_arrow(
+                build_truncated_records_sql(
+                    emit.sidecar, FORK_PATH, "patient", _ORIGIN_T
+                ),
+                (),
+            )
+            declared = [
+                c.name
+                for c in build_truncated_sidecar(emit.sidecar).columns(
+                    "records__patient"
+                )
+            ]
+        assert truncated.column_names == declared
+        assert {"origin", "origin_number"} <= set(declared)

@@ -166,9 +166,23 @@ _COLUMN_ATTRIBUTES: tuple[str, ...] = (
     "immutable",
     "required",
     "extra_data",
+    "engine_written",
+    "references_kind_column",
+    "ids_of_kind_in",
 )
 """The `ColumnSpec` attribute names `_build_table_entry` forwards verbatim,
-in `base.json` `tables[].columns[]` field order."""
+in `base.json` `tables[].columns[]` field order. `references_kinds` is not
+among them: it renders as its sorted list (`_build_table_entry`)."""
+
+_TABLE_ATTRIBUTES: tuple[str, ...] = (
+    "record_kind",
+    "property",
+    "description",
+    "engine_owned",
+    "engine_written",
+)
+"""The optional `TableSpec` attribute names `_build_table_entry` forwards
+verbatim onto the `tables[]` entry."""
 
 
 def _build_table_entry(
@@ -179,15 +193,17 @@ def _build_table_entry(
     `{name, type}` per column, and `rows`, come from `written` (the catalog
     and row count just written); `references` / `history_tracked` /
     `temporal_class` / `description` / `unit` / `min` / `max` / `immutable` /
-    `required` / `extra_data` come from the matching `WorkingTable.spec`
-    `ColumnSpec`, joined by post-drift name -- so a renamed column carries
-    them on its relabeled spec, and a dropped column drops them (it is simply
-    absent from `written.columns`). Each attribute is declared verbatim when
-    the spec carries it and left absent otherwise -- never emitted as `null`,
-    never invented for a column that carries neither, never re-looked-up from
-    the source sidecar. Table-level `category` / `record_kind` / `property`
-    come from `working_table.spec` (C1/C3 require them); `description`
-    forwards the same way when carried.
+    `required` / `extra_data` / `engine_written` / `references_kind_column` /
+    `ids_of_kind_in` come from the matching `WorkingTable.spec` `ColumnSpec`,
+    joined by post-drift name, and `references_kinds` as its sorted list --
+    so a renamed or retyped column carries them on its relabeled spec, and a
+    dropped column drops them (it is simply absent from `written.columns`).
+    Each attribute is declared verbatim when the spec carries it and left
+    absent otherwise -- never emitted as `null`, never invented for a column
+    that carries neither, never re-looked-up from the source sidecar.
+    Table-level `category` / `record_kind` / `property` come from
+    `working_table.spec` (C1/C3 require them); `description`, `engine_owned`
+    and `engine_written` forward the same way when carried.
 
     Args:
         table_name: The table's (unchanged) name.
@@ -208,6 +224,8 @@ def _build_table_entry(
             value = getattr(col_spec, attribute)
             if value is not None:
                 column_entry[attribute] = value
+        if col_spec.references_kinds is not None:
+            column_entry["references_kinds"] = sorted(col_spec.references_kinds)
         columns.append(column_entry)
 
     entry: dict[str, object] = {
@@ -216,12 +234,10 @@ def _build_table_entry(
         "columns": columns,
         "rows": written.rows,
     }
-    if spec.record_kind is not None:
-        entry["record_kind"] = spec.record_kind
-    if spec.property is not None:
-        entry["property"] = spec.property
-    if spec.description is not None:
-        entry["description"] = spec.description
+    for attribute in _TABLE_ATTRIBUTES:
+        value = getattr(spec, attribute)
+        if value is not None:
+            entry[attribute] = value
     return entry
 
 
@@ -237,10 +253,12 @@ def write_base_emit(
     canonical content row order, then rebuilds base.json's `tables` array from the
     written catalog -- per-table `rows` and per-column `{name, type}` read back from
     what was just written; the table-level `category` / `record_kind` / `property` /
-    `description` carried from each `WorkingTable.spec` (C1/C3 require the first
-    three; `description` forwards when carried); per-column `references` /
-    `history_tracked` / `temporal_class` / `description` / `unit` / `min` / `max` /
-    `immutable` / `required` / `extra_data` read from each column's
+    `description` / `engine_owned` / `engine_written` carried from each
+    `WorkingTable.spec` (C1/C3 require the first three; the rest forward when
+    carried); per-column `references` / `history_tracked` / `temporal_class` /
+    `description` / `unit` / `min` / `max` / `immutable` / `required` /
+    `extra_data` / `engine_written` / `references_kinds` (sorted) /
+    `references_kind_column` / `ids_of_kind_in` read from each column's
     `WorkingTable.spec` `ColumnSpec` (joined to the written catalog by post-drift
     name, so they follow a rename and drop with a drop) -- never re-looked-up from
     the source sidecar by name. Every other

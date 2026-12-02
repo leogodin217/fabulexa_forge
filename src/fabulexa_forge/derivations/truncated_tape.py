@@ -38,9 +38,16 @@ from fabulexa_forge.reader.slice_only import is_slice_only
 
 #: records__<kind> identity columns projected verbatim by
 #: build_truncated_records_sql — record_index included (slice-stable by
-#: contract); ref_index__<name> is deliberately excluded, since it is
-#: re-derived rather than read verbatim.
-_VERBATIM_IDENTITY_COLUMNS: tuple[str, ...] = ("fork_path", "record_id", "record_index")
+#: contract), and origin / origin_number (set once at creation, so a kept
+#: row holds at T its value at the slice); ref_index__<name> is deliberately
+#: excluded, since it is re-derived rather than read verbatim.
+_VERBATIM_IDENTITY_COLUMNS: tuple[str, ...] = (
+    "fork_path",
+    "record_id",
+    "record_index",
+    "origin",
+    "origin_number",
+)
 
 
 def build_truncated_history_sql(
@@ -319,12 +326,14 @@ def build_truncated_records_sql(
     tracked history sim_time <= at_sim_time, deactivated_at when <=
     at_sim_time): the last recorded content change at T, never the physical
     value; membership activity is deliberately not a component. Otherwise:
-    identity columns and record_index verbatim; active / deactivated_at
-    horizon-rendered; presentation_id verbatim; each prop__<p> of
-    temporal_class constant verbatim, of class tracked reconstructed as of T
-    and TRY_CAST back to the column's sidecar-declared type (the codec
-    round-trip; NULL where a corrupted history value does not parse as the
-    declared type — a cast never errors, the totality invariant); each
+    identity columns, record_index, origin and origin_number verbatim (the
+    last two set once at creation, so a kept row holds at T its value at the
+    slice); active / deactivated_at horizon-rendered; presentation_id
+    verbatim; each prop__<p> of temporal_class constant verbatim, of class
+    tracked reconstructed as of T and TRY_CAST back to the column's
+    sidecar-declared type (the codec round-trip; NULL where a corrupted
+    history value does not parse as the declared type — a cast never errors,
+    the totality invariant); each
     ref_index__<name> re-derived from the reconstructed prop__<name> via the
     target kind's truncated spine (the one-consistent-truncated-world rule):
     NULL beside a NULL reference, and NULL beside a verbatim non-NULL
