@@ -361,7 +361,7 @@ C14 placeholder result. Every check below is exhaustive.
 | C13 | structural + semantic | the pairing, enum and implications on every records `prop__` column; neither attribute on `origin`, `origin_number`, `ref_kind__<n>`, `ref_index__<n>` or membership `join_index`; the genesis row for every record of every tracked column (exhaustive). No skip guard |
 | C15 | structural | `surface == "published"`; no `projection`; no `rule_docs`; every `engine_kinds` entry `machinery: false`; no column entry carries `hidden` |
 | C16 | semantic | unchanged |
-| C17 | semantic | the vendored reference-resolution procedure: every non-NULL fixed or any-kind reference resolves to exactly one row of its target table on the same `fork_path`, whatever `active`, whose `record_index` equals `ref_index__<n>`; an any-kind row's kind is in `references_kinds`; `ids_of_kind_in` element ids resolve; every `member__<f>__kind` value is in its `references_kinds` |
+| C17 | semantic | the vendored reference-resolution procedure: every non-NULL fixed or any-kind reference resolves to exactly one row of its target table on the same `fork_path`, whatever `active`, whose `record_index` equals `ref_index__<n>` where the column has that sibling (C5 makes a fixed reference's `ref_index__<n>` optional); an any-kind row's kind is in `references_kinds`; `ids_of_kind_in` element ids resolve; every `member__<f>__kind` value is in its `references_kinds` |
 | C18 | semantic | the vendored lifecycle procedure over records, `history` state rows, `roles__bound` / `roles__output` runs, and `engine__decision` / `engine__waiter` lifecycle references |
 | C19 | semantic | every type row's `origin` is a key of its type's `origins`; link columns non-NULL exactly on the declaring entry's rows; `origin_number` NULL exactly on listed rows; `(origin, origin_number[, link])` unique per entry on the branch; engine rows carry `origin == "engine"` |
 | C20 | semantic | per membership table, branch and owner: `join_index` is `0..n-1` without gap or repeat, and `joined_sim_time` does not decrease as it rises |
@@ -534,8 +534,14 @@ an occupying state, one record never started and one re-started; a type with a
 `made_by` origin, its parent link and a `copies` map, beside `listed`,
 `generated` and `arrives` entries; a unit-capacity type with its queue and
 holders; an engine kind with a fixed reference and an any-kind tracked
-reference; a membership table with rows joining at one instant; `pinned_ids`
-including a listed id with no row; `presentation_keys` for one kind.
+reference; an `engine__decision` row naming a type's lifecycle run through
+an any-kind `subject`; `roles__bound` and `roles__output` rows; an engine
+membership element column carrying `ids_of_kind_in` (the queue's
+`elem__eligible`, over its `prop__serves`); a membership table with rows
+joining at one instant; `pinned_ids` including a listed id with no row;
+`presentation_keys` for one kind. Without the decision, role and
+`ids_of_kind_in` rows, C18's role and decision clauses and C17's
+`ids_of_kind_in` clause would have no live input.
 Negative variants each break one clause, and expect exactly that clause unless
 the contract couples two, in which case the expectation names both.
 
@@ -583,6 +589,11 @@ under `tests/exporters/`: election, keys, notices, query spec, supplements),
 playback, derivations, incremental, corrupters, writers, cli (`tests/test_cli*`),
 recipes, datasets, integration, and config, compare and qa (none failing at the
 seed). This design empties the reader, conformance and fixture-builder areas.
+One move is not a port: the checks on the `history_series` fixture
+(`TestHistorySeries`, five ids) leave the conformance area for the corrupters
+area, in a corrupters test module, because that fixture's only consumers are
+corrupters and recipes tests and its format-15 shape is the corrupters port's
+to design.
 
 ### Invariants
 
