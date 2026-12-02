@@ -5,7 +5,8 @@ each ref_index__ column as part of its recipe) and one sidecar view presenting
 the emit as if its slice ended at `at_sim_time` (inclusive). Each builder
 returns a complete
 SELECT that replaces its base table inside a mode's full-export compile
-(§ Shaped state, docs/architecture/pending/playback.md); totality over
+(docs/architecture/playback.md § Shaped state (tier 2): the truncated tape,
+docs/architecture/derivations.md § The truncated-tape surface); totality over
 structurally-conformant input holds as for the folds. Unlike the folds' point-
 in-time relations (membership_state_at.py, state_at.py), these builders carry
 no canonical ORDER BY — a replacing relation's order is imposed by the compile

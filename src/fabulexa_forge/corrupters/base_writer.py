@@ -5,8 +5,7 @@ The one place in the package that *writes* base-format knowledge -- kept out
 of the schema-agnostic `writers/` (the generic CSV/DuckDB serializers carry no
 sidecar knowledge). Regenerating `base.json`'s `tables` array from the catalog
 this module just wrote is what makes C2 hold by construction. See
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § The base-emit
-writer (normative).
+`docs/architecture/corrupters.md` § The base-emit writer.
 """
 
 from __future__ import annotations

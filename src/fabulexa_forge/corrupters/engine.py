@@ -4,8 +4,8 @@ Guards single-branch, enforces the conformant-source precondition, checks the
 emit-dependent business rules, materializes the working set, threads the
 operations over it with per-operation seeded RNG sub-streams, hands the result
 to the base-emit writer, and assembles + writes the defect manifest. See
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Solution, §
-Determinism and canonical ordering (normative).
+`docs/architecture/corrupters.md` § Operations apply in order over a shared working
+set, § Determinism, canonical ordering, and the config fingerprint.
 """
 
 from __future__ import annotations

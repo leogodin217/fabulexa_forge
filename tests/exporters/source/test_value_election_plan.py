@@ -1,6 +1,6 @@
 """Plan-time tests for the three new value-rendering elections (`decimal`,
 `instant`, `json_precision`) on source declared tables
-(`docs/architecture/pending/value-rendering-elections.md` § Validation
+(`docs/architecture/value-rendering-elections.md` § Validation
 Rules).
 
 Structural-instant shorthand and `date_parse` plan-time behavior is already

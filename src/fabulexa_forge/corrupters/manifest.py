@@ -4,8 +4,8 @@ The manifest side of the corrupter engine's one seam: an operation emits
 `DefectRecord`s; `manifest_build.build_defect_manifest` canonicalises and
 id-assigns them into a `DefectManifest`. This module owns the frozen,
 extra-forbidding models and their parse-time validators — see
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Manifest Value
-Types / Manifest Model Types (normative).
+`docs/architecture/corrupters.md` § Locators, `RowRef`, and `impact` and § Location and
+schema ownership of the manifest.
 """
 
 from __future__ import annotations

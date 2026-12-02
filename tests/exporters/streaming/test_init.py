@@ -1,7 +1,7 @@
 """Tests for `exporters.streaming.init.generate_stream_init_config`.
 
-One case per design-doc proposal-table row (docs/architecture/pending/
-streaming-declared-streams.md § `init --mode streaming` inference contract):
+One case per proposal-table row (docs/architecture/streaming.md
+§ `init --mode streaming`):
 - >= 1 records kind -> live `content: state-changes`, membership alternative
   fully commented.
 - Each records kind -> one live stream, `properties` = payload-role

@@ -19,7 +19,7 @@ elects a lifecycle instant, the typed forms (`date_parse` / `instant` /
 `JsonPrecisionSourceIsVarchar`); (7) the collision and reserved-name checks.
 See `docs/architecture/base.md` for the semantics this module implements (no
 horizon here — render.py's concern) and
-`docs/architecture/pending/key-election.md` § Rendering per mode (Base) for
+`docs/architecture/key-election.md` § Rendering: base for
 the election semantics.
 
 Layer-direction invariant: imports only the reader (including the

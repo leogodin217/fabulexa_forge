@@ -2,8 +2,8 @@
 
 Houses the `Corrupter` protocol every handler implements, and the total
 `CORRUPTER_REGISTRY` dispatch table `corrupt_emit` looks operations up in. See
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Runtime Protocol
-(normative).
+`docs/architecture/corrupters.md` § Surface and § Operations apply in order over a
+shared working set.
 """
 
 from __future__ import annotations

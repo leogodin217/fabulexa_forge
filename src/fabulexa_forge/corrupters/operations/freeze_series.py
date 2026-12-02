@@ -1,8 +1,8 @@
 """`freeze_series`: suppress a series' timeline tail so its value sticks.
 
-See `docs/architecture/pending/corrupter-history-sequence-operations.md`
-§ What each operation does, § Placement over the new units, § The impact rule
-(normative) for the cut semantics, the terminal-row placement-weight rule, and
+See `docs/architecture/corrupters.md` § What freeze_series, drop_events, and
+shift_sim_time do, § Placement: weights over units, § Family-C's impact rule:
+mirroring C6 for the cut semantics, the terminal-row placement-weight rule, and
 the anchor-participant impact rule this handler implements.
 """
 

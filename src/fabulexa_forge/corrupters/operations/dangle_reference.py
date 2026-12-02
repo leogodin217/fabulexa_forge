@@ -1,8 +1,8 @@
 """`dangle_reference`: referential breakage over a sampled set of reference cells.
 
-See `docs/architecture/pending/corrupter-engine-and-manifest.md` § What each
-operation breaks, § `dangle_reference` rewrites a sampled reference id...
-(normative) for the three-filter population, per-row target-kind resolution,
+See `docs/architecture/corrupters.md` § What each operation breaks, and the
+impact it declares, § Reference pairs: one edge, two encodings for the
+three-filter population, per-row target-kind resolution,
 and sentinel-value rule this handler implements.
 """
 

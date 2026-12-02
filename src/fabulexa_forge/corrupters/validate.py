@@ -8,9 +8,7 @@ operation order — and checks every rule (column-pattern matching, `where`-key
 existence, and drift-specific rules) against every resolved table's schema
 *as of its position*, so a bad config fails cleanly, before any table is
 materialized or written. See
-`docs/architecture/pending/corrupter-grammar-v2.md` § Validation Rules and
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Business Rules
-— config (normative).
+`docs/architecture/corrupters.md` § Validation Rules.
 """
 
 from __future__ import annotations

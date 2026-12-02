@@ -10,12 +10,9 @@ lookup (whether a records `prop__` has a tracked series in the working
 pairs, `deactivated_at`), pinned-id membership, and the C6-mirror oracle
 (anchor resolution, round-trip evaluation, series-unit enumeration) family C's
 three handlers share. See
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § What each
-operation breaks, § `RowRef`: the structural identity prefix,
-`docs/architecture/pending/corrupter-grammar-v2.md` § The pooled population
-and unit enumeration, and
-`docs/architecture/pending/corrupter-history-sequence-operations.md` § The
-impact rule -- mirroring C6 (normative).
+`docs/architecture/corrupters.md` § What each operation breaks, and the impact it
+declares, § Locators, `RowRef`, and `impact`, § The pooled population and unit
+enumeration, and § Family-C's impact rule: mirroring C6.
 """
 
 from __future__ import annotations

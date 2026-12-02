@@ -1,6 +1,6 @@
-"""Tests for the event-log reach (doc §
-`docs/architecture/pending/value-rendering-elections.md` § Event-log and
-after-image reach): the per-kind `ElectionKindConflict` agreement gate,
+"""Tests for the event-log reach
+(`docs/architecture/value-rendering-elections.md` § Event-log and
+after-image reach (source mode)): the per-kind `ElectionKindConflict` agreement gate,
 elected `changes` entries at the codec seam, the changeset-membership /
 `id`-numbering invariance, and the export-time guards firing at the log
 site.

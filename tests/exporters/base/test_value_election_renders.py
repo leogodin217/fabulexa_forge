@@ -1,6 +1,6 @@
 """Render tests for the three new value-rendering elections (`decimal`,
 `instant`, `json_precision`) on `build_base_render_sql`
-(`docs/architecture/pending/value-rendering-elections.md` § Semantics,
+(`docs/architecture/value-rendering-elections.md` § Semantics,
 § Cross-mode identity and determinism).
 
 Each new election's compiled expression is asserted against the shared

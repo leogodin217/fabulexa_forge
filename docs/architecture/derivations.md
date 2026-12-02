@@ -6,19 +6,17 @@
 `membership_events.py`, `state_at.py`, `membership_state_at.py`,
 `record_index.py`, `presentation_key.py`, `truncated_tape.py`, `guard.py`),
 [`tests/derivations/`](../../tests/derivations/).
-Public API: `VERSIONED_INTERVAL_COLUMNS`,
-`build_versioned_intervals_sql`, `REFERENCE_RESOLUTION_COLUMNS`,
-`build_reference_path_sql`, `build_membership_edge_sql`, `ROW_STATE_EVENT_COLUMNS`,
-`build_row_state_events_sql`, `EVENT_CLASS_CREATE` / `EVENT_CLASS_UPDATE` /
-`EVENT_CLASS_DELETE`, `MEMBERSHIP_EVENT_COLUMNS`, `EVENT_CLASS_JOIN` /
-`EVENT_CLASS_LEAVE`, `resolve_membership_columns`, `build_membership_events_sql`,
-`STATE_AT_COLUMNS`, `build_state_at_sql`, `build_state_at_end_sql`,
-`MEMBERSHIP_STATE_AT_COLUMNS`, `build_membership_state_at_sql`,
-`RECORD_INDEX_COLUMNS`, `build_record_index_at_sql`,
-`build_record_index_at_end_sql`, `PRESENTATION_KEY_COLUMNS`,
-`build_presentation_key_at_sql`, `build_presentation_key_at_end_sql`,
-`build_truncated_history_sql`, `build_truncated_membership_sql`,
-`build_truncated_records_sql`, `build_truncated_sidecar`, `require_single_branch`.
+Public API (`derivations/__init__.py` `__all__`): `require_single_branch`,
+`VERSIONED_INTERVAL_COLUMNS`, `build_versioned_intervals_sql`,
+`REFERENCE_RESOLUTION_COLUMNS`, `build_reference_path_sql`,
+`build_membership_edge_sql`, `ROW_STATE_EVENT_COLUMNS`, `EVENT_CLASS_CREATE` /
+`EVENT_CLASS_UPDATE` / `EVENT_CLASS_DELETE`, `build_row_state_events_sql`,
+`MEMBERSHIP_EVENT_COLUMNS`, `EVENT_CLASS_JOIN` / `EVENT_CLASS_LEAVE`,
+`resolve_membership_columns`, `build_membership_events_sql`,
+`MEMBERSHIP_STATE_AT_COLUMNS`, `build_membership_state_at_sql`, `TruncatedTape`,
+`open_truncated_tape`. The other residents' entry points — state-at, record-index,
+presentation-key, the reference graph and path functions, and the truncated-tape
+relation builders and sidecar view — are imported from their own modules.
 
 The interpretive layer between the base reader and the exporter modes. The reader
 is faithful — it makes no reshaping choices. A derivation makes the *shared*

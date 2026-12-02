@@ -1,7 +1,7 @@
 """`mutate_cells`: wrong-value injection over a sampled set of value cells.
 
-See `docs/architecture/pending/corrupter-cell-value-mutations.md` § What each
-mutation does, § The impact rule (normative) for the per-kind transform table
+See `docs/architecture/corrupters.md` § What mutate_cells does, § mutate_cells'
+impact rule: mirroring C6 and C16 for the per-kind transform table
 and the anchor-participation / round-trip impact rule this handler
 implements.
 """

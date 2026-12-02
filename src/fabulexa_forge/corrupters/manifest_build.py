@@ -5,8 +5,8 @@ The assembly side of the corrupter engine's one seam: operations emit
 `DefectRecord`s (`manifest.py`); this module sorts them into the canonical
 total order, assigns each a deterministic `defect_id`, computes the summary
 counts, and writes `defects.json`. See
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Determinism
-and canonical ordering / § The occurrence ordinal and defect_id (normative).
+`docs/architecture/corrupters.md` § Determinism, canonical ordering, and the config
+fingerprint / § The occurrence ordinal, `defect_id`, and the `rule` label.
 """
 
 from __future__ import annotations

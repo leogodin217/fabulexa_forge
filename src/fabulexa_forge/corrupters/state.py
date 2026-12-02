@@ -3,8 +3,8 @@
 `WorkingTable` / `CorruptState` hold the in-flight working set threaded through
 the operations, in place; `OperationOutcome` / `CorruptReport` are the
 reportable result of applying one operation, and a full corrupt run. See
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Runtime Types
-(normative).
+`docs/architecture/corrupters.md` § Surface and § Operations apply in order over a
+shared working set.
 """
 
 from __future__ import annotations
