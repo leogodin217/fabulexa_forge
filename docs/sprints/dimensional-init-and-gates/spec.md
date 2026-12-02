@@ -81,7 +81,7 @@ passing is removed too (the doc's Decision 11).
       the spanning fixture with `spanning_dimensional_config()`, and of a
       second-scale builder emit with `init`'s unedited proposal (the cut's S3 gate;
       Decision 8), decided by a test.
-- [ ] `flock ~/.claude/handoffs/control2/gate.lock make check` green at every phase.
+- [ ] `~/.claude/handoffs/control2/gate make check` green at every phase.
 
 ## Gates (every phase)
 
@@ -94,20 +94,23 @@ Run in order from the worktree; any non-zero exit is red. `P` is
    (claim 21). Targeted; no lock.
 2. No `dimensional` key in `tests/port_ledger.yaml` (claim 66's area clause; the
    cut's "S2's end and after").
-3. From phase 2: `uv run pytest tests/qa -q -p no:randomly` — the gate tools' own
-   tests, including the five-gate run on the spanning fixture (the cut's S3 gate).
-   The fixture is tiny; no lock.
-4. `flock ~/.claude/handoffs/control2/gate.lock make check` — lint, mypy strict over
-   `src`, the whole suite with the ledger in force (exactly CI's job).
+3. From phase 2: `~/.claude/handoffs/control2/gate uv run pytest tests/qa -q -p no:randomly`
+   — the gate tools' own tests, including the five-gate run (the cut's S3 gate). It
+   runs `tools/qa/run_gates.sh`, so it goes through the gate script.
+4. `~/.claude/handoffs/control2/gate make check` — lint, mypy strict over `src`, the
+   whole suite with the ledger in force (exactly CI's job).
 
 **Read the gate before any commit:** make's own exit code (never a trailing `echo`'s)
 and pytest's final summary line. Non-zero exit, any XPASS(strict), a stale-id
 collection error, or a failed/error count is red; nothing commits on red, fixes
 included; a fix commits only after a fresh gate on the fixed tree. Record make check's
-summary line in the phase report. Every heavy run (full `make check`, full
-`uv run pytest`, a full export of a real emit) runs under the gate lock with
-`run_in_background`; other sessions hold the lock for 10+ minutes, so expect waits.
-Targeted pytest of a few files needs no lock.
+summary line in the phase report. Every heavy run (`make check`, a full
+`uv run pytest`, `tools/qa/run_gates.sh` or a test that runs it) goes through
+composite control2's gate script, `~/.claude/handoffs/control2/gate <command>`, with
+`run_in_background`: it runs up to three long suites at a time and waits for a free
+slot. Never `flock` the lock files directly (a plain `flock gate.lock` queues behind
+composite's exclusive runs). Pre-commit and targeted pytest of a few files need no
+gate.
 
 ## Rules for every agent of this sprint
 
@@ -141,8 +144,11 @@ Targeted pytest of a few files needs no lock.
 - **rm.** Only a literal path typed out, or `"${VAR:?}"` of a variable set in the
   same command; never a command substitution, a path read from a file, or chained
   after another command.
-- **Gate lock.** Every `make check`, full `uv run pytest` or full export run of a
-  real emit goes under `flock ~/.claude/handoffs/control2/gate.lock`. Never write
+- **Gate script.** Every `make check`, full `uv run pytest`, `tools/qa/run_gates.sh`
+  (or a test that runs it) goes through `~/.claude/handoffs/control2/gate <command>`;
+  anything that runs a composite example world uses
+  `~/.claude/handoffs/control2/gate --exclusive <command>`. Never `flock` the lock
+  files directly. Pre-commit and targeted pytest of a few files need no gate. Never write
   `~/projects/leos_claude_starter` or anything under `~/projects/fabulexa_composite`.
 
 ## Decisions (planning)
@@ -568,9 +574,6 @@ with `export_dimensional` or the CLI):
   `record_index`, `valid_from`, `valid_to`) exports; the trace gate exits 0 although
   `o03` appears in `history.value` only as `order:o03`; setting one version row's
   `head` in the dataset to `zz9` makes it exit 1 with `zz9` in the fabricated sample.
-  With the bundle's `base.json` holding no `references_kinds` on `prop__head`
-  (a copy of the bundle with that key removed from the entry) the same clean dataset
-  fails — the rule is read from the sidecar, not guessed.
 - Claim 70's boundary: a `history_point` table over `head` projecting `value`
   traces `order:o03` / `customer:k02` verbatim and passes.
 - Claim 71, trace: under `keys: {customer: record_index}` a dimension's

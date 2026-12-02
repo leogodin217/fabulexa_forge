@@ -22,15 +22,17 @@ gates:
     - "uv run pytest tests/exporters/dimensional/test_spanning_fixture.py tests/exporters/dimensional/test_spanning_fk_closure.py -q -p no:randomly"
     # 2. The dimensional ledger area stays absent (claim 66's area clause).
     - "uv run python -c \"import sys, yaml; sys.exit('dimensional' in yaml.safe_load(open('tests/port_ledger.yaml')))\""
-    # 3. From phase 2: the QA gate tools' tests, including the five-gate run on
-    #    DuckDB exports of the spanning fixture (the cut's S3 gate). Tiny
-    #    fixture; no lock.
-    - "P=$(awk '/^current_phase:/{print $2}' docs/sprints/dimensional-init-and-gates/state.yaml); [ \"$P\" -lt 2 ] || uv run pytest tests/qa -q -p no:randomly"
+    # 3. From phase 2: the QA gate tools' tests, including the five-gate run
+    #    (the cut's S3 gate). It runs tools/qa/run_gates.sh, so it goes through
+    #    composite control2's gate script.
+    - "P=$(awk '/^current_phase:/{print $2}' docs/sprints/dimensional-init-and-gates/state.yaml); [ \"$P\" -lt 2 ] || ~/.claude/handoffs/control2/gate uv run pytest tests/qa -q -p no:randomly"
     # 4. make check = lint + mypy strict over src + the whole suite with the
-    #    port ledger in force: exactly CI's "lint + typecheck + test" job. Under
-    #    the shared gate lock (memory is shared with composite's sessions); run
-    #    it in the background, the lock can be held 10+ minutes.
-    - "flock ~/.claude/handoffs/control2/gate.lock make check"
+    #    port ledger in force: exactly CI's "lint + typecheck + test" job.
+    #    Through composite control2's gate script (memory is shared with
+    #    composite's sessions; it runs up to three long suites at a time and
+    #    waits for a free slot). Run it in the background. Never flock the lock
+    #    files directly. Pre-commit and targeted pytest need no gate.
+    - "~/.claude/handoffs/control2/gate make check"
 phases:
   1:
     status: pending
