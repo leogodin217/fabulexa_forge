@@ -153,6 +153,7 @@ source:
   and leads their order; `where` keys are source column names on every unit; create
   and join changesets drop null-to-null entries; `updated_at` is the recorded trail;
   the elected-key check runs before any write and reports a duplicate as a notice;
+  a state table's identity column reads its own records row (Decision 33);
   `init` proposes from the registries.
   `SourceHistoryTrackedRequired` retires.
 - **Base exporter** — an any-kind reference ships `prop__<p>`, `ref_kind__<p>` and a
@@ -167,6 +168,8 @@ source:
   `ExcludeDecl`).
 - **Election module** — the elected-key aggregate becomes `elected_key_counts`;
   `check_elected_key_unique` raises from it, unchanged for its callers.
+  `build_identity_translation_sql` (source its only caller) builds its lookup from the
+  identity relation alone, one row per `record_id` (Decision 33).
 - **Streaming exporter** — its output-name resolution skips the fold's new
   `ref_kind__` columns (Decision 25); its published shape does not change.
 - **Tests and the port ledger** — both modes' tests rebuilt over the declaration
@@ -492,21 +495,24 @@ the event log's `item_id` or a `changes` reference — that the kind's identity 
 has `rows = COUNT(DISTINCT record_id) = COUNT(DISTINCT value)` with no `NULL` value.
 The **identity relation** counted is the kind's record-index relation (surface
 `record_index`) or presentation-key relation (surface `presentation_id`) at its
-end-of-tape entry point, projecting `(record_id, <surface>)`: every source render
-composes exactly that relation — a state table's self-identity join joins it, and the
-translation relation a referencing column or `item_id` joins wraps it over the
-records spine — and no source render composes identity at any other horizon. Each
+end-of-tape entry point, projecting `(record_id, <surface>)`: every source render that
+translates identity reads exactly that relation — the lookup a referencing column or
+`item_id` joins is built from it alone, and a state table's identity column is its own
+records row's surface column (Decision 33) — and no source render composes identity
+at any other horizon. Each
 `(kind, surface)` is checked once per invocation, however many columns render it, at
 the end of tape for a full export and at the window's end horizon (the truncated tape)
 for a windowed compile; a creation-constant surface unique on a horizon's rows is
 unique on any earlier horizon's. A relation that fails the equality draws one `elected-key-duplicate`
-[notice](../notices.md) and the export proceeds unchanged — the duplicated rows land in
-the output exactly as the emit carries them:
+[notice](../notices.md) and the export proceeds: every table keeps the emit's rows as
+they are, each records row rendering its own key, and a referencing column naming a
+record whose copies carry more than one key renders that record's least key
+(Decision 33):
 
 | Condition | Result |
 |---|---|
 | Every checked relation passes | No notice; output unchanged |
-| A relation fails (a value shared by two records, two rows of one record with different values, or a `NULL` value) | One `elected-key-duplicate` notice per `(kind, surface)` per invocation, naming the kind, the surface, every output table and column that renders it, and the counts (relation rows, distinct `record_id`s, distinct non-`NULL` values, `NULL` values); exit status and output unchanged |
+| A relation fails (a value shared by two records, two rows of one record with different values, or a `NULL` value) | One `elected-key-duplicate` notice per `(kind, surface)` per invocation, naming the kind, the surface, every output table and column that renders it, and the counts (relation rows, distinct `record_id`s, distinct non-`NULL` values, `NULL` values); exit status unchanged; every table's rows are the emit's; a record with more than one key (rows > distinct `record_id`s) renders its least key in referencing columns, and the notice says so |
 | Several relations fail | One notice each, in `(kind, surface)` name order, after the plan's notices and before any data is written |
 | A conformant emit | Never fires: the contract makes every identity surface a bijection on `record_id` |
 
@@ -535,16 +541,18 @@ notices.
 **Notice text.** One message per failing relation:
 `elected key '<surface>' of kind '<kind>' is not one-to-one with record_id (rows=<n>,
 distinct record_id=<n>, distinct <surface>=<n>, NULL <surface>=<n>); rendered by
-<table>.<column>[, …]; the export proceeds with the emit's rows as they are`. The
+<table>.<column>[, …]; the export proceeds with the emit's rows as they are`, followed,
+when rows exceed distinct record_id (some record carries more than one key), by `; a
+reference to a record with more than one <surface> renders its least <surface>`. The
 rendering list is in output order: tables in declared order, the event log last; a
 table's columns in output order; output names after `rename`. The event log
 contributes at most `<log>.item_id` and then `<log>.changes`, the latter once however
 many `changes` keys carry the kind.
 
 **Decision 29: the check counts the kind's identity relation, not each joined
-wrapper.** The translation relation a referencing column joins projects
-`(record_id, elected_value)`, a `VARCHAR` carrier composed over the identity relation
-and the records spine; counting it would need a second counted-column name and would
+wrapper.** The lookup a referencing column joins projects
+`(record_id, elected_value)`, a `VARCHAR` carrier built from the identity relation
+alone (Decision 33); counting it would need a second counted-column name and would
 check one relation several times under different SQL. The identity relation is the one
 every base, dimensional and streaming guard already counts, so `elected_key_counts`
 keeps their `(record_id, <surface>)` shape.
@@ -570,10 +578,41 @@ refuses.** Election makes the surface the output's join identity, so the author 
 be told when a corrupted emit breaks it; that settles the forward constraint that
 source runs no check. It is a notice, not `ElectedKeyDuplicate`, because
 corrupt → source is a documented teaching pipeline: the dirty source dump lands a
-corrupter's duplicated rows on purpose, with `defects.json` as the answer key, and
-refusing would take that away from every config that carries an election. Base,
-dimensional and streaming keep their refusal; their outputs make no such promise.
-Nothing is removed (§ Abilities this doc removes).
+corrupter's defects on purpose, with `defects.json` as the answer key, and refusing
+would take that dump away whenever a defect reaches an elected key. A `duplicate_rows`
+defect never does: the identity relations are `DISTINCT` over `(record_id,
+<surface>)` and `duplicate_rows` changes only `prop__` / `elem__` / `member__`
+columns, so a record's copies agree on the key. The check fires on a `presentation_id`
+nulled by `null_cells` (whose column class includes it) or on a hand-edited emit.
+Base, dimensional and streaming keep their refusal; their outputs make no such
+promise. Nothing is removed (§ Abilities this doc removes).
+
+**Decision 33 (control ruling, option (a)): every relation source joins for identity is
+one row per `record_id`.** The probe of today's code showed source's output multiplying
+rows on a corrupted emit. On the spanning fixture with `keys: {customer:
+record_index}`, one exact extra copy of customer k01's records row took `orders` from
+3 rows to 5 (and the event log from 7 to 9), though no order row was duplicated: the
+lookup a referencing column joins was built over the records spine, one row per
+records row. When that copy's `record_index` differed (0 and 7), `customers` itself
+went from 3 rows to 5, each copy joining both identity rows. Base, which joins the
+`DISTINCT` record-index relation directly, kept `order` at 3. So, in source:
+
+- The `record_id` → elected-key lookup (`build_identity_translation_sql`) is built from
+  the identity relation alone — the record-index or presentation-key relation grouped
+  by `record_id`, its value the least key (`MIN` over the typed surface before the
+  `VARCHAR` cast, `NULL`s ignored; `NULL` only when the record has no non-`NULL` key).
+  A `record_id` surface reads the records spine's distinct `record_id`s. The lookup is
+  one row per `record_id` on any emit, so no referencing column, junction owner or
+  member column, `item_id` or `changes` reference multiplies a row.
+- A state table's identity column takes each records row's own surface column
+  (`record_index` or `presentation_id`) instead of joining, so its rows are the emit's
+  rows, each with the key it carries.
+- A record whose copies conflict on the key renders its least key in every referencing
+  column, and the notice says so (§ Notice text).
+
+On a conformant emit the output is unchanged: the identity relation is a bijection, so
+the lookup's value and a row's own column equal the joined value. The least key is a
+value the emit carries, so nothing is fabricated; no ability is removed.
 
 ### Source: references and the closure question
 
@@ -662,7 +701,8 @@ The recorded trail groups by `record_id`, each component the greatest over the
 record's rows (§ Source: `updated_at` is the recorded trail). Without it a record
 duplicated once would land four times in base's table and in source's state table,
 which contradicts both base's row-count invariant and Decision 13's "rows as the emit
-carries them".
+carries them". Decision 33 extends the rule to source's identity lookup and state-table
+identity, which this doc does not add but which multiplied rows the same way.
 
 **Decision 18: dead branches retire.** The absent-target branch and the
 `reference-key-target-absent` notice (every declared target has a records table) and
@@ -1195,6 +1235,33 @@ def elected_key_counts(
     """
 
 
+def build_identity_translation_sql(
+    sidecar: "Sidecar", fork_path: str, kind: str, surface: "KeySurface"
+) -> str:
+    """One kind's record_id -> elected-key lookup, one row per record_id on
+    any emit (signature unchanged; Decision 33).
+
+    Built from the identity relation alone: for `record_index` /
+    `presentation_id`, the end-of-tape record-index / presentation-key
+    relation grouped by record_id, `elected_value` the least key (MIN over
+    the typed surface, NULLs ignored) cast to VARCHAR; for `record_id`, the
+    distinct record ids of the kind's records spine. No longer joins the
+    records spine row by row.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        kind: The target kind.
+        surface: The kind's gated elected surface.
+
+    Returns:
+        A SELECT of `(record_id, elected_value)`, composable as a subquery.
+
+    Raises:
+        TableNotFoundError: `records__<kind>` is absent (propagated).
+    """
+
+
 def check_kind_declared(sidecar: "Sidecar", owner: str, kind: str) -> None:
     """Refuse a config population address naming no kind of the emit (a key of
     `types` or `engine_kinds`).
@@ -1406,7 +1473,7 @@ two calls, in the plan and in `init`, go with `SourceHistoryTrackedRequired`.
 | `SourceColumnUnresolved` | `columns` / `rename` keys name the table's projectable set (now with `origin`, `origin_number`, `ref_kind__<p>`, `join_index`) | unchanged |
 | `SourceSliceOnlyRead` | No `columns` / `rename` / `only` / `ignore` entry names a `slice_only` column or a `ref_kind__<p>` beside one | names the entry and both columns for a kind column |
 | `SourceNameCollision` | Output names unique, `<p>_kind` included; a records source's changes keys unique after any-kind expansion | unchanged |
-| `elected-key-duplicate` (notice, source only) | Before any write: every rendered `(kind, non-record_id surface)` identity relation (record-index or presentation-key, end of tape) has rows = distinct record ids = distinct values, no NULL value (`elected_key_counts`), once per invocation; a failure is reported, never refused; a windowed compile checks the selected units after every horizon compile; shaped playback's `state(T)` runs no check | the § Source: the elected-key uniqueness notice text: kind, surface, the four counts, the rendering tables and columns |
+| `elected-key-duplicate` (notice, source only) | Before any write: every rendered `(kind, non-record_id surface)` identity relation (record-index or presentation-key, end of tape) has rows = distinct record ids = distinct values, no NULL value (`elected_key_counts`), once per invocation; a failure is reported, never refused, every table keeps the emit's rows and a record with more than one key renders its least in referencing columns (Decision 33); a windowed compile checks the selected units after every horizon compile; shaped playback's `state(T)` runs no check | the § Source: the elected-key uniqueness notice text: kind, surface, the four counts, the rendering tables and columns |
 | `BaseExcludeUnresolved` | Every `exclude` entry is a records kind | `"exclude names '{name}', which base does not emit"` |
 | `BaseRenameUnresolved` | `columns` keys name a column the kind's table carries, `origin`, `origin_number`, `ref_kind__<p>` and every surviving reference's `ref_index__<p>` included | unchanged |
 | `BaseRenameSliceOnly` | No rename key names a `slice_only` column or its `ref_kind__` / `ref_index__` shadow | unchanged |
@@ -1448,6 +1515,12 @@ and membership units take source column names (Decision 9); `base.exclude` is on
   whether shaped playback's `state(T)` over a source shape runs the elected-key check
   (Decision 31: today it does not; `window()` does, through the windowed compile).
   *Retirement trigger:* the playback port's fold.
+- **Streaming locates membership tables by name.** Streaming's routing
+  (`exporters/streaming/routing.py`) finds a collection as `membership__<owner>__<prop>`.
+  This doc gives the reader its entry-field locator (`Sidecar.membership_table`) and
+  moves source and dimensional onto it; the streaming port moves streaming's routing
+  onto it, so no mode reads a membership table's owner or property from its name.
+  *Retirement trigger:* the streaming port's fold.
 - **Identity columns stay outside corruption.** Base's origin relation and the
   record-index relation collapse a duplicated row by `DISTINCT` over identity columns
   (Decision 30), which holds only while no corrupter operation rewrites `origin` or
@@ -1544,48 +1617,50 @@ Every rule above that a test can decide.
 49. The check counts the kind's end-of-tape record-index or presentation-key relation: a kind rendered both as a state table's identity and through a referencing column draws one notice, not two, and the counts equal those `check_elected_key_unique` reports over the same relation (Decision 29).
 50. When the event log renders a failing kind, the notice's rendering list ends with `<log>.item_id` and/or `<log>.changes`, the latter once (Decision 32).
 51. Shaped playback's `window()` over a source shape emits the notice; its `state(T)` emits none (Decision 31).
+52. Lookup one row per record (Decision 33): on the spanning fixture with `keys: {customer: record_index}` and one exact extra copy of customer k01's records row, `build_identity_translation_sql` for `customer` returns one row per `record_id`, a source `orders` state table keeps the emit's 3 rows, an events source over `order` keeps the clean emit's event count, and `customers` carries k01 twice, as the emit does.
+53. Conflicting-key record (Decision 33): when that copy's `record_index` is 7 (k01's rows carry 0 and 7), the notice fires with `rows=3, distinct record_id=2, distinct record_index=3, NULL record_index=0` and ends with the least-key sentence; `customers` keeps the emit's 3 rows, k01's two rows showing 0 and 7; `orders` keeps 3 rows and every order referencing k01 shows 0.
 
 **Empty kinds and lifecycles (§ Never-started lifecycles and empty kinds)**
 
-52. A state table, junction and events source over a zero-row engine kind emit empty tables and no events; base emits its flat table empty.
-53. A never-started lifecycle's record shows `state__<L>` `NULL` and `run__<L>` `0` in source's state table and in base's table.
+54. A state table, junction and events source over a zero-row engine kind emit empty tables and no events; base emits its flat table empty.
+55. A never-started lifecycle's record shows `state__<L>` `NULL` and `run__<L>` `0` in source's state table and in base's table.
 
 **Base (§ Base)**
 
-54. Every base table carries `origin` then `origin_number` immediately after `deactivated_at` (after `presentation_id` when carried), equal to the records values at every horizon at which the row exists.
-55. On an emit with a duplicated records row, base's table carries that record exactly as many times as state-at does; the origin join adds no rows (Decision 30).
-56. An any-kind reference ships `prop__<p>`, `ref_kind__<p>`, `<p>_key` in that order; the key is the `record_index` of the record of the row's named kind.
-57. Under `slice_at` before a target's creation the any-kind key is `NULL` and the id stays; a tracked any-kind reference's pair and key reflect the as-of value (spanning `engine__queue.head`).
-58. An any-kind reference with empty `references_kinds` ships a typed `NULL` `BIGINT` key.
-59. A row whose kind column names an undeclared kind has a `NULL` key and keeps its id.
-60. An any-kind edge's `prop__<p>` follows the per-row target's election under the rendered-type rule; the key column is unaffected by the election.
-61. When every declared target of an any-kind reference elects `record_index`, `prop__<p>` is dropped and `ref_kind__<p>` and `<p>_key` ship; when only some do, `prop__<p>` ships `VARCHAR` with those rows digit-rendered; an excluded target kind still resolves the key (Decision 24).
-62. Key resolution preserves the state-at row count for any-kind edges.
-63. `rename` accepts `origin`, `origin_number`, `ref_kind__<p>` and an any-kind `ref_index__<p>`; a `slice_only` any-kind property's `ref_kind__` / `ref_index__` in `rename` raises `BaseRenameSliceOnly`.
-64. `exclude: [engine__pairing]` drops that table; an entry naming no kind raises `BaseExcludeUnresolved`; an `exclude` mapping or empty list is refused at parse; dimensional's `exclude: {kinds, tables}` parses and behaves as before.
-65. No base code path emits `reference-key-target-absent`; no source code path raises `SourceHistoryTrackedRequired`.
+56. Every base table carries `origin` then `origin_number` immediately after `deactivated_at` (after `presentation_id` when carried), equal to the records values at every horizon at which the row exists.
+57. On an emit with a duplicated records row, base's table carries that record exactly as many times as state-at does; the origin join adds no rows (Decision 30).
+58. An any-kind reference ships `prop__<p>`, `ref_kind__<p>`, `<p>_key` in that order; the key is the `record_index` of the record of the row's named kind.
+59. Under `slice_at` before a target's creation the any-kind key is `NULL` and the id stays; a tracked any-kind reference's pair and key reflect the as-of value (spanning `engine__queue.head`).
+60. An any-kind reference with empty `references_kinds` ships a typed `NULL` `BIGINT` key.
+61. A row whose kind column names an undeclared kind has a `NULL` key and keeps its id.
+62. An any-kind edge's `prop__<p>` follows the per-row target's election under the rendered-type rule; the key column is unaffected by the election.
+63. When every declared target of an any-kind reference elects `record_index`, `prop__<p>` is dropped and `ref_kind__<p>` and `<p>_key` ship; when only some do, `prop__<p>` ships `VARCHAR` with those rows digit-rendered; an excluded target kind still resolves the key (Decision 24).
+64. Key resolution preserves the state-at row count for any-kind edges.
+65. `rename` accepts `origin`, `origin_number`, `ref_kind__<p>` and an any-kind `ref_index__<p>`; a `slice_only` any-kind property's `ref_kind__` / `ref_index__` in `rename` raises `BaseRenameSliceOnly`.
+66. `exclude: [engine__pairing]` drops that table; an entry naming no kind raises `BaseExcludeUnresolved`; an `exclude` mapping or empty list is refused at parse; dimensional's `exclude: {kinds, tables}` parses and behaves as before.
+67. No base code path emits `reference-key-target-absent`; no source code path raises `SourceHistoryTrackedRequired`.
 
 **Reader and locator (§ Affected Subsystems)**
 
-66. `Sidecar.membership_table` finds a table by `record_kind` and `property` (a property containing `__` included) and raises `TableNotFoundError` for an absent pair; `membership_tables` lists a kind's collections in sidecar order.
-67. Source's `membership:` declaration and dimensional's membership edges resolve through the same accessor; dimensional's locator tests pass unchanged.
+68. `Sidecar.membership_table` finds a table by `record_kind` and `property` (a property containing `__` included) and raises `TableNotFoundError` for an absent pair; `membership_tables` lists a kind's collections in sidecar order.
+69. Source's `membership:` declaration and dimensional's membership edges resolve through the same accessor; dimensional's locator tests pass unchanged.
 
 **`init` (§ `init --mode source`)**
 
-68. `init --mode source` proposes one active state table per type named for the type, in type-name order, and every engine kind and junction commented with no name.
-69. A multi-origin type's stub carries a comment listing its origin ids; a zero-row type's stub says it has no rows.
-70. The `versions` stub has one active source per type with a tracked column; engine kinds, types without one, and membership sources are commented.
-71. `init` output is a pure function of the emit: two runs are byte-identical.
-72. The active proposal, unedited, plans and exports clean on the spanning fixture (DuckDB and CSV).
+70. `init --mode source` proposes one active state table per type named for the type, in type-name order, and every engine kind and junction commented with no name.
+71. A multi-origin type's stub carries a comment listing its origin ids; a zero-row type's stub says it has no rows.
+72. The `versions` stub has one active source per type with a tracked column; engine kinds, types without one, and membership sources are commented.
+73. `init` output is a pure function of the emit: two runs are byte-identical.
+74. The active proposal, unedited, plans and exports clean on the spanning fixture (DuckDB and CSV).
 
 **Determinism**
 
-73. Two exports of one config (source and base, full and windowed) are byte-identical as CSV and content-identical as DuckDB, with identical notice sequences.
+75. Two exports of one config (source and base, full and windowed) are byte-identical as CSV and content-identical as DuckDB, with identical notice sequences.
 
 **Ledger (§ Tests and the port ledger)**
 
-74. The `source` and `base` areas of `tests/port_ledger.yaml` are empty, the state-at, state-at end-of-tape and row-state-events entries of the `derivations` area are gone (rebuilt on the builder), and the strict ledger run passes; no source or base test builds an emit except through `write_emit`.
+76. The `source` and `base` areas of `tests/port_ledger.yaml` are empty, the state-at, state-at end-of-tape and row-state-events entries of the `derivations` area are gone (rebuilt on the builder), and the strict ledger run passes; no source or base test builds an emit except through `write_emit`.
 
 **Real-emit check (§ Real-emit check)**
 
-75. On security-logs' published emit at composite `d03cd379`: `validate` passes; `init --mode source` exports unedited; `source.yaml` and `base.yaml` export deterministically (CSV byte, DuckDB content); the five QA gates pass with the committed allowlist; the profile outcomes of § Real-emit check item 5 hold (no `elected-key-duplicate` notice among them); each export's peak memory is reported and at most 4 GB or raised to control.
+77. On security-logs' published emit at composite `d03cd379`: `validate` passes; `init --mode source` exports unedited; `source.yaml` and `base.yaml` export deterministically (CSV byte, DuckDB content); the five QA gates pass with the committed allowlist; the profile outcomes of § Real-emit check item 5 hold (no `elected-key-duplicate` notice among them); each export's peak memory is reported and at most 4 GB or raised to control.
