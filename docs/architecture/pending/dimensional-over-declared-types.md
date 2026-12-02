@@ -1,0 +1,1042 @@
+---
+status: draft
+---
+
+# Dimensional over declared record types
+
+The dimensional exporter ported to the vendored contract's declared record types:
+reference edges that follow every reference the emit declares (any-kind references
+included), foreign keys that close over the rows of the dimension they point at,
+membership facts keyed on join order, predicate values checked against the declared
+domains, the contract-added columns given a settled presentation, and an `init` that
+proposes from the type, lifecycle, origin and engine-kind registries. The tests of
+the mode are rebuilt over the declaration fixture builder, which empties the
+`dimensional` area of the port ledger.
+
+---
+
+## Problem
+
+The reader now answers from the `types`, `lifecycles` and `engine_kinds` registries
+and the four-kind vocabulary is gone from the mode's code, but the mode still reads
+the emit the way it did when every reference was fixed, every membership row was
+identified by its element values, and a kind's sub-types split it. Five things are
+wrong or missing.
+
+**1. A foreign key into a filtered dimension dangles.** Splitting one type into
+several tables is a records `filter` on any column (the only way left, now that
+sub-types are gone). The edge into such a dimension resolves over the whole type, so
+a fact whose target falls outside the filter renders a key the dimension does not
+carry, against Principle #4:
+
+```yaml
+- name: dim_staff_courier
+  role: dim
+  scd: type1
+  source: {grain: records, kind: courier, filter: {origin: listed}}
+  key: [courier_key]
+  columns:
+    - {name: courier_key, from: record_index}
+- name: fact_order
+  role: fact
+  source: {grain: records, kind: order}
+  key: [order_id]
+  columns:
+    - {name: order_id, from: record_id}
+    - {name: courier_key, fk: {to: dim_staff_courier, via: reference}}
+    # an order carried by an agency courier gets that courier's record_index,
+    # which dim_staff_courier does not hold
+```
+
+The only guard that caught this covered sub-typed kinds and was deleted with them.
+
+**2. Any-kind references are not edges.** The reference graph is built from fixed
+`references` annotations only. An engine kind's any-kind reference — the subject of
+an `engine__decision`, the target of a pairing, the record an occurrence covers —
+carries `references_kinds` and a per-row `ref_kind__<name>` instead, so the
+pathfinder cannot see it. A decision fact cannot reach the dimension of the record it
+decided about: an `fk` from an `engine__decision` table to the subject's dimension is
+refused by `ReferencePathResolvable` because no path exists.
+
+**3. Membership rows are identified by their element values.** The membership
+grain orders rows by `record_id`, `joined_sim_time`, then every element column, and
+has no stable identity a key can name. The contract now numbers each owning
+record's rows densely in join order (`join_index`), the same at every slice, and
+names `(fork_path, record_id, join_index)` the row key.
+
+**4. Predicate values are checked against the wrong thing.** A records `filter`
+value missing from `enum_domains` raises a `discriminator-value-unobserved` notice
+that says the value was not *observed*. The registry is declared intent, fixed for
+the run, and a value outside it can appear in no row (C16). The notice's premise and
+its wording are both wrong, the domain of `origin` (the type's origin ids) is not
+consulted, and a `history_point` `value` on a lifecycle state is not checked at all.
+
+**5. `init` proposes the old shape.** It names an engine kind's stub
+`fact_engine__decision` — the base layer's vocabulary in an export table name; offers
+FK candidates only for fixed references, each named for its target kind; offers
+membership candidates for every `elem__` column instead of the reference fields;
+proposes no columns for a type-1 dimension or a fact; and has nothing to say about a
+type's lifecycles or origins, which the registries now declare.
+
+Two forward constraints recorded against this mode bind the port: the filtered-dim
+dangling reference (item 1), and the contract-added columns (`origin`,
+`origin_number`, `ref_kind__<name>`, `join_index`, the engine-written lifecycle,
+capacity, booking and parent-link columns) reaching tables only through the mode's
+existing dispatch, with their presentation undecided.
+
+## Solution
+
+Keep the engine — it already composes relations over generic kinds and needs no
+redesign of its compile — and redesign the five surfaces that still read the old
+shape, each from what the contract declares. Reference edges become `(column, kind)`
+hops built from `references` and `references_kinds`, so an any-kind reference is one
+edge per declared target kind, joined on its `ref_kind__` value. Every FK resolves
+over the **population** of the dimension it names: the record ids that dimension's
+grain relation holds, so a target outside a filter resolves to `NULL`, never to a key
+the dimension lacks. The membership grain's identity is `(record_id, join_index)`.
+Predicate values are checked against the declared domain (`enum_domains`, and a
+type's origin ids for `origin`). `init` proposes one active stub per type, a
+journey fact per lifecycle, and a commented stub per engine kind whose name the
+author supplies; candidates follow the target's declared role.
+
+```
+registries (types · lifecycles · engine_kinds · enum_domains)  ─▶ init proposal
+sidecar columns (references · references_kinds · ref_kind__)   ─▶ reference graph of (column, kind) hops
+                                                                     │
+config table ─▶ grain relation ─▶ population (distinct record_id) ──┐│
+                                                                    ▼▼
+fact row ─▶ edge resolves target record_id ─▶ admitted iff in destination population ─▶ elected surface
+```
+
+**Decision 1 (Checkpoint 1: direction).** The port is a redesign of the five
+surfaces above plus a settled presentation of every contract-added column, not a
+rewrite of the compile. Reason: after the reader port the compile speaks only kinds,
+properties and composed relations; what still encodes the old world is the reference
+graph, FK closure, membership identity, domain checking and `init`. Rewriting the
+compile would move nothing the contract changed.
+
+## Affected Subsystems
+
+- **Dimensional exporter — foreign keys.** Every FK form (reference, membership on a
+  records or history grain, membership on a membership grain, point-in-time
+  membership) admits a resolved target only when it lies in the destination
+  dimension's population; otherwise the column is `NULL`. The narrowing is applied
+  to the resolved `record_id`, before the elected identity surface is projected, so
+  `record_index` and `presentation_id` edges close the same way. The elected-key
+  guard checks the relation the render actually joins.
+- **Dimensional exporter — reference edges and `lookup`.** `via: reference` FKs and
+  `lookup` columns traverse any-kind references. The `path` hint (and `lookup.path`,
+  and the point-in-time `member_path`) accepts an object entry `{column, kind}` that
+  names which declared target an any-kind hop takes.
+- **Dimensional exporter — membership.** Membership tables are found by their
+  sidecar entry's `record_kind` and `property`, never by matching a table-name prefix.
+  A membership edge's target kind is checked against the `references_kinds` declared
+  on `member__<f>__kind`, statically. The membership grain is ordered and identified
+  by `(record_id, join_index)`.
+- **Dimensional exporter — domain notice.** `discriminator-value-unobserved` is
+  replaced by `predicate-value-outside-domain`, grounded on the declared domain,
+  covering `origin` and the `history_point` `value`. It stays a notice.
+- **Dimensional exporter — SCD-2 surface.** A tracked any-kind reference read per
+  version presents the id portion of its history value; a `ref_index__` or
+  `ref_kind__` column whose sibling property is tracked is refused on a type-2 table.
+- **Dimensional exporter — windowing reading.** `ref_kind__<name>` follows its
+  sibling property's constancy (as `ref_index__` already does); an FK into a narrowed
+  population varies unless that population is fixed at creation. `KeyColumnsStable`
+  and the delivery classifier read the change through the one variance reading.
+- **Dimensional `init`.** The proposal engine is rebuilt from the registries (§
+  `init` proposal).
+- **Config grammar.** `FkClause.path`, `FkClause.member_path` and the `lookup` `path`
+  accept `str | PathHop` entries. Nothing else in the grammar changes.
+- **Derivations — reference resolution.** The reference graph is a graph of
+  `ReferenceHop`s (column, target kind, kind column), built from `references` and
+  `references_kinds`; path finding, hint resolution and the reference-path relation
+  take hops. The dimensional mode is this resident's only consumer, so the change is
+  this port's.
+- **Notices registry.** One code retired (`discriminator-value-unobserved`), one added
+  (`predicate-value-outside-domain`).
+- **QA gates.** The refs and trace gates lose their per-sub-type election branches
+  (the grammar they mirrored is gone); the trace gate's history domain for a tracked
+  any-kind reference compares the id portion. The five gates then run on a
+  dimensional dataset exported from an emit of the vendored contract.
+- **Test fixtures and the port ledger.** The mode's tests are rebuilt over the
+  declaration fixture builder; a spanning dimensional fixture adds a booking-capacity
+  type, which carries the conformance test of C12's `engine_written` clause on
+  booking membership tables that the conformance sprint left without input.
+
+## What Doesn't Change
+
+- The compile: two-tier model, grain set (`records`, `history_point`,
+  `history_interval`, `membership`), column modes, SCD-2 reconstruction,
+  representation step, anchor and temporal elections, value elections, supplements,
+  the date dimension, writers, companion artifacts, determinism and ordering rules
+  outside the membership grain.
+- Role and grain stay author-declared; the export path never reads the declared role.
+- Key election: the `keys` block, `target_key`, inheritance, the dim-key agreement
+  check, the `ElectedKeyDuplicate` guard's identity (only the relation it checks
+  narrows with the edge).
+- `lookup`'s temporal-safety gate (`constant` along the whole path) and its refusal on
+  type-2 tables.
+- The slice-only posture: `entered__<L>`, `capacity__retiring` and the untracked
+  booking columns stay refused wherever a config reads them, by their declared class.
+- History grains project `history.value` verbatim. For a tracked any-kind reference
+  that is the contract's `<kind>:<id>` history form, on both history grains alike.
+- `copies` on an origin entry is not read: the copied values are already in their
+  columns. `ids_of_kind_in` (`elem__eligible`) is not resolved: the column projects
+  its text verbatim, as any element field does.
+- Trunk-only. The single-branch guard and its message are unchanged.
+- Other modes, corrupters, playback and the incremental driver's own contracts. The
+  incremental driver and the shaped playback head compile this mode, so they inherit
+  its FK closure and membership identity through the compile; their own ledgered
+  tests stay with their ports.
+- Section 7 items stay there: refusing a value outside a declared domain, a NULL or
+  negation predicate, and several tables from one type in the other modes.
+
+## Semantics
+
+### Reference edges
+
+The reference graph is built from the sidecar alone, never from the data. Each
+records column `prop__<name>` that declares a target contributes hops:
+
+| Column declares | Hops it contributes | Join of one hop from row `a` to `records__<k>` row `t` |
+|---|---|---|
+| `references: k` (an author reference, a parent link, or a fixed reference to an engine kind) | one hop to `k` | `t.record_id = a.prop__<name>` |
+| `references_kind_column: ref_kind__<name>`, `references_kinds: [k1, k2, …]` | one hop to each `ki` | `t.record_id = a.prop__<name>` and `a.ref_kind__<name> = 'ki'` |
+| `references_kinds: []` | none | — |
+| neither | none | — |
+
+Every hop joins on `record_id` within one records table, so a path stays fan-out
+free: an anchor resolves to at most one target. A row whose any-kind column names a
+different kind than the hop's resolves `NULL` on that hop, as a membership edge's row
+of another member kind does.
+
+Path finding enumerates non-cyclic hop sequences (a kind is visited at most once per
+path) from the anchor kind to the destination kind. Two paths differ when any hop
+differs in column or in kind.
+
+| Condition | Result |
+|---|---|
+| Anchor kind equals destination kind | the zero-hop path |
+| Exactly one path, no hint | that path |
+| Several paths, no hint | `ReferencePathResolvable` refuses, naming the candidates |
+| No path | `ReferencePathResolvable` refuses |
+| A hint is given | the hint's path, validated hop by hop (below); search is not run |
+
+A hint entry is a column name or a `PathHop` object `{column, kind}`:
+
+| Hint entry | On a fixed reference column | On an any-kind reference column |
+|---|---|---|
+| `prop__<name>` (string) | the hop to its `references` | accepted only as the **last** entry of an `fk via: reference` `path` or a `lookup` `path`; the hop's kind is the destination kind (the dim's source kind, or `to`), which must be in `references_kinds` |
+| `{column: prop__<name>, kind: k}` | refused: a fixed reference has one target and one spelling | the hop to `k`; `k` must be in `references_kinds` |
+| a string any-kind entry that is not last, or any string any-kind entry in a `member_path` | — | refused: the hop's kind is not determined; use the object form |
+| a column that is not a reference on the current kind | refused | refused |
+
+**Decision 2: any-kind references are edges, in this port.** The contract declares
+every target an any-kind column can name (`references_kinds`) and the per-row kind
+(`ref_kind__<name>`), so the edge is decidable from the sidecar and joins exactly like
+a membership edge narrowed by member kind. The plan placed the reference pathfinder
+with the derivations doc, but the dimensional mode is its only consumer and the
+payoff slice needs an engine-kind fact joined to its subject's dimension; carrying it
+here keeps this doc standalone.
+
+The slice-only hop check, `lookup`'s constancy gate and the windowing reading
+advance along a path by each hop's target kind. A hop's `ref_kind__` column is an
+identity column that changes only with its sibling, so the class read for a hop is
+the `prop__` column's.
+
+### Foreign keys close over the destination population
+
+The **population** of a declared table is the set of `record_id`s its grain relation
+holds, read through the same composed relations (and, under a truncated-tape
+compile, the same base-relation indirection) as the table itself:
+
+| Destination grain | Population |
+|---|---|
+| `records`, no `filter` | every record of the kind — the whole records table |
+| `records` with `filter` (any `scd`) | the record ids the filtered records relation selects |
+| `history_point` | the distinct `record_id`s of the filtered history relation (`kind`, `property`, `value`) |
+| `history_interval` | the distinct `record_id`s with a history row for the grain's property |
+| `membership` | the distinct owner `record_id`s of the membership relation under `source.where` |
+
+| Condition | FK value |
+|---|---|
+| The edge resolves no target (NULL reference, no binding, kind mismatch on a hop) | `NULL` |
+| The edge resolves a target in the destination's population | the target's elected surface (`record_id`, `record_index` or `presentation_id`) |
+| The edge resolves a target outside the destination's population | `NULL` |
+| The destination is an unfiltered `records` grain | no narrowing is composed: the population is the whole kind, so the edge is unchanged |
+
+The rule holds for every FK form: `via: reference`, `via: membership` on a records or
+history grain, `via: membership` on a membership grain (the binding's member), and
+the point-in-time `as_of` form (the resolved owner). It is applied to the resolved
+`record_id`, before the elected surface is projected. A filtered records grain's
+population is the slice state, so an edge closes over the rows the dimension
+actually holds. Two dimensions over one type with different filters each close their
+own edges.
+
+**Invariant introduced.** On every table of every dimensional export — full,
+windowed, or a shaped playback ask — every non-`NULL` FK value is a key value of a
+row of its destination dimension at the same horizon. This is Principle #4 for the
+mode, now with no exception for filtered dimensions.
+
+The elected-key guard checks the identity relation narrowed to the destination
+population — the relation the render joins. Narrowing a bijection keeps it a
+bijection, so a guard that passes unnarrowed passes narrowed.
+
+**Decision 3 (the filtered-dim constraint): narrow the edge.** Refusing an FK into a
+filtered dimension would leave every table split from one type unjoinable, and a
+records `filter` is the only way to split a type (composite owner decision 3, recorded
+in the plan). Narrowing adds no grammar, gives the warehouse's usual reading of a
+role-playing dimension (a fact row whose target is not in that dimension has no key
+in it), and closes Principle #4 for every grain, not only filtered records.
+
+**Decision 4: the population is the destination's own grain relation.** One rule for
+every grain, read through the relations the destination already composes. A
+history- or membership-grain dimension does not hold every record of its kind either,
+so narrowing only `filter` would leave those edges dangling.
+
+### Membership grain identity and order
+
+| Aspect | Rule |
+|---|---|
+| Row identity | `(record_id, join_index)` — the contract's row key on the sole branch |
+| Total `ORDER BY` | `record_id`, then `join_index` |
+| `from: join_index` | projects the contract column; it is an identity column, so no temporal class is read |
+| `join_index` in a `key` | horizon-invariant: a row keeps its `join_index` at every slice |
+
+**Decision 5: the membership grain is keyed on `join_index`.** Element columns no
+longer participate in ordering: `join_index` alone orders one owner's rows, densely
+and in join order, and the contract keeps it the same at every slice, so it is both
+the deterministic tie-break and a key an author can declare.
+
+### Locating membership tables and checking member kinds
+
+A membership edge locates its table by the sidecar entry whose `category` is
+`membership`, whose `record_kind` is the anchor kind and whose `property` is the
+edge's `property` (or the kind's sole collection when `property` is absent). A
+reference field `<f>` is a membership column `member__<f>__kind` that carries
+`references_kinds`, paired with `member__<f>__id`.
+
+| Condition | Result |
+|---|---|
+| `property` given, no entry for `(kind, property)` | `MembershipEdgeResolvable` refuses |
+| `property` absent, the kind owns exactly one collection | that collection |
+| `property` absent, the kind owns several (every lifecycle-bearing type owns `roles__bound` and `roles__output`) | refused, naming the collections |
+| `member_field` absent, exactly one reference field | that field |
+| `member_field` absent, several or none | refused |
+| The destination kind is not in `member__<f>__kind`'s `references_kinds` | refused: the edge can never land — decided from the sidecar, no data read |
+
+### Domain notice
+
+A predicate value whose column carries a declared closed domain is checked against
+it. The domain is read, never the rows:
+
+| Predicate surface | Column | Declared domain |
+|---|---|---|
+| records `filter` key `prop__<p>` (or `<p>`) | the kind's property `p` | `enum_domains[kind][p]`, when present |
+| records `filter` key `origin`, kind a type | `origin` | the keys of `types[kind].origins` |
+| records `filter` key `origin`, kind an engine kind | `origin` | the single value `engine` |
+| `history_point` `value` | the source's `property` | `enum_domains[kind][property]`, when present |
+| any other surface or column | — | not checked |
+
+| Condition | Result |
+|---|---|
+| Every element is in the domain | nothing |
+| A scalar outside the domain, or a list no element of which is in it | one `predicate-value-outside-domain` notice per element: the table will be empty |
+| A list partly outside the domain | one notice per outside element: that element contributes no rows |
+| The column has no declared domain | nothing |
+
+Notices follow config element order. A value inside the domain that no row holds
+raises nothing: the domain is intent, and the run may simply not have produced it.
+
+**Decision 6: stay a notice.** A value outside a declared domain can only yield
+empty output, so refusing it is the better end state — and the plan lists exactly
+that as a section-7 enhancement, to land across the modes together (source and
+streaming have their own out-of-domain notices through the selection spine).
+Refusing in one mode now would make the modes disagree. This port fixes the premise
+and the coverage, not the severity.
+
+### Contract-added columns
+
+How each contract-added column reaches a dimensional table. Every one is on the
+grain's projectable surface because the sidecar declares it there; this table is
+their settled presentation.
+
+| Column | Presentation |
+|---|---|
+| `origin` | projectable (`from:`), filterable (records `filter`, domain-checked), relabelled by `derived: value_map`. Never parsed. `init` proposes it on a type with more than one origin entry |
+| `origin_number` | projectable; key-eligible (set once) |
+| `record_index` | projectable; key-eligible; the proposed dim key |
+| `ref_kind__<name>` | projectable; key-eligible iff its sibling property is horizon-invariant; on a type-2 table refused when its sibling is tracked |
+| `ref_index__<name>` | as before, and on a type-2 table refused when its sibling is tracked |
+| `join_index` | membership grain: projectable, key-eligible, the order |
+| `prop__state__<L>`, `prop__run__<L>` | payload, always tracked: SCD-2 versions on a dimension, current value on a records fact, the property of a `history_interval` journey fact |
+| `prop__entered__<L>` | payload; refused wherever read while its class is `slice_only` (the default) |
+| `prop__<link>` (parent link) | a fixed reference: an FK or `lookup` edge to the parent type (`constant`, so `lookup` may traverse it) |
+| capacity and booking `prop__` columns | payload, by their declared pair; `prop__capacity__queue` is a fixed reference to `engine__queue` |
+| membership tables of engine-written collections | ordinary membership grains and edges |
+
+**Decision 7: no new column modes for the contract-added columns.** Each presents
+through an existing mode (projection, filter, reference edge, payload). An origin
+label or a lifecycle-state dimension would each be a new value source or a new
+grammar for something `value_map` and `filter` already express.
+
+### SCD-2 per-version reads of references
+
+| Column on an `scd: type2` table | Per-version value |
+|---|---|
+| tracked fixed reference `prop__<name>` | the history value: the target id, as today |
+| tracked any-kind reference `prop__<name>` | the id portion of the history value — the text after its first colon — so a version row carries the same form as the records column (source-class-blind rendering) |
+| `ref_index__<name>` or `ref_kind__<name>` whose sibling is tracked | refused (`Scd2ColumnModeSupported`): history carries no per-version value for it, and a per-record read would stamp the slice value on every version |
+| `ref_index__<name>` or `ref_kind__<name>` whose sibling is untracked | per record, as any untracked source |
+
+**Decision 8.** The id split is a representation step over the versioned relation,
+not a change to the derivation, so both history grains keep presenting
+`history.value` verbatim and the derivation keeps one output for every consumer.
+Refusing the tracked sibling closes a defect that predates this port (a type-2 table
+could already project `ref_index__` of a tracked fixed reference, per record); the
+contract makes it common, since `capacity__queue` is always tracked.
+
+### Windowing reading
+
+| Column form | Horizon-invariant when |
+|---|---|
+| `from: ref_kind__<name>` | its sibling `prop__<name>` is (the reading `ref_index__` already takes) |
+| `from: origin` / `origin_number` / `record_index` | always (set once) |
+| `from: join_index` on a membership grain | always |
+| `fk` into a destination whose population is the whole kind | as before |
+| `fk` into a narrowed `records` destination whose every `filter` key is horizon-invariant | as before (membership in the population is fixed at creation) |
+| `fk` into any other narrowed destination | varies: "the target may enter the destination's population later" |
+
+`KeyColumnsStable` and `window_delivery_class` read these through the one variance
+reading, so a table keyed on a varying FK is refused at load and an unkeyed one is
+delivered `upsert`.
+
+### `init` proposal
+
+`init` stays a pure function of `(emit, code version)` that writes a commented
+candidate config. Its proposal, from the registries:
+
+**Order.** The `keys` block (unchanged), then one entry per type in name order —
+the type's stub followed by its journey facts in the type's lifecycle order — then
+one commented stub per engine kind in name order.
+
+**Names.**
+
+| Stub | Proposed name |
+|---|---|
+| type `T`, role `dimension` | `dim_<T>` |
+| type `T`, role `fact` | `fact_<T>` |
+| journey fact of `T` over lifecycle `L` | `fact_<T>_<L>` |
+| engine kind `K` | none — the stub is commented out and its `name` left for the author, with `K`'s description beside it |
+| a proposed name equal to an earlier stub's | the later stub is written commented out, with a note that its name collides |
+
+**Decision 9: engine kinds are commented stubs.** An engine kind's name is the
+base layer's machinery vocabulary, and the plan names export tables from the domain,
+never from that vocabulary. The registry gives no domain name for an engine kind, so
+`init` proposes its full shape (role, source, key, columns, candidates) and leaves
+the name to the author, who reads the description beside it.
+
+**Stubs.**
+
+| Kind | Stub |
+|---|---|
+| role `dimension`, ≥ 1 tracked column | `role: dim`, `scd: type2`, records grain, `key: [id, valid_from]`, `id` from `record_index`, the proposed columns, `valid_from` / `valid_to` |
+| role `dimension`, no tracked column | `role: dim`, `scd: type1`, records grain, `key: [id]`, `id` from `record_index`, the proposed columns |
+| role `fact` | `role: fact`, records grain, `key: [id]`, `id` from `record_id`, the proposed columns |
+| type running lifecycle `L` | a journey fact: `role: fact`, `grain: history_interval`, `kind: T`, `property: state__<L>`; columns: the record (an `fk` to `dim_<T>` when `T` is a dimension, else `from: record_id`), `state` from `value`, `entered_sim_time` from `sim_time`, `entered_at` and `left_at` as `derived: timestamp` of `sim_time` and `lead_sim_time`; `key` the record column and `entered_sim_time` |
+
+Every lifecycle-bearing dimension is proposed `scd: type2`, since its state and run
+columns are always tracked.
+
+**Proposed columns.** On every records stub, the payload and presentation columns of
+the kind in sidecar order, less: `slice_only` columns (one
+`slice-only-column-omitted` notice each, as today), and reference columns, which are
+offered as candidates instead (below). On a type with more than one origin entry,
+`{name: origin, from: origin}` is proposed, its comment listing each origin id with its
+form and name. On a type-2 stub a tracked column's comment carries its
+versions-per-record evidence, as today.
+
+**Candidates (comments, never active).** On each records stub that is not type-2,
+one candidate per reference edge of the kind:
+
+| Edge | Candidate |
+|---|---|
+| fixed reference `prop__<p>` to a dimension-role kind | `{name: <p>_id, fk: {to: <target's stub name>, via: reference, path: [prop__<p>]}}` |
+| fixed reference `prop__<p>` to a fact-role kind | `{name: <p>_id, correlation: prop__<p>}` |
+| any-kind reference `prop__<p>` | one `fk` candidate per dimension-role kind in `references_kinds`, named `<p>_<kind>_id` with the target's stub name; and, when any listed kind is fact-role, one `{name: <p>_id, correlation: prop__<p>}` followed by `{name: <p>_kind, from: ref_kind__<p>}` |
+| membership reference field `<f>` of a collection `<c>` the kind owns | one `fk via: membership` candidate per dimension-role kind in `member__<f>__kind`'s `references_kinds`, with `property: <c>` and `member_field: <f>` |
+
+A target's stub name is `dim_<T>` for a type and a placeholder naming the engine kind
+for an engine kind. Candidates are named from the property (the author's domain
+word), never from the target kind alone.
+
+**Decision 10: candidates follow the target's declared role.** A reference to a
+fact-role kind cannot be an `fk` (`FkTargetIsDim`), so offering one proposes an
+error; the degenerate correlation key is the warehouse's shape for it.
+
+**Gate-clean by construction.** The active part of the proposal — every type stub and
+every journey fact, with no edit — loads and exports without error on a conformant
+emit: every active column reads a declared column of its grain, the journey fact's
+`fk` is the zero-hop edge to a stub `init` itself proposed, and every key column is
+horizon-invariant.
+
+### Tests and the port ledger
+
+The mode's tests are rebuilt over the declaration fixture builder (`write_emit` from
+`TypeDecl` / `LifecycleDecl` / `EngineKindDecl`); no dimensional test writes DDL or a
+sidecar by hand. A test whose subject is a deleted capability is deleted, never
+ledgered. One spanning dimensional fixture gives every rule above live input: a
+dimension type with a lifecycle and two origin entries; a fact type with a lifecycle
+and a fixed reference to the dimension; a made-by child type with a parent link; a
+unit-capacity type (queue and holders); a booking-capacity type; an engine kind with
+an any-kind reference to two types; a membership table with two rows joining at one
+instant.
+
+The port removes every `dimensional` entry of the port ledger, and every entry in
+another area whose test passes because of this port — at least the reference
+resolver's own tests (derivations area) and the dimensional subjects of the CLI
+`init` and `export` tests (cli area). The booking-capacity type also gives the
+conformance check C12 its untested clause (`engine_written` on booking membership
+tables), whose test this port adds.
+
+**Decision 11: the port takes every test its change makes pass.** A strict ledger
+fails the run on a listed test that passes, so a sprint that changes the resolver or
+`init` must remove those entries whatever their area; rebuilding the resolver's and
+the CLI's dimensional tests here keeps them asserting this doc's contracts rather
+than the old ones. Tests of the incremental driver, playback and companion artifacts
+that compile this mode stay with their own ports.
+
+### Payoff slice
+
+Plan section 4 follows this port's sprints: the mode run end to end on one fresh emit
+from composite at the commit control names. Nothing beyond this doc is needed. The
+run should show:
+
+1. `fabulexa-forge validate` passes every check on the emit.
+2. `fabulexa-forge init` writes a proposal whose active part exports unedited, with
+   no table named for the base layer's vocabulary.
+3. After the author names the engine-kind tables they keep and adds one filtered
+   dimension (a split by `origin` or by a lifecycle state) with an FK into it,
+   `export` to DuckDB and to CSV succeeds and is byte-identical on a second run.
+4. `tools/qa/run_gates.sh --dataset … --config … --bundle …` reports PASS on all five
+   gates (zero-row against an allowlist naming each table the world leaves empty and
+   why).
+5. A profile reads sensibly for the domain: one dimension per dimension type, a
+   journey fact per lifecycle whose states are the declared states, a decision (or
+   other engine-kind) fact joined to its subject's dimension through the any-kind
+   edge, and the filtered dimension's FK `NULL` exactly on rows whose target lies
+   outside its filter.
+
+## Configuration
+
+The grammar gains one entry shape. Everything else is today's grammar used over the
+contract's columns.
+
+```yaml
+mode: dimensional
+keys:
+  customer: record_index
+  courier: record_index
+dimensional:
+  tables:
+    - name: dim_customer
+      role: dim
+      scd: type2
+      source: {grain: records, kind: customer}
+      key: [customer_key, valid_from]
+      columns:
+        - {name: customer_key, from: record_index}
+        - {name: segment, from: prop__segment}
+        - {name: loyalty_state, from: prop__state__loyalty}   # lifecycle state, versioned
+        - {name: valid_from, derived: {scd_window: valid_from}}
+        - {name: valid_to, derived: {scd_window: valid_to}}
+
+    # one type split by origin; edges into each close over its own rows
+    - name: dim_staff_courier
+      role: dim
+      scd: type1
+      source: {grain: records, kind: courier, filter: {origin: listed}}
+      key: [courier_key]
+      columns:
+        - {name: courier_key, from: record_index}
+    - name: dim_agency_courier
+      role: dim
+      scd: type1
+      source: {grain: records, kind: courier, filter: {origin: "arrives:agency"}}
+      key: [courier_key]
+      columns:
+        - {name: courier_key, from: record_index}
+
+    - name: fact_order
+      role: fact
+      source: {grain: records, kind: order}
+      key: [order_id]
+      columns:
+        - {name: order_id, from: record_id}
+        - {name: customer_key, fk: {to: dim_customer, via: reference}}
+        - {name: staff_courier_key, fk: {to: dim_staff_courier, via: reference}}   # NULL for agency couriers
+        - {name: agency_courier_key, fk: {to: dim_agency_courier, via: reference}} # NULL for staff couriers
+        - {name: channel, derived: {value_map: {from: origin, map: {"arrives:web": web, "arrives:phone": phone}}}}
+
+    # the lifecycle journey: one row per state interval
+    - name: fact_order_fulfilment
+      role: fact
+      source: {grain: history_interval, kind: order, property: state__fulfilment}
+      key: [order_id, entered_sim_time]
+      columns:
+        - {name: order_id, from: record_id}
+        - {name: state, from: value}
+        - {name: entered_sim_time, from: sim_time}
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - {name: left_at, derived: {timestamp: {source: lead_sim_time}}}
+
+    # an engine kind, named for the domain; its any-kind subject is an edge
+    - name: fact_dispatch_decision
+      role: fact
+      source: {grain: records, kind: engine__decision, filter: {prop__lifecycle: fulfilment}}
+      key: [decision_id]
+      columns:
+        - {name: decision_id, from: record_id}
+        - {name: order_id, correlation: prop__subject}
+        - {name: customer_key,
+           fk: {to: dim_customer, via: reference,
+                path: [{column: prop__subject, kind: order}, prop__customer]}}
+```
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `fk.path[]`, `lookup.path[]`, `fk.member_path[]` | `str \| PathHop` | — (the lists keep their own optionality) | One hop: a reference column name, or `{column, kind}` naming the declared target an any-kind hop takes |
+| `PathHop.column` | str | Yes | An any-kind reference column (`prop__<name>`) on the hop's current kind |
+| `PathHop.kind` | str | Yes | A kind in that column's `references_kinds` |
+
+## Interface Contracts
+
+### Config Models
+
+```python
+class PathHop(StrictBaseModel):
+    """One hop of a reference path along an any-kind reference, naming its target.
+
+    A fixed reference column is written as a bare string; only an any-kind
+    reference column takes this form, because its target kind varies per row
+    and a path must say which declared target the hop follows.
+    """
+
+    column: str
+    """The any-kind reference column (`prop__<name>`) on the hop's current kind."""
+
+    kind: str
+    """The kind the hop lands on; one of the column's declared `references_kinds`."""
+
+
+# FkClause.path: list[str | PathHop] | None
+# FkClause.member_path: list[str | PathHop] | None
+# LookupClause.path: list[str | PathHop] | None
+```
+
+### Runtime Types
+
+```python
+@dataclass(frozen=True)
+class ReferenceHop:
+    """One edge of the reference graph: a records column leading to one kind.
+
+    Attributes:
+        source_kind: The kind whose records table carries `column`.
+        column: The `prop__<name>` reference column's sidecar entry.
+        target_kind: The kind the hop lands on.
+        kind_column: The row's per-row kind column (`ref_kind__<name>`) for an
+            any-kind reference, whose value must equal `target_kind` for the hop
+            to resolve; None for a fixed reference.
+    """
+
+    source_kind: str
+    column: ColumnSpec
+    target_kind: str
+    kind_column: str | None
+```
+
+### Functions — derivations (reference resolution)
+
+```python
+def build_reference_graph(sidecar: "Sidecar") -> Mapping[str, tuple[ReferenceHop, ...]]:
+    """The emit's reference graph, from declared column attributes alone.
+
+    One hop per `references` column, and one hop per kind listed in an any-kind
+    column's `references_kinds` (none for an empty list). Never reads data.
+
+    Args:
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        Source kind -> its hops, in sidecar column order and, within one any-kind
+        column, in `references_kinds` order. A kind with no reference column is
+        absent.
+
+    Raises:
+        Nothing.
+    """
+
+
+def find_reference_paths(
+    from_kind: str,
+    to_kind: str,
+    graph: Mapping[str, tuple[ReferenceHop, ...]],
+) -> list[tuple[ReferenceHop, ...]]:
+    """Every non-cyclic hop sequence from `from_kind` to `to_kind`.
+
+    A kind is visited at most once per path. Two paths differ when any hop
+    differs in column or in target kind.
+
+    Args:
+        from_kind: The anchor kind.
+        to_kind: The destination kind.
+        graph: From `build_reference_graph`.
+
+    Returns:
+        `[()]` (the zero-hop path) when the kinds are equal; otherwise every path,
+        in breadth-first order; empty when none exists.
+
+    Raises:
+        Nothing.
+    """
+
+
+def resolve_path_hint(
+    path_hint: "Sequence[str | PathHop]",
+    from_kind: str,
+    destination_kind: str | None,
+    sidecar: "Sidecar",
+    context_label: str,
+) -> tuple[ReferenceHop, ...]:
+    """Resolve an author path hint to hops, validating each against the sidecar.
+
+    A string entry naming a fixed reference column hops to its `references`. A
+    string entry naming an any-kind column is admitted only as the last entry and
+    only when `destination_kind` is given; it hops to `destination_kind`, which
+    must be in the column's `references_kinds`. A `PathHop` names an any-kind
+    column and one of its `references_kinds`.
+
+    Args:
+        path_hint: The ordered hint entries.
+        from_kind: The anchor kind.
+        destination_kind: The kind the path must end on (an fk's destination
+            dim's source kind, or a lookup's `to`); None for a `member_path`,
+            whose terminal kind the hint alone determines.
+        sidecar: The open emit's sidecar.
+        context_label: `table.column`, for error messages.
+
+    Returns:
+        The hops, in hint order.
+
+    Raises:
+        ExportError: An entry is not a reference column on its current kind; a
+            `PathHop` names a fixed reference; a `PathHop.kind` or a final string
+            hop's destination is not in the column's `references_kinds`; a string
+            any-kind entry is not last or has no destination to fix its kind; the
+            path ends on a kind other than `destination_kind`.
+    """
+
+
+def build_reference_path_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    anchor_kind: str,
+    hops: "Sequence[ReferenceHop]",
+    terminal_projection: str,
+) -> str:
+    """The reference-path relation: one resolved value per anchor record.
+
+    Chains one LEFT JOIN per hop, each keyed on the target's `record_id` and, for
+    an any-kind hop, on the previous row's kind column equalling the hop's target
+    kind. Fan-out-free; an anchor whose chain breaks resolves NULL. The zero-hop
+    case projects off the anchor's own row.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        anchor_kind: The kind the chain starts from.
+        hops: The resolved hops; empty for the zero-hop case.
+        terminal_projection: 'record_id' (fk) or 'prop__<property>' (lookup).
+
+    Returns:
+        A complete SELECT producing (record_id, resolved), no ORDER BY.
+
+    Raises:
+        ExportError: `terminal_projection` is neither form.
+    """
+```
+
+### Functions — dimensional
+
+```python
+def fk_destination_population_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    destination: "TableDecl",
+    base_relations: "Mapping[str, str] | None",
+) -> str | None:
+    """The population an FK into `destination` closes over.
+
+    The distinct `record_id`s of the destination's grain relation, composed
+    through the same reader relations and base-relation indirection as the
+    destination table's own compile (§ Foreign keys close over the destination
+    population).
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        destination: The fk's destination dim declaration.
+        base_relations: The compile's truncated-relation mapping, or None for the
+            emit's own tables.
+
+    Returns:
+        A SELECT producing one column, `record_id`, distinct; or None when the
+        destination is an unfiltered records grain, whose population is the whole
+        kind and needs no narrowing.
+
+    Raises:
+        ExportError: A predicate column's type is not one the typed-literal
+            renderer recognizes (propagated from the composed reader builder).
+    """
+
+
+def find_membership_table(
+    sidecar: "Sidecar",
+    owner_kind: str,
+    property_name: str | None,
+    context_label: str,
+) -> "TableSpec":
+    """The membership table an edge or grain over `owner_kind` reads.
+
+    Selected by the sidecar entry's `category`, `record_kind` and `property`,
+    never by table-name matching.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        owner_kind: The owning kind.
+        property_name: The collection property, or None to take the kind's sole
+            collection.
+        context_label: `table.column`, for error messages.
+
+    Returns:
+        The membership table's entry.
+
+    Raises:
+        ExportError: MembershipEdgeResolvable — no entry for the pair; or
+            `property_name` is None and the kind owns no collection or several
+            (the error lists them).
+    """
+
+
+def check_member_kind_declared(
+    membership: "TableSpec",
+    member_field: str,
+    destination_kind: str,
+    context_label: str,
+) -> None:
+    """Refuse a membership edge whose destination can never be a member.
+
+    Args:
+        membership: The edge's membership table entry.
+        member_field: The reference field `<f>`.
+        destination_kind: The fk destination dim's source kind.
+        context_label: `table.column`, for error messages.
+
+    Raises:
+        ExportError: MembershipEdgeResolvable — `destination_kind` is not in the
+            `references_kinds` of `member__<f>__kind`.
+    """
+
+
+def declared_domain(
+    sidecar: "Sidecar", kind: str, column: str
+) -> tuple[str, ...] | None:
+    """The declared closed domain of one column of `records__<kind>`.
+
+    `origin`: the type's origin ids (`("engine",)` for an engine kind). A property
+    column (`prop__<p>` or bare `<p>`): `enum_domains[kind][p]`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+        column: The column as the config names it.
+
+    Returns:
+        The domain's values in declared order, or None when the column declares
+        none.
+
+    Raises:
+        Nothing.
+    """
+
+
+def check_predicate_values_declared(
+    source: "SourceDecl",
+    sidecar: "Sidecar",
+    notice_sink: "NoticeSink",
+) -> None:
+    """Notice each predicate value outside its column's declared domain.
+
+    Covers a records `filter` (every key with a declared domain) and a
+    `history_point` `value` (the source property's domain). One
+    `predicate-value-outside-domain` notice per outside element, in config
+    element order; the wording says the table will be empty when no element is
+    in the domain, and that the element contributes no rows otherwise.
+
+    Args:
+        source: The table's grain source.
+        sidecar: The open emit's sidecar.
+        notice_sink: Receiver for the notices.
+
+    Raises:
+        Nothing. Never affects output or exit code.
+    """
+
+
+def generate_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
+    """A commented candidate dimensional config, proposed from the registries.
+
+    The `keys` block; one stub per type in name order (role from `role_of`,
+    `scd` from the presence of a tracked column), each followed by one
+    `history_interval` journey fact per lifecycle the type runs, named
+    `fact_<type>_<lifecycle>`; then one commented stub per engine kind in name
+    order, its `name` left to the author beside the kind's description. Stubs
+    propose the kind's payload and presentation columns less `slice_only` columns
+    (one 'slice-only-column-omitted' notice each) and reference columns; `origin`
+    is proposed on a type with more than one origin entry. Reference edges and
+    membership reference fields are offered as comment candidates: `fk` to a
+    dimension-role target, `correlation` to a fact-role one. A proposed name equal
+    to an earlier stub's is written commented out with a collision note. The
+    active part loads and exports without error on a conformant emit. A pure
+    function of (emit, code version).
+
+    Args:
+        emit: The open emit.
+        notice_sink: Receiver for proposal notices.
+
+    Returns:
+        The candidate config as YAML text with comments.
+
+    Raises:
+        RegistryValueError: A kind's declared role is outside the enum.
+        PresentationKeysInvalidError: The `presentation_keys` block is incoherent.
+        TemporalClassUnavailableError: A consulted column's pair is unavailable.
+    """
+```
+
+## Validation Rules
+
+### Parse-Time (Pydantic)
+
+| Check | Error |
+|---|---|
+| A `PathHop` carries exactly `column` and `kind`, both non-empty strings | unknown or missing field (`StrictBaseModel`) |
+| A `path` / `member_path` entry is a string or a `PathHop` | type error naming the entry |
+| Existing shape rules (`path` only on `via: reference`, `member_path` requires `as_of`, a `lookup` `path` requires `to`) | unchanged |
+
+### Business Rules
+
+New or changed rules; every other rule of the mode is unchanged.
+
+| Rule | Checks | Error Message |
+|---|---|---|
+| `ReferencePathResolvable` | Over the hop graph: exactly one path from the anchor kind to the destination kind, or a hint that `resolve_path_hint` accepts | `"no reference path for '{table}.{column}': {reason}"`; ambiguity names the candidate paths, each hop as `prop__<x>` or `prop__<x>→<kind>` |
+| `LookupColumnSafety` | As today, over the hop graph; constancy read on each hop's `prop__` column | unchanged |
+| `MembershipEdgeResolvable` | The table is found by `(record_kind, property)`; `member_field` resolves among the reference fields; the destination kind is in `member__<f>__kind`'s `references_kinds` | `"membership FK '{table}.{column}' is unresolvable: kind '{kind}' is not a declared member kind of '{membership_table}.member__{f}__kind' ({declared})"` and the existing messages |
+| `PredicateValueDeclared` (notice, replaces `DiscriminatorValueObserved`) | § Domain notice | notice `predicate-value-outside-domain`: `"table '{table}': {column} value '{value}' is outside the declared domain of '{kind}'; the table will be empty"` / `"…; it contributes no rows"` |
+| `Scd2ColumnModeSupported` | Adds: a `from` reading `ref_index__<name>` or `ref_kind__<name>` whose sibling `prop__<name>` is history-tracked is refused on an `scd: type2` table | `"column '{name}' on table '{table}': {source} is the identity sibling of tracked property '{prop}', which has no per-version value; project '{prop}' instead"` |
+| `KeyColumnsStable` | The windowing reading above (`ref_kind__`, `join_index`, set-once identity columns, FKs into narrowed populations) | unchanged form: names the table, column and varying source |
+
+## Claims
+
+Every rule above that a test can decide.
+
+**Reference edges (§ Reference edges)**
+
+1. The reference graph has one hop per `references` column and one per kind in an any-kind column's `references_kinds`, none for an empty list, built from the sidecar with no data read.
+2. A hop over an any-kind column resolves only where the row's `ref_kind__<name>` equals the hop's kind; a row naming another kind resolves `NULL`.
+3. The reference-path relation is fan-out-free over any-kind hops: one row per anchor record.
+4. Path finding returns the zero-hop path for equal kinds, and every non-cyclic path otherwise, paths differing by column or kind.
+5. A `via: reference` FK from `engine__decision` through its any-kind subject to a type's dimension resolves the subject's key, and `NULL` for a subject of another kind.
+6. Two paths through one any-kind column to the destination (via two target kinds) are refused as ambiguous without a hint, naming both.
+7. A string hint entry naming an any-kind column is accepted as the last entry of an fk or lookup path when the destination kind is in its `references_kinds`, and refused when it is not.
+8. A string any-kind entry that is not last, or in a `member_path`, is refused; the `PathHop` form for the same hop is accepted.
+9. A `PathHop` naming a fixed reference column, or a kind outside the column's `references_kinds`, is refused.
+10. A `PathHop` with a missing or extra field is refused at load.
+11. A `lookup` across a `constant` any-kind hop resolves the terminal property; across a `tracked` one it is refused naming the column.
+12. The slice-only hop check advances by each hop's target kind, so a `slice_only` column on the kind reached through an any-kind hop is refused.
+13. A parent link is an FK edge and a `lookup` edge to its parent type.
+
+**FK closure (§ Foreign keys close over the destination population)**
+
+14. An FK into a records dimension filtered on `origin` is `NULL` on every row whose target is outside the filter, and the target's key otherwise.
+15. An FK into a records dimension filtered on a lifecycle state closes over the records whose slice state passes the filter.
+16. An FK into an `scd: type2` dimension with a `filter` closes over the filtered records.
+17. An FK into a `history_point`, `history_interval` or `membership` grain dimension closes over that grain's distinct record ids.
+18. An FK into an unfiltered records dimension composes no narrowing (the compiled SQL equals the unnarrowed edge's).
+19. The closure holds for `via: membership` on a records grain, on a membership grain, and for the point-in-time `as_of` form.
+20. The closure holds for every elected surface: a `record_index` or `presentation_id` FK is `NULL` where the `record_id` FK would be.
+21. In every export of the spanning fixture's config, every non-`NULL` FK value is a key value of its destination dimension (full export, DuckDB and CSV).
+22. Under a compile over the truncated tape at a horizon, every non-`NULL` FK value is a key of the destination's rows at that horizon.
+23. The elected-key guard checks the narrowed relation the render joins.
+
+**Membership (§ Membership grain identity and order; § Locating membership tables)**
+
+24. A membership grain table is ordered by `record_id`, then `join_index`; two rows joining at one instant keep their `join_index` order.
+25. `from: join_index` projects the contract column; a membership table keyed on `[owner, join_index]` loads.
+26. A membership table is found by its entry's `record_kind` and `property`; a kind with several collections and no `property` is refused, listing them.
+27. A membership edge whose destination kind is not in `member__<f>__kind`'s `references_kinds` is refused at validation, reading no data.
+28. A reference field is identified by its `member__<f>__kind` column's `references_kinds`; several fields with no `member_field` are refused.
+
+**Domain notice (§ Domain notice)**
+
+29. A records `filter` value outside `enum_domains[kind][p]` raises one `predicate-value-outside-domain` notice per outside element, in config order.
+30. A filter on `prop__state__<L>` is checked against the lifecycle's declared states.
+31. A filter on `origin` is checked against the type's origin ids; on an engine kind against `engine`.
+32. A `history_point` `value` outside its property's domain raises the notice.
+33. A scalar or wholly-outside list says the table will be empty; a partly-outside list says the element contributes no rows.
+34. A value inside the domain that no row holds raises nothing; a column with no declared domain is not checked.
+35. The notice never changes output or exit code, and `discriminator-value-unobserved` is no longer emitted or registered.
+
+**SCD-2 and windowing (§ SCD-2 per-version reads; § Windowing reading)**
+
+36. On a type-2 table, a tracked any-kind reference reads per version as the id portion of its history value, equal to its records-column form on the current version.
+37. On a type-2 table, `from: ref_index__<p>` or `from: ref_kind__<p>` with a tracked sibling is refused naming the sibling; with an untracked sibling it reads per record.
+38. `ref_kind__<p>` in a `key` is admitted when its sibling is `constant` and refused when its sibling is tracked.
+39. `origin`, `origin_number` and `record_index` in a records `key` are admitted; `join_index` in a membership `key` is admitted.
+40. An FK into a records dimension filtered on `constant` columns is horizon-invariant; into one filtered on a tracked column, or into a non-records grain dimension, it varies — refused in a `key`, and its table delivered `upsert`.
+
+**Contract-added columns (§ Contract-added columns)**
+
+41. `origin`, `origin_number`, `ref_kind__<p>` project through `from:` with their contract values.
+42. `derived: value_map` over `origin` relabels each origin id and maps unmapped ids to `NULL`.
+43. A `history_interval` fact over `state__<L>` yields one row per state interval, `value` the state name, `lead_sim_time` `NULL` on each record's last interval.
+44. A config reading `prop__entered__<L>` under its default class is refused by `SliceOnlyColumnRefused`.
+45. A history grain over a tracked any-kind reference projects `value` as `<kind>:<id>` verbatim.
+
+**`init` (§ `init` proposal)**
+
+46. Stubs come in order: the `keys` block, each type in name order followed by its journey facts in lifecycle order, then each engine kind in name order.
+47. A type's stub is `dim_<T>` or `fact_<T>` by its declared role; type-2 exactly when a column is tracked, so every lifecycle-bearing dimension is type-2.
+48. Each lifecycle `L` of type `T` yields an active `fact_<T>_<L>` journey fact over `state__<L>`, its record column an `fk` to `dim_<T>` when `T` is a dimension and `from: record_id` otherwise.
+49. Each engine kind yields a commented-out stub with no active name, its description beside it.
+50. No active table name contains `engine__` or any `__`.
+51. Every records stub proposes its kind's payload and presentation columns except `slice_only` columns (one notice each) and reference columns.
+52. A type with more than one origin entry gets `{name: origin, from: origin}`, its comment listing each origin id with form and name; a single-origin type does not.
+53. A fixed reference to a dimension-role kind gets an `fk` candidate named `<p>_id` with `path: [prop__<p>]`; to a fact-role kind a `correlation` candidate.
+54. An any-kind reference gets one `fk` candidate per dimension-role kind in `references_kinds`, named `<p>_<kind>_id`, and a `correlation` plus `ref_kind__` candidate when any listed kind is fact-role.
+55. A membership reference field gets one `fk via: membership` candidate per dimension-role member kind, with `property` and `member_field`; `elem__` columns get none.
+56. A type-2 stub carries no edge candidates.
+57. A proposed name equal to an earlier stub's makes the later stub commented out with a collision note.
+58. The active part of `init`'s output on the spanning fixture loads and exports to DuckDB and CSV without error.
+59. `init` output is identical across two runs on one emit.
+
+**Tests, ledger, QA gates (§ Tests and the port ledger)**
+
+60. The `dimensional` area of the port ledger is empty, and every ledger entry the port makes pass is removed.
+61. No dimensional test writes DDL or a sidecar except through the fixture builder.
+62. C12's `engine_written` clause on a booking-capacity type's membership tables is exercised by a positive fixture and fails on a negative variant.
+63. The refs gate passes on a dimensional dataset whose FK points into a filtered dimension, and fails on a dataset with a dangling FK.
+64. The trace gate passes on a type-2 dimension that versions a tracked any-kind reference.
+65. Neither QA gate reads a per-sub-type `keys` election.
