@@ -48,7 +48,8 @@ carry, against Principle #4:
     # which dim_staff_courier does not hold
 ```
 
-The only guard that caught this covered sub-typed kinds and was deleted with them.
+The only closure the mode had restricted the edge's identity relation to a sub-type
+filter's population; it covered only sub-typed kinds and was deleted with them.
 
 **2. Any-kind references are not edges.** The reference graph is built from fixed
 `references` annotations only. An engine kind's any-kind reference — the subject of
@@ -59,8 +60,10 @@ decided about: an `fk` from an `engine__decision` table to the subject's dimensi
 refused by `ReferencePathResolvable` because no path exists.
 
 **3. Membership rows are identified by their element values.** The membership
-grain orders rows by `record_id`, `joined_sim_time`, then every element column, and
-has no stable identity a key can name. The contract now numbers each owning
+grain orders rows by `record_id`, `joined_sim_time`, then every `elem__` column (a
+reference field's `member__<f>__kind` / `member__<f>__id` are not in the order, so two
+rows of one owner joining at one instant with equal `elem__` values tie), and has no
+stable identity a key can name. The contract now numbers each owning
 record's rows densely in join order (`join_index`), the same at every slice, and
 names `(fork_path, record_id, join_index)` the row key.
 
@@ -73,9 +76,10 @@ consulted, and a `history_point` `value` on a lifecycle state is not checked at 
 
 **5. `init` proposes the old shape.** It names an engine kind's stub
 `fact_engine__decision` — the base layer's vocabulary in an export table name; offers
-FK candidates only for fixed references, each named for its target kind; offers
-membership candidates for every `elem__` column instead of the reference fields;
-proposes no columns for a type-1 dimension or a fact; and has nothing to say about a
+FK candidates only on fact stubs and only for fixed references, each named for its
+target kind; offers membership candidates for every `elem__` column instead of the
+reference fields; proposes no columns beyond the key for a type-1 dimension or a
+fact; and has nothing to say about a
 type's lifecycles or origins, which the registries now declare.
 
 Two forward constraints recorded against this mode bind the port: the filtered-dim
@@ -153,7 +157,9 @@ compile would move nothing the contract changed.
   horizon of a windowed compile (and a shaped playback ask) reads in place of each
   records table, carries any-kind references: it projects `ref_kind__<name>`,
   re-derives an any-kind `ref_index__<name>` by the row's kind, and splits a tracked
-  any-kind history value (§ Any-kind references on the truncated tape).
+  any-kind history value (§ Any-kind references on the truncated tape). This retires
+  `derivations.md`'s forward constraint "Any-kind references on the truncated tape"
+  (which also names the pathfinder's any-kind edges, Decision 2) at this port's fold.
 - **Dimensional `init`.** The proposal engine is rebuilt from the registries (§
   `init` proposal).
 - **Config grammar.** `FkClause.path`, `FkClause.member_path` and the `lookup` `path`
@@ -168,10 +174,11 @@ compile would move nothing the contract changed.
   plan and the streaming eager pass.
 - **QA gates.** The refs and trace gates lose their per-sub-type election branches
   (the grammar they mirrored is gone); the trace gate's history domain for a tracked
-  any-kind reference compares the id portion. The trace gate reads only the bundle's
-  DuckDB, so it recognises such a reference by the `ref_kind__<name>` column beside
-  `prop__<name>` in the records table, which the contract places exactly on any-kind
-  references. The five gates then run on a
+  any-kind reference compares the id portion. The trace gate already reads the
+  bundle's `base.json` beside `run.duckdb` (for reference targets and the anchor), so
+  it recognises such a reference by the `prop__<name>` entry's `references_kinds`,
+  as the contract says a reader builds its references, and its tracking by that
+  entry's `history_tracked`. The five gates then run on a
   dimensional dataset exported from an emit of the vendored contract.
 - **Test fixtures and the port ledger.** The mode's tests are rebuilt over the
   declaration fixture builder; a spanning dimensional fixture adds a booking-capacity
@@ -632,8 +639,12 @@ The port removes every `dimensional` entry of the port ledger, and every entry i
 another area whose test passes because of this port — at least the reference
 resolver's own tests and the truncated-records tests the any-kind carriage makes
 pass (derivations area), the dimensional subjects of the CLI `init` and `export`
-tests (cli area), and any test in another area (source, streaming, playback) whose
-only failure is the notice code Decision 18 renames. The booking-capacity type also gives the
+tests (cli area). Decision 18's rename also edits the one active test outside this
+area that asserts the old wording,
+`tests/exporters/streaming/test_selection.py::test_two_case_wording_never_an_error`.
+The ledgered source, streaming and playback tests that mention the old code fail on
+the pre-builder fixture API, not on the code, so they stay ledgered and their ports
+rebuild them against the new code. The booking-capacity type also gives the
 conformance check C12 its untested clause (`engine_written` on booking membership
 tables), whose test this port adds.
 
@@ -661,6 +672,23 @@ replacing that world's current dimensional config. It is the first example confi
 written in the new shape; the world's committed bundle and exports beside it are
 left as they are, and section 5 reviews the config with the rest of the examples.
 
+**Decision 23: the slice's world is `security-logs`.** At `d03cd379` it is the one
+example world on which every outcome below is observable: `host` is a dimension type
+with two origin entries (`generated`, `listed`) and lifecycles, so it can be split by
+`origin` or by a state; `account.owner` is a fixed reference to `host`, so an FK into
+the split dimension is `NULL` on some rows and a key on others; and the decision
+subject names `host`, so the any-kind edge reaches a dimension in one hop. Shipping's
+decision subjects are fact types only, and retail has no fixed reference into its
+multi-origin type. Forge already carries `docs/examples/security-logs/dimensional.yaml`
+for Decision 16 to replace. The world has no fact-role type, so the slice's facts are
+journey and engine-kind facts.
+
+**Decision 24: the slice's zero-row allowlist is committed beside its config.**
+`run_gates.sh` applies an allowlist only when given `--expected-empty`, and no example
+carries one yet. The slice writes `docs/examples/security-logs/expected-empty.yaml`
+(mode → `{table: reason}`, the gate's format) and passes it, so outcome 4's empty
+tables are named with their reasons where section 5 will review them.
+
 The run should show:
 
 1. `fabulexa-forge validate` passes every check on the emit.
@@ -669,15 +697,18 @@ The run should show:
 3. After the author names the engine-kind tables they keep and adds one filtered
    dimension (a split by `origin` or by a lifecycle state) with an FK into it,
    `export` to DuckDB and to CSV succeeds and is byte-identical on a second run.
-4. `tools/qa/run_gates.sh --dataset … --config … --bundle …` reports PASS on all five
-   gates (zero-row against an allowlist naming each table the world leaves empty and
-   why).
+4. `tools/qa/run_gates.sh --dataset … --config … --bundle … --expected-empty
+   docs/examples/security-logs/expected-empty.yaml` reports PASS on all five gates
+   (scd2, refs, trace, zero-row, determinism) for the DuckDB dataset; the zero-row
+   gate admits exactly the tables the allowlist names (Decision 24). The gates read
+   the DuckDB output only; the CSV export is covered by outcome 3's byte-identity.
 5. A profile reads sensibly for the domain: one dimension per dimension type, a
-   journey fact per lifecycle whose non-`NULL` states are the declared states, a decision (or
-   other engine-kind) fact joined to its subject's dimension through the any-kind
-   edge, and the filtered dimension's FK `NULL` exactly on rows whose target lies
-   outside its filter.
-6. The config it exported with is committed at `docs/examples/<world>/dimensional.yaml`.
+   journey fact per lifecycle whose non-`NULL` states are the declared states, the
+   decision fact joined to `dim_host` through the any-kind `prop__subject` edge
+   (non-`NULL` on every decision whose subject is a `host`), and the filtered
+   dimension's FK `NULL` exactly on rows whose target lies outside its filter.
+6. The config it exported with is committed at
+   `docs/examples/security-logs/dimensional.yaml`, with its allowlist beside it.
 
 ## Configuration
 
@@ -1167,7 +1198,7 @@ New or changed rules; every other rule of the mode is unchanged.
 | `LookupColumnSafety` | As today, over the hop graph; constancy read on each hop's `prop__` column | unchanged |
 | `MembershipEdgeResolvable` | The table is found by `(record_kind, property)` with the edge form's owner kind; `member_field` resolves among the reference fields; the edge form's member kind (§ Locating membership tables) is in `member__<f>__kind`'s `references_kinds` | `"membership FK '{table}.{column}' is unresolvable: kind '{kind}' is not a declared member kind of '{membership_table}.member__{f}__kind' ({declared})"` and the existing messages |
 | `PredicateValueDeclared` (notice, replaces `DiscriminatorValueObserved`) | § Domain notice; the selection spine's source and streaming checks emit the same code (Decision 18) | notice `predicate-value-outside-domain`: `"table '{table}': {column} value '{value}' is outside the declared domain of '{kind}'; the table will be empty"` / `"…; it contributes no rows"` |
-| `Scd2TrackedSiblingRefused` | A column on an `scd: type2` table any of whose value reads — the same read surface `SliceOnlyColumnRefused` checks: `from`, `correlation`, every `derived` source, `date_ref` — is `ref_index__<name>` or `ref_kind__<name>` whose sibling `prop__<name>` is history-tracked. Raises `ExportError` at validation, before any SQL; runs in the per-column loop beside `Scd2ColumnModeSupported` | `"column '{name}' on table '{table}': {source} is the identity sibling of tracked property '{prop}' and has no per-version value on an scd: type2 table; project '{prop}' here, or read {source} on a type-1 dimension or a records fact"` |
+| `Scd2TrackedSiblingRefused` | A column on an `scd: type2` table any of whose value reads is `ref_index__<name>` or `ref_kind__<name>` whose sibling `prop__<name>` is history-tracked. The reads are those of `SliceOnlyColumnRefused`'s surface that a type-2 table admits: `from`, the `derived` value renderings (`value_map`, `timestamp`, `date_parse`, `decimal`, `json_precision`) and `date_ref`; `correlation`, `derived: elapsed` and `derived: ordinal` never reach it, because `Scd2ColumnModeSupported` refuses them on a type-2 table first. Raises `ExportError` at validation, before any SQL; runs in the per-column loop after `Scd2ColumnModeSupported` | `"column '{name}' on table '{table}': {source} is the identity sibling of tracked property '{prop}' and has no per-version value on an scd: type2 table; project '{prop}' here, or read {source} on a type-1 dimension or a records fact"` |
 | `SliceOnlyColumnRefused` | As today, and also refuses every read of `ref_kind__<name>` or `ref_index__<name>` (a value source, a filter key, a `key` column) whose sibling `prop__<name>` is `slice_only` (Decision 20) | today's message, naming the identity column and its `slice_only` sibling |
 | `KeyColumnsStable` | The windowing reading above (`ref_kind__` and `ref_index__` by their sibling's class, `join_index`, set-once identity columns, FKs into narrowed populations) | unchanged form: names the table, column and varying source |
 
@@ -1189,7 +1220,7 @@ Every rule above that a test can decide.
 10. A `PathHop` with a missing or extra field is refused at load.
 11. A `lookup` across a `constant` any-kind hop resolves the terminal property; across a `tracked` one it is refused naming the column.
 12. The slice-only hop check advances by each hop's target kind, so a `slice_only` column on the kind reached through an any-kind hop is refused.
-13. A parent link is an FK edge and a `lookup` edge to its parent type.
+13. On a `made_by` child type, an `fk via: reference` to the parent type's dimension resolves the parent's key through the parent-link column, and a `lookup` of a `constant` parent property across that link resolves the parent's value.
 
 **FK closure (§ Foreign keys close over the destination population; § Any-kind references on the truncated tape)**
 
@@ -1202,16 +1233,16 @@ Every rule above that a test can decide.
 20. The closure holds for every elected surface: a `record_index` or `presentation_id` FK is `NULL` where the `record_id` FK would be.
 21. In every export of the spanning fixture's config, every non-`NULL` FK value is a key value of its destination dimension (full export, DuckDB and CSV).
 22. Under a compile over the truncated tape at a horizon, every non-`NULL` FK value is a key of the destination's rows at that horizon, through a fixed and through an any-kind edge.
-23. The elected-key guard runs once per destination kind over its whole identity relation, as today; an FK into a filtered dimension adds no guard relation (Decision 22).
+23. The elected-key guard checks the destination kind's whole identity relation for an FK into a filtered dimension, as for an unfiltered one (Decision 22): an emit whose elected key is duplicated only on records outside the dimension's `filter` still raises `ElectedKeyDuplicate` on that FK.
 24. The truncated records relation of a kind with an any-kind reference projects `ref_kind__<name>` verbatim beside a `constant` sibling, and its `ref_index__<name>` is the `record_index` of the target in the kind the row names, `NULL` when that target was created after T.
 25. Beside a tracked any-kind reference, the truncated relation at T splits the as-of history value: `ref_kind__` the text before the first colon, `prop__` the text after; all three `NULL` for a `NULL` value.
-26. A windowed export of the spanning fixture (which carries an any-kind reference) compiles at every horizon.
+26. A windowed export of the spanning fixture (which carries an any-kind reference) over at least two windows completes without error, and at each horizon the engine kind's truncated records relation carries `ref_kind__<name>`.
 
 **Membership (§ Membership grain identity and order; § Locating membership tables)**
 
 27. A membership grain table is ordered by `record_id`, then `join_index`; two rows joining at one instant keep their `join_index` order.
 28. `from: join_index` projects the contract column; a membership table keyed on `[owner, join_index]` loads.
-29. A membership table, for an edge and for a membership grain's source alike, is found by its entry's `record_kind` and `property`; a kind with several collections and no `property` is refused, listing them.
+29. A membership table, for an edge and for a membership grain's source alike, is found by its entry's `record_kind` and `property`, never its name: a type named `engine` with a collection resolves its own table, not an `engine__<k>` kind's. A membership `fk` with no `property` on a kind owning several collections is refused, listing them (a membership grain's source always names `property`; parse refuses it otherwise).
 30. A membership edge whose member kind is not in `member__<f>__kind`'s `references_kinds` is refused at validation, reading no data.
 31. A point-in-time (`as_of`) membership FK locates its table under the destination kind and checks the `member_path`'s terminal kind as the member: a valid one loads, and one whose terminal kind is not a declared member kind is refused.
 32. A reference field is identified by its `member__<f>__kind` column's `references_kinds`; several fields with no `member_field` are refused.
@@ -1230,7 +1261,7 @@ Every rule above that a test can decide.
 **SCD-2 and windowing (§ SCD-2 per-version reads; § Windowing reading)**
 
 41. On a type-2 table, a tracked any-kind reference reads per version as the id portion of its history value, equal to its records-column form on the current version.
-42. On a type-2 table, a column reading `ref_index__<p>` or `ref_kind__<p>` (through `from`, `correlation`, a `derived` source or `date_ref`) with a tracked sibling raises `ExportError` (`Scd2TrackedSiblingRefused`) before any SQL, naming the table, the column and the sibling and stating the remedy; with an untracked sibling it reads per record.
+42. On a type-2 table, a column reading `ref_index__<p>` or `ref_kind__<p>` (through `from`, a `derived` value rendering such as `value_map`, or `date_ref`) with a tracked sibling raises `ExportError` (`Scd2TrackedSiblingRefused`) before any SQL, naming the table, the column and the sibling and stating the remedy; with an untracked sibling it reads per record.
 43. `ref_kind__<p>` or `ref_index__<p>` in a `key` is admitted when its sibling is `constant` and refused when its sibling is tracked.
 44. `from:`, a filter key or a `key` entry naming `ref_kind__<p>` or `ref_index__<p>` is refused by `SliceOnlyColumnRefused` when its sibling is `slice_only`, naming both columns; on a fixed reference as on an any-kind one.
 45. `origin`, `origin_number` and `record_index` in a records `key` are admitted; `join_index` in a membership `key` is admitted.
@@ -1264,8 +1295,8 @@ Every rule above that a test can decide.
 **Tests, ledger, QA gates (§ Tests and the port ledger)**
 
 66. The `dimensional` area of the port ledger is empty, and every ledger entry the port makes pass is removed.
-67. No dimensional test writes DDL or a sidecar except through the fixture builder.
+67. No test under `tests/exporters/dimensional/`, and no dimensional case of the CLI `init` / `export` tests, issues `CREATE TABLE` or writes `base.json` other than through `write_emit`.
 68. C12's `engine_written` clause on a booking-capacity type's membership tables is exercised by a positive fixture and fails on a negative variant.
 69. The refs gate passes on a dimensional dataset whose FK points into a filtered dimension, and fails on a dataset with a dangling FK.
-70. The trace gate passes on a type-2 dimension that versions a tracked any-kind reference, recognising it from the bundle's `ref_kind__<name>` column, and fails when a version row carries an id the history never held.
-71. Neither QA gate reads a per-sub-type `keys` election.
+70. The trace gate passes on a type-2 dimension that versions a tracked any-kind reference, recognising it from the bundle sidecar's `references_kinds` on that `prop__<name>` entry, and fails when a version row carries an id the history never held.
+71. The refs and trace gates read a dimension's elected surface from the config's `keys` entry for its kind alone: on a dataset whose config elects `record_index` for a kind, refs passes and trace reads `record_index` keys.

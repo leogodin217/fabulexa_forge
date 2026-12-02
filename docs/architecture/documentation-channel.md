@@ -449,6 +449,17 @@ uncommenting keeps the documentation.
   them; rendering them in the dictionary is a separable decision with its own
   presentation questions.
 
+## Forward constraints
+
+- **The dictionary finds membership tables by name.** `_structural_family` in
+  [`dictionary.py`](../../src/fabulexa_forge/exporters/companion/dictionary.py)
+  answers "membership" for a provenance source table whose name starts with
+  `membership__`, and the export-rewrite lookup keys on that answer. The contract
+  identifies a membership table by its sidecar entry — `category`, `record_kind` and
+  `property` — never by its name (a property name may itself contain `__`). The port
+  that owns the companion artifacts reads the family from the entry. Retires with
+  that port.
+
 ## Boundaries
 
 - **Author input is description prose only.** The overrides re-voice a
