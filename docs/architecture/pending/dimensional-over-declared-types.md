@@ -138,7 +138,8 @@ compile would move nothing the contract changed.
   covering `origin` and the `history_point` `value`. It stays a notice.
 - **Dimensional exporter — SCD-2 surface.** A tracked any-kind reference read per
   version presents the id portion of its history value; a `ref_index__` or
-  `ref_kind__` column whose sibling property is tracked is refused on a type-2 table.
+  `ref_kind__` column whose sibling property is tracked is refused on a type-2 table
+  (`Scd2TrackedSiblingRefused`).
 - **Dimensional exporter — windowing reading.** `ref_kind__<name>` follows its
   sibling property's constancy (as `ref_index__` already does); an FK into a narrowed
   population varies unless that population is fixed at creation. `KeyColumnsStable`
@@ -355,6 +356,11 @@ streaming have their own out-of-domain notices through the selection spine).
 Refusing in one mode now would make the modes disagree. This port fixes the premise
 and the coverage, not the severity.
 
+**Decision 12 (control ruling): the notice code is renamed.** `discriminator-value-unobserved`
+is retired and `predicate-value-outside-domain` replaces it, in the notices registry and
+on stderr. Its old name described sub-types and observed values, neither of which the
+check reads any more; a consumer matching the old code on stderr matches the new one.
+
 ### Contract-added columns
 
 How each contract-added column reaches a dimensional table. Every one is on the
@@ -386,15 +392,26 @@ grammar for something `value_map` and `filter` already express.
 |---|---|
 | tracked fixed reference `prop__<name>` | the history value: the target id, as today |
 | tracked any-kind reference `prop__<name>` | the id portion of the history value — the text after its first colon — so a version row carries the same form as the records column (source-class-blind rendering) |
-| `ref_index__<name>` or `ref_kind__<name>` whose sibling is tracked | refused (`Scd2ColumnModeSupported`): history carries no per-version value for it, and a per-record read would stamp the slice value on every version |
+| `ref_index__<name>` or `ref_kind__<name>` whose sibling is tracked | refused (`Scd2TrackedSiblingRefused`): history carries no per-version value for it, and a per-record read would stamp the slice value on every version |
 | `ref_index__<name>` or `ref_kind__<name>` whose sibling is untracked | per record, as any untracked source |
 
 **Decision 8.** The id split is a representation step over the versioned relation,
 not a change to the derivation, so both history grains keep presenting
 `history.value` verbatim and the derivation keeps one output for every consumer.
-Refusing the tracked sibling closes a defect that predates this port (a type-2 table
-could already project `ref_index__` of a tracked fixed reference, per record); the
-contract makes it common, since `capacity__queue` is always tracked.
+
+**Decision 13 (control ruling): projecting the identity sibling of a tracked
+reference on a versioned dimension is refused at load.** Today a type-2 table may
+project `ref_index__<name>` of a tracked reference, read per record, so every version
+row carries the slice value — a wrong value on every version but the last. The
+contract makes this common, since `capacity__queue` is always tracked. The rule
+`Scd2TrackedSiblingRefused` raises `ExportError` when the config is validated
+against the emit, before any SQL is emitted or any data read, naming the table, the
+column and the tracked property. The remedy the message states: project
+`prop__<name>` on the type-2 table, which carries the reference per version; or read
+the sibling on a type-1 dimension or a records fact, where it is the slice value
+alongside the slice value of its property. Refusing was chosen over rebuilding the
+sibling per version, which would need a record-index join the mode does not
+otherwise make.
 
 ### Windowing reading
 
@@ -435,6 +452,10 @@ base layer's machinery vocabulary, and the plan names export tables from the dom
 never from that vocabulary. The registry gives no domain name for an engine kind, so
 `init` proposes its full shape (role, source, key, columns, candidates) and leaves
 the name to the author, who reads the description beside it.
+
+**Decision 14 (control ruling): `init` writes no active engine-kind table.** Accepted
+as the end state: no export ability changes (an author uncomments and names the
+stub), and the proposal's active part carries only names the emit's own types give.
 
 **Stubs.**
 
@@ -509,8 +530,21 @@ that compile this mode stay with their own ports.
 ### Payoff slice
 
 Plan section 4 follows this port's sprints: the mode run end to end on one fresh emit
-from composite at the commit control names. Nothing beyond this doc is needed. The
-run should show:
+from composite. Nothing beyond this doc is needed.
+
+**Decision 15 (control ruling): the slice's emit.** The emit is produced from
+composite main at commit `d03cd379`, which emits the vendored contract's format. It
+is written under a scratch directory and never committed; the slice's exports are
+scratch too.
+
+**Decision 16 (control ruling): the slice's config is the first rewritten example.**
+The edited config the slice exports with is committed as
+`docs/examples/<world>/dimensional.yaml` for whichever world the slice uses,
+replacing that world's current dimensional config. It is the first example config
+written in the new shape; the world's committed bundle and exports beside it are
+left as they are, and section 5 reviews the config with the rest of the examples.
+
+The run should show:
 
 1. `fabulexa-forge validate` passes every check on the emit.
 2. `fabulexa-forge init` writes a proposal whose active part exports unedited, with
@@ -526,6 +560,7 @@ run should show:
    other engine-kind) fact joined to its subject's dimension through the any-kind
    edge, and the filtered dimension's FK `NULL` exactly on rows whose target lies
    outside its filter.
+6. The config it exported with is committed at `docs/examples/<world>/dimensional.yaml`.
 
 ## Configuration
 
@@ -945,7 +980,7 @@ New or changed rules; every other rule of the mode is unchanged.
 | `LookupColumnSafety` | As today, over the hop graph; constancy read on each hop's `prop__` column | unchanged |
 | `MembershipEdgeResolvable` | The table is found by `(record_kind, property)`; `member_field` resolves among the reference fields; the destination kind is in `member__<f>__kind`'s `references_kinds` | `"membership FK '{table}.{column}' is unresolvable: kind '{kind}' is not a declared member kind of '{membership_table}.member__{f}__kind' ({declared})"` and the existing messages |
 | `PredicateValueDeclared` (notice, replaces `DiscriminatorValueObserved`) | § Domain notice | notice `predicate-value-outside-domain`: `"table '{table}': {column} value '{value}' is outside the declared domain of '{kind}'; the table will be empty"` / `"…; it contributes no rows"` |
-| `Scd2ColumnModeSupported` | Adds: a `from` reading `ref_index__<name>` or `ref_kind__<name>` whose sibling `prop__<name>` is history-tracked is refused on an `scd: type2` table | `"column '{name}' on table '{table}': {source} is the identity sibling of tracked property '{prop}', which has no per-version value; project '{prop}' instead"` |
+| `Scd2TrackedSiblingRefused` | A column on an `scd: type2` table whose value source — `from`, or the `from` of a `derived` / `date_ref` rendering — is `ref_index__<name>` or `ref_kind__<name>` whose sibling `prop__<name>` is history-tracked. Raises `ExportError` at validation, before any SQL; runs in the per-column loop beside `Scd2ColumnModeSupported` | `"column '{name}' on table '{table}': {source} is the identity sibling of tracked property '{prop}' and has no per-version value on an scd: type2 table; project '{prop}' here, or read {source} on a type-1 dimension or a records fact"` |
 | `KeyColumnsStable` | The windowing reading above (`ref_kind__`, `join_index`, set-once identity columns, FKs into narrowed populations) | unchanged form: names the table, column and varying source |
 
 ## Claims
@@ -997,12 +1032,12 @@ Every rule above that a test can decide.
 32. A `history_point` `value` outside its property's domain raises the notice.
 33. A scalar or wholly-outside list says the table will be empty; a partly-outside list says the element contributes no rows.
 34. A value inside the domain that no row holds raises nothing; a column with no declared domain is not checked.
-35. The notice never changes output or exit code, and `discriminator-value-unobserved` is no longer emitted or registered.
+35. The notice never changes output or exit code; its code is `predicate-value-outside-domain`, and `discriminator-value-unobserved` is no longer emitted or registered.
 
 **SCD-2 and windowing (§ SCD-2 per-version reads; § Windowing reading)**
 
 36. On a type-2 table, a tracked any-kind reference reads per version as the id portion of its history value, equal to its records-column form on the current version.
-37. On a type-2 table, `from: ref_index__<p>` or `from: ref_kind__<p>` with a tracked sibling is refused naming the sibling; with an untracked sibling it reads per record.
+37. On a type-2 table, `from: ref_index__<p>` or `from: ref_kind__<p>` with a tracked sibling raises `ExportError` (`Scd2TrackedSiblingRefused`) before any SQL, naming the table, the column and the sibling and stating the remedy; with an untracked sibling it reads per record.
 38. `ref_kind__<p>` in a `key` is admitted when its sibling is `constant` and refused when its sibling is tracked.
 39. `origin`, `origin_number` and `record_index` in a records `key` are admitted; `join_index` in a membership `key` is admitted.
 40. An FK into a records dimension filtered on `constant` columns is horizon-invariant; into one filtered on a tracked column, or into a non-records grain dimension, it varies — refused in a `key`, and its table delivered `upsert`.
