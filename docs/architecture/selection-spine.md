@@ -70,22 +70,26 @@ The lookup is for selection only. No owner attribute is projected into the
 unit's columns, and the membership surface — interval columns, element fields,
 member pairs — is untouched by it.
 
-### The observed-value notice
+### The outside-domain notice
 
-`check_where_values_observed` emits one `discriminator-value-unobserved`
-[notice](notices.md) per predicate element that falls outside its column's
+`check_where_values_declared` emits one `predicate-value-outside-domain`
+[notice](notices.md) per `where` element that falls outside its column's
 declared `enum_domains` entry; a column with no entry is unchecked, and an
-out-of-domain element is never an error. Declaring a value some emit has not
-observed is how one config legitimately serves a family of emits, and the
-zero-match outcome is legal — declared intent drives existence.
+out-of-domain element is never an error. The check reads the declaration, never
+the rows: a declared value no row holds draws nothing, so one config
+legitimately serves a family of emits, and the zero-match outcome is legal —
+declared intent drives existence.
 
-The two-case structure is fixed here: whether *every* element of an entry was
-unobserved is computed once and passed to the caller, because that distinction
-changes what the author must be told (the whole unit will be empty, versus
-this one element contributes nothing). The **wording** is the caller's, passed
-in as a `message` callable — source renders its unit's nouns, streaming
-renders its stream's — over the one structure. Notice order follows the
-caller's iteration order, which is what keeps the sequence deterministic.
+The two-case structure is fixed here, in `notice_values_outside_domain`, the one
+device every mode's domain check shares — the dimensional mode's
+`check_predicate_values_declared` included: whether *every* element of an entry
+is outside the domain is computed once and passed to the caller, because that
+distinction changes what the author must be told (the whole unit will be empty,
+versus this one element contributes nothing). The **wording** is the caller's,
+passed in as a `message` callable — source renders its unit's nouns, streaming
+renders its stream's, dimensional its table's — over the one structure. Notice
+order follows the caller's iteration order, which is what keeps the sequence
+deterministic.
 
 ## Invariants
 
@@ -153,6 +157,6 @@ caller's iteration order, which is what keeps the sequence deterministic.
 | [`row-predicates.md`](row-predicates.md) | The predicate grammar and the one rendering authority whose conditions the spine composes |
 | [`source.md`](source.md) | The first consumer — the constant-column gate, per-unit key forms, and the membership owner lookup (§ Row selection) |
 | [`streaming.md`](streaming.md) | The second consumer — per-stream `where` resolved into a satisfying record set, owner-scoped for a membership stream (§ Row selection) |
-| [`notices.md`](notices.md) | The channel the per-element unobserved-value notice flows through |
+| [`notices.md`](notices.md) | The channel the per-element outside-domain notice flows through |
 | [`reader.md`](reader.md) | The records relation the spine is built over |
 | [`slice-only.md`](slice-only.md) | The unknowable-past policy the callers' constant gate subsumes |

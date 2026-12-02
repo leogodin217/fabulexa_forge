@@ -64,7 +64,7 @@ _COLUMN_INDENT = "        "
 
 #: The contract's `engine_written` values of a type's lifecycle columns
 #: (`prop__state__<L>`, `prop__run__<L>`, `prop__entered__<L>`); a dimension stub
-#: proposes none of them (the doc, Decision 25).
+#: proposes none of them (dimensional.md § `init` inference contract).
 _LIFECYCLE_ENGINE_WRITTEN: frozenset[str] = frozenset(
     {"lifecycle_state", "lifecycle_run", "lifecycle_entered"}
 )

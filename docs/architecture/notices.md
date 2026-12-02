@@ -42,7 +42,7 @@ tests in [`tests/exporters/test_notices.py`](../../tests/exporters/test_notices.
 | `code` | Emitted by | Meaning |
 |---|---|---|
 | `slice-only-column-omitted` | source plan (per unit × column), base plan (per kind × column), `init` (per kind × column) | A `slice_only` column was dropped from an auto-projected surface (see [`slice-only.md`](slice-only.md)) |
-| `discriminator-value-unobserved` | dimensional validation, the source plan, and the streaming eager pass (each per unobserved predicate element) | A predicate element is not among the column's observed `enum_domains` values — a records `filter` element in dimensional, a `where` element in source and streaming. The message states the output will be empty when no element of the entry was observed; when the entry's other elements were observed, it states only that this element contributes no rows or events. Dimensional renders its own message; source and streaming share the two-case structure and supply their own nouns ([`selection-spine.md`](selection-spine.md)) |
+| `predicate-value-outside-domain` | dimensional validation, the source plan, and the streaming eager pass (each per predicate element outside its column's declared domain) | A predicate element lies outside the column's declared closed domain — the sidecar's declaration, never the rows. In dimensional, a records `filter` element (domains: `enum_domains`, a type's origin ids for `origin`, the sibling's `references_kinds` for `ref_kind__<name>`) or a `history_point` `value`; in source and streaming, a `where` element against its column's `enum_domains` entry. The message states the output will be empty when no element of the entry is in the domain; otherwise it states only that this element contributes no rows or events. Every mode renders its own wording over the one two-case device ([`selection-spine.md`](selection-spine.md)) |
 | `reference-key-target-absent` | base plan (per kind × property) | A reference property's target kind has no records table in the emit, so no index-space key column is produced for that edge; the id-space column is unaffected (see [`base.md`](base.md) § Record-index key columns) |
 | `keys-not-declarable-csv` | base / source full-export entry path, each incremental driver invocation (once per invocation, before data) | `declare_keys` met a resolved `csv` format: the data is identical and the key declaration undeliverable — CSV carries no constraint surface (see [`declared-keys.md`](declared-keys.md)) |
 
@@ -72,10 +72,10 @@ tests in [`tests/exporters/test_notices.py`](../../tests/exporters/test_notices.
 | Document | Why |
 |---|---|
 | [`slice-only.md`](slice-only.md) | The policy whose omissions the channel reports |
-| [`dimensional.md`](dimensional.md) | Emits `discriminator-value-unobserved`; `init` emits skip notices |
-| [`source.md`](source.md) | Emits `slice-only-column-omitted` per unit × column and the per-element unobserved-value notice |
-| [`streaming.md`](streaming.md) | Emits the per-element unobserved-value notice from the eager pass; `iter_stream_events` and `seed_mixer_run` take the required sink |
-| [`selection-spine.md`](selection-spine.md) | The shared device that renders the two-case unobserved-value notice for source and streaming |
+| [`dimensional.md`](dimensional.md) | Emits `predicate-value-outside-domain`; `init` emits skip notices |
+| [`source.md`](source.md) | Emits `slice-only-column-omitted` per unit × column and the per-element outside-domain notice |
+| [`streaming.md`](streaming.md) | Emits the per-element outside-domain notice from the eager pass; `iter_stream_events` and `seed_mixer_run` take the required sink |
+| [`selection-spine.md`](selection-spine.md) | The shared device that renders the two-case outside-domain notice for every mode |
 | [`base.md`](base.md) | Emits `slice-only-column-omitted` per kind × column and `reference-key-target-absent` per kind × property |
 | [`declared-keys.md`](declared-keys.md) | The capability whose CSV posture `keys-not-declarable-csv` reports |
 | [`incremental.md`](incremental.md) | Threads the sink through windowed compiles |

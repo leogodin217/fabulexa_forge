@@ -461,10 +461,10 @@ time-dependent. The gate makes the as-of-which-instant question unposable.
 **The key axes error; the value axis notices.** Every element is cast to its resolved
 column's sidecar-declared type at validation time, and an uncastable element is refused
 before any fold runs. An element outside a column's declared `enum_domains` entry draws a
-per-element `discriminator-value-unobserved` [notice](notices.md), never an error — one
+per-element `predicate-value-outside-domain` [notice](notices.md), never an error — one
 config legitimately serves a family of emits. The message leads with `stream '{name}'`
 and keeps the shared two-case wording in the stream's nouns: when no element of an entry
-was observed it states the topic will be empty; when the entry's other elements were
+is in the declared domain it states the topic will be empty; when the entry's other elements were
 observed it states only that this element contributes no events. Notice order follows the
 eager pass's iteration order — streams in declaration order, a stream's `where` keys in
 config key order, a key's elements in declared order — so the sequence is deterministic.
@@ -1253,7 +1253,7 @@ that identifies the offending declaration.
 
 The pass is also where streaming's one notice is emitted, through the required
 caller-supplied `notice_sink` `iter_stream_events` takes ([`notices.md`](notices.md)) —
-before any fold materializes, so an author sees an unobserved predicate value before any
+before any fold materializes, so an author sees an out-of-domain predicate value before any
 byte is delivered. Every consumer threads the sink: the stream driver paths (the CLI
 passes the stderr renderer) and the mixer's `seed_mixer_run`, which takes the same
 required parameter and passes it through.
@@ -1276,7 +1276,7 @@ required parameter and passes it through.
 | `StreamWhereNotConstant` | every `where` key names a `constant`-class payload property of the subject kind (tracked and `slice_only` refused) | `"stream '{name}': where key '{key}' is not a constant-class property of kind '{kind}'"` |
 | `StreamWhereColumnUnresolved` | every `where` key resolves to a payload property of the subject kind (structural columns, element fields, unknown names refused) | `"stream '{name}': where key '{key}' is not a payload property of kind '{kind}'"` |
 | `StreamWhereValueUncastable` | every `where` element casts to its resolved column's sidecar-declared type | `"stream '{name}': where value '{value}' does not cast to {type} for '{key}'"` |
-| Out-of-domain `where` value | element outside its column's declared `enum_domains` entry | A per-element `discriminator-value-unobserved` **notice**, never an error; leads with `stream '{name}'`, carries the shared two-case wording (topic-will-be-empty when no element of the entry was observed; element-contributes-no-events otherwise), emitted in eager-pass iteration order (streams → `where` keys → elements) |
+| Out-of-domain `where` value | element outside its column's declared `enum_domains` entry | A per-element `predicate-value-outside-domain` **notice**, never an error; leads with `stream '{name}'`, carries the shared two-case wording (topic-will-be-empty when no element of the entry was observed; element-contributes-no-events otherwise), emitted in eager-pass iteration order (streams → `where` keys → elements) |
 | `StreamChangeScopeUnresolvable` | every `only` / `ignore` entry resolves to a `prop__` column of the stream's kind | `"stream '{name}': {field} entry '{property}' has no prop__{property} column on kind '{kind}'"` |
 | Election resolution gates | `ElectionKindUnknown` / `ElectionPresentationUndeclared` — the election surface's gates, reused verbatim ([`key-election.md`](key-election.md) § Static gates) | Those messages |
 | Stream render elections | each `render:` key names a declared property (or membership field) of the stream's projection, and its source column carries the election's admitted sidecar type — `DecimalSourceIsDouble` / `InstantSourceIsBigint` / `JsonPrecisionSourceIsVarchar`, run per declared stream; an `instant` entry additionally requires a resolved anchor (`TemporalRenderRequiresAnchor`) ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) | Leads with `stream '{name}'`; names the property and the type |
@@ -1511,8 +1511,10 @@ engine and the writers also assert the sink/out pairing defensively
   not an element field, so no membership stream projects it. An any-kind reference's
   `prop__<name>` names no single `references` target, so a stream selecting it renders
   the raw id, untranslated by the election. How these columns present — and how a
-  stream presents the any-kind reference graph — is decided by the streaming port.
-  *Retirement trigger:* the streaming port's fold.
+  stream presents the any-kind reference graph — is decided by the streaming port, as
+  is widening the `where` domain check beyond `enum_domains` to the other declared
+  domains the dimensional mode checks (a type's origin ids, an any-kind column's
+  `references_kinds`). *Retirement trigger:* the streaming port's fold.
 
 ## Boundaries
 
@@ -1603,7 +1605,7 @@ What the streaming exporter deliberately does not own:
 | [`stream-playback.md`](stream-playback.md) | The stream-shaped head and per-event render surface the delivery driver consumes — bounds, seek and the `r` op, per-event schema resolution, and the driver-adds-no-bytes contract |
 | [`selection-spine.md`](selection-spine.md) | The mode-neutral parent-lookup relation a stream's `where` resolves through |
 | [`row-predicates.md`](row-predicates.md) | The scalar-or-list `where` grammar, its literal typing, and the one rendering authority streaming compiles through |
-| [`notices.md`](notices.md) | The channel the per-element `discriminator-value-unobserved` notice flows through, and the required-sink posture `iter_stream_events` follows |
+| [`notices.md`](notices.md) | The channel the per-element `predicate-value-outside-domain` notice flows through, and the required-sink posture `iter_stream_events` follows |
 | [`slice-only.md`](slice-only.md) | The export-wide `slice_only` policy — streaming's refuse-only posture over every author-named surface, and the class-level event-set vacuity |
 | [`value-rendering-elections.md`](value-rendering-elections.md) | The per-stream `render:` map's value elections (`decimal` / `json_precision` / payload `instant`) and their codec-seam application to after-images |
 | [`anchor.md`](anchor.md) | The `EffectiveAnchor` resolution surface — origin/zone precedence, `rebase` + CLI flags; the absolute instant `ts` renders from |

@@ -187,10 +187,10 @@ fields are forbidden on a reference foreign key
 part in it.
 
 The business rules that read predicates belong to the modes and are stated there:
-dimensional's `slice_only` refusal and per-element unobserved-value notice
+dimensional's `slice_only` refusal and per-element outside-domain notice
 ([`dimensional.md`](dimensional.md)); source's constant-class, castability, and
 selection-aware disjointness gates plus its reuse of the per-element
-unobserved-value notice ([`source.md`](source.md) § Validation Rules); and
+outside-domain notice ([`source.md`](source.md) § Validation Rules); and
 streaming's constant-class, resolvability, and castability gates over the same shared notice
 ([`streaming.md`](streaming.md) § Validation Rules). The rules that evaluate per
 element are the notices and the source and streaming
@@ -273,5 +273,5 @@ source's key resolution) are indifferent to the value's form.
 | [`reader.md`](reader.md) | The faithful-read builders that resolve each predicate column's type and compose the authority |
 | [`derivations.md`](derivations.md) | The membership edge and versioned-intervals relations on the predicate's path |
 | [`slice-only.md`](slice-only.md) | The per-column unknowable-past refusal over predicate keys |
-| [`notices.md`](notices.md) | The channel the per-element unobserved-value notice flows through |
+| [`notices.md`](notices.md) | The channel the per-element outside-domain notice flows through |
 | [`config-docstrings.md`](config-docstrings.md) | The docstring convention `PredicateValue` and the predicate-bearing models follow |

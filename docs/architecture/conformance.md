@@ -404,15 +404,6 @@ a scenario. `fabulexa-forge validate` is its only user surface.
   which own the data side; a sidecar-only C12 also runs, and diagnoses, on an emit
   whose catalog disagrees with its sidecar.
 
-## Forward constraints
-
-- **C12's booking-membership clause has no live input.** The clause that a booking
-  type's membership tables (`booking__free_list`, `booking__supply_modulations`)
-  carry their `engine_written` values is implemented but untested: the spanning
-  fixture declares no booking-capacity type. The first mode port that brings a
-  booking type into the fixtures adds one, with a negative variant breaking that
-  clause. Retires with that port.
-
 ## Boundaries
 
 - **`validate` reimplements the contract's procedure, which is itself narrower than

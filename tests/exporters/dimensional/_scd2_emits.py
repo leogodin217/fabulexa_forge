@@ -126,7 +126,7 @@ def write_lifecycle_dimension_emit(
     flips: int,
     changes: int,
 ) -> None:
-    """Write the security-logs-shaped emit (the doc, Decision 31) into `dest`.
+    """Write the security-logs-shaped emit (README.md § Inputs and fixtures) into `dest`.
 
     One dimension type `host` (origin `listed`; lifecycle `posture`: `clean`
     initial, `flagged`, `retired` terminal; tracked author property
@@ -262,7 +262,7 @@ def _queue_record(record_id: str, record_index: int) -> dict[str, object]:
 
 
 def write_any_kind_same_id_emit(dest: Path) -> None:
-    """Write the emit of claim 73 (the doc, Decision 31) into `dest`.
+    """Write the emit of claim 73 (README.md § Inputs and fixtures) into `dest`.
 
     Types `customer` (dimension) with records `x1`, `x2` and `order` (fact) with
     record `x1` — one id in two kinds, legal since `record_id` is unique only

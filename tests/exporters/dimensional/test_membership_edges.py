@@ -337,7 +337,8 @@ def test_records_grain_membership_fk_to_undeclared_member_kind_refused(
     spanning_dir: Path,
 ) -> None:
     """Claim 30: a records-grain `via: membership` FK to `dim_customer` over
-    courier holders (members `order` only) is refused with the doc's message."""
+    courier holders (members `order` only) is refused with
+    MembershipEdgeResolvable's message."""
     message = _refusal(
         spanning_dir,
         _dim("dim_customer", "customer"),
@@ -359,7 +360,7 @@ def test_membership_grain_membership_fk_to_undeclared_member_kind_refused(
     spanning_dir: Path,
 ) -> None:
     """Claim 30: the same edge on a membership grain over courier holders is
-    refused with the doc's message."""
+    refused with MembershipEdgeResolvable's message."""
     message = _refusal(
         spanning_dir,
         _dim("dim_customer", "customer"),

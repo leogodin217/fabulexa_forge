@@ -521,8 +521,8 @@ def _spanning_extra() -> dict[str, object]:
 def write_dimensional_spanning(dest: Path, defect: Defect | None) -> None:
     """Write the spanning dimensional fixture into dest, through write_emit only.
 
-    One emit giving every dimensional rule of the doc live input (the doc's
-    § Tests and the port ledger), with the inputs sprints 2 and 3 read too:
+    One emit giving every dimensional rule live input (docs/architecture/README.md
+    § The spanning fixture and its negatives), with the inputs sprints 2 and 3 read too:
 
     - `customer`: dimension type; origins `listed` (listed) and
       `arrives:signup` (arrives); lifecycle `loyalty`, at least one record

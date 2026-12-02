@@ -298,8 +298,11 @@ under `record_id` election is the maximally-informative shape.
 
 `fk.to` names a declared dim table; the edge targets that *table*, so an FK
 column renders exactly **one** surface, and its identity relation is the
-destination dim's source kind's (`source.kind`) — the whole kind's relation; a
-dim's `filter` narrows the dim's rows, never the relation an inbound FK joins.
+destination dim's source kind's (`source.kind`) — the whole kind's relation. The
+edge's resolved `record_id` is first narrowed to the destination dim's population
+(the record ids its grain relation holds, so a target outside a `filter` renders
+`NULL`); the identity relation then renders the surviving ids, so every surface
+closes the same way and the uniqueness guard checks the whole kind.
 `via: reference` and `via: membership` edges alike
 ([`dimensional.md`](dimensional.md) § Foreign keys).
 

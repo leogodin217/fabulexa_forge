@@ -40,8 +40,9 @@ by `mode: base`.
 Every mode reads the vendored contract's declared record types one kind at a time.
 How each mode presents the columns the contract adds — lifecycle state, origins,
 capacity and booking, any-kind references, membership join order — is that mode's
-port; until it lands those columns reach output only through the mode's existing
-dispatch for their role (each mode doc's § Forward constraints). Tests that await a
+port. The dimensional mode is ported; in source, base and streaming, until each port
+lands, those columns reach output only through the mode's existing dispatch for their
+role (each mode doc's § Forward constraints). Tests that await a
 port run as strict expected failures listed in the port ledger
 ([`architecture/README.md`](architecture/README.md) § The port ledger).
 
@@ -151,12 +152,33 @@ Each mode reads the same emit and writes a different target shape.
   special-cased). CSV + DuckDB output. See
   [`architecture/base.md`](architecture/base.md). *Teaches: incremental ETL, SCD
   merge, point-in-time / feature-store reconstruction.*
-- ✓ **dimensional** *(Stage 2)* — star schema. `records__<kind>` → `dim_*` (SCD-2 wide
-  via `LEAD`, or Type-1; one kind splits into several dims by a `source.filter`); `history` point/interval and membership-binding
-  grains → `fact_*`; typed `prop__` columns read directly (no JSON expansion); FK
-  labeled-edge pathfind (reference + membership); `lookup` record-attribute
-  enrichment (slice-value projection, gated to `temporal_class: constant`).
-  Declarative, domain-agnostic config; CSV + DuckDB output. See
+- ✓ **dimensional** *(Stage 2)* — star schema over the contract's declared record
+  types. `records__<kind>` → `dim_*` (SCD-2 wide via `LEAD`, or Type-1; one type
+  splits into several dims by a `source.filter` on any column, `origin` and lifecycle
+  state included); `history` point/interval and membership-binding grains → `fact_*`
+  (a `history_interval` over a lifecycle's state is its journey, keeping the
+  `NULL`-state creation interval of a lifecycle not started at creation); typed
+  `prop__` columns read directly (no JSON expansion). FK labeled-edge pathfind over
+  reference + membership edges, **any-kind references included** — an `engine__decision`
+  fact reaches the dimension of the record it decided about, a `{column, kind}` path
+  hop naming which declared target an any-kind hop takes. **FK closure over the
+  destination**: every FK resolves over the population of the dimension it names, so
+  an FK into a filtered dimension is `NULL` where its target lies outside the filter —
+  no dangling key, full, windowed and shaped playback alike. Membership tables are
+  located by sidecar entry and membership rows keyed and ordered by `join_index`; a
+  membership edge's member kind is checked against the declared `references_kinds`.
+  A filter or `history_point` value outside its column's declared domain (`enum_domains`,
+  a type's origin ids, an any-kind column's `references_kinds`) draws a
+  `predicate-value-outside-domain` notice. **SCD-2 version boundaries over projected
+  tracked columns**: a type-2 table versions only at the change instants of the tracked
+  columns it outputs (a lifecycle it does not project starts no version), never repeats
+  a version, and a type-2 table projecting no tracked column is refused. The
+  contract-added columns (`origin`, `origin_number`, `ref_kind__`, `join_index`, the
+  engine-written lifecycle, capacity, booking and parent-link columns) present through
+  the existing column modes. `lookup` record-attribute enrichment (slice-value
+  projection, gated to `temporal_class: constant`, any-kind hops included).
+  Declarative, domain-agnostic config; CSV + DuckDB output (CSV byte-identical,
+  DuckDB content-identical across runs). See
   [`architecture/dimensional.md`](architecture/dimensional.md). *Teaches: data
   warehousing, BI, star-schema design.*
 - ✓ **source** *(Stage 3)* — the well-architected app database, declared table by
@@ -246,7 +268,7 @@ Each mode reads the same emit and writes a different target shape.
   stream's event set is identical at every instant of the tape — on both stream shapes,
   read through the shared fan-out-free parent lookup (the owner's, on a membership
   stream); a selection matching nothing yields a declared-but-empty topic, and an
-  unobserved predicate value draws a notice rather than an error. **Change scope:**
+  out-of-domain predicate value draws a notice rather than an error. **Change scope:**
   `only` / `ignore` narrow which properties' changes fire a `u`, independently of what the
   stream projects — so a notification-shaped feed and a lifecycle-only feed are both
   expressible. `init` proposes none of the three: each is author intent with no
@@ -284,9 +306,16 @@ Each mode reads the same emit and writes a different target shape.
   ones; `fk`, `correlation`, `ordinal`, and `elapsed` are refused there.
 - ✓ **`init`** — generate a commented candidate config from the sidecar; `--mode`
   selects the target (`dimensional`, the default, `source`, or `streaming`). Dimensional
-  proposes one stub per kind — every key of the `types` and `engine_kinds`
-  registries, in name order — with its warehouse role from `Sidecar.role_of`,
-  plus membership tables and `history_tracked`. Each SCD-2 column proposal states its versions-per-record ratio
+  proposes **from the registries**: one stub per type in name order (`dim_<T>` or
+  `fact_<T>` by its role from `Sidecar.role_of`; a dimension stub proposes no lifecycle
+  columns and is type-2 only when a column it proposes is tracked), each followed by one
+  active journey fact per lifecycle (`fact_<T>_<L>`, a `history_interval` over its
+  state); then one commented-out stub per engine kind, its name left to the author
+  beside the kind's description, so no active table is named for the base layer's
+  vocabulary. `origin` is proposed on a multi-origin type. Reference edges and
+  membership reference fields are offered as comment candidates that follow the
+  target's declared role — an `fk` to a dimension, a correlation key to a fact — any-kind
+  references included; the active part exports unedited. Each SCD-2 column proposal states its versions-per-record ratio
   from the sidecar's advisory `row_census` — the evidence that a tracked column is
   operational state rather than a slowly-changing attribute — and says so
   explicitly when the emit carries no census. Source proposes one state table per records kind, one junction table per
@@ -404,7 +433,8 @@ Each mode reads the same emit and writes a different target shape.
   notice (source renders, base's flat projection, `init` proposals); `lookup` regated to
   `temporal_class: constant`. The declared class alone decides — engine-written
   columns included, so a lifecycle's `entered__<L>` column is refused or omitted like
-  any other. See [`architecture/slice-only.md`](architecture/slice-only.md).
+  any other; dimensional also refuses a `ref_kind__` / `ref_index__` identity column
+  whose sibling reference is `slice_only`. See [`architecture/slice-only.md`](architecture/slice-only.md).
 - ✓ **Declared keys** *(post-Stage 4)* — opt-in `declare_keys` on the base and source
   modes: each output table declares a record-identity primary key plus
   `presentation_id` uniqueness exactly where the sidecar's `presentation_keys` block

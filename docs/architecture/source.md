@@ -58,7 +58,7 @@ writers (CSV | DuckDB — both via Emit.query_arrow)
 | [`exporters/source/plan.py`](../../src/fabulexa_forge/exporters/source/plan.py) | `SourceStateTablePlan`, `SourceJunctionTablePlan`, `SourcePlan`; `build_source_plan` — declaration resolution, column classification through the records-column taxonomy, `columns` / `rename` resolution, the identity and edge gates, the row-selection gates and their plan-time predicate-literal casts, the audited-set resolution, the collision and reserved-name checks |
 | [`exporters/source/columns.py`](../../src/fabulexa_forge/exporters/source/columns.py) | The shared `prop__<p>` scalar-property lookup `plan.py` and the renders both need, so neither duplicates it |
 | [`exporters/source/renders.py`](../../src/fabulexa_forge/exporters/source/renders.py) | `build_state_render_sql` / `build_junction_render_sql` — the thing-table renders, each carrying its total `ORDER BY` and wallclock rendering through the shared anchor renderer |
-| [`exporters/selection_spine.py`](../../src/fabulexa_forge/exporters/selection_spine.py) | The mode-neutral row-selection spine source composes — `WhereEntry`, `build_selection_spine_sql` (the parent lookup every owner-keyed narrowing reads through), `where_predicate_elements`, `check_where_values_observed`. Shared with streaming; its contract is owned by [`selection-spine.md`](selection-spine.md) |
+| [`exporters/selection_spine.py`](../../src/fabulexa_forge/exporters/selection_spine.py) | The mode-neutral row-selection spine source composes — `WhereEntry`, `build_selection_spine_sql` (the parent lookup every owner-keyed narrowing reads through), `where_predicate_elements`, `check_where_values_declared`. Shared with streaming; its contract is owned by [`selection-spine.md`](selection-spine.md) |
 | [`exporters/source/events.py`](../../src/fabulexa_forge/exporters/source/events.py) | `SourceEventSourcePlan`, `SourceEventLogPlan`, `build_event_log_sql` — the event-log render: the row-state-events and membership-events folds composed with the previous-after-image diff and the deterministic JSON `changes` assembly, all rendered in SQL |
 | [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `export_source`, `build_source_query_specs` — plan → per-table render → optional windowing → dispatch to the shared writer. The compile is connection-free and pure; it carries no `base_relations` parameter — the playback seam applies its truncated-relation mapping as a post-compile SQL rewrite ([`playback.md`](playback.md) § The compile indirection) |
 | [`exporters/source/init.py`](../../src/fabulexa_forge/exporters/source/init.py) | `generate_source_init_config` — the `init --mode source` proposal engine |
@@ -261,9 +261,9 @@ never its values.
 **Keys error; values notice.** Every key failure above is an error: the key
 names an unusable column, and no sensible export can ship. Predicate *values* follow dimensional's posture instead — an element
 outside a `where` column's declared `enum_domains` entry draws a per-element
-`discriminator-value-unobserved` [notice](notices.md), never an error, and a
-column with no `enum_domains` entry is unchecked. A declared-but-unobserved value
-is a legitimate way to write one config against a family of emits, and the
+`predicate-value-outside-domain` [notice](notices.md), never an error, and a
+column with no `enum_domains` entry is unchecked. A value declared in the domain but
+held by no row raises nothing and is a legitimate way to write one config against a family of emits, and the
 zero-match outcome is legal: declared intent drives existence.
 
 Value tolerance ends at the column's declared type. Every `where`
@@ -271,7 +271,7 @@ element is cast to its resolved column's sidecar-declared DuckDB type at plan
 time — the same cast the rendering authority compiles into the predicate,
 constant-evaluated on every `where`-bearing unit, gated or not — and an element
 the type cannot cast is `SourceWhereValueUncastable`, before any write. An
-out-of-domain value is unobserved-but-possible; an uncastable one is impossible
+out-of-domain value is a notice; an uncastable one is impossible
 under the declared type in every emit of the config's family, and the rendered
 `CAST` would otherwise raise at query time, mid-export. The disjointness gate's
 typed-value comparison (§ The event log) reuses exactly these plan-time cast
@@ -947,7 +947,7 @@ for a `tables` entry, `events source #<n>` (1-based, declaration order) for an
 | `SourceWhereColumnUnresolved` | Every `where` key resolves to a payload property of the declaring unit's subject kind (source-name form on records-backed tables, bare form on events sources and membership units). Structural columns and membership element fields are not payload properties and fail here | `"{owner}: where key '{key}' not a payload property of kind '{kind}'"` |
 | `SourceWhereNotConstant` | Every resolved `where` column's `temporal_class` is `constant` | `tracked`: `"{owner}: where key '{key}' is temporal_class: tracked; under a horizon reconstruction its as-of and current values select different rows — row selection requires a constant column"`. `slice_only`: `"{owner}: where key '{key}' is temporal_class: slice_only; its past is unknowable, so row selection cannot read it"` |
 | `SourceWhereValueUncastable` | Every `where` element casts to its resolved column's sidecar-declared DuckDB type, constant-evaluated on every `where`-bearing unit (§ Row selection); the disjointness gate reuses these typed results | `"{owner}: where value '{element}' for '{key}' does not cast to {type}"` |
-| `discriminator-value-unobserved` (notice, per element) | For a `where` column with a declared `enum_domains` entry, each predicate element outside the domain draws one notice in config element order — never an error; a column with no entry is unchecked. Message granularity as dimensional's: a scalar, or a list no element of which is in the domain, states the unit will render no rows; a partially-covered list states only that the element contributes none | Through the [notice channel](notices.md), naming `{owner}`, `{key}`, and the element |
+| `predicate-value-outside-domain` (notice, per element) | For a `where` column with a declared `enum_domains` entry, each predicate element outside the domain draws one notice in config element order — never an error; a column with no entry is unchecked. Message granularity as dimensional's: a scalar, or a list no element of which is in the domain, states the unit will render no rows; a partially-covered list states only that the element contributes none | Through the [notice channel](notices.md), naming `{owner}`, `{key}`, and the element |
 | `SourceTableMembershipUnknown` | Every `membership` reference resolves to a sidecar membership table | `"{owner}: no membership table for ({kind}, {property})"` |
 | `SourceColumnUnresolved` | Every `columns` / `rename` key resolves on the table's source surface — a state table's identity column by its elected surface's contract name only, the junction owner column by its source name `record_id` whatever surface it carries; every `only` / `ignore` entry names a property (element field) of its source; an events source's `rename` key names an audited property (element field) of its source, surviving `only` / `ignore` narrowing | `"{owner}: '{entry}' not a column of its source"` (the unrendered-surface and narrowed-away-rename-key cases name the election / `only`-or-`ignore` entry) |
 | `SourceColumnNotAddressable` | No `columns` / `rename` entry names `fork_path` / `ref_index__*`, or `record_index` other than as the table's elected surface; no `columns` entry names the table's elected surface (identity is election-governed) — a non-elected, unrendered surface name (`record_id` under a `presentation_id` election) is `SourceColumnUnresolved` instead | `"table '{name}': '{column}' is not addressable here"`, naming why |
@@ -1023,10 +1023,10 @@ writer semantics, CSV posture, and incremental gating are owned by
   rows typically declares none. A hard out-of-domain error would make the mode's strictness
   lottery-shaped (a typo on a registered column refuses the export while a typo
   on an unregistered one silently empties a table) and would diverge from
-  dimensional's posture that a declared-but-unobserved value is a legitimate way
-  to write one config against a family of emits. Castability is the one
-  value-shaped error and is not an exception to that: out-of-domain is
-  unobserved-but-possible, uncastable is impossible under the declared type in
+  dimensional's posture that an out-of-domain value is a notice and a declared
+  value no row holds is a legitimate way to write one config against a family of
+  emits. Castability is the one value-shaped error and is not an exception to
+  that: out-of-domain empties a unit, uncastable is impossible under the declared type in
   every emit of the family, and deferring it to the rendered `CAST` would crash
   the export at query time, after "plan time, before any write". The residual
   net for unregistered columns is the run-and-profile authoring workflow, not
@@ -1162,8 +1162,10 @@ writer semantics, CSV posture, and incremental gating are owned by
   `join_index` is a membership column the junction's candidate set names no case
   for: it falls through the member-pair name split and projects under the output
   name `_id`; no events source audits it. How these columns present — and how
-  the any-kind reference graph presents — is decided by source's port.
-  Retirement trigger: the source port fold.
+  the any-kind reference graph presents — is decided by source's port, as is
+  widening the `where` domain check beyond `enum_domains` to the other declared
+  domains the dimensional mode checks (a type's origin ids, an any-kind column's
+  `references_kinds`). Retirement trigger: the source port fold.
 
 ## Boundaries
 

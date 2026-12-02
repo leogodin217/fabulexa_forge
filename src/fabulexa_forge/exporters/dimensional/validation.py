@@ -1153,7 +1153,7 @@ def check_scd2_tracked_sibling_refused(
     source_table_name: str,
     sidecar: "Sidecar",
 ) -> None:
-    """Enforce Scd2TrackedSiblingRefused (the doc's Decision 13).
+    """Enforce Scd2TrackedSiblingRefused (dimensional.md § SCD-2 wide reconstruction).
 
     No-op unless `table_decl.scd == "type2"`. For each value read of the
     column that a type-2 table admits (`from`, the `derived` value renderings

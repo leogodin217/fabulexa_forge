@@ -144,10 +144,10 @@ both rendering `NULL`.
 
 One fold serves two consumers:
 
-| Tracked-property count | Version boundaries | Consumer |
+| Consumer | Tracked properties passed | Version boundaries |
 |---|---|---|
-| Exactly one | that property's change points | the dimensional `history_interval` grain |
-| More than one | the deduplicated union of all tracked properties' change points | the dimensional SCD-2 wide reconstruction |
+| the dimensional `history_interval` grain | exactly one — the grain's property | that property's change points |
+| the dimensional SCD-2 wide reconstruction | the tracked properties the type-2 table projects — one or more, never the kind's whole tracked set ([`dimensional.md`](dimensional.md) § SCD-2 wide reconstruction) | the deduplicated union of those properties' change points |
 
 The two cases are one fold because `sim_time` strictly increases within a
 `(fork_path, kind, record_id, property)` series, so for a single property "every
@@ -444,19 +444,37 @@ exercised in
 
 ### The reference-resolution derivations
 
+**The reference graph.** References resolve over a graph of `ReferenceHop`s
+([`reference_resolution.py`](../../src/fabulexa_forge/derivations/reference_resolution.py)):
+a hop is a source kind, a `prop__<name>` column, the one target kind it lands on, and —
+for an any-kind reference — the row's kind column `ref_kind__<name>`, whose value must
+equal the target kind for the hop to resolve. `build_reference_graph(sidecar)` builds
+it from declared column attributes alone, never data: one hop per `references` column,
+one per kind in an any-kind column's `references_kinds` (none for an empty list), in
+sidecar column order and, within one any-kind column, `references_kinds` order.
+`find_reference_paths(from_kind, to_kind, graph)` returns every non-cyclic hop sequence
+(a kind visited at most once per path) in breadth-first order — the zero-hop path for
+equal kinds, none when no path exists. `resolve_path_hint` turns an author hint into
+hops, validating each entry against the sidecar; an object entry is typed by shape
+(`HopHint`, a `column` and a `kind`), since the layer never imports config — the
+config's `PathHop` satisfies it without conversion. The hint grammar is the
+dimensional mode's ([`dimensional.md`](dimensional.md) § Foreign keys).
+
 Two functions resolve an anchor record to a related value, each returning
 `REFERENCE_RESOLUTION_COLUMNS` — `(record_id, resolved)` — that a mode `LEFT JOIN`s
 on `record_id`:
 
 | Function | Resolves | `resolved` is |
 |---|---|---|
-| `build_reference_path_sql(sidecar, fork_path, anchor_kind, hop_columns, terminal_projection)` | an ordered chain of `references`-annotated `prop__` hop columns from an anchor kind to a terminal record | the terminal `record_id` (FK use) or a terminal `prop__<property>` (lookup use) |
-| `build_membership_edge_sql(sidecar, fork_path, owner_kind, property_name, member_field, member_kind, where_predicate)` | a membership table for an owner kind, narrowed by a `where` over `elem__` columns and by member kind | the bound `member__<field>__id` |
+| `build_reference_path_sql(fork_path, anchor_kind, hops, terminal_projection)` | an ordered chain of hops from an anchor kind to a terminal record; each hop a `LEFT JOIN` on the target's `record_id` and, for an any-kind hop, on the previous row's kind column equalling the hop's target kind | the terminal `record_id` (FK use) or a terminal `prop__<property>` (lookup use) |
+| `build_membership_edge_sql(fork_path, membership, member_field, member_kind, where_predicate)` | a located membership table entry (the mode locates it by `record_kind` and `property`, never by name), narrowed by a `where` over `elem__` columns and by member kind | the bound `member__<field>__id` |
 
-The two differ in cardinality. **reference-path is fan-out-free** — every hop is
-keyed on `record_id`, unique within a records table per branch, so there is at most
-one `resolved` per anchor `record_id`; the empty `hop_columns` is the zero-hop self
-case (terminal = anchor record). **membership-edge is not** — it yields one row per
+Each hop carries its column and kind column, so neither builder reads the sidecar. The
+two differ in cardinality. **reference-path is fan-out-free** — every hop is keyed on
+`record_id`, unique within a records table per branch, so there is at most one
+`resolved` per anchor `record_id`, and a row whose any-kind column names another kind
+than the hop's resolves `NULL`; the empty hop sequence is the zero-hop self case
+(terminal = anchor record). **membership-edge is not** — it yields one row per
 qualifying binding, so the author's `where` predicate is what narrows an owner to a
 single member; an ambiguous `where` leaves several rows for one `record_id` and fans
 the anchor out on join. A list-valued `where` sits between a scalar and an absent
@@ -486,9 +504,8 @@ even over the same table.
 **Error taxonomy is by cause.** A missing base table — the only failure the faithful
 reader builders and the introspection helper can hit — raises `TableNotFoundError`;
 an invalid interpretive resolution (a `terminal_projection` that is neither
-`record_id` nor a `prop__` column, a `member_field` naming no reference pair, an
-absent membership table on the edge) is a mode pre-validation gap and raises
-`ExportError`. The path-resolution logic is shared with validation's resolvability
+`record_id` nor a `prop__` column, a `member_field` whose `member__<f>__id` the located
+entry lacks, a path hint entry the sidecar does not admit) raises `ExportError`. The path-resolution logic is shared with validation's resolvability
 rules (`ReferencePathResolvable`, `MembershipEdgeResolvable`, `LookupColumnSafety` in
 [`dimensional.md`](dimensional.md)), so the "is this resolvable?" check and the
 executed resolution give one answer.
@@ -627,9 +644,22 @@ structurally-conformant input like the folds. No existing resident changes.
   cast never errors); presentation-property columns by the same per-class rule;
   each `ref_index__<name>` re-derived from the reconstructed `prop__<name>` via
   the target kind's *truncated* spine (`NULL` beside an unresolvable reference;
-  a target kind whose records table is absent from the sidecar — contract-legal
-  for a kind with zero records in the slice — projects a typed `NULL` with no
-  join, the value the no-dangling-references guarantee already forces).
+  every kind a reference names has a records table at every slice, contract
+  § Required tables, so the re-derivation always joins). An **any-kind
+  reference** carries its three columns by its sibling's class:
+
+  | Sibling `prop__<name>` class | `prop__<name>` at T | `ref_kind__<name>` at T | `ref_index__<name>` at T |
+  |---|---|---|---|
+  | `constant` | verbatim | verbatim | re-derived from the verbatim pair |
+  | `slice_only` | absent, as any `slice_only` column | verbatim | re-derived from the verbatim pair |
+  | `tracked` | the as-of history value's text after its first colon, `TRY_CAST` to the column type | the as-of history value's text before its first colon | re-derived from the split pair |
+
+  A `NULL` as-of value gives `NULL` in all three, and so does a value with no
+  colon — the split is total, as the cast of a tracked value is. An any-kind
+  `ref_index__<name>` is re-derived against the truncated spine of the kind the
+  row's `ref_kind__<name>` names, ranging over the column's `references_kinds`:
+  `NULL` when no row of that kind holds the id or the kind value is `NULL`, a
+  typed `NULL` for an empty `references_kinds`.
   `slice_only` columns are absent ([`slice-only.md`](slice-only.md)), and
   `last_mutation_sim_time` is presented as the recorded trail
   `greatest(created_sim_time, the latest tracked history instant <= T,
@@ -659,10 +689,7 @@ over it (`Emit.with_sidecar`) and wraps each compiled query with the mapping
 (`exporters.base_relations.shadow_base_relations`). T at or beyond the branch's
 slice bound is the identity presentation in value (`last_mutation_sim_time`
 excepted where the producer's physical value exceeds the recorded trail); T
-below every data instant — a negative T included — is the empty tape. The
-records relation's recorded trail reads `history` only when the sidecar
-declares it; an emit with no `history` table has the trail
-`greatest(created_sim_time, deactivated_at when <= T)`.
+below every data instant — a negative T included — is the empty tape.
 
 `build_truncated_sidecar(sidecar)` is a pure `Sidecar` derivation identical to
 the physical sidecar except that each `records__<kind>` entry's column list
@@ -670,8 +697,7 @@ drops exactly the columns its truncated relation lacks (every `slice_only`
 column; `last_mutation_sim_time` remains declared — the relation presents it as
 the trail). It is T-independent — the dropped set is a function of the declared
 schema — and column-list agreement with the relation builders is a stated
-invariant of the surface for every records table but one carrying an any-kind
-reference (§ Forward constraints). The `types` / `lifecycles` / `engine_kinds` registries
+invariant of the surface for every records table. The `types` / `lifecycles` / `engine_kinds` registries
 pass through verbatim — they are fixed for the run, so truncation never changes
 them. Every other sidecar field remains physical, the branch's slice bound
 included, which is why no compile
@@ -763,16 +789,6 @@ filter on; it raises `ExportError` on zero or more than one branch.
   `derivations` area of [`tests/port_ledger.yaml`](../../tests/port_ledger.yaml).
   The derivations port rewrites them against the plain slice-only predicate
   rather than removing their ledger entries. Retires with the derivations port.
-- **Any-kind references on the truncated tape.** Reconstructing a tracked
-  any-kind reference's `ref_kind__<name>` at T, re-deriving `ref_index__<name>`
-  through the row's `ref_kind__<name>`, and the reference pathfinder's any-kind
-  edges are the derivations port's. `build_truncated_records_sql` has no branch
-  for a `ref_kind__<name>` column, and its `ref_index__<name>` re-derivation
-  asserts the sibling `prop__<name>` carries `references` — which an any-kind
-  reference does not. Column-list agreement therefore holds for every records
-  table except one carrying an any-kind reference (an engine kind's only), and
-  `open_truncated_tape` over an emit with such a table raises `AssertionError`
-  while building that table's relation. Retires with the derivations port.
 
 ## Boundaries
 
