@@ -1,18 +1,24 @@
-"""Sidecar-driven candidate config generator for `fabulexa-forge init`.
+"""Registry-driven candidate config generator for `fabulexa-forge init`.
 
-Reads the sidecar and emits a commented candidate config the author edits.
-Honest about being a starting point (~70-80%); classification stays
-author-authoritative.
-
-One stub per declared type and engine kind; role is read exclusively from
-`Sidecar.role_of`; reference topology is not consulted.
+Reads the sidecar's `types`, `lifecycles`, `engine_kinds` and origin
+registries and emits a commented candidate config the author edits: one stub
+per type followed by its journey facts, then one commented stub per engine
+kind whose name the author supplies. Reference edges are offered as comment
+candidates that follow the target's declared role, read through the same
+reference graph and membership locator the export uses, so the proposal and
+the export never disagree on what an edge is.
 """
 
 from __future__ import annotations
 
-import io
-from typing import TYPE_CHECKING, Callable
+from itertools import groupby
+from typing import TYPE_CHECKING
 
+from fabulexa_forge.derivations.reference_resolution import build_reference_graph
+from fabulexa_forge.exporters.dimensional.fk import (
+    find_membership_table,
+    reference_fields,
+)
 from fabulexa_forge.exporters.init_annotations import (
     column_doc_text,
     scenario_comment_lines,
@@ -21,25 +27,40 @@ from fabulexa_forge.exporters.init_annotations import (
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
 from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.exporters.slice_only import is_slice_only
-from fabulexa_forge.reader.records_columns import records_column_role
-from fabulexa_forge.reader.sidecar import TableSpec
+from fabulexa_forge.reader.records_columns import (
+    PROP_PREFIX,
+    RECORDS_TABLE_PREFIX,
+    records_column_role,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from fabulexa_forge.derivations.reference_resolution import ReferenceHop
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import PresentationKeys, Sidecar
+    from fabulexa_forge.reader.sidecar import (
+        ColumnSpec,
+        OriginEntry,
+        PresentationKeys,
+        Sidecar,
+        TypeEntry,
+    )
 
-
-# Registry role token -> config role token
-_ROLE_MAP: dict[str, str] = {
-    "dimension": "dim",
-    "fact": "fact",
-}
 
 #: The proposed dim key's `from:` source — the uniform active election
 #: (docs/architecture/key-election.md § `init` proposals): every proposed dim
 #: key column aligns with the kind's active `record_index` election.
 _DIM_ID_SURFACE = "record_index"
+
+#: A fact stub's key source: the record's own id.
+_FACT_ID_SURFACE = "record_id"
+
+#: Indentation of a table entry (`- name:`) under `dimensional: tables:`.
+_TABLE_INDENT = "    "
+
+#: Indentation of a column entry under a stub's `columns:`.
+_COLUMN_INDENT = "        "
 
 
 def _versions_per_record(sidecar: Sidecar, kind: str, prop: str) -> str:
@@ -72,107 +93,7 @@ def _versions_per_record(sidecar: Sidecar, kind: str, prop: str) -> str:
     return f"{series.rows / series.records:.1f} versions/record"
 
 
-def _columns_have_history_tracked(kind: str, all_tables: tuple[TableSpec, ...]) -> bool:
-    """Return True when any column on the kind's records table is history_tracked.
-
-    Args:
-        kind: The record kind name.
-        all_tables: All sidecar TableSpec objects.
-
-    Returns:
-        True when history_tracked=True on any column.
-    """
-    records_table_name = f"records__{kind}"
-    for table in all_tables:
-        if not isinstance(table, TableSpec):
-            continue
-        if table.name == records_table_name:
-            for col in table.columns:
-                if col.history_tracked is True:
-                    return True
-    return False
-
-
-def _get_tracked_columns(kind: str, all_tables: tuple[TableSpec, ...]) -> list[str]:
-    """Return column names flagged history_tracked=True for a kind's records table.
-
-    Args:
-        kind: The record kind name.
-        all_tables: All sidecar TableSpec objects.
-
-    Returns:
-        List of column names with history_tracked=True.
-    """
-    records_table_name = f"records__{kind}"
-    tracked = []
-    for table in all_tables:
-        if not isinstance(table, TableSpec):
-            continue
-        if table.name == records_table_name:
-            for col in table.columns:
-                if col.history_tracked is True:
-                    tracked.append(col.name)
-    return tracked
-
-
-def _get_records_columns(kind: str, all_tables: tuple[TableSpec, ...]) -> list[str]:
-    """Return all column names from the kind's records table.
-
-    Args:
-        kind: The record kind name.
-        all_tables: All sidecar TableSpec objects.
-
-    Returns:
-        List of column names.
-    """
-    records_table_name = f"records__{kind}"
-    for table in all_tables:
-        if not isinstance(table, TableSpec):
-            continue
-        if table.name == records_table_name:
-            return [col.name for col in table.columns]
-    return []
-
-
-def _membership_kinds_and_props(
-    all_tables: tuple[TableSpec, ...],
-) -> list[tuple[str, str, list[str]]]:
-    """Return (kind, property, elem_columns) for each membership table.
-
-    Args:
-        all_tables: All sidecar TableSpec objects.
-
-    Returns:
-        List of (record_kind, property_name, elem_col_names) tuples.
-    """
-    result = []
-    for table in all_tables:
-        if not isinstance(table, TableSpec):
-            continue
-        if table.category == "membership" and table.record_kind and table.property:
-            elem_cols = [
-                col.name for col in table.columns if col.name.startswith("elem__")
-            ]
-            result.append((table.record_kind, table.property, elem_cols))
-    return result
-
-
-def _write_table_description(
-    w: Callable[[str], None], sidecar: "Sidecar", records_table_name: str
-) -> None:
-    """Write a stub's source-table description comment, when declared.
-
-    Args:
-        w: Line-writing callable.
-        sidecar: The open emit's sidecar.
-        records_table_name: The stub's source records table.
-    """
-    description = table_description(sidecar, records_table_name)
-    if description is not None:
-        w(f"      # {description}")
-
-
-def _column_entry_suffix(fragments: list[str | None]) -> str:
+def _column_entry_suffix(fragments: Sequence[str | None]) -> str:
     """Join a column entry's trailing-comment fragments into one suffix.
 
     Args:
@@ -188,181 +109,16 @@ def _column_entry_suffix(fragments: list[str | None]) -> str:
     return "  # " + "; ".join(present)
 
 
-def _write_dim_scd2_stub(
-    w: Callable[[str], None],
-    kind: str,
-    name: str,
-    all_tables: tuple[TableSpec, ...],
-    sidecar: "Sidecar",
-    notice_sink: "NoticeSink",
-    advisory_comment: str | None,
-) -> None:
-    """Write a SCD-2 dim table stub block.
-
-    Skips temporal_class: slice_only columns from the column proposal loop
-    (via is_slice_only), emitting one 'slice-only-column-omitted' notice per
-    skip naming kind and column, in sidecar column order.
-
-    Args:
-        w: Line-writing callable.
-        kind: The record kind name.
-        name: The proposed output table name.
-        all_tables: All sidecar TableSpec objects.
-        sidecar: The open emit's sidecar.
-        notice_sink: Receiver for skip notices.
-        advisory_comment: The `presentation_id` natural-key advisory comment
-            line for this kind, or None when the block carries no claim.
-    """
-    tracked_cols = _get_tracked_columns(kind, all_tables)
-    all_cols = _get_records_columns(kind, all_tables)
-    records_table_name = f"records__{kind}"
-    _write_table_description(w, sidecar, records_table_name)
-    w(f"    - name: {name}")
-    w("      role: dim  # proposal: dimension kind")
-    w("      scd: type2  # proposal: history_tracked columns present")
-    w("      source:")
-    w("        grain: records")
-    w(f"        kind: {kind}")
-    w("      key: [id, valid_from]")
-    if advisory_comment is not None:
-        w(advisory_comment)
-    w("      columns:")
-    id_suffix = _column_entry_suffix(
-        [column_doc_text(sidecar, records_table_name, _DIM_ID_SURFACE)]
-    )
-    w(f"        - {{name: id, from: {_DIM_ID_SURFACE}}}{id_suffix}")
-    for col in all_cols:
-        if records_column_role(col) not in ("payload", "presentation"):
-            continue
-        if is_slice_only(sidecar, kind, col):
-            notice_sink(
-                Notice(
-                    code="slice-only-column-omitted",
-                    message=(
-                        f"kind '{kind}': column '{col}' is temporal_class:"
-                        " slice_only; omitted from the SCD-2 stub's column proposal"
-                    ),
-                )
-            )
-            continue
-        short = col.replace("prop__", "")
-        tracked_fragment = (
-            f"tracked -> per-version; {_versions_per_record(sidecar, kind, short)}"
-            if col in tracked_cols
-            else None
-        )
-        doc_fragment = column_doc_text(sidecar, records_table_name, col)
-        suffix = _column_entry_suffix([tracked_fragment, doc_fragment])
-        w(f"        - {{name: {short}, from: {col}}}{suffix}")
-    w("        - {name: valid_from, derived: {scd_window: valid_from}}")
-    w("        - {name: valid_to, derived: {scd_window: valid_to}}")
-    w("")
-
-
-def _write_dim_type1_stub(
-    w: Callable[[str], None],
-    kind: str,
-    name: str,
-    sidecar: "Sidecar",
-    advisory_comment: str | None,
-) -> None:
-    """Write a SCD-1 dim table stub block.
-
-    Args:
-        w: Line-writing callable.
-        kind: The record kind name.
-        name: The proposed output table name.
-        sidecar: The open emit's sidecar.
-        advisory_comment: The `presentation_id` natural-key advisory comment
-            line for this kind, or None when the block carries no claim.
-    """
-    records_table_name = f"records__{kind}"
-    _write_table_description(w, sidecar, records_table_name)
-    w(f"    - name: {name}")
-    w("      role: dim  # proposal: dimension kind")
-    w("      scd: type1  # proposal: no tracked columns detected")
-    w("      source:")
-    w("        grain: records")
-    w(f"        kind: {kind}")
-    w("      key: [id]")
-    if advisory_comment is not None:
-        w(advisory_comment)
-    w("      columns:")
-    id_suffix = _column_entry_suffix(
-        [column_doc_text(sidecar, records_table_name, _DIM_ID_SURFACE)]
-    )
-    w(f"        - {{name: id, from: {_DIM_ID_SURFACE}}}{id_suffix}")
-    w(
-        "        # Add more columns from prop__* here;"
-        " e.g. {name: name, from: prop__name}"
-    )
-    w("")
-
-
-def _write_fact_stub(
-    w: Callable[[str], None],
-    kind: str,
-    name: str,
-    all_tables: tuple[TableSpec, ...],
-    sidecar: "Sidecar",
-    advisory_comment: str | None,
-) -> None:
-    """Write a fact table stub block with FK-candidate comments.
-
-    Args:
-        w: Line-writing callable.
-        kind: The record kind name.
-        name: The proposed output table name.
-        all_tables: All sidecar TableSpec objects.
-        sidecar: The open emit's sidecar.
-        advisory_comment: The `presentation_id` natural-key advisory comment
-            line for this kind, or None when the block carries no claim.
-    """
-    records_table_name = f"records__{kind}"
-    _write_table_description(w, sidecar, records_table_name)
-    w(f"    - name: {name}")
-    w("      role: fact  # proposal: fact kind")
-    w("      source:")
-    w("        grain: records")
-    w(f"        kind: {kind}")
-    w("      key: [id]")
-    if advisory_comment is not None:
-        w(advisory_comment)
-    w("      columns:")
-    id_suffix = _column_entry_suffix(
-        [column_doc_text(sidecar, records_table_name, "record_id")]
-    )
-    w(f"        - {{name: id, from: record_id}}{id_suffix}")
-    for tbl in all_tables:
-        if tbl.name == f"records__{kind}":
-            for tbl_col in tbl.columns:
-                if tbl_col.references:
-                    ref = tbl_col.references
-                    w(
-                        f"        # FK candidate:"
-                        f" {{name: {ref}_id,"
-                        f" fk: {{to: dim_{ref},"
-                        " via: reference}}"
-                        "}"
-                    )
-    w("        # Add more columns from prop__* here")
-    w("")
-
-
 def _presentation_id_advisory_comment(
-    presentation_keys: "PresentationKeys | None", kind: str
+    presentation_keys: PresentationKeys | None, kind: str
 ) -> str | None:
     """The advisory comment naming `presentation_id` as a kind's natural key.
 
-    Consulted once per proposed kind: the kind's claim
-    (`PresentationKeys.key`) declares a uniqueness claim over
-    `presentation_id`. An absent block or a kind absent from the block yield
-    no comment.
+    An absent block or a kind absent from the block yield no comment.
 
     Args:
-        presentation_keys: The open emit's `presentation_keys` view (from
-            `Sidecar.presentation_keys()`, fetched once by the caller), or
-            None when the emit carries no block.
+        presentation_keys: The open emit's `presentation_keys` view, or None
+            when the emit carries no block.
         kind: The record kind under proposal.
 
     Returns:
@@ -378,149 +134,549 @@ def _presentation_id_advisory_comment(
     )
 
 
-def _build_candidate_yaml(emit: "Emit", notice_sink: "NoticeSink") -> str:
-    """Build a commented candidate YAML config from the sidecar.
+def _is_type2(sidecar: Sidecar, kind: str) -> bool:
+    """Whether a kind's records stub is proposed `scd: type2`.
 
-    Reads `Sidecar.role_of` for role (authoritative), the sidecar tables for
-    grain/column shape and history_tracked for SCD class.
+    A dimension-role kind with at least one `history_tracked` column on its
+    records table; never a fact-role kind.
 
     Args:
-        emit: The open emit.
-        notice_sink: Receiver for slice-only-column-omitted skip notices
-            (threaded to the SCD-2 stub writer).
+        sidecar: The open emit's sidecar.
+        kind: The record kind name.
 
     Returns:
-        A YAML string with candidate config and inline comments.
+        True for a type-2 stub.
     """
-    sidecar = emit.sidecar
-    all_tables = sidecar.tables()
-    presentation_keys = sidecar.presentation_keys()
-    proposal = propose_key_election(sidecar)
+    if sidecar.role_of(kind) != "dimension":
+        return False
+    columns = sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}")
+    return any(col.history_tracked is True for col in columns)
 
-    membership_info = _membership_kinds_and_props(all_tables)
 
-    buf = io.StringIO()
+def _is_reference_column(column: ColumnSpec) -> bool:
+    """Whether a records column is a fixed or any-kind reference column."""
+    return column.references is not None or column.references_kinds is not None
 
-    def w(line: str = "") -> None:
-        buf.write(line + "\n")
 
-    scenario_lines = scenario_comment_lines(sidecar)
-    if scenario_lines:
-        for line in scenario_lines:
-            w(line)
-        w("")
-    w("# Candidate dimensional export config — generated by `fabulexa-forge init`")
-    w("# This is a ~70-80% starting point. Review all role/scd proposals.")
-    w("# Classification (role, scd) is AUTHOR-AUTHORITATIVE — confirm or flip each.")
-    w("")
-    w("mode: dimensional")
-    w("")
-    for line in render_keys_block(proposal):
-        w(line)
-    w("dimensional:")
-    w("  tables:")
+def _proposed_columns(
+    sidecar: Sidecar, kind: str, notice_sink: NoticeSink
+) -> list[ColumnSpec]:
+    """The payload and presentation columns a kind's records stub proposes.
 
-    for kind in sorted({*sidecar.types(), *sidecar.engine_kinds()}):
-        advisory_comment = _presentation_id_advisory_comment(presentation_keys, kind)
-        config_role = _ROLE_MAP[sidecar.role_of(kind)]
-        if config_role == "dim":
-            if _columns_have_history_tracked(kind, all_tables):
-                w(f"    # --- SCD-2 dim: {kind} (history_tracked columns detected) ---")
-                _write_dim_scd2_stub(
-                    w,
-                    kind,
-                    f"dim_{kind}",
-                    all_tables,
-                    sidecar,
-                    notice_sink,
-                    advisory_comment,
+    In sidecar column order, less `slice_only` columns (one
+    `slice-only-column-omitted` notice each, naming kind and column) and
+    reference columns (offered as candidates instead).
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The record kind name.
+        notice_sink: Receiver for the slice-only notices.
+
+    Returns:
+        The proposed column entries.
+    """
+    proposed: list[ColumnSpec] = []
+    for col in sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}"):
+        if records_column_role(col.name) not in ("payload", "presentation"):
+            continue
+        if is_slice_only(sidecar, kind, col.name):
+            notice_sink(
+                Notice(
+                    code="slice-only-column-omitted",
+                    message=(
+                        f"kind '{kind}': column '{col.name}' is temporal_class:"
+                        " slice_only; omitted from the stub's column proposal"
+                    ),
+                )
+            )
+            continue
+        if _is_reference_column(col):
+            continue
+        proposed.append(col)
+    return proposed
+
+
+def _origin_comment(origins: Mapping[str, OriginEntry]) -> str:
+    """The comment listing a type's origin entries, in declared position order.
+
+    Args:
+        origins: The type's origin registry (`TypeEntry.origins`).
+
+    Returns:
+        `origin ids: <id> (form <form>[, name <name>]); ...`.
+    """
+    rendered = [
+        f"{entry.origin_id} (form {entry.form})"
+        if entry.name is None
+        else f"{entry.origin_id} (form {entry.form}, name {entry.name})"
+        for entry in sorted(origins.values(), key=lambda e: e.position)
+    ]
+    return "origin ids: " + "; ".join(rendered)
+
+
+def _target_stub_name(sidecar: Sidecar, kind: str) -> str:
+    """The stub name a candidate names as its target kind's table.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The target kind.
+
+    Returns:
+        `dim_<T>` for a type; the placeholder `<name of the K table>` for an
+        engine kind, whose stub name is the author's.
+    """
+    if kind in sidecar.types():
+        return f"dim_{kind}"
+    return f"<name of the {kind} table>"
+
+
+def _column_line(entry: str) -> str:
+    """One active column entry under a stub's `columns:`."""
+    return f"{_COLUMN_INDENT}- {entry}"
+
+
+def _candidate_line(entry: str, note: str) -> str:
+    """One commented candidate column entry, uncommentable into the stub."""
+    return f"{_COLUMN_INDENT}# - {entry}  # candidate: {note}"
+
+
+def _reference_candidates(sidecar: Sidecar, hops: Sequence[ReferenceHop]) -> list[str]:
+    """Commented candidates for a kind's reference edges, by target role.
+
+    A fixed reference to a dimension-role kind is an `fk via: reference`
+    candidate, to a fact-role kind a `correlation` candidate. An any-kind
+    reference gives one `fk` candidate per dimension-role listed kind (its hop
+    named as a `PathHop`) and, when any listed kind is fact-role, a
+    `correlation` candidate followed by its `ref_kind__` column.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        hops: The kind's reference-graph hops (`build_reference_graph`), in
+            sidecar column order.
+
+    Returns:
+        Commented column-entry lines.
+    """
+    lines: list[str] = []
+    for column_name, column_hops in groupby(hops, key=lambda hop: hop.column.name):
+        prop = column_name.removeprefix(PROP_PREFIX)
+        correlation = (
+            f"{{name: {prop}_id, correlation: {column_name}}}",
+            "the referenced kind is fact-role",
+        )
+        hop_group = list(column_hops)
+        kind_column = hop_group[0].kind_column
+        if kind_column is None:
+            target = hop_group[0].target_kind
+            if sidecar.role_of(target) == "dimension":
+                lines.append(
+                    _candidate_line(
+                        f"{{name: {prop}_id, fk: {{to:"
+                        f" {_target_stub_name(sidecar, target)}, via: reference,"
+                        f" path: [{column_name}]}}}}",
+                        f"reference to dimension-role '{target}'",
+                    )
                 )
             else:
-                w(f"    # --- Type-1 dim: {kind} ---")
-                _write_dim_type1_stub(w, kind, f"dim_{kind}", sidecar, advisory_comment)
-        else:
-            w(f"    # --- fact: {kind} ---")
-            _write_fact_stub(
-                w, kind, f"fact_{kind}", all_tables, sidecar, advisory_comment
+                lines.append(_candidate_line(*correlation))
+            continue
+        has_fact_target = False
+        for hop in hop_group:
+            target = hop.target_kind
+            if sidecar.role_of(target) != "dimension":
+                has_fact_target = True
+                continue
+            lines.append(
+                _candidate_line(
+                    f"{{name: {prop}_{target}_id, fk: {{to:"
+                    f" {_target_stub_name(sidecar, target)}, via: reference,"
+                    f" path: [{{column: {column_name}, kind: {target}}}]}}}}",
+                    f"any-kind reference to dimension-role '{target}'",
+                )
             )
+        if has_fact_target:
+            lines.append(_candidate_line(*correlation))
+            lines.append(
+                _candidate_line(
+                    f"{{name: {prop}_kind, from: {kind_column}}}",
+                    "the referenced record's kind",
+                )
+            )
+    return lines
 
-        # Membership FK candidates for this kind
-        for mem_kind, mem_prop, elem_cols in membership_info:
-            if mem_kind == kind and elem_cols:
-                w(f"    # Membership FK: {kind}.{mem_prop} -> membership table")
-                for elem_col in elem_cols:
-                    field = elem_col.replace("elem__", "")
-                    w(
-                        f"    # {{name: {field}_id, fk: {{to: dim_<target>,"
-                        f" via: membership, where: {{{elem_col}: <value>}}}}}}"
+
+def _membership_candidates(
+    sidecar: Sidecar, kind: str, collections: Sequence[str]
+) -> list[str]:
+    """Commented `fk via: membership` candidates for a kind's collections.
+
+    One candidate per dimension-role kind in a reference field's
+    `member__<f>__kind` `references_kinds`; `elem__` columns get none.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The owning kind.
+        collections: The kind's collection property names.
+
+    Returns:
+        Commented column-entry lines.
+    """
+    lines: list[str] = []
+    for collection in collections:
+        membership = find_membership_table(
+            sidecar, kind, collection, f"{kind}.{collection}"
+        )
+        for field in reference_fields(membership):
+            member_kinds = sidecar.column(
+                membership.name, f"member__{field}__kind"
+            ).references_kinds
+            for target in member_kinds or ():
+                if sidecar.role_of(target) != "dimension":
+                    continue
+                lines.append(
+                    _candidate_line(
+                        f"{{name: {field}_{target}_id, fk: {{to:"
+                        f" {_target_stub_name(sidecar, target)}, via: membership,"
+                        f" property: {collection}, member_field: {field}}}}}",
+                        f"member of '{collection}' of dimension-role '{target}'",
                     )
-                w("")
+                )
+    return lines
 
-    return buf.getvalue()
+
+def _records_stub(
+    sidecar: Sidecar,
+    kind: str,
+    name_entry: str,
+    hops: Sequence[ReferenceHop],
+    collections: Sequence[str],
+    origins: Mapping[str, OriginEntry],
+    notice_sink: NoticeSink,
+) -> list[str]:
+    """The records-grain stub of one type or engine kind, uncommented.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The record kind name.
+        name_entry: The stub's `name` value, with any trailing comment.
+        hops: The kind's reference-graph hops.
+        collections: The kind's collection property names.
+        origins: The kind's origin registry; empty for an engine kind.
+        notice_sink: Receiver for slice-only notices.
+
+    Returns:
+        The stub's lines, from `- name:` on.
+    """
+    table_name = f"{RECORDS_TABLE_PREFIX}{kind}"
+    type2 = _is_type2(sidecar, kind)
+    lines = [f"{_TABLE_INDENT}- name: {name_entry}"]
+    if sidecar.role_of(kind) == "dimension":
+        lines.append("      role: dim  # proposal: dimension kind")
+        lines.append(
+            "      scd: type2  # proposal: history_tracked columns present"
+            if type2
+            else "      scd: type1  # proposal: no history_tracked column"
+        )
+        id_surface = _DIM_ID_SURFACE
+    else:
+        lines.append("      role: fact  # proposal: fact kind")
+        id_surface = _FACT_ID_SURFACE
+    lines += ["      source:", "        grain: records", f"        kind: {kind}"]
+    lines.append("      key: [id, valid_from]" if type2 else "      key: [id]")
+    advisory = _presentation_id_advisory_comment(sidecar.presentation_keys(), kind)
+    if advisory is not None:
+        lines.append(advisory)
+    lines.append("      columns:")
+    id_suffix = _column_entry_suffix([column_doc_text(sidecar, table_name, id_surface)])
+    lines.append(_column_line(f"{{name: id, from: {id_surface}}}{id_suffix}"))
+    if len(origins) > 1:
+        origin_suffix = _column_entry_suffix(
+            [_origin_comment(origins), column_doc_text(sidecar, table_name, "origin")]
+        )
+        lines.append(_column_line(f"{{name: origin, from: origin}}{origin_suffix}"))
+    for col in _proposed_columns(sidecar, kind, notice_sink):
+        short = col.name.removeprefix(PROP_PREFIX)
+        tracked_fragment = (
+            f"tracked -> per-version; {_versions_per_record(sidecar, kind, short)}"
+            if type2 and col.history_tracked is True
+            else None
+        )
+        suffix = _column_entry_suffix(
+            [tracked_fragment, column_doc_text(sidecar, table_name, col.name)]
+        )
+        lines.append(_column_line(f"{{name: {short}, from: {col.name}}}{suffix}"))
+    if type2:
+        lines.append(
+            _column_line("{name: valid_from, derived: {scd_window: valid_from}}")
+        )
+        lines.append(_column_line("{name: valid_to, derived: {scd_window: valid_to}}"))
+    else:
+        lines += _reference_candidates(sidecar, hops)
+        lines += _membership_candidates(sidecar, kind, collections)
+    return lines
 
 
-def generate_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
-    """Generate a commented candidate dimensional export config from an emit.
+def _journey_fact_stub(sidecar: Sidecar, type_name: str, lifecycle: str) -> list[str]:
+    """The journey fact of a type over one of its lifecycles, uncommented.
 
-    Proposes one table per key of `Sidecar.types()` and
-    `Sidecar.engine_kinds()`, in name order across both, its role from
-    `Sidecar.role_of(kind)` — the registry tokens `"dimension"` / `"fact"`
-    map to config `role` tokens `dim` / `fact`. Reads the sidecar tables for
-    grain/column shape and `history_tracked` for SCD class (per kind). Role
-    is never inferred from reference topology.
+    Args:
+        sidecar: The open emit's sidecar.
+        type_name: The type `T` running the lifecycle.
+        lifecycle: The lifecycle name `L`.
 
-    slice_only columns are skipped from column proposals (joining identity
-    and lifecycle columns as never-proposed), one
-    'slice-only-column-omitted' Notice per skip.
+    Returns:
+        The stub's lines, from `- name: fact_<T>_<L>` on.
+    """
+    record_column = f"{type_name}_id"
+    if sidecar.role_of(type_name) == "dimension":
+        record_entry = (
+            f"{{name: {record_column}, fk: {{to: dim_{type_name}, via: reference}}}}"
+        )
+    else:
+        record_entry = f"{{name: {record_column}, from: {_FACT_ID_SURFACE}}}"
+    return [
+        f"{_TABLE_INDENT}- name: {_journey_fact_name(type_name, lifecycle)}",
+        "      role: fact  # proposal: journey fact (one row per state interval)",
+        "      source:",
+        "        grain: history_interval",
+        f"        kind: {type_name}",
+        f"        property: state__{lifecycle}",
+        f"      key: [{record_column}, entered_sim_time]",
+        "      columns:",
+        _column_line(record_entry),
+        _column_line("{name: state, from: value}"),
+        _column_line("{name: entered_sim_time, from: sim_time}"),
+        _column_line("{name: entered_at, derived: {timestamp: {source: sim_time}}}"),
+        _column_line("{name: left_at, derived: {timestamp: {source: lead_sim_time}}}"),
+    ]
 
-    No topology traversal, RNG, or clock participates — output is a pure
-    function of (emit, code version).
 
-    When the sidecar's `presentation_keys` block carries a claim for a
-    proposed kind, the kind's stub gains one advisory comment naming
-    `presentation_id` as the contract-declared natural key and its scope. A
-    kind absent from the block, or an absent block, adds no comment. The block
-    is consulted via `Sidecar.presentation_keys()` and shares its
-    strict-on-read behavior.
+def _type_stub_name(sidecar: Sidecar, type_name: str) -> str:
+    """A type's proposed stub name: `dim_<T>` or `fact_<T>`, by declared role."""
+    prefix = "dim" if sidecar.role_of(type_name) == "dimension" else "fact"
+    return f"{prefix}_{type_name}"
 
-    Also proposes a `keys:` block through `exporters.keys_init.propose_key_election`
-    / `render_keys_block` — the cross-mode election menu: uniform `record_index`
-    active for every kind, with each kind's resolvable alternatives
-    (`record_id` always, `presentation_id` where the registry claims the
-    kind) offered as swap-not-join comments. Every proposed dim's id
-    column sources `from:` the active election (`record_index`), keeping the
-    shipped `id` name; the `presentation_id` natural-key advisory comment is
-    retained on every stub whose kind carries a claim. FK
-    candidates stay comments, `target_key`-free.
 
-    Also annotates the output through the emit's documentation view
-    (`Sidecar.documentation()`, shared with the other two `init` engines via
-    `exporters.init_annotations`): a scenario comment block at the top when
-    `scenario_description` is declared, each dim/fact stub's source records
-    table's `tables[].description`, and each proposed column entry's
-    `description` (unit appended) when the sidecar declares it. Comments
-    only — undocumented items get no comment, and no comment ever changes
-    the emitted grammar.
+def _journey_fact_name(type_name: str, lifecycle: str) -> str:
+    """A journey fact's proposed name: `fact_<T>_<L>`."""
+    return f"fact_{type_name}_{lifecycle}"
+
+
+def _comment_out(lines: Sequence[str]) -> list[str]:
+    """Comment out every line of a stub, keeping it uncommentable in place.
+
+    Each line, indented at least `_TABLE_INDENT`, becomes
+    `<_TABLE_INDENT># <rest>`; removing the `# ` restores it.
+
+    Args:
+        lines: A stub's lines, from `- name:` on.
+
+    Returns:
+        The commented lines.
+    """
+    return [f"{_TABLE_INDENT}# {line.removeprefix(_TABLE_INDENT)}" for line in lines]
+
+
+def _place_stub(
+    name: str, header: str, body: list[str], proposed_names: set[str]
+) -> list[str]:
+    """Write a named stub active, or commented out when its name collides.
+
+    Args:
+        name: The stub's proposed table name.
+        header: The stub's leading comment line (already `#`-prefixed).
+        body: The stub's uncommented lines.
+        proposed_names: Names proposed by earlier stubs; `name` is added.
+
+    Returns:
+        The lines to write.
+    """
+    if name in proposed_names:
+        return [
+            header,
+            f"{_TABLE_INDENT}# NOTE: proposed name '{name}' collides with an earlier"
+            " stub's; this stub is commented out — rename it to keep it",
+            *_comment_out(body),
+        ]
+    proposed_names.add(name)
+    return [header, *body]
+
+
+def _type_section(
+    sidecar: Sidecar,
+    type_entry: TypeEntry,
+    graph: Mapping[str, tuple[ReferenceHop, ...]],
+    proposed_names: set[str],
+    notice_sink: NoticeSink,
+) -> list[str]:
+    """One type's stub followed by its journey facts, in lifecycle order.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        type_entry: The type's registry entry.
+        graph: The emit's reference graph.
+        proposed_names: Names proposed by earlier stubs; this section's are
+            added (a colliding stub is written commented out).
+        notice_sink: Receiver for slice-only notices.
+
+    Returns:
+        The section's lines.
+    """
+    kind = type_entry.name
+    name = _type_stub_name(sidecar, kind)
+    if sidecar.role_of(kind) == "fact":
+        label = "fact"
+    elif _is_type2(sidecar, kind):
+        label = "type-2 dim (history_tracked columns detected)"
+    else:
+        label = "type-1 dim"
+    description = table_description(sidecar, f"{RECORDS_TABLE_PREFIX}{kind}")
+    body = _records_stub(
+        sidecar,
+        kind,
+        name,
+        graph.get(kind, ()),
+        type_entry.collections,
+        type_entry.origins,
+        notice_sink,
+    )
+    if description is not None:
+        body.insert(0, f"      # {description}")
+    lines = _place_stub(
+        name, f"{_TABLE_INDENT}# --- {label}: {kind} ---", body, proposed_names
+    )
+    lines.append("")
+    for lifecycle in type_entry.lifecycles:
+        fact_name = _journey_fact_name(kind, lifecycle)
+        lines += _place_stub(
+            fact_name,
+            f"{_TABLE_INDENT}# --- journey fact: {kind} over lifecycle {lifecycle} ---",
+            _journey_fact_stub(sidecar, kind, lifecycle),
+            proposed_names,
+        )
+        lines.append("")
+    return lines
+
+
+def _engine_kind_section(
+    sidecar: Sidecar,
+    kind: str,
+    graph: Mapping[str, tuple[ReferenceHop, ...]],
+    notice_sink: NoticeSink,
+) -> list[str]:
+    """One engine kind's stub, every line commented, its name left to the author.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The engine kind name (`engine__<k>`).
+        graph: The emit's reference graph.
+        notice_sink: Receiver for slice-only notices.
+
+    Returns:
+        The section's lines.
+    """
+    entry = sidecar.engine_kinds()[kind]
+    body = _records_stub(
+        sidecar,
+        kind,
+        f"<name this {kind} table>  # {entry.description}",
+        graph.get(kind, ()),
+        entry.collections,
+        {},
+        notice_sink,
+    )
+    return [
+        f"{_TABLE_INDENT}# --- engine kind {kind}: uncomment and name it to keep it",
+        *_comment_out(body),
+        "",
+    ]
+
+
+def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
+    """A commented candidate dimensional config, proposed from the registries.
+
+    Header comments and the scenario block, `mode: dimensional`, the `keys`
+    block (`keys_init.propose_key_election` / `render_keys_block`), then
+    `dimensional: tables:` holding, in order:
+
+    1. One stub per type (`Sidecar.types()`) in name order, each followed by
+       one journey fact per lifecycle in `TypeEntry.lifecycles` order.
+    2. One stub per engine kind (`Sidecar.engine_kinds()`) in name order,
+       every line commented out, its `name` left for the author, with
+       `EngineKindEntry.description` in a comment beside it.
+
+    Names: type `T` -> `dim_<T>` (role `dimension`) or `fact_<T>` (role
+    `fact`), from `Sidecar.role_of`; journey fact -> `fact_<T>_<L>`. A
+    proposed name equal to an earlier stub's makes the later stub written
+    commented out with a note naming the collision.
+
+    Records stubs: a dimension with >= 1 history-tracked column is `scd:
+    type2`, `key: [id, valid_from]`, with `valid_from` / `valid_to`; one with
+    none is `scd: type1`, `key: [id]`; both take `id` from `record_index`. A
+    fact is `key: [id]`, `id` from `record_id`. Proposed columns, in sidecar
+    order: the payload and presentation columns, less `slice_only` columns
+    (one `slice-only-column-omitted` notice each) and reference columns; each
+    as `{name: <p>, from: prop__<p>}` (a presentation column keeps its name).
+    Identity columns are never proposed except `id` and, on a type with more
+    than one origin entry, `{name: origin, from: origin}` whose comment lists
+    each origin id with its form and name. A type-2 stub's tracked column
+    carries its versions-per-record evidence; a documented column carries its
+    description (unit appended).
+
+    Journey fact of type `T` over lifecycle `L`: `role: fact`, source
+    `{grain: history_interval, kind: T, property: state__<L>}`, `key:
+    [<T>_id, entered_sim_time]`; columns `<T>_id` (an `fk` to `dim_<T>` via
+    `reference` when `T` is a dimension, else `from: record_id`), `state`,
+    `entered_sim_time`, `entered_at` and `left_at`.
+
+    Candidates (comments, never active), on every records stub that is not
+    type-2, from `build_reference_graph` hops of the kind and the kind's
+    collections: `fk` candidates to dimension-role targets, `correlation`
+    candidates to fact-role targets, and `fk via: membership` candidates per
+    dimension-role kind of a reference field (`find_membership_table`,
+    `reference_fields`). A target's stub name is `dim_<T>` for a type and
+    `<name of the K table>` for an engine kind `K`. No candidate carries
+    `target_key`.
+
+    The `presentation_keys` advisory comment is written on a claimed kind's
+    stub. A pure function of (emit, code version): no RNG, clock or data read
+    beyond the sidecar.
 
     Args:
         emit: The open emit.
-        notice_sink: Receiver for proposal notices.
+        notice_sink: Receiver for `slice-only-column-omitted` notices.
 
     Returns:
-        A YAML string: a commented candidate `mode: dimensional` config, with
-        a proposed `keys:` block. One table stub per declared type and
-        engine kind, with SCD-2 window
-        columns where `history_tracked` applies, FK-candidate comments per
-        reference column, membership-FK candidate comments for kinds that own
-        a membership table, and the `presentation_id` natural-key advisory
-        comment where the block claims it. No `exclude` block is proposed.
+        The candidate config as YAML text with comments.
 
     Raises:
-        RegistryValueError: A kind's declared role is outside the enum
-            (propagated from `Sidecar.role_of`).
-        PresentationKeysInvalidError: The sidecar's `presentation_keys` block
-            is present and incoherent.
-        TemporalClassUnavailableError: A consulted column's temporal pair is
-            unavailable (non-conformant emit).
+        RegistryValueError: A kind's declared role is outside the enum.
+        PresentationKeysInvalidError: The `presentation_keys` block is incoherent.
+        TemporalClassUnavailableError: A consulted column's pair is unavailable.
     """
-    return _build_candidate_yaml(emit, notice_sink)
+    sidecar = emit.sidecar
+    graph = build_reference_graph(sidecar)
+    lines = scenario_comment_lines(sidecar)
+    if lines:
+        lines.append("")
+    lines += [
+        "# Candidate dimensional export config — generated by `fabulexa-forge init`",
+        "# This is a ~70-80% starting point. Review all role/scd proposals.",
+        "# Classification (role, scd) is AUTHOR-AUTHORITATIVE — confirm or flip each.",
+        "# Engine-kind stubs are commented out: name each one you keep.",
+        "",
+        "mode: dimensional",
+        "",
+        *render_keys_block(propose_key_election(sidecar)),
+        "dimensional:",
+        "  tables:",
+    ]
+    types = sidecar.types()
+    proposed_names: set[str] = set()
+    for type_name in sorted(types):
+        lines += _type_section(
+            sidecar, types[type_name], graph, proposed_names, notice_sink
+        )
+    for kind in sorted(sidecar.engine_kinds()):
+        lines += _engine_kind_section(sidecar, kind, graph, notice_sink)
+    return "\n".join(lines) + "\n"

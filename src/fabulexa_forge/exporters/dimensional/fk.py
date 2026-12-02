@@ -376,7 +376,7 @@ def check_member_kind_declared(
         )
 
 
-def _reference_fields(membership: "TableSpec") -> list[str]:
+def reference_fields(membership: "TableSpec") -> list[str]:
     """The reference fields of a membership table, in column order.
 
     A field `<f>` is a `member__<f>__kind` column carrying `references_kinds`
@@ -422,7 +422,7 @@ def _find_member_field(
     Raises:
         ExportError: MembershipEdgeResolvable — field absent or ambiguous.
     """
-    ref_fields = _reference_fields(membership)
+    ref_fields = reference_fields(membership)
 
     if member_field_hint is not None:
         if member_field_hint not in ref_fields:

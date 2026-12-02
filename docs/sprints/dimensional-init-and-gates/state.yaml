@@ -2,7 +2,7 @@ sprint: dimensional-init-and-gates
 parent_branch: base-format-15
 baseline_sha: abfca5d3592a57dc12698086eabd5db09eef5e75
 started: 2026-12-02
-current_phase: 1
+current_phase: 2
 capabilities:
   - dimensional: [init-from-registries, init-journey-facts, init-engine-kind-stubs-commented, init-candidates-by-target-role, reference-fields-public]
   - qa-tooling: [refs-gate-scalar-election, trace-gate-scalar-election, trace-gate-any-kind-history-domain]
@@ -35,7 +35,7 @@ gates:
     - "~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "init from the registries"
     demo: "docs/sprints/dimensional-init-and-gates/demos/phase_1_init_proposal.py"
     steps:
