@@ -172,6 +172,14 @@ source:
   identity relation alone, one row per `record_id` (Decision 33).
 - **Streaming exporter** — its output-name resolution skips the fold's new
   `ref_kind__` columns (Decision 25); its published shape does not change.
+- **QA gates** — the trace gate (`tools/qa/trace_domain.py`) reads `base.exclude` as
+  the one list of kinds (today it reads `exclude.kinds`, which Decision 19 removes);
+  traces base's `origin`, `origin_number` and `ref_kind__<p>` verbatim against the
+  records column; and skips, never guesses, a column rendering an any-kind reference
+  when any declared target elects a surface other than `record_id` (the per-row
+  surface has no single source column), as it already skips elected renderings. The
+  five gates run on a base and a source export of the spanning fixture before the
+  real-emit check points them at a composite emit.
 - **Tests and the port ledger** — both modes' tests rebuilt over the declaration
   fixture builder; the `source` and `base` areas empty.
 
@@ -782,6 +790,10 @@ is ledgered under `derivations` on the retired fixture API. Those tests are rebu
 the builder here and their entries removed: they are the regression guard for the
 folds' unchanged behavior. The record-index resident does not change, and its entries
 and every other `derivations` entry stay for the derivations port unless they pass.
+The retired scaffold the fold tests share (`tests/derivations/_fixtures.py`) is also
+imported by the record-index and presentation-key tests, which stay ledgered, so the
+rebuilt fold tests move to a builder scaffold of their own and the old one is left for
+the derivations port.
 The truncated records presenter's existing tests already run on the builder and guard
 the recorded-trail extraction. A source or base entry whose subject is another
 area's (incremental threading, playback shaped state, companion provenance, recipes,
@@ -1553,7 +1565,7 @@ Every rule above that a test can decide.
 3. A `NULL` as-of value (spanning q01's `head`) and a history value with no colon (a builder emit whose `head` history row holds `o03`) each give `NULL` in both columns of the pair.
 4. For a constant any-kind property, state-at carries the records `prop__<p>` and `ref_kind__<p>` verbatim at every horizon.
 5. Row-state-events carries the pair in every `c` / `u` after-image with the same split, and `NULL` in both on a `d` row: on the spanning fixture q02's `u` at 20 carries (`o03`, `order`) and its `u` at 60 (`k02`, `customer`), and no q02 row carries `<kind>:<id>` text.
-6. `resolve_stream_columns` lists `ref_kind__<p>` after `prop__<p>` for an any-kind property, and the fold's SELECT columns equal its output.
+6. `resolve_stream_columns` lists `ref_kind__<p>` after `prop__<p>` for an any-kind property, and the row-state-events fold's SELECT columns equal `fold_row_column_names` (the fixed prefix, then that list after `record_id`).
 7. The recorded trail's end-of-tape entry point equals greatest(created, last history instant, deactivated_at) per record; composed over the truncated tape at T it equals the horizoned entry point at T and the truncated records relation's `last_mutation_sim_time`; the truncated records presenter composes the horizoned entry point under the shadow wrap without a relation cycle (it reads the physical tables).
 8. A kind stream over spanning `engine__queue` publishes `head` as the id alone (`o03`, then `k02`) and no payload key derived from `ref_kind__head`, in JSONL and in the Debezium value schema (Decision 25).
 
@@ -1664,3 +1676,8 @@ Every rule above that a test can decide.
 **Real-emit check (§ Real-emit check)**
 
 77. On security-logs' published emit at composite `d03cd379`: `validate` passes; `init --mode source` exports unedited; `source.yaml` and `base.yaml` export deterministically (CSV byte, DuckDB content); the five QA gates pass with the committed allowlist; the profile outcomes of § Real-emit check item 5 hold (no `elected-key-duplicate` notice among them); each export's peak memory is reported and at most 4 GB or raised to control.
+
+**QA gates (§ Affected Subsystems → QA gates)**
+
+78. The trace gate accepts a base config with `exclude: [<kind>]` and traces no table of that kind; it traces base's `origin`, `origin_number` and `ref_kind__<p>` verbatim; it skips an any-kind reference column some declared target of which elects a non-`record_id` surface, and traces one whose targets all keep `record_id` against the records column.
+79. `tools/qa/run_gates.sh` passes all five gates on a DuckDB base export of the spanning fixture (its zero-row engine kind allowlisted) and on a DuckDB source export of it (`init`'s proposal and a config splitting a type by `origin` with an any-kind pair and a junction).
