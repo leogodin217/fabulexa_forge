@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from fabulexa_forge.config.models import (
         ColumnDecl,
@@ -29,16 +29,16 @@ if TYPE_CHECKING:
         KeySurface,
         TableDecl,
     )
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
+    from fabulexa_forge.derivations.reference_resolution import ReferenceHop
+    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 from fabulexa_forge._sql import render_predicate_condition
 from fabulexa_forge.derivations.reference_resolution import (
-    _collect_reference_columns,
-    _find_all_reference_paths,
-    _path_hint_to_cols,
     build_membership_edge_sql,
     build_reference_path_sql,
     get_fork_path_from_sidecar,
+    resolve_path_hint,
+    resolve_reference_path,
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.populations import (
@@ -183,39 +183,25 @@ def build_reference_fk_expr(
         use select_expr in the SELECT list.
 
     Raises:
-        ExportError: ReferencePathResolvable — no path, or ambiguous path.
+        ExportError: ReferencePathResolvable (`resolve_reference_path`).
     """
     assert col_decl.fk is not None
 
-    ref_map = _collect_reference_columns(sidecar)
-    path_hint = col_decl.fk.path
-    context_label = f"{table_decl.name}.{col_decl.name}"
-
-    if path_hint is not None:
-        hops = _path_hint_to_cols(path_hint, anchor_kind, sidecar, context_label)
-    else:
-        paths = _find_all_reference_paths(anchor_kind, target_kind, ref_map)
-        if not paths:
-            raise ExportError(
-                f"no reference path from '{anchor_kind}' to '{target_kind}'"
-                f" for '{context_label}'"
-            )
-        if len(paths) > 1:
-            raise ExportError(
-                f"ambiguous reference path from '{anchor_kind}' to '{target_kind}'"
-                f" for '{context_label}';"
-                " supply `path` (ordered prop__ columns)"
-            )
-        hops = paths[0]
+    hops = resolve_reference_path(
+        anchor_kind,
+        target_kind,
+        col_decl.fk.path,
+        sidecar,
+        f"{table_decl.name}.{col_decl.name}",
+    )
 
     alias_ns = f"_fk_{col_decl.name}"
     fork_path = get_fork_path_from_sidecar(sidecar)
 
     deriv_sql = build_reference_path_sql(
-        sidecar=sidecar,
         fork_path=fork_path,
         anchor_kind=anchor_kind,
-        hop_columns=hops,
+        hops=hops,
         terminal_projection="record_id",
     )
     deriv_alias = f"{alias_ns}_rp"
@@ -661,27 +647,24 @@ def build_point_in_time_membership_fk_expr(
             f" as_of column '{as_of}' not found on '{grain_table}'"
         )
 
-    # --- Resolve member_path to get member identity expr P ---
-    hops = _path_hint_to_cols(fk.member_path, anchor_kind, sidecar, context_label)
-
-    join_clauses: list[str] = []
-    prev_alias = "_grain"
-    member_kind = anchor_kind
-    for i, hop_col in enumerate(hops):
-        hop_kind = hop_col.references
-        assert hop_kind is not None
-        hop_table = f"records__{hop_kind}"
-        hop_alias = f"_fk_{col_decl.name}_mp_{i}"
-        join_clauses.append(
-            f'LEFT JOIN "{hop_table}" AS "{hop_alias}"'
-            f' ON "{hop_alias}"."record_id" = "{prev_alias}"."{hop_col.name}"'
-        )
-        prev_alias = hop_alias
-        member_kind = hop_kind
-
-    # The terminal alias's record_id is the member identity expr P
-    # member_kind is the kind of the terminal hop (the MEMBER kind)
-    member_id_expr = f'"{prev_alias}"."record_id"'
+    # --- Resolve member_path to the member identity expr P ---
+    # The hint alone fixes the terminal (MEMBER) kind: the last hop's target,
+    # the anchor kind when the path is empty.
+    hops = resolve_path_hint(fk.member_path, anchor_kind, None, sidecar, context_label)
+    member_kind = hops[-1].target_kind if hops else anchor_kind
+    fork_path = get_fork_path_from_sidecar(sidecar)
+    member_path_sql = build_reference_path_sql(
+        fork_path=fork_path,
+        anchor_kind=anchor_kind,
+        hops=hops,
+        terminal_projection="record_id",
+    )
+    member_alias = f"_fk_{col_decl.name}_mp"
+    join_clauses = [
+        f'LEFT JOIN ({member_path_sql}) AS "{member_alias}"'
+        f' ON "{member_alias}"."record_id" = "_grain"."record_id"'
+    ]
+    member_id_expr = f'"{member_alias}"."resolved"'
 
     # --- Resolve membership table (owner = target_kind) and member_field ---
     membership, member_field = _resolve_membership_edge(
@@ -712,7 +695,6 @@ def build_point_in_time_membership_fk_expr(
 
     # Determine what to project and whether we need an identity-relation join
     if resolved_surface != "record_id":
-        fork_path = get_fork_path_from_sidecar(sidecar)
         relation_sql = dim_identity_relation_at_end_sql(
             sidecar, fork_path, target_kind, resolved_surface
         )
@@ -832,53 +814,19 @@ def build_fk_expr(
 # ---------------------------------------------------------------------------
 
 
-def _resolve_reference_hops_for_slice_check(
-    path_hint: "list[str] | None",
-    anchor_kind: str,
-    target_kind: str,
-    sidecar: "Sidecar",
-    context_label: str,
-) -> "list[ColumnSpec]":
-    """Re-resolve a via:reference hop chain for the slice-only check.
-
-    Mirrors build_reference_fk_expr's resolution (path hint or unique
-    pathfind). Called only after build_fk_expr has already resolved and
-    built the same fk column's SQL successfully, so resolution here is
-    assumed to succeed too — no error branches.
-
-    Args:
-        path_hint: The fk's author-hinted path, or None for pathfind.
-        anchor_kind: The anchor grain's record kind.
-        target_kind: The dim's source kind.
-        sidecar: The open emit's sidecar.
-        context_label: Human-readable label for _path_hint_to_cols.
-
-    Returns:
-        The resolved hop chain.
-    """
-    if path_hint is not None:
-        return _path_hint_to_cols(path_hint, anchor_kind, sidecar, context_label)
-    ref_map = _collect_reference_columns(sidecar)
-    paths = _find_all_reference_paths(anchor_kind, target_kind, ref_map)
-    return paths[0]
-
-
 def _check_hop_chain_slice_only(
-    hops: "list[ColumnSpec]",
-    start_kind: str,
+    hops: "Sequence[ReferenceHop]",
     table_decl: "TableDecl",
     col_decl: "ColumnDecl",
     sidecar: "Sidecar",
 ) -> None:
     """Refuse SliceOnlyColumnRefused over a traversed reference-hop chain.
 
-    Each hop column lives on the current kind's records table; the kind
-    advances to the hop's target kind via ColumnSpec.references.
+    Each hop's column lives on its `source_kind`'s records table, so the
+    check advances by each hop's target kind — through an any-kind hop too.
 
     Args:
-        hops: The resolved hop chain (each a ColumnSpec on its owning kind's
-            records table).
-        start_kind: The kind owning the first hop column.
+        hops: The resolved hop chain.
         table_decl: The output table declaration (for error messages).
         col_decl: The fk column declaration (for error messages).
         sidecar: The open emit's sidecar.
@@ -887,21 +835,17 @@ def _check_hop_chain_slice_only(
         ExportError: A traversed hop is slice_only.
         TemporalClassUnavailableError: Propagated.
     """
-    current_kind = start_kind
-    for hop_col in hops:
-        if is_slice_only(sidecar, current_kind, hop_col.name):
+    for hop in hops:
+        if is_slice_only(sidecar, hop.source_kind, hop.column.name):
             raise ExportError(
                 slice_only_refusal_message(
                     table_decl.name,
                     col_decl.name,
                     "fk hop column",
-                    current_kind,
-                    hop_col.name,
+                    hop.source_kind,
+                    hop.column.name,
                 )
             )
-        hop_kind = hop_col.references
-        assert hop_kind is not None
-        current_kind = hop_kind
 
 
 def check_fk_slice_only(
@@ -914,10 +858,9 @@ def check_fk_slice_only(
 ) -> None:
     """Enforce SliceOnlyColumnRefused over an fk column's traversed hops.
 
-    via: reference — the resolved hop chain (path hint or unique pathfind,
-    the same helpers build_reference_fk_expr uses), each hop's kind advanced
-    via ColumnSpec.references. via: membership with as_of — the member_path
-    hop chain plus the as_of column on records__<anchor_kind>. Plain
+    via: reference — the hop chain `resolve_reference_path` resolves (the
+    resolver build_reference_fk_expr uses). via: membership with as_of — the
+    member_path hop chain plus the as_of column on records__<anchor_kind>. Plain
     membership fk consults no classed column (member/element columns are
     classless): no-op. Called from validate_table immediately after
     build_fk_expr, so path-resolution failures keep their existing messages.
@@ -939,10 +882,10 @@ def check_fk_slice_only(
     context_label = f"{table_decl.name}.{col_decl.name}"
 
     if fk.via == "reference":
-        hops = _resolve_reference_hops_for_slice_check(
-            fk.path, anchor_kind, target_kind, sidecar, context_label
+        hops = resolve_reference_path(
+            anchor_kind, target_kind, fk.path, sidecar, context_label
         )
-        _check_hop_chain_slice_only(hops, anchor_kind, table_decl, col_decl, sidecar)
+        _check_hop_chain_slice_only(hops, table_decl, col_decl, sidecar)
         return
 
     # via == "membership"
@@ -950,8 +893,10 @@ def check_fk_slice_only(
         return
 
     assert fk.member_path is not None
-    hops = _path_hint_to_cols(fk.member_path, anchor_kind, sidecar, context_label)
-    _check_hop_chain_slice_only(hops, anchor_kind, table_decl, col_decl, sidecar)
+    member_hops = resolve_path_hint(
+        fk.member_path, anchor_kind, None, sidecar, context_label
+    )
+    _check_hop_chain_slice_only(member_hops, table_decl, col_decl, sidecar)
 
     if is_slice_only(sidecar, anchor_kind, fk.as_of):
         raise ExportError(

@@ -1,51 +1,487 @@
 """Tests for derivations.reference_resolution.
 
 Covers:
-  - build_reference_path_sql: zero-hop, single-hop, multi-hop; terminal_projection
-    'record_id' and 'prop__<p>'; fan-out-free; unresolvable → NULL; invalid terminal.
+  - build_reference_graph: one hop per fixed reference column, one per declared
+    target kind of an any-kind column (none for an empty `references_kinds`),
+    built from the sidecar alone (no `run.duckdb`).
+  - find_reference_paths: zero-hop for equal kinds; every non-cyclic path in
+    breadth-first order, paths differing by column or by target kind.
+  - resolve_path_hint: the accepted and refused entry forms (bare fixed and
+    any-kind names, `{column, kind}` hops, the destination check).
+  - build_reference_path_sql: zero-hop ('record_id' and 'prop__<p>'
+    terminals); an any-kind hop resolving only where `ref_kind__` matches;
+    one row per anchor over a multi-hop any-kind path; invalid terminal.
   - build_membership_edge_sql over a located membership TableSpec (an emit
     written through the sidecar builder): member_kind narrowing; scalar,
     list-valued (renders IN) and BIGINT-cast where predicate; not fan-out-free;
     absent member field → ExportError; a where_predicate column whose sidecar
     type passes a naive prefix test but fails the shared anchored grammar →
     ExportError. A missing membership table is `find_membership_table`'s case.
-  - Shared helpers (_collect_reference_columns, _find_all_reference_paths,
-    _path_hint_to_cols): BFS, zero-hop, ambiguous path, path-hint validation.
+
+The graph emit (`_write_graph_emit`) declares `customer` (dimension type:
+`name`, and a fixed reference `favourite` to `order`), `order` (fact type:
+fixed references `customer` and `billed`, both to `customer`) and the engine
+kind `engine__decision` (any-kind `subject` over `customer` / `order`, and
+any-kind `idle` whose `references_kinds` is empty). Record ids are unique only
+within a kind, and the emit uses that: customer r01 and order r01 share an id.
+Rows: customer r01 (Alice), r02 (Bob); order r01 (customer r02, billed r01);
+decision x01 (subject customer r01), x02 (subject order r01), x03 (no subject).
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
+import json
+from typing import TYPE_CHECKING, Any
 
-import duckdb
 import pytest
 from _support.emit_rows import member_columns, membership_row, structural_row
-from _support.sidecar_builder import EngineKindDecl, OriginDecl, TypeDecl, write_emit
+from _support.sidecar_builder import (
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
+    any_kind_reference_columns,
+    prop_column,
+    reference_columns,
+    write_emit,
+)
 from _support.sidecar_builder import identity_column as _identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
+from fabulexa_forge.config.models import PathHop
 from fabulexa_forge.derivations.reference_resolution import (
     REFERENCE_RESOLUTION_COLUMNS,
-    _collect_reference_columns,
-    _find_all_reference_paths,
-    _path_hint_to_cols,
     build_membership_edge_sql,
+    build_reference_graph,
     build_reference_path_sql,
+    find_reference_paths,
+    resolve_path_hint,
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import Sidecar
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+    from fabulexa_forge.derivations.reference_resolution import (
+        HopHint,
+        ReferenceHop,
+    )
+
 # ---------------------------------------------------------------------------
-# Emit / sidecar builders
+# The graph emit
+# ---------------------------------------------------------------------------
+
+_LISTED = (OriginDecl("listed", "listed"),)
+_DECISION = "engine__decision"
+_LABEL = "fact_decision.customer_key"
+
+
+def _fixed(name: str, target: str) -> tuple[dict[str, object], dict[str, object]]:
+    """A constant, untracked fixed reference's `prop__` / `ref_index__` pair."""
+    return reference_columns(
+        name, target, history_tracked=False, temporal_class="constant"
+    )
+
+
+def _any_kind(
+    name: str, kinds: tuple[str, ...]
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    """A constant, untracked any-kind reference's three columns."""
+    return any_kind_reference_columns(
+        name, kinds, history_tracked=False, temporal_class="constant"
+    )
+
+
+def _row(
+    record_id: str, record_index: int, origin: str, **values: object
+) -> dict[str, object]:
+    """One active row created and last mutated at 0."""
+    return {**structural_row(record_id, record_index, 0, 0, origin, None), **values}
+
+
+def _fixed_value(name: str, target: tuple[str, int] | None) -> dict[str, object]:
+    """A fixed reference's values; `target` is (record_id, record_index)."""
+    record_id, index = target if target is not None else (None, None)
+    return {f"prop__{name}": record_id, f"ref_index__{name}": index}
+
+
+def _any_kind_value(
+    name: str, target: tuple[str, str, int] | None
+) -> dict[str, object]:
+    """An any-kind reference's values; `target` is (kind, record_id, record_index)."""
+    kind, record_id, index = target if target is not None else (None, None, None)
+    return {
+        f"prop__{name}": record_id,
+        f"ref_kind__{name}": kind,
+        f"ref_index__{name}": index,
+    }
+
+
+def _write_graph_emit(dest: Path) -> None:
+    """Write the graph emit (see the module docstring) to `dest`."""
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="customer",
+                role="dimension",
+                origins=_LISTED,
+                properties=(
+                    prop_column(
+                        "prop__name",
+                        "VARCHAR",
+                        history_tracked=False,
+                        temporal_class="constant",
+                    ),
+                    *_fixed("favourite", "order"),
+                ),
+            ),
+            TypeDecl(
+                name="order",
+                role="fact",
+                origins=_LISTED,
+                properties=(
+                    *_fixed("customer", "customer"),
+                    *_fixed("billed", "customer"),
+                ),
+            ),
+        ),
+        engine_kinds=(
+            EngineKindDecl(
+                name=_DECISION,
+                role="fact",
+                description="A decision about a customer or an order",
+                columns=(
+                    *_any_kind("subject", ("customer", "order")),
+                    *_any_kind("idle", ()),
+                ),
+            ),
+        ),
+        rows={
+            "records__customer": [
+                _row(
+                    record_id,
+                    index,
+                    "listed",
+                    prop__name=name,
+                    **_fixed_value("favourite", None),
+                )
+                for index, (record_id, name) in enumerate(
+                    (("r01", "Alice"), ("r02", "Bob"))
+                )
+            ],
+            "records__order": [
+                _row(
+                    "r01",
+                    0,
+                    "listed",
+                    **_fixed_value("customer", ("r02", 1)),
+                    **_fixed_value("billed", ("r01", 0)),
+                ),
+            ],
+            f"records__{_DECISION}": [
+                _row(
+                    record_id,
+                    index,
+                    "engine",
+                    **_any_kind_value("subject", subject),
+                    **_any_kind_value("idle", None),
+                )
+                for record_id, index, subject in (
+                    ("x01", 0, ("customer", "r01", 0)),
+                    ("x02", 1, ("order", "r01", 0)),
+                    ("x03", 2, None),
+                )
+            ],
+        },
+    )
+
+
+def _shape(hops: Sequence[ReferenceHop]) -> list[tuple[str, str, str, str | None]]:
+    """Each hop as (source_kind, column name, target_kind, kind_column)."""
+    return [
+        (hop.source_kind, hop.column.name, hop.target_kind, hop.kind_column)
+        for hop in hops
+    ]
+
+
+_SUBJECT_TO_CUSTOMER = (_DECISION, "prop__subject", "customer", "ref_kind__subject")
+_SUBJECT_TO_ORDER = (_DECISION, "prop__subject", "order", "ref_kind__subject")
+_ORDER_CUSTOMER = ("order", "prop__customer", "customer", None)
+_ORDER_BILLED = ("order", "prop__billed", "customer", None)
+_CUSTOMER_FAVOURITE = ("customer", "prop__favourite", "order", None)
+
+
+@pytest.fixture
+def graph_emit(tmp_path: Path) -> Path:
+    """The graph emit's directory."""
+    _write_graph_emit(tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def graph_sidecar(graph_emit: Path) -> Sidecar:
+    """The graph emit's sidecar."""
+    with open_emit(graph_emit) as emit:
+        return emit.sidecar
+
+
+# ---------------------------------------------------------------------------
+# REFERENCE_RESOLUTION_COLUMNS constant
 # ---------------------------------------------------------------------------
 
 
-def _ddl(table: str, cols: list[dict[str, object]]) -> str:
-    parts = ", ".join(f'"{c["name"]}" {c["type"]}' for c in cols)
-    return f'CREATE TABLE "{table}" ({parts})'
+def test_reference_resolution_columns_constant() -> None:
+    """REFERENCE_RESOLUTION_COLUMNS is the canonical two-element tuple."""
+    assert REFERENCE_RESOLUTION_COLUMNS == ("record_id", "resolved")
+
+
+# ---------------------------------------------------------------------------
+# build_reference_graph
+# ---------------------------------------------------------------------------
+
+
+def test_build_reference_graph_hops_from_declarations_alone(graph_emit: Path) -> None:
+    """One hop per fixed reference column; one per listed kind of an any-kind
+    column, in `references_kinds` order; none for the empty `idle`. Built from
+    a sidecar whose `run.duckdb` is gone — the graph never reads data."""
+    (graph_emit / "run.duckdb").unlink()
+    sidecar = Sidecar.from_raw(
+        json.loads((graph_emit / "base.json").read_text(encoding="utf-8"))
+    )
+
+    graph = build_reference_graph(sidecar)
+
+    assert {kind: _shape(hops) for kind, hops in graph.items()} == {
+        "customer": [_CUSTOMER_FAVOURITE],
+        "order": [_ORDER_CUSTOMER, _ORDER_BILLED],
+        _DECISION: [_SUBJECT_TO_CUSTOMER, _SUBJECT_TO_ORDER],
+    }
+
+
+# ---------------------------------------------------------------------------
+# find_reference_paths
+# ---------------------------------------------------------------------------
+
+
+def test_find_reference_paths_zero_hop_for_equal_kinds(graph_sidecar: Sidecar) -> None:
+    """Equal kinds give the one empty path."""
+    graph = build_reference_graph(graph_sidecar)
+    assert find_reference_paths("order", "order", graph) == [()]
+
+
+def test_find_reference_paths_every_path_breadth_first(graph_sidecar: Sidecar) -> None:
+    """Every path to `customer`, shortest first: the same any-kind column
+    differing by target kind, then two paths through `order` differing by
+    column. The `customer` -> `order` -> `customer` cycle is never walked."""
+    graph = build_reference_graph(graph_sidecar)
+
+    paths = find_reference_paths(_DECISION, "customer", graph)
+
+    assert [_shape(path) for path in paths] == [
+        [_SUBJECT_TO_CUSTOMER],
+        [_SUBJECT_TO_ORDER, _ORDER_CUSTOMER],
+        [_SUBJECT_TO_ORDER, _ORDER_BILLED],
+    ]
+
+
+def test_find_reference_paths_none_over_a_cycle(graph_sidecar: Sidecar) -> None:
+    """An unreachable kind gives no path; the `customer` <-> `order` cycle
+    terminates because a kind is visited at most once per path."""
+    graph = build_reference_graph(graph_sidecar)
+    assert find_reference_paths("customer", _DECISION, graph) == []
+
+
+# ---------------------------------------------------------------------------
+# resolve_path_hint
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "from_kind,hint,destination,expected",
+    [
+        pytest.param(
+            "order", ["prop__customer"], "customer", [_ORDER_CUSTOMER], id="fixed"
+        ),
+        pytest.param(
+            _DECISION,
+            ["prop__subject"],
+            "customer",
+            [_SUBJECT_TO_CUSTOMER],
+            id="any_kind_last_takes_destination",
+        ),
+        pytest.param(
+            _DECISION,
+            [PathHop(column="prop__subject", kind="order"), "prop__customer"],
+            "customer",
+            [_SUBJECT_TO_ORDER, _ORDER_CUSTOMER],
+            id="path_hop_then_fixed",
+        ),
+        pytest.param(
+            _DECISION,
+            [PathHop(column="prop__subject", kind="customer")],
+            None,
+            [_SUBJECT_TO_CUSTOMER],
+            id="path_hop_member_path",
+        ),
+    ],
+)
+def test_resolve_path_hint_accepts(
+    graph_sidecar: Sidecar,
+    from_kind: str,
+    hint: list[str | HopHint],
+    destination: str | None,
+    expected: list[tuple[str, str, str, str | None]],
+) -> None:
+    """A bare fixed name hops to its `references`; a bare any-kind name as the
+    last entry hops to the destination; a `{column, kind}` hop names its
+    target, with or without a destination."""
+    hops = resolve_path_hint(hint, from_kind, destination, graph_sidecar, _LABEL)
+    assert _shape(hops) == expected
+
+
+@pytest.mark.parametrize(
+    "from_kind,hint,destination,reason",
+    [
+        pytest.param(
+            "customer",
+            ["prop__name"],
+            "order",
+            "'prop__name' is not a reference column on kind 'customer'",
+            id="not_a_reference",
+        ),
+        pytest.param(
+            _DECISION,
+            ["prop__subject"],
+            _DECISION,
+            "destination kind 'engine__decision' is not in 'prop__subject'"
+            " references_kinds",
+            id="any_kind_destination_not_declared",
+        ),
+        pytest.param(
+            _DECISION,
+            ["prop__subject", "prop__customer"],
+            "customer",
+            "any-kind reference 'prop__subject' given as a bare name",
+            id="any_kind_bare_not_last",
+        ),
+        pytest.param(
+            _DECISION,
+            ["prop__subject"],
+            None,
+            "any-kind reference 'prop__subject' given as a bare name",
+            id="any_kind_bare_member_path",
+        ),
+        pytest.param(
+            "order",
+            [PathHop(column="prop__customer", kind="customer")],
+            "customer",
+            "'prop__customer' is a fixed reference to 'customer'",
+            id="path_hop_on_fixed",
+        ),
+        pytest.param(
+            _DECISION,
+            [PathHop(column="prop__subject", kind=_DECISION)],
+            None,
+            "hop kind 'engine__decision' is not in 'prop__subject' references_kinds",
+            id="path_hop_kind_not_declared",
+        ),
+        pytest.param(
+            "order",
+            ["prop__customer"],
+            "order",
+            "the path ends on kind 'customer', not the destination kind 'order'",
+            id="wrong_terminal_kind",
+        ),
+    ],
+)
+def test_resolve_path_hint_refuses(
+    graph_sidecar: Sidecar,
+    from_kind: str,
+    hint: list[str | HopHint],
+    destination: str | None,
+    reason: str,
+) -> None:
+    """Each refusal takes the `no reference path for '<label>': <reason>` form."""
+    with pytest.raises(ExportError) as excinfo:
+        resolve_path_hint(hint, from_kind, destination, graph_sidecar, _LABEL)
+    assert str(excinfo.value).startswith(f"no reference path for '{_LABEL}': {reason}")
+
+
+# ---------------------------------------------------------------------------
+# build_reference_path_sql
+# ---------------------------------------------------------------------------
+
+
+def _resolved(
+    emit_dir: Path,
+    anchor_kind: str,
+    hint: Sequence[str | HopHint],
+    destination: str,
+    terminal: str,
+) -> list[tuple[Any, ...]]:
+    """The reference-path relation's rows over `hint`'s hops, by record_id."""
+    with open_emit(emit_dir) as emit:
+        hops = resolve_path_hint(hint, anchor_kind, destination, emit.sidecar, _LABEL)
+        sql = build_reference_path_sql("trunk", anchor_kind, hops, terminal)
+        return sorted(emit.query(sql, ()))
+
+
+@pytest.mark.parametrize(
+    "terminal,expected",
+    [
+        pytest.param("record_id", [("r01", "r01"), ("r02", "r02")], id="record_id"),
+        pytest.param("prop__name", [("r01", "Alice"), ("r02", "Bob")], id="prop"),
+    ],
+)
+def test_build_reference_path_sql_zero_hop(
+    graph_emit: Path, terminal: str, expected: list[tuple[str, str]]
+) -> None:
+    """Zero hops project the terminal off the anchor's own row."""
+    assert _resolved(graph_emit, "customer", [], "customer", terminal) == expected
+
+
+def test_build_reference_path_sql_any_kind_hop_matches_kind(graph_emit: Path) -> None:
+    """The `subject` -> `customer` hop resolves only where `ref_kind__subject`
+    is `customer`: x02 names order r01, whose id customer r01 shares, and
+    resolves NULL, as does x03 with no subject."""
+    assert _resolved(
+        graph_emit, _DECISION, ["prop__subject"], "customer", "record_id"
+    ) == [
+        ("x01", "r01"),
+        ("x02", None),
+        ("x03", None),
+    ]
+
+
+def test_build_reference_path_sql_multi_hop_one_row_per_anchor(
+    graph_emit: Path,
+) -> None:
+    """Over `subject` -> `order`, `customer`, each decision gives exactly one
+    row: x02 reaches Bob through order r01; x01 names customer r01, whose id
+    order r01 shares, and resolves NULL, as does x03."""
+    hint: list[str | HopHint] = [
+        PathHop(column="prop__subject", kind="order"),
+        "prop__customer",
+    ]
+    assert _resolved(graph_emit, _DECISION, hint, "customer", "prop__name") == [
+        ("x01", None),
+        ("x02", "Bob"),
+        ("x03", None),
+    ]
+
+
+def test_build_reference_path_sql_invalid_terminal_raises() -> None:
+    """An invalid terminal_projection raises before any SQL is built."""
+    with pytest.raises(ExportError, match="terminal_projection"):
+        build_reference_path_sql("trunk", "customer", (), "bad_column")
+
+
+# ---------------------------------------------------------------------------
+# build_membership_edge_sql
+# ---------------------------------------------------------------------------
 
 
 def _table_spec(
@@ -68,371 +504,6 @@ def _table_spec(
         spec["property"] = property_name
     return spec
 
-
-def _records_prefix() -> list[dict[str, object]]:
-    """The fixed 7-column records-table prefix: identity head, lifecycle
-    tail, record_index (records-column taxonomy) -- shared by every
-    records-category table this module builds.
-    """
-    return [
-        _identity_column("fork_path", "VARCHAR"),
-        _identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        _identity_column("record_index", "BIGINT"),
-    ]
-
-
-def _prefix_values(record_id: str, record_index: int) -> tuple[object, ...]:
-    """Row values for `_records_prefix()` (fixed lifecycle constants,
-    fork_path='trunk')."""
-    return ("trunk", record_id, 10, True, None, 10, record_index)
-
-
-def _build_emit(
-    tmp_path: Path,
-    tables: list[dict[str, object]],
-    table_rows: dict[str, list[tuple[Any, ...]]],
-    col_specs: dict[str, list[dict[str, object]]],
-    schema_valid: bool = True,
-) -> Path:
-    """Build a minimal emit with the given tables, rows, and sidecar."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    for tspec in tables:
-        tname = str(tspec["name"])
-        cols = col_specs[tname]
-        conn.execute(_ddl(tname, cols))
-        for row in table_rows.get(tname, []):
-            placeholders = ", ".join("?" for _ in row)
-            conn.execute(f'INSERT INTO "{tname}" VALUES ({placeholders})', list(row))
-    conn.close()
-
-    _write_sidecar(
-        tmp_path,
-        tables=tables,
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        schema_valid=schema_valid,
-    )
-    return tmp_path
-
-
-# ---------------------------------------------------------------------------
-# REFERENCE_RESOLUTION_COLUMNS constant
-# ---------------------------------------------------------------------------
-
-
-def test_reference_resolution_columns_constant() -> None:
-    """REFERENCE_RESOLUTION_COLUMNS is the canonical two-element tuple."""
-    assert REFERENCE_RESOLUTION_COLUMNS == ("record_id", "resolved")
-
-
-# ---------------------------------------------------------------------------
-# _collect_reference_columns
-# ---------------------------------------------------------------------------
-
-
-def test_collect_reference_columns_empty(tmp_path: Path) -> None:
-    """Returns empty dict when no prop__ columns have references."""
-    cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__name", "type": "VARCHAR"},
-    ]
-    tables = [_table_spec("records__item", "records", cols, 0, "item")]
-    emit_dir = _build_emit(tmp_path, tables, {}, {"records__item": cols})
-    with open_emit(emit_dir) as emit:
-        result = _collect_reference_columns(emit.sidecar)
-    assert result == {}
-
-
-def test_collect_reference_columns_finds_ref_col(tmp_path: Path) -> None:
-    """Finds prop__ column annotated with references."""
-    cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__owner_id", "type": "VARCHAR", "references": "owner"},
-        _identity_column("ref_index__owner_id", "BIGINT"),
-    ]
-    tables = [_table_spec("records__item", "records", cols, 0, "item")]
-    emit_dir = _build_emit(tmp_path, tables, {}, {"records__item": cols})
-    with open_emit(emit_dir) as emit:
-        result = _collect_reference_columns(emit.sidecar)
-    assert "item" in result
-    assert result["item"][0].name == "prop__owner_id"
-    assert result["item"][0].references == "owner"
-
-
-# ---------------------------------------------------------------------------
-# _find_all_reference_paths
-# ---------------------------------------------------------------------------
-
-
-def test_find_paths_zero_hop_same_kind() -> None:
-    """Same from_kind and to_kind returns a single empty-list path."""
-    paths = _find_all_reference_paths("item", "item", {})
-    assert paths == [[]]
-
-
-def test_find_paths_no_path_returns_empty() -> None:
-    """No path from_kind to to_kind returns empty list."""
-    paths = _find_all_reference_paths("item", "owner", {})
-    assert paths == []
-
-
-def test_find_paths_single_hop(tmp_path: Path) -> None:
-    """Single hop from item to owner via prop__owner_id."""
-    cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__owner_id", "type": "VARCHAR", "references": "owner"},
-        _identity_column("ref_index__owner_id", "BIGINT"),
-    ]
-    tables = [_table_spec("records__item", "records", cols, 0, "item")]
-    emit_dir = _build_emit(tmp_path, tables, {}, {"records__item": cols})
-    with open_emit(emit_dir) as emit:
-        ref_map = _collect_reference_columns(emit.sidecar)
-    paths = _find_all_reference_paths("item", "owner", ref_map)
-    assert len(paths) == 1
-    assert len(paths[0]) == 1
-    assert paths[0][0].name == "prop__owner_id"
-
-
-def test_find_paths_multi_hop(tmp_path: Path) -> None:
-    """Multi-hop: item → dept → org."""
-    item_cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__dept_id", "type": "VARCHAR", "references": "dept"},
-        _identity_column("ref_index__dept_id", "BIGINT"),
-    ]
-    dept_cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__org_id", "type": "VARCHAR", "references": "org"},
-        _identity_column("ref_index__org_id", "BIGINT"),
-    ]
-    tables = [
-        _table_spec("records__item", "records", item_cols, 0, "item"),
-        _table_spec("records__dept", "records", dept_cols, 0, "dept"),
-    ]
-    col_specs = {"records__item": item_cols, "records__dept": dept_cols}
-    emit_dir = _build_emit(tmp_path, tables, {}, col_specs)
-    with open_emit(emit_dir) as emit:
-        ref_map = _collect_reference_columns(emit.sidecar)
-    paths = _find_all_reference_paths("item", "org", ref_map)
-    assert len(paths) == 1
-    assert [c.name for c in paths[0]] == ["prop__dept_id", "prop__org_id"]
-
-
-# ---------------------------------------------------------------------------
-# _path_hint_to_cols
-# ---------------------------------------------------------------------------
-
-
-def test_path_hint_to_cols_valid(tmp_path: Path) -> None:
-    """Valid path hint resolves to ordered ColumnSpec list."""
-    cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__owner_id", "type": "VARCHAR", "references": "owner"},
-        _identity_column("ref_index__owner_id", "BIGINT"),
-    ]
-    tables = [_table_spec("records__item", "records", cols, 0, "item")]
-    emit_dir = _build_emit(tmp_path, tables, {}, {"records__item": cols})
-    with open_emit(emit_dir) as emit:
-        hops = _path_hint_to_cols(
-            ["prop__owner_id"], "item", emit.sidecar, "test_table.test_col"
-        )
-    assert len(hops) == 1
-    assert hops[0].name == "prop__owner_id"
-    assert hops[0].references == "owner"
-
-
-def test_path_hint_to_cols_invalid_col_raises(tmp_path: Path) -> None:
-    """Non-references column in hint raises ExportError."""
-    cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__name", "type": "VARCHAR"},
-    ]
-    tables = [_table_spec("records__item", "records", cols, 0, "item")]
-    emit_dir = _build_emit(tmp_path, tables, {}, {"records__item": cols})
-    with open_emit(emit_dir) as emit:
-        with pytest.raises(ExportError, match="not a references column"):
-            _path_hint_to_cols(["prop__name"], "item", emit.sidecar, "dim_foo.col_bar")
-
-
-# ---------------------------------------------------------------------------
-# build_reference_path_sql — zero-hop
-# ---------------------------------------------------------------------------
-
-
-def test_build_reference_path_sql_zero_hop_record_id(tmp_path: Path) -> None:
-    """Zero-hop (empty hops) with terminal_projection='record_id' returns anchor record_ids."""
-    cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__name", "type": "VARCHAR"},
-    ]
-    tables = [_table_spec("records__item", "records", cols, 1, "item")]
-    rows = [(*_prefix_values("i001", 0), "Alpha")]
-    emit_dir = _build_emit(
-        tmp_path, tables, {"records__item": rows}, {"records__item": cols}
-    )
-    with open_emit(emit_dir) as emit:
-        sql = build_reference_path_sql(
-            sidecar=emit.sidecar,
-            fork_path="trunk",
-            anchor_kind="item",
-            hop_columns=[],
-            terminal_projection="record_id",
-        )
-        result = emit.query(sql, ())
-    assert result == [("i001", "i001")]
-
-
-def test_build_reference_path_sql_zero_hop_prop(tmp_path: Path) -> None:
-    """Zero-hop with terminal_projection='prop__name' returns prop value as resolved."""
-    cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__name", "type": "VARCHAR"},
-    ]
-    tables = [_table_spec("records__item", "records", cols, 1, "item")]
-    rows = [(*_prefix_values("i001", 0), "Alpha")]
-    emit_dir = _build_emit(
-        tmp_path, tables, {"records__item": rows}, {"records__item": cols}
-    )
-    with open_emit(emit_dir) as emit:
-        sql = build_reference_path_sql(
-            sidecar=emit.sidecar,
-            fork_path="trunk",
-            anchor_kind="item",
-            hop_columns=[],
-            terminal_projection="prop__name",
-        )
-        result = emit.query(sql, ())
-    assert result == [("i001", "Alpha")]
-
-
-# ---------------------------------------------------------------------------
-# build_reference_path_sql — single-hop
-# ---------------------------------------------------------------------------
-
-
-def test_build_reference_path_sql_single_hop_fan_out_free(tmp_path: Path) -> None:
-    """Single-hop resolves to the target record_id; each anchor has at most one resolved."""
-    item_cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__owner_id", "type": "VARCHAR", "references": "owner"},
-        _identity_column("ref_index__owner_id", "BIGINT"),
-    ]
-    owner_cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__name", "type": "VARCHAR"},
-    ]
-    tables = [
-        _table_spec("records__item", "records", item_cols, 2, "item"),
-        _table_spec("records__owner", "records", owner_cols, 2, "owner"),
-    ]
-    item_rows = [
-        (
-            *_prefix_values("i001", 0),
-            "o001",
-            0,
-        ),  # ref_index__owner_id = o001's record_index
-        (*_prefix_values("i002", 1), None, None),  # unresolvable → NULL-together
-    ]
-    owner_rows = [
-        (*_prefix_values("o001", 0), "Alice"),
-    ]
-    emit_dir = _build_emit(
-        tmp_path,
-        tables,
-        {"records__item": item_rows, "records__owner": owner_rows},
-        {"records__item": item_cols, "records__owner": owner_cols},
-    )
-    with open_emit(emit_dir) as emit:
-        ref_map = _collect_reference_columns(emit.sidecar)
-        hops = _find_all_reference_paths("item", "owner", ref_map)[0]
-        sql = build_reference_path_sql(
-            sidecar=emit.sidecar,
-            fork_path="trunk",
-            anchor_kind="item",
-            hop_columns=hops,
-            terminal_projection="record_id",
-        )
-        result = dict(emit.query(sql, ()))
-    # i001 → o001; i002 → NULL (unresolvable)
-    assert result["i001"] == "o001"
-    assert result["i002"] is None
-
-
-# ---------------------------------------------------------------------------
-# build_reference_path_sql — multi-hop
-# ---------------------------------------------------------------------------
-
-
-def test_build_reference_path_sql_multi_hop(tmp_path: Path) -> None:
-    """Multi-hop chain resolves through intermediate records."""
-    item_cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__dept_id", "type": "VARCHAR", "references": "dept"},
-        _identity_column("ref_index__dept_id", "BIGINT"),
-    ]
-    dept_cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__org_id", "type": "VARCHAR", "references": "org"},
-        _identity_column("ref_index__org_id", "BIGINT"),
-    ]
-    org_cols: list[dict[str, object]] = [
-        *_records_prefix(),
-        {"name": "prop__name", "type": "VARCHAR"},
-    ]
-    tables = [
-        _table_spec("records__item", "records", item_cols, 1, "item"),
-        _table_spec("records__dept", "records", dept_cols, 1, "dept"),
-        _table_spec("records__org", "records", org_cols, 1, "org"),
-    ]
-    emit_dir = _build_emit(
-        tmp_path,
-        tables,
-        {
-            # d001's record_index is 0; org001's record_index is 0
-            "records__item": [(*_prefix_values("i001", 0), "d001", 0)],
-            "records__dept": [(*_prefix_values("d001", 0), "org001", 0)],
-            "records__org": [(*_prefix_values("org001", 0), "Acme")],
-        },
-        {
-            "records__item": item_cols,
-            "records__dept": dept_cols,
-            "records__org": org_cols,
-        },
-    )
-    with open_emit(emit_dir) as emit:
-        ref_map = _collect_reference_columns(emit.sidecar)
-        hops = _find_all_reference_paths("item", "org", ref_map)[0]
-        sql = build_reference_path_sql(
-            sidecar=emit.sidecar,
-            fork_path="trunk",
-            anchor_kind="item",
-            hop_columns=hops,
-            terminal_projection="record_id",
-        )
-        result = emit.query(sql, ())
-    assert result == [("i001", "org001")]
-
-
-def test_build_reference_path_sql_invalid_terminal_raises() -> None:
-    """Invalid terminal_projection raises ExportError at build time."""
-    # We don't need a full sidecar — the error fires before any sidecar access
-    with pytest.raises(ExportError, match="terminal_projection"):
-        build_reference_path_sql(
-            sidecar=None,  # type: ignore[arg-type]
-            fork_path="trunk",
-            anchor_kind="item",
-            hop_columns=[],
-            terminal_projection="bad_column",
-        )
-
-
-# ---------------------------------------------------------------------------
-# build_membership_edge_sql
-# ---------------------------------------------------------------------------
 
 _TEAM_MEMBERS = "membership__engine__team__members"
 

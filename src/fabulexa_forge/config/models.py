@@ -318,6 +318,20 @@ offending field's path rather than at model level, and a future predicate field
 on any mode's config inherits the rule without wiring."""
 
 
+class PathHop(StrictBaseModel):
+    """One hop of a reference path along an any-kind reference, naming its target."""
+
+    column: Annotated[str, Field(min_length=1)]
+    """The any-kind reference column (`prop__<name>`) on the hop's current kind.
+    A fixed reference column is written as a bare string instead; only an
+    any-kind column takes this form, because its target kind varies per row and
+    a path must say which declared target the hop follows. Non-empty."""
+
+    kind: Annotated[str, Field(min_length=1)]
+    """The kind the hop lands on; one of the column's declared `references_kinds`.
+    Non-empty."""
+
+
 class FkClause(StrictBaseModel):
     """A dimension foreign key resolved by a labeled-edge pathfind."""
 
@@ -331,7 +345,7 @@ class FkClause(StrictBaseModel):
     """Membership-table column holding the member identity to resolve."""
     property: str | None = None
     """The membership property name to join against."""
-    path: list[str] | None = None
+    path: list[str | PathHop] | None = None
     """Reference-edge hop chain from the grain kind to the target kind."""
     target_key: KeySurface | None = None
     """Which identity surface to write into the FK column. Absent: inherit
@@ -341,7 +355,7 @@ class FkClause(StrictBaseModel):
     as_of: str | None = None
     """For a point-in-time membership FK, the grain column holding the
     firing time T at which membership is resolved."""
-    member_path: list[str] | None = None
+    member_path: list[str | PathHop] | None = None
     """The reference-hop chain from the grain kind to the member identity,
     resolved as of T."""
 
@@ -745,7 +759,7 @@ class LookupClause(StrictBaseModel):
     terminal kind)."""
     to: str | None = None
     """The terminal kind to reach via reference-edge pathfind; omit for a self-join."""
-    path: list[str] | None = None
+    path: list[str | PathHop] | None = None
     """Reference-edge hop chain from the grain kind to the terminal kind."""
 
     @model_validator(mode="after")

@@ -33,11 +33,7 @@ from fabulexa_forge.config.models import (
     scd_window_bound,
     timestamp_render,
 )
-from fabulexa_forge.derivations.reference_resolution import (
-    _collect_reference_columns,
-    _find_all_reference_paths,
-    _path_hint_to_cols,
-)
+from fabulexa_forge.derivations.reference_resolution import resolve_reference_path
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.columns import resolve_date_ref_source
 from fabulexa_forge.exporters.dimensional.fk import check_fk_target_is_dim
@@ -232,33 +228,30 @@ def _reference_fk_variance(
     config: "DimensionalConfig",
     sidecar: "Sidecar",
 ) -> str | None:
-    """A reference fk is invariant iff every hop column is temporal_class:
+    """A reference fk is invariant iff every hop's column is temporal_class:
     constant or history_tracked: false.
 
     `constant` is the contract's constancy guarantee and admits a
     genesis-tracked hop whatever its SCD class; `history_tracked: false`
     (a hop with no trail to replay) is carried verbatim under truncation.
-    A tracked, non-constant hop varies.
+    A tracked, non-constant hop varies. An any-kind hop's `ref_kind__` column
+    changes only with its sibling, so the hop's `prop__` column decides.
     """
     assert col_decl.fk is not None
     if not sidecar.history_tracked_available():
         return "fk via: reference over an emit that does not declare history_tracked"
-    anchor_kind = table_decl.source.kind
-    if col_decl.fk.path is not None:
-        hops = _path_hint_to_cols(
-            col_decl.fk.path, anchor_kind, sidecar, f"{table_decl.name}.{col_decl.name}"
-        )
-    else:
-        target_kind = check_fk_target_is_dim(col_decl, table_decl, config).source.kind
-        paths = _find_all_reference_paths(
-            anchor_kind, target_kind, _collect_reference_columns(sidecar)
-        )
-        hops = paths[0] if paths else []
+    hops = resolve_reference_path(
+        table_decl.source.kind,
+        check_fk_target_is_dim(col_decl, table_decl, config).source.kind,
+        col_decl.fk.path,
+        sidecar,
+        f"{table_decl.name}.{col_decl.name}",
+    )
     for hop in hops:
-        if hop.temporal_class == "constant":
+        if hop.column.temporal_class == "constant":
             continue
-        if hop.history_tracked is not False:
-            return f"fk hop '{hop.name}' is a tracked reference"
+        if hop.column.history_tracked is not False:
+            return f"fk hop '{hop.column.name}' is a tracked reference"
     return None
 
 
