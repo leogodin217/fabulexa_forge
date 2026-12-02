@@ -14,7 +14,10 @@ tracked any-kind reference's per-version id over the spanning fixture's
 `engine__queue`, and Scd2TrackedSiblingRefused over its identity siblings
 (dimensional-reference-edges sprint Phase 4). Also version boundaries over
 the projected tracked columns only, on the security-logs-shaped emit, and the
-refusal of a type2 table projecting no tracked column (claims 72, 74, 75).
+refusal of a type2 table projecting no tracked column (claims 72, 74, 75);
+the merge of a version whose any-kind reference repeats the previous version's
+id in another kind, and the type2 table over the truncated tape at a horizon
+(claims 73, 74, 76).
 """
 
 from __future__ import annotations
@@ -38,8 +41,10 @@ from _support.sidecar_builder import (
 )
 
 from exporters.dimensional._scd2_emits import (
+    SECOND_NS,
     change_instants,
     flip_instants,
+    write_any_kind_same_id_emit,
     write_lifecycle_dimension_emit,
 )
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
@@ -57,6 +62,8 @@ from fabulexa_forge.config.models import (
     TimestampSpec,
     ValueMapSpec,
 )
+from fabulexa_forge.derivations.guard import require_single_branch
+from fabulexa_forge.derivations.truncated_tape import open_truncated_tape
 from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
 )
@@ -73,6 +80,7 @@ from fabulexa_forge.exporters.dimensional.engine import (
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
 from fabulexa_forge.exporters.dimensional.scd import (
     build_scd2_column_expr_flag,
+    build_scd2_sql,
     projected_tracked_props,
 )
 from fabulexa_forge.exporters.dimensional.validation import (
@@ -1789,3 +1797,190 @@ def test_projected_tracked_props_reads_carried_tracked_sources(tmp_path: Path) -
             )
             == frozenset()
         )
+
+
+# ---------------------------------------------------------------------------
+# The any-kind merge: a version whose any-kind reference names the previous
+# version's id in another kind, every other projected tracked value equal, is
+# merged into it (claims 73, 74); and the type2 table over the truncated tape
+# at a horizon is the full export's versions up to it (claim 76)
+# ---------------------------------------------------------------------------
+
+_QUEUE_HEAD_COLUMN = ColumnDecl(name="head", **{"from": "prop__head"})
+_QUEUE_DEPTH_COLUMN = ColumnDecl(name="depth", **{"from": "prop__depth"})
+
+
+def _any_kind_emit(tmp_path: Path) -> Path:
+    """Write the any-kind same-id emit under `tmp_path`; its directory."""
+    emit_dir = tmp_path / "any_kind_emit"
+    emit_dir.mkdir()
+    write_any_kind_same_id_emit(emit_dir)
+    return emit_dir
+
+
+def _same_id_queue_table_decl(*columns: ColumnDecl) -> TableDecl:
+    """A scd: type2 dim_queue over engine__queue: its id, `columns`, the window."""
+    return TableDecl(
+        name="dim_queue",
+        role="dim",
+        scd="type2",
+        source=SourceDecl(grain="records", kind="engine__queue"),
+        key=["queue_id", "valid_from"],
+        columns=[
+            ColumnDecl(name="queue_id", **{"from": "record_id"}),
+            *columns,
+            ColumnDecl(name="valid_from", derived=DerivedSpec(scd_window="valid_from")),
+            ColumnDecl(name="valid_to", derived=DerivedSpec(scd_window="valid_to")),
+        ],
+    )
+
+
+def _scd2_versions_at(
+    emit_dir: Path, table_decl: TableDecl, at: int | None
+) -> dict[str, list[dict]]:
+    """Compile `table_decl` (raw sim-time window) over the full emit, or over
+    the truncated tape at `at` (as claim 22's test compiles); each record's
+    versions by valid_from, keyed by the table's first key column."""
+    record_key = table_decl.key[0]
+    with open_emit(emit_dir) as emit:
+        if at is None:
+            compiled_emit, base_relations = emit, None
+        else:
+            tape = open_truncated_tape(
+                emit.sidecar, require_single_branch(emit.sidecar), at
+            )
+            compiled_emit = emit.with_sidecar(tape.sidecar)
+            base_relations = tape.base_relations
+        (spec,) = build_query_specs(
+            compiled_emit,
+            _make_config(table_decl),
+            None,
+            None,
+            notice_sink=discard_notice_sink,
+            base_relations=base_relations,
+            tables=None,
+        )
+        rows = compiled_emit.query_arrow(spec.sql, ()).to_pylist()
+    by_record: dict[str, list[dict]] = {}
+    for row in sorted(rows, key=lambda row: (row[record_key], row["valid_from"])):
+        by_record.setdefault(row[record_key], []).append(row)
+    return by_record
+
+
+def test_any_kind_repeated_id_merges_its_version(tmp_path: Path) -> None:
+    """Claim 73: projecting `head` and `depth`, q01's 20 s version (`head`
+    `customer:x1` after `order:x1`, `depth` unchanged) is merged: versions at
+    0, 10 s, 30 s with valid_to 10 s, 30 s, NULL and `head` NULL, x1, x2; q02,
+    whose `depth` changes at 20 s, keeps it (0, 10 s, 20 s, 30 s)."""
+    by_queue = _scd2_versions_at(
+        _any_kind_emit(tmp_path),
+        _same_id_queue_table_decl(_QUEUE_HEAD_COLUMN, _QUEUE_DEPTH_COLUMN),
+        None,
+    )
+
+    q01 = by_queue["q01"]
+    assert [row["valid_from"] for row in q01] == [0, 10 * SECOND_NS, 30 * SECOND_NS]
+    assert [row["valid_to"] for row in q01] == [10 * SECOND_NS, 30 * SECOND_NS, None]
+    assert [row["head"] for row in q01] == [None, "x1", "x2"]
+    assert [row["valid_from"] for row in by_queue["q02"]] == [
+        0,
+        10 * SECOND_NS,
+        20 * SECOND_NS,
+        30 * SECOND_NS,
+    ]
+
+
+def test_any_kind_head_alone_merges_on_every_queue(tmp_path: Path) -> None:
+    """Claim 73: projecting `head` alone, both queues merge their 20 s
+    version — q02's `depth` change no longer sets a boundary."""
+    by_queue = _scd2_versions_at(
+        _any_kind_emit(tmp_path), _same_id_queue_table_decl(_QUEUE_HEAD_COLUMN), None
+    )
+
+    expected = [0, 10 * SECOND_NS, 30 * SECOND_NS]
+    assert _version_starts(by_queue) == {"q01": expected, "q02": expected}
+
+
+def test_any_kind_consecutive_versions_differ_in_projected_values(
+    tmp_path: Path,
+) -> None:
+    """Claim 74: on the any-kind emit, no two consecutive versions of one
+    queue carry the same (`head`, `depth`)."""
+    by_queue = _scd2_versions_at(
+        _any_kind_emit(tmp_path),
+        _same_id_queue_table_decl(_QUEUE_HEAD_COLUMN, _QUEUE_DEPTH_COLUMN),
+        None,
+    )
+
+    for versions in by_queue.values():
+        values = [(row["head"], row["depth"]) for row in versions]
+        assert all(prev != curr for prev, curr in zip(values, values[1:]))
+
+
+def test_no_merge_composed_without_any_kind_reference(tmp_path: Path) -> None:
+    """Without a projected any-kind reference no merge is composed: the
+    security-logs table projecting `os_version` reads the bare derivation, and
+    its rows are phase 1's (0 and the change instants, build-0..build-2)."""
+    emit_dir = _lifecycle_emit(tmp_path, 3, 6, 2)
+    decl = _host_scd2_table_decl(_OS_VERSION_COLUMN)
+    with open_emit(emit_dir) as emit:
+        sql = build_scd2_sql(decl, _HOST_SOURCE_TABLE, emit.sidecar, None, "trunk")
+        derivation = build_versioned_intervals_sql(
+            emit.sidecar, "trunk", "host", frozenset({"os_version"}), {}
+        )
+    assert f'FROM ({derivation}) AS "_versions"' in sql
+
+    by_host = _host_versions(emit_dir, decl)
+    expected = [0, *change_instants(6, 2)]
+    assert _version_starts(by_host) == {
+        host: expected for host in ("h000", "h001", "h002")
+    }
+    assert all(
+        [row["os_version"] for row in versions] == ["build-0", "build-1", "build-2"]
+        for versions in by_host.values()
+    )
+
+
+def _versions_up_to(full: dict[str, list[dict]], at: int) -> dict[str, list[dict]]:
+    """The full export's versions with valid_from <= `at`, each record's last
+    left open (valid_to NULL)."""
+    expected: dict[str, list[dict]] = {}
+    for record, versions in full.items():
+        kept = [dict(row) for row in versions if row["valid_from"] <= at]
+        if kept:
+            kept[-1]["valid_to"] = None
+            expected[record] = kept
+    return expected
+
+
+@pytest.mark.parametrize(
+    ("emit_name", "columns", "horizon"),
+    [
+        ("lifecycle", (_OS_VERSION_COLUMN,), 20 * SECOND_NS),
+        ("lifecycle", (_OS_VERSION_COLUMN,), 40 * SECOND_NS),
+        ("any_kind", (_QUEUE_HEAD_COLUMN, _QUEUE_DEPTH_COLUMN), 15 * SECOND_NS),
+        ("any_kind", (_QUEUE_HEAD_COLUMN, _QUEUE_DEPTH_COLUMN), 25 * SECOND_NS),
+    ],
+)
+def test_type2_over_truncated_tape_is_full_export_up_to_horizon(
+    tmp_path: Path, emit_name: str, columns: tuple[ColumnDecl, ...], horizon: int
+) -> None:
+    """Claim 76: the type2 table compiled over the truncated tape at T holds
+    exactly the full export's versions with valid_from <= T — the same
+    valid_froms and values — with valid_to NULL on each record's last. Horizons
+    fall between changes (20 s, 40 s on the security-logs emit; 15 s on the
+    any-kind emit) and just after a merged instant (25 s, after q01's 20 s)."""
+    if emit_name == "lifecycle":
+        emit_dir = _lifecycle_emit(tmp_path, 3, 6, 2)
+        decl = _host_scd2_table_decl(*columns)
+    else:
+        emit_dir = _any_kind_emit(tmp_path)
+        decl = _same_id_queue_table_decl(*columns)
+
+    full = _scd2_versions_at(emit_dir, decl, None)
+    truncated = _scd2_versions_at(emit_dir, decl, horizon)
+
+    assert truncated == _versions_up_to(full, horizon)
+    assert any(
+        len(versions) < len(full[record]) for record, versions in truncated.items()
+    )

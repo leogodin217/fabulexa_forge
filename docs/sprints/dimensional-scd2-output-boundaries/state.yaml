@@ -2,7 +2,7 @@ sprint: dimensional-scd2-output-boundaries
 parent_branch: base-format-15
 baseline_sha: 6ea99ffa107486b747e4978eace36b7c23bcfd00
 started: 2026-12-02
-current_phase: 2
+current_phase: 3
 capabilities:
   - dimensional: [scd2-boundaries-over-projected-tracked-columns, scd2-refuses-table-without-projected-tracked-column, scd2-merge-repeated-any-kind-id]
   - test-infrastructure: [scd2-boundary-builder-emits]
@@ -51,6 +51,6 @@ phases:
         files:
           - "tests/exporters/dimensional/test_scd.py"
   2:
-    status: pending
+    status: complete
     name: "Merge where an any-kind id repeats, and the horizon"
     demo: "docs/sprints/dimensional-scd2-output-boundaries/demos/phase_2_any_kind_merge.py"

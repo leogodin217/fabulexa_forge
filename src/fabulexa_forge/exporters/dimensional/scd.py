@@ -12,6 +12,10 @@ Tracked/static split rules:
 - Version boundaries are the projected tracked properties
   (projected_tracked_props): a tracked column of the kind that no output
   column carries sets no boundary.
+- When a projected tracked property is an any-kind reference, a version whose
+  presented source values (the id portion of an any-kind reference, the
+  history value otherwise) repeat the previous version's of the same record
+  is merged into it (build_scd2_merge_sql).
 """
 
 from __future__ import annotations
@@ -45,6 +49,12 @@ if TYPE_CHECKING:
 _VERSIONS_ALIAS = "_versions"
 # Alias for the reader records-relation subquery (static columns).
 _RECORDS_ALIAS = "_records"
+# Alias for the unmerged versioned-intervals subquery inside the merge.
+_UNMERGED_ALIAS = "_unmerged"
+# Alias for the merge's flagged-version subquery.
+_FLAGGED_ALIAS = "_flagged"
+# The merge's per-version flag: the version repeats the previous one.
+_REPEATS_COLUMN = "_repeats"
 
 
 def _version_bound_column(bound: Literal["valid_from", "valid_to"] | None) -> str:
@@ -55,6 +65,86 @@ def _version_bound_column(bound: Literal["valid_from", "valid_to"] | None) -> st
     off the same versioned-intervals subquery.
     """
     return "version_start" if bound == "valid_from" else "version_end"
+
+
+def presented_tracked_value_expr(
+    sidecar: "Sidecar", source_table_name: str, src: str, versioned_expr: str
+) -> str:
+    """The presented source value of a tracked column's versioned value.
+
+    A tracked any-kind reference (its sidecar column carries
+    `references_kind_column`) presents the id part of
+    split_any_kind_history_value over the versioned `<kind>:<id>` value, the
+    records column's form; every other tracked column presents the history
+    value itself (codec VARCHAR). Shared by the per-version column read and
+    the any-kind merge, so what a version shows and what the merge compares
+    cannot drift.
+
+    Args:
+        sidecar: The emit's typed sidecar.
+        source_table_name: The dim's source records table.
+        src: The tracked source column name (`prop__<p>`).
+        versioned_expr: A VARCHAR SQL expression holding the versioned value.
+
+    Returns:
+        A VARCHAR SQL expression.
+    """
+    if sidecar.column(source_table_name, src).references_kind_column is None:
+        return versioned_expr
+    _, id_expr = split_any_kind_history_value(versioned_expr)
+    return id_expr
+
+
+def build_scd2_merge_sql(
+    derivation_sql: str,
+    tracked_props: frozenset[str],
+    sidecar: "Sidecar",
+    source_table_name: str,
+) -> str:
+    """Merge the versions whose presented tracked values repeat the previous one.
+
+    Over the versioned-intervals relation `derivation_sql`, a version row whose
+    presented source value (presented_tracked_value_expr) of every property in
+    `tracked_props` equals the previous version row's of the same `record_id`
+    (`IS NOT DISTINCT FROM`, ordered by `version_start`) is dropped; each
+    remaining row's `version_end` is the next remaining row's `version_start`
+    of the same record (`NULL` on the last). A record's first version is never
+    dropped. The compared values are source values, never a rendering.
+
+    Args:
+        derivation_sql: The versioned-intervals SELECT over `tracked_props`.
+        tracked_props: The projected tracked properties (without `prop__`).
+        sidecar: The emit's typed sidecar.
+        source_table_name: The dim's source records table.
+
+    Returns:
+        A SELECT with the derivation's columns: `record_id`, `version_start`,
+        `version_end` and one `prop__<p>` per tracked property.
+    """
+    window = 'PARTITION BY "record_id" ORDER BY "version_start"'
+    sources = [f"prop__{prop}" for prop in sorted(tracked_props)]
+    prop_columns = [f'"{src}"' for src in sources]
+    presented_values = [
+        presented_tracked_value_expr(sidecar, source_table_name, src, f'"{src}"')
+        for src in sources
+    ]
+    repeats = " AND ".join(
+        f"{presented} IS NOT DISTINCT FROM LAG({presented}) OVER ({window})"
+        for presented in presented_values
+    )
+    flagged_sql = (
+        f'SELECT "record_id", "version_start", {", ".join(prop_columns)},'
+        f" (ROW_NUMBER() OVER ({window}) > 1 AND {repeats})"
+        f' AS "{_REPEATS_COLUMN}"'
+        f' FROM ({derivation_sql}) AS "{_UNMERGED_ALIAS}"'
+    )
+    return (
+        f'SELECT "record_id", "version_start",'
+        f' LEAD("version_start") OVER ({window}) AS "version_end",'
+        f" {', '.join(prop_columns)}"
+        f' FROM ({flagged_sql}) AS "{_FLAGGED_ALIAS}"'
+        f' WHERE NOT "{_REPEATS_COLUMN}"'
+    )
 
 
 def build_scd2_column_expr_flag(
@@ -169,9 +259,9 @@ def build_scd2_column_expr_flag(
         source_col_type = resolve_source_column_type(
             sidecar, source_table_name, src, f"tracked column '{col_decl.name}'"
         )
-        versioned_expr = f'"{version_alias}"."{src}"'
-        if sidecar.column(source_table_name, src).references_kind_column is not None:
-            _, versioned_expr = split_any_kind_history_value(versioned_expr)
+        versioned_expr = presented_tracked_value_expr(
+            sidecar, source_table_name, src, f'"{version_alias}"."{src}"'
+        )
         source_expr = f"CAST({versioned_expr} AS {source_col_type})"
     else:
         source_expr = f'"{records_alias}"."{src}"'
@@ -269,6 +359,12 @@ def build_scd2_sql(
     each column's source class from the projected tracked set (a column's own
     source is in the set exactly when it is tracked).
 
+    When a projected tracked property is an any-kind reference (its sidecar
+    column carries `references_kind_column`), the versioned relation passes
+    through build_scd2_merge_sql before the columns are projected: a version
+    whose presented source values repeat the previous version's is merged
+    into it. Without a projected any-kind reference no merge is composed.
+
     Honors table_decl.source.filter: a filtered source restricts both the
     derivation's version rows and the records relation to the filtered
     records.
@@ -282,8 +378,8 @@ def build_scd2_sql(
             relation builders.
 
     Returns:
-        A complete, deterministic SELECT statement composing the derivation and
-        the reader records relation.
+        A complete, deterministic SELECT statement composing the derivation
+        (merged where above) and the reader records relation.
 
     Raises:
         ExportError: A column's declared-type read finds source_table_name
@@ -308,6 +404,14 @@ def build_scd2_sql(
         tracked_properties=tracked_props,
         discriminator_filter=discriminator_filter,
     )
+    if any(
+        sidecar.column(source_table_name, f"prop__{prop}").references_kind_column
+        is not None
+        for prop in tracked_props
+    ):
+        derivation_sql = build_scd2_merge_sql(
+            derivation_sql, tracked_props, sidecar, source_table_name
+        )
 
     # Compose the reader records relation for static columns.
     records_sql = build_records_relation_sql(
