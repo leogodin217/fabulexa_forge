@@ -17,6 +17,13 @@ import copy
 from typing import TYPE_CHECKING
 
 import duckdb
+from _support.emit_rows import (
+    history_row,
+    member_columns,
+    membership_row,
+    role_elements,
+    structural_row,
+)
 from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
@@ -576,28 +583,6 @@ _CARE = LifecycleDecl(
 )
 
 
-def _member_columns(
-    field: str, kinds: tuple[str, ...]
-) -> tuple[dict[str, object], ...]:
-    """A membership reference field's `member__<f>__kind` / `__id` pair."""
-    return (
-        {
-            "name": f"member__{field}__kind",
-            "type": "VARCHAR",
-            "references_kinds": sorted(kinds),
-        },
-        {"name": f"member__{field}__id", "type": "VARCHAR"},
-    )
-
-
-def _role_elements() -> tuple[dict[str, object], ...]:
-    """The element columns of a roles collection."""
-    return (
-        {"name": "elem__lifecycle", "type": "VARCHAR"},
-        {"name": "elem__run", "type": "BIGINT"},
-    )
-
-
 def _spanning_types() -> tuple[TypeDecl, ...]:
     """The spanning fixture's declared types.
 
@@ -623,7 +608,7 @@ def _spanning_types() -> tuple[TypeDecl, ...]:
         presentation_id_type="VARCHAR",
         element_columns={
             "capacity__holders": (
-                *_member_columns("holder", ("patient",)),
+                *member_columns("holder", ("patient",)),
                 {"name": "elem__claim", "type": "VARCHAR"},
             ),
         },
@@ -650,8 +635,8 @@ def _spanning_types() -> tuple[TypeDecl, ...]:
         ),
         lifecycles=("care",),
         element_columns={
-            "roles__bound": _role_elements(),
-            "roles__output": _role_elements(),
+            "roles__bound": role_elements(),
+            "roles__output": role_elements(),
             "presence__claims": ({"name": "elem__claim", "type": "VARCHAR"},),
         },
     )
@@ -716,32 +701,10 @@ def _spanning_engine_kinds() -> tuple[EngineKindDecl, ...]:
             ),
         ),
         element_columns={
-            "waiters": (*_member_columns("waiter", ("patient",)), eligible)
+            "waiters": (*member_columns("waiter", ("patient",)), eligible)
         },
     )
     return (decision, queue)
-
-
-def _structural(
-    record_id: str,
-    record_index: int,
-    created: int,
-    last_mutation: int,
-    origin: str,
-    origin_number: int | None,
-) -> dict[str, object]:
-    """A records row's structural prefix on the trunk; every row is active."""
-    return {
-        "fork_path": "trunk",
-        "record_id": record_id,
-        "created_sim_time": created,
-        "active": True,
-        "deactivated_at": None,
-        "last_mutation_sim_time": last_mutation,
-        "record_index": record_index,
-        "origin": origin,
-        "origin_number": origin_number,
-    }
 
 
 def _ward_row(
@@ -756,7 +719,7 @@ def _ward_row(
 ) -> dict[str, object]:
     """One listed ward row; its queue row shares its record_index."""
     return {
-        **_structural(record_id, record_index, 0, last_mutation, "listed", None),
+        **structural_row(record_id, record_index, 0, last_mutation, "listed", None),
         "presentation_id": presentation_id,
         "prop__capacity__units": units,
         "prop__capacity__allocated": allocated,
@@ -795,45 +758,13 @@ def _queue_row(
 ) -> dict[str, object]:
     """One engine__queue row serving wards; `head` is (kind, id, index) or None."""
     return {
-        **_structural(record_id, record_index, 0, last_mutation, "engine", None),
+        **structural_row(record_id, record_index, 0, last_mutation, "engine", None),
         "prop__ward": ward,
         "ref_index__ward": record_index,
         "prop__head": head[1] if head is not None else None,
         "ref_kind__head": head[0] if head is not None else None,
         "ref_index__head": head[2] if head is not None else None,
         "prop__serves": "ward",
-    }
-
-
-def _interval(
-    record_id: str,
-    joined: int,
-    left: int | None,
-    join_index: int,
-    elements: dict[str, object],
-) -> dict[str, object]:
-    """One membership interval on the trunk."""
-    return {
-        "fork_path": "trunk",
-        "record_id": record_id,
-        "joined_sim_time": joined,
-        "left_sim_time": left,
-        "join_index": join_index,
-        **elements,
-    }
-
-
-def _history(
-    kind: str, record_id: str, prop: str, sim_time: int, value: str | None
-) -> dict[str, object]:
-    """One history row on the trunk."""
-    return {
-        "fork_path": "trunk",
-        "kind": kind,
-        "record_id": record_id,
-        "property": prop,
-        "sim_time": sim_time,
-        "value": value,
     }
 
 
@@ -853,20 +784,20 @@ def _spanning_records() -> dict[str, list[dict[str, object]]]:
         ],
         "records__patient": [
             _patient_row(
-                _structural("a01", 0, 0, 0, "listed", None), (None, 0, None), None
+                structural_row("a01", 0, 0, 0, "listed", None), (None, 0, None), None
             ),
             _patient_row(
-                _structural("a02", 1, 5, 15, "generated:intake", 0),
+                structural_row("a02", 1, 5, 15, "generated:intake", 0),
                 ("admitted", 1, 15),
                 None,
             ),
             _patient_row(
-                _structural("a03", 2, 8, 30, "arrives:walkins", 0),
+                structural_row("a03", 2, 8, 30, "arrives:walkins", 0),
                 ("waiting", 2, 30),
                 None,
             ),
             _patient_row(
-                _structural("a04", 3, 20, 25, "made_by:patient.deliver", 0),
+                structural_row("a04", 3, 20, 25, "made_by:patient.deliver", 0),
                 ("discharged", 1, 25),
                 ("a02", 1),
             ),
@@ -877,7 +808,7 @@ def _spanning_records() -> dict[str, list[dict[str, object]]]:
         ],
         "records__engine__decision": [
             {
-                **_structural("d01", 0, 30, 30, "engine", None),
+                **structural_row("d01", 0, 30, 30, "engine", None),
                 "prop__lifecycle": "care",
                 "prop__run": 2,
                 "prop__subject": "a03",
@@ -896,7 +827,7 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
     """
     return {
         "membership__ward__capacity__holders": [
-            _interval(
+            membership_row(
                 "b01",
                 15,
                 None,
@@ -907,7 +838,7 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                     "elem__claim": "care:waiting:admit",
                 },
             ),
-            _interval(
+            membership_row(
                 "b01",
                 15,
                 22,
@@ -920,17 +851,21 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
             ),
         ],
         "membership__patient__roles__bound": [
-            _interval("a03", 30, None, 0, {"elem__lifecycle": "care", "elem__run": 2}),
+            membership_row(
+                "a03", 30, None, 0, {"elem__lifecycle": "care", "elem__run": 2}
+            ),
         ],
         "membership__patient__roles__output": [
-            _interval("a02", 15, None, 0, {"elem__lifecycle": "care", "elem__run": 1}),
+            membership_row(
+                "a02", 15, None, 0, {"elem__lifecycle": "care", "elem__run": 1}
+            ),
         ],
         "membership__patient__presence__claims": [
-            _interval("a02", 15, None, 0, {"elem__claim": "care:admitted:occupy"}),
-            _interval("a03", 15, 22, 0, {"elem__claim": "care:admitted:occupy"}),
+            membership_row("a02", 15, None, 0, {"elem__claim": "care:admitted:occupy"}),
+            membership_row("a03", 15, 22, 0, {"elem__claim": "care:admitted:occupy"}),
         ],
         "membership__engine__queue__waiters": [
-            _interval(
+            membership_row(
                 "c01",
                 30,
                 None,
@@ -948,31 +883,31 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
 def _spanning_history() -> list[dict[str, object]]:
     """Every tracked series, creation-seed rows included."""
     return [
-        _history("engine__queue", "c01", "head", 0, None),
-        _history("engine__queue", "c01", "head", 30, "patient:a03"),
-        _history("engine__queue", "c02", "head", 0, None),
-        _history("patient", "a01", "state__care", 0, None),
-        _history("patient", "a01", "run__care", 0, "0"),
-        _history("patient", "a02", "state__care", 5, "waiting"),
-        _history("patient", "a02", "run__care", 5, "1"),
-        _history("patient", "a02", "state__care", 15, "admitted"),
-        _history("patient", "a03", "state__care", 8, "waiting"),
-        _history("patient", "a03", "run__care", 8, "1"),
-        _history("patient", "a03", "state__care", 15, "admitted"),
-        _history("patient", "a03", "state__care", 22, "discharged"),
-        _history("patient", "a03", "state__care", 30, "waiting"),
-        _history("patient", "a03", "run__care", 30, "2"),
-        _history("patient", "a04", "state__care", 20, "waiting"),
-        _history("patient", "a04", "run__care", 20, "1"),
-        _history("patient", "a04", "state__care", 25, "discharged"),
-        _history("ward", "b01", "capacity__units", 0, "2"),
-        _history("ward", "b01", "capacity__allocated", 0, "0"),
-        _history("ward", "b01", "capacity__allocated", 15, "2"),
-        _history("ward", "b01", "capacity__allocated", 22, "1"),
-        _history("ward", "b01", "capacity__queue", 0, "c01"),
-        _history("ward", "b02", "capacity__units", 0, "1"),
-        _history("ward", "b02", "capacity__allocated", 0, "0"),
-        _history("ward", "b02", "capacity__queue", 0, "c02"),
+        history_row("engine__queue", "c01", "head", 0, None),
+        history_row("engine__queue", "c01", "head", 30, "patient:a03"),
+        history_row("engine__queue", "c02", "head", 0, None),
+        history_row("patient", "a01", "state__care", 0, None),
+        history_row("patient", "a01", "run__care", 0, "0"),
+        history_row("patient", "a02", "state__care", 5, "waiting"),
+        history_row("patient", "a02", "run__care", 5, "1"),
+        history_row("patient", "a02", "state__care", 15, "admitted"),
+        history_row("patient", "a03", "state__care", 8, "waiting"),
+        history_row("patient", "a03", "run__care", 8, "1"),
+        history_row("patient", "a03", "state__care", 15, "admitted"),
+        history_row("patient", "a03", "state__care", 22, "discharged"),
+        history_row("patient", "a03", "state__care", 30, "waiting"),
+        history_row("patient", "a03", "run__care", 30, "2"),
+        history_row("patient", "a04", "state__care", 20, "waiting"),
+        history_row("patient", "a04", "run__care", 20, "1"),
+        history_row("patient", "a04", "state__care", 25, "discharged"),
+        history_row("ward", "b01", "capacity__units", 0, "2"),
+        history_row("ward", "b01", "capacity__allocated", 0, "0"),
+        history_row("ward", "b01", "capacity__allocated", 15, "2"),
+        history_row("ward", "b01", "capacity__allocated", 22, "1"),
+        history_row("ward", "b01", "capacity__queue", 0, "c01"),
+        history_row("ward", "b02", "capacity__units", 0, "1"),
+        history_row("ward", "b02", "capacity__allocated", 0, "0"),
+        history_row("ward", "b02", "capacity__queue", 0, "c02"),
     ]
 
 
