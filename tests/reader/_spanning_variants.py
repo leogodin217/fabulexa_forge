@@ -8,8 +8,8 @@ edit is a plain, independently testable function of the sidecar dict or the
 open DuckDB connection.
 
 Table and row names below are the spanning fixture's: types `ward` (b01, b02)
-and `patient` (a01-a04), engine kinds `engine__queue` (c01, c02) and
-`engine__decision` (d01).
+and `patient` (a01-a04, running lifecycle `care`), engine kinds
+`engine__queue` (c01, c02) and `engine__decision` (d01).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
 
-from _support.sidecar_builder import Defect
+from _support.sidecar_builder import Defect, enum_options
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -103,6 +103,56 @@ def _shift_rows(
     return sidecar
 
 
+def _unset_path(
+    sidecar: dict[str, object], *, path: Sequence[str]
+) -> dict[str, object]:
+    """Remove the member at `path` (a top-level or nested object member)."""
+    container = sidecar
+    for key in path[:-1]:
+        nested = container[key]
+        assert isinstance(nested, dict)
+        container = nested
+    del container[path[-1]]
+    return sidecar
+
+
+def _unset_table(
+    sidecar: dict[str, object], *, table: str, member: str
+) -> dict[str, object]:
+    """Remove one member of `table`'s entry."""
+    del _table(sidecar, table)[member]
+    return sidecar
+
+
+def _states(sidecar: dict[str, object], lifecycle: str) -> list[dict[str, object]]:
+    """The `states` list of `lifecycle`'s registry entry."""
+    lifecycles = sidecar["lifecycles"]
+    assert isinstance(lifecycles, dict)
+    states = lifecycles[lifecycle]["states"]
+    assert isinstance(states, list)
+    return states
+
+
+def _set_state(
+    sidecar: dict[str, object],
+    *,
+    lifecycle: str,
+    state: str,
+    members: Mapping[str, object],
+) -> dict[str, object]:
+    """Set members of `lifecycle`'s state `state`."""
+    next(s for s in _states(sidecar, lifecycle) if s["name"] == state).update(members)
+    return sidecar
+
+
+def _append_state(
+    sidecar: dict[str, object], *, lifecycle: str, entry: Mapping[str, object]
+) -> dict[str, object]:
+    """Append a state entry to `lifecycle`."""
+    _states(sidecar, lifecycle).append(dict(entry))
+    return sidecar
+
+
 def _drop_table(sidecar: dict[str, object], *, table: str) -> dict[str, object]:
     """Remove `table`'s entry."""
     tables = sidecar["tables"]
@@ -120,6 +170,14 @@ def _set_column(
 ) -> dict[str, object]:
     """Set members of `table`.`column`'s entry."""
     _column(sidecar, table, column).update(members)
+    return sidecar
+
+
+def _unset_column(
+    sidecar: dict[str, object], *, table: str, column: str, member: str
+) -> dict[str, object]:
+    """Remove one member of `table`.`column`'s entry."""
+    del _column(sidecar, table, column)[member]
     return sidecar
 
 
@@ -254,13 +312,22 @@ def _retype_defect(name: str, table: str, column: str, duckdb_type: str) -> Defe
     )
 
 
-def _add_column_defect(name: str, table: str, column: str, duckdb_type: str) -> Defect:
-    """Append one bare column to `table` in both the sidecar and the catalog."""
+def _add_column_defect(
+    name: str,
+    table: str,
+    column: str,
+    duckdb_type: str,
+    attributes: Mapping[str, object] | None = None,
+) -> Defect:
+    """Append one column to `table` in both the sidecar and the catalog, its
+    sidecar entry carrying `attributes` (bare when None)."""
     return _database_defect(
         name,
         (f'ALTER TABLE "{table}" ADD COLUMN "{column}" {duckdb_type}',),
         partial(
-            _append_column, table=table, entry={"name": column, "type": duckdb_type}
+            _append_column,
+            table=table,
+            entry={"name": column, "type": duckdb_type, **(attributes or {})},
         ),
     )
 
@@ -300,8 +367,10 @@ _ENGINE_QUEUE_AS_TYPE: dict[str, object] = {
     **_NURSE_TYPE,
     "key": "engine__queue",
     "collections": ["waiters"],
+    "origins": {"engine": {"form": "listed", "position": 0}},
 }
-"""A `types` entry for the engine kind's own name, collections matching."""
+"""A `types` entry for the engine kind's own name, collections matching and its
+rows' origin `engine` a listed entry (so C19 holds over them as a type's)."""
 
 
 SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
@@ -350,9 +419,11 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             schema_valid=False,
         ),
         "engine__queue is a key of both types and engine_kinds (the schema's "
-        "type-name pattern refuses it too, so C1 fails with C3)",
+        "type-name pattern refuses it too, so C1 fails with C3; as a type its "
+        "collection waiters is no engine-written collection, so C12 fails too)",
         "C1",
         "C3",
+        "C12",
     ),
     _variant(
         _sidecar_defect(
@@ -386,8 +457,10 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             "c3_kind_without_records_table",
             partial(_set_path, path=("types", "nurse"), value=_NURSE_TYPE),
         ),
-        "the declared type nurse has no records__nurse table",
+        "the declared type nurse has no records__nurse table (C12 requires "
+        "records__T of every type too)",
         "C3",
+        "C12",
     ),
     _variant(
         _database_defect(
@@ -408,8 +481,11 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
                 members={"references": "nurse"},
             ),
         ),
-        "records__engine__queue.prop__ward references nurse, not a kind",
+        "records__engine__queue.prop__ward references nurse, not a kind (C17 "
+        "requires a records table of the referenced kind for each non-NULL "
+        "value, so C17 fails too)",
         "C3",
+        "C17",
     ),
     _variant(
         _sidecar_defect(
@@ -646,6 +722,225 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         "C11",
         "C13",
     ),
+    # C12 -- registry consistency
+    _variant(
+        _sidecar_defect(
+            "c12_role_out_of_enum",
+            partial(_set_path, path=("types", "ward", "role"), value="bridge"),
+            schema_valid=False,
+        ),
+        "types.ward.role is outside {dimension, fact} (the schema's role enum "
+        "refuses it too, so C1 fails with C12)",
+        "C1",
+        "C12",
+    ),
+    _variant(
+        _drop_column_defect(
+            "c12_lifecycle_column_missing", "records__patient", "prop__entered__care"
+        ),
+        "records__patient lacks prop__entered__care of its lifecycle care (C18 "
+        "reads the column, so its absence fails C18 too)",
+        "C12",
+        "C18",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_lifecycle_subject_mismatch",
+            partial(_set_path, path=("lifecycles", "care", "subject"), value="ward"),
+        ),
+        "lifecycles.care.subject is ward, but patient lists care",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_origin_positions_not_dense",
+            partial(
+                _set_path,
+                path=("types", "patient", "origins", "arrives:walkins", "position"),
+                value=5,
+            ),
+        ),
+        "patient's origin positions are 0, 1, 3, 5, not 0..3",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_origin_parent_not_a_type",
+            partial(
+                _set_path,
+                path=(
+                    "types",
+                    "patient",
+                    "origins",
+                    "made_by:patient.deliver",
+                    "parent",
+                ),
+                value="nurse",
+            ),
+        ),
+        "patient's made_by origin names parent nurse, not a type",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_link_references_wrong_kind",
+            partial(
+                _set_path,
+                path=(
+                    "types",
+                    "patient",
+                    "origins",
+                    "made_by:patient.deliver",
+                    "parent",
+                ),
+                value="ward",
+            ),
+        ),
+        "patient's made_by origin names parent ward, but its link column "
+        "prop__mother references patient",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_link_not_engine_written",
+            partial(
+                _unset_column,
+                table="records__patient",
+                column="prop__mother",
+                member="engine_written",
+            ),
+        ),
+        "records__patient.prop__mother, a parent link, lacks engine_written",
+        "C12",
+    ),
+    _variant(
+        _drop_column_defect(
+            "c12_capacity_block_missing", "records__ward", "prop__capacity__retiring"
+        ),
+        "records__ward, a unit-capacity type, lacks prop__capacity__retiring",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_collections_out_of_order",
+            partial(
+                _set_path,
+                path=("types", "patient", "collections"),
+                value=["roles__output", "roles__bound", "presence__claims"],
+            ),
+        ),
+        "patient's collections list roles__output before roles__bound",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_collection_missing_engine_written",
+            partial(
+                _unset_table,
+                table="membership__patient__roles__bound",
+                member="engine_written",
+            ),
+            schema_valid=False,
+        ),
+        "membership__patient__roles__bound lacks engine_written roles (the "
+        "schema requires it on a type's membership entry, so C1 fails with C12)",
+        "C1",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_stray_engine_written",
+            partial(
+                _set_column,
+                table="records__ward",
+                column="prop__name",
+                members={"engine_written": "capacity"},
+            ),
+        ),
+        "records__ward.prop__name, an author property, carries engine_written",
+        "C12",
+    ),
+    _variant(
+        _add_column_defect(
+            "c12_author_property_with_double_underscore",
+            "records__ward",
+            "prop__bed__count",
+            "BIGINT",
+            {"history_tracked": False, "temporal_class": "constant"},
+        ),
+        "records__ward.prop__bed__count's property contains '__' but is no "
+        "engine-written column",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_initial_state_not_a_state",
+            partial(
+                _set_path, path=("lifecycles", "care", "initial_state"), value="triage"
+            ),
+        ),
+        "lifecycles.care.initial_state triage is not one of its states",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_duplicate_state_names",
+            partial(
+                _append_state,
+                lifecycle="care",
+                entry={
+                    "name": "discharged",
+                    "terminal": True,
+                    "occupies": False,
+                    "deactivates_record": False,
+                },
+            ),
+        ),
+        "lifecycles.care lists the state discharged twice",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_deactivates_record_on_non_terminal",
+            partial(
+                _set_state,
+                lifecycle="care",
+                state="waiting",
+                members={"deactivates_record": False},
+            ),
+            schema_valid=False,
+        ),
+        "lifecycles.care's non-terminal state waiting carries deactivates_record "
+        "(the schema refuses it there, so C1 fails with C12)",
+        "C1",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_state_domain_out_of_order",
+            partial(
+                _set_path,
+                path=("enum_domains", "patient", "state__care"),
+                value=enum_options("discharged", "admitted", "waiting"),
+            ),
+        ),
+        "enum_domains.patient.state__care lists care's states out of order",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_engine_kind_engine_written",
+            partial(
+                _set_column,
+                table="records__engine__queue",
+                column="prop__serves",
+                members={"engine_written": "capacity"},
+            ),
+        ),
+        "records__engine__queue.prop__serves, an engine kind's column, carries "
+        "engine_written",
+        "C12",
+    ),
     # C13 -- temporal-class consistency
     _variant(
         _temporal_attributes_defect(
@@ -765,6 +1060,306 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         "the sidecar carries a rule_docs block",
         "C1",
         "C15",
+    ),
+    # C17 -- reference resolution
+    _variant(
+        _database_defect(
+            "c17_fixed_reference_unresolved",
+            ("UPDATE records__patient SET prop__ward = 'b09' WHERE record_id = 'a02'",),
+        ),
+        "patient a02's ward b09 resolves to no records__ward row",
+        "C17",
+    ),
+    _variant(
+        _database_defect(
+            "c17_ref_index_mismatch",
+            (
+                "UPDATE records__patient SET ref_index__ward = 1 WHERE record_id = 'a02'",
+            ),
+        ),
+        "patient a02's ref_index__ward is 1, but ward b01's record_index is 0",
+        "C17",
+    ),
+    _variant(
+        _database_defect(
+            "c17_any_kind_kind_outside_set",
+            (
+                "UPDATE records__engine__queue SET prop__head = 'd01', "
+                "ref_kind__head = 'engine__decision', ref_index__head = 0 "
+                "WHERE record_id = 'c01'",
+                "UPDATE history SET value = 'engine__decision:d01' WHERE kind = "
+                "'engine__queue' AND record_id = 'c01' AND sim_time = 30",
+            ),
+        ),
+        "engine__queue c01's head names engine__decision d01 (it resolves; its "
+        "history moves with it), outside references_kinds [patient, ward]",
+        "C17",
+    ),
+    _variant(
+        _database_defect(
+            "c17_ids_of_kind_in_unresolved",
+            (
+                "UPDATE membership__engine__queue__waiters "
+                "SET elem__eligible = 'b01,b09'",
+            ),
+        ),
+        "a waiter's elem__eligible names ward b09, which has no row",
+        "C17",
+    ),
+    _variant(
+        _database_defect(
+            "c17_member_kind_outside_set",
+            (
+                "UPDATE membership__engine__queue__waiters "
+                "SET member__waiter__kind = 'ward', member__waiter__id = 'b01'",
+            ),
+        ),
+        "a waiter's member kind is ward (ward b01 resolves, so C10 holds), "
+        "outside references_kinds [patient]",
+        "C17",
+    ),
+    # C18 -- lifecycle state
+    _variant(
+        _database_defect(
+            "c18_run_negative",
+            (
+                "UPDATE records__patient SET prop__run__care = -1 "
+                "WHERE record_id = 'a01'",
+                "UPDATE history SET value = '-1' WHERE kind = 'patient' "
+                "AND record_id = 'a01' AND property = 'run__care'",
+            ),
+        ),
+        "patient a01's run__care is -1 (its history moves with it)",
+        "C18",
+    ),
+    _variant(
+        _database_defect(
+            "c18_state_set_with_run_zero",
+            (
+                "UPDATE records__patient SET prop__state__care = 'waiting' "
+                "WHERE record_id = 'a01'",
+                "UPDATE history SET value = 'waiting' WHERE kind = 'patient' "
+                "AND record_id = 'a01' AND property = 'state__care'",
+            ),
+        ),
+        "patient a01 holds state waiting on run 0 (its history moves with it)",
+        "C18",
+    ),
+    _variant(
+        _database_defect(
+            "c18_entered_set_with_run_zero",
+            (
+                "UPDATE records__patient SET prop__entered__care = 0 "
+                "WHERE record_id = 'a01'",
+            ),
+        ),
+        "patient a01 holds entered__care on run 0",
+        "C18",
+    ),
+    _variant(
+        _database_defect(
+            "c18_state_not_a_state",
+            (
+                "UPDATE records__patient SET prop__state__care = 'triage' "
+                "WHERE record_id = 'a02'",
+                "UPDATE history SET value = 'triage' WHERE kind = 'patient' "
+                "AND record_id = 'a02' AND property = 'state__care' AND sim_time = 15",
+            ),
+        ),
+        "patient a02's state triage is no state of care (its history moves with "
+        "it; the state column is enum-domained, so C16 fails too, by the "
+        "contract's C16 note)",
+        "C16",
+        "C18",
+    ),
+    _variant(
+        _database_defect(
+            "c18_history_state_not_a_state",
+            (
+                "UPDATE history SET value = 'triage' WHERE kind = 'patient' "
+                "AND record_id = 'a03' AND property = 'state__care' AND sim_time = 22",
+            ),
+        ),
+        "patient a03's history holds state triage at 22, no state of care",
+        "C18",
+    ),
+    _variant(
+        _database_defect(
+            "c18_role_lifecycle_not_run",
+            ("UPDATE membership__patient__roles__bound SET elem__lifecycle = 'stay'",),
+        ),
+        "a03's role binding names lifecycle stay, which patient does not run",
+        "C18",
+    ),
+    _variant(
+        _database_defect(
+            "c18_role_run_out_of_bounds",
+            ("UPDATE membership__patient__roles__output SET elem__run = 2",),
+        ),
+        "a02's role output names care run 2, past its run__care 1",
+        "C18",
+    ),
+    _variant(
+        Defect(
+            name="c18_decision_subject_not_a_type",
+            sidecar=partial(
+                _set_column,
+                table="records__engine__decision",
+                column="prop__subject",
+                members={"references_kinds": ["engine__queue", "patient", "ward"]},
+            ),
+            database=partial(
+                _execute,
+                statements=(
+                    "UPDATE records__engine__decision SET prop__subject = 'c01', "
+                    "ref_kind__subject = 'engine__queue', ref_index__subject = 0",
+                ),
+            ),
+        ),
+        "decision d01's subject is engine__queue c01, not a type (the column's "
+        "references_kinds admits it, so C17 holds)",
+        "C18",
+    ),
+    _variant(
+        _database_defect(
+            "c18_decision_subject_row_absent",
+            ("UPDATE records__engine__decision SET prop__subject = 'a0f'",),
+        ),
+        "decision d01's subject patient a0f has no row (C17 resolves the same "
+        "reference, so C17 fails too, by intent)",
+        "C17",
+        "C18",
+    ),
+    _variant(
+        _database_defect(
+            "c18_decision_lifecycle_not_run",
+            ("UPDATE records__engine__decision SET prop__lifecycle = 'stay'",),
+        ),
+        "decision d01 names lifecycle stay, which patient does not run "
+        "(engine__decision.lifecycle has a domain, so C16 fails too)",
+        "C16",
+        "C18",
+    ),
+    _variant(
+        _database_defect(
+            "c18_decision_run_out_of_bounds",
+            ("UPDATE records__engine__decision SET prop__run = 3",),
+        ),
+        "decision d01 names care run 3, past a03's run__care 2",
+        "C18",
+    ),
+    _variant(
+        _drop_column_defect(
+            "c18_decision_column_missing", "records__engine__decision", "prop__run"
+        ),
+        "records__engine__decision lacks prop__run",
+        "C18",
+    ),
+    # C19 -- origin and links
+    _variant(
+        _database_defect(
+            "c19_unknown_origin",
+            (
+                "UPDATE records__patient SET origin = 'generated:triage' "
+                "WHERE record_id = 'a02'",
+            ),
+        ),
+        "patient a02's origin generated:triage is no key of patient's origins",
+        "C19",
+    ),
+    _variant(
+        _database_defect(
+            "c19_link_null_on_declaring_entry",
+            (
+                "UPDATE records__patient SET prop__mother = NULL, "
+                "ref_index__mother = NULL WHERE record_id = 'a04'",
+            ),
+        ),
+        "patient a04, made by a02, has no mother link",
+        "C19",
+    ),
+    _variant(
+        _database_defect(
+            "c19_link_set_elsewhere",
+            (
+                "UPDATE records__patient SET prop__mother = 'a02', "
+                "ref_index__mother = 1 WHERE record_id = 'a03'",
+            ),
+        ),
+        "patient a03, an arrival, carries a mother link",
+        "C19",
+    ),
+    _variant(
+        _database_defect(
+            "c19_origin_number_null_off_listed",
+            (
+                "UPDATE records__patient SET origin_number = NULL "
+                "WHERE record_id = 'a02'",
+            ),
+        ),
+        "patient a02, a generated row, has no origin_number",
+        "C19",
+    ),
+    _variant(
+        _database_defect(
+            "c19_origin_number_set_on_listed",
+            ("UPDATE records__patient SET origin_number = 0 WHERE record_id = 'a01'",),
+        ),
+        "patient a01, a listed row, carries an origin_number",
+        "C19",
+    ),
+    _variant(
+        _database_defect(
+            "c19_duplicate_origin_number",
+            (
+                "UPDATE records__patient SET origin = 'generated:intake' "
+                "WHERE record_id = 'a03'",
+            ),
+        ),
+        "patients a02 and a03 are both generated:intake number 0",
+        "C19",
+    ),
+    _variant(
+        _database_defect(
+            "c19_engine_row_origin_not_engine",
+            ("UPDATE records__engine__decision SET origin = 'listed'",),
+        ),
+        "decision d01's origin is listed, not engine",
+        "C19",
+    ),
+    # C20 -- join order
+    _variant(
+        _database_defect(
+            "c20_join_index_gap",
+            (
+                "UPDATE membership__ward__capacity__holders SET join_index = 2 "
+                "WHERE member__holder__id = 'a03'",
+            ),
+        ),
+        "ward b01's holders are numbered 0, 2",
+        "C20",
+    ),
+    _variant(
+        _database_defect(
+            "c20_join_index_repeat",
+            (
+                "UPDATE membership__ward__capacity__holders SET join_index = 0 "
+                "WHERE member__holder__id = 'a03'",
+            ),
+        ),
+        "ward b01's holders are numbered 0, 0",
+        "C20",
+    ),
+    _variant(
+        _database_defect(
+            "c20_joined_time_decreases",
+            (
+                "UPDATE membership__ward__capacity__holders SET joined_sim_time = 10 "
+                "WHERE member__holder__id = 'a03'",
+            ),
+        ),
+        "ward b01's holder 1 joined at 10, before holder 0 at 15",
+        "C20",
     ),
 )
 """Every negative variant, in check order."""

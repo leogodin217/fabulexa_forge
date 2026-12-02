@@ -1,7 +1,7 @@
 """Tests for the conformance data checks and the CSV-text codec.
 
-C6, C7, C9, C10, C11, C13's genesis clause, C16 and the catalog-probe rule,
-judged on the spanning positive fixture and its negative variants (the
+C6, C7, C9, C10, C11, C13's genesis clause, C16 to C20 and the catalog-probe
+rule, judged on the spanning positive fixture and its negative variants (the
 session-scoped `base_fixtures` mapping). A clause no `SPANNING_VARIANTS` entry
 breaks is exercised by a local `SpanningVariant` of the same spanning fixture,
 built into `tmp_path` with the helpers `test_conformance_structural` judges
@@ -496,7 +496,9 @@ _C16_LOCAL_PASSES: dict[str, tuple[SpanningVariant, str | None]] = {
             _sidecar_defect(
                 "c16_no_enum_domains", partial(_drop_member, member="enum_domains")
             ),
-            "the sidecar carries no enum_domains",
+            "the sidecar carries no enum_domains (C12 requires each lifecycle's "
+            "state__<L> domain, so C12 fails, by the contract)",
+            "C12",
         ),
         "enum_domains absent",
     ),
@@ -563,7 +565,9 @@ class TestC16:
     @pytest.mark.parametrize("name", sorted(_C16_LOCAL_PASSES))
     def test_local_variant_passes(self, name: str, tmp_path: Path) -> None:
         """An unobserved option conforms; an absent registry, a registry kind
-        with no table and a registry property with no column are recorded skips."""
+        with no table and a registry property with no column are recorded C16
+        skips. validate fails exactly the variant's set (an absent registry
+        fails C12's state-domain clause)."""
         variant, skip = _C16_LOCAL_PASSES[name]
         emit_dir = _write_variant(tmp_path, variant)
         result = _check(emit_dir, "C16")
@@ -572,7 +576,263 @@ class TestC16:
             assert result.skips == ()
         else:
             assert any(skip in s for s in result.skips), result.skips
+        assert _failed_checks(emit_dir) == variant.fails
+
+
+# ---------------------------------------------------------------------------
+# C17: reference resolution
+# ---------------------------------------------------------------------------
+
+_C17_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c17_fixed_reference_unresolved": (
+        "table 'records__patient' column 'prop__ward' record_id 'a02'",
+        "resolves to 0 rows of 'records__ward'",
+    ),
+    "c17_ref_index_mismatch": (
+        "table 'records__patient' column 'prop__ward' record_id 'a02'",
+        "ref_index__ward is 1",
+        "record_index is 0",
+    ),
+    "c17_any_kind_kind_outside_set": (
+        "table 'records__engine__queue' column 'prop__head' record_id 'c01'",
+        "'engine__decision' is not in references_kinds",
+    ),
+    "c17_ids_of_kind_in_unresolved": (
+        "table 'membership__engine__queue__waiters' column 'elem__eligible'",
+        "id 'b09' is no record_id of 'records__ward'",
+    ),
+    "c17_member_kind_outside_set": (
+        "table 'membership__engine__queue__waiters' column 'member__waiter__kind'",
+        "member kind 'ward' is not in references_kinds",
+    ),
+}
+
+_C17_INACTIVE_TARGET = _local(
+    _database_defect(
+        "c17_inactive_target",
+        (
+            "UPDATE records__ward SET active = false, deactivated_at = 40, "
+            "last_mutation_sim_time = 40 WHERE record_id = 'b02'",
+        ),
+    ),
+    "ward b02, which queue c02 references, is deactivated consistently; a "
+    "reference resolves whatever the target's active",
+)
+
+
+class TestC17:
+    """C17: every reference resolves to exactly one row of its target."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C17 passes on spanning: fixed, any-kind, ids_of_kind_in and member
+        references all resolve."""
+        _assert_passes_clean(base_fixtures["spanning"], "C17")
+
+    @pytest.mark.parametrize("name", sorted(_C17_MESSAGE_PARTS))
+    def test_variant_fails_naming_site(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each resolution defect fails C17 naming table, column, record and
+        reason."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C17", _C17_MESSAGE_PARTS[name]
+        )
+
+    def test_inactive_target_resolves(self, tmp_path: Path) -> None:
+        """A reference to a deactivated row resolves: C17, and the whole
+        procedure, pass."""
+        emit_dir = _write_variant(tmp_path, _C17_INACTIVE_TARGET)
+        _assert_passes_clean(emit_dir, "C17")
         assert _failed_checks(emit_dir) == frozenset()
+
+
+# ---------------------------------------------------------------------------
+# C18: lifecycle state
+# ---------------------------------------------------------------------------
+
+_C18_LIFECYCLE_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c18_run_negative": (
+        "table 'records__patient' record_id 'a01'",
+        "prop__run__care -1 is not >= 0",
+    ),
+    "c18_state_set_with_run_zero": (
+        "table 'records__patient' record_id 'a01'",
+        "prop__state__care 'waiting' is not NULL exactly when run is 0",
+    ),
+    "c18_entered_set_with_run_zero": (
+        "table 'records__patient' record_id 'a01'",
+        "prop__entered__care 0 is not NULL exactly when run is 0",
+    ),
+    "c18_state_not_a_state": (
+        "table 'records__patient' record_id 'a02'",
+        "prop__state__care 'triage' is not a state of 'care'",
+    ),
+    "c18_history_state_not_a_state": (
+        "record_id='a03'",
+        "sim_time=22",
+        "'triage' is not a state of 'care'",
+    ),
+    "c18_role_lifecycle_not_run": (
+        "table 'membership__patient__roles__bound' record_id 'a03'",
+        "lifecycle not run by owner",
+    ),
+    "c18_role_run_out_of_bounds": (
+        "table 'membership__patient__roles__output' record_id 'a02'",
+        "run 2 outside 1..1",
+    ),
+}
+
+_C18_DECISION_REASONS: dict[str, str] = {
+    "c18_decision_subject_not_a_type": "subject is not a type",
+    "c18_decision_subject_row_absent": "subject row absent",
+    "c18_decision_lifecycle_not_run": "lifecycle not run by subject",
+    "c18_decision_run_out_of_bounds": "run 3 outside 1..2",
+}
+
+
+class TestC18:
+    """C18: lifecycle run/state/entered, history states, role bindings and
+    engine decision rows are consistent with the lifecycle registry."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C18 passes on spanning (a01's run 0 with NULL state and entered)."""
+        _assert_passes_clean(base_fixtures["spanning"], "C18")
+
+    @pytest.mark.parametrize("name", sorted(_C18_LIFECYCLE_MESSAGE_PARTS))
+    def test_lifecycle_clause_fails(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each per-type lifecycle clause fails C18 naming table and record."""
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C18",
+            _C18_LIFECYCLE_MESSAGE_PARTS[name],
+        )
+
+    @pytest.mark.parametrize("name", sorted(_C18_DECISION_REASONS))
+    def test_decision_row_fails_with_reason(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each of the four decision-row rows fails C18 with its reason."""
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C18",
+            (
+                "table 'records__engine__decision' record_id 'd01'",
+                _C18_DECISION_REASONS[name],
+            ),
+        )
+
+    def test_decision_column_missing_fails(
+        self, base_fixtures: dict[str, Path]
+    ) -> None:
+        """An engine table lacking prop__run fails C18 naming table and column."""
+        name = "c18_decision_column_missing"
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C18",
+            ("table 'records__engine__decision'", "lacks column 'prop__run'"),
+        )
+
+    def test_no_engine_tables_passes_without_skip(self, emit_dir: Path) -> None:
+        """The minimal emit (no engine tables) passes C18 with no skip."""
+        _assert_passes_clean(emit_dir, "C18")
+
+
+# ---------------------------------------------------------------------------
+# C19: origin and links
+# ---------------------------------------------------------------------------
+
+_C19_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c19_unknown_origin": (
+        "table 'records__patient' column 'origin' record_id 'a02'",
+        "'generated:triage' is not a key of type 'patient''s origins",
+    ),
+    "c19_link_null_on_declaring_entry": (
+        "table 'records__patient' record_id 'a04'",
+        "prop__mother None",
+    ),
+    "c19_link_set_elsewhere": (
+        "table 'records__patient' record_id 'a03'",
+        "prop__mother 'a02'",
+    ),
+    "c19_origin_number_null_off_listed": (
+        "table 'records__patient' record_id 'a02'",
+        "origin_number None is not NULL exactly on a listed row",
+    ),
+    "c19_origin_number_set_on_listed": (
+        "table 'records__patient' record_id 'a01'",
+        "origin_number 0 is not NULL exactly on a listed row",
+    ),
+    "c19_duplicate_origin_number": (
+        "table 'records__patient'",
+        "2 rows of origin 'generated:intake' share",
+    ),
+    "c19_engine_row_origin_not_engine": (
+        "table 'records__engine__decision' column 'origin' record_id 'd01'",
+        "origin is 'listed', not 'engine'",
+    ),
+}
+
+
+class TestC19:
+    """C19: origin keys, link columns and origin_number agree with origins."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C19 passes on spanning (listed, generated, arrival, made_by and
+        engine rows)."""
+        _assert_passes_clean(base_fixtures["spanning"], "C19")
+
+    @pytest.mark.parametrize("name", sorted(_C19_MESSAGE_PARTS))
+    def test_variant_fails_naming_row(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each origin defect fails C19 naming table and row."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C19", _C19_MESSAGE_PARTS[name]
+        )
+
+
+# ---------------------------------------------------------------------------
+# C20: join order
+# ---------------------------------------------------------------------------
+
+_C20_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c20_join_index_gap": (
+        "table 'membership__ward__capacity__holders' record_id 'b01'",
+        "join_index 2 at position 1",
+    ),
+    "c20_join_index_repeat": (
+        "table 'membership__ward__capacity__holders' record_id 'b01'",
+        "join_index 0 at position 1",
+    ),
+    "c20_joined_time_decreases": (
+        "table 'membership__ward__capacity__holders' record_id 'b01'",
+        "joined_sim_time 10 at join_index 1",
+        "decreases from 15",
+    ),
+}
+
+
+class TestC20:
+    """C20: join_index is dense from 0 and joined_sim_time never decreases."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C20 passes on spanning (holders joining at one instant)."""
+        _assert_passes_clean(base_fixtures["spanning"], "C20")
+
+    @pytest.mark.parametrize("name", sorted(_C20_MESSAGE_PARTS))
+    def test_variant_fails_naming_owner(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """A gap, a repeat or a decreasing join time fails C20 naming table
+        and owning record."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C20", _C20_MESSAGE_PARTS[name]
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -590,7 +850,7 @@ _CATALOG_ABSENT: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
             "C2",
             "C9",
         ),
-        ("C6", "C7", "C10", "C11", "C13"),
+        ("C6", "C7", "C10", "C11", "C13", "C17", "C18", "C19"),
     ),
     "records__engine__queue": (
         _local(
@@ -600,7 +860,19 @@ _CATALOG_ABSENT: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
             "the sidecar names records__engine__queue; the catalog lacks it",
             "C2",
         ),
-        ("C6", "C7", "C11", "C13", "C16"),
+        ("C6", "C7", "C11", "C13", "C16", "C17", "C19"),
+    ),
+    "membership__ward__capacity__holders": (
+        _local(
+            _database_defect(
+                "probe_holders_absent",
+                ('DROP TABLE "membership__ward__capacity__holders"',),
+            ),
+            "the sidecar names membership__ward__capacity__holders; the catalog "
+            "lacks it",
+            "C2",
+        ),
+        ("C10", "C17", "C20"),
     ),
 }
 

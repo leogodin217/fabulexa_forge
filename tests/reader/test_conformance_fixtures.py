@@ -15,6 +15,7 @@ from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.reader import conformance, open_emit
 
 from ._spanning_variants import SPANNING_VARIANTS
+from .test_conformance_structural import _VALIDATE_IDS
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,6 +38,13 @@ class TestSpanningConformance:
         failing = [r for r in report.results if not r.passed or r.messages]
         assert report.ok
         assert failing == []
+
+    def test_report_spans_c1_to_c20(self, base_fixtures: dict[str, Path]) -> None:
+        """validate(spanning) reports exactly C1..C13 then C15..C20, all passed."""
+        with open_emit(base_fixtures["spanning"]) as emit:
+            report = conformance.validate(emit)
+        assert tuple(r.check for r in report.results) == _VALIDATE_IDS
+        assert all(r.passed for r in report.results)
 
 
 @pytest.mark.parametrize("variant", SPANNING_VARIANTS, ids=_variant_id)

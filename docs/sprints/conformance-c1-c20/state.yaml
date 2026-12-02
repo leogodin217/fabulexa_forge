@@ -2,7 +2,7 @@ sprint: conformance-c1-c20
 parent_branch: base-format-15
 baseline_sha: f7102a53eba13529b9c9b844e5220884962c5c27
 started: 2026-12-01
-current_phase: 2
+current_phase: 3
 capabilities:
   - conformance: [c1-c13-c15-c20, c12-registry-consistency, c17-reference-resolution, c18-lifecycle-state, c19-origin-and-links, c20-join-order]
   - test-infrastructure: [spanning-fixture-live-input, spanning-negative-variants, conformance-ledger-area-emptied]
@@ -55,7 +55,7 @@ phases:
           - "tests/test_cli.py"
           - "tests/port_ledger.yaml"
   2:
-    status: pending
+    status: complete
     name: "New checks C12, C17-C20"
     demo: "docs/sprints/conformance-c1-c20/demos/phase_2_new_checks.py"
     steps:

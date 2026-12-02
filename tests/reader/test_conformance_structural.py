@@ -1,7 +1,7 @@
 """Tests for the conformance framework and the structural checks.
 
-C1, C2, C3, C4, C5, C8, C13's structural clauses, C15, `run_check` and
-`validate`, judged on the spanning positive fixture and its negative variants
+C1, C2, C3, C4, C5, C8, C12, C13's structural clauses, C15, `run_check`
+and `validate`, judged on the spanning positive fixture and its negative variants
 (the session-scoped `base_fixtures` mapping). A clause no `SPANNING_VARIANTS`
 entry breaks is exercised by a local `SpanningVariant` of the same spanning
 fixture, built into `tmp_path`; the pure column-list helpers
@@ -66,11 +66,16 @@ _VALIDATE_IDS = (
     "C9",
     "C10",
     "C11",
+    "C12",
     "C13",
     "C15",
     "C16",
+    "C17",
+    "C18",
+    "C19",
+    "C20",
 )
-"""The check ids `validate` returns, in order."""
+"""The check ids `validate` returns, in order: C1 to C13, then C15 to C20."""
 
 
 def _check(emit_dir: Path, check_id: str) -> CheckResult:
@@ -685,6 +690,110 @@ class TestC5DuplicatedRoleColumnInPropertyBlock:
 
 
 # ---------------------------------------------------------------------------
+# C12: registry consistency
+# ---------------------------------------------------------------------------
+
+_C12_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c12_role_out_of_enum": ("type 'ward'", "role 'bridge' is outside"),
+    "c12_lifecycle_column_missing": (
+        "type 'patient' table 'records__patient'",
+        "lacks column 'prop__entered__care'",
+        "lifecycle_entered",
+    ),
+    "c12_lifecycle_subject_mismatch": (
+        "lifecycle 'care'",
+        "subject 'ward' is not a type whose lifecycles name it",
+    ),
+    "c12_origin_positions_not_dense": (
+        "type 'patient'",
+        "origin positions [0, 1, 3, 5] are not 0..3",
+    ),
+    "c12_origin_parent_not_a_type": (
+        "type 'patient'",
+        "parent 'nurse' is not a type",
+    ),
+    "c12_link_references_wrong_kind": (
+        "type 'patient'",
+        "link column 'prop__mother' references 'patient'",
+        "parent 'ward'",
+    ),
+    "c12_link_not_engine_written": (
+        "type 'patient' table 'records__patient' column 'prop__mother'",
+        "expected 'parent_link'",
+    ),
+    "c12_capacity_block_missing": (
+        "type 'ward' table 'records__ward'",
+        "lacks column 'prop__capacity__retiring'",
+        "capacity",
+    ),
+    "c12_collections_out_of_order": ("type 'patient'", "collections", "in order"),
+    "c12_collection_missing_engine_written": (
+        "type 'patient'",
+        "'membership__patient__roles__bound' engine_written is None",
+        "expected 'roles'",
+    ),
+    "c12_stray_engine_written": (
+        "type 'ward' table 'records__ward' column 'prop__name'",
+        "no engine-written column",
+    ),
+    "c12_author_property_with_double_underscore": (
+        "type 'ward' table 'records__ward' column 'prop__bed__count'",
+        "contains '__'",
+    ),
+    "c12_initial_state_not_a_state": (
+        "lifecycle 'care'",
+        "initial_state 'triage' is not one of its states",
+    ),
+    "c12_duplicate_state_names": (
+        "lifecycle 'care'",
+        "state names ['discharged'] are not distinct",
+    ),
+    "c12_deactivates_record_on_non_terminal": (
+        "lifecycle 'care'",
+        "state 'waiting'",
+        "present exactly on terminal states",
+    ),
+    "c12_state_domain_out_of_order": (
+        "lifecycle 'care'",
+        "enum_domains['patient']['state__care']",
+        "in order",
+    ),
+    "c12_engine_kind_engine_written": (
+        "engine kind 'engine__queue'",
+        "column 'prop__serves' carries engine_written",
+    ),
+}
+
+
+class TestC12:
+    """C12: the vendored registry-consistency procedure, from the sidecar alone."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C12 passes on the spanning fixture with no message and no skip."""
+        result = _check(base_fixtures["spanning"], "C12")
+        assert result.passed is True
+        assert result.messages == ()
+        assert result.skips == ()
+
+    def test_every_c12_variant_is_covered(self) -> None:
+        """Every C12 variant of SPANNING_VARIANTS has a message expectation."""
+        names = {
+            v.defect.name for v in SPANNING_VARIANTS if v.defect.name.startswith("c12_")
+        }
+        assert names == set(_C12_MESSAGE_PARTS)
+
+    @pytest.mark.parametrize("name", sorted(_C12_MESSAGE_PARTS))
+    def test_variant_fails_naming_site_and_clause(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each C12 variant fails C12 with a message naming the type, lifecycle
+        or engine kind and the clause it breaks."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C12", _C12_MESSAGE_PARTS[name]
+        )
+
+
+# ---------------------------------------------------------------------------
 # C13 structural clauses
 # ---------------------------------------------------------------------------
 
@@ -944,6 +1053,15 @@ class TestValidate:
             report = validate(emit)
         assert tuple(r.check for r in report.results) == _VALIDATE_IDS
 
+    def test_returns_nineteen_results_c1_to_c20_without_c14(
+        self, base_fixtures: dict[str, Path]
+    ) -> None:
+        """validate returns nineteen results: C1 to C13, then C15 to C20."""
+        with open_emit(base_fixtures["spanning"]) as emit:
+            ids = [r.check for r in validate(emit).results]
+        assert len(ids) == 19
+        assert ids == [f"C{n}" for n in range(1, 21) if n != 14]
+
     def test_spanning_is_ok(self, base_fixtures: dict[str, Path]) -> None:
         """The spanning fixture's report is ok."""
         with open_emit(base_fixtures["spanning"]) as emit:
@@ -978,7 +1096,13 @@ class TestRunCheck:
                 run_check(emit, check_id)
 
     @pytest.mark.parametrize(
-        "name", ["spanning", "c2_phantom_column", "c4_history_column_type"]
+        "name",
+        [
+            "spanning",
+            "c2_phantom_column",
+            "c4_history_column_type",
+            "c12_lifecycle_column_missing",
+        ],
     )
     def test_matches_validate(self, name: str, base_fixtures: dict[str, Path]) -> None:
         """Each check run alone returns exactly the result validate reports."""
