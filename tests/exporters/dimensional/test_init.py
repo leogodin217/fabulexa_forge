@@ -616,6 +616,48 @@ def test_membership_reference_field_offers_one_fk_per_dimension_kind(
     ]
 
 
+def test_candidate_into_an_engine_kind_names_its_table_by_placeholder(
+    tmp_path: Path,
+) -> None:
+    """Claim 61: a candidate into a dimension-role engine kind (`engine__zone`)
+    names its target by the placeholder `<name of the engine__zone table>`,
+    the engine kind's stub name being the author's."""
+    write_emit(
+        tmp_path,
+        types=(),
+        engine_kinds=(
+            EngineKindDecl(
+                name="engine__slot",
+                role="fact",
+                description="A slot holding occupants",
+                columns=(),
+                element_columns={
+                    "slots": member_columns("occupant", ("engine__zone",))
+                },
+            ),
+            EngineKindDecl(
+                name="engine__zone",
+                role="dimension",
+                description="A zone",
+                columns=(),
+            ),
+        ),
+        rows={},
+    )
+    stub = stub_of_kind(propose(tmp_path), "engine__slot")
+    assert candidates(stub.lines) == [
+        {
+            "name": "occupant_engine__zone_id",
+            "fk": {
+                "to": "<name of the engine__zone table>",
+                "via": "membership",
+                "property": "slots",
+                "member_field": "occupant",
+            },
+        },
+    ]
+
+
 @pytest.mark.parametrize("kind", ["customer", "courier", "depot", "engine__queue"])
 def test_type2_stub_carries_no_edge_candidate(spanning_text: str, kind: str) -> None:
     """Claim 62: a type-2 stub carries no candidate, though `courier` has the
@@ -635,7 +677,9 @@ def test_every_candidate_parses_and_carries_no_target_key(
     text: str = request.getfixturevalue(text_fixture)
     lines = text.splitlines()
     found = candidates(lines)
-    assert len(found) == sum(_CANDIDATE_TAIL in line for line in lines) > 0
+    tail_count = sum(_CANDIDATE_TAIL in line for line in lines)
+    assert len(found) == tail_count
+    assert tail_count > 0
     assert all("target_key" not in str(candidate) for candidate in found)
 
 
