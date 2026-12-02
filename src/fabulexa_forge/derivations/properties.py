@@ -5,7 +5,9 @@ Both the row-state-events fold and the state-at derivation reconstruct a kind's
 after-image from the same sidecar-declared classes: history-tracked properties (the
 `is True` convention) versus current-value properties, and the optional
 `presentation_id` surrogate. This module is the single implementation both derivations
-call, so the classification rule never drifts between them.
+call, so the classification rule never drifts between them. It also holds the
+history as-of join and the any-kind `<kind>:<id>` history-value split the
+point-in-time reconstructions share.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors, and
 stdlib. Never imports exporters.* or config.
@@ -189,3 +191,24 @@ def build_history_asof_join(
     )
     value_expr = f'CAST("{alias}"."value" AS VARCHAR)'
     return join_sql, value_expr
+
+
+def split_any_kind_history_value(value_expr: str) -> tuple[str, str]:
+    """Split a tracked any-kind reference's history value into kind and id.
+
+    The contract's `<kind>:<id>` form, split at the first colon (a kind never
+    contains one). Shared by the truncated tape and the SCD-2 per-version read
+    so the split cannot drift.
+
+    Args:
+        value_expr: A VARCHAR SQL expression holding the history value.
+
+    Returns:
+        (kind_expr, id_expr): VARCHAR SQL expressions — the text before and
+        after the first colon; both NULL when the value is NULL or holds no
+        colon.
+    """
+    colon = f"STRPOS({value_expr}, ':')"
+    kind_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, 1, {colon} - 1) END"
+    id_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, {colon} + 1) END"
+    return kind_expr, id_expr

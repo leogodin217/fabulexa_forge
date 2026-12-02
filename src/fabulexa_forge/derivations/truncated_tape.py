@@ -31,7 +31,10 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import ColumnSpec, TableSpec
 
 from fabulexa_forge._sql import _sql_literal, is_recognized_sql_type
-from fabulexa_forge.derivations.properties import build_history_asof_join
+from fabulexa_forge.derivations.properties import (
+    build_history_asof_join,
+    split_any_kind_history_value,
+)
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.sidecar import Sidecar
 from fabulexa_forge.reader.slice_only import is_slice_only
@@ -175,7 +178,6 @@ def _build_recorded_trail(
     fork_path: str,
     kind: str,
     at_sim_time: int,
-    has_history: bool,
 ) -> tuple[str, str]:
     """Build the `last_mutation_sim_time` recorded-trail JOIN and expression.
 
@@ -183,33 +185,22 @@ def _build_recorded_trail(
     <= T across every tracked property, deactivated_at when <= T) — the last
     recorded content change at T, never the physical last_mutation_sim_time
     (whose advances need not leave history — a high-water mark only).
-    Membership activity is deliberately not a component. An emit whose
-    sidecar declares no `history` table has no tracked history to read: the
-    trail is then greatest(created_sim_time, deactivated_at when <= T) and
-    no join is composed. The history read is schema-qualified
-    (`main."history"`) and binds physical — unqualified it would bind the
-    `"history"` CTE under the base_relations shadow wrap, a CTE-to-CTE edge
-    (see _build_ref_index_join); the inline `sim_time <= T` predicate makes
-    the physical read equal to the truncated one.
+    Membership activity is deliberately not a component. The history read
+    is schema-qualified (`main."history"`) and binds physical — unqualified
+    it would bind the `"history"` CTE under the base_relations shadow wrap,
+    a CTE-to-CTE edge (see _build_ref_index_join); the inline `sim_time <= T`
+    predicate makes the physical read equal to the truncated one.
 
     Args:
         fork_path: The sole branch fork_path.
         kind: The record kind.
         at_sim_time: The inclusive truncation position T (ns).
-        has_history: Whether the sidecar declares the `history` table.
 
     Returns:
         A 2-tuple (join_sql, value_expr): the LEFT JOIN supplying the
-        record's latest at-or-before-T history sim_time (empty when there is
-        no history table), and the GREATEST(...) SELECT expression.
+        record's latest at-or-before-T history sim_time, and the
+        GREATEST(...) SELECT expression.
     """
-    deactivated_component = (
-        'CASE WHEN "_rec"."deactivated_at" IS NOT NULL'
-        f' AND "_rec"."deactivated_at" <= {at_sim_time}'
-        ' THEN "_rec"."deactivated_at" ELSE NULL END'
-    )
-    if not has_history:
-        return "", f'GREATEST("_rec"."created_sim_time", {deactivated_component})'
     fp_lit = _sql_literal(fork_path)
     kind_lit = _sql_literal(kind)
     join_sql = (
@@ -222,14 +213,17 @@ def _build_recorded_trail(
     )
     value_expr = (
         'GREATEST("_rec"."created_sim_time", "_trail"."max_sim_time",'
-        f" {deactivated_component})"
+        ' CASE WHEN "_rec"."deactivated_at" IS NOT NULL'
+        f' AND "_rec"."deactivated_at" <= {at_sim_time}'
+        ' THEN "_rec"."deactivated_at" ELSE NULL END)'
     )
     return join_sql, value_expr
 
 
 def _try_cast_expr(value_expr: str, sql_type: str) -> str:
     """TRY_CAST an expression (a reconstructed VARCHAR history value, or the
-    literal NULL of an absent-target ref_index__ column) to a declared type.
+    literal NULL of an any-kind ref_index__ column whose references_kinds is
+    empty) to a declared type.
 
     Gates sql_type through the shared type allow-list
     (`_sql.is_recognized_sql_type` — the same gate `render_typed_literal`
@@ -259,22 +253,23 @@ def _try_cast_expr(value_expr: str, sql_type: str) -> str:
 def _build_ref_index_join(
     fork_path: str,
     target_kind: str,
-    prop: str,
+    alias: str,
     value_expr: str,
+    kind_expr: str | None,
     at_sim_time: int,
-) -> tuple[str, str]:
-    """Build the `ref_index__<prop>` re-derivation JOIN and expression.
+) -> str:
+    """Build one LEFT JOIN of a reference onto a target kind's truncated spine.
 
     Resolves the reconstructed prop__<prop> value against the *truncated*
     target spine — records__<target_kind> filtered to fork_path and
     created_sim_time <= T inline (the one-consistent-truncated-world rule;
     the read carries its inline truncation predicate rather than depending
-    on any external binding) — projecting the matched row's record_index. A
-    LEFT JOIN: NULL beside a NULL reference, and NULL beside a verbatim
-    non-NULL reference that resolves to no truncated spine row (dangling,
-    mispointed, or naming a record created after T). The caller has already
-    verified records__<target_kind> is present in the sidecar; on absence
-    it projects a typed NULL instead of calling here.
+    on any external binding). A LEFT JOIN: no match beside a NULL reference,
+    and none beside a verbatim non-NULL reference that resolves to no
+    truncated spine row (dangling, mispointed, or naming a record created
+    after T). For an any-kind reference the join is further conditioned on
+    the row's kind expression naming target_kind, so of the column's
+    per-kind joins at most the one the row names matches.
 
     The spine read is schema-qualified (`main."records__<target_kind>"`)
     and binds physical, self- and cross-kind targets alike — see
@@ -286,28 +281,86 @@ def _build_ref_index_join(
 
     Args:
         fork_path: The sole branch fork_path.
-        target_kind: The referenced record kind (the sibling prop__<prop>
-            column's sidecar `references` value).
-        prop: The reference property's bare name (used only to build a
-            unique JOIN alias).
+        target_kind: The referenced record kind.
+        alias: The join's SQL alias; unique within the enclosing SELECT.
         value_expr: The reconstructed prop__<prop> SQL expression (the
             reference's as-of record_id, or NULL).
+        kind_expr: The row's reconstructed ref_kind__<prop> SQL expression
+            for an any-kind reference; None for a fixed one.
         at_sim_time: The inclusive truncation position T (ns).
 
     Returns:
-        A 2-tuple (join_sql, ref_expr): the LEFT JOIN clause and the
-        `ref_index__<prop>` SELECT expression (the matched row's
-        record_index, or NULL).
+        The LEFT JOIN clause (leading space, bound to alias).
     """
     fp_lit = _sql_literal(fork_path)
-    alias = f"_ref_{prop}"
-    join_sql = (
+    kind_predicate = (
+        "" if kind_expr is None else f" AND {kind_expr} = {_sql_literal(target_kind)}"
+    )
+    return (
         f' LEFT JOIN main."records__{target_kind}" AS "{alias}"'
-        f' ON "{alias}"."record_id" = {value_expr}'
+        f' ON "{alias}"."record_id" = {value_expr}{kind_predicate}'
         f' AND "{alias}"."fork_path" = {fp_lit}'
         f' AND "{alias}"."created_sim_time" <= {at_sim_time}'
     )
-    return join_sql, f'"{alias}"."record_index"'
+
+
+def _build_ref_index(
+    fork_path: str,
+    prop: str,
+    prop_col: ColumnSpec,
+    index_type: str,
+    value_expr: str,
+    kind_expr: str | None,
+    at_sim_time: int,
+) -> tuple[list[str], str]:
+    """Build the `ref_index__<prop>` re-derivation JOINs and expression.
+
+    A fixed reference joins its one `references` kind. An any-kind reference
+    joins each kind of its `references_kinds`, each conditioned on the row's
+    kind, and takes the matched row's record_index from the one that
+    matches; an empty `references_kinds` gives a typed NULL and no join.
+    Every kind a reference names has a records table in every emit
+    (contract § Required tables, § References), so each join binds.
+
+    Args:
+        fork_path: The sole branch fork_path.
+        prop: The reference property's bare name (builds unique JOIN aliases).
+        prop_col: The sibling prop__<prop> column's sidecar entry.
+        index_type: The ref_index__<prop> column's sidecar-declared type.
+        value_expr: The reconstructed prop__<prop> SQL expression.
+        kind_expr: The reconstructed ref_kind__<prop> SQL expression for an
+            any-kind reference; None for a fixed one.
+        at_sim_time: The inclusive truncation position T (ns).
+
+    Returns:
+        A 2-tuple (join_sqls, ref_expr): the LEFT JOIN clauses and the
+        `ref_index__<prop>` SELECT expression (the matched row's
+        record_index, or NULL).
+
+    Raises:
+        ExportError: index_type is not a recognized DuckDB type.
+    """
+    if kind_expr is None:
+        target_kind = prop_col.references
+        assert target_kind is not None  # C1: a fixed ref_index__ sibling implies one
+        alias = f"_ref_{prop}"
+        join_sql = _build_ref_index_join(
+            fork_path, target_kind, alias, value_expr, None, at_sim_time
+        )
+        return [join_sql], f'"{alias}"."record_index"'
+    kinds = prop_col.references_kinds
+    assert kinds is not None  # C1: an any-kind reference carries references_kinds
+    if not kinds:
+        return [], _try_cast_expr("NULL", index_type)
+    aliases = [f"_ref_{prop}__{target_kind}" for target_kind in kinds]
+    join_sqls = [
+        _build_ref_index_join(
+            fork_path, target_kind, alias, value_expr, kind_expr, at_sim_time
+        )
+        for target_kind, alias in zip(kinds, aliases, strict=True)
+    ]
+    matched = ", ".join(f'"{alias}"."record_index"' for alias in aliases)
+    return join_sqls, f"COALESCE({matched})"
 
 
 def build_truncated_records_sql(
@@ -333,23 +386,24 @@ def build_truncated_records_sql(
     tracked reconstructed as of T and TRY_CAST back to the column's
     sidecar-declared type (the codec round-trip; NULL where a corrupted
     history value does not parse as the declared type — a cast never errors,
-    the totality invariant); each
-    ref_index__<name> re-derived from the reconstructed prop__<name> via the
-    target kind's truncated spine (the one-consistent-truncated-world rule):
-    NULL beside a NULL reference, and NULL beside a verbatim non-NULL
-    reference that resolves to no truncated spine row (dangling, mispointed,
-    or naming a record created after T). When records__<target_kind> is
-    absent from the sidecar entirely (contract-legal: an emit with no
-    records of that kind in the slice MAY omit the table), the column is
-    projected as a typed NULL with no JOIN — the base layer's no-dangling-
-    references guarantee means every reference to an absent kind is NULL,
-    so this renders exactly what a producer slicing at T would have
-    emitted. Every base-table read is schema-qualified and binds physical —
-    the `main."records__<kind>"` self-read (see build_truncated_history_sql
-    for why), and every cross-kind spine and history read too (see
-    _build_ref_index_join: an unqualified cross-read would bind a sibling
-    CTE under the base_relations shadow wrap, and a kind-reference cycle
-    would become a circular CTE graph).
+    the totality invariant). An any-kind reference's ref_kind__<p> is
+    verbatim beside a constant or slice_only sibling; beside a tracked one
+    the as-of `<kind>:<id>` history value is split at its first colon
+    (split_any_kind_history_value) into ref_kind__<p> (the kind) and
+    prop__<p> (the id, TRY_CAST) — all three NULL for a NULL value or one
+    with no colon. Each ref_index__<name> is re-derived from the
+    reconstructed reference via the truncated spine of its target kind (the
+    one-consistent-truncated-world rule) — the sibling's `references` kind,
+    or for an any-kind reference the kind the row's ref_kind__<name> names
+    among its `references_kinds` (a typed NULL when that list is empty):
+    NULL beside a NULL reference, and NULL beside a non-NULL reference that
+    resolves to no truncated spine row (dangling, mispointed, or naming a
+    record created after T). Every base-table read is schema-qualified and
+    binds physical — the `main."records__<kind>"` self-read (see
+    build_truncated_history_sql for why), and every cross-kind spine and
+    history read too (see _build_ref_index_join: an unqualified cross-read
+    would bind a sibling CTE under the base_relations shadow wrap, and a
+    kind-reference cycle would become a circular CTE graph).
 
     Args:
         sidecar: The open emit's sidecar.
@@ -364,7 +418,8 @@ def build_truncated_records_sql(
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
-        ExportError: A prop__ column declares an unrecognized SQL type.
+        ExportError: A prop__ or ref_index__ column declares an unrecognized
+            SQL type.
     """
     table_name = f"records__{kind}"
     cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
@@ -373,7 +428,8 @@ def build_truncated_records_sql(
     select_parts: list[str] = []
     joins: list[str] = []
     prop_value_exprs: dict[str, str] = {}
-    prop_cols: dict[str, "ColumnSpec"] = {}
+    prop_kind_exprs: dict[str, str] = {}
+    prop_cols: dict[str, ColumnSpec] = {}
 
     for col in cols:
         name = col.name
@@ -388,37 +444,30 @@ def build_truncated_records_sql(
         elif name == "deactivated_at":
             select_parts.append(_render_deactivated_at_expr(at_sim_time))
         elif name == "last_mutation_sim_time":
-            join_sql, trail_expr = _build_recorded_trail(
-                fork_path,
-                kind,
-                at_sim_time,
-                any(t.category == "fixed" for t in sidecar.tables()),
-            )
+            join_sql, trail_expr = _build_recorded_trail(fork_path, kind, at_sim_time)
             joins.append(join_sql)
             select_parts.append(f'{trail_expr} AS "last_mutation_sim_time"')
+        elif name.startswith("ref_kind__"):
+            prop = name[len("ref_kind__") :]
+            select_parts.append(f'{prop_kind_exprs[prop]} AS "{name}"')
         elif name.startswith("ref_index__"):
             prop = name[len("ref_index__") :]
-            target_kind = prop_cols[f"prop__{prop}"].references
-            assert target_kind is not None  # C1: a ref_index__ sibling implies one
-            if all(t.name != f"records__{target_kind}" for t in sidecar.tables()):
-                # Contract-legal absence: zero records of target_kind in the
-                # slice. No dangling references means every reference to it
-                # is NULL, so project the (correct) typed NULL directly
-                # rather than emit a JOIN naming a nonexistent table.
-                select_parts.append(f'{_try_cast_expr("NULL", col.type)} AS "{name}"')
-            else:
-                join_sql, ref_expr = _build_ref_index_join(
-                    fork_path,
-                    target_kind,
-                    prop,
-                    prop_value_exprs[prop],
-                    at_sim_time,
-                )
-                joins.append(join_sql)
-                select_parts.append(f'{ref_expr} AS "{name}"')
+            ref_joins, ref_expr = _build_ref_index(
+                fork_path,
+                prop,
+                prop_cols[prop],
+                col.type,
+                prop_value_exprs[prop],
+                prop_kind_exprs.get(prop),
+                at_sim_time,
+            )
+            joins.extend(ref_joins)
+            select_parts.append(f'{ref_expr} AS "{name}"')
         elif name.startswith("prop__"):
             prop = name[len("prop__") :]
-            prop_cols[name] = col
+            prop_cols[prop] = col
+            if col.references_kind_column is not None:
+                prop_kind_exprs[prop] = f'"_rec"."{col.references_kind_column}"'
             if is_slice_only(sidecar, kind, name):
                 # Dropped from the projection, but its value may still be
                 # needed to re-derive a ref_index__ sibling.
@@ -429,6 +478,9 @@ def build_truncated_records_sql(
                     fork_path, kind, prop, f"_h_{prop}", at_sim_time, inclusive=True
                 )
                 joins.append(join_sql)
+                if col.references_kind_column is not None:
+                    kind_expr, history_expr = split_any_kind_history_value(history_expr)
+                    prop_kind_exprs[prop] = kind_expr
                 cast_expr = _try_cast_expr(history_expr, col.type)
                 select_parts.append(f'{cast_expr} AS "{name}"')
                 prop_value_exprs[prop] = cast_expr

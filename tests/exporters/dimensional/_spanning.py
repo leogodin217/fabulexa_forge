@@ -23,11 +23,12 @@ UTC from 2024-01-01. Record ids, names and the rows that witness each input:
   `engine_written: booking_supply`; `booking__next_opening` moves 0 -> 60 at 50.
 - `order` (fact type; lifecycle `fulfilment`: `placed` initial, `dispatched`,
   `delivered` terminal; constant fixed references `customer` and `courier`):
-  o01 (`arrives:web` 0; k01, r01) placed 5, dispatched 30, delivered 60;
-  o02 (`arrives:phone` 0; k02, r01) placed 25, dispatched 30; o03
+  record_index follows creation order (o01 0, o03 1, o02 2). o01
+  (`arrives:web` 0; k01, r01) placed 5, dispatched 30, delivered 60; o03
   (`arrives:web` 1; k01, r02 — so couriers of both origins are named) is
   created at 20 before its lifecycle starts (state NULL, run 0) and placed at
-  50 — its first state interval has state NULL.
+  50 — its first state interval has state NULL; o02 (`arrives:phone` 0; k02,
+  r01) placed 25, dispatched 30.
 - `parcel` (fact type; origin `made_by:order.pack` with parent `order`, link
   `shipment`, a constant fixed reference to the fact-role `order`): p01
   (o01, number 0), p02 (o02, number 0), p03 (o01, number 1), all at 30.
@@ -372,26 +373,26 @@ def _spanning_records() -> dict[str, list[dict[str, object]]]:
                 ("r01", 0),
             ),
             _order_row(
-                structural_row("o02", 1, 25, 30, "arrives:phone", 0),
-                ("dispatched", 30),
-                ("k02", 1),
-                ("r01", 0),
-            ),
-            _order_row(
-                structural_row("o03", 2, 20, 50, "arrives:web", 1),
+                structural_row("o03", 1, 20, 50, "arrives:web", 1),
                 ("placed", 50),
                 ("k01", 0),
                 ("r02", 1),
             ),
+            _order_row(
+                structural_row("o02", 2, 25, 30, "arrives:phone", 0),
+                ("dispatched", 30),
+                ("k02", 1),
+                ("r01", 0),
+            ),
         ],
         "records__parcel": [
             _parcel_row("p01", 0, 0, ("o01", 0)),
-            _parcel_row("p02", 1, 0, ("o02", 1)),
+            _parcel_row("p02", 1, 0, ("o02", 2)),
             _parcel_row("p03", 2, 1, ("o01", 0)),
         ],
         "records__engine__decision": [
             _decision_row("x01", 0, 40, "loyalty", ("customer", "k01", 0)),
-            _decision_row("x02", 1, 50, "fulfilment", ("order", "o03", 2)),
+            _decision_row("x02", 1, 50, "fulfilment", ("order", "o03", 1)),
         ],
         "records__engine__queue": [
             _queue_row("q01", 0, 0, 0, "r01", None),
