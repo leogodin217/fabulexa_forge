@@ -311,7 +311,7 @@ class SourceWhereValueUncastable(ExportError):
 
 
 class BaseExcludeUnresolved(ExportError):
-    """A `base.exclude.kinds`/`base.exclude.tables` entry matches nothing base emits."""
+    """A `base.exclude` entry names no records kind."""
 
 
 class BaseRenameUnresolved(ExportError):

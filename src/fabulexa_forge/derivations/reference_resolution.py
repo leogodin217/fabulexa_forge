@@ -4,7 +4,9 @@ membership-edge.
 The reference graph is built from the sidecar's declared column attributes
 alone: one `ReferenceHop` per fixed reference column (`references`) and one per
 declared target kind of an any-kind reference column (`references_kinds`, its
-per-row kind in `ref_kind__<name>`). `resolve_reference_path` is the one
+per-row kind in `ref_kind__<name>`). `column_target_kinds` answers one
+referencing column's declared targets from the same attributes.
+`resolve_reference_path` is the one
 `ReferencePathResolvable` resolver every caller shares (fk, lookup, the
 slice-only hop check, windowing): an author hint validated hop by hop, or a
 search that must find exactly one path.
@@ -37,6 +39,12 @@ from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PRE
 
 #: The two fixed columns every reference-path derivation SELECT produces.
 REFERENCE_RESOLUTION_COLUMNS: tuple[str, ...] = ("record_id", "resolved")
+
+#: A membership reference field `<f>`'s column pair, `member__<f>__kind` and
+#: `member__<f>__id` (contract § Membership-category tables).
+_MEMBER_PREFIX = "member__"
+_MEMBER_ID_SUFFIX = "__id"
+_MEMBER_KIND_SUFFIX = "__kind"
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +160,49 @@ def build_reference_graph(sidecar: "Sidecar") -> Mapping[str, tuple[ReferenceHop
         if hops:
             graph[kind] = hops
     return graph
+
+
+def column_target_kinds(
+    sidecar: "Sidecar", table_name: str, column_name: str
+) -> tuple[str, ...] | None:
+    """The declared targets of a referencing column, from sidecar attributes
+    alone: `(references,)` for a fixed reference `prop__`; the
+    `references_kinds` list for an any-kind `prop__`; for a membership
+    `member__<f>__id`, its `member__<f>__kind` sibling's `references_kinds`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        table_name: A records or membership table.
+        column_name: A column of it.
+
+    Returns:
+        The kinds in declared order (possibly empty), or None when the column
+        is not a referencing column.
+
+    Raises:
+        TableNotFoundError: The table is not in the sidecar.
+    """
+    table = sidecar.table(table_name)
+    columns = {col.name: col for col in table.columns}
+    column = columns.get(column_name)
+    if column is None:
+        return None
+    if table.category == "records" and column_name.startswith(PROP_PREFIX):
+        if column.references is not None:
+            return (column.references,)
+        if column.references_kind_column is not None:
+            return column.references_kinds or ()
+        return None
+    if (
+        table.category == "membership"
+        and column_name.startswith(_MEMBER_PREFIX)
+        and column_name.endswith(_MEMBER_ID_SUFFIX)
+    ):
+        field = column_name[len(_MEMBER_PREFIX) : -len(_MEMBER_ID_SUFFIX)]
+        kind_column = columns.get(f"{_MEMBER_PREFIX}{field}{_MEMBER_KIND_SUFFIX}")
+        if kind_column is not None:
+            return kind_column.references_kinds or ()
+    return None
 
 
 def find_reference_paths(
@@ -508,8 +559,8 @@ def build_membership_edge_sql(
             renderer recognizes.
     """
     mem_table = membership.name
-    id_col = f"member__{member_field}__id"
-    kind_col = f"member__{member_field}__kind"
+    id_col = f"{_MEMBER_PREFIX}{member_field}{_MEMBER_ID_SUFFIX}"
+    kind_col = f"{_MEMBER_PREFIX}{member_field}{_MEMBER_KIND_SUFFIX}"
 
     col_types: dict[str, str] = {c.name: c.type for c in membership.columns}
     if id_col not in col_types:

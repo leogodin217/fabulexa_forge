@@ -77,6 +77,9 @@ def _records_table(
         _col("active", "BOOLEAN"),
         _col("deactivated_at", "BIGINT"),
         _col("last_mutation_sim_time", "BIGINT"),
+        _col("record_index", "BIGINT"),
+        _col("origin"),
+        _col("origin_number", "BIGINT"),
     ]
     cols += prop_cols
     return {
@@ -182,27 +185,6 @@ def test_identity_surface_explicit_record_index_stamped() -> None:
     """An explicit record_index election stamps identity_surface."""
     plan = _plan_with_election(_flat_ward_sidecar(), {"ward": "record_index"})
     assert plan.tables[0].identity_surface == "record_index"
-
-
-# ---------------------------------------------------------------------------
-# Target kind absent from the emit: skipped, renders verbatim
-# ---------------------------------------------------------------------------
-
-
-def test_reference_to_absent_target_skips_gate_renders_verbatim() -> None:
-    """A property whose target kind has no records table in the emit is
-    skipped — no ReferenceKey entry, no error, even
-    though the target kind is otherwise unresolvable."""
-    actor_table = _records_table(
-        "actor",
-        [
-            _reference_col("prop__ghost_id", "ghost"),
-            _col("ref_index__ghost_id", "BIGINT"),
-        ],
-    )
-    sidecar = _sidecar(tables=[actor_table])
-    plan = _plan_with_election(sidecar, None)
-    assert plan.tables[0].reference_keys == ()
 
 
 # ---------------------------------------------------------------------------

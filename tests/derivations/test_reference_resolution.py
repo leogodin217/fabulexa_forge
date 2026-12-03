@@ -17,6 +17,10 @@ Covers:
     absent member field → ExportError; a where_predicate column whose sidecar
     type passes a naive prefix test but fails the shared anchored grammar →
     ExportError. A missing membership table is `find_membership_table`'s case.
+  - column_target_kinds: a fixed reference's one kind, an any-kind
+    reference's `references_kinds` (empty included), a member id column's
+    `member__<f>__kind` list, None for any other column, from the sidecar
+    alone; an absent table raises TableNotFoundError.
 
 The graph emit (`_write_graph_emit`) declares `customer` (dimension type:
 `name`, and a fixed reference `favourite` to `order`), `order` (fact type:
@@ -53,11 +57,13 @@ from fabulexa_forge.derivations.reference_resolution import (
     build_membership_edge_sql,
     build_reference_graph,
     build_reference_path_sql,
+    column_target_kinds,
     find_reference_paths,
     resolve_path_hint,
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.sidecar import Sidecar
 
 if TYPE_CHECKING:
@@ -705,3 +711,62 @@ def test_build_membership_edge_sql_bad_member_field(tmp_path: Path) -> None:
             member_kind="person",
             where_predicate={},
         )
+
+
+# ---------------------------------------------------------------------------
+# column_target_kinds
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("table_name", "column_name", "expected"),
+    [
+        ("records__customer", "prop__favourite", ("order",)),
+        (f"records__{_DECISION}", "prop__subject", ("customer", "order")),
+        (f"records__{_DECISION}", "prop__idle", ()),
+        ("records__customer", "record_id", None),
+        ("records__customer", "prop__name", None),
+    ],
+)
+def test_column_target_kinds_records_columns(
+    graph_sidecar: Sidecar,
+    table_name: str,
+    column_name: str,
+    expected: tuple[str, ...] | None,
+) -> None:
+    """A fixed reference's one kind; an any-kind reference's `references_kinds`
+    in order, the empty list included; None for a non-referencing column."""
+    assert column_target_kinds(graph_sidecar, table_name, column_name) == expected
+
+
+def test_column_target_kinds_reads_no_data(graph_emit: Path) -> None:
+    """Answered from a sidecar whose `run.duckdb` is gone."""
+    (graph_emit / "run.duckdb").unlink()
+    sidecar = Sidecar.from_raw(
+        json.loads((graph_emit / "base.json").read_text(encoding="utf-8"))
+    )
+
+    assert column_target_kinds(sidecar, f"records__{_DECISION}", "prop__subject") == (
+        "customer",
+        "order",
+    )
+
+
+def test_column_target_kinds_member_id_column(tmp_path: Path) -> None:
+    """A membership `member__<f>__id` takes its `member__<f>__kind` sibling's
+    `references_kinds`; an element column is not a referencing column."""
+    _write_team_emit(tmp_path, [_member("person", "p001", "lead", 1)])
+    with open_emit(tmp_path) as emit:
+        sidecar = emit.sidecar
+
+    assert column_target_kinds(sidecar, _TEAM_MEMBERS, "member__player__id") == (
+        "other",
+        "person",
+    )
+    assert column_target_kinds(sidecar, _TEAM_MEMBERS, "elem__role") is None
+
+
+def test_column_target_kinds_absent_table_raises(graph_sidecar: Sidecar) -> None:
+    """An absent table raises TableNotFoundError."""
+    with pytest.raises(TableNotFoundError, match="records__nowhere"):
+        column_target_kinds(graph_sidecar, "records__nowhere", "prop__subject")

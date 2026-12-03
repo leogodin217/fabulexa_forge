@@ -28,6 +28,11 @@ Where the base-format contract forces a difference from the old fixtures:
   only).
 - Records tables are in kind-name order, so `build_multi_kind_base_emit`'s
   sidecar declares `doctor` before `patient`.
+
+`build_any_kind_reference_emit` has no `_base_fixtures.py` namesake: it is
+the any-kind reference scenario (`engine__queue`'s references over two
+declared types, one with an empty `references_kinds`), optionally with the
+`UNDECLARED_KIND_CELL` defect.
 """
 
 from __future__ import annotations
@@ -37,8 +42,10 @@ from typing import TYPE_CHECKING
 from _support.emit_rows import history_row, structural_row
 from _support.sidecar_builder import (
     Defect,
+    EngineKindDecl,
     OriginDecl,
     TypeDecl,
+    any_kind_reference_columns,
     key_space,
     partition_key,
     prop_column,
@@ -162,6 +169,7 @@ def _write(
     *,
     presentation_keys: Mapping[str, object] | None = None,
     defect: Defect | None = None,
+    engine_kinds: Sequence[EngineKindDecl] = (),
 ) -> Path:
     """Write the emit on the sliced trunk with the UTC anchor.
 
@@ -172,6 +180,7 @@ def _write(
         presentation_keys: The sidecar `presentation_keys` block, or None for
             none.
         defect: The one named defect of a corrupted shape, or None.
+        engine_kinds: The declared engine kinds.
 
     Returns:
         dest.
@@ -180,7 +189,13 @@ def _write(
     if presentation_keys is not None:
         extra["presentation_keys"] = presentation_keys
     write_emit(
-        dest, types=types, rows=rows, branches=_TRUNK, extra=extra, defect=defect
+        dest,
+        types=types,
+        engine_kinds=engine_kinds,
+        rows=rows,
+        branches=_TRUNK,
+        extra=extra,
+        defect=defect,
     )
     return dest
 
@@ -592,4 +607,122 @@ def build_multi_kind_base_emit(tmp_path: Path) -> Path:
         (_PATIENT, _DOCTOR),
         {"records__patient": [_patient_p001()], "history": _p001_status_history()},
         presentation_keys=PATIENT_COUNTER_KEYS,
+    )
+
+
+#: The any-kind scenario's engine kind: `engine__queue`, whose `head` the
+#: contract makes an any-kind reference (`engine__decision` would add C18's
+#: lifecycle-run clause, which needs lifecycles on both targets).
+QUEUE_KIND = "engine__queue"
+
+_CUSTOMER = _dimension("customer", presentation_id_type="VARCHAR")
+_ORDER = TypeDecl(
+    name="order", role="fact", origins=(_LISTED,), presentation_id_type="BIGINT"
+)
+_QUEUE = EngineKindDecl(
+    name=QUEUE_KIND,
+    role="dimension",
+    description="A queue whose head is a customer or an order",
+    columns=(
+        *any_kind_reference_columns(
+            "head",
+            ("customer", "order"),
+            history_tracked=False,
+            temporal_class="constant",
+        ),
+        *any_kind_reference_columns(
+            "idle", (), history_tracked=False, temporal_class="constant"
+        ),
+    ),
+)
+
+ANY_KIND_PRESENTATION_KEYS: dict[str, object] = {
+    "customer": {
+        "key": partition_key(key_space("counter", prefix="C", width=3, start=1))
+    },
+    "order": {"key": partition_key(key_space("counter", prefix="", width=4, start=1))},
+}
+"""Counter-class claims on `customer` (VARCHAR `C001`...) and `order` (BIGINT
+`5001`...), so either target can elect `presentation_id`."""
+
+
+def _queue(
+    record_id: str, record_index: int, head: tuple[str, str, int] | None
+) -> dict[str, object]:
+    """One queue created at 0; `head` is (kind, record_id, record_index)."""
+    kind, target_id, target_index = head if head is not None else (None, None, None)
+    return {
+        **structural_row(record_id, record_index, 0, 0, "engine", None),
+        "prop__head": target_id,
+        "ref_kind__head": kind,
+        "ref_index__head": target_index,
+        "prop__idle": None,
+        "ref_kind__idle": None,
+        "ref_index__idle": None,
+    }
+
+
+def _relabel_q02_head_kind(conn: duckdb.DuckDBPyConnection) -> None:
+    """Make queue q02's `ref_kind__head` name `widget`, a kind outside the
+    column's `references_kinds` (its id `o01` and index kept)."""
+    conn.execute(
+        f'UPDATE "records__{QUEUE_KIND}" SET "ref_kind__head" = \'widget\''
+        " WHERE \"record_id\" = 'q02'"
+    )
+
+
+UNDECLARED_KIND_CELL = Defect(
+    name="undeclared_kind_cell", database=_relabel_q02_head_kind
+)
+"""Queue q02's `ref_kind__head` names `widget`, outside the declared targets
+`customer` / `order` (C17); its id `o01` is kept."""
+
+
+def build_any_kind_reference_emit(
+    tmp_path: Path, *, defect: Defect | None = None
+) -> Path:
+    """Build the any-kind reference emit: two declared types and an engine
+    kind whose references span them.
+
+    - `customer` (VARCHAR `presentation_id`): k01 ("C001", index 0) created
+      at 0; k02 ("C002", index 1) created at 3*DAY.
+    - `order` (BIGINT `presentation_id`): o01 (5001, index 0) created at 0.
+    - `engine__queue`, every row created at 0, with the constant any-kind
+      `head` over `customer` / `order` and the any-kind `idle` whose
+      `references_kinds` is empty (NULL on every row):
+      q01 head customer k01; q02 head order o01; q03 head customer k02 (its
+      key NULL under a horizon at or before 3*DAY, resolved at the tape's
+      end); q04 no head.
+
+    Both types carry `ANY_KIND_PRESENTATION_KEYS`' claims.
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+        defect: The one named defect (`UNDECLARED_KIND_CELL`), or None.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    customers = [
+        _record("k01", 0, 0, 0, presentation_id="C001"),
+        _record("k02", 1, 3 * DAY_NS, 3 * DAY_NS, presentation_id="C002"),
+    ]
+    orders = [_record("o01", 0, 0, 0, presentation_id=5001)]
+    queues = [
+        _queue("q01", 0, ("customer", "k01", 0)),
+        _queue("q02", 1, ("order", "o01", 0)),
+        _queue("q03", 2, ("customer", "k02", 1)),
+        _queue("q04", 3, None),
+    ]
+    return _write(
+        tmp_path,
+        (_CUSTOMER, _ORDER),
+        {
+            "records__customer": customers,
+            "records__order": orders,
+            f"records__{QUEUE_KIND}": queues,
+        },
+        presentation_keys=ANY_KIND_PRESENTATION_KEYS,
+        defect=defect,
+        engine_kinds=(_QUEUE,),
     )

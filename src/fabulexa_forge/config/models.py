@@ -1601,14 +1601,14 @@ class BaseRenderDecl(StrictBaseModel):
 class BaseConfig(StrictBaseModel):
     """The base-mode section: presentation escape hatches plus an optional point-in-time slice."""  # noqa: E501
 
-    exclude: ExcludeDecl | None = None
-    """Kinds/output tables dropped before export. `kinds` names records kinds;
-    `tables` names base output table names."""
+    exclude: list[str] | None = None
+    """Kind names whose flat tables are not exported. Absent -> every kind."""
     rename: list[RenameEntry] | None = None
     """Per-table (`name`) / per-column (`columns`) overrides, keyed on the sidecar
-    `records__<kind>` name. `columns` keys are state-at column identities
-    (`record_id`, `presentation_id`, `created_sim_time`, `active`,
-    `deactivated_at`, `prop__<p>`). `table` targets disjoint."""
+    `records__<kind>` name. `columns` keys are contract column names
+    (`record_id`, `presentation_id`, lifecycle, `origin`, `origin_number`,
+    `prop__<p>`, `ref_kind__<p>`) and key identities (`record_index`,
+    `ref_index__<p>`). `table` targets disjoint."""
     render: list[BaseRenderDecl] | None = None
     """Per-table rendering elections; entries' `table` targets disjoint."""
     slice_at: int | None = None
@@ -1646,6 +1646,27 @@ class BaseConfig(StrictBaseModel):
         """
         if self.slice_at is not None and self.slice_at < 0:
             raise ValueError(f"base.slice_at must be non-negative; got {self.slice_at}")
+        return self
+
+    @model_validator(mode="after")
+    def exclude_shape(self) -> Self:
+        """A present `exclude` is a non-empty list of distinct, non-empty kind names.
+
+        Raises:
+            ValueError: `exclude` is empty, holds an empty string, or repeats a
+                name.
+        """
+        if self.exclude is None:
+            return self
+        if not self.exclude:
+            raise ValueError("base.exclude must not be empty when present")
+        if "" in self.exclude:
+            raise ValueError("base.exclude must not hold an empty kind name")
+        seen: set[str] = set()
+        for name in self.exclude:
+            if name in seen:
+                raise ValueError(f"base.exclude names {name!r} more than once")
+            seen.add(name)
         return self
 
     @model_validator(mode="after")

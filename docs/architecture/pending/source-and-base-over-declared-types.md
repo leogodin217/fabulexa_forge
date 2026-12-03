@@ -295,8 +295,10 @@ rule** covers every referencing column and the event log's `item_id`:
 | no target (`references_kinds: []`) | `VARCHAR`; every value renders verbatim (no surface to translate to). On a conformant emit every value is `NULL`, since no rule can fill the column |
 
 A row whose kind column names a kind outside the declared targets (a corrupted cell)
-renders its id verbatim, untranslated — the label render's identity fall-through
-applied to identity; the render never errors on it. The no-target row is the same
+renders its id verbatim, untranslated, when the column is `VARCHAR` — the label
+render's identity fall-through applied to identity — and `NULL` when the column's
+plan-fixed type cannot hold it (its key is `NULL` and its kind column still names
+the undeclared kind); the render never errors on it. The no-target row is the same
 rule: with no declared target, every non-`NULL` value names a kind outside the set.
 
 **Decision 4: declared targets, one type rule.** The junction member's old admitted
@@ -1585,7 +1587,7 @@ Every rule above that a test can decide.
 9. `column_target_kinds` returns `(references,)` for a fixed reference, the `references_kinds` list (empty included) for an any-kind one, the `member__<f>__kind` list for a member id column, and None for a non-referencing column, reading no data.
 10. A junction member column whose declared targets elect one surface type renders that type; mixed surface types render `VARCHAR` with `record_index` digit-rendered.
 11. A referencing column with no declared target renders `VARCHAR`, each value verbatim (`NULL` on a conformant emit).
-12. A row naming a kind outside the declared targets renders its id verbatim and does not error.
+12. A row naming a kind outside the declared targets renders its id verbatim when the column is `VARCHAR` and `NULL` when the column's plan-fixed type cannot hold it, and does not error.
 13. The event log's `item_id` follows the same rendered-type rule.
 
 **Source columns (§ Source: presenting the contract-added columns)**
@@ -1655,9 +1657,9 @@ Every rule above that a test can decide.
 58. An any-kind reference ships `prop__<p>`, `ref_kind__<p>`, `<p>_key` in that order; the key is the `record_index` of the record of the row's named kind.
 59. Under `slice_at` before a target's creation the any-kind key is `NULL` and the id stays; a tracked any-kind reference's pair and key reflect the as-of value (spanning `engine__queue.head`).
 60. An any-kind reference with empty `references_kinds` ships a typed `NULL` `BIGINT` key.
-61. A row whose kind column names an undeclared kind has a `NULL` key and keeps its id.
+61. A row whose kind column names an undeclared kind has a `NULL` key and keeps its id when the column is `VARCHAR`; under a non-`VARCHAR` column its value is `NULL`.
 62. An any-kind edge's `prop__<p>` follows the per-row target's election under the rendered-type rule; the key column is unaffected by the election.
-63. When every declared target of an any-kind reference elects `record_index`, `prop__<p>` is dropped and `ref_kind__<p>` and `<p>_key` ship; when only some do, `prop__<p>` ships `VARCHAR` with those rows digit-rendered; an excluded target kind still resolves the key (Decision 24).
+63. When every declared target of an any-kind reference elects `record_index`, `prop__<p>` is dropped and `ref_kind__<p>` and `<p>_key` ship; when the targets' surface types differ, `prop__<p>` ships `VARCHAR` with `record_index` rows digit-rendered; an excluded target kind still resolves the key (Decision 24).
 64. Key resolution preserves the state-at row count for any-kind edges.
 65. `rename` accepts `origin`, `origin_number`, `ref_kind__<p>` and an any-kind `ref_index__<p>`; a `slice_only` any-kind property's `ref_kind__` / `ref_index__` in `rename` raises `BaseRenameSliceOnly`.
 66. `exclude: [engine__pairing]` drops that table; an entry naming no kind raises `BaseExcludeUnresolved`; an `exclude` mapping or empty list is refused at parse; dimensional's `exclude: {kinds, tables}` parses and behaves as before.

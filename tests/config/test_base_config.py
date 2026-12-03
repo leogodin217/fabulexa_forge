@@ -48,14 +48,13 @@ def test_mode_base_with_exclude_and_rename_parses() -> None:
         {
             "mode": "base",
             "base": {
-                "exclude": {"kinds": ["scheduler"]},
+                "exclude": ["scheduler"],
                 "rename": [{"table": "records__actor", "name": "actors"}],
             },
         }
     )
     assert config.base is not None
-    assert config.base.exclude is not None
-    assert config.base.exclude.kinds == ["scheduler"]
+    assert config.base.exclude == ["scheduler"]
     assert config.base.rename is not None
     assert config.base.rename[0].table == "records__actor"
 
@@ -75,6 +74,37 @@ def test_slice_at_zero_is_valid() -> None:
     """base: {slice_at: 0} loads — zero is a valid horizon, not 'unset'."""
     cfg = BaseConfig.model_validate({"slice_at": 0})
     assert cfg.slice_at == 0
+
+
+# ---------------------------------------------------------------------------
+# exclude_shape (BaseConfig)
+# ---------------------------------------------------------------------------
+
+
+def test_exclude_list_parses() -> None:
+    """base: {exclude: [scheduler]} parses to a list of kind names."""
+    cfg = BaseConfig.model_validate({"exclude": ["scheduler"]})
+    assert cfg.exclude == ["scheduler"]
+
+
+def test_exclude_mapping_rejected() -> None:
+    """The retired `{kinds, tables}` mapping form no longer parses."""
+    with pytest.raises(ValidationError, match="exclude"):
+        BaseConfig.model_validate({"exclude": {"kinds": ["scheduler"]}})
+
+
+@pytest.mark.parametrize(
+    ("exclude", "message"),
+    [
+        ([], "must not be empty"),
+        ([""], "empty kind name"),
+        (["scheduler", "scheduler"], "'scheduler' more than once"),
+    ],
+)
+def test_exclude_shape_rejected(exclude: list[str], message: str) -> None:
+    """An empty list, an empty name and a repeated name are each rejected."""
+    with pytest.raises(ValidationError, match=message):
+        BaseConfig.model_validate({"exclude": exclude})
 
 
 # ---------------------------------------------------------------------------
@@ -396,7 +426,7 @@ def test_incremental_with_exclude_and_rename_no_slice_at_loads() -> None:
         {
             "mode": "base",
             "base": {
-                "exclude": {"kinds": ["scheduler"]},
+                "exclude": ["scheduler"],
                 "rename": [{"table": "records__actor", "name": "actors"}],
             },
             "incremental": {"sim_period_ns": 1},

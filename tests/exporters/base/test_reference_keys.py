@@ -47,6 +47,8 @@ _IDENTITY_ORDER = (
     "created_sim_time",
     "active",
     "deactivated_at",
+    "origin",
+    "origin_number",
     "prop__lead_id",
     "ref_index__lead_id",
     "prop__backup_id",

@@ -48,8 +48,8 @@ from ._base_emits import (
 # Fixed emission order for the fixture's default (unrenamed) plan: the self key
 # (record_index -> patient_key; the fixture's `patient` kind has no reference
 # property, so no edge key appears), STATE_AT_COLUMNS (record_id -> id),
-# presentation_id, then prop__<p> in sidecar declaration order (prop__status,
-# prop__age).
+# presentation_id, origin, origin_number, then prop__<p> in sidecar declaration
+# order (prop__status, prop__age).
 _COLUMN_ORDER = (
     "patient_key",
     "id",
@@ -57,6 +57,8 @@ _COLUMN_ORDER = (
     "active",
     "deactivated_at",
     "presentation_id",
+    "origin",
+    "origin_number",
     "prop__status",
     "prop__age",
 )
@@ -95,6 +97,8 @@ _ELECTION_COLUMN_ORDER = (
     "active",
     "deactivated_at",
     "presentation_id",
+    "origin",
+    "origin_number",
     "prop__status",
     "prop__signup_date",
 )
@@ -287,8 +291,8 @@ def test_empty_property_set_renders_identity_and_lifecycle_only(
         )
         rows = emit.query(sql, ())
     # patient_key, id, created_sim_time, active, deactivated_at,
-    # presentation_id — no prop__.
-    assert all(len(row) == 6 for row in rows)
+    # presentation_id, origin, origin_number — no prop__.
+    assert all(len(row) == 8 for row in rows)
     assert "prop__" not in sql
 
 
@@ -347,6 +351,8 @@ _TIME_PARSE_COLUMN_ORDER = (
     "active",
     "deactivated_at",
     "presentation_id",
+    "origin",
+    "origin_number",
     "prop__meeting_time",
 )
 

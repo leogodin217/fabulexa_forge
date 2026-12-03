@@ -1,6 +1,6 @@
 # Recipe: base-exclude-kind
 # ============================================================
-# `base: {exclude: {kinds: [...]}}` drops a records kind's flat table
+# `base: {exclude: [...]}` drops a records kind's flat table
 # entirely before export. Unlike source's exclude (which also drops every
 # membership table the excluded kind owns), base never emits membership
 # tables at all — it reads records__* + history only — so excluding a kind
@@ -15,5 +15,4 @@
 mode: base
 
 base:
-  exclude:
-    kinds: [queue]
+  exclude: [queue]

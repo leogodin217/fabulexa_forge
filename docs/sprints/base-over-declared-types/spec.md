@@ -86,6 +86,8 @@ one recipe config whose grammar this sprint changes (plan section 5).
     windowed base export (q02's kind at 40 is `order`; its records cell is
     `customer`). Fixed in the doc; one gate rule, mirroring the id-portion rule
     `prop__<p>` already has.
+11. Undeclared-kind row under a non-VARCHAR any-kind column renders NULL; type stays
+    plan-fixed (control ruling, Option 3); claim 63 read by surface type.
 
 ## Success Criteria
 

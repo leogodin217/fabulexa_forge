@@ -2,7 +2,7 @@ sprint: base-over-declared-types
 parent_branch: base-format-15
 baseline_sha: 956ad6c5c0fd153c1dce839357d513d96906cb7a
 started: 2026-12-03
-current_phase: 2
+current_phase: 3
 capabilities:
   - derivations: [column-target-kinds]
   - base: [origin-columns, any-kind-pair-and-key, exclude-one-list, absent-target-retired]
@@ -50,7 +50,7 @@ phases:
           - "tests/exporters/base/test_value_election_renders.py"
           - "tests/test_cli_export.py"
   2:
-    status: pending
+    status: complete
     name: "Base over declared targets"
     demo: "docs/sprints/base-over-declared-types/demos/phase_2_base_over_declared_targets.py"
     steps:

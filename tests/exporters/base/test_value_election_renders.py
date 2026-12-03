@@ -48,14 +48,17 @@ from ._base_emits import build_base_value_election_emit, build_reference_edge_em
 
 # Emission order for the value-election fixture's default (unrenamed) plan:
 # the self key (record_index -> widget_key; no reference property, so no edge
-# key), STATE_AT_COLUMNS (record_id -> id), then prop__<p> in sidecar
-# declaration order (no presentation_id — the fixture omits it).
+# key), STATE_AT_COLUMNS (record_id -> id), origin then origin_number, then
+# prop__<p> in sidecar declaration order (no presentation_id — the fixture
+# omits it).
 _COLUMN_ORDER = (
     "widget_key",
     "id",
     "created_sim_time",
     "active",
     "deactivated_at",
+    "origin",
+    "origin_number",
     "prop__error_rate",
     "prop__requested_offset_ns",
     "prop__opened_at",
