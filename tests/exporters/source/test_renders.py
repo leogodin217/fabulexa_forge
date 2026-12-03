@@ -278,7 +278,7 @@ def test_junction_where_renders_only_satisfying_owner_intervals(
         SourceTableDecl(
             name="east_ward",
             membership=MembershipRef(kind="worker", property=MEMBERS_PROPERTY),
-            where={"region": "west"},
+            where={"prop__region": "west"},
         ),
     )
     with _plan(build_source_junction_selection_emit(tmp_path), tables) as (emit, plan):

@@ -79,7 +79,7 @@ phases:
           - "tests/exporters/source/test_spanning_export.py"
           - "tests/port_ledger.yaml"
   4:
-    status: pending
+    status: complete
     name: "Source row selection and the event log"
     demo: "docs/sprints/source-columns-and-selection/demos/phase_4_selection_and_event_log.py"
     # Phase-4-only checks, run after the sprint gates and read before the commit

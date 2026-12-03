@@ -19,7 +19,7 @@ resolved output name. `declare_keys` resolves each
 `config.source.declare_keys` is true.
 
 Layer-direction invariant: imports the reader, the mode-neutral `election`
-module (`surface_type` / `rendered_reference_type`, the shared rendered-type
+module (`rendered_reference_type`, the shared rendered-type
 rule; `Election` TYPE_CHECKING only), `fabulexa_forge.errors`,
 `fabulexa_forge._sql` (`cast_predicate_element`, the `where` constant-cast
 seam), the mode-neutral `reserved_names` / `slice_only` / `query_spec`
@@ -45,7 +45,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from dataclasses import field as _field
 from functools import partial
-from typing import TYPE_CHECKING, Literal, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -97,7 +97,7 @@ from fabulexa_forge.errors import (
     SourceWhereNotConstant,
     SourceWhereValueUncastable,
 )
-from fabulexa_forge.exporters.election import rendered_reference_type, surface_type
+from fabulexa_forge.exporters.election import rendered_reference_type
 from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.exporters.populations import check_kind_declared
 from fabulexa_forge.exporters.query_spec import (
@@ -119,7 +119,11 @@ from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
     slice_only_refusal_message,
 )
-from fabulexa_forge.exporters.source.columns import _PROP_PREFIX, _scalar_properties
+from fabulexa_forge.exporters.source.columns import (
+    _PROP_PREFIX,
+    KIND_OUTPUT_SUFFIX,
+    _scalar_properties,
+)
 from fabulexa_forge.exporters.source.events import (
     DEACTIVATION_CHANGES_KEYS,
     SourceEventLogPlan,
@@ -150,9 +154,6 @@ _IDENTITY_DEFAULT_OUTPUT = "id"
 #: The opt-in identity labels (doc § Source: presenting the contract-added
 #: columns): projectable under their own names, outside the default set.
 _OPT_IN_IDENTITY_COLUMNS: frozenset[str] = frozenset({"origin", "origin_number"})
-
-#: The output-name suffix of an any-kind reference's `ref_kind__<p>` column.
-_KIND_OUTPUT_SUFFIX = "_kind"
 
 #: The membership row's position in its owner's join order (contract §
 #: Membership-category tables); projects under its own name (doc Decision 7).
@@ -631,7 +632,7 @@ def _state_table_candidate_columns(
                 REF_KIND_PREFIX
             ) and not _kind_column_sibling_slice_only(sidecar, kind, name):
                 bare = name[len(REF_KIND_PREFIX) :]
-                candidates.append((name, f"{bare}{_KIND_OUTPUT_SUFFIX}", True))
+                candidates.append((name, f"{bare}{KIND_OUTPUT_SUFFIX}", True))
             continue
         if role == "presentation":
             if identity_surface == "presentation_id":
@@ -1444,8 +1445,8 @@ def _resolve_junction_table_render(
 
 
 # ---------------------------------------------------------------------------
-# `where` predicate resolution (the constant-column gate, doc § The
-# constant-column gate)
+# `where` predicate resolution (the constant-column gate, doc § Source: row
+# selection)
 # ---------------------------------------------------------------------------
 
 
@@ -1462,17 +1463,117 @@ def _column_types(sidecar: "Sidecar", table_name: str) -> dict[str, str]:
     return {col.name: col.type for col in sidecar.columns(table_name)}
 
 
+def _where_not_constant_message(
+    label: str, key: str, column: str, temporal_class: str
+) -> str:
+    """Render one `SourceWhereNotConstant` message, by the gated column's class.
+
+    Args:
+        label: The declaring unit's message label.
+        key: The `where` key as written.
+        column: The column whose class gates the key: the key itself for a
+            `prop__<p>` key, its `prop__<p>` sibling for a `ref_kind__<p>`
+            key (named beside the key).
+        temporal_class: The gating column's class (`tracked` /
+            `slice_only`).
+
+    Returns:
+        The message text.
+    """
+    subject = (
+        f"where key '{key}' is"
+        if column == key
+        else f"where key '{key}' follows '{column}', which is"
+    )
+    if temporal_class == "tracked":
+        return (
+            f"{label}: {subject} temporal_class: tracked; under a horizon"
+            " reconstruction its as-of and current values select different"
+            " rows — row selection requires a constant column"
+        )
+    return (
+        f"{label}: {subject} temporal_class: slice_only; its past is"
+        " unknowable, so row selection cannot read it"
+    )
+
+
+def _is_where_key(key: str) -> bool:
+    """Whether a records column is one row selection can read, by name alone:
+    `origin`, `origin_number`, a `ref_kind__<p>` column or a `prop__<p>`
+    payload column. Identity, presentation, lifecycle and mechanism columns
+    are not row-selection keys.
+
+    Args:
+        key: A column name of the subject kind's records table.
+
+    Returns:
+        True iff the column may key a `where` entry (before its class gate).
+    """
+    return (
+        key in _OPT_IN_IDENTITY_COLUMNS
+        or key.startswith(REF_KIND_PREFIX)
+        or records_column_role(key) == "payload"
+    )
+
+
+def _gate_where_key(
+    sidecar: "Sidecar",
+    subject_kind: str,
+    key: str,
+    col_types: "Mapping[str, str]",
+    label: str,
+) -> str:
+    """The constant-column gate over one `where` key (doc § Source: row
+    selection): the key names a records column of the subject kind that row
+    selection can read (`_is_where_key`), and a `prop__<p>` key — or a
+    `ref_kind__<p>` key's sibling — is `constant`; `origin` /
+    `origin_number` are set once at creation and pass ungated.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        subject_kind: The subject kind.
+        key: The `where` key as written.
+        col_types: Every column of the subject kind's records table ->
+            its declared DuckDB type.
+        label: The declaring unit's message label.
+
+    Returns:
+        The key column's declared DuckDB type.
+
+    Raises:
+        SourceWhereColumnUnresolved: The key is not a records column of the
+            subject kind, or is one row selection cannot read.
+        SourceWhereNotConstant: The gating column is tracked / slice_only.
+        TemporalClassUnavailableError: The gating column's class is
+            unavailable (C13, reader-owned).
+    """
+    if key not in col_types or not _is_where_key(key):
+        raise SourceWhereColumnUnresolved(
+            f"{label}: where key '{key}' is not a records column of kind"
+            f" '{subject_kind}' that row selection can read"
+        )
+    if key not in _OPT_IN_IDENTITY_COLUMNS:
+        gate_column = ref_sibling_property(key) or key
+        temporal_class = sidecar.temporal_class(
+            f"{RECORDS_TABLE_PREFIX}{subject_kind}", gate_column
+        )
+        if temporal_class != "constant":
+            raise SourceWhereNotConstant(
+                _where_not_constant_message(label, key, gate_column, temporal_class)
+            )
+    return col_types[key]
+
+
 def _resolve_where_selection(
     sidecar: "Sidecar",
     where: "dict[str, PredicateValue]",
     subject_kind: str,
-    key_form: Literal["source_column", "bare"],
     label: str,
 ) -> tuple[WhereEntry, ...]:
-    """The constant-column gate (doc § The constant-column gate): resolve
-    every `where` key against the subject kind's payload-property set in the
-    unit's key form, gate its temporal class, and constant-evaluate every
-    element's cast. Declaration entry order.
+    """The constant-column gate (doc § Source: row selection): resolve every
+    `where` key as a source column name of the subject kind (`_gate_where_key`)
+    and constant-evaluate every element's cast to the column's declared type.
+    Declaration entry order.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -1480,8 +1581,6 @@ def _resolve_where_selection(
             call when the field is absent).
         subject_kind: The declared kind, or the owner kind for a membership
             unit.
-        key_form: 'source_column' (`prop__<p>`, records-backed tables) or
-            'bare' (events sources and membership units).
         label: The declaring unit's message label (`table '<name>'` /
             `events source #<n>`).
 
@@ -1489,55 +1588,21 @@ def _resolve_where_selection(
         The resolved entries, `where` declaration order.
 
     Raises:
-        SourceWhereColumnUnresolved: A key resolves to no payload property.
-        SourceWhereNotConstant: A resolved column is tracked / slice_only.
+        SourceWhereColumnUnresolved: A key names no records column of the
+            subject kind that row selection can read.
+        SourceWhereNotConstant: A key's gating column is tracked / slice_only.
         SourceWhereValueUncastable: An element fails its column's cast.
         TemporalClassUnavailableError: A consulted column's class is
             unavailable (C13, reader-owned).
         ExportError: A consulted column's declared type is unrecognized.
     """
-    source_table = f"{RECORDS_TABLE_PREFIX}{subject_kind}"
-    bare_names = _scalar_properties(sidecar, source_table)
-    col_types = _column_types(sidecar, source_table)
+    col_types = _column_types(sidecar, f"{RECORDS_TABLE_PREFIX}{subject_kind}")
 
     entries: list[WhereEntry] = []
     for key, value in where.items():
-        if key_form == "source_column":
-            if not key.startswith(_PROP_PREFIX):
-                raise SourceWhereColumnUnresolved(
-                    f"{label}: where key '{key}' not a payload property"
-                    f" of kind '{subject_kind}'"
-                )
-            bare_prop = key[len(_PROP_PREFIX) :]
-            source_column = key
-        else:
-            bare_prop = key
-            source_column = f"{_PROP_PREFIX}{key}"
-
-        if bare_prop not in bare_names:
-            raise SourceWhereColumnUnresolved(
-                f"{label}: where key '{key}' not a payload property"
-                f" of kind '{subject_kind}'"
-            )
-
-        temporal_class = sidecar.temporal_class(source_table, source_column)
-        if temporal_class == "tracked":
-            raise SourceWhereNotConstant(
-                f"{label}: where key '{key}' is temporal_class: tracked;"
-                " under a horizon reconstruction its as-of and current"
-                " values select different rows — row selection requires a"
-                " constant column"
-            )
-        if temporal_class == "slice_only":
-            raise SourceWhereNotConstant(
-                f"{label}: where key '{key}' is temporal_class: slice_only;"
-                " its past is unknowable, so row selection cannot read it"
-            )
-
-        sql_type = col_types[source_column]
-        elements = where_predicate_elements(value)
+        sql_type = _gate_where_key(sidecar, subject_kind, key, col_types, label)
         typed_values: list[object] = []
-        for element in elements:
+        for element in where_predicate_elements(value):
             try:
                 typed_values.append(cast_predicate_element(element, sql_type))
             except ValueError as exc:
@@ -1549,7 +1614,7 @@ def _resolve_where_selection(
         entries.append(
             WhereEntry(
                 key=key,
-                source_column=source_column,
+                source_column=key,
                 sql_type=sql_type,
                 value=value,
                 typed_values=tuple(typed_values),
@@ -1691,13 +1756,7 @@ def _build_state_table_plan(
     )
 
     where = (
-        _resolve_where_selection(
-            sidecar,
-            decl.where,
-            kind,
-            key_form="source_column",
-            label=f"table '{decl.name}'",
-        )
+        _resolve_where_selection(sidecar, decl.where, kind, f"table '{decl.name}'")
         if decl.where is not None
         else ()
     )
@@ -1734,8 +1793,8 @@ def _build_junction_table_plan(
 ) -> SourceJunctionTablePlan:
     """Resolve one `tables[]` membership declaration to a `junction` table plan.
 
-    `decl.where` resolves against the owner kind's payload properties in
-    bare form (the parent lookup, doc § Business Rules).
+    `decl.where` keys name records columns of the owner kind (the parent
+    lookup, doc § Source: row selection).
 
     Args:
         sidecar: The open emit's sidecar.
@@ -1802,9 +1861,7 @@ def _build_junction_table_plan(
     )
 
     where = (
-        _resolve_where_selection(
-            sidecar, decl.where, owner_kind, key_form="bare", label=label
-        )
+        _resolve_where_selection(sidecar, decl.where, owner_kind, label)
         if decl.where is not None
         else ()
     )
@@ -2026,6 +2083,35 @@ def _check_source_changes_key_collision(owner: str, keys: tuple[str, ...]) -> No
         )
 
 
+def _records_changes_keys(
+    audited_pairs: "tuple[tuple[str, str], ...]",
+    change_edges: "tuple[SourceEdgeSurface, ...]",
+) -> tuple[str, ...]:
+    """A records source's `changes` key set, any-kind pair expansion applied
+    (doc § Source: the event log).
+
+    Args:
+        audited_pairs: The resolved (bare property, output key) pairs.
+        change_edges: The source's audited referencing columns; an edge with
+            a `kind_column` is an any-kind property.
+
+    Returns:
+        `<output>` per audited property, followed by `<output>_kind` for an
+        any-kind one, `audited_pairs` order.
+    """
+    any_kind = {
+        edge.source_column[len(_PROP_PREFIX) :]
+        for edge in change_edges
+        if edge.kind_column is not None
+    }
+    keys: list[str] = []
+    for bare, output in audited_pairs:
+        keys.append(output)
+        if bare in any_kind:
+            keys.append(f"{output}{KIND_OUTPUT_SUFFIX}")
+    return tuple(keys)
+
+
 def _membership_field_names(sidecar: "Sidecar", table_name: str) -> tuple[str, ...]:
     """Every element-schema field name of a membership table, bare, first-seen order.
 
@@ -2192,9 +2278,10 @@ def _build_event_source_plan(
     """Resolve one `events.sources[]` declaration to a `SourceEventSourcePlan`.
 
     `item_surface` is the item kind's elected surface (records: the declared
-    kind; membership: the owner kind). `decl.where` resolves against the
-    subject kind's payload properties in bare form for both source
-    shapes (records: the declared kind; membership: the owner kind).
+    kind; membership: the owner kind). `decl.where` keys name records
+    columns of the subject kind for both source shapes (records: the
+    declared kind; membership: the owner kind; doc § Source: row
+    selection).
 
     Args:
         sidecar: The open emit's sidecar.
@@ -2215,7 +2302,8 @@ def _build_event_source_plan(
             membership resolves to no sidecar table.
         SourceColumnUnresolved, SourceSliceOnlyRead: An `only` / `ignore` /
             `rename` entry is unresolved.
-        SourceNameCollision: Two audited properties (or a membership pair's
+        SourceNameCollision: Two audited properties (or an any-kind
+            property's expanded `_kind` name, or a membership pair's
             expanded `_kind` / `_id` names) resolve one `changes` key — a
             records source's key surface including the fixed deactivation
             changeset keys (`DEACTIVATION_CHANGES_KEYS`).
@@ -2235,6 +2323,12 @@ def _build_event_source_plan(
         audited_pairs = _apply_records_property_rename(
             audited, decl.rename, all_bare_names, sidecar, kind, owner
         )
+        change_edges = _resolve_reference_prop_edges(
+            sidecar,
+            election,
+            source_table,
+            tuple(f"{_PROP_PREFIX}{prop}" for prop in audited),
+        )
         # A records source's final `changes`-key surface includes the fixed
         # deactivation changeset keys (doc § The event log — the deactivation
         # changeset): an audited property's output key colliding with the
@@ -2242,19 +2336,12 @@ def _build_event_source_plan(
         # property.
         _check_source_changes_key_collision(
             owner,
-            tuple(output for _, output in audited_pairs) + DEACTIVATION_CHANGES_KEYS,
-        )
-        change_edges = _resolve_reference_prop_edges(
-            sidecar,
-            election,
-            source_table,
-            tuple(f"{_PROP_PREFIX}{prop}" for prop in audited),
+            _records_changes_keys(audited_pairs, change_edges)
+            + DEACTIVATION_CHANGES_KEYS,
         )
         item_type = _resolve_event_source_item_type(decl, kind_labels_map, kind, None)
         where = (
-            _resolve_where_selection(
-                sidecar, decl.where, kind, key_form="bare", label=owner
-            )
+            _resolve_where_selection(sidecar, decl.where, kind, owner)
             if decl.where is not None
             else ()
         )
@@ -2300,9 +2387,7 @@ def _build_event_source_plan(
         sidecar, election, table_name, reference_fields, audited
     )
     where = (
-        _resolve_where_selection(
-            sidecar, decl.where, owner_kind, key_form="bare", label=owner
-        )
+        _resolve_where_selection(sidecar, decl.where, owner_kind, owner)
         if decl.where is not None
         else ()
     )
@@ -2752,30 +2837,20 @@ def _source_render_entries(
 def _resolve_log_item_id_type(
     sidecar: "Sidecar", sources: tuple[SourceEventSourcePlan, ...]
 ) -> str:
-    """Resolve the event log's `item_id` column type over every source's
-    `item_surface`.
+    """Resolve the event log's `item_id` column type: the rendered-type rule
+    (`rendered_reference_type`) over every source's `(kind, item_surface)`.
 
     Args:
         sidecar: The open emit's sidecar.
         sources: The resolved events sources.
 
     Returns:
-        `'VARCHAR'` when every source uniformly elects record_id;
-        `'BIGINT'` when uniform record_index; the common presentation_id
-        type when every audited/owner kind's presentation_id column agrees;
-        `'VARCHAR'` otherwise.
+        The one surface type every item kind shares, else `'VARCHAR'`.
     """
-    surfaces = {source.item_surface for source in sources}
-    kinds = {source.kind for source in sources}
-    if surfaces == {"record_id"}:
-        return "VARCHAR"
-    if surfaces == {"record_index"}:
-        return "BIGINT"
-    if surfaces == {"presentation_id"}:
-        types = {surface_type(sidecar, kind, "presentation_id") for kind in kinds}
-        if len(types) == 1:
-            return next(iter(types))
-    return "VARCHAR"
+    return rendered_reference_type(
+        sidecar,
+        tuple(dict.fromkeys((source.kind, source.item_surface) for source in sources)),
+    )
 
 
 _EVENT_LOG_INSTANT_KEY = "event_sim_time"

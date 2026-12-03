@@ -1,7 +1,9 @@
-"""Source state and junction tables over the spanning fixture
-(`_support/spanning.py`): the contract-added columns, engine-written columns,
-`join_index` and the junction order, `updated_at` as the recorded trail, a
-row-duplicated emit, and a never-started lifecycle.
+"""Source state tables, junctions and the event log over the spanning
+fixture (`_support/spanning.py`): the contract-added columns, engine-written
+columns, `join_index` and the junction order, `updated_at` as the recorded
+trail, a row-duplicated emit, a never-started lifecycle, `where` on source
+column names, the log's any-kind pairs and null-entry drops, and a zero-row
+engine kind.
 
 Each test plans a source config the way the engine does, compiles it
 (`build_source_query_specs`, or `build_windowed_source_query_specs` for a
@@ -17,7 +19,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
@@ -28,6 +30,8 @@ from fabulexa_forge.config.models import (
     ExportConfig,
     MembershipRef,
     SourceConfig,
+    SourceEventsDecl,
+    SourceEventSourceDecl,
     SourceTableDecl,
 )
 from fabulexa_forge.exporters.election import resolve_election
@@ -39,7 +43,12 @@ from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
-from ._source_emits import REBOOKING_KIND, build_slice_only_kind_column_emit
+from ._event_log_helpers import changes_of
+from ._source_emits import (
+    REBOOKING_KIND,
+    build_events_test_emit,
+    build_slice_only_kind_column_emit,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -77,13 +86,35 @@ def source_config(
     *tables: SourceTableDecl,
     keys: "dict[str, KeySurface] | None" = None,
     kind_labels: "dict[str, str] | None" = None,
+    events: SourceEventsDecl | None = None,
 ) -> ExportConfig:
-    """A `mode: source` config over `tables`."""
+    """A `mode: source` config over `tables` and the event log `events`."""
     return ExportConfig(
         mode="source",
-        source=SourceConfig(tables=tables, kind_labels=kind_labels),
+        source=SourceConfig(tables=tables, events=events, kind_labels=kind_labels),
         keys=keys,
     )
+
+
+def log_rows(
+    emit_dir: Path, *sources: SourceEventSourceDecl
+) -> list[dict[str, object]]:
+    """The rows of a log-only export auditing `sources`, in `id` order."""
+    config = source_config(events=SourceEventsDecl(name="log", sources=sources))
+    rows = export_tables(emit_dir, config)["log"].rows
+    return sorted(rows, key=lambda row: cast("int", row["id"]))
+
+
+def event_content(row: dict[str, object]) -> tuple[object, ...]:
+    """One log row's event, its `id` and `item_type` aside."""
+    return (row["item_id"], row["event"], row["occurred_at"], row["changes"])
+
+
+def item_rows(
+    rows: list[dict[str, object]], item_id: str, event: str
+) -> list[dict[str, object]]:
+    """The `event` rows of `item_id`, in `id` order."""
+    return [row for row in rows if row["item_id"] == item_id and row["event"] == event]
 
 
 def resolved_anchor(emit: Emit) -> EffectiveAnchor:
@@ -483,3 +514,156 @@ def test_never_started_lifecycle_state_and_run(spanning: Path) -> None:
         None,
         0,
     )
+
+
+# ---------------------------------------------------------------------------
+# Row selection on source column names (claims 23, 27)
+# ---------------------------------------------------------------------------
+
+
+def test_origin_where_selects_the_same_records_on_every_unit(spanning: Path) -> None:
+    """`where: {origin: listed}` over `courier` selects r01 alone in a state
+    table, an events source and the `capacity__holders` junction (owner r01's
+    rows only), where `arrives:agency` selects none of r01's (claim 23)."""
+    listed = {"origin": "listed"}
+    config = source_config(
+        SourceTableDecl(name="couriers", kind="courier", where=listed),
+        SourceTableDecl(name="holders", membership=_HOLDERS_REF, where=listed),
+        SourceTableDecl(
+            name="agency_holders",
+            membership=_HOLDERS_REF,
+            where={"origin": "arrives:agency"},
+        ),
+        events=SourceEventsDecl(
+            name="log", sources=(SourceEventSourceDecl(kind="courier", where=listed),)
+        ),
+    )
+    tables = export_tables(spanning, config)
+    assert [r["id"] for r in tables["couriers"].rows] == ["r01"]
+    assert [r["courier_id"] for r in tables["holders"].rows] == ["r01", "r01"]
+    assert tables["agency_holders"].rows == []
+    assert {r["item_id"] for r in tables["log"].rows} == {"r01"}
+    unselected = log_rows(spanning, SourceEventSourceDecl(kind="courier"))
+    assert {r["item_id"] for r in unselected} == {"r01", "r02"}
+
+
+def test_origin_split_events_sources_partition_customer_events(
+    spanning: Path,
+) -> None:
+    """Two customer events sources split by `origin: listed` /
+    `origin: [arrives:signup]` each carry exactly their origin's records,
+    and together the customer events of one unsplit source (claim 27)."""
+    split = log_rows(
+        spanning,
+        SourceEventSourceDecl(
+            kind="customer", item_type="listed", where={"origin": "listed"}
+        ),
+        SourceEventSourceDecl(
+            kind="customer",
+            item_type="signup",
+            where={"origin": ["arrives:signup"]},
+        ),
+    )
+    whole = log_rows(spanning, SourceEventSourceDecl(kind="customer"))
+    assert {(r["item_type"], r["item_id"]) for r in split} == {
+        ("listed", "k01"),
+        ("signup", "k02"),
+    }
+    assert sorted(map(event_content, split)) == sorted(map(event_content, whole))
+
+
+# ---------------------------------------------------------------------------
+# The event log: membership audit, any-kind pairs, null entries (claims 22,
+# 33, 36, 38)
+# ---------------------------------------------------------------------------
+
+
+def test_membership_events_source_audits_no_join_index(spanning: Path) -> None:
+    """A membership events source over `capacity__holders` audits no
+    `join_index`: no join or leave carries the entry (claim 22)."""
+    rows = log_rows(spanning, SourceEventSourceDecl(membership=_HOLDERS_REF))
+    assert [r["event"] for r in rows] == ["create", "create", "destroy"]
+    assert all("join_index" not in changes_of(r) for r in rows)
+    assert all(changes_of(r) for r in rows)
+
+
+def test_tracked_any_kind_updates_carry_split_id_and_kind(spanning: Path) -> None:
+    """q02's updates carry `head` / `head_kind` as (`o03`, `order`) then
+    (`k02`, `customer`), never `<kind>:<id>` text (claim 33)."""
+    rows = log_rows(spanning, SourceEventSourceDecl(kind="engine__queue"))
+    updates = [changes_of(r) for r in item_rows(rows, "q02", "update")]
+    assert [(c["head"], c["head_kind"]) for c in updates] == [
+        ([None, "o03"], [None, "order"]),
+        (["o03", "k02"], ["order", "customer"]),
+    ]
+
+
+def test_never_started_lifecycle_absent_at_create_entered_at_start(
+    spanning: Path,
+) -> None:
+    """o03's `create` carries no `state__fulfilment` entry and `run__fulfilment`
+    `[null, "0"]`; its start update carries `state__fulfilment`
+    `[null, "placed"]` (claim 36)."""
+    rows = log_rows(spanning, SourceEventSourceDecl(kind="order"))
+    [create] = item_rows(rows, "o03", "create")
+    assert "state__fulfilment" not in changes_of(create)
+    assert changes_of(create)["run__fulfilment"] == [None, "0"]
+    starts = [
+        changes_of(r)
+        for r in item_rows(rows, "o03", "update")
+        if "state__fulfilment" in changes_of(r)
+    ]
+    assert starts[0]["state__fulfilment"] == [None, "placed"]
+
+
+def test_create_with_every_audited_value_null_emits_empty_changes(
+    spanning: Path,
+) -> None:
+    """q01's `create` auditing only its NULL `head` still emits, with
+    `changes = {}` (claim 38)."""
+    rows = log_rows(
+        spanning, SourceEventSourceDecl(kind="engine__queue", only=("head",))
+    )
+    [create] = item_rows(rows, "q01", "create")
+    assert changes_of(create) == {}
+
+
+def test_deactivation_changeset_is_the_fixed_pair(tmp_path: Path) -> None:
+    """t002's deactivation `update` is the fixed soft-delete pair, unchanged
+    by null-entry drops (claim 38; the spanning fixture deactivates no
+    record, so this reads the events builder emit)."""
+    rows = log_rows(
+        build_events_test_emit(tmp_path), SourceEventSourceDecl(kind="ticket")
+    )
+    [deactivation] = item_rows(rows, "t002", "update")
+    assert changes_of(deactivation) == {
+        "active": ["true", "false"],
+        "deactivated_at": [None, "2024-01-01 00:00:00.180000"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# A zero-row engine kind (claim 54, source half)
+# ---------------------------------------------------------------------------
+
+
+def test_zero_row_engine_kind_emits_empty_tables_and_no_events(
+    spanning: Path,
+) -> None:
+    """A state table, a junction and events sources over `engine__pairing`
+    emit empty tables and no events (claim 54, source half)."""
+    pairs = MembershipRef(kind="engine__pairing", property="pairs")
+    config = source_config(
+        SourceTableDecl(name="pairings", kind="engine__pairing"),
+        SourceTableDecl(name="pairs", membership=pairs),
+        events=SourceEventsDecl(
+            name="log",
+            sources=(
+                SourceEventSourceDecl(kind="engine__pairing"),
+                SourceEventSourceDecl(membership=pairs),
+            ),
+        ),
+    )
+    tables = export_tables(spanning, config)
+    assert set(tables) == {"pairings", "pairs", "log"}
+    assert all(table.rows == [] for table in tables.values())

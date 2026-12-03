@@ -53,9 +53,11 @@ from fabulexa_forge.exporters.source.plan import (
 from fabulexa_forge.reader.emit import open_emit
 
 from ._source_emits import (
+    HOP_KIND,
     MEMBERS_PROPERTY,
     REBOOKING_KIND,
     build_empty_source_emit,
+    build_kind_change_emit,
     build_slice_only_kind_column_emit,
     build_slice_only_source_emit,
     build_source_keys_emit,
@@ -922,8 +924,10 @@ def test_item_type_two_records_sources_one_kind_sharing_is_legal(
     plan = _events_plan(
         tmp_path,
         (
-            SourceEventSourceDecl(kind="actor", where={"actor_type": "consultant"}),
-            SourceEventSourceDecl(kind="actor", where={"actor_type": "nurse"}),
+            SourceEventSourceDecl(
+                kind="actor", where={"prop__actor_type": "consultant"}
+            ),
+            SourceEventSourceDecl(kind="actor", where={"prop__actor_type": "nurse"}),
         ),
     )
     assert plan.events is not None
@@ -977,9 +981,11 @@ def test_item_type_two_records_sources_one_kind_differing_is_legal(
         tmp_path,
         (
             SourceEventSourceDecl(
-                kind="actor", where={"actor_type": "consultant"}, item_type="clinician"
+                kind="actor",
+                where={"prop__actor_type": "consultant"},
+                item_type="clinician",
             ),
-            SourceEventSourceDecl(kind="actor", where={"actor_type": "nurse"}),
+            SourceEventSourceDecl(kind="actor", where={"prop__actor_type": "nurse"}),
         ),
     )
     assert plan.events is not None
@@ -1096,6 +1102,29 @@ def test_rename_value_colliding_with_deactivation_changeset_key_refused(
         _events_plan(
             tmp_path,
             (SourceEventSourceDecl(kind="visit", rename={"status": "active"}),),
+        )
+
+
+def test_rename_value_colliding_with_any_kind_kind_key_refused(
+    tmp_path: Path,
+) -> None:
+    """An any-kind property's expanded `<output>_kind` joins a records
+    source's `changes` key surface (doc § Source: the event log): a `rename`
+    value landing on `at_kind` collides with `at`'s kind half and raises
+    SourceNameCollision."""
+    with pytest.raises(SourceNameCollision, match="changes key collision"):
+        _open_plan(
+            build_kind_change_emit(tmp_path),
+            _config(
+                events=SourceEventsDecl(
+                    name="versions",
+                    sources=(
+                        SourceEventSourceDecl(
+                            kind=HOP_KIND, rename={"note": "at_kind"}
+                        ),
+                    ),
+                ),
+            ),
         )
 
 

@@ -9,6 +9,10 @@ at its default `()` (uniformly silent), so every `changes` entry stays raw
 codec text — the render-election dispatch at the codec seam (`ElectionKindConflict`,
 elected `changes` text, the export-time guards) is `test_value_election_events.py`'s
 charter, plan-builder-driven end to end.
+
+The any-kind pair and null-entry scenarios (doc § Source: the event log) plan
+through `build_source_plan` instead, over `build_kind_change_emit` and
+`build_null_audited_emit`: `only` / `ignore` / `rename` resolve there.
 """
 
 from __future__ import annotations
@@ -18,10 +22,20 @@ from datetime import date, datetime
 from pathlib import Path
 
 import duckdb
+import pytest
 
 from fabulexa_forge.anchor import TemporalRender, resolve_effective_anchor
-from fabulexa_forge.config.models import KeySurface
+from fabulexa_forge.config.models import (
+    ExportConfig,
+    KeySurface,
+    MembershipRef,
+    SourceConfig,
+    SourceEventsDecl,
+    SourceEventSourceDecl,
+)
 from fabulexa_forge.derivations.guard import require_single_branch
+from fabulexa_forge.errors import SourceColumnUnresolved
+from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.selection_spine import WhereEntry
 from fabulexa_forge.exporters.source.events import (
     SourceEventLogPlan,
@@ -29,17 +43,20 @@ from fabulexa_forge.exporters.source.events import (
     build_changes_object_expr,
     build_event_log_sql,
 )
-from fabulexa_forge.exporters.source.plan import SourceEdgeSurface
+from fabulexa_forge.exporters.source.plan import SourceEdgeSurface, build_source_plan
 from fabulexa_forge.reader.emit import open_emit
 
 from ._event_log_helpers import changes_of as _changes
 from ._event_log_helpers import event_log_rows as _rows
 from ._event_log_helpers import row_for as _row_for
 from ._source_emits import (
+    HOP_KIND,
     MEMBERS_PROPERTY,
     build_event_log_suppressed_update_test_emit,
     build_event_tie_test_emit,
     build_events_test_emit,
+    build_kind_change_emit,
+    build_null_audited_emit,
     build_source_junction_selection_emit,
     members_table,
 )
@@ -205,13 +222,13 @@ class TestRecordsSourceCreateUpdateDeactivation:
             "assignee_id": [None, "0"],
         }
 
-        # t003's assignee_id is NULL — translation stays NULL, not omitted.
+        # t003's assignee_id is NULL — a `[null, null]` entry records
+        # nothing, so the create omits it (doc Decision 11).
         t003_create = _row_for(rows, "t003", "create")
         assert _changes(t003_create) == {
             "ticket_type": [None, "feature"],
             "status": [None, "pending"],
             "priority": [None, "9"],
-            "assignee_id": [None, None],
         }
 
     def test_update_exactly_differing_entries_no_discriminator(
@@ -1009,3 +1026,142 @@ class TestEventLogRender:
             rows = _rows(emit, sql)
         t001_create = _row_for(rows, "t001", "create")
         assert isinstance(t001_create["occurred_at"], date)
+
+
+# ---------------------------------------------------------------------------
+# Any-kind pairs and null-entry drops (doc § Source: the event log), planned
+# through `build_source_plan`
+# ---------------------------------------------------------------------------
+
+
+def _discard(notice: object) -> None:
+    """A notice sink that drops every notice — no scenario here asserts on
+    notices."""
+
+
+def _planned_log_rows(
+    emit_dir: Path, *sources: SourceEventSourceDecl
+) -> list[dict[str, object]]:
+    """Plan a log-only source config auditing `sources` over `emit_dir` and
+    render its event log's rows, `id` order."""
+    config = ExportConfig(
+        mode="source",
+        source=SourceConfig(events=SourceEventsDecl(name="log", sources=sources)),
+    )
+    with open_emit(emit_dir) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        assert anchor is not None
+        election = resolve_election(emit.sidecar, config.keys)
+        plan = build_source_plan(emit, config, anchor, election, _discard)
+        assert plan.events is not None
+        sql = build_event_log_sql(
+            emit.sidecar, plan.fork_path, plan.events, plan.anchor
+        )
+        return _rows(emit, sql)
+
+
+def _changes_keys(rows: list[dict[str, object]]) -> set[str]:
+    """Every `changes` key any of `rows` carries."""
+    return {key for row in rows for key in _changes(row)}
+
+
+def _event_identity(rows: list[dict[str, object]]) -> list[tuple[object, ...]]:
+    """Each row's event identity — every column but `changes` — row order."""
+    return [
+        (r["id"], r["item_type"], r["item_id"], r["event"], r["occurred_at"])
+        for r in rows
+    ]
+
+
+class TestAnyKindPairAddressing:
+    def test_rename_renames_both_entries_only_ignore_take_bare_name(
+        self, tmp_path: Path
+    ) -> None:
+        """Claim 34: a source `rename` of an any-kind property renames both
+        entries (`<r>`, `<r>_kind`); `only` / `ignore` address the bare
+        name — `only: [at]` keeps the pair, `ignore: [at]` drops it, and
+        `at_kind` is no audited property to address."""
+        emit_dir = build_kind_change_emit(tmp_path)
+
+        renamed = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(kind=HOP_KIND, rename={"at": "place"})
+        )
+        assert _changes(_row_for(renamed, "h01", "create")) == {
+            "place": [None, "x01"],
+            "place_kind": [None, "alpha"],
+            "note": [None, "a"],
+        }
+        assert _changes_keys(renamed) == {"place", "place_kind", "note"}
+
+        only = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(kind=HOP_KIND, only=("at",))
+        )
+        assert _changes_keys(only) == {"at", "at_kind"}
+
+        ignored = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(kind=HOP_KIND, ignore=("at",))
+        )
+        assert _changes_keys(ignored) == {"note"}
+
+        with pytest.raises(SourceColumnUnresolved, match="at_kind"):
+            _planned_log_rows(
+                emit_dir, SourceEventSourceDecl(kind=HOP_KIND, only=("at_kind",))
+            )
+
+
+class TestAnyKindPairChangeDetection:
+    def test_kind_change_carries_both_halves_unchanged_pair_carries_neither(
+        self, tmp_path: Path
+    ) -> None:
+        """Claim 35 (Decision 27): h01's `at` moves `alpha:x01` ->
+        `beta:x01` — the id text is unchanged, yet the update carries both
+        `at` and `at_kind`; the later `note` update changes neither half and
+        carries neither."""
+        rows = _planned_log_rows(
+            build_kind_change_emit(tmp_path), SourceEventSourceDecl(kind=HOP_KIND)
+        )
+
+        updates = [r for r in rows if r["event"] == "update"]
+        assert [_changes(r) for r in updates] == [
+            {"at": ["x01", "x01"], "at_kind": ["alpha", "beta"]},
+            {"note": ["a", "b"]},
+        ]
+
+
+class TestMembershipNullFieldsOmitted:
+    def test_join_and_leave_omit_null_fields(self, tmp_path: Path) -> None:
+        """Claim 37: g01's NULL-note member joins and leaves with `{}` — the
+        join omits the `NULL` field, the leave omits the field whose old
+        value is `NULL` — while the valued member's join carries its entry."""
+        rows = _planned_log_rows(
+            build_null_audited_emit(tmp_path),
+            SourceEventSourceDecl(
+                membership=MembershipRef(kind="guest", property=MEMBERS_PROPERTY)
+            ),
+        )
+
+        creates = [r for r in rows if r["event"] == "create"]
+        destroys = [r for r in rows if r["event"] == "destroy"]
+        assert [_changes(r) for r in creates] == [{}, {"note": [None, "vip"]}]
+        assert [_changes(r) for r in destroys] == [{}]
+
+
+class TestNullEntryDropsKeepEventIdentity:
+    def test_same_ids_and_event_set_with_and_without_null_valued_property(
+        self, tmp_path: Path
+    ) -> None:
+        """Claim 39: auditing g01's NULL `nickname` (its create drops the
+        entry) or ignoring it yields the same `id`s and event set — omission
+        decides on raw values beneath the numbering."""
+        emit_dir = build_null_audited_emit(tmp_path)
+
+        with_null = _planned_log_rows(emit_dir, SourceEventSourceDecl(kind="guest"))
+        without = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(kind="guest", ignore=("nickname",))
+        )
+
+        # Guards the fixture: the property is audited, and g01's create
+        # dropped its `[null, null]` entry.
+        assert "nickname" in _changes(_row_for(with_null, "g02", "create"))
+        assert "nickname" not in _changes(_row_for(with_null, "g01", "create"))
+        assert _event_identity(with_null) == _event_identity(without)

@@ -1,11 +1,12 @@
 """Source referencing columns over declared targets, on the declared-targets
-builder emit (`_source_emits.build_declared_targets_emit`).
+builder emit (`_source_emits.build_declared_targets_emit`), and the event
+log's `item_id` on the keys builder emit (`_source_emits.build_source_keys_emit`).
 
-Each test exports `engine__link` (state) and its `slots` collection
-(junction) to DuckDB through `export_source` under one key election and reads
-the written tables back: the rendered type of each referencing column follows
-the shared rule over the column's declared targets, and a cell naming a kind
-outside them falls through without error.
+Each test exports to DuckDB through `export_source` under one key election
+and reads the written tables back: the rendered type of each referencing
+column follows the shared rule over the column's declared targets, a cell
+naming a kind outside them falls through without error, and the log's
+`item_id` follows the same rule over its sources' elected surfaces.
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ from fabulexa_forge.config.models import (
     ExportConfig,
     MembershipRef,
     SourceConfig,
+    SourceEventsDecl,
+    SourceEventSourceDecl,
     SourceTableDecl,
 )
 from fabulexa_forge.exporters.source.engine import export_source
@@ -30,6 +33,7 @@ from ._source_emits import (
     LINK_KIND,
     UNDECLARED_KIND_CELLS,
     build_declared_targets_emit,
+    build_source_keys_emit,
 )
 
 if TYPE_CHECKING:
@@ -73,16 +77,28 @@ def export_link_tables(
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
     build_declared_targets_emit(emit_dir, defect)
-    out = tmp_path / "out.duckdb"
     config = ExportConfig(
         mode="source", source=SourceConfig(tables=(_LINKS, _SLOTS)), keys=keys
     )
+    return export_to_duckdb(emit_dir, config, tmp_path / "out.duckdb")
+
+
+def export_to_duckdb(
+    emit_dir: Path, config: ExportConfig, out: Path
+) -> dict[str, tuple[dict[str, str], list[dict[str, object]]]]:
+    """Export `config` over the emit at `emit_dir` to the DuckDB file `out`.
+
+    Returns:
+        Each written table's (output column -> DuckDB type, rows keyed by
+        column), rows in the written order.
+    """
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         export_source(emit, config, out, "duckdb", anchor, discard_notice_sink, None)
     conn = duckdb.connect(str(out), read_only=True)
     try:
-        return {name: read_table(conn, name) for name in (_LINKS.name, _SLOTS.name)}
+        names = [str(row[0]) for row in conn.execute("SHOW TABLES").fetchall()]
+        return {name: read_table(conn, name) for name in names}
     finally:
         conn.close()
 
@@ -247,3 +263,58 @@ def test_junction_orders_join_index_numerically(tmp_path: Path) -> None:
     _types, rows = export_link_tables(tmp_path, None, None)["slots"]
     l03 = [row["join_index"] for row in rows if row["engine__link_id"] == "l03"]
     assert l03 == list(range(11))
+
+
+# ---------------------------------------------------------------------------
+# Claim 13: the event log's `item_id` follows the rendered-type rule
+# ---------------------------------------------------------------------------
+
+_VERSIONS = SourceEventsDecl(
+    name="versions",
+    sources=(SourceEventSourceDecl(kind="visit"), SourceEventSourceDecl(kind="actor")),
+)
+"""One log auditing the keys emit's `visit` and `actor`, each carrying a
+`BIGINT` `presentation_id`."""
+
+
+@pytest.mark.parametrize(
+    ("keys", "expected_type", "expected_ids"),
+    [
+        (
+            {"visit": "record_index", "actor": "record_index"},
+            "BIGINT",
+            {("visit", 0), ("actor", 0), ("actor", 1)},
+        ),
+        (
+            {"visit": "record_index"},
+            "VARCHAR",
+            {("visit", "0"), ("actor", "act001"), ("actor", "act002")},
+        ),
+        (
+            {"visit": "record_index", "actor": "presentation_id"},
+            "BIGINT",
+            {("visit", 0), ("actor", 2001), ("actor", 2002)},
+        ),
+    ],
+    ids=["uniform-record-index", "record-index-and-record-id", "bigint-surfaces"],
+)
+def test_event_log_item_id_follows_rendered_type_rule(
+    tmp_path: Path,
+    keys: "dict[str, KeySurface]",
+    expected_type: str,
+    expected_ids: set[tuple[str, object]],
+) -> None:
+    """`item_id` renders the one surface type its sources share — uniform
+    `record_index` `BIGINT`, `record_index` beside a `BIGINT`
+    `presentation_id` `BIGINT` — and `VARCHAR` when they differ, the index
+    digit-rendered (claim 13)."""
+    config = ExportConfig(
+        mode="source", source=SourceConfig(events=_VERSIONS), keys=keys
+    )
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    types, rows = export_to_duckdb(
+        build_source_keys_emit(emit_dir), config, tmp_path / "out.duckdb"
+    )["versions"]
+    assert types["item_id"] == expected_type
+    assert {(row["item_type"], row["item_id"]) for row in rows} == expected_ids

@@ -1163,3 +1163,140 @@ def build_slice_only_kind_column_emit(tmp_path: Path) -> Path:
         extra={"runtime": _RUNTIME},
     )
     return tmp_path
+
+
+# ---------------------------------------------------------------------------
+# The event log's any-kind pairs and null-valued entries
+# ---------------------------------------------------------------------------
+
+HOP_KIND = "engine__hop"
+"""The engine kind whose tracked any-kind `at` changes kind under one id
+text."""
+
+_HOP = EngineKindDecl(
+    name=HOP_KIND,
+    role="fact",
+    description="A hop between alphas and betas",
+    columns=(
+        *any_kind_reference_columns(
+            "at", ("alpha", "beta"), history_tracked=True, temporal_class="tracked"
+        ),
+        prop("note", "VARCHAR", "tracked"),
+    ),
+)
+
+
+def build_kind_change_emit(tmp_path: Path) -> Path:
+    """Build an emit whose any-kind reference changes kind but not id text.
+
+    - alpha: x01 (record_index 0); beta: x01 (record_index 0) — one id text
+      in two kinds; listed, created at 0.
+    - engine__hop (fact engine kind, created at 10ms): tracked any-kind `at`
+      over alpha and beta, tracked `note`. h01's `at` names `alpha:x01` at
+      10ms then `beta:x01` at 20ms (the kind changes, the id text does
+      not); its `note` is `a` at 10ms and `b` at 30ms (an update changing
+      neither half of `at`).
+
+    Sliced at 100ms, with the UTC `runtime` anchor.
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    rows = {
+        "records__alpha": [listed_row("x01", 0, 0, 0, {"prop__name": "alpha x"})],
+        "records__beta": [listed_row("x01", 0, 0, 0, {"prop__name": "beta x"})],
+        f"records__{HOP_KIND}": [
+            {
+                **structural_row("h01", 0, 10 * MS, 30 * MS, "engine", None),
+                "prop__at": "x01",
+                "ref_kind__at": "beta",
+                "ref_index__at": 0,
+                "prop__note": "b",
+            }
+        ],
+        "history": [
+            history_row(HOP_KIND, "h01", "at", 10 * MS, "alpha:x01"),
+            history_row(HOP_KIND, "h01", "note", 10 * MS, "a"),
+            history_row(HOP_KIND, "h01", "at", 20 * MS, "beta:x01"),
+            history_row(HOP_KIND, "h01", "note", 30 * MS, "b"),
+        ],
+    }
+    write_emit(
+        tmp_path,
+        types=(_ALPHA, _BETA),
+        engine_kinds=(_HOP,),
+        rows=rows,
+        branches=(
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 100 * MS,
+                "replication": "",
+            },
+        ),
+        extra={"runtime": _RUNTIME},
+    )
+    return tmp_path
+
+
+_GUEST = listed_type(
+    "guest",
+    (
+        prop("name", "VARCHAR", "constant"),
+        prop("nickname", "VARCHAR", "constant"),
+        prop("status", "VARCHAR", "tracked"),
+    ),
+    members=({"name": "elem__note", "type": "VARCHAR"},),
+)
+
+
+def build_null_audited_emit(tmp_path: Path) -> Path:
+    """Build an emit with a null-valued audited property and null-valued
+    membership fields, sliced at 100ms.
+
+    - guest (listed type; constant `name` and `nickname`, tracked
+      `status`): g01 (created 10ms, nickname NULL) `in` then `out` at
+      30ms; g02 (created 20ms, nickname `gee`) `in`, never changing.
+    - guest's `MEMBERS_PROPERTY` (scalar field `note`): g01 joins at 15ms
+      with note NULL and leaves at 40ms; g01 joins at 25ms with note `vip`,
+      open — a join and a leave of a NULL field beside a valued one.
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    rows = {
+        "records__guest": [
+            listed_row(
+                "g01",
+                0,
+                10 * MS,
+                30 * MS,
+                {"prop__name": "Ann", "prop__nickname": None, "prop__status": "out"},
+                booking=True,
+            ),
+            listed_row(
+                "g02",
+                1,
+                20 * MS,
+                20 * MS,
+                {"prop__name": "Gil", "prop__nickname": "gee", "prop__status": "in"},
+                booking=True,
+            ),
+        ],
+        "history": [
+            history_row("guest", "g01", "status", 10 * MS, "in"),
+            history_row("guest", "g01", "status", 30 * MS, "out"),
+            history_row("guest", "g02", "status", 20 * MS, "in"),
+        ],
+        members_table("guest"): [
+            membership_row("g01", 15 * MS, 40 * MS, 0, {"elem__note": None}),
+            membership_row("g01", 25 * MS, None, 1, {"elem__note": "vip"}),
+        ],
+    }
+    return write_source_emit(tmp_path, (_GUEST,), rows, 100 * MS)

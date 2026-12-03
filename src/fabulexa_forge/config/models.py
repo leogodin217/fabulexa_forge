@@ -1337,10 +1337,11 @@ class SourceTableDecl(StrictBaseModel):
     rename: dict[str, str] | None = None
     """Source column name -> output name overrides."""
     where: dict[str, PredicateValue] | None = None
-    """Row predicate; entries AND-joined. Keys name `constant`-class payload
-    properties of the subject kind (gated at plan time): source column names
-    (`prop__<p>`) with `kind`, bare owner-property names with `membership`.
-    Absent = every row of the selected population."""
+    """Row predicate; entries AND-joined. Keys are source column names of the
+    subject kind's records table (the declared kind, or the owner kind with
+    `membership`): a `constant` `prop__<p>`, `origin`, `origin_number`, or a
+    `ref_kind__<p>` beside a `constant` sibling (gated at plan time). Absent
+    = every row of the selected population."""
     render: "dict[str, RenderElection] | None" = None
     """Per-column rendering election, keyed by source identity (e.g.
     `created_sim_time`, `prop__error_rate`). A bare temporal literal elects a
@@ -1414,11 +1415,11 @@ class SourceEventSourceDecl(StrictBaseModel):
     renames its expanded `<f>_kind` / `<f>_id` pair in place."""
     where: dict[str, PredicateValue] | None = None
     """Record predicate over the subject kind (the declared kind, or the
-    owner kind for a membership source), keyed by bare property name;
-    entries AND-joined; keys must name `constant`-class payload properties
-    (gated at plan time). Selects which records' (owners') events feed this
-    source's audit stream — orthogonal to `only` / `ignore`, which select
-    the audited property set."""
+    owner kind for a membership source), keyed by source column name: a
+    `constant` `prop__<p>`, `origin`, `origin_number`, or a `ref_kind__<p>`
+    beside a `constant` sibling (gated at plan time); entries AND-joined.
+    Selects whose events feed this source, orthogonal to `only` /
+    `ignore`."""
 
     @model_validator(mode="after")
     def source_shape(self) -> Self:
@@ -1489,9 +1490,10 @@ class SourceConfig(StrictBaseModel):
     the design doc's own contract default, not an invented value. Ignored
     under CSV: a keys-not-declarable-csv notice is emitted instead."""
     kind_labels: dict[str, str] | None = None
-    """Engine kind name -> domain label, applied wherever a kind name
-    renders as a value: item-type defaults, `<f>_kind` entries inside
-    `changes`, and junction `member__<f>__kind` values. Never applied to
+    """Kind name (a type or an engine kind) -> domain label, applied wherever
+    a kind name renders as a value: item-type defaults, `<p>_kind` /
+    `<f>_kind` entries inside `changes`, state-table `<p>_kind` values, and
+    junction `member__<f>__kind` values. Never applied to
     identity values or table names. Absent =
     verbatim kind names."""
 
