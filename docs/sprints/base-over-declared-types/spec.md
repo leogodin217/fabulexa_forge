@@ -189,7 +189,8 @@ reference `ref_kind__<p>`, then for any reference `<p>_key`.
 - Any-kind `prop__<p>` value: per row, the named target's elected surface — the id
   verbatim under `record_id`, the joined `presentation_id` under `presentation_id`, the
   key digit-rendered under `record_index` — cast to `rendered_type`; a row naming a
-  kind outside the targets renders its id verbatim.
+  kind outside the targets renders its id verbatim when the column is VARCHAR and
+  NULL when the plan-fixed type cannot hold it (Decision 11).
 - A fixed reference renders as today, read through the reshaped `ReferenceKey` (its
   one target).
 

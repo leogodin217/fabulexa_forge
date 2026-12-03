@@ -739,6 +739,13 @@ def test_column_target_kinds_records_columns(
     assert column_target_kinds(graph_sidecar, table_name, column_name) == expected
 
 
+def test_column_target_kinds_absent_column_is_none(graph_sidecar: Sidecar) -> None:
+    """Claim 9: a column the table does not carry is not a referencing column."""
+    assert (
+        column_target_kinds(graph_sidecar, "records__customer", "prop__nowhere") is None
+    )
+
+
 def test_column_target_kinds_reads_no_data(graph_emit: Path) -> None:
     """Answered from a sidecar whose `run.duckdb` is gone."""
     (graph_emit / "run.duckdb").unlink()

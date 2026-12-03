@@ -103,11 +103,8 @@ _PROP_PREFIX = "prop__"
 #: The `records__<kind>` name prefix stripped for base's default table name.
 _RECORDS_PREFIX = "records__"
 
-#: An any-kind reference's per-row kind column prefix (`ref_kind__<p>`).
-_REF_KIND_PREFIX = "ref_kind__"
-
 #: A reference's index-space key identity prefix (`ref_index__<p>`).
-_REF_INDEX_PREFIX = "ref_index__"
+REF_INDEX_PREFIX = "ref_index__"
 
 #: The contract's creation-constant origin columns every base table carries,
 #: in emission order, right after the identity/lifecycle prefix.
@@ -528,7 +525,7 @@ def _key_identities(reference_keys: tuple[ReferenceKey, ...]) -> tuple[str, ...]
     """
     return (
         "record_index",
-        *(f"{_REF_INDEX_PREFIX}{rk.property_name}" for rk in reference_keys),
+        *(f"{REF_INDEX_PREFIX}{rk.property_name}" for rk in reference_keys),
     )
 
 
@@ -581,7 +578,7 @@ def _default_column_renames(
     if self_identity is not None:
         renames[self_identity] = "id"
     for rk in reference_keys:
-        renames[f"{_REF_INDEX_PREFIX}{rk.property_name}"] = f"{rk.property_name}_key"
+        renames[f"{REF_INDEX_PREFIX}{rk.property_name}"] = f"{rk.property_name}_key"
     return renames
 
 
@@ -974,7 +971,7 @@ def _omitted_domain(
     domain: set[str] = set()
     for name in omitted_names:
         domain.add(name)
-        domain.add(f"{_REF_INDEX_PREFIX}{name[len(_PROP_PREFIX) :]}")
+        domain.add(f"{REF_INDEX_PREFIX}{name[len(_PROP_PREFIX) :]}")
         kind_column = sidecar.column(table, name).references_kind_column
         if kind_column is not None:
             domain.add(kind_column)

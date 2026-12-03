@@ -393,7 +393,7 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 | Recipe | What it teaches |
 |---|---|
 | [`base/base-current-state`](../../examples/recipes/base/base-current-state/config.yaml) | A bare `mode: base` (no `base:` section) is a legal full current-state dump — one flat table per records kind, tape's-end values, no declared-table grammar and no event log |
-| [`base/base-exclude-kind`](../../examples/recipes/base/base-exclude-kind/config.yaml) | `base: {exclude: {kinds: [...]}}` drops a kind's table before export — a guard, not a filter; the declared remaining table set proves it |
+| [`base/base-exclude-kind`](../../examples/recipes/base/base-exclude-kind/config.yaml) | `base: {exclude: [...]}` drops a kind's table before export — a guard, not a filter; the declared remaining table set proves it |
 | [`base/base-rename-table`](../../examples/recipes/base/base-rename-table/config.yaml) | `base: {rename: [...]}` overrides a table's derived default output name; `table` is sidecar identity (`records__<kind>`), never the derived output name |
 | [`base/base-slice-at`](../../examples/recipes/base/base-slice-at/config.yaml) | `base: {slice_at: T}` reconstructs every table as of an inclusive point-in-time horizon instead of the tape's end — a tracked property's value as-of T, not its final value |
 | [`base/base-render-election`](../../examples/recipes/base/base-render-election/config.yaml) | `base: {render: [...]}` elects a lifecycle-instant's rendering and declares a payload VARCHAR column a date string, per table — the mode's mirror of `rename`'s per-table structure, keyed on the same pre-default column identities |

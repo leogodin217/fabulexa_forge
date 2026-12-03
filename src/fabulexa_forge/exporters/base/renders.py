@@ -75,7 +75,11 @@ from fabulexa_forge.derivations.state_at import (
     build_state_at_end_sql,
     build_state_at_sql,
 )
-from fabulexa_forge.exporters.base.plan import ORIGIN_COLUMNS, _self_identity
+from fabulexa_forge.exporters.base.plan import (
+    ORIGIN_COLUMNS,
+    REF_INDEX_PREFIX,
+    _self_identity,
+)
 from fabulexa_forge.exporters.election import _presentation_key_sql, _record_index_sql
 from fabulexa_forge.reader.records_columns import structural_instant_columns
 
@@ -607,7 +611,7 @@ def build_base_render_sql(
                     f'CAST("_base"."{rk.kind_column}"'
                     f' AS {col_types[rk.kind_column]}) AS "{kind_out}"'
                 )
-            key_identity = f"ref_index__{rk.property_name}"
+            key_identity = f"{REF_INDEX_PREFIX}{rk.property_name}"
             key_out = spec.column_renames.get(key_identity, key_identity)
             select_parts.append(f'{_edge_key_expr(rk)} AS "{key_out}"')
 
