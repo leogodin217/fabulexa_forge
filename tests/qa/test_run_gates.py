@@ -40,11 +40,9 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
+from _support.spanning import constant_property
 
-from exporters.dimensional._spanning import (
-    constant_property,
-    spanning_dimensional_config_text,
-)
+from exporters.dimensional._spanning import spanning_dimensional_config_text
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
 from fabulexa_forge.reader import open_emit
 from qa._gate_runs import (

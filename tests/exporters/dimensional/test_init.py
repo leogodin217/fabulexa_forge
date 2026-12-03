@@ -33,8 +33,8 @@ from _support.sidecar_builder import (
     TypeDecl,
     write_emit,
 )
+from _support.spanning import constant_property
 
-from exporters.dimensional._spanning import constant_property
 from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.exporters.dimensional.engine import export_dimensional
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
@@ -272,6 +272,7 @@ def test_types_then_engine_kinds_each_type_followed_by_its_journey_facts(
         ("fact_order_fulfilment", "order", True),
         ("fact_parcel", "parcel", True),
         ("<name this engine__decision table>", "engine__decision", False),
+        ("<name this engine__pairing table>", "engine__pairing", False),
         ("<name this engine__queue table>", "engine__queue", False),
     ]
     assert spanning_text.index("\nkeys:\n") < spanning_text.index("\ndimensional:\n")

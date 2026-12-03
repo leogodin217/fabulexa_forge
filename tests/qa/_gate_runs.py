@@ -15,8 +15,8 @@ import sys
 from pathlib import Path
 
 import duckdb
+from _support.spanning import write_spanning
 
-from exporters.dimensional._spanning import write_dimensional_spanning
 from fabulexa_forge.cli import cmd_export
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -26,7 +26,7 @@ QA_TOOLS = REPO_ROOT / "tools" / "qa"
 def write_spanning_bundle(dest: Path) -> Path:
     """Create `dest` and write the spanning dimensional fixture into it."""
     dest.mkdir()
-    write_dimensional_spanning(dest, None)
+    write_spanning(dest, None)
     return dest
 
 

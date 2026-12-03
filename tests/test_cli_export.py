@@ -31,11 +31,11 @@ import yaml
 from _support.sidecar_builder import Defect
 from _support.sidecar_builder import identity_column as _identity_column
 from _support.sidecar_builder import write_emit as _write_sidecar
+from _support.spanning import write_spanning
 
 import fabulexa_forge.cli
 from exporters._emit_fixtures import _create_ddl, _table_spec
 from exporters.base._base_fixtures import build_base_test_emit
-from exporters.dimensional._spanning import write_dimensional_spanning
 from exporters.source._source_fixtures import build_day_scale_source_emit
 from fabulexa_forge.cli import cmd_export, main
 from fabulexa_forge.config.models import (
@@ -85,7 +85,7 @@ def build_spanning_emit(dest: Path, defect: Defect | None = None) -> Path:
     one defect.
     """
     dest.mkdir(parents=True)
-    write_dimensional_spanning(dest, defect)
+    write_spanning(dest, defect)
     return dest
 
 

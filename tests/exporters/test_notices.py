@@ -15,8 +15,8 @@ import pytest
 import yaml
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import enum_options, identity_column, write_emit
+from _support.spanning import write_spanning
 
-from exporters.dimensional._spanning import write_dimensional_spanning
 from fabulexa_forge.cli import cmd_export
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.exporters.dimensional.engine import (
@@ -197,7 +197,7 @@ def test_render_notice_stderr_writes_exact_line(
 def spanning_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The positive spanning dimensional fixture, built once per module."""
     dest = tmp_path_factory.mktemp("spanning")
-    write_dimensional_spanning(dest, None)
+    write_spanning(dest, None)
     return dest
 
 

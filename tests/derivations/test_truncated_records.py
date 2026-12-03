@@ -28,11 +28,8 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
+from _support.spanning import constant_property, write_spanning
 
-from exporters.dimensional._spanning import (
-    constant_property,
-    write_dimensional_spanning,
-)
 from fabulexa_forge.derivations.properties import split_any_kind_history_value
 from fabulexa_forge.derivations.truncated_tape import (
     build_truncated_records_sql,
@@ -433,7 +430,7 @@ class TestAnyKindReferences:
         """Claim 24: beside a constant any-kind reference, ref_kind__ is
         verbatim and ref_index__ is the target's record_index in the kind the
         row names (x01 -> customer k01; x02 -> order o03)."""
-        write_dimensional_spanning(tmp_path, None)
+        write_spanning(tmp_path, None)
         by_id = _truncated_rows(tmp_path, "engine__decision", 70)
         assert by_id["x01"]["prop__subject"] == "k01"
         assert by_id["x01"]["ref_kind__subject"] == "customer"
@@ -465,7 +462,7 @@ class TestAnyKindReferences:
         """Claim 25: beside a tracked any-kind reference, q02's as-of head
         value splits into ref_kind__head and prop__head, and ref_index__head
         re-derives in the kind it names; q01 (head NULL) is NULL throughout."""
-        write_dimensional_spanning(tmp_path, None)
+        write_spanning(tmp_path, None)
         by_id = _truncated_rows(tmp_path, "engine__queue", at_sim_time)
         q02 = by_id["q02"]
         assert (q02["ref_kind__head"], q02["prop__head"], q02["ref_index__head"]) == (

@@ -2,7 +2,7 @@ sprint: any-kind-folds-and-trail
 parent_branch: base-format-15
 baseline_sha: 770584cdc8cd2193ef4dab3a9b567c9c72061ba3
 started: 2026-12-02
-current_phase: 1
+current_phase: 2
 capabilities:
   - derivations: [state-at-any-kind-pair, row-state-events-any-kind-pair, recorded-trail-resident]
   - streaming: [fold-kind-column-skip]
@@ -30,7 +30,7 @@ gates:
     - "~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "The shared fixture and the recorded trail"
     demo: "docs/sprints/any-kind-folds-and-trail/demos/phase_1_recorded_trail.py"
     steps:

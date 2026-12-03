@@ -1,4 +1,4 @@
-"""Gate tests for the spanning dimensional fixture (`_spanning.py`).
+"""Gate tests for the spanning fixture (`_support/spanning.py`).
 
 The positive fixture passes every check `validate` returns; it builds
 deterministically; each input its docstring lists has witness rows; and the
@@ -11,8 +11,8 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from _support.sidecar_builder import Defect
+from _support.spanning import write_spanning
 
-from exporters.dimensional._spanning import write_dimensional_spanning
 from fabulexa_forge.reader import open_emit, validate
 
 if TYPE_CHECKING:
@@ -86,8 +86,8 @@ def test_spanning_fixture_builds_deterministically(tmp_path: Path) -> None:
     first, second = tmp_path / "first", tmp_path / "second"
     first.mkdir()
     second.mkdir()
-    write_dimensional_spanning(first, None)
-    write_dimensional_spanning(second, None)
+    write_spanning(first, None)
+    write_spanning(second, None)
     assert (first / "base.json").read_bytes() == (second / "base.json").read_bytes()
     with open_emit(first) as one, open_emit(second) as two:
         assert _row_sets(one) == _row_sets(two)
@@ -163,6 +163,34 @@ def test_tracked_any_kind_history_names_two_kinds(spanning_dir: Path) -> None:
     assert values == ["order:o03", "customer:k02"]
 
 
+def test_zero_row_engine_kind_and_collection(spanning_dir: Path) -> None:
+    """engine__pairing and its `pairs` collection are declared with zero rows."""
+    tables = ("records__engine__pairing", "membership__engine__pairing__pairs")
+    with open_emit(spanning_dir) as emit:
+        declared = {table.name for table in emit.sidecar.tables()}
+        counts = [emit.query(f'SELECT count(*) FROM "{t}"', ()) for t in tables]
+    assert declared.issuperset(tables)
+    assert counts == [[(0,)], [(0,)]]
+
+
+def test_k02_last_mutation_exceeds_its_last_history_instant(
+    spanning_dir: Path,
+) -> None:
+    """k02's slice_only re-entry advances last_mutation_sim_time (70) past
+    its last history instant (15)."""
+    last_mutation = _column_values(
+        spanning_dir,
+        'SELECT last_mutation_sim_time FROM "records__customer"'
+        " WHERE record_id = 'k02'",
+    )
+    last_history = _column_values(
+        spanning_dir,
+        "SELECT max(sim_time) FROM history WHERE kind = 'customer'"
+        " AND record_id = 'k02'",
+    )
+    assert (last_mutation, last_history) == ([70], [15])
+
+
 # ---------------------------------------------------------------------------
 # Claim 68: C12's booking clause
 # ---------------------------------------------------------------------------
@@ -170,7 +198,7 @@ def test_tracked_any_kind_history_names_two_kinds(spanning_dir: Path) -> None:
 
 def test_booking_engine_written_changed_fails_only_c12(tmp_path: Path) -> None:
     """Changing a booking membership entry's engine_written fails C12 alone."""
-    write_dimensional_spanning(
+    write_spanning(
         tmp_path,
         Defect(
             name="c12_booking_engine_written_changed",
@@ -184,7 +212,7 @@ def test_booking_engine_written_removed_fails_c12(tmp_path: Path) -> None:
     """Removing a booking membership entry's engine_written fails C12; C1 is
     the only other failure because the contract's schema requires the field
     on a booking membership entry."""
-    write_dimensional_spanning(
+    write_spanning(
         tmp_path,
         Defect(
             name="c12_booking_engine_written_removed",

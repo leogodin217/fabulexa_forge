@@ -17,8 +17,8 @@ state_at.py through derivations.properties.build_history_asof_join, so the
 windowed-rank pattern never drifts between the two point-in-time
 reconstructions.
 
-Layer-direction invariant: imports only the reader, fabulexa_forge.errors, and
-stdlib. Never imports exporters.* or config.
+Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
+sibling derivations residents, and stdlib. Never imports exporters.* or config.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from fabulexa_forge.derivations.properties import (
     build_history_asof_join,
     split_any_kind_history_value,
 )
+from fabulexa_forge.derivations.recorded_trail import build_recorded_trail_at_sql
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.records_columns import REF_KIND_PREFIX
 from fabulexa_forge.reader.sidecar import Sidecar
@@ -174,52 +175,6 @@ def _render_deactivated_at_expr(at_sim_time: int) -> str:
         f' AND "_rec"."deactivated_at" <= {at_sim_time}'
         ' THEN "_rec"."deactivated_at" ELSE NULL END AS "deactivated_at"'
     )
-
-
-def _build_recorded_trail(
-    fork_path: str,
-    kind: str,
-    at_sim_time: int,
-) -> tuple[str, str]:
-    """Build the `last_mutation_sim_time` recorded-trail JOIN and expression.
-
-    greatest(created_sim_time, the record's latest tracked-history sim_time
-    <= T across every tracked property, deactivated_at when <= T) — the last
-    recorded content change at T, never the physical last_mutation_sim_time
-    (whose advances need not leave history — a high-water mark only).
-    Membership activity is deliberately not a component. The history read
-    is schema-qualified (`main."history"`) and binds physical — unqualified
-    it would bind the `"history"` CTE under the base_relations shadow wrap,
-    a CTE-to-CTE edge (see _build_ref_index_join); the inline `sim_time <= T`
-    predicate makes the physical read equal to the truncated one.
-
-    Args:
-        fork_path: The sole branch fork_path.
-        kind: The record kind.
-        at_sim_time: The inclusive truncation position T (ns).
-
-    Returns:
-        A 2-tuple (join_sql, value_expr): the LEFT JOIN supplying the
-        record's latest at-or-before-T history sim_time, and the
-        GREATEST(...) SELECT expression.
-    """
-    fp_lit = _sql_literal(fork_path)
-    kind_lit = _sql_literal(kind)
-    join_sql = (
-        f" LEFT JOIN ("
-        f'SELECT "record_id", MAX("sim_time") AS "max_sim_time" FROM main."history"'
-        f' WHERE "fork_path" = {fp_lit} AND "kind" = {kind_lit}'
-        f' AND "sim_time" <= {at_sim_time}'
-        f' GROUP BY "record_id"'
-        f') AS "_trail" ON "_trail"."record_id" = "_rec"."record_id"'
-    )
-    value_expr = (
-        'GREATEST("_rec"."created_sim_time", "_trail"."max_sim_time",'
-        ' CASE WHEN "_rec"."deactivated_at" IS NOT NULL'
-        f' AND "_rec"."deactivated_at" <= {at_sim_time}'
-        ' THEN "_rec"."deactivated_at" ELSE NULL END)'
-    )
-    return join_sql, value_expr
 
 
 def _try_cast_expr(value_expr: str, sql_type: str) -> str:
@@ -379,8 +334,9 @@ def build_truncated_records_sql(
     mirrored by build_truncated_sidecar. last_mutation_sim_time is presented
     as the recorded trail — greatest(created_sim_time, the record's latest
     tracked history sim_time <= at_sim_time, deactivated_at when <=
-    at_sim_time): the last recorded content change at T, never the physical
-    value; membership activity is deliberately not a component. Otherwise:
+    at_sim_time), read from build_recorded_trail_at_sql joined on record_id:
+    the last recorded content change at T, never the physical value;
+    membership activity is deliberately not a component. Otherwise:
     identity columns, record_index, origin and origin_number verbatim (the
     last two set once at creation, so a kept row holds at T its value at the
     slice); active / deactivated_at horizon-rendered; presentation_id
@@ -446,9 +402,12 @@ def build_truncated_records_sql(
         elif name == "deactivated_at":
             select_parts.append(_render_deactivated_at_expr(at_sim_time))
         elif name == "last_mutation_sim_time":
-            join_sql, trail_expr = _build_recorded_trail(fork_path, kind, at_sim_time)
-            joins.append(join_sql)
-            select_parts.append(f'{trail_expr} AS "last_mutation_sim_time"')
+            trail_sql = build_recorded_trail_at_sql(fork_path, kind, at_sim_time)
+            joins.append(
+                f' LEFT JOIN ({trail_sql}) AS "_trail"'
+                ' ON "_trail"."record_id" = "_rec"."record_id"'
+            )
+            select_parts.append('"_trail"."recorded_trail" AS "last_mutation_sim_time"')
         elif name.startswith(REF_KIND_PREFIX):
             prop = name[len(REF_KIND_PREFIX) :]
             select_parts.append(f'{prop_kind_exprs[prop]} AS "{name}"')

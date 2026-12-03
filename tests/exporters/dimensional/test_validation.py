@@ -22,8 +22,8 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
+from _support.spanning import constant_property
 
-from exporters.dimensional._spanning import constant_property
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.config.models import (
     ColumnDecl,

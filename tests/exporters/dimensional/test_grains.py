@@ -3,7 +3,7 @@
 Verifies each grain produces correct row counts, ordering, column values,
 and virtual column behavior (lead_sim_time). Most tests compile one table over
 the spanning dimensional fixture (`conftest.py`'s `spanning_dir`;
-`_spanning.py` names its records); the typed-predicate and no-runtime tests use
+`_support/spanning.py` names its records); the typed-predicate and no-runtime tests use
 this module's typed emit (`_write_typed_emit`).
 """
 
@@ -22,8 +22,8 @@ from _support.sidecar_builder import (
     TypeDecl,
     write_emit,
 )
+from _support.spanning import constant_property
 
-from exporters.dimensional._spanning import constant_property
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
     ColumnDecl,

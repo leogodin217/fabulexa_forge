@@ -20,9 +20,9 @@ from pathlib import Path
 import pytest
 from _support.emit_rows import structural_row
 from _support.sidecar_builder import EngineKindDecl, write_emit
+from _support.spanning import constant_property
 from pydantic import ValidationError
 
-from exporters.dimensional._spanning import constant_property
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DerivedSpec,
