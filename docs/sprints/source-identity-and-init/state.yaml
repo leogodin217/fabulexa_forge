@@ -1,0 +1,105 @@
+sprint: source-identity-and-init
+parent_branch: base-format-15
+baseline_sha: 0958c10b8c01c866ab53213d146ce8839caceada
+started: 2026-12-03
+current_phase: 1
+capabilities:
+  - election: [elected-key-counts, identity-lookup-one-row-per-record]
+  - source: [state-identity-from-own-row, elected-key-duplicate-notice, init-from-registries, determinism]
+  - qa-gates: [five-gates-on-source-export]
+  - test-infrastructure: [source-s4-tests-on-the-builder, source-ledger-area-emptied]
+gates:
+  tests:
+    # READ EVERY GATE BEFORE ANY COMMIT: the command's own exit code (make's,
+    # never a trailing echo's) and, for pytest runs, the final summary line.
+    # Non-zero exit, XPASS(strict), a stale-id collection error, or any
+    # failed/error count is red; nothing is committed on red, fixes included. A
+    # fix commits only after a fresh gate run on the fixed tree reads green.
+    # Record make check's summary line in the phase report.
+    #
+    # 1. Source, the shared election module, base and dimensional (their
+    #    elected-key guards share elected_key_counts; dimensional init shares
+    #    origin_comment), the source CLI cases, the QA gates (source runs land
+    #    in Phase 3), plus the spanning fixture's own conformance test. Several
+    #    directories, so through the gate script.
+    - "~/.claude/handoffs/control2/gate uv run pytest tests/exporters/source tests/exporters/test_election.py tests/exporters/base tests/exporters/dimensional tests/test_cli_export.py tests/test_cli_init.py tests/qa -q -p no:randomly"
+    # 2. make check = lint + mypy strict over src + the whole suite with the
+    #    port ledger in force: exactly CI's "lint + typecheck + test" job.
+    #    Through composite control2's gate script (memory is shared with
+    #    composite's sessions; it runs up to three long suites at a time and
+    #    waits for a free slot). Run it in the background. Never flock the lock
+    #    files directly. Pre-commit and targeted pytest need no gate.
+    - "~/.claude/handoffs/control2/gate make check"
+# Rules for every agent prompt (RULES § Safety, § Known traps):
+# - rm: a literal path typed out, or "${VAR:?}" of a variable set in the same
+#   command; never a command substitution, a path read from a file, or chained
+#   after another command.
+# - Never write a bare base-format version literal in a test or source file;
+#   compare against SUPPORTED_BASE_FORMAT_VERSION (test_version_literal_hygiene).
+# - Heavy runs only through ~/.claude/handoffs/control2/gate; never flock the
+#   lock files.
+# - Every phase review lists each file of the diff it read and cites, for each
+#   claim of the phase, the deciding test by file and line; an approval without
+#   that list is re-run, not counted.
+phases:
+  1:
+    status: pending
+    name: "S4's source tests rebuilt on the builder"
+    demo: "docs/sprints/source-identity-and-init/demos/phase_1_source_tests_on_builder.py"
+    # Phase-1-only checks, run after the sprint gates and read before the commit
+    # (each must exit 0):
+    extra_gates:
+      - "test -z \"$(grep -E 'tests/exporters/source/' tests/port_ledger.yaml | grep -v 'test_init.py')\""
+      - "! grep -qE 'test_cmd_export_source_mode_|test_main_export_source_mode_dispatches|test_mode_source_dispatches_to_source_engine|TestBuildIdentityTranslationSql|TestCheckElectedKeyUnique' tests/port_ledger.yaml"
+    steps:
+      - kind: author
+        summary: "tests/exporters/source/_source_emits.py gains, by the same names and scenarios as their _source_fixtures.py namesakes and over declared types through write_emit only: build_source_election_emit, build_value_election_source_emit, build_value_election_events_emit, build_windowed_source_test_emit with windowed_test_windows, build_day_scale_source_emit (each contract-forced difference stated in the module docstring; _source_fixtures.py untouched). Remove from tests/port_ledger.yaml the 66 `source` ids outside test_init.py, the 8 test_cli_export.py source ids, test_cli_init.py::test_mode_source_dispatches_to_source_engine and the 7 test_election.py TestBuildIdentityTranslationSql / TestCheckElectedKeyUnique ids (the migrate agents never touch the ledger). The phase demo."
+        files:
+          - "tests/exporters/source/_source_emits.py"
+          - "tests/port_ledger.yaml"
+      - kind: migrate
+        tactic: fan-out
+        change: "Build each test's emit with tests/exporters/source/_source_emits.py (or write_emit's declared-type API for a test-local emit) instead of _source_fixtures / raw DDL / write_emit(tables=...); keep every test's name, subject and assertions. In tests/test_cli_export.py change only the eight source-mode cases (build_source_test_emit for the location cases, build_day_scale_source_emit for the drip) and delete build_source_emit, _SOURCE_LOCATION_COLUMNS and the _source_fixtures import; in tests/test_cli_init.py change only test_mode_source_dispatches_to_source_engine and drop the _source_fixtures import; in tests/exporters/test_election.py rebuild _minimal_emit and the device/widget emit. A test whose subject is retired is deleted and listed. Verify with `uv run pytest --runxfail <file>`; do not edit tests/port_ledger.yaml"
+        files:
+          - "tests/exporters/source/test_election_plan.py"
+          - "tests/exporters/source/test_election_renders.py"
+          - "tests/exporters/source/test_value_election_events.py"
+          - "tests/exporters/source/test_value_election_plan.py"
+          - "tests/exporters/source/test_value_election_renders.py"
+          - "tests/exporters/source/test_engine.py"
+          - "tests/exporters/test_election.py"
+          - "tests/test_cli_export.py"
+          - "tests/test_cli_init.py"
+  2:
+    status: pending
+    name: "Identity one row per record and the elected-key notice"
+    demo: "docs/sprints/source-identity-and-init/demos/phase_2_identity_and_notice.py"
+    steps:
+      - kind: source
+        summary: "election.py: ElectedKeyCounts + elected_key_counts, check_elected_key_unique raising from them (message unchanged), build_identity_translation_sql one row per record_id (least key, MIN before the VARCHAR cast; record_id surface = distinct ids). renders.py: the state identity column is the records row's own record_index / presentation_id; _self_identity_join_clause, _self_identity_value_expr, _SELF_IDENTITY_ALIAS deleted. New exporters/source/elected_keys.py: ELECTED_KEY_DUPLICATE_CODE, check_source_elected_keys per the spec contract and the doc's § Notice text. engine.py: export_source calls it after overlay validation and before the keys-not-declarable-csv notice; build_windowed_source_query_specs keeps the end tape and calls it once after every horizon compile with tables and end_tape.base_relations. tests/_support/spanning.py: CONFLICTING_K01_ROW (k01 copy with record_index 7). The phase demo."
+      - kind: author
+        summary: "tests/exporters/test_election.py: elected_key_counts and the unchanged ElectedKeyDuplicate message (claim 48), the translation one row per record_id under DUPLICATED_K01_ROW and least key under CONFLICTING_K01_ROW (claim 52 lookup half). New tests/exporters/source/test_elected_key_notice.py: claims 43-47, 49-51, 52 (table and event halves), 53 per the spec (a defect hook in _source_emits.py if claim 43 needs one). tests/exporters/source/test_spanning_export.py: claim 75 source half (CSV byte-identical, DuckDB content-identical, full and windowed, identical notice sequences)."
+        files:
+          - "tests/exporters/test_election.py"
+          - "tests/exporters/source/test_elected_key_notice.py"
+          - "tests/exporters/source/test_spanning_export.py"
+          - "tests/exporters/source/_source_emits.py"
+  3:
+    status: pending
+    name: "init --mode source from the registries; the source area emptied"
+    demo: "docs/sprints/source-identity-and-init/demos/phase_3_init_from_registries.py"
+    # Phase-3-only checks (the sprint's end), run after the sprint gates and read
+    # before the commit (each must exit 0):
+    extra_gates:
+      - "! grep -q '^source:' tests/port_ledger.yaml"
+      - "! grep -qE 'test_cmd_export_source_mode_|test_main_export_source_mode_dispatches|test_mode_source_dispatches_to_source_engine|TestBuildIdentityTranslationSql|TestCheckElectedKeyUnique' tests/port_ledger.yaml"
+      - "! grep -qE '_source_fixture[s]' tests/exporters/source/test_*.py tests/test_cli_export.py tests/test_cli_init.py"
+    steps:
+      - kind: source
+        summary: "exporters/init_annotations.py gains origin_comment (moved from dimensional/init.py's _origin_comment, which is deleted; dimensional init output byte-identical). exporters/source/init.py rewritten per the spec's generate_source_init_config contract: types active in name order, engine kinds and every collection's junction commented with the name left for the author, junctions located through Sidecar.membership_table in registry order, the versions stub over types with a tracked column, the collision rule over active names including the versions stub; never composes a membership table name. The phase demo."
+      - kind: author
+        summary: "tests/exporters/source/test_init.py rewritten on the builder (spanning, _source_emits builders, test-local write_emit emits): claims 70-74 and the kept rules per the spec. tests/qa/test_run_gates.py: the source_init and source_split runs (claim 79 source half). Remove test_init.py's 15 ids from tests/port_ledger.yaml so the `source:` key goes (and test_keys_init.py's id only if it now passes)."
+        files:
+          - "tests/exporters/source/test_init.py"
+          - "tests/qa/test_run_gates.py"
+          - "tests/port_ledger.yaml"

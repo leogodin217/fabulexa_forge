@@ -741,9 +741,9 @@ different things (a kind, and a sidecar table a declared table sources).
 | `keys` | the cross-mode `keys` proposal, unchanged |
 | one state table per type, in type-name order | active; `name: <type>`, `kind: <type>`; a comment with the type's description; on a multi-origin type a comment listing each origin id with its form and name and noting that `columns` and `where` can read `origin`; on a zero-row type a comment saying so |
 | one state table per engine kind, in name order | commented out; `name` left for the author; the kind's registry description beside it |
-| one junction per membership table, in sidecar order | commented out; `name` left for the author; the table's description beside it (every collection is engine-written) |
+| one junction per collection, owners in the order above (types, then engine kinds), each owner's collections in registry order (`TypeEntry.collections` / `EngineKindEntry.collections`), each located through the reader's membership locator | commented out; `name` left for the author; the table's description beside it (every collection is engine-written) |
 | `events` stub `versions` | one active source per type with a `tracked` column; types with none, engine kinds, and membership sources as commented-out entries; fully commented when no type has a tracked column |
-| a name equal to an earlier active proposal's | the later one commented with a collision note (unchanged rule) |
+| a name equal to an earlier active proposal's | the later one commented with a collision note (unchanged rule); active table names are distinct type names, so the reachable case is the `versions` events stub beside a type named `versions` |
 | `slice_only` columns | never proposed; one notice each (unchanged) |
 
 No active table name carries the base layer's machinery vocabulary: every active name
@@ -812,6 +812,10 @@ position: the ledgered incremental driver, companion, CLI export and init, strea
 `init` and base-relations tests import it, so the rebuilt source tests move to a
 builder scaffold of their own (`tests/exporters/source/_source_emits.py`) and the old
 one is left for those ports.
+The election module's ledgered tests of `build_identity_translation_sql` and
+`check_elected_key_unique` (`tests/exporters/test_election.py`, under `exporters`) are
+rebuilt on the builder by the source port, which changes both functions, and their
+entries removed.
 The truncated records presenter's existing tests already run on the builder and guard
 the recorded-trail extraction. A source or base entry whose subject is another
 area's (incremental threading, playback shaped state, companion provenance, recipes,
@@ -1369,7 +1373,9 @@ def export_source(
     per (kind, surface) the compiled tables render with a non-record_id
     surface (`elected_key_counts` over the kind's end-of-tape identity
     relation, Decision 29), emitting one `elected-key-duplicate` notice per
-    failing relation; the export proceeds either way.
+    failing relation; the export proceeds either way. Order: plan notices,
+    overlay validation, the elected-key notices, the
+    `keys-not-declarable-csv` notice, then data.
 
     Args:
         emit: The open emit.
@@ -1406,6 +1412,8 @@ def generate_source_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
 
     Raises:
         PresentationKeysInvalidError: The presentation_keys block is incoherent.
+        TemporalClassUnavailableError: A consulted column's temporal pair is
+            unavailable (non-conformant emit).
     """
 ```
 
