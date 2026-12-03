@@ -175,7 +175,10 @@ source:
 - **QA gates** — the trace gate (`tools/qa/trace_domain.py`) reads `base.exclude` as
   the one list of kinds (today it reads `exclude.kinds`, which Decision 19 removes);
   traces base's `origin`, `origin_number` and `ref_kind__<p>` verbatim against the
-  records column; and skips, never guesses, a column rendering an any-kind reference
+  records column, a tracked any-kind `ref_kind__<p>`'s domain also taking the kind
+  portion of its property's history values (the text before the first colon), as its
+  `prop__<p>`'s already takes the id portion, so a sliced export's past kind traces; and
+  skips, never guesses, a column rendering an any-kind reference
   when any declared target elects a surface other than `record_id` (the per-row
   surface has no single source column), as it already skips elected renderings. The
   five gates run on a base and a source export of the spanning fixture before the
@@ -674,7 +677,9 @@ contract column names except `id`, the keys and the table name, so `origin`,
 `origin_number`, `ref_kind__<p>`, `ref_index__<p>` for every surviving reference). A
 `slice_only` any-kind property is omitted with its kind and key columns under its one
 notice. A never-started lifecycle reconstructs `NULL` / `0` (§ Never-started
-lifecycles).
+lifecycles). `origin`, `origin_number` and `ref_kind__<p>` are carried columns, so each
+carries the provenance `(records__<kind>, <column>)` under its output name, as every
+carried column does; the keys, `<p>_key` included, carry none (they are computed).
 
 **Decision 24: an any-kind value column is dropped only when every declared target
 elects `record_index`.** A fixed reference drops `prop__<p>` when its target elects
@@ -794,6 +799,12 @@ The retired scaffold the fold tests share (`tests/derivations/_fixtures.py`) is 
 imported by the record-index and presentation-key tests, which stay ledgered, so the
 rebuilt fold tests move to a builder scaffold of their own and the old one is left for
 the derivations port.
+Base's retired scaffold (`tests/exporters/base/_base_fixtures.py`) is in the same
+position: the ledgered incremental driver and companion tests
+(`tests/incremental/test_driver.py`, `tests/incremental/test_companion_artifacts.py`,
+`tests/exporters/test_companion_integration.py`) import it, so the rebuilt base tests
+and base's CLI cases move to a builder scaffold of their own and the old one is left
+for those ports.
 The truncated records presenter's existing tests already run on the builder and guard
 the recorded-trail extraction. A source or base entry whose subject is another
 area's (incremental threading, playback shaped state, companion provenance, recipes,
@@ -1679,5 +1690,5 @@ Every rule above that a test can decide.
 
 **QA gates (§ Affected Subsystems → QA gates)**
 
-78. The trace gate accepts a base config with `exclude: [<kind>]` and traces no table of that kind; it traces base's `origin`, `origin_number` and `ref_kind__<p>` verbatim; it skips an any-kind reference column some declared target of which elects a non-`record_id` surface, and traces one whose targets all keep `record_id` against the records column.
+78. The trace gate accepts a base config with `exclude: [<kind>]` and traces no table of that kind; it traces base's `origin`, `origin_number` and `ref_kind__<p>` verbatim, a tracked one's past kind (spanning q02's `order` under `slice_at` 40) included; it skips an any-kind reference column some declared target of which elects a non-`record_id` surface, and traces one whose targets all keep `record_id` against the records column.
 79. `tools/qa/run_gates.sh` passes all five gates on a DuckDB base export of the spanning fixture (its zero-row engine kind allowlisted) and on a DuckDB source export of it (`init`'s proposal and a config splitting a type by `origin` with an any-kind pair and a junction).
