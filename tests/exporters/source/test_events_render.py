@@ -49,12 +49,16 @@ from ._source_emits import (
 # ---------------------------------------------------------------------------
 
 
-def _agent_record_index_edge(source_column: str) -> SourceEdgeSurface:
+def _agent_record_index_edge(
+    source_column: str, kind_column: str | None = None
+) -> SourceEdgeSurface:
     """A single-target-kind change edge translating `source_column` through
-    `agent`'s record_index surface (digit-rendered)."""
+    `agent`'s record_index surface (digit-rendered). `kind_column` is the
+    per-row kind column of a member id column; None for a fixed reference."""
     return SourceEdgeSurface(
         source_column=source_column,
         per_kind_surfaces=(("agent", "record_index"),),
+        kind_column=kind_column,
         rendered_type="VARCHAR",
     )
 
@@ -107,7 +111,9 @@ def _watchers_source(
         audited_properties=_identity_pairs(audited_properties, rename),
         kind_labels=kind_labels,
         item_surface="record_id",
-        change_edges=(_agent_record_index_edge("member__party__id"),),
+        change_edges=(
+            _agent_record_index_edge("member__party__id", "member__party__kind"),
+        ),
     )
 
 

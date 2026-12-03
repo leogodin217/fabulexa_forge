@@ -27,7 +27,6 @@ import io
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable
 
-from fabulexa_forge.errors import SourceHistoryTrackedRequired
 from fabulexa_forge.exporters.init_annotations import (
     scenario_comment_lines,
     table_description,
@@ -385,17 +384,9 @@ def generate_source_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
         carries a tracked property).
 
     Raises:
-        SourceHistoryTrackedRequired: The sidecar predates per-column
-            `history_tracked` flags — a candidate config that cannot export
-            is not proposed.
         PresentationKeysInvalidError: The sidecar's `presentation_keys` block
             is present and incoherent.
         TemporalClassUnavailableError: A consulted column's temporal pair is
             unavailable (non-conformant emit).
     """
-    if not emit.sidecar.history_tracked_available():
-        raise SourceHistoryTrackedRequired(
-            "source export requires per-column history_tracked flags; this"
-            " emit predates them"
-        )
     return _build_candidate_yaml(emit, notice_sink)

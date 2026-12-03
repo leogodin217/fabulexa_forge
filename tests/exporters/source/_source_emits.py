@@ -26,6 +26,11 @@ Where the base-format contract forces a difference from the old fixtures:
   no rows.
 - A kind carries `presentation_id` iff `presentation_keys` claims it, so
   `build_source_test_emit`'s `visit` gains a counter claim from 1001.
+
+`build_declared_targets_emit` has no `_source_fixtures.py` namesake: it
+carries the any-kind references (an engine kind's, the only place the
+contract writes them) and member fields whose declared targets the claim
+tests of referencing columns read.
 """
 
 from __future__ import annotations
@@ -40,8 +45,11 @@ from _support.emit_rows import (
     structural_row,
 )
 from _support.sidecar_builder import (
+    Defect,
+    EngineKindDecl,
     OriginDecl,
     TypeDecl,
+    any_kind_reference_columns,
     key_space,
     partition_key,
     prop_column,
@@ -53,6 +61,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
+    import duckdb
     from _support.sidecar_builder import TemporalClass
 
 MS = 1_000_000  # one "tick" — 1 millisecond in sim-time nanoseconds.
@@ -936,3 +945,221 @@ def build_event_log_suppressed_update_test_emit(tmp_path: Path) -> Path:
         ],
     }
     return write_source_emit(tmp_path, (_TICKET, _AGENT), rows, 300 * MS)
+
+
+# ---------------------------------------------------------------------------
+# Referencing columns over declared targets
+# ---------------------------------------------------------------------------
+
+LINK_KIND = "engine__link"
+"""The engine kind whose any-kind references and `slots` member fields the
+declared-targets emit exercises."""
+
+LINK_SLOTS_TABLE = f"membership__{LINK_KIND}__slots"
+"""The `engine__link` `slots` collection's membership table."""
+
+_ALPHA = listed_type("alpha", (prop("name", "VARCHAR", "constant"),))
+_BETA = listed_type("beta", (prop("name", "VARCHAR", "constant"),))
+
+_LINK = EngineKindDecl(
+    name=LINK_KIND,
+    role="fact",
+    description="A link naming alphas and betas",
+    columns=(
+        *any_kind_reference_columns(
+            "pick", ("alpha", "beta"), history_tracked=False, temporal_class="constant"
+        ),
+        *any_kind_reference_columns(
+            "solo", ("alpha",), history_tracked=False, temporal_class="constant"
+        ),
+        *any_kind_reference_columns(
+            "none", (), history_tracked=False, temporal_class="constant"
+        ),
+    ),
+    element_columns={
+        "slots": (
+            *member_columns("one", ("alpha",)),
+            *member_columns("mixed", ("alpha", "beta")),
+        )
+    },
+)
+
+
+def _link_reference(
+    name: str, target: tuple[str, str, int] | None
+) -> dict[str, object]:
+    """One any-kind reference's three cells; `target` is (kind, record_id,
+    record_index) or None."""
+    if target is None:
+        return {
+            f"prop__{name}": None,
+            f"ref_kind__{name}": None,
+            f"ref_index__{name}": None,
+        }
+    kind, record_id, record_index = target
+    return {
+        f"prop__{name}": record_id,
+        f"ref_kind__{name}": kind,
+        f"ref_index__{name}": record_index,
+    }
+
+
+def _link_row(
+    record_id: str,
+    record_index: int,
+    pick: tuple[str, str, int] | None,
+    solo: tuple[str, str, int] | None,
+) -> dict[str, object]:
+    """One engine__link row created at 10ms; `none` is always NULL."""
+    return {
+        **structural_row(record_id, record_index, 10 * MS, 10 * MS, "engine", None),
+        **_link_reference("pick", pick),
+        **_link_reference("solo", solo),
+        **_link_reference("none", None),
+    }
+
+
+def _slot_row(
+    owner: str,
+    join_index: int,
+    one: tuple[str, str],
+    mixed: tuple[str, str],
+) -> dict[str, object]:
+    """One open `slots` row joined at 20ms; `one` / `mixed` are (kind,
+    record_id)."""
+    return membership_row(
+        owner,
+        20 * MS,
+        None,
+        join_index,
+        {
+            "member__one__kind": one[0],
+            "member__one__id": one[1],
+            "member__mixed__kind": mixed[0],
+            "member__mixed__id": mixed[1],
+        },
+    )
+
+
+def _undeclared_kind_cells(conn: duckdb.DuckDBPyConnection) -> None:
+    """Write kind cells naming a kind outside each column's declared targets."""
+    conn.execute(
+        f'UPDATE "records__{LINK_KIND}" SET "ref_kind__pick" = \'gamma\','
+        " \"prop__pick\" = 'g01', \"ref_kind__solo\" = 'beta',"
+        " \"prop__solo\" = 'b01', \"ref_kind__none\" = 'alpha',"
+        " \"prop__none\" = 'a01' WHERE \"record_id\" = 'l02'"
+    )
+    conn.execute(
+        f'UPDATE "{LINK_SLOTS_TABLE}" SET "member__one__kind" = \'beta\','
+        " \"member__one__id\" = 'b01', \"member__mixed__kind\" = 'gamma',"
+        " \"member__mixed__id\" = 'g01'"
+        ' WHERE "record_id" = \'l01\' AND "join_index" = 0'
+    )
+
+
+UNDECLARED_KIND_CELLS = Defect(
+    name="undeclared_kind_cells", database=_undeclared_kind_cells
+)
+"""The declared-targets emit's undeclared-kind defect: l02's `pick` names
+`gamma:g01`, its one-target `solo` names `beta:b01`, its empty-target `none`
+names `alpha:a01`; l01's `slots` row at `join_index` 0 names `beta:b01` in
+`one` (declared `alpha`) and `gamma:g01` in `mixed`."""
+
+
+def build_declared_targets_emit(tmp_path: Path, defect: Defect | None = None) -> Path:
+    """Build an emit of referencing columns over declared targets.
+
+    - alpha: a01 (record_index 0), a02 (1); beta: b01 (0); listed, created
+      at 0.
+    - engine__link (fact engine kind, created at 10ms): any-kind `pick` over
+      alpha and beta, any-kind `solo` over alpha alone, any-kind `none` with
+      empty `references_kinds` (NULL on every row). l01 picks alpha:a02,
+      solo alpha:a01; l02 picks beta:b01, solo NULL; l03 picks alpha:a01,
+      solo alpha:a02.
+    - `slots` (member field `one` over alpha, `mixed` over alpha and beta),
+      every row joined at 20ms and open: l01 at `join_index` 0 (one
+      alpha:a01, mixed beta:b01) and 1 (one alpha:a02, mixed alpha:a02);
+      l03 eleven identical rows (one and mixed alpha:a01) at `join_index`
+      0..10, which as text sorts 10 before 2.
+
+    Sliced at 100ms, with the UTC `runtime` anchor.
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+        defect: A named defect (`UNDECLARED_KIND_CELLS`), or None.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    rows = {
+        "records__alpha": [
+            listed_row("a01", 0, 0, 0, {"prop__name": "first"}),
+            listed_row("a02", 1, 0, 0, {"prop__name": "second"}),
+        ],
+        "records__beta": [listed_row("b01", 0, 0, 0, {"prop__name": "only"})],
+        f"records__{LINK_KIND}": [
+            _link_row("l01", 0, ("alpha", "a02", 1), ("alpha", "a01", 0)),
+            _link_row("l02", 1, ("beta", "b01", 0), None),
+            _link_row("l03", 2, ("alpha", "a01", 0), ("alpha", "a02", 1)),
+        ],
+        LINK_SLOTS_TABLE: [
+            _slot_row("l01", 0, ("alpha", "a01"), ("beta", "b01")),
+            _slot_row("l01", 1, ("alpha", "a02"), ("alpha", "a02")),
+            *(
+                _slot_row("l03", join_index, ("alpha", "a01"), ("alpha", "a01"))
+                for join_index in range(11)
+            ),
+        ],
+    }
+    write_emit(
+        tmp_path,
+        types=(_ALPHA, _BETA),
+        engine_kinds=(_LINK,),
+        rows=rows,
+        branches=(
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 100 * MS,
+                "replication": "",
+            },
+        ),
+        extra={"runtime": _RUNTIME},
+        defect=defect,
+    )
+    return tmp_path
+
+
+REBOOKING_KIND = "engine__booking"
+"""The engine kind whose any-kind `rebooked_to` is slice_only."""
+
+_REBOOKING = EngineKindDecl(
+    name=REBOOKING_KIND,
+    role="fact",
+    description="A booking a rebooking can redirect",
+    columns=any_kind_reference_columns(
+        "rebooked_to", ("alpha",), history_tracked=False, temporal_class="slice_only"
+    ),
+)
+
+
+def build_slice_only_kind_column_emit(tmp_path: Path) -> Path:
+    """Build an emit whose one engine kind carries a slice_only any-kind
+    reference: `engine__booking.rebooked_to` over `alpha` (the contract's
+    rebooking column), so its `ref_kind__rebooked_to` sits beside a
+    slice_only sibling. No rows; the UTC `runtime` anchor.
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    write_emit(
+        tmp_path,
+        types=(_ALPHA,),
+        engine_kinds=(_REBOOKING,),
+        rows={},
+        extra={"runtime": _RUNTIME},
+    )
+    return tmp_path

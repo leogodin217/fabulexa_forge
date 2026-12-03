@@ -54,7 +54,9 @@ from fabulexa_forge.reader.emit import open_emit
 
 from ._source_emits import (
     MEMBERS_PROPERTY,
+    REBOOKING_KIND,
     build_empty_source_emit,
+    build_slice_only_kind_column_emit,
     build_slice_only_source_emit,
     build_source_keys_emit,
     build_source_test_emit,
@@ -227,7 +229,8 @@ def test_zero_row_population_still_yields_its_table(tmp_path: Path) -> None:
 def test_undeclared_kind_stays_a_legal_reference_target(tmp_path: Path) -> None:
     """`location` is never declared as a `tables[]` output, but `order`'s
     `prop__location_id` edge still resolves it — omission excludes it from
-    export, not from being a legal reference target."""
+    export, not from being a legal reference target. A fixed reference joins
+    on no per-row kind column."""
     plan = _open_plan(
         build_source_test_emit(tmp_path),
         _config(tables=(SourceTableDecl(name="ords", kind="order"),)),
@@ -239,6 +242,7 @@ def test_undeclared_kind_stays_a_legal_reference_target(tmp_path: Path) -> None:
     edge = table.edge_surfaces[0]
     assert edge.source_column == "prop__location_id"
     assert [kind for kind, _surface in edge.per_kind_surfaces] == ["location"]
+    assert edge.kind_column is None
 
 
 def test_two_tables_sharing_a_population_both_render_it(tmp_path: Path) -> None:
@@ -632,11 +636,6 @@ def test_unclassified_records_column_raises(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Windowed plan: `last_mutation_sim_time` refused
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # Reserved-name check: output tables including the log
 # ---------------------------------------------------------------------------
 
@@ -751,8 +750,7 @@ def test_declared_keys_off_event_log_carries_no_keys(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# kind_labels: resolution + validation (Phase 2 — junction rendering only;
-# labels do not yet reach the event log, Phase 3)
+# kind_labels: resolution + validation
 # ---------------------------------------------------------------------------
 
 
@@ -1566,6 +1564,91 @@ def test_junction_over_an_absent_membership_pair_raises(spanning: Path) -> None:
                     SourceTableDecl(
                         name="holders",
                         membership=MembershipRef(kind="courier", property="nope"),
+                    ),
+                )
+            ),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Contract-added columns: kind columns, mechanism columns, `join_index`
+# ---------------------------------------------------------------------------
+
+
+def test_columns_naming_a_tracked_siblings_kind_column_projects_it(
+    spanning: Path,
+) -> None:
+    """`columns` naming `ref_kind__head` (its `head` sibling tracked) projects
+    it as `head_kind` (claim 17)."""
+    plan = _open_plan(
+        spanning,
+        _config(
+            tables=(
+                SourceTableDecl(
+                    name="queues", kind="engine__queue", columns=("ref_kind__head",)
+                ),
+            )
+        ),
+    )
+    table = plan.tables[0]
+    assert isinstance(table, SourceStateTablePlan)
+    assert ("ref_kind__head", "head_kind") in table.columns
+
+
+def test_columns_naming_a_slice_only_siblings_kind_column_refused(
+    tmp_path: Path,
+) -> None:
+    """`columns` naming `ref_kind__rebooked_to` beside its slice_only
+    `prop__rebooked_to` raises SourceSliceOnlyRead naming both (claim 17)."""
+    with pytest.raises(
+        SourceSliceOnlyRead,
+        match=r"'ref_kind__rebooked_to'.*\.prop__rebooked_to'",
+    ):
+        _open_plan(
+            build_slice_only_kind_column_emit(tmp_path),
+            _config(
+                tables=(
+                    SourceTableDecl(
+                        name="bookings",
+                        kind=REBOOKING_KIND,
+                        columns=("ref_kind__rebooked_to",),
+                    ),
+                )
+            ),
+        )
+
+
+@pytest.mark.parametrize("column", ["fork_path", "ref_index__courier", "record_index"])
+def test_columns_naming_a_mechanism_column_not_addressable(
+    spanning: Path, column: str
+) -> None:
+    """`columns` naming `fork_path`, `ref_index__courier` or the unelected
+    `record_index` raises SourceColumnNotAddressable (claim 18)."""
+    with pytest.raises(SourceColumnNotAddressable, match=f"'{column}'"):
+        _open_plan(
+            spanning,
+            _config(
+                tables=(
+                    SourceTableDecl(name="orders", kind="order", columns=(column,)),
+                )
+            ),
+        )
+
+
+def test_render_key_on_a_projected_join_index_refused(spanning: Path) -> None:
+    """A `render` key on the junction's projected `join_index` raises
+    RenderKeyResolves (claim 20)."""
+    with pytest.raises(RenderKeyResolves, match="'join_index'"):
+        _open_plan(
+            spanning,
+            _config(
+                tables=(
+                    SourceTableDecl(
+                        name="holders",
+                        membership=MembershipRef(
+                            kind="courier", property="capacity__holders"
+                        ),
+                        render={"join_index": "date"},
                     ),
                 )
             ),

@@ -31,7 +31,6 @@ source:
   - "tests/exporters/source/test_engine.py::test_require_source_anchor_returns_narrowed_anchor"
   - "tests/exporters/source/test_engine.py::test_windowed_query_specs_tables_none_returns_every_unit_event_log_last"
   - "tests/exporters/source/test_init.py::test_documented_proposal_plans_clean"
-  - "tests/exporters/source/test_init.py::test_emit_predating_history_tracked_raises"
   - "tests/exporters/source/test_init.py::test_events_stub_active_per_tracked_kind_rest_commented"
   - "tests/exporters/source/test_init.py::test_incoherent_presentation_keys_raises"
   - "tests/exporters/source/test_init.py::test_junction_named_owner_kind_property"

@@ -30,6 +30,7 @@ from fabulexa_forge.config.models import (
     SourceConfig,
     SourceTableDecl,
 )
+from fabulexa_forge.derivations.recorded_trail import build_recorded_trail_end_sql
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.source.plan import (
     SourceJunctionTablePlan,
@@ -165,11 +166,14 @@ def test_state_render_reference_column_id_only_unjoined(tmp_path: Path) -> None:
 
 def test_state_render_default_identity_composes_join_free_sql(tmp_path: Path) -> None:
     """A table whose identity/edge surfaces are all at their default
-    (record_id) composes byte-identical, join-free SQL."""
+    (record_id) composes no per-edge or self-identity join — its one LEFT JOIN
+    is the recorded trail's, for `updated_at`."""
     with _plan(build_source_test_emit(tmp_path), _SPANNING_TABLES) as (emit, plan):
         table = _state(plan, "order")
         sql = build_state_render_sql(plan.sidecar, plan.fork_path, table, plan.anchor)
-    assert "LEFT JOIN" not in sql
+        trail_sql = build_recorded_trail_end_sql(plan.fork_path, "order")
+    assert trail_sql in sql
+    assert sql.replace(trail_sql, "").count("LEFT JOIN") == 1
 
 
 def test_state_render_full_export_includes_updated_at(tmp_path: Path) -> None:

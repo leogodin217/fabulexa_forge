@@ -183,13 +183,6 @@ class CorruptValidationError(CorruptError):
     source, the failing check ids."""
 
 
-class SourceHistoryTrackedRequired(ExportError):
-    """A `mode: source` export was run against an emit whose sidecar carries no
-    per-column `history_tracked` flags. The event log and the windowed state
-    snapshot are flag-authoritative; there is no inference fallback — an emit
-    predating the flag is refused."""
-
-
 class SourceNameCollision(ExportError):
     """Two resolved output tables share a name, or two columns of one resolved
     output table share a name, after defaults and `rename` are applied. Never

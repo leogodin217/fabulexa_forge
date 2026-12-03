@@ -11,7 +11,9 @@ reference-valued property uses `prop__<p>` (matching
 `exporters.source.plan`'s `_resolve_reference_prop_edges`); a membership
 source's audited member reference field uses `member__<f>__id` (matching
 `_resolve_member_field_edge`) — the same source-column identities the
-plan-builder derives by calling those same functions.
+plan-builder derives by calling those same functions. An edge's
+`kind_column` (`ref_kind__<p>` / `member__<f>__kind`) names the fold column
+its per-row join keys on.
 
 Layer-direction invariant: imports the reader (through the derivations
 layer, and directly for the membership locator's
@@ -155,9 +157,8 @@ class SourceEventSourcePlan:
     source) or the owner kind's (membership source)."""
     change_edges: "tuple[SourceEdgeSurface, ...]"
     """One entry per audited reference-valued property (records source)
-    and per audited member reference field (membership source) whose
-    target carries a declared records table — the elected rendering
-    inside `changes`. `source_column`
+    and per audited member reference field (membership source), resolved
+    over its declared targets — the elected rendering inside `changes`. `source_column`
     is `prop__<p>` for a records source, `member__<f>__id` for a membership
     source (this module's § docstring convention)."""
     where: "tuple[WhereEntry, ...]" = ()
@@ -358,11 +359,14 @@ def edge_translation_join(
     by the event log's change edges and the `state` / `junction` renders'
     referencing columns (`renders._edge_join_and_expr`).
 
-    A single-target-kind edge (a records-source audited reference
-    property) composes one `build_identity_translation_sql` relation,
-    keyed on `id_expr`. A multi-target-kind edge (a membership member
-    reference field) unions one relation per admitted kind, keyed on
-    `(kind_expr, id_expr)` — the per-row device `<f>_kind` disambiguates.
+    An edge with no `kind_column` (a fixed reference, the junction owner)
+    composes its one target's `build_identity_translation_sql` relation,
+    keyed on `id_expr`. An edge with a `kind_column` (an any-kind
+    reference, a member field — one declared target included) unions one
+    relation per declared target, keyed on `(kind_expr, id_expr)`; a row
+    whose kind is not a declared target renders its id verbatim when the
+    edge's `rendered_type` is `'VARCHAR'` and NULL otherwise (claim 12). An
+    edge with no declared target renders `id_expr` verbatim, no join.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -371,22 +375,25 @@ def edge_translation_join(
         alias: The join's SQL alias, unique within the arm.
         id_expr: The qualified raw record-id-valued expression on the
             arm's own relation to join against.
-        kind_expr: The qualified `member__<f>__kind` expression, for a
-            multi-target-kind edge; None for a single-target-kind edge.
+        kind_expr: The qualified expression of the edge's `kind_column` on
+            the arm's own relation; None for an edge without one.
 
     Returns:
-        A 2-tuple: the LEFT JOIN clause (leading space), and the
-        translated VARCHAR value expression.
+        A 2-tuple: the LEFT JOIN clause (leading space; empty for an edge
+        with no declared target), and the translated value expression.
     """
-    if len(edge.per_kind_surfaces) == 1:
-        kind, surface = edge.per_kind_surfaces[0]
+    if not edge.per_kind_surfaces:
+        return "", id_expr
+
+    if edge.kind_column is None:
+        ((kind, surface),) = edge.per_kind_surfaces
         rel_sql = build_identity_translation_sql(sidecar, fork_path, kind, surface)
         join = (
             f' LEFT JOIN ({rel_sql}) AS "{alias}" ON {id_expr} = "{alias}"."record_id"'
         )
         return join, f'"{alias}"."elected_value"'
 
-    assert kind_expr is not None, "a multi-target-kind edge needs the kind column"
+    assert kind_expr is not None, "a per-row edge needs its kind column"
     parts = []
     for kind, surface in edge.per_kind_surfaces:
         rel_sql = build_identity_translation_sql(sidecar, fork_path, kind, surface)
@@ -399,7 +406,14 @@ def edge_translation_join(
         f' LEFT JOIN ({union_sql}) AS "{alias}"'
         f' ON {kind_expr} = "{alias}"."kind" AND {id_expr} = "{alias}"."record_id"'
     )
-    return join, f'"{alias}"."elected_value"'
+    value_expr = f'"{alias}"."elected_value"'
+    if edge.rendered_type != "VARCHAR":
+        return join, value_expr
+    targets = ", ".join(_sql_literal(kind) for kind, _ in edge.per_kind_surfaces)
+    return join, (
+        f"CASE WHEN {kind_expr} IN ({targets})"
+        f" THEN CAST({value_expr} AS VARCHAR) ELSE {id_expr} END"
+    )
 
 
 def _item_id_join_and_expr(
@@ -584,7 +598,8 @@ def _build_records_arm_sql(
     actually wrote (doc § The event log — the deactivation changeset), never
     a `destroy` beside a persisting row. Old values are a per-record LAG
     over the fold's own audited after-images (translated first where a
-    change edge applies), ordered by `(event_sim_time, event_class)` — the
+    change edge applies — an any-kind property's edge keyed per row on the
+    fold's own `ref_kind__<p>`), ordered by `(event_sim_time, event_class)` — the
     fold's own canonical order, and total within a record because the fold
     emits at most one event per (record_id, event_sim_time, event_class).
     Ordering on `event_sim_time` alone would be non-deterministic: a record
@@ -654,8 +669,13 @@ def _build_records_arm_sql(
             value_selects.append(f'{raw_expr} AS "_val__{bare}"')
             continue
         alias = f"_edge__{bare}"
+        kind_expr = (
+            f'"_narrowed"."{edge.kind_column}"'
+            if edge.kind_column is not None
+            else None
+        )
         join, value_expr = edge_translation_join(
-            sidecar, fork_path, edge, alias, raw_expr, None
+            sidecar, fork_path, edge, alias, raw_expr, kind_expr
         )
         joins.append(join)
         value_selects.append(f'{value_expr} AS "_val__{bare}"')

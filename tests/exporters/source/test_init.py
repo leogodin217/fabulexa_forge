@@ -16,8 +16,7 @@ Covers:
 - `init` documentation annotations: the `# Scenario:` block, and a
   documented candidate still plans clean.
 - Non-exempt `slice_only` columns are never proposed; one notice each.
-- An emit predating `history_tracked` -> `SourceHistoryTrackedRequired`; an
-  incoherent `presentation_keys` block -> `PresentationKeysInvalidError`.
+- An incoherent `presentation_keys` block -> `PresentationKeysInvalidError`.
 - Round-trip: generated YAML -> `load_export_config` -> `build_source_plan`
   clean.
 - Proposal order follows sidecar table declaration order; output
@@ -43,7 +42,6 @@ from exporters._emit_fixtures import _create_ddl, _table_spec
 from exporters.source._source_fixtures import _HISTORY_COLUMNS, build_source_test_emit
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.loader import load_export_config
-from fabulexa_forge.errors import SourceHistoryTrackedRequired
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.source.init import generate_source_init_config
 from fabulexa_forge.exporters.source.plan import build_source_plan
@@ -508,30 +506,6 @@ def test_slice_only_column_never_proposed_one_notice(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Refusals
 # ---------------------------------------------------------------------------
-
-
-_NO_HISTORY_TRACKED_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    {"name": "prop__name", "type": "VARCHAR"},
-]
-
-_NO_HISTORY_TRACKED_ROW: list[object] = ["trunk", "w1", 10, True, None, 10, 0, "Widget"]
-
-
-def test_emit_predating_history_tracked_raises(tmp_path: Path) -> None:
-    """No column anywhere in the emit declares `history_tracked` ->
-    `SourceHistoryTrackedRequired`, before any proposal is written."""
-    emit_dir = _flat_records_emit(
-        tmp_path, "widget", _NO_HISTORY_TRACKED_COLUMNS, _NO_HISTORY_TRACKED_ROW
-    )
-    with pytest.raises(SourceHistoryTrackedRequired):
-        _generate(emit_dir)
 
 
 _LOCATION_KEYS_INCOHERENT: dict[str, object] = {

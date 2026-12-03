@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
+from _support.emit_rows import member_columns
 from _support.sidecar_builder import (
     identity_column,
     key_space,
@@ -260,17 +261,40 @@ def test_election_menu_has_one_active_line_per_kind() -> None:
 
 def test_junction_member_column_typed_over_each_member_kinds_surface() -> None:
     """A junction member column spanning two kinds resolves each member
-    kind's own elected surface, rendered VARCHAR."""
+    kind's own elected surface — the kinds are the field's declared targets —
+    rendered VARCHAR."""
+    membership: dict[str, object] = {
+        "name": "membership__booking__parties",
+        "category": "membership",
+        "record_kind": "booking",
+        "property": "parties",
+        "columns": [
+            _col("fork_path"),
+            _col("record_id"),
+            _col("joined_sim_time", "BIGINT"),
+            _col("left_sim_time", "BIGINT"),
+            _col("join_index", "BIGINT"),
+            *member_columns("party", ("entity", "booking")),
+        ],
+        "rows": 1,
+    }
+    sidecar = _sidecar(
+        [
+            _records_table("entity"),
+            _records_table("booking", presentation_id=False),
+            membership,
+        ],
+        presentation_keys=_ENTITY_PRESENTATION_KEYS,
+    )
     election = resolve_election(
-        _entity_sidecar(_ENTITY_PRESENTATION_KEYS),
-        {"entity": "presentation_id", "booking": "record_index"},
+        sidecar, {"entity": "presentation_id", "booking": "record_index"}
     )
     edge = _resolve_member_field_edge(
-        election, ("entity", "booking"), "member__party__id"
+        sidecar, election, "membership__booking__parties", "party"
     )
     assert edge.per_kind_surfaces == (
-        ("entity", "presentation_id"),
         ("booking", "record_index"),
+        ("entity", "presentation_id"),
     )
     assert edge.rendered_type == "VARCHAR"
 
