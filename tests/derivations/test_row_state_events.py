@@ -1,6 +1,7 @@
 """Tests for derivations.row_state_events.build_row_state_events_sql.
 
-Materialized against minimal in-process emits via the reader. Tests cover all
+Materialized through the reader against minimal emits built by `_fold_emits`
+(one declared type, written through `write_emit` only). Tests cover all
 conditions from the Phase 2 spec.
 """
 
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _support.sidecar_builder import identity_column as _identity_column
+from _support.emit_rows import history_row
 
 from fabulexa_forge.derivations.row_state_events import (
     EVENT_CLASS_CREATE,
@@ -24,11 +25,13 @@ from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TableNotFoundError
 
-from ._fixtures import (
-    _RECORD_COLS_INTERLEAVED,
-    _RECORD_COLS_INTERLEAVED_WITH_PID,
-    _RECORD_COLS_WITH_PID,
-    _build_emit,
+from ._fold_emits import (
+    INTERLEAVED,
+    NAME,
+    STATUS_SCORE,
+    fold_type,
+    record_row,
+    write_fold_emit,
 )
 
 
@@ -75,13 +78,28 @@ class TestCreateEvents:
 
     def test_every_record_gets_create_event(self, tmp_path: Path) -> None:
         """Every record emits exactly one 'c' event regardless of history."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[
-                ("trunk", "r1", 10, True, None, 10, 0, "a", "5"),
-                ("trunk", "r2", 20, True, None, 20, 1, "b", "3"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+                record_row(
+                    "r2",
+                    created=20,
+                    last_mutation=20,
+                    record_index=1,
+                    props={"status": "b", "score": "3"},
+                ),
             ],
-            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+            ],
         )
         rows = _run(emit_dir, "item", frozenset())
         create_rows = [r for r in rows if r[_OP] == "c"]
@@ -91,10 +109,19 @@ class TestCreateEvents:
 
     def test_create_event_at_created_sim_time(self, tmp_path: Path) -> None:
         """The 'c' event time equals the record's created_sim_time."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 42, True, None, 42, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=42,
+                    last_mutation=42,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset())
         creates = [r for r in rows if r[_OP] == "c" and r[_REC_ID] == "r1"]
@@ -105,10 +132,19 @@ class TestCreateEvents:
         self, tmp_path: Path
     ) -> None:
         """A record with no history rows still gets a 'c' event."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, None, "1")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": None, "score": "1"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset())
         creates = [r for r in rows if r[_OP] == "c"]
@@ -118,12 +154,21 @@ class TestCreateEvents:
         self, tmp_path: Path
     ) -> None:
         """The 'c' after-image for a type-2 prop uses history at or before created_sim_time."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 20, 0, "a", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "seed_value"),
-                ("trunk", "item", "r1", "status", 20, "update_value"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=20,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "seed_value"),
+                history_row("item", "r1", "status", 20, "update_value"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
@@ -134,12 +179,21 @@ class TestCreateEvents:
 
     def test_no_separate_update_at_created_sim_time(self, tmp_path: Path) -> None:
         """No 'u' event is spawned at created_sim_time; only 'c' appears there."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 20, 0, "a", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "seed_value"),
-                ("trunk", "item", "r1", "status", 20, "update_value"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=20,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "seed_value"),
+                history_row("item", "r1", "status", 20, "update_value"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
@@ -159,13 +213,22 @@ class TestUpdateEvents:
 
     def test_one_update_per_later_history_sim_time(self, tmp_path: Path) -> None:
         """Each distinct history sim_time after creation yields one 'u' event."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 30, 0, "c", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "a"),
-                ("trunk", "item", "r1", "status", 20, "b"),
-                ("trunk", "item", "r1", "status", 30, "c"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"status": "c", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+                history_row("item", "r1", "status", 20, "b"),
+                history_row("item", "r1", "status", 30, "c"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
@@ -176,12 +239,21 @@ class TestUpdateEvents:
 
     def test_type2_prop_as_of_lookback(self, tmp_path: Path) -> None:
         """Type-2 prop value is the most-recent history row at or before event_sim_time."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 30, 0, "c", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "alpha"),
-                ("trunk", "item", "r1", "status", 20, "beta"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"status": "c", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "alpha"),
+                history_row("item", "r1", "status", 20, "beta"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
@@ -194,11 +266,20 @@ class TestUpdateEvents:
     def test_type2_prop_null_before_first_history(self, tmp_path: Path) -> None:
         """Type-2 prop is NULL at the create event when no history row is at or before it."""
         # created_sim_time=5 but first history at 10 => create event has NULL prop__status
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 5, True, None, 10, 0, "a", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "first"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=5,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "first"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
@@ -208,12 +289,21 @@ class TestUpdateEvents:
 
     def test_type1_prop_constant_across_events(self, tmp_path: Path) -> None:
         """Type-1 (current-value) prop is carried at the record's current value on every event."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 20, 0, "a", "42")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "a"),
-                ("trunk", "item", "r1", "status", 20, "b"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=20,
+                    record_index=0,
+                    props={"status": "a", "score": "42"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+                history_row("item", "r1", "status", 20, "b"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"score"}))
@@ -225,10 +315,19 @@ class TestUpdateEvents:
 
     def test_empty_properties_no_prop_columns(self, tmp_path: Path) -> None:
         """With properties=frozenset(), no prop__ columns are in the output."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset())
         # All rows have exactly the prefix columns
@@ -245,10 +344,23 @@ class TestDeleteEvents:
 
     def test_deactivated_record_emits_delete(self, tmp_path: Path) -> None:
         """A deactivated record emits a 'd' event at deactivated_at."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, False, 50, 50, 0, "a", "5")],
-            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=50,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                    active=False,
+                    deactivated_at=50,
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+            ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         deletes = [r for r in rows if r[_OP] == "d" and r[_REC_ID] == "r1"]
@@ -257,10 +369,21 @@ class TestDeleteEvents:
 
     def test_active_record_no_delete(self, tmp_path: Path) -> None:
         """An active record (deactivated_at NULL) emits no 'd' event."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+            ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         deletes = [r for r in rows if r[_OP] == "d"]
@@ -268,10 +391,23 @@ class TestDeleteEvents:
 
     def test_delete_after_image_all_null(self, tmp_path: Path) -> None:
         """The 'd' event's after-image columns are all NULL."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, False, 50, 50, 0, "a", "5")],
-            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=50,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                    active=False,
+                    deactivated_at=50,
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+            ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         deletes = [r for r in rows if r[_OP] == "d"]
@@ -281,12 +417,23 @@ class TestDeleteEvents:
 
     def test_coincident_update_and_delete_ordering(self, tmp_path: Path) -> None:
         """A 'u' at the same sim_time as 'd' orders before 'd' (event_class 1 < 2)."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, False, 50, 50, 0, "b", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "a"),
-                ("trunk", "item", "r1", "status", 50, "b"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=50,
+                    record_index=0,
+                    props={"status": "b", "score": "5"},
+                    active=False,
+                    deactivated_at=50,
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+                history_row("item", "r1", "status", 50, "b"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
@@ -307,13 +454,24 @@ class TestFullLifecycle:
 
     def test_full_lifecycle_c_u_d(self, tmp_path: Path) -> None:
         """A record with history emits c, u*, d in correct order."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, False, 40, 40, 0, "c", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "a"),
-                ("trunk", "item", "r1", "status", 20, "b"),
-                ("trunk", "item", "r1", "status", 30, "c"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=40,
+                    record_index=0,
+                    props={"status": "c", "score": "5"},
+                    active=False,
+                    deactivated_at=40,
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+                history_row("item", "r1", "status", 20, "b"),
+                history_row("item", "r1", "status", 30, "c"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
@@ -337,13 +495,26 @@ class TestOrdering:
         self, tmp_path: Path
     ) -> None:
         """Rows are in (event_sim_time, event_class, record_id) order."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[
-                ("trunk", "r1", 10, True, None, 10, 0, "a", "1"),
-                ("trunk", "r2", 10, True, None, 10, 1, "b", "2"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "1"},
+                ),
+                record_row(
+                    "r2",
+                    created=10,
+                    last_mutation=10,
+                    record_index=1,
+                    props={"status": "b", "score": "2"},
+                ),
             ],
-            history_rows=[],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset())
         # Both creates at t=10; r1 before r2
@@ -367,10 +538,19 @@ class TestOpRecode:
 
     def test_op_recode_create(self, tmp_path: Path) -> None:
         """event_class=0 recodes to op='c'."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset())
         creates = [r for r in rows if r[_CLS] == EVENT_CLASS_CREATE]
@@ -378,12 +558,21 @@ class TestOpRecode:
 
     def test_op_recode_update(self, tmp_path: Path) -> None:
         """event_class=1 recodes to op='u'."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 20, 0, "b", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "a"),
-                ("trunk", "item", "r1", "status", 20, "b"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=20,
+                    record_index=0,
+                    props={"status": "b", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+                history_row("item", "r1", "status", 20, "b"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
@@ -392,10 +581,21 @@ class TestOpRecode:
 
     def test_op_recode_delete(self, tmp_path: Path) -> None:
         """event_class=2 recodes to op='d'."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, False, 50, 50, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=50,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                    active=False,
+                    deactivated_at=50,
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset())
         deletes = [r for r in rows if r[_CLS] == EVENT_CLASS_DELETE]
@@ -412,11 +612,20 @@ class TestPresentationId:
 
     def test_kind_with_presentation_id_appends_column(self, tmp_path: Path) -> None:
         """A kind carrying presentation_id has it in the output after record_id."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 99, 10, True, None, 10, 0, "a")],
-            history_rows=[],
-            record_cols=_RECORD_COLS_WITH_PID,
+            fold_type("item", NAME, presentation_id_type="BIGINT"),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"name": "a"},
+                    presentation_id=99,
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset())
         assert len(rows) > 0
@@ -426,10 +635,19 @@ class TestPresentationId:
 
     def test_kind_without_presentation_id_has_no_column(self, tmp_path: Path) -> None:
         """A kind without presentation_id has no presentation_id column."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset())
         # Only 4 columns (the prefix); no presentation_id
@@ -437,11 +655,20 @@ class TestPresentationId:
 
     def test_presentation_id_cast_to_varchar(self, tmp_path: Path) -> None:
         """BIGINT presentation_id is cast to VARCHAR in the output."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 12345, 10, True, None, 10, 0, "a")],
-            history_rows=[],
-            record_cols=_RECORD_COLS_WITH_PID,
+            fold_type("item", NAME, presentation_id_type="BIGINT"),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"name": "a"},
+                    presentation_id=12345,
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset())
         row = rows[0]
@@ -450,11 +677,22 @@ class TestPresentationId:
 
     def test_presentation_id_null_on_delete(self, tmp_path: Path) -> None:
         """presentation_id is NULL on a 'd' event."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 99, 10, False, 50, 50, 0, "a")],
-            history_rows=[],
-            record_cols=_RECORD_COLS_WITH_PID,
+            fold_type("item", NAME, presentation_id_type="BIGINT"),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=50,
+                    record_index=0,
+                    props={"name": "a"},
+                    active=False,
+                    deactivated_at=50,
+                    presentation_id=99,
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset())
         deletes = [r for r in rows if r[_OP] == "d"]
@@ -476,18 +714,26 @@ class TestCombinedDeleteNulling:
         """One deactivated record with a surrogate plus tracked (alpha, gamma)
         and current (beta) props: the single 'd' row NULLs all four after-image
         columns at once, while the 'c'/'u' rows carry them all populated."""
-        # Cols: fork_path, record_id, presentation_id, created_sim_time, active,
-        # deactivated_at, last_mutation_sim_time, prop__alpha, prop__beta, prop__gamma
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 77, 10, False, 50, 30, 0, "a2", "b0", "g1")],
-            history_rows=[
-                ("trunk", "widget", "r1", "alpha", 10, "a1"),
-                ("trunk", "widget", "r1", "alpha", 30, "a2"),
-                ("trunk", "widget", "r1", "gamma", 10, "g1"),
+            fold_type("widget", INTERLEAVED, presentation_id_type="BIGINT"),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"alpha": "a2", "beta": "b0", "gamma": "g1"},
+                    active=False,
+                    deactivated_at=50,
+                    presentation_id=77,
+                ),
             ],
-            kind="widget",
-            record_cols=_RECORD_COLS_INTERLEAVED_WITH_PID,
+            [
+                history_row("widget", "r1", "alpha", 10, "a1"),
+                history_row("widget", "r1", "alpha", 30, "a2"),
+                history_row("widget", "r1", "gamma", 10, "g1"),
+            ],
         )
         rows = _run(emit_dir, "widget", frozenset({"alpha", "beta", "gamma"}))
 
@@ -545,11 +791,22 @@ class TestColumnList:
 
     def test_prop_columns_in_sidecar_order(self, tmp_path: Path) -> None:
         """prop__ columns follow sidecar column-declaration order."""
-        # _RECORD_COLS has prop__status before prop__score
-        emit_dir = _build_emit(
+        # STATUS_SCORE declares prop__status before prop__score
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+            ],
         )
         # Both props selected; status is tracked, score is not
         rows = _run(emit_dir, "item", frozenset({"status", "score"}))
@@ -558,10 +815,19 @@ class TestColumnList:
 
     def test_history_tracked_false_treated_as_type1(self, tmp_path: Path) -> None:
         """A prop with history_tracked=False is treated as current-value (type-1)."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "99")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "99"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset({"score"}))
         non_delete = [r for r in rows if r[_OP] != "d"]
@@ -571,22 +837,23 @@ class TestColumnList:
 
     def test_history_tracked_none_treated_as_type1(self, tmp_path: Path) -> None:
         """A prop with history_tracked=None (absent) is treated as current-value (type-1)."""
-        # Build custom cols with None history_tracked
-        cols_none_tracked: list[dict[str, object]] = [
-            _identity_column("fork_path", "VARCHAR"),
-            _identity_column("record_id", "VARCHAR"),
-            {"name": "created_sim_time", "type": "BIGINT"},
-            {"name": "active", "type": "BOOLEAN"},
-            {"name": "deactivated_at", "type": "BIGINT"},
-            {"name": "last_mutation_sim_time", "type": "BIGINT"},
-            _identity_column("record_index", "BIGINT"),
-            {"name": "prop__value", "type": "VARCHAR"},  # no history_tracked key
-        ]
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "static_val")],
-            history_rows=[],
-            record_cols=cols_none_tracked,
+            fold_type(
+                "item",
+                # no history_tracked key
+                ({"name": "prop__value", "type": "VARCHAR"},),
+            ),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"value": "static_val"},
+                )
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset({"value"}))
         non_delete = [r for r in rows if r[_OP] != "d"]
@@ -604,10 +871,11 @@ class TestErrors:
 
     def test_unknown_kind_raises_table_not_found_error(self, tmp_path: Path) -> None:
         """records__<kind> not in sidecar raises TableNotFoundError."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [],
+            [],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(TableNotFoundError):
@@ -621,10 +889,19 @@ class TestErrors:
 
     def test_unknown_property_raises_export_error(self, tmp_path: Path) -> None:
         """A selected property missing from the kind raises ExportError."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError, match="has no prop__bogus column"):
@@ -649,10 +926,11 @@ class TestResolveStreamColumns:
         self, tmp_path: Path
     ) -> None:
         """No surrogate + empty properties => ['record_id']."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [],
+            [],
         )
         with open_emit(emit_dir) as emit:
             result = resolve_stream_columns(emit.sidecar, "item", frozenset())
@@ -662,11 +940,11 @@ class TestResolveStreamColumns:
         self, tmp_path: Path
     ) -> None:
         """presentation_id is second when the kind carries a surrogate."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[],
-            history_rows=[],
-            record_cols=_RECORD_COLS_WITH_PID,
+            fold_type("item", NAME, presentation_id_type="BIGINT"),
+            [],
+            [],
         )
         with open_emit(emit_dir) as emit:
             result = resolve_stream_columns(emit.sidecar, "item", frozenset())
@@ -677,12 +955,11 @@ class TestResolveStreamColumns:
         self, tmp_path: Path
     ) -> None:
         """Props appear in sidecar order: alpha(tracked), beta(current), gamma(tracked)."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[],
-            history_rows=[],
-            record_cols=_RECORD_COLS_INTERLEAVED,
-            kind="widget",
+            fold_type("widget", INTERLEAVED),
+            [],
+            [],
         )
         with open_emit(emit_dir) as emit:
             result = resolve_stream_columns(
@@ -699,10 +976,11 @@ class TestResolveStreamColumns:
 
     def test_unknown_kind_raises_table_not_found_error(self, tmp_path: Path) -> None:
         """resolve_stream_columns raises TableNotFoundError for unknown kind."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [],
+            [],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(TableNotFoundError):
@@ -710,10 +988,11 @@ class TestResolveStreamColumns:
 
     def test_unknown_property_raises_export_error(self, tmp_path: Path) -> None:
         """resolve_stream_columns raises ExportError for unknown property."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [],
+            [],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError, match="has no prop__bogus column"):
@@ -733,15 +1012,22 @@ class TestInterleavedPropAfterImageOrder:
     ) -> None:
         """c/u after-image dict key order equals resolve_stream_columns(...) order."""
         # Interleaved: alpha(tracked), beta(current), gamma(tracked)
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a1", "b1", "g1")],
-            history_rows=[
-                ("trunk", "widget", "r1", "alpha", 10, "a1"),
-                ("trunk", "widget", "r1", "gamma", 10, "g1"),
+            fold_type("widget", INTERLEAVED),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"alpha": "a1", "beta": "b1", "gamma": "g1"},
+                ),
             ],
-            kind="widget",
-            record_cols=_RECORD_COLS_INTERLEAVED,
+            [
+                history_row("widget", "r1", "alpha", 10, "a1"),
+                history_row("widget", "r1", "gamma", 10, "g1"),
+            ],
         )
         with open_emit(emit_dir) as emit:
             expected_order = resolve_stream_columns(
@@ -793,12 +1079,21 @@ class TestDeepSingleRecordHistory:
         n = 1000
         # Record created at sim_time 1; one history row per sim_time 1..n, value=str(t).
         history_rows = [
-            ("trunk", "item", "r1", "status", t, str(t)) for t in range(1, n + 1)
+            history_row("item", "r1", "status", t, str(t)) for t in range(1, n + 1)
         ]
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 1, True, None, n, 0, str(n), "5")],
-            history_rows=history_rows,
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=1,
+                    last_mutation=n,
+                    record_index=0,
+                    props={"status": str(n), "score": "5"},
+                )
+            ],
+            history_rows,
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         r1_rows = [r for r in rows if r[_REC_ID] == "r1"]
@@ -817,13 +1112,24 @@ class TestDeepSingleRecordHistory:
         """An event between history points reads the most-recent prior value."""
         # History at even sim_times only; a delete at an odd time looks back one step.
         history_rows = [
-            ("trunk", "item", "r1", "status", t, str(t)) for t in range(2, 21, 2)
+            history_row("item", "r1", "status", t, str(t)) for t in range(2, 21, 2)
         ]
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
+            fold_type("item", STATUS_SCORE),
             # Deactivated at t=21 (odd) — no history row there; as-of is value at 20.
-            record_rows=[("trunk", "r1", 2, False, 21, 20, 0, "20", "5")],
-            history_rows=history_rows,
+            [
+                record_row(
+                    "r1",
+                    created=2,
+                    last_mutation=20,
+                    record_index=0,
+                    props={"status": "20", "score": "5"},
+                    active=False,
+                    deactivated_at=21,
+                )
+            ],
+            history_rows,
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         deletes = [r for r in rows if r[_OP] == "d" and r[_REC_ID] == "r1"]
@@ -850,13 +1156,22 @@ class TestChangeScopeSplit:
         self, tmp_path: Path
     ) -> None:
         """Equal scopes reproduce the shipped single-scope SQL and rows exactly."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 30, 0, "c", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "a"),
-                ("trunk", "item", "r1", "status", 20, "b"),
-                ("trunk", "item", "r1", "status", 30, "c"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"status": "c", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+                history_row("item", "r1", "status", 20, "b"),
+                history_row("item", "r1", "status", 30, "c"),
             ],
         )
         properties = frozenset({"status"})
@@ -885,15 +1200,22 @@ class TestChangeScopeSplit:
     ) -> None:
         """A tracked column outside `properties` still drives 'u' membership; its
         value never appears — the after-image carries only `properties`."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 30, 0, "a2", "b0", "g1")],
-            history_rows=[
-                ("trunk", "widget", "r1", "alpha", 20, "a2"),
-                ("trunk", "widget", "r1", "gamma", 30, "g1"),
+            fold_type("widget", INTERLEAVED),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"alpha": "a2", "beta": "b0", "gamma": "g1"},
+                ),
             ],
-            kind="widget",
-            record_cols=_RECORD_COLS_INTERLEAVED,
+            [
+                history_row("widget", "r1", "alpha", 20, "a2"),
+                history_row("widget", "r1", "gamma", 30, "g1"),
+            ],
         )
         rows = _run(
             emit_dir,
@@ -913,12 +1235,23 @@ class TestChangeScopeSplit:
     ) -> None:
         """properties=frozenset() yields the full c/u/d event set from change_scope,
         with an identity-only after-image (no prop__ columns)."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, False, 30, 30, 0, "b", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "a"),
-                ("trunk", "item", "r1", "status", 20, "b"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"status": "b", "score": "5"},
+                    active=False,
+                    deactivated_at=30,
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+                history_row("item", "r1", "status", 20, "b"),
             ],
         )
         rows = _run(
@@ -936,10 +1269,19 @@ class TestChangeScopeSplit:
     ) -> None:
         """A current-value (non-tracked) name in change_scope has no history rows
         and so drives no 'u' events."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         rows = _run(
             emit_dir,
@@ -956,13 +1298,22 @@ class TestChangeScopeSplit:
         """change_scope and properties disjoint: 'u' events follow change_scope's
         tracked changes; the after-image carries only properties' (constant)
         current-value column."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 30, 0, "b", "42")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "a"),
-                ("trunk", "item", "r1", "status", 20, "a2"),
-                ("trunk", "item", "r1", "status", 30, "b"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"status": "b", "score": "42"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "a"),
+                history_row("item", "r1", "status", 20, "a2"),
+                history_row("item", "r1", "status", 30, "b"),
             ],
         )
         rows = _run(
@@ -979,10 +1330,19 @@ class TestChangeScopeSplit:
     def test_bad_change_scope_name_raises_export_error(self, tmp_path: Path) -> None:
         """A change_scope name with no prop__<name> column raises ExportError
         naming the column."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError, match="has no prop__bogus column"):
