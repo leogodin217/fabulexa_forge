@@ -14,8 +14,9 @@ source's audited member reference field uses `member__<f>__id` (matching
 plan-builder derives by calling those same functions.
 
 Layer-direction invariant: imports the reader (through the derivations
-layer), the derivations layer's two event folds, the mode-neutral election
-module (`build_identity_translation_sql`), the mode-neutral
+layer, and directly for the membership locator's
+`membership_reference_fields`), the derivations layer's two event folds,
+the mode-neutral election module (`build_identity_translation_sql`), the mode-neutral
 `exporters.selection_spine` (`build_selection_spine_sql`, `WhereEntry` —
 the promoted row-selection device `_narrow_fold_by_spine_sql` composes),
 `fabulexa_forge.anchor`, `fabulexa_forge._sql` (including the three
@@ -77,6 +78,7 @@ from fabulexa_forge.exporters.selection_spine import (
     build_selection_spine_sql,
 )
 from fabulexa_forge.exporters.source.columns import build_kind_label_expr
+from fabulexa_forge.reader.sidecar import membership_reference_fields
 
 _PROP_PREFIX = "prop__"
 
@@ -786,30 +788,27 @@ def _join_leave_old_new(value_expr: str) -> "tuple[str, str]":
 
 
 def _membership_field_columns(
-    sidecar: "Sidecar", table_name: str, field: str
+    reference_fields: "tuple[str, ...]", field: str
 ) -> "tuple[str, ...]":
     """One membership field's payload column name(s): a reference pair or a
     scalar column.
 
     Args:
-        sidecar: The open emit's sidecar.
-        table_name: The `membership__<K>__<p>` table.
+        reference_fields: The membership table's reference fields (§
+            `membership_reference_fields`).
         field: The bare element-schema field name.
 
     Returns:
         `(member__<f>__kind, member__<f>__id)` for a reference field,
         `(elem__<f>,)` for a scalar field.
     """
-    names = {col.name for col in sidecar.columns(table_name)}
-    kind_col = f"member__{field}__kind"
-    id_col = f"member__{field}__id"
-    if kind_col in names and id_col in names:
-        return (kind_col, id_col)
+    if field in reference_fields:
+        return (f"member__{field}__kind", f"member__{field}__id")
     return (f"elem__{field}",)
 
 
 def _membership_sort_key_expr(
-    sidecar: "Sidecar", table_name: str, fields: "tuple[str, ...]"
+    reference_fields: "tuple[str, ...]", fields: "tuple[str, ...]"
 ) -> str:
     """The membership arm's synthesized field tie-break sort key.
 
@@ -824,8 +823,8 @@ def _membership_sort_key_expr(
     `item_type` share one source, hence one field arity).
 
     Args:
-        sidecar: The open emit's sidecar.
-        table_name: The `membership__<K>__<p>` table.
+        reference_fields: The membership table's reference fields (§
+            `membership_reference_fields`).
         fields: The source's selected element-schema field names, order.
 
     Returns:
@@ -835,7 +834,7 @@ def _membership_sort_key_expr(
         return "NULL"
     parts = []
     for field in fields:
-        for col in _membership_field_columns(sidecar, table_name, field):
+        for col in _membership_field_columns(reference_fields, field):
             expr = f'"_fold"."{col}"'
             parts.append(
                 f"(CASE WHEN {expr} IS NULL THEN chr(0) ELSE chr(1) || {expr} END)"
@@ -897,7 +896,9 @@ def _build_membership_arm_sql(
     fold_sql = _narrow_fold_by_spine_sql(
         sidecar, fork_path, owner_kind, source.where, fold_sql
     )
-    table_name = f"membership__{owner_kind}__{property_name}"
+    reference_fields = membership_reference_fields(
+        sidecar.membership_table(owner_kind, property_name)
+    )
 
     edges_by_source_column = {edge.source_column: edge for edge in source.change_edges}
 
@@ -914,7 +915,7 @@ def _build_membership_arm_sql(
     election_by_bare = dict(source.render)
     entries: list[tuple[str, str, str]] = []
     for field, output in source.audited_properties:
-        cols = _membership_field_columns(sidecar, table_name, field)
+        cols = _membership_field_columns(reference_fields, field)
         if len(cols) == 1:
             raw_expr = f'"_fold"."{cols[0]}"'
             election = election_by_bare.get(field)
@@ -952,7 +953,7 @@ def _build_membership_arm_sql(
     occurred_at_expr = render_anchor_temporal_expr(
         anchor, '"_fold"."event_sim_time"', "occurred_at", render
     )
-    order_fields_expr = _membership_sort_key_expr(sidecar, table_name, bare_fields)
+    order_fields_expr = _membership_sort_key_expr(reference_fields, bare_fields)
 
     final_select = ", ".join(
         [

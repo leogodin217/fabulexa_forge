@@ -3,10 +3,14 @@ and the row census."""
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 from _support.sidecar_builder import enum_options, identity_column
+from _support.spanning import write_spanning
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
+from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import (
     SidecarStructureError,
     TableNotFoundError,
@@ -17,7 +21,11 @@ from fabulexa_forge.reader.sidecar import (
     ColumnSpec,
     RuntimeAnchor,
     Sidecar,
+    membership_reference_fields,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -915,3 +923,72 @@ def test_table_description_parses_verbatim() -> None:
 def test_table_description_absent_is_none() -> None:
     """tables[].description parses as None when absent."""
     assert Sidecar.from_raw(_minimal_raw()).table("history").description is None
+
+
+# ---------------------------------------------------------------------------
+# Membership locator (claim 68) — over the spanning fixture
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def spanning_sidecar(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
+    """The spanning fixture's sidecar, written once for the module."""
+    dest: Path = tmp_path_factory.mktemp("spanning")
+    write_spanning(dest, None)
+    with open_emit(dest) as emit:
+        return emit.sidecar
+
+
+def test_membership_table_finds_a_property_containing_double_underscore(
+    spanning_sidecar: Sidecar,
+) -> None:
+    """membership_table selects courier's holders entry by its entry fields."""
+    table = spanning_sidecar.membership_table("courier", "capacity__holders")
+    assert table.name == "membership__courier__capacity__holders"
+    assert table.category == "membership"
+    assert table.record_kind == "courier"
+    assert table.property == "capacity__holders"
+
+
+def test_membership_table_absent_pair_raises(spanning_sidecar: Sidecar) -> None:
+    """An owner/property pair with no entry raises TableNotFoundError."""
+    with pytest.raises(TableNotFoundError, match=r"\(courier, nope\)"):
+        spanning_sidecar.membership_table("courier", "nope")
+
+
+def test_membership_tables_lists_a_kinds_collections_in_sidecar_order(
+    spanning_sidecar: Sidecar,
+) -> None:
+    """customer's collections are its two roles__* entries, sidecar order."""
+    tables = spanning_sidecar.membership_tables("customer")
+    expected = tuple(
+        t
+        for t in spanning_sidecar.tables()
+        if t.name
+        in {"membership__customer__roles__bound", "membership__customer__roles__output"}
+    )
+    assert tables == expected
+    assert [t.property for t in tables] == ["roles__bound", "roles__output"]
+
+
+def test_membership_tables_empty_for_a_kind_owning_no_collection(
+    spanning_sidecar: Sidecar,
+) -> None:
+    """engine__decision owns no collection."""
+    assert spanning_sidecar.membership_tables("engine__decision") == ()
+
+
+def test_membership_reference_fields_of_the_holders_table(
+    spanning_sidecar: Sidecar,
+) -> None:
+    """The holders table's one reference field is `holder`."""
+    table = spanning_sidecar.membership_table("courier", "capacity__holders")
+    assert membership_reference_fields(table) == ("holder",)
+
+
+def test_membership_reference_fields_of_a_roles_table_is_empty(
+    spanning_sidecar: Sidecar,
+) -> None:
+    """A roles__* table carries no reference field."""
+    table = spanning_sidecar.membership_table("customer", "roles__bound")
+    assert membership_reference_fields(table) == ()

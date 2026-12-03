@@ -1449,6 +1449,43 @@ class Sidecar:
                 kinds.append(kind)
         return tuple(kinds)
 
+    def membership_tables(self, owner_kind: str) -> tuple[TableSpec, ...]:
+        """Every membership table entry whose `record_kind` is `owner_kind`, in
+        sidecar order, selected by entry fields, never by name.
+
+        Args:
+            owner_kind: A kind name (a type or an engine kind).
+
+        Returns:
+            The entries; empty when the kind owns no collection or is unknown.
+        """
+        return tuple(
+            table
+            for table in self._tables
+            if table.category == "membership" and table.record_kind == owner_kind
+        )
+
+    def membership_table(self, owner_kind: str, property_name: str) -> TableSpec:
+        """The membership table entry for `(owner_kind, property_name)`.
+
+        Args:
+            owner_kind: The owning kind.
+            property_name: The collection property (may contain `__`).
+
+        Returns:
+            The entry whose `category` is membership, `record_kind` is
+            `owner_kind` and `property` is `property_name`.
+
+        Raises:
+            TableNotFoundError: No such entry.
+        """
+        for table in self.membership_tables(owner_kind):
+            if table.property == property_name:
+                return table
+        raise TableNotFoundError(
+            f"no membership table for ({owner_kind}, {property_name}) in sidecar"
+        )
+
     def columns(self, table_name: str) -> tuple[ColumnSpec, ...]:
         """Columns of `table_name` in catalog order.
 
@@ -1652,3 +1689,28 @@ class Sidecar:
         if self._documentation is None:
             self._documentation = Documentation(self)
         return self._documentation
+
+
+def membership_reference_fields(table: TableSpec) -> tuple[str, ...]:
+    """The reference fields of a membership table, in column order.
+
+    A field `<f>` is a `member__<f>__kind` column carrying `references_kinds`
+    whose `member__<f>__id` sibling is present.
+
+    Args:
+        table: A membership table entry.
+
+    Returns:
+        The field names `<f>`.
+    """
+    names = {col.name for col in table.columns}
+    fields: list[str] = []
+    for col in table.columns:
+        if col.references_kinds is None:
+            continue
+        if not (col.name.startswith("member__") and col.name.endswith("__kind")):
+            continue
+        field = col.name.removeprefix("member__").removesuffix("__kind")
+        if f"member__{field}__id" in names:
+            fields.append(field)
+    return tuple(fields)

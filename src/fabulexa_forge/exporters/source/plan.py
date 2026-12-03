@@ -128,6 +128,7 @@ from fabulexa_forge.reader.records_columns import (
     records_column_role,
     structural_instant_columns,
 )
+from fabulexa_forge.reader.sidecar import membership_reference_fields
 
 _TemporalMapValue = TypeVar("_TemporalMapValue")
 
@@ -1732,9 +1733,8 @@ def _build_junction_table_plan(
     assert decl.membership is not None, "a membership tables[] declaration carries it"
     owner_kind = decl.membership.kind
     property_name = decl.membership.property
-    source_table = f"membership__{owner_kind}__{property_name}"
     try:
-        sidecar.table(source_table)
+        source_table = sidecar.membership_table(owner_kind, property_name).name
     except TableNotFoundError as exc:
         raise SourceTableMembershipUnknown(
             f"table '{decl.name}': no membership table for"
@@ -2065,41 +2065,15 @@ def _resolve_membership_audited_fields(
     return all_fields
 
 
-def _membership_reference_fields(
-    sidecar: "Sidecar", table_name: str, fields: "tuple[str, ...]"
-) -> frozenset[str]:
-    """Which of a membership source's fields are reference-valued.
-
-    A reference field is backed by a `member__<f>__kind` / `member__<f>__id`
-    column pair; a scalar field by a single `elem__<f>` column. Drives both
-    the change-edge resolution and the `changes` key expansion (a reference
-    field's pair renders as `<key>_kind` / `<key>_id`).
-
-    Args:
-        sidecar: The open emit's sidecar.
-        table_name: The `membership__<K>__<p>` table.
-        fields: The candidate bare field names.
-
-    Returns:
-        The subset of `fields` that are reference-valued.
-    """
-    names = {col.name for col in sidecar.columns(table_name)}
-    return frozenset(
-        field
-        for field in fields
-        if f"member__{field}__kind" in names and f"member__{field}__id" in names
-    )
-
-
 def _membership_changes_keys(
-    reference_fields: frozenset[str],
+    reference_fields: tuple[str, ...],
     audited_pairs: "tuple[tuple[str, str], ...]",
 ) -> tuple[str, ...]:
     """A membership source's final `changes` key set, pair-expansion applied.
 
     Args:
         reference_fields: The source's reference-valued bare field names
-            (§ `_membership_reference_fields`).
+            (§ `membership_reference_fields`).
         audited_pairs: The resolved (bare field, output key) pairs.
 
     Returns:
@@ -2117,18 +2091,17 @@ def _membership_changes_keys(
 
 
 def _resolve_membership_change_edges(
-    sidecar: "Sidecar",
     election: Election,
-    table_name: str,
+    reference_fields: tuple[str, ...],
     known_kinds: "tuple[str, ...]",
     audited_fields: tuple[str, ...],
 ) -> tuple[SourceEdgeSurface, ...]:
     """Resolve every audited reference field of a membership source.
 
     Args:
-        sidecar: The open emit's sidecar.
         election: The resolved election.
-        table_name: The `membership__<K>__<p>` table.
+        reference_fields: The membership table's reference fields (§
+            `membership_reference_fields`).
         known_kinds: Every kind with a declared records table in the emit.
         audited_fields: The source's resolved audited field set, bare names.
 
@@ -2136,7 +2109,6 @@ def _resolve_membership_change_edges(
         One `SourceEdgeSurface` per audited reference field, audited-field
         order.
     """
-    reference_fields = _membership_reference_fields(sidecar, table_name, audited_fields)
     return tuple(
         _resolve_member_field_edge(election, known_kinds, f"member__{field}__id")
         for field in audited_fields
@@ -2277,25 +2249,25 @@ def _build_event_source_plan(
     assert decl.membership is not None, "an events source carries kind or membership"
     owner_kind = decl.membership.kind
     property_name = decl.membership.property
-    table_name = f"membership__{owner_kind}__{property_name}"
     try:
-        sidecar.table(table_name)
+        table = sidecar.membership_table(owner_kind, property_name)
     except TableNotFoundError as exc:
         raise SourceTableMembershipUnknown(
             f"{owner}: no membership table for ({owner_kind}, {property_name})"
         ) from exc
+    table_name = table.name
 
     check_kind_declared(sidecar, owner, owner_kind)
     audited = _resolve_membership_audited_fields(
         sidecar, table_name, decl.only, decl.ignore, owner
     )
     audited_pairs = _apply_membership_field_rename(audited, decl.rename, owner)
-    reference_fields = _membership_reference_fields(sidecar, table_name, audited)
+    reference_fields = membership_reference_fields(table)
     _check_source_changes_key_collision(
         owner, _membership_changes_keys(reference_fields, audited_pairs)
     )
     change_edges = _resolve_membership_change_edges(
-        sidecar, election, table_name, known_kinds, audited
+        election, reference_fields, known_kinds, audited
     )
     where = (
         _resolve_where_selection(

@@ -31,7 +31,9 @@ from fabulexa_forge.exporters.election import (
     build_identity_translation_sql,
     check_elected_key_unique,
     check_surface_declared,
+    rendered_reference_type,
     resolve_election,
+    surface_type,
 )
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
 from fabulexa_forge.exporters.source.plan import _resolve_member_field_edge
@@ -495,3 +497,65 @@ class TestBuildIdentityTranslationSql:
             rows = emit.query(sql, ())
         assert len(rows) == 3
         assert {r[0] for r in rows} == {"dev1", "dev2", "dev3"}
+
+
+# ---------------------------------------------------------------------------
+# surface_type / rendered_reference_type — the shared rendered-type rule
+# ---------------------------------------------------------------------------
+
+
+def _typed_presentation_sidecar() -> Sidecar:
+    """`entity` declares a VARCHAR presentation_id, `booking` a BIGINT one."""
+    booking = _records_table("booking", presentation_id=False)
+    booking_columns = booking["columns"]
+    assert isinstance(booking_columns, list)
+    booking_columns.insert(2, _col("presentation_id", "BIGINT"))
+    return _sidecar([_records_table("entity"), booking])
+
+
+class TestSurfaceType:
+    @pytest.mark.parametrize(
+        ("kind", "surface", "expected"),
+        [
+            ("entity", "record_id", "VARCHAR"),
+            ("entity", "record_index", "BIGINT"),
+            ("entity", "presentation_id", "VARCHAR"),
+            ("booking", "presentation_id", "BIGINT"),
+        ],
+    )
+    def test_each_surface_renders_its_type(
+        self, kind: str, surface: KeySurface, expected: str
+    ) -> None:
+        """record_id VARCHAR, record_index BIGINT, presentation_id as declared."""
+        assert surface_type(_typed_presentation_sidecar(), kind, surface) == expected
+
+
+class TestRenderedReferenceType:
+    def test_one_target_renders_its_surface_type(self) -> None:
+        """A single target's surface type is the column's type."""
+        sidecar = _typed_presentation_sidecar()
+        assert rendered_reference_type(sidecar, (("entity", "record_index"),)) == (
+            "BIGINT"
+        )
+
+    def test_two_targets_sharing_a_type_render_it(self) -> None:
+        """record_index and a BIGINT presentation_id share BIGINT."""
+        sidecar = _typed_presentation_sidecar()
+        per_kind: tuple[tuple[str, KeySurface], ...] = (
+            ("entity", "record_index"),
+            ("booking", "presentation_id"),
+        )
+        assert rendered_reference_type(sidecar, per_kind) == "BIGINT"
+
+    def test_differing_types_render_varchar(self) -> None:
+        """record_index beside record_id falls back to VARCHAR."""
+        sidecar = _typed_presentation_sidecar()
+        per_kind: tuple[tuple[str, KeySurface], ...] = (
+            ("entity", "record_index"),
+            ("booking", "record_id"),
+        )
+        assert rendered_reference_type(sidecar, per_kind) == "VARCHAR"
+
+    def test_no_target_renders_varchar(self) -> None:
+        """A column with no declared target renders VARCHAR."""
+        assert rendered_reference_type(_typed_presentation_sidecar(), ()) == "VARCHAR"

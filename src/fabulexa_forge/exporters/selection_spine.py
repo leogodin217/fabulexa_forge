@@ -9,14 +9,16 @@ a sibling (design doc § The selection-spine device). Moved verbatim from
 `check_where_values_declared` (its per-notice wording is now the caller's
 `message` callable — source and streaming render different nouns over the
 same two-case structure). `notice_values_outside_domain` is the two-case
-`predicate-value-outside-domain` device itself, shared with the dimensional
-mode's `check_predicate_values_declared`.
+`predicate-value-outside-domain` device itself, and `declared_domain` the one
+closed-domain resolver, both shared with the dimensional mode's
+`check_predicate_values_declared`.
 
 Layer-direction invariant: imports the reader (`build_records_relation_sql`,
-`Sidecar`), `fabulexa_forge._sql` (`render_predicate_condition`), and
-`fabulexa_forge.exporters.notices` (`Notice`, `NoticeSink`). Never imports
-`exporters.source.*` or `exporters.streaming.*` — both modes import this
-module, never each other through it.
+the records-column prefixes, `Sidecar`), `fabulexa_forge._sql`
+(`render_predicate_condition`), and `fabulexa_forge.exporters.notices`
+(`Notice`, `NoticeSink`). Never imports `exporters.source.*` or
+`exporters.streaming.*` — both modes import this module, never each other
+through it.
 """
 
 from __future__ import annotations
@@ -31,13 +33,17 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import render_predicate_condition
 from fabulexa_forge.exporters.notices import Notice
+from fabulexa_forge.reader.records_columns import (
+    PROP_PREFIX,
+    RECORDS_TABLE_PREFIX,
+    REF_KIND_PREFIX,
+)
 from fabulexa_forge.reader.relations import build_records_relation_sql
 
-#: Prefix marking a records-table scalar-property column — the spine's own
-#: addressing of the records-column taxonomy, mirrored from
-#: `exporters.source.columns._PROP_PREFIX` (not imported: this module is
-#: mode-neutral and must not depend on `exporters.source`).
-_PROP_PREFIX = "prop__"
+#: The contract's records column naming the origin entry that made the row.
+_ORIGIN_COLUMN = "origin"
+#: The `origin` value of every engine-kind row (the contract's fixed origin id).
+_ENGINE_ORIGIN = "engine"
 
 #: The notice code of a predicate value outside its column's declared domain.
 PREDICATE_VALUE_OUTSIDE_DOMAIN = "predicate-value-outside-domain"
@@ -50,8 +56,8 @@ class WhereEntry:
     key: str
     """The key as written (source-column or bare form)."""
     source_column: str
-    """The base-table column identity (`prop__<p>`) on the subject kind's
-    records table."""
+    """Any records column of the subject kind the gate admits (`prop__<p>`,
+    `origin`, `origin_number`, `ref_kind__<p>`)."""
     sql_type: str
     """The column's sidecar-declared DuckDB type."""
     value: "str | list[str]"
@@ -149,23 +155,103 @@ def check_where_values_declared(
     message: Callable[[str, str, bool], str],
 ) -> None:
     """Emit `predicate-value-outside-domain` per `where` element outside its
-    column's `enum_domains` entry. A column with no entry is unchecked. Never
-    an error.
+    column's declared domain (`declared_domain` over `entry.source_column`);
+    a column with none is unchecked. Never an error.
 
     Args:
         sidecar: The open emit's sidecar.
         entries: The unit's resolved `where` entries.
-        subject_kind: The `enum_domains` key.
+        subject_kind: The subject kind.
         notice_sink: Receiver for the notices.
         message: Renders one notice's text from `(key, element,
             wholly_outside)` — the per-mode wording delta (source's
             unit-shaped wording, streaming's stream-shaped two-case wording).
     """
-    kind_domains = sidecar.enum_domains().get(subject_kind, {})
     for entry in entries:
-        domain = kind_domains.get(entry.source_column[len(_PROP_PREFIX) :])
+        domain = declared_domain(sidecar, subject_kind, entry.source_column)
         if domain is None:
             continue
         notice_values_outside_domain(
             entry.value, domain, notice_sink, partial(message, entry.key)
         )
+
+
+def declared_domain(
+    sidecar: "Sidecar", kind: str, column: str
+) -> tuple[str, ...] | None:
+    """The declared closed domain of one column of `records__<kind>`.
+
+    `origin`: the type's origin ids in position order (`("engine",)` for an
+    engine kind). `ref_kind__<name>`: the sibling `prop__<name>`'s
+    `references_kinds` (an empty tuple when the list is empty). A property
+    column `prop__<p>`: `enum_domains[kind][p]`. Any other column, matched
+    verbatim: None. Reads the registries and sidecar only, never rows.
+    Dimensional, source and streaming share it.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+        column: The column as the config names it.
+
+    Returns:
+        The domain's values in declared order, or None when the column declares
+        none.
+
+    Raises:
+        Nothing.
+    """
+    if column == _ORIGIN_COLUMN:
+        return _origin_domain(sidecar, kind)
+    if column.startswith(REF_KIND_PREFIX):
+        return _ref_kind_domain(
+            sidecar, kind, PROP_PREFIX + column.removeprefix(REF_KIND_PREFIX)
+        )
+    if column.startswith(PROP_PREFIX):
+        return (
+            sidecar.enum_domains().get(kind, {}).get(column.removeprefix(PROP_PREFIX))
+        )
+    return None
+
+
+def _origin_domain(sidecar: "Sidecar", kind: str) -> tuple[str, ...] | None:
+    """The `origin` column's domain: a type's origin ids in position order,
+    `("engine",)` for an engine kind, None for a kind in neither registry.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+
+    Returns:
+        The origin ids, or None.
+    """
+    type_entry = sidecar.types().get(kind)
+    if type_entry is not None:
+        entries = sorted(type_entry.origins.values(), key=lambda o: o.position)
+        return tuple(o.origin_id for o in entries)
+    if kind in sidecar.engine_kinds():
+        return (_ENGINE_ORIGIN,)
+    return None
+
+
+def _ref_kind_domain(
+    sidecar: "Sidecar", kind: str, sibling: str
+) -> tuple[str, ...] | None:
+    """A `ref_kind__<name>` column's domain: its sibling id column's
+    `references_kinds`, or None when the sibling is absent or declares none.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+        sibling: The sibling `prop__<name>` column.
+
+    Returns:
+        The sibling's `references_kinds`, or None.
+    """
+    table_name = f"{RECORDS_TABLE_PREFIX}{kind}"
+    for table in sidecar.tables():
+        if table.name != table_name:
+            continue
+        for col in table.columns:
+            if col.name == sibling:
+                return col.references_kinds
+    return None

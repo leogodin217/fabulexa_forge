@@ -65,7 +65,10 @@ from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
     is_reserved_table_name,
 )
-from fabulexa_forge.exporters.selection_spine import notice_values_outside_domain
+from fabulexa_forge.exporters.selection_spine import (
+    declared_domain,
+    notice_values_outside_domain,
+)
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
     slice_only_refusal_message,
@@ -73,18 +76,11 @@ from fabulexa_forge.exporters.slice_only import (
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
-    RECORDS_TABLE_PREFIX,
-    REF_KIND_PREFIX,
     ref_sibling_property,
     structural_instant_columns,
 )
 
 logger = logging.getLogger(__name__)
-
-#: The contract's records column naming the origin entry that made the row.
-_ORIGIN_COLUMN = "origin"
-#: The `origin` value of every engine-kind row (the contract's fixed origin id).
-_ENGINE_ORIGIN = "engine"
 
 # ---------------------------------------------------------------------------
 # Grain surface helpers
@@ -668,86 +664,6 @@ def check_elapsed_columns_exist(
                 f" other_where key '{disc_col}' not found"
                 f" on source table '{source_table_name}'"
             )
-
-
-def declared_domain(
-    sidecar: "Sidecar", kind: str, column: str
-) -> tuple[str, ...] | None:
-    """The declared closed domain of one column of `records__<kind>`.
-
-    `origin`: the type's origin ids in position order (`("engine",)` for an
-    engine kind). `ref_kind__<name>`: the sibling `prop__<name>`'s
-    `references_kinds` (an empty tuple when the list is empty). A property
-    column `prop__<p>`: `enum_domains[kind][p]`. Any other column, matched
-    verbatim: None. Reads the registries and sidecar only, never rows.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The records kind.
-        column: The column as the config names it.
-
-    Returns:
-        The domain's values in declared order, or None when the column declares
-        none.
-
-    Raises:
-        Nothing.
-    """
-    if column == _ORIGIN_COLUMN:
-        return _origin_domain(sidecar, kind)
-    if column.startswith(REF_KIND_PREFIX):
-        return _ref_kind_domain(
-            sidecar, kind, PROP_PREFIX + column.removeprefix(REF_KIND_PREFIX)
-        )
-    if column.startswith(PROP_PREFIX):
-        return (
-            sidecar.enum_domains().get(kind, {}).get(column.removeprefix(PROP_PREFIX))
-        )
-    return None
-
-
-def _origin_domain(sidecar: "Sidecar", kind: str) -> tuple[str, ...] | None:
-    """The `origin` column's domain: a type's origin ids in position order,
-    `("engine",)` for an engine kind, None for a kind in neither registry.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The records kind.
-
-    Returns:
-        The origin ids, or None.
-    """
-    type_entry = sidecar.types().get(kind)
-    if type_entry is not None:
-        entries = sorted(type_entry.origins.values(), key=lambda o: o.position)
-        return tuple(o.origin_id for o in entries)
-    if kind in sidecar.engine_kinds():
-        return (_ENGINE_ORIGIN,)
-    return None
-
-
-def _ref_kind_domain(
-    sidecar: "Sidecar", kind: str, sibling: str
-) -> tuple[str, ...] | None:
-    """A `ref_kind__<name>` column's domain: its sibling id column's
-    `references_kinds`, or None when the sibling is absent or declares none.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The records kind.
-        sibling: The sibling `prop__<name>` column.
-
-    Returns:
-        The sibling's `references_kinds`, or None.
-    """
-    table_name = f"{RECORDS_TABLE_PREFIX}{kind}"
-    for table in sidecar.tables():
-        if table.name != table_name:
-            continue
-        for col in table.columns:
-            if col.name == sibling:
-                return col.references_kinds
-    return None
 
 
 def _outside_domain_message(

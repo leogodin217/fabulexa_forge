@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import Defect, write_emit
+from _support.spanning import write_spanning
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
@@ -39,6 +40,7 @@ from fabulexa_forge.errors import (
     SourceKindLabelUnknown,
     SourceNameCollision,
     SourceSliceOnlyRead,
+    SourceTableMembershipUnknown,
     SourceUnclassifiedColumn,
 )
 from fabulexa_forge.exporters.election import resolve_election
@@ -1512,5 +1514,59 @@ def test_events_render_key_other_than_event_sim_time_refused(tmp_path: Path) -> 
                     sources=(SourceEventSourceDecl(kind="visit"),),
                     render={"occurred_at": "date"},
                 ),
+            ),
+        )
+
+
+# ---------------------------------------------------------------------------
+# The membership locator (claim 69, source half) — over the spanning fixture
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def spanning(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The spanning fixture, written once for the module."""
+    dest = tmp_path_factory.mktemp("spanning")
+    write_spanning(dest, None)
+    return dest
+
+
+def test_junction_resolves_a_double_underscore_property_through_the_locator(
+    spanning: Path,
+) -> None:
+    """A junction over (courier, capacity__holders) plans over its entry."""
+    plan = _open_plan(
+        spanning,
+        _config(
+            tables=(
+                SourceTableDecl(
+                    name="holders",
+                    membership=MembershipRef(
+                        kind="courier", property="capacity__holders"
+                    ),
+                ),
+            )
+        ),
+    )
+    unit = plan.tables[0]
+    assert isinstance(unit, SourceJunctionTablePlan)
+    assert unit.source_table == "membership__courier__capacity__holders"
+
+
+def test_junction_over_an_absent_membership_pair_raises(spanning: Path) -> None:
+    """A junction naming a pair with no membership entry is refused."""
+    with pytest.raises(
+        SourceTableMembershipUnknown,
+        match=r"table 'holders': no membership table for \(courier, nope\)",
+    ):
+        _open_plan(
+            spanning,
+            _config(
+                tables=(
+                    SourceTableDecl(
+                        name="holders",
+                        membership=MembershipRef(kind="courier", property="nope"),
+                    ),
+                )
             ),
         )

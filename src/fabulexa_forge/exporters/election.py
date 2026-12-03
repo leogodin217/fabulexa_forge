@@ -14,6 +14,10 @@ Layer-direction invariant: imports the reader (`Emit`, `Sidecar`,
 and the derivations layer's record-index / presentation-key entry points (for
 the shared horizon-dispatch helpers `_record_index_sql` /
 `_presentation_key_sql`, below). Never imports a mode package.
+
+Also owns the rendered-type rule base and source share: `surface_type` (one
+kind's elected surface type) and `rendered_reference_type` (the one type a
+referencing column, or the event log's `item_id`, renders in).
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ from fabulexa_forge.errors import (
     ElectionKindUnknown,
     ElectionPresentationUndeclared,
 )
+from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 from fabulexa_forge.reader.relations import build_records_relation_sql
 
 
@@ -365,3 +370,47 @@ def check_elected_key_unique(
             f"{distinct_record_id}, distinct {surface}={distinct_surface}, "
             f"NULL {surface}={null_count}"
         )
+
+
+def surface_type(sidecar: "Sidecar", kind: str, surface: "KeySurface") -> str:
+    """The DuckDB type one kind's elected surface renders in.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: A records kind.
+        surface: The kind's elected surface.
+
+    Returns:
+        'VARCHAR' for record_id, 'BIGINT' for record_index, the kind's declared
+        presentation_id type for presentation_id.
+
+    Raises:
+        ColumnNotFoundError: presentation_id elected on a kind whose table
+            declares none (unreachable from a gated plan; propagated).
+    """
+    if surface == "record_id":
+        return "VARCHAR"
+    if surface == "record_index":
+        return "BIGINT"
+    return sidecar.column(f"{RECORDS_TABLE_PREFIX}{kind}", "presentation_id").type
+
+
+def rendered_reference_type(
+    sidecar: "Sidecar", per_kind_surfaces: "tuple[tuple[str, KeySurface], ...]"
+) -> str:
+    """The rendered-type rule (doc § Referencing columns resolve over declared
+    targets) over one referencing column's declared targets, or over the
+    event log's item kinds.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        per_kind_surfaces: Each declared target with its elected surface.
+
+    Returns:
+        The one surface type when every target's surface shares it (a single
+        target included); 'VARCHAR' when they differ or there is no target.
+    """
+    types = {surface_type(sidecar, k, surface) for k, surface in per_kind_surfaces}
+    if len(types) == 1:
+        return types.pop()
+    return "VARCHAR"

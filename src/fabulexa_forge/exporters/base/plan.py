@@ -33,7 +33,8 @@ and the reference graph's `column_target_kinds`),
 fabulexa_forge.errors, the mode-neutral reserved_names, notices (for
 `Notice`, and `NoticeSink` TYPE_CHECKING-only), the mode-neutral query_spec
 and election modules (`TableKeys`, `build_carried_provenance`;
-`ColumnProvenance` TYPE_CHECKING only; `Election`, `resolve_election`), and
+`ColumnProvenance` TYPE_CHECKING only; `Election`, `resolve_election`,
+`rendered_reference_type`), and
 slice_only modules,
 config.models (the `RenderElection` typed-election classes —
 `DateParseElection` / `InstantElection` / `DecimalElection` /
@@ -86,7 +87,10 @@ from fabulexa_forge.errors import (
     RenderKeyResolves,
     TemporalRenderRequiresAnchor,
 )
-from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.election import (
+    rendered_reference_type,
+    resolve_election,
+)
 from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.exporters.query_spec import TableKeys, build_carried_provenance
 from fabulexa_forge.exporters.reserved_names import (
@@ -423,45 +427,6 @@ def _state_at_identities(
 # ---------------------------------------------------------------------------
 
 
-def _surface_type(sidecar: "Sidecar", kind: str, surface: "KeySurface") -> str:
-    """The DuckDB type one target kind's elected surface renders in.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The target records kind.
-        surface: The kind's elected surface.
-
-    Returns:
-        `'VARCHAR'` for record_id, `'BIGINT'` for record_index, the kind's
-        declared `presentation_id` type for presentation_id.
-    """
-    if surface == "record_id":
-        return "VARCHAR"
-    if surface == "record_index":
-        return "BIGINT"
-    return sidecar.column(f"{_RECORDS_PREFIX}{kind}", "presentation_id").type
-
-
-def _rendered_type(
-    sidecar: "Sidecar", per_kind_surfaces: "tuple[tuple[str, KeySurface], ...]"
-) -> str:
-    """The rendered-type rule over one referencing column's declared targets.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        per_kind_surfaces: Each declared target with its elected surface.
-
-    Returns:
-        The one surface type when every target's surface shares it (a single
-        target included); `'VARCHAR'` when the types differ or there is no
-        target.
-    """
-    types = {_surface_type(sidecar, k, surface) for k, surface in per_kind_surfaces}
-    if len(types) == 1:
-        return types.pop()
-    return "VARCHAR"
-
-
 def _resolve_reference_keys(
     sidecar: "Sidecar",
     election: "Election",
@@ -507,7 +472,7 @@ def _resolve_reference_keys(
                 per_kind_surfaces=per_kind_surfaces,
                 value_column_shipped=not target_kinds
                 or any(surface != "record_index" for _, surface in per_kind_surfaces),
-                rendered_type=_rendered_type(sidecar, per_kind_surfaces),
+                rendered_type=rendered_reference_type(sidecar, per_kind_surfaces),
             )
         )
     return tuple(keys)

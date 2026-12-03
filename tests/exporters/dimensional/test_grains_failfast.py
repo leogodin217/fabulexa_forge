@@ -92,7 +92,9 @@ def test_membership_grain_absent_pair_raises_membership_edge_resolvable() -> Non
     """build_membership_sql refuses a source whose owner kind owns no such
     collection (MembershipEdgeResolvable), before composing the reader relation."""
     sidecar = _make_sidecar_raising("membership__journey_instance__team_members")
-    sidecar.tables.return_value = ()
+    sidecar.membership_table.side_effect = TableNotFoundError(
+        "no membership table for (journey_instance, team_members) in sidecar"
+    )
     table_decl = _simple_membership_table_decl()
 
     with pytest.raises(

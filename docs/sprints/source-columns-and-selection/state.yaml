@@ -2,7 +2,7 @@ sprint: source-columns-and-selection
 parent_branch: base-format-15
 baseline_sha: 7fa9e9aaf32c7c923e6d5899eb6bb34f462439bf
 started: 2026-12-03
-current_phase: 2
+current_phase: 3
 capabilities:
   - reader: [membership-locator]
   - shared-exporter-layer: [declared-domain-shared, rendered-type-rule-shared, population-check-registries]
@@ -52,7 +52,7 @@ phases:
         files:
           - "tests/port_ledger.yaml"
   2:
-    status: pending
+    status: complete
     name: "The membership locator and the shared domain and type rules"
     demo: "docs/sprints/source-columns-and-selection/demos/phase_2_locator_and_shared_rules.py"
   3:

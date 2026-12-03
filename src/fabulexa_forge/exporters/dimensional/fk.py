@@ -53,6 +53,7 @@ from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
     slice_only_refusal_message,
 )
+from fabulexa_forge.reader.errors import TableNotFoundError
 
 # ---------------------------------------------------------------------------
 # FK surface dispatch (shared by all four builders)
@@ -291,10 +292,10 @@ def find_membership_table(
 ) -> "TableSpec":
     """The membership table an edge or grain over `owner_kind` reads.
 
-    Selected by the sidecar entry's `category` ("membership"), `record_kind`
-    (== owner_kind) and `property` (== property_name), never by table-name
-    matching. The membership grain's source and every membership FK form call
-    it; the owner kind is the edge form's (the anchor kind for `via:
+    Selected through the reader's locator (`Sidecar.membership_table` /
+    `membership_tables`: entry fields, never table-name matching). The
+    membership grain's source and every membership FK form call it; the
+    owner kind is the edge form's (the anchor kind for `via:
     membership` on a records, history or membership grain; the destination
     kind for the point-in-time `as_of` form).
 
@@ -313,19 +314,15 @@ def find_membership_table(
             `property_name` is None and the kind owns no collection or several
             (the message lists them).
     """
-    owned = [
-        t
-        for t in sidecar.tables()
-        if t.category == "membership" and t.record_kind == owner_kind
-    ]
     if property_name is not None:
-        for table in owned:
-            if table.property == property_name:
-                return table
-        raise ExportError(
-            f"membership '{context_label}' is unresolvable: kind '{owner_kind}'"
-            f" owns no collection '{property_name}' in emit"
-        )
+        try:
+            return sidecar.membership_table(owner_kind, property_name)
+        except TableNotFoundError as exc:
+            raise ExportError(
+                f"membership '{context_label}' is unresolvable: kind '{owner_kind}'"
+                f" owns no collection '{property_name}' in emit"
+            ) from exc
+    owned = sidecar.membership_tables(owner_kind)
     if not owned:
         raise ExportError(
             f"membership '{context_label}' is unresolvable: kind '{owner_kind}'"

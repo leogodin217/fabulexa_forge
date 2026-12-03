@@ -10,14 +10,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from fabulexa_forge.errors import SourceTableKindUnknown
-from fabulexa_forge.reader.errors import TableNotFoundError
 
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 
 def check_kind_declared(sidecar: "Sidecar", owner: str, kind: str) -> None:
-    """Refuse a config population address naming no records kind.
+    """Refuse a config population address naming no kind of the emit (a key of
+    `types` or `engine_kinds`).
 
     Args:
         sidecar: The open emit's typed sidecar.
@@ -25,17 +25,13 @@ def check_kind_declared(sidecar: "Sidecar", owner: str, kind: str) -> None:
             error-message prefix — "table '<name>'" for a tables entry,
             "events source #<n>" (1-based, declaration order) for an
             events source.
-        kind: A records kind name.
+        kind: The addressed kind.
 
     Returns:
         None.
 
     Raises:
-        SourceTableKindUnknown: `kind` has no records table in the sidecar.
+        SourceTableKindUnknown: `kind` is in neither registry.
     """
-    try:
-        sidecar.table(f"records__{kind}")
-    except TableNotFoundError as exc:
-        raise SourceTableKindUnknown(
-            f"{owner}: kind '{kind}' not in this emit"
-        ) from exc
+    if kind not in sidecar.types() and kind not in sidecar.engine_kinds():
+        raise SourceTableKindUnknown(f"{owner}: kind '{kind}' not in this emit")
