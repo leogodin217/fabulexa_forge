@@ -19,7 +19,7 @@ from fabulexa_forge.exporters.base.plan import BaseTableSpec, build_base_plan
 from fabulexa_forge.exporters.query_spec import ColumnProvenance
 from fabulexa_forge.reader.emit import open_emit
 
-from ._base_fixtures import DAY_NS, build_reference_edge_emit
+from ._base_emits import DAY_NS, build_reference_edge_emit
 
 
 def _actor_spec(tmp_path: Path, config: "BaseConfig | None" = None) -> BaseTableSpec:

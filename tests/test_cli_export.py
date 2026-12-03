@@ -35,7 +35,7 @@ from _support.spanning import write_spanning
 
 import fabulexa_forge.cli
 from exporters._emit_fixtures import _create_ddl, _table_spec
-from exporters.base._base_fixtures import build_base_test_emit
+from exporters.base._base_emits import build_base_test_emit
 from exporters.source._source_fixtures import build_day_scale_source_emit
 from fabulexa_forge.cli import cmd_export, main
 from fabulexa_forge.config.models import (

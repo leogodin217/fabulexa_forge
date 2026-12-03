@@ -3,14 +3,14 @@
 target-side record_index), over dedicated reference-edge fixtures.
 
 Runs the render's SQL directly against the DuckDB-backed `actor`/`target`
-fixture (`_base_fixtures.build_reference_edge_emit`), asserting: the self key
+fixture (`_base_emits.build_reference_edge_emit`), asserting: the self key
 is first and never NULL; a resolved edge key equals the target's
 record_index; a dangling reference, an absent property, and a target created
 at-or-after the horizon each yield id-present/key-NULL; a target deactivated
 before the horizon still resolves; the same emit renders different edge
 populations at a mid-tape horizon vs the tape's end; two reference properties
 on one kind yield two independently-named key columns; a row-duplicated
-target (`_base_fixtures.build_duplicated_target_emit`) does not fan the
+target (`_base_emits.build_duplicated_target_emit`) does not fan the
 spine's row set out; and renamed key columns are projected under their
 renamed names.
 """
@@ -30,7 +30,7 @@ from fabulexa_forge.exporters.base.plan import BaseTableSpec, build_base_plan
 from fabulexa_forge.exporters.base.renders import build_base_render_sql
 from fabulexa_forge.reader.emit import Emit, open_emit
 
-from ._base_fixtures import (
+from ._base_emits import (
     DAY_NS,
     build_duplicated_target_emit,
     build_reference_edge_emit,

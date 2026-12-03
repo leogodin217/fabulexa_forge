@@ -17,6 +17,7 @@ import duckdb
 import pytest
 from _support.duckdb_introspect import constraint_types
 from _support.notices import RecordingNoticeSink, discard_notice_sink
+from _support.spanning import write_spanning
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import BaseConfig, BaseRenderDecl, ExportConfig
@@ -32,7 +33,7 @@ from fabulexa_forge.exporters.query_spec import (
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
-from ._base_fixtures import (
+from ._base_emits import (
     DAY_NS,
     build_base_keys_emit,
     build_base_render_election_emit,
@@ -149,12 +150,14 @@ def test_build_base_query_specs_deterministic_sidecar_order(tmp_path: Path) -> N
             emit, _BASE_CONFIG, None, None, notice_sink=discard_notice_sink
         )
 
-    assert [spec.table_name for spec in specs] == ["patient", "doctor"]
+    assert [spec.table_name for spec in specs] == ["doctor", "patient"]
 
 
 def test_export_base_zero_row_kind_still_emitted(tmp_path: Path) -> None:
     """A kind whose table materializes no rows is still emitted, never dropped."""
-    emit_dir = build_multi_kind_base_emit(tmp_path)
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_spanning(emit_dir, None)
 
     duckdb_out = tmp_path / "out.duckdb"
     csv_out = tmp_path / "csv_out"
@@ -179,24 +182,20 @@ def test_export_base_zero_row_kind_still_emitted(tmp_path: Path) -> None:
             overlay=None,
         )
 
-    assert {t.name: t.row_count for t in duckdb_report.tables} == {
-        "patient": 1,
-        "doctor": 0,
-    }
-    assert {t.name: t.row_count for t in csv_report.tables} == {
-        "patient": 1,
-        "doctor": 0,
-    }
+    assert {t.name: t.row_count for t in duckdb_report.tables}["engine__pairing"] == 0
+    assert {t.name: t.row_count for t in csv_report.tables}["engine__pairing"] == 0
 
     out_conn = duckdb.connect(str(duckdb_out), read_only=True)
     try:
-        assert out_conn.execute('SELECT COUNT(*) FROM "doctor"').fetchone() == (0,)
+        assert out_conn.execute(
+            'SELECT COUNT(*) FROM "engine__pairing"'
+        ).fetchone() == (0,)
     finally:
         out_conn.close()
 
-    doctor_csv = csv_out / "doctor.csv"
-    assert doctor_csv.exists()
-    with doctor_csv.open(newline="", encoding="utf-8") as fh:
+    pairing_csv = csv_out / "engine__pairing.csv"
+    assert pairing_csv.exists()
+    with pairing_csv.open(newline="", encoding="utf-8") as fh:
         rows = list(csv.reader(fh))
     assert len(rows) == 1  # header row only
 

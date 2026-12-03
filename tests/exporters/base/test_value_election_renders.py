@@ -44,7 +44,7 @@ from fabulexa_forge.exporters.base.plan import BaseTableSpec, build_base_plan
 from fabulexa_forge.exporters.base.renders import build_base_render_sql
 from fabulexa_forge.reader.emit import Emit, open_emit
 
-from ._base_fixtures import build_base_value_election_emit, build_reference_edge_emit
+from ._base_emits import build_base_value_election_emit, build_reference_edge_emit
 
 # Emission order for the value-election fixture's default (unrenamed) plan:
 # the self key (record_index -> widget_key; no reference property, so no edge

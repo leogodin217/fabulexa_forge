@@ -29,7 +29,7 @@ from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import Emit, open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 
-from ._base_fixtures import (
+from ._base_emits import (
     DAY_NS,
     build_base_test_emit,
     build_corrupted_presentation_id_patient_emit,

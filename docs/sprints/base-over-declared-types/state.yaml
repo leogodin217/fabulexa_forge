@@ -2,7 +2,7 @@ sprint: base-over-declared-types
 parent_branch: base-format-15
 baseline_sha: 956ad6c5c0fd153c1dce839357d513d96906cb7a
 started: 2026-12-03
-current_phase: 1
+current_phase: 2
 capabilities:
   - derivations: [column-target-kinds]
   - base: [origin-columns, any-kind-pair-and-key, exclude-one-list, absent-target-retired]
@@ -31,7 +31,7 @@ gates:
     - "~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "The base tests rebuilt on the builder"
     demo: "docs/sprints/base-over-declared-types/demos/phase_1_base_tests_on_builder.py"
     steps:
