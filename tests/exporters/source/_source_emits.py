@@ -947,6 +947,42 @@ def build_event_log_suppressed_update_test_emit(tmp_path: Path) -> Path:
     return write_source_emit(tmp_path, (_TICKET, _AGENT), rows, 300 * MS)
 
 
+GAUGE_KIND = "gauge"
+"""The listed type whose tracked DOUBLE `amount` a `decimal` election
+renders."""
+
+
+def build_elected_amount_emit(tmp_path: Path) -> Path:
+    """Build an emit whose one tracked DOUBLE property changes twice, sliced
+    at 300ms — the records arm's elected-`changes` scenario.
+
+    - gauge: g01 created@100ms amount=12.3456; updated@150ms 45.6789;
+        updated@200ms 45.6791 (a raw change rounding to the same
+        `decimal: [6, 3]` text, "45.679", as the prior value).
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    gauge = listed_type(GAUGE_KIND, (prop("amount", "DOUBLE", "tracked"),))
+    rows = {
+        f"records__{GAUGE_KIND}": [
+            listed_row("g01", 0, 100 * MS, 200 * MS, {"prop__amount": 45.6791})
+        ],
+        "history": [
+            history_row(GAUGE_KIND, "g01", "amount", sim_time, value)
+            for sim_time, value in (
+                (100 * MS, "12.3456"),
+                (150 * MS, "45.6789"),
+                (200 * MS, "45.6791"),
+            )
+        ],
+    }
+    return write_source_emit(tmp_path, (gauge,), rows, 300 * MS)
+
+
 # ---------------------------------------------------------------------------
 # Referencing columns over declared targets
 # ---------------------------------------------------------------------------

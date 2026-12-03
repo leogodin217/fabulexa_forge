@@ -12,7 +12,9 @@ charter, plan-builder-driven end to end.
 
 The any-kind pair and null-entry scenarios (doc § Source: the event log) plan
 through `build_source_plan` instead, over `build_kind_change_emit` and
-`build_null_audited_emit`: `only` / `ignore` / `rename` resolve there.
+`build_null_audited_emit`: `only` / `ignore` / `rename` resolve there. So do
+the no-declared-target scenario (`build_declared_targets_emit`) and the one
+records-arm elected-`changes` scenario (`build_elected_amount_emit`).
 """
 
 from __future__ import annotations
@@ -26,12 +28,14 @@ import pytest
 
 from fabulexa_forge.anchor import TemporalRender, resolve_effective_anchor
 from fabulexa_forge.config.models import (
+    DecimalElection,
     ExportConfig,
     KeySurface,
     MembershipRef,
     SourceConfig,
     SourceEventsDecl,
     SourceEventSourceDecl,
+    SourceTableDecl,
 )
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.errors import SourceColumnUnresolved
@@ -50,8 +54,13 @@ from ._event_log_helpers import changes_of as _changes
 from ._event_log_helpers import event_log_rows as _rows
 from ._event_log_helpers import row_for as _row_for
 from ._source_emits import (
+    GAUGE_KIND,
     HOP_KIND,
+    LINK_KIND,
     MEMBERS_PROPERTY,
+    UNDECLARED_KIND_CELLS,
+    build_declared_targets_emit,
+    build_elected_amount_emit,
     build_event_log_suppressed_update_test_emit,
     build_event_tie_test_emit,
     build_events_test_emit,
@@ -1044,10 +1053,20 @@ def _planned_log_rows(
 ) -> list[dict[str, object]]:
     """Plan a log-only source config auditing `sources` over `emit_dir` and
     render its event log's rows, `id` order."""
-    config = ExportConfig(
-        mode="source",
-        source=SourceConfig(events=SourceEventsDecl(name="log", sources=sources)),
+    return _planned_config_rows(
+        emit_dir,
+        ExportConfig(
+            mode="source",
+            source=SourceConfig(events=SourceEventsDecl(name="log", sources=sources)),
+        ),
     )
+
+
+def _planned_config_rows(
+    emit_dir: Path, config: ExportConfig
+) -> list[dict[str, object]]:
+    """Plan `config` (which declares an events block) over `emit_dir` and
+    render its event log's rows, `id` order."""
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         assert anchor is not None
@@ -1165,3 +1184,61 @@ class TestNullEntryDropsKeepEventIdentity:
         assert "nickname" in _changes(_row_for(with_null, "g02", "create"))
         assert "nickname" not in _changes(_row_for(with_null, "g01", "create"))
         assert _event_identity(with_null) == _event_identity(without)
+
+
+class TestNoDeclaredTargetChanges:
+    def test_no_target_property_renders_verbatim_varchar_as_the_state_table(
+        self, tmp_path: Path
+    ) -> None:
+        """Claim 12's event-log half (with claim 11): an audited any-kind
+        property with empty `references_kinds` has no surface to translate
+        to, so its `changes` entry renders the raw id verbatim — l02's defect
+        cell `alpha:a01` reads `a01` / `alpha`, the state table's own
+        `none` / `none_kind` values for that cell — and the conformant rows'
+        `NULL` pair is omitted from their creates."""
+        emit_dir = build_declared_targets_emit(tmp_path, UNDECLARED_KIND_CELLS)
+
+        rows = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(kind=LINK_KIND, only=("none",))
+        )
+
+        assert [(r["item_id"], r["event"], _changes(r)) for r in rows] == [
+            ("l01", "create", {}),
+            ("l02", "create", {"none": [None, "a01"], "none_kind": [None, "alpha"]}),
+            ("l03", "create", {}),
+        ]
+
+
+class TestRecordsElectedChanges:
+    def test_elected_property_renders_elected_text_in_both_halves(
+        self, tmp_path: Path
+    ) -> None:
+        """A records property whose declared table elects `decimal: [6, 3]`
+        renders that elected text in both halves of its `changes` entries
+        (doc § Event-log and after-image reach: the log's `changes` text is
+        the declaring table's rendering), while the update set stays decided
+        on raw values — the 45.6789 -> 45.6791 change still emits, though
+        both halves render `45.679`."""
+        config = ExportConfig(
+            mode="source",
+            source=SourceConfig(
+                tables=(
+                    SourceTableDecl(
+                        name="gauges",
+                        kind=GAUGE_KIND,
+                        render={"prop__amount": DecimalElection(decimal=(6, 3))},
+                    ),
+                ),
+                events=SourceEventsDecl(
+                    name="log", sources=(SourceEventSourceDecl(kind=GAUGE_KIND),)
+                ),
+            ),
+        )
+
+        rows = _planned_config_rows(build_elected_amount_emit(tmp_path), config)
+
+        assert [(r["item_id"], r["event"], _changes(r)) for r in rows] == [
+            ("g01", "create", {"amount": [None, "12.346"]}),
+            ("g01", "update", {"amount": ["12.346", "45.679"]}),
+            ("g01", "update", {"amount": ["45.679", "45.679"]}),
+        ]
