@@ -5,17 +5,15 @@ constant-column gate (`_resolve_where_selection`), castability
 selection sprint §§ Phase 1 (state tables) and Phase 2 (junction tables, the
 parent lookup).
 
-Every fixture is a real (DuckDB-backed) emit: the gate-matrix and domain-
-notice cases reuse `_source_fixtures.py`'s spanning fixtures (the deep
-plan/fixture surface the `source` step's `_build_state_table_plan` delta
-already reshapes); the castability cases need a `constant`-class BIGINT
-payload property no spanning fixture declares, so they use a small bespoke
-bare emit (0 rows — no gate here consults row data), mirroring
-`test_election_plan.py`'s own "gate-only" bespoke-emit convention. Phase 2's
-parent-lookup cases (owner `where` through a membership unit) need an owner
-with both a tracked and a constant payload property and a membership table
-carrying a same-named element field, so they use their own bespoke bare emit
-for the same reason.
+Every fixture is a declared-type emit written through `write_emit`: the
+gate-matrix and domain-notice cases reuse `_source_emits.py`'s spanning
+builders; the castability cases need a `constant`-class BIGINT payload
+property no spanning builder declares, so they use a small bespoke emit (0
+rows — no gate here consults row data). Phase 2's parent-lookup cases (owner
+`where` through a membership unit) need an owner with both a tracked and a
+constant payload property and a collection (`MEMBERS_PROPERTY`) carrying a
+same-named element field, so they use their own bespoke emit for the same
+reason.
 """
 
 from __future__ import annotations
@@ -23,15 +21,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
-from _support.sidecar_builder import (
-    enum_options,
-    identity_column,
-    prop_column,
-    write_emit,
-)
+from _support.sidecar_builder import enum_options, write_emit
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
@@ -49,6 +41,7 @@ from fabulexa_forge.errors import (
     SourceWhereValueUncastable,
 )
 from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.selection_spine import PREDICATE_VALUE_OUTSIDE_DOMAIN
 from fabulexa_forge.exporters.source.plan import (
     SourceJunctionTablePlan,
     SourceStateTablePlan,
@@ -56,7 +49,13 @@ from fabulexa_forge.exporters.source.plan import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._source_fixtures import build_slice_only_source_emit, build_source_test_emit
+from ._source_emits import (
+    MEMBERS_PROPERTY,
+    build_slice_only_source_emit,
+    build_source_test_emit,
+    listed_type,
+    prop,
+)
 
 if TYPE_CHECKING:
     from fabulexa_forge.exporters.notices import NoticeSink
@@ -65,6 +64,11 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 # Config + plan-build helpers
 # ---------------------------------------------------------------------------
+
+_RUNTIME: dict[str, object] = {
+    "timezone": "UTC",
+    "start_datetime": "2024-01-01T00:00:00+00:00",
+}
 
 
 def _config(
@@ -171,84 +175,34 @@ def test_where_bare_name_missing_prefix_unresolved(tmp_path: Path) -> None:
         _open_plan(build_source_test_emit(tmp_path), _config(tables))
 
 
-def _col_ddl(col: "dict[str, object]") -> str:
-    """Build a single column DDL fragment (name + type only)."""
-    return f'"{col["name"]}" {col["type"]}'
-
-
 # ---------------------------------------------------------------------------
-# Bespoke bare emit: an owner ('clinician') with a tracked and a constant
-# payload property, owning a membership table
-# ('ward_allocation') whose element field shares a name with the owner
-# property — the parent lookup's gate matrix (doc § The parent lookup).
+# Bespoke emit: an owner ('clinician') with a tracked and a constant payload
+# property, owning its `MEMBERS_PROPERTY` collection whose element field
+# shares a name with the owner property — the parent lookup's gate matrix
+# (doc § The parent lookup).
 # ---------------------------------------------------------------------------
-
-_CLINICIAN_COLUMNS: "list[dict[str, object]]" = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__region", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-]
-
-_WARD_ALLOCATION_COLUMNS: "list[dict[str, object]]" = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "elem__shift_note", "type": "VARCHAR"},
-    {"name": "elem__region", "type": "VARCHAR"},
-]
 
 
 def _write_clinician_emit(tmp_path: Path) -> Path:
-    """A `clinician` kind (0 rows) owning
-    `membership__clinician__ward_allocation`: `prop__region` (constant,
-    declared `enum_domains` for the out-of-domain notice), `prop__status`
-    (tracked), and an element field (`elem__region`) that collides in name
-    with the owner property to prove `where` resolution never touches the
-    membership table."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    for table_name, columns in (
-        ("records__clinician", _CLINICIAN_COLUMNS),
-        ("membership__clinician__ward_allocation", _WARD_ALLOCATION_COLUMNS),
-    ):
-        col_fragments = ", ".join(_col_ddl(c) for c in columns)
-        conn.execute(f'CREATE TABLE "{table_name}" ({col_fragments})')
-    conn.close()
+    """A `clinician` type (0 rows) owning `MEMBERS_PROPERTY`: `prop__region`
+    (constant, declared `enum_domains` for the out-of-domain notice),
+    `prop__status` (tracked), and an element field (`elem__region`) that
+    collides in name with the owner property to prove `where` resolution
+    never touches the membership table."""
+    clinician = listed_type(
+        "clinician",
+        (prop("region", "VARCHAR", "constant"), prop("status", "VARCHAR", "tracked")),
+        members=(
+            {"name": "elem__shift_note", "type": "VARCHAR"},
+            {"name": "elem__region", "type": "VARCHAR"},
+        ),
+    )
     write_emit(
         tmp_path,
-        tables=[
-            {
-                "name": "records__clinician",
-                "category": "records",
-                "record_kind": "clinician",
-                "columns": _CLINICIAN_COLUMNS,
-                "rows": 0,
-            },
-            {
-                "name": "membership__clinician__ward_allocation",
-                "category": "membership",
-                "record_kind": "clinician",
-                "property": "ward_allocation",
-                "columns": _WARD_ALLOCATION_COLUMNS,
-                "rows": 0,
-            },
-        ],
+        types=(clinician,),
+        rows={},
         extra={
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
+            "runtime": _RUNTIME,
             "enum_domains": {"clinician": {"region": enum_options("east", "west")}},
         },
     )
@@ -258,11 +212,11 @@ def _write_clinician_emit(tmp_path: Path) -> Path:
 def _clinician_junction(
     where: "dict[str, str | list[str]]",
 ) -> tuple[SourceTableDecl, ...]:
-    """A `watchers` junction over `membership__clinician__ward_allocation`."""
+    """A `watchers` junction over the clinician's `MEMBERS_PROPERTY`."""
     return (
         SourceTableDecl(
             name="watchers",
-            membership=MembershipRef(kind="clinician", property="ward_allocation"),
+            membership=MembershipRef(kind="clinician", property=MEMBERS_PROPERTY),
             where=where,
         ),
     )
@@ -307,7 +261,7 @@ def test_junction_where_owner_tracked_property_refused(tmp_path: Path) -> None:
 
 def test_junction_where_domain_notice_reused(tmp_path: Path) -> None:
     """An out-of-domain owner `where` value draws the same
-    `discriminator-value-unobserved` notice a state table's does — never an
+    `predicate-value-outside-domain` notice a state table's does — never an
     error."""
     tables = _clinician_junction(where={"region": "south"})
     sink = RecordingNoticeSink()
@@ -315,57 +269,33 @@ def test_junction_where_domain_notice_reused(tmp_path: Path) -> None:
     plan = _open_plan(emit_dir, _config(tables), notice_sink=sink)
     assert _junction(plan, "watchers").where  # the gate passed
     assert len(sink.notices) == 1
-    assert sink.notices[0].code == "discriminator-value-unobserved"
+    assert sink.notices[0].code == PREDICATE_VALUE_OUTSIDE_DOMAIN
 
 
 # ---------------------------------------------------------------------------
-# Bespoke bare emit: a `constant`-class BIGINT property no spanning fixture
-# declares (castability), plus an enum_domains entry no
-# spanning fixture declares (the out-of-domain notice).
+# Bespoke emit: a `constant`-class BIGINT property no spanning builder
+# declares (castability), plus an enum_domains entry no spanning builder
+# declares (the out-of-domain notice).
 # ---------------------------------------------------------------------------
-
-_SENSOR_COLUMNS: "list[dict[str, object]]" = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__reading", "BIGINT", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__category", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
 
 
 def _write_sensor_emit(tmp_path: Path) -> Path:
-    """A flat `sensor` kind (0 rows): `prop__reading` (BIGINT, constant) for
+    """A flat `sensor` type (0 rows): `prop__reading` (BIGINT, constant) for
     castability, `prop__category` (VARCHAR, constant) with a declared
     enum_domains entry for the out-of-domain notice."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    col_fragments = ", ".join(_col_ddl(c) for c in _SENSOR_COLUMNS)
-    conn.execute(f'CREATE TABLE "records__sensor" ({col_fragments})')
-    conn.close()
+    sensor = listed_type(
+        "sensor",
+        (
+            prop("reading", "BIGINT", "constant"),
+            prop("category", "VARCHAR", "constant"),
+        ),
+    )
     write_emit(
         tmp_path,
-        tables=[
-            {
-                "name": "records__sensor",
-                "category": "records",
-                "record_kind": "sensor",
-                "columns": _SENSOR_COLUMNS,
-                "rows": 0,
-            }
-        ],
+        types=(sensor,),
+        rows={},
         extra={
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
+            "runtime": _RUNTIME,
             "enum_domains": {"sensor": {"category": enum_options("indoor", "outdoor")}},
         },
     )
@@ -396,7 +326,7 @@ def test_where_castable_element_resolves_typed_value(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Domain notice (discriminator-value-unobserved, never an error)
+# Domain notice (predicate-value-outside-domain, never an error)
 # ---------------------------------------------------------------------------
 
 
@@ -422,10 +352,10 @@ def test_where_scalar_unobserved_emits_one_notice_no_rows(tmp_path: Path) -> Non
     plan = _open_plan(_write_sensor_emit(tmp_path), _config(tables), notice_sink=sink)
     assert _state(plan, "s").where  # the gate passed; only the value notices
     assert len(sink.notices) == 1
-    assert sink.notices[0].code == "discriminator-value-unobserved"
+    assert sink.notices[0].code == PREDICATE_VALUE_OUTSIDE_DOMAIN
     assert sink.notices[0].message == (
-        "table 's': where value 'underground' for 'prop__category' not"
-        " observed; the unit renders no rows"
+        "table 's': where value 'underground' for 'prop__category' is outside"
+        " the declared domain; the unit renders no rows"
     )
 
 
@@ -443,7 +373,7 @@ def test_where_list_wholly_unobserved_emits_one_notice_per_element(
     )
     sink = RecordingNoticeSink()
     _open_plan(_write_sensor_emit(tmp_path), _config(tables), notice_sink=sink)
-    assert [n.code for n in sink.notices] == ["discriminator-value-unobserved"] * 2
+    assert [n.code for n in sink.notices] == [PREDICATE_VALUE_OUTSIDE_DOMAIN] * 2
     assert "underground" in sink.notices[0].message
     assert "renders no rows" in sink.notices[0].message
     assert "space" in sink.notices[1].message
@@ -520,7 +450,7 @@ def test_events_membership_source_where_resolves_owner_constant(
     the parent lookup, never the membership table's own columns."""
     events = _events(
         SourceEventSourceDecl(
-            membership=MembershipRef(kind="clinician", property="ward_allocation"),
+            membership=MembershipRef(kind="clinician", property=MEMBERS_PROPERTY),
             where={"region": "east"},
         )
     )
@@ -669,12 +599,12 @@ def test_disjointness_membership_common_where_column_disjoint_legal(
     `where` column whose typed value sets are disjoint are legal."""
     events = _events(
         SourceEventSourceDecl(
-            membership=MembershipRef(kind="clinician", property="ward_allocation"),
+            membership=MembershipRef(kind="clinician", property=MEMBERS_PROPERTY),
             where={"region": "east"},
             item_type="a",
         ),
         SourceEventSourceDecl(
-            membership=MembershipRef(kind="clinician", property="ward_allocation"),
+            membership=MembershipRef(kind="clinician", property=MEMBERS_PROPERTY),
             where={"region": "west"},
             item_type="b",
         ),

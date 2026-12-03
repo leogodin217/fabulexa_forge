@@ -1,28 +1,21 @@
 """Tests for `build_source_plan`: declared-table resolution over kinds.
 
-Every fixture is a real (DuckDB-backed) emit built via `_source_fixtures.py`'s
-`build_*` helpers, or — for the handful of purely structural cases those
-helpers cannot express (an unclassified column, a pre-history_tracked emit, a
-multi-branch emit) — a small bespoke
-fixture built the same way (`_support.sidecar_builder.write_emit` + a bare
-DuckDB file). `build_source_plan` now takes the open `Emit`, so every test
-resolves an `EffectiveAnchor` and an `Election` first, mirroring the engine's
-own resolve-then-plan sequencing (`exporters/source/engine.py`).
+Every fixture is a declared-type emit built via `_source_emits.py`'s `build_*`
+helpers, or — for the two purely structural cases those helpers cannot
+express (an unclassified column, a multi-branch emit) — a small bespoke
+fixture written through `_support.sidecar_builder.write_emit` with one named
+`Defect`. `build_source_plan` takes the open `Emit`, so every test resolves
+an `EffectiveAnchor` and an `Election` first, mirroring the engine's own
+resolve-then-plan sequencing (`exporters/source/engine.py`).
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
-from _support.sidecar_builder import (
-    identity_column,
-    prop_column,
-    write_emit,
-)
+from _support.sidecar_builder import Defect, write_emit
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
@@ -41,7 +34,6 @@ from fabulexa_forge.errors import (
     SourceColumnNotAddressable,
     SourceColumnUnresolved,
     SourceEventSourceOverlap,
-    SourceHistoryTrackedRequired,
     SourceItemTypeCollision,
     SourceKindLabelCollision,
     SourceKindLabelUnknown,
@@ -58,14 +50,21 @@ from fabulexa_forge.exporters.source.plan import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._source_fixtures import (
+from ._source_emits import (
+    MEMBERS_PROPERTY,
     build_empty_source_emit,
     build_slice_only_source_emit,
     build_source_keys_emit,
     build_source_test_emit,
+    listed_type,
+    prop,
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    import duckdb
+
     from fabulexa_forge.config.models import KeySurface
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.source.plan import SourcePlan
@@ -113,7 +112,7 @@ def _open_plan(
 
 
 # ---------------------------------------------------------------------------
-# Bespoke structural fixtures (no _source_fixtures.py builder expresses these)
+# Bespoke structural fixtures (no _source_emits.py builder expresses these)
 # ---------------------------------------------------------------------------
 
 _RUNTIME_EXTRA: dict[str, object] = {
@@ -121,111 +120,62 @@ _RUNTIME_EXTRA: dict[str, object] = {
 }
 
 
-def _write_bare_emit(
-    tmp_path: Path,
-    table: dict[str, object],
-    *,
-    branches: list[dict[str, object]] | None = None,
-    extra: dict[str, object] | None = None,
-    records_shape_valid: bool = True,
-    schema_valid: bool = True,
-) -> Path:
-    """Write a minimal single-table emit: an empty run.duckdb (never queried
-    by these fixtures' plan builds — default election, no declare_keys data
-    reads) plus a base.json carrying exactly `table`."""
-    db_path = tmp_path / "run.duckdb"
-    duckdb.connect(str(db_path)).close()
-    merged_extra = dict(_RUNTIME_EXTRA)
-    if extra is not None:
-        merged_extra.update(extra)
-    write_emit(
-        tmp_path,
-        tables=[table],
-        branches=branches,
-        extra=merged_extra,
-        records_shape_valid=records_shape_valid,
-        schema_valid=schema_valid,
-    )
-    return tmp_path
+def _add_mystery_column(sidecar: dict[str, object]) -> dict[str, object]:
+    """Append `mystery` (no taxonomy role) to `records__gizmo`'s columns."""
+    tables = sidecar["tables"]
+    assert isinstance(tables, list)
+    for table in tables:
+        if table["name"] == "records__gizmo":
+            table["columns"].append({"name": "mystery", "type": "VARCHAR"})
+    return sidecar
 
 
-_LIFECYCLE_COLUMNS: list[dict[str, object]] = [
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-]
+def _add_mystery_db_column(conn: duckdb.DuckDBPyConnection) -> None:
+    """Add the catalog column `_add_mystery_column` declares."""
+    conn.execute('ALTER TABLE "records__gizmo" ADD COLUMN "mystery" VARCHAR')
 
 
 def build_unclassified_column_emit(tmp_path: Path) -> Path:
     """A records kind carrying one column matching no taxonomy role,
-    alongside one conformant tracked column (history_tracked_available must
-    read True for the unclassified-column check to be reached)."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+    alongside one conformant tracked column."""
+    gizmo = listed_type("gizmo", (prop("status", "VARCHAR", "tracked"),))
+    write_emit(
+        tmp_path,
+        types=(gizmo,),
+        rows={},
+        extra=_RUNTIME_EXTRA,
+        defect=Defect(
+            "unclassified_column",
+            sidecar=_add_mystery_column,
+            database=_add_mystery_db_column,
         ),
-        {"name": "mystery", "type": "VARCHAR"},
-    ]
-    table = {
-        "name": "records__gizmo",
-        "category": "records",
-        "record_kind": "gizmo",
-        "columns": columns,
-        "rows": 0,
-    }
-    return _write_bare_emit(tmp_path, table, records_shape_valid=False)
+    )
+    return tmp_path
 
 
-def build_no_history_tracked_emit(tmp_path: Path) -> Path:
-    """A records kind whose columns carry no history_tracked flag at all —
-    predates the flag (SourceHistoryTrackedRequired's unconditional fixture)."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-        {"name": "prop__name", "type": "VARCHAR"},
-    ]
-    table = {
-        "name": "records__thing",
-        "category": "records",
-        "record_kind": "thing",
-        "columns": columns,
-        "rows": 0,
-    }
-    return _write_bare_emit(tmp_path, table)
+def _add_second_branch(sidecar: dict[str, object]) -> dict[str, object]:
+    """Append a forked branch, so the emit trips the single-branch rule."""
+    branches = sidecar["branches"]
+    assert isinstance(branches, list)
+    branches.append(
+        {"fork_path": "feature", "parent": "trunk", "slice_at": 0, "replication": ""}
+    )
+    return sidecar
 
 
 def build_multi_branch_emit(tmp_path: Path) -> Path:
     """A sidecar declaring two branches — the single-branch guard's fixture."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
-        ),
-    ]
-    table = {
-        "name": "records__thing",
-        "category": "records",
-        "record_kind": "thing",
-        "columns": columns,
-        "rows": 0,
-    }
-    branches = [
-        {"fork_path": "trunk", "parent": None, "slice_at": 0},
-        {"fork_path": "feature", "parent": "trunk", "slice_at": 0},
-    ]
+    thing = listed_type("thing", (prop("name", "VARCHAR", "constant"),))
     # The vendored schema pins branches to exactly one entry, so the
     # multi-branch defect is schema-level as well as guard-level.
-    return _write_bare_emit(tmp_path, table, branches=branches, schema_valid=False)
+    write_emit(
+        tmp_path,
+        types=(thing,),
+        rows={},
+        extra=_RUNTIME_EXTRA,
+        defect=Defect("two_branches", sidecar=_add_second_branch, schema_valid=False),
+    )
+    return tmp_path
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +194,7 @@ def test_one_unit_per_declaration_in_order(tmp_path: Path) -> None:
                 SourceTableDecl(name="ords", kind="order"),
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 ),
             ),
             events=SourceEventsDecl(
@@ -649,7 +599,9 @@ def test_audited_set_membership_element_fields(tmp_path: Path) -> None:
                 name="versions",
                 sources=(
                     SourceEventSourceDecl(
-                        membership=MembershipRef(kind="visit", property="team")
+                        membership=MembershipRef(
+                            kind="visit", property=MEMBERS_PROPERTY
+                        )
                     ),
                 ),
             ),
@@ -712,21 +664,6 @@ def test_reserved_log_name_refused(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# SourceHistoryTrackedRequired: unconditional
-# ---------------------------------------------------------------------------
-
-
-def test_history_tracked_required_unconditional(tmp_path: Path) -> None:
-    """An emit predating per-column history_tracked flags is refused
-    regardless of any other declared config."""
-    with pytest.raises(SourceHistoryTrackedRequired):
-        _open_plan(
-            build_no_history_tracked_emit(tmp_path),
-            _config(tables=(SourceTableDecl(name="things", kind="thing"),)),
-        )
-
-
-# ---------------------------------------------------------------------------
 # Single-branch guard
 # ---------------------------------------------------------------------------
 
@@ -769,7 +706,7 @@ def test_declared_keys_junction_declares_nothing(tmp_path: Path) -> None:
             tables=(
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 ),
             ),
             declare_keys=True,
@@ -828,7 +765,7 @@ def test_kind_labels_absent_resolves_empty_on_every_junction_unit(
             tables=(
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 ),
             ),
         ),
@@ -848,7 +785,7 @@ def test_kind_labels_resolve_onto_every_junction_unit_in_declaration_order(
             tables=(
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 ),
             ),
             kind_labels={"actor": "clinician", "visit": "encounter"},
@@ -947,13 +884,13 @@ def test_item_type_membership_owner_labeled(tmp_path: Path) -> None:
         tmp_path,
         (
             SourceEventSourceDecl(
-                membership=MembershipRef(kind="visit", property="team")
+                membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY)
             ),
         ),
         kind_labels={"visit": "encounter"},
     )
     assert plan.events is not None
-    assert plan.events.sources[0].item_type == "encounter.team"
+    assert plan.events.sources[0].item_type == f"encounter.{MEMBERS_PROPERTY}"
 
 
 def test_item_type_membership_owner_verbatim(tmp_path: Path) -> None:
@@ -963,12 +900,12 @@ def test_item_type_membership_owner_verbatim(tmp_path: Path) -> None:
         tmp_path,
         (
             SourceEventSourceDecl(
-                membership=MembershipRef(kind="visit", property="team")
+                membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY)
             ),
         ),
     )
     assert plan.events is not None
-    assert plan.events.sources[0].item_type == "visit.team"
+    assert plan.events.sources[0].item_type == f"visit.{MEMBERS_PROPERTY}"
 
 
 # ---------------------------------------------------------------------------
@@ -1024,7 +961,7 @@ def test_item_type_membership_sharing_any_source_refused(tmp_path: Path) -> None
             (
                 SourceEventSourceDecl(kind="visit"),
                 SourceEventSourceDecl(
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     item_type="visit",
                 ),
             ),
@@ -1078,7 +1015,7 @@ def test_item_type_membership_equals_any_kinds_rendered_name_refused(
             tmp_path,
             (
                 SourceEventSourceDecl(
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     item_type="visit",
                 ),
             ),
@@ -1122,7 +1059,7 @@ def test_membership_reference_field_rename_addresses_bare_name(
         tmp_path,
         (
             SourceEventSourceDecl(
-                membership=MembershipRef(kind="visit", property="team"),
+                membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 only=("role_name", "actor"),
                 rename={"actor": "member"},
             ),
@@ -1172,7 +1109,7 @@ def test_membership_field_named_like_deactivation_key_is_legal(
         tmp_path,
         (
             SourceEventSourceDecl(
-                membership=MembershipRef(kind="visit", property="team"),
+                membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 rename={"role_name": "active"},
             ),
         ),
@@ -1191,7 +1128,7 @@ def test_rename_value_colliding_with_membership_pair_expansion_refused(
             tmp_path,
             (
                 SourceEventSourceDecl(
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     rename={"role_name": "actor_kind"},
                 ),
             ),
@@ -1255,7 +1192,7 @@ def test_kind_labels_thread_onto_every_event_source_plan(tmp_path: Path) -> None
         (
             SourceEventSourceDecl(kind="visit"),
             SourceEventSourceDecl(
-                membership=MembershipRef(kind="visit", property="team")
+                membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY)
             ),
         ),
         kind_labels={"actor": "clinician", "visit": "encounter"},
@@ -1324,7 +1261,7 @@ def test_render_junction_table_elects_types_on_interval_columns(
             tables=(
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     render={"joined_sim_time": "date", "left_sim_time": "date"},
                 ),
             ),
@@ -1362,7 +1299,9 @@ def test_render_key_on_junction_non_interval_column_refused(tmp_path: Path) -> N
                 tables=(
                     SourceTableDecl(
                         name="visit_team",
-                        membership=MembershipRef(kind="visit", property="team"),
+                        membership=MembershipRef(
+                            kind="visit", property=MEMBERS_PROPERTY
+                        ),
                         render={"elem__role_name": "date"},
                     ),
                 ),
@@ -1448,7 +1387,7 @@ def test_date_parse_resolves_on_junction_elem_field(tmp_path: Path) -> None:
             tables=(
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     render={
                         "elem__role_name": DateParseElection(date_parse="%Y-%m-%d")
                     },

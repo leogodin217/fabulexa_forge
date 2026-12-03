@@ -1,11 +1,10 @@
 """Tests for the event-log render (`exporters/source/events.py`).
 
 `SourceEventSourcePlan` / `SourceEventLogPlan` are hand-constructed directly
-(bypassing the plan builder) against `build_events_test_emit` (a tracked
-`ticket` kind referencing a flat `agent` kind, plus a
-`ticket.watchers` membership table) and `build_windowed_source_test_emit`
-(the windowed visit/order/location/junction fixture, reused for the window
-test). Every hand-constructed source here leaves `SourceEventSourcePlan.render`
+(bypassing the plan builder) against the declared-type emits of
+`_source_emits` — chiefly `build_events_test_emit` (a tracked `ticket` type
+referencing a flat `agent` type, whose watchers are its `MEMBERS_PROPERTY`
+membership table). Every hand-constructed source here leaves `SourceEventSourcePlan.render`
 at its default `()` (uniformly silent), so every `changes` entry stays raw
 codec text — the render-election dispatch at the codec seam (`ElectionKindConflict`,
 elected `changes` text, the export-time guards) is `test_value_election_events.py`'s
@@ -36,11 +35,13 @@ from fabulexa_forge.reader.emit import open_emit
 from ._event_log_helpers import changes_of as _changes
 from ._event_log_helpers import event_log_rows as _rows
 from ._event_log_helpers import row_for as _row_for
-from ._source_fixtures import (
+from ._source_emits import (
+    MEMBERS_PROPERTY,
     build_event_log_suppressed_update_test_emit,
     build_event_tie_test_emit,
     build_events_test_emit,
     build_source_junction_selection_emit,
+    members_table,
 )
 
 # ---------------------------------------------------------------------------
@@ -97,11 +98,12 @@ def _watchers_source(
     kind_labels: tuple[tuple[str, str], ...] = (),
     item_type: str = "ticket.watchers",
 ) -> SourceEventSourcePlan:
-    """A membership-source unit over `ticket.watchers`."""
+    """A membership-source unit over ticket's watchers (its
+    `MEMBERS_PROPERTY`)."""
     return SourceEventSourcePlan(
         item_type=item_type,
         kind="ticket",
-        property="watchers",
+        property=MEMBERS_PROPERTY,
         audited_properties=_identity_pairs(audited_properties, rename),
         kind_labels=kind_labels,
         item_surface="record_id",
@@ -109,29 +111,15 @@ def _watchers_source(
     )
 
 
-def _visit_source() -> SourceEventSourcePlan:
-    """A flat, untyped records-source unit over `visit` (the windowed
-    fixture)."""
-    return SourceEventSourcePlan(
-        item_type="visit",
-        kind="visit",
-        property=None,
-        audited_properties=_identity_pairs(("status", "priority")),
-        kind_labels=(),
-        item_surface="record_id",
-        change_edges=(),
-    )
-
-
 def _worker_ward_source(*, where: tuple[WhereEntry, ...] = ()) -> SourceEventSourcePlan:
-    """A membership-source unit over `worker.ward`
-    (`build_source_junction_selection_emit`): two owners, day/night,
+    """A membership-source unit over worker's ward (its `MEMBERS_PROPERTY`,
+    `build_source_junction_selection_emit`): two owners, day/night,
     `prop__region` constant east/west, one interval each — the owner
     `where` narrowing fixture (doc § The parent lookup)."""
     return SourceEventSourcePlan(
         item_type="worker.ward",
         kind="worker",
-        property="ward",
+        property=MEMBERS_PROPERTY,
         audited_properties=_identity_pairs(("desk",)),
         kind_labels=(),
         item_surface="record_id",
@@ -567,11 +555,6 @@ class TestDeterminism:
 
 
 # ---------------------------------------------------------------------------
-# Windowed
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # `id`: dense ROW_NUMBER, suppression-transparent, tape-anchored under a window
 # ---------------------------------------------------------------------------
 
@@ -860,7 +843,7 @@ class TestMembershipKindLabeling:
         emit_dir = build_events_test_emit(tmp_path)
         with duckdb.connect(str(emit_dir / "run.duckdb")) as conn:
             conn.execute(
-                'UPDATE "membership__ticket__watchers"'
+                f'UPDATE "{members_table("ticket")}"'
                 " SET \"member__party__kind\" = 'mutant_kind'"
                 " WHERE \"elem__note\" = 'urgent'"
             )
