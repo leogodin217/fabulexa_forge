@@ -65,6 +65,6 @@ phases:
           - "tests/derivations/test_state_at_end.py"
           - "tests/derivations/test_row_state_events.py"
   3:
-    status: pending
+    status: complete
     name: "The any-kind pair in both folds, and streaming's skip"
     demo: "docs/sprints/any-kind-folds-and-trail/demos/phase_3_any_kind_pair.py"

@@ -6,8 +6,9 @@ after-image from the same sidecar-declared classes: history-tracked properties (
 `is True` convention) versus current-value properties, and the optional
 `presentation_id` surrogate. This module is the single implementation both derivations
 call, so the classification rule never drifts between them. It also holds the
-history as-of join and the any-kind `<kind>:<id>` history-value split the
-point-in-time reconstructions share.
+history as-of join, the any-kind `<kind>:<id>` history-value split the
+point-in-time reconstructions share, and the per-property fold columns (the
+any-kind id / kind pair) both folds select.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors, and
 stdlib. Never imports exporters.* or config.
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import _sql_literal
 from fabulexa_forge.errors import ExportError
+from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 
 
 def _validate_selected_properties(
@@ -33,8 +35,9 @@ def _validate_selected_properties(
 ) -> None:
     """Raise if any selected property has no prop__<property> column on the kind.
 
-    Shared by `partition_properties` and `resolve_stream_columns` (row_state_events.py)
-    so the existence check never drifts between call sites. `label` preserves each
+    Shared by `partition_properties`, `resolve_stream_columns` and
+    `build_row_state_events_sql` (row_state_events.py) so the existence check
+    never drifts between call sites. `label` preserves each
     call site's distinct error-message prefix ("kind" vs "stream kind").
 
     Args:
@@ -212,3 +215,78 @@ def split_any_kind_history_value(value_expr: str) -> tuple[str, str]:
     kind_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, 1, {colon} - 1) END"
     id_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, {colon} + 1) END"
     return kind_expr, id_expr
+
+
+def selected_property_columns(
+    cols: "tuple[ColumnSpec, ...]", properties: frozenset[str]
+) -> list["ColumnSpec"]:
+    """The `prop__<p>` columns of `cols` whose bare name is selected, in sidecar
+    column-declaration order — the order both folds emit their properties in.
+
+    Args:
+        cols: records__<kind> columns in sidecar declaration order.
+        properties: The selected property names (bare).
+
+    Returns:
+        The selected property columns, in `cols` order.
+    """
+    return [
+        col
+        for col in cols
+        if col.name.startswith(PROP_PREFIX)
+        and col.name[len(PROP_PREFIX) :] in properties
+    ]
+
+
+def fold_property_column_names(col: "ColumnSpec") -> list[str]:
+    """The fold column names one selected `prop__<p>` column yields.
+
+    The one rule both folds' column orders follow: `prop__<p>`, then — when
+    the column carries `references_kind_column` (an any-kind reference) —
+    `ref_kind__<p>` immediately after it. A fixed reference or a scalar
+    yields its one column.
+
+    Args:
+        col: A records__<kind> `prop__<p>` column spec.
+
+    Returns:
+        `[prop__<p>]`, or `[prop__<p>, ref_kind__<p>]` for an any-kind reference.
+    """
+    if col.references_kind_column is None:
+        return [col.name]
+    return [col.name, REF_KIND_PREFIX + col.name[len(PROP_PREFIX) :]]
+
+
+def fold_property_exprs(
+    col: "ColumnSpec", tracked_value_expr: str | None
+) -> list[tuple[str, str]]:
+    """One selected property's fold columns as (VARCHAR expression, name) pairs.
+
+    Names follow fold_property_column_names. A constant (untracked) property
+    reads the records row `"_rec"` verbatim, cast to VARCHAR — for an any-kind
+    reference both the id column and its `references_kind_column`. A tracked
+    property reads `tracked_value_expr`; for an any-kind reference that
+    `<kind>:<id>` history value is split at its first colon
+    (split_any_kind_history_value) into the id (`prop__<p>`) and the kind
+    (`ref_kind__<p>`), both NULL for a NULL value or one with no colon.
+
+    Args:
+        col: A records__<kind> `prop__<p>` column spec.
+        tracked_value_expr: The as-of history value expression (VARCHAR) for a
+            tracked property, or None for a constant one.
+
+    Returns:
+        The (expression, column name) pairs in fold column order.
+    """
+    names = fold_property_column_names(col)
+    if tracked_value_expr is None:
+        sources = [col.name]
+        if col.references_kind_column is not None:
+            sources.append(col.references_kind_column)
+        exprs = [f'CAST("_rec"."{source}" AS VARCHAR)' for source in sources]
+    elif col.references_kind_column is None:
+        exprs = [tracked_value_expr]
+    else:
+        kind_expr, id_expr = split_any_kind_history_value(tracked_value_expr)
+        exprs = [id_expr, kind_expr]
+    return list(zip(exprs, names, strict=True))

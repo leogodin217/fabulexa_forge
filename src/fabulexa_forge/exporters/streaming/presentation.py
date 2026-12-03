@@ -30,6 +30,7 @@ from fabulexa_forge.errors import (
     StreamOutputNameCollision,
     StreamRenameUnresolvable,
 )
+from fabulexa_forge.reader.records_columns import REF_KIND_PREFIX
 
 if TYPE_CHECKING:
     from fabulexa_forge.config.models import KeySurface, MembershipRef, StreamConfig
@@ -186,7 +187,10 @@ def resolve_stream_output_columns(
     The single naming authority. Order: published identity surfaces in
     sidecar column order, then selected properties in the column-order
     producer's order. No absorption branch — under a presentation_id
-    election the surface is published once, as identity.
+    election the surface is published once, as identity. A fold column named
+    `ref_kind__<p>` yields no entry (Decision 25: until the streaming port
+    decides the kind column's presentation, a stream publishes the id alone),
+    so every consumer of the entry list skips it.
 
     Args:
         sidecar: The typed sidecar.
@@ -219,7 +223,9 @@ def resolve_stream_output_columns(
         )
 
     for fold_column in fold_columns:
-        if fold_column in ("record_id", "presentation_id"):
+        if fold_column in ("record_id", "presentation_id") or fold_column.startswith(
+            REF_KIND_PREFIX
+        ):
             continue
         prop = fold_column[len("prop__") :]
         output_key = rename.get(prop, prop) if rename else prop
