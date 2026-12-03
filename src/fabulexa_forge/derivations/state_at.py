@@ -33,6 +33,7 @@ from fabulexa_forge.derivations.properties import (
     partition_properties,
     selected_property_columns,
 )
+from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 #: The fixed canonical prefix columns for state-at reconstruction. presentation_id
 #: (when the kind carries it) and prop__<p> columns follow this prefix, per
@@ -137,7 +138,7 @@ def _build_prop_select_and_joins(
     select_parts: list[str] = []
     joins: list[str] = []
     for col in selected_property_columns(cols, properties):
-        prop = col.name[len("prop__") :]
+        prop = col.name[len(PROP_PREFIX) :]
         tracked_value_expr: str | None = None
         if prop in tracked_set:
             join_sql, tracked_value_expr = _build_tracked_prop_join(

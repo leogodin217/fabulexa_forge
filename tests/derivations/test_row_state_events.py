@@ -1,8 +1,9 @@
 """Tests for derivations.row_state_events.build_row_state_events_sql.
 
 Materialized through the reader against minimal emits built by `_fold_emits`
-(one declared type, written through `write_emit` only). Tests cover all
-conditions from the Phase 2 spec.
+(one declared type, written through `write_emit` only). Tests cover the
+create/update/delete events and their after-images, ordering and op recode,
+presentation_id, column order, change_scope, and the error conditions.
 """
 
 from __future__ import annotations

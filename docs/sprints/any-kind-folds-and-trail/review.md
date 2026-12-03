@@ -39,3 +39,13 @@ Diff base: ca03573 (merge-base with base-format-15); commits 7f6bb39, 6536317, 3
 ## Recommendation
 
 **APPROVED-WITH-NOTES** — no blockers; 4 observations (Gate 1: 1, Gate 2: 1, Gate 4: 2).
+
+## Decisions on observations
+
+1. Gate 1 finding 1 (trail end entry point and columns, no production caller): scheduled —
+   Sprint 3 (`source-columns-and-selection`) wires `updated_at` to the recorded trail.
+2. Gate 2 finding 1 (`"prop__"` literal): fixed this sprint (review cleanup commit). The
+   remaining literals in properties.py predate the sprint and are out of scope.
+3. Gate 4 finding 1 (no test pins the call): will not fix — value equality at
+   test_recorded_trail.py:104 fails on any drift.
+4. Gate 4 finding 2 (stale "Phase 2 spec" docstring): fixed this sprint.

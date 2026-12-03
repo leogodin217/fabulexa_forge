@@ -26,6 +26,7 @@ from fabulexa_forge.derivations.properties import (
     partition_properties,
     selected_property_columns,
 )
+from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 #: The fixed canonical prefix columns for row-state-events.
 #: 'op' is a SQL CASE recode of event_class (0→'c', 1→'u', 2→'d').
@@ -363,7 +364,7 @@ def build_row_state_events_sql(
             ('CAST("_rec"."presentation_id" AS VARCHAR)', "presentation_id")
         )
     for col in selected_property_columns(cols, properties):
-        tracked_value_expr = tracked_value_exprs.get(col.name[len("prop__") :])
+        tracked_value_expr = tracked_value_exprs.get(col.name[len(PROP_PREFIX) :])
         after_image_exprs.extend(fold_property_exprs(col, tracked_value_expr))
     select_parts.extend(
         f'CASE WHEN "_events"."event_class" = {EVENT_CLASS_DELETE}'
