@@ -25,14 +25,13 @@ predicate inline (over its own base relation), while
 `build_junction_render_sql` semi-joins the membership rows' owner `record_id`
 against this seam called on the owner kind.
 
-Elected identity (`table.identity_surface`, `state` only) and edge
-(`table.edge_surfaces`) columns are rendered via
-`build_identity_translation_sql` (`exporters.election`, § 3a) — the shared
-per-row identity-translation relation — LEFT JOINed onto the render's own
-relation: the self-identity join at the render's own horizon
-(`_self_identity_join_clause`, mirroring base's `_key_join_clauses` pattern
-— the surface's own value-existence horizon, distinct from the horizon-free
-identity-translation relation an edge joins); one join per
+An elected identity column (`table.identity_surface`, `state` only) is the
+records row's own `record_index` / `presentation_id` column, projected
+verbatim — never a join, so the table's rows are the emit's rows each with
+the key it carries (doc Decision 33). Edge (`table.edge_surfaces`) columns
+are rendered via `build_identity_translation_sql` (`exporters.election`,
+§ 3a) — the shared one-row-per-record_id identity-translation relation —
+LEFT JOINed onto the render's own relation: one join per
 referencing/member column resolving a non-default surface
 (`events.edge_translation_join`, the join the event log's change edges
 share), keyed on `record_id` (a fixed reference, the junction owner) or
@@ -45,15 +44,12 @@ composes byte-identical SQL — no join, no CASE. A projected
 
 Layer-direction invariant: imports the reader, the derivations layer only
 via `build_recorded_trail_end_sql` / `RECORDED_TRAIL_COLUMNS` (the
-`updated_at` trail), the mode-neutral
-election module (the record-index / presentation-key horizon dispatchers
-`_record_index_sql` / `_presentation_key_sql` the self-identity join
-composes, shared with base's renders — doc § module placement),
-fabulexa_forge.anchor, fabulexa_forge._sql (`render_predicate_condition`
-composes a `where` entry's condition; `render_date_parse_expr` /
-`render_decimal_expr` / `render_json_precision_expr` are the three
-typed-election authorities `_render_elected_column` dispatches to — the one
-dispatch every render composes), the mode-neutral
+`updated_at` trail), fabulexa_forge.anchor, fabulexa_forge._sql
+(`render_predicate_condition` composes a `where` entry's condition;
+`render_date_parse_expr` / `render_decimal_expr` /
+`render_json_precision_expr` are the three typed-election authorities
+`_render_elected_column` dispatches to — the one dispatch every render
+composes), the mode-neutral
 `exporters.selection_spine` (`build_selection_spine_sql` — the promoted
 row-selection device), the sibling source.events (`edge_translation_join` —
 the identity-translation join the event log's change edges share),
@@ -61,8 +57,7 @@ source.columns (the one labeling authority `build_kind_label_expr` the
 junction render's `member__<f>__kind` and the state render's
 `ref_kind__<p>` columns render through) and source.plan modules (the
 `_MEMBER_PREFIX` / `_MEMBER_KIND_SUFFIX` / `_JOIN_INDEX_COLUMN` name
-constants at runtime, mirroring base's runtime
-import of `_self_identity`; `SourceEdgeSurface` / `SourceStateTablePlan` /
+constants at runtime; `SourceEdgeSurface` / `SourceStateTablePlan` /
 `SourceJunctionTablePlan` TYPE_CHECKING only), config.models (the
 `RenderElection` typed-election classes — `DateParseElection` /
 `InstantElection` / `DecimalElection` / `JsonPrecisionElection` — imported
@@ -78,7 +73,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from fabulexa_forge.anchor import EffectiveAnchor, TemporalRender
-    from fabulexa_forge.config.models import KeySurface, RenderElection
+    from fabulexa_forge.config.models import RenderElection
     from fabulexa_forge.exporters.source.plan import (
         SourceEdgeSurface,
         SourceJunctionTablePlan,
@@ -102,10 +97,6 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.derivations.recorded_trail import (
     RECORDED_TRAIL_COLUMNS,
     build_recorded_trail_end_sql,
-)
-from fabulexa_forge.exporters.election import (
-    _presentation_key_sql,
-    _record_index_sql,
 )
 from fabulexa_forge.exporters.selection_spine import build_selection_spine_sql
 from fabulexa_forge.exporters.source.columns import build_kind_label_expr
@@ -263,59 +254,6 @@ def _render_elected_column(
 # Key election: identity + edge joins
 # ---------------------------------------------------------------------------
 
-#: The self-identity join's table alias (record_index or presentation_id).
-_SELF_IDENTITY_ALIAS = "_self_ident"
-
-
-def _self_identity_join_clause(
-    sidecar: "Sidecar",
-    fork_path: str,
-    kind: str,
-    identity_surface: "KeySurface",
-    horizon_ns: int | None,
-    join_key_expr: str,
-) -> str:
-    """Build the self-identity LEFT JOIN clause, or '' under `record_id`
-    (byte-identical — no join).
-
-    Args:
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch, from `require_single_branch`.
-        kind: The table's record kind.
-        identity_surface: The table's own resolved identity election.
-        horizon_ns: The render's horizon selection.
-        join_key_expr: The qualified `record_id` expression on the render's
-            own relation to join against (e.g. `'"_rec"."record_id"'`).
-
-    Returns:
-        The LEFT JOIN SQL fragment (leading space), or '' under `record_id`.
-    """
-    if identity_surface == "record_id":
-        return ""
-    relation_sql = (
-        _record_index_sql(sidecar, fork_path, kind, horizon_ns)
-        if identity_surface == "record_index"
-        else _presentation_key_sql(sidecar, fork_path, kind, horizon_ns)
-    )
-    return (
-        f' LEFT JOIN ({relation_sql}) AS "{_SELF_IDENTITY_ALIAS}"'
-        f' ON {join_key_expr} = "{_SELF_IDENTITY_ALIAS}"."record_id"'
-    )
-
-
-def _self_identity_value_expr(identity_surface: "KeySurface") -> str:
-    """The self-identity value expression, reading the join alias.
-
-    Args:
-        identity_surface: The table's own resolved identity election; never
-            `record_id` (callers only invoke this under a non-default
-            election).
-
-    Returns:
-        The qualified value expression on `_SELF_IDENTITY_ALIAS`.
-    """
-    return f'"{_SELF_IDENTITY_ALIAS}"."{identity_surface}"'
-
 
 def _edge_alias(source_column: str) -> str:
     """The join alias for one referencing/member column's elected relation.
@@ -461,8 +399,8 @@ def build_state_render_sql(
     `build_kind_label_expr(table.kind_labels)`. The plan's (source ->
     output) projection, wallclock rendering of structural instants through
     the anchor renderer, identity column per `table.identity_surface`
-    (self-identity join for a non-default surface, mirroring the current
-    elected-identity join pattern), reference columns per
+    (the row's own surface column, projected verbatim — never a join, doc
+    Decision 33), reference columns per
     `table.edge_surfaces` (LEFT JOIN on `build_identity_translation_sql` per
     non-default edge, CAST to the edge's rendered_type), NULL stays NULL.
     When `table.where` is non-empty, each entry's
@@ -489,20 +427,9 @@ def build_state_render_sql(
     base_alias = "_rec"
     relation_sql = build_records_relation_sql(sidecar, fork_path, kind, {})
 
-    joins = [
-        _self_identity_join_clause(
-            sidecar,
-            fork_path,
-            kind,
-            table.identity_surface,
-            None,
-            f'"{base_alias}"."record_id"',
-        )
-    ]
-    edge_joins, edge_exprs = _edge_joins_and_exprs(
+    joins, edge_exprs = _edge_joins_and_exprs(
         sidecar, fork_path, table.edge_surfaces, base_alias
     )
-    joins.extend(edge_joins)
     trail_expr: str | None = None
     if any(src == _TRAIL_SLOT for src, _ in table.columns):
         trail_join, trail_expr = _recorded_trail_join_clause(
@@ -514,11 +441,7 @@ def build_state_render_sql(
     render_map = dict(table.render)
     select_parts: list[str] = []
     for src, out in table.columns:
-        if src == table.identity_surface and table.identity_surface != "record_id":
-            select_parts.append(
-                f'{_self_identity_value_expr(table.identity_surface)} AS "{out}"'
-            )
-        elif src in edge_exprs:
+        if src in edge_exprs:
             select_parts.append(f'{edge_exprs[src]} AS "{out}"')
         elif src == _TRAIL_SLOT:
             assert trail_expr is not None, "a projected trail slot joins the trail"

@@ -2,8 +2,8 @@
 fixture (`_support/spanning.py`): the contract-added columns, engine-written
 columns, `join_index` and the junction order, `updated_at` as the recorded
 trail, a row-duplicated emit, a never-started lifecycle, `where` on source
-column names, the log's any-kind pairs and null-entry drops, and a zero-row
-engine kind.
+column names, the log's any-kind pairs and null-entry drops, a zero-row engine kind, and
+source determinism through the CLI.
 
 Each test plans a source config the way the engine does, compiles it
 (`build_source_query_specs`, or `build_windowed_source_query_specs` for a
@@ -25,11 +25,10 @@ import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.spanning import DUPLICATED_K01_ROW, write_spanning
 
-from fabulexa_forge.anchor import render_anchor_temporal_expr, resolve_effective_anchor
+from fabulexa_forge.anchor import render_anchor_temporal_expr
+from fabulexa_forge.cli import cmd_export
 from fabulexa_forge.config.models import (
-    ExportConfig,
     MembershipRef,
-    SourceConfig,
     SourceEventsDecl,
     SourceEventSourceDecl,
     SourceTableDecl,
@@ -40,7 +39,6 @@ from fabulexa_forge.exporters.source.engine import (
     build_windowed_source_query_specs,
 )
 from fabulexa_forge.exporters.source.plan import build_source_plan
-from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
 from ._event_log_helpers import changes_of
@@ -49,15 +47,23 @@ from ._source_emits import (
     build_events_test_emit,
     build_slice_only_kind_column_emit,
 )
+from ._spanning_helpers import (
+    DuckDBTable,
+    duckdb_content,
+    final_window,
+    resolved_anchor,
+    source_config,
+    window_from_zero,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
-    from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import KeySurface
+    from fabulexa_forge.config.models import ExportConfig, KeySurface
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.query_spec import QuerySpec
+    from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.reader.emit import Emit
 
 # ---------------------------------------------------------------------------
@@ -82,20 +88,6 @@ class RenderedTable:
     """Every row, keyed by output column name, in the render's order."""
 
 
-def source_config(
-    *tables: SourceTableDecl,
-    keys: "dict[str, KeySurface] | None" = None,
-    kind_labels: "dict[str, str] | None" = None,
-    events: SourceEventsDecl | None = None,
-) -> ExportConfig:
-    """A `mode: source` config over `tables` and the event log `events`."""
-    return ExportConfig(
-        mode="source",
-        source=SourceConfig(tables=tables, events=events, kind_labels=kind_labels),
-        keys=keys,
-    )
-
-
 def log_rows(
     emit_dir: Path, *sources: SourceEventSourceDecl
 ) -> list[dict[str, object]]:
@@ -115,13 +107,6 @@ def item_rows(
 ) -> list[dict[str, object]]:
     """The `event` rows of `item_id`, in `id` order."""
     return [row for row in rows if row["item_id"] == item_id and row["event"] == event]
-
-
-def resolved_anchor(emit: Emit) -> EffectiveAnchor:
-    """The emit's own `runtime` anchor, resolved the way the engine does."""
-    anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-    assert anchor is not None, "the spanning fixture declares a runtime block"
-    return anchor
 
 
 def run_table(emit: Emit, sql: str) -> RenderedTable:
@@ -216,18 +201,6 @@ _CUSTOMERS = SourceTableDecl(name="customers", kind="customer")
 _DECISIONS = SourceTableDecl(name="decisions", kind="engine__decision")
 _HOLDERS_REF = MembershipRef(kind="courier", property="capacity__holders")
 _RECORD_INDEX_CUSTOMERS: "dict[str, KeySurface]" = {"customer": "record_index"}
-
-
-def window_from_zero(end_ns: int) -> Window:
-    """The half-open window [0, end_ns)."""
-    return Window(index=None, start_ns=0, end_ns=end_ns, label="")
-
-
-def final_window(emit: Emit) -> Window:
-    """The final window: from 0 to just past the trunk's `slice_at`."""
-    slice_at = emit.sidecar.branches()[0].slice_at
-    assert slice_at is not None, "the spanning trunk is sliced"
-    return window_from_zero(slice_at + 1)
 
 
 # ---------------------------------------------------------------------------
@@ -667,3 +640,97 @@ def test_zero_row_engine_kind_emits_empty_tables_and_no_events(
     tables = export_tables(spanning, config)
     assert set(tables) == {"pairings", "pairs", "log"}
     assert all(table.rows == [] for table in tables.values())
+
+
+# ---------------------------------------------------------------------------
+# Determinism (claim 75, source half)
+# ---------------------------------------------------------------------------
+
+_DETERMINISM_CONFIG = """\
+mode: source
+keys:
+  customer: record_index
+  courier: record_index
+source:
+  tables:
+    - name: customers
+      kind: customer
+    - name: orders
+      kind: order
+    - name: holders
+      membership: {kind: courier, property: capacity__holders}
+  events:
+    name: log
+    sources:
+      - kind: customer
+      - kind: order
+"""
+"""State tables, a junction, the event log and two elections."""
+
+_WHOLE_RUN_RANGE = ("2024-01-01", "2024-01-02")
+"""A `--from` / `--to` range covering the spanning run (every sim time falls
+on 2024-01-01 under its `runtime` anchor)."""
+
+
+def cli_export(
+    emit_dir: Path,
+    config_path: Path,
+    out: Path,
+    fmt: str,
+    windowed: bool,
+    capsys: pytest.CaptureFixture[str],
+) -> str:
+    """Export through the CLI, full or over `_WHOLE_RUN_RANGE`; return stderr.
+
+    The CLI renders every notice to stderr, so its stderr is the
+    invocation's notice sequence.
+    """
+    capsys.readouterr()
+    if windowed:
+        code = cmd_export(
+            emit_dir,
+            config_path,
+            out,
+            fmt,
+            range_from=_WHOLE_RUN_RANGE[0],
+            range_to=_WHOLE_RUN_RANGE[1],
+        )
+    else:
+        if fmt == "csv":
+            out.mkdir()
+        code = cmd_export(emit_dir, config_path, out, fmt)
+    assert code == 0
+    return capsys.readouterr().err
+
+
+def csv_files(out: Path) -> dict[str, bytes]:
+    """Every file a CSV export wrote, by name, as bytes."""
+    return {path.name: path.read_bytes() for path in sorted(out.iterdir())}
+
+
+@pytest.mark.parametrize("windowed", [False, True], ids=["full", "windowed"])
+@pytest.mark.parametrize("fmt", ["csv", "duckdb"])
+def test_two_source_exports_are_identical(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], fmt: str, windowed: bool
+) -> None:
+    """Two exports of one source config are byte-identical as CSV and
+    content-identical as DuckDB (tables, column names and types, rows in
+    order), full and windowed, with identical notice sequences (claim 75,
+    source half)."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_spanning(emit_dir, None)
+    config_path = tmp_path / "source.yaml"
+    config_path.write_text(_DETERMINISM_CONFIG, encoding="utf-8")
+    target = "out" if fmt == "csv" else "out.duckdb"
+    runs: list[tuple[str, dict[str, bytes] | list[DuckDBTable]]] = []
+    for run in ("first", "second"):
+        (tmp_path / run).mkdir()
+        out = tmp_path / run / target
+        notices = cli_export(emit_dir, config_path, out, fmt, windowed, capsys)
+        content = csv_files(out) if fmt == "csv" else duckdb_content(out)
+        runs.append((notices, content))
+    (first_notices, first_content), (second_notices, second_content) = runs
+    assert first_content
+    assert second_notices == first_notices
+    assert second_content == first_content

@@ -3,8 +3,9 @@
 Resolves the config `keys` block against an emit's sidecar into a typed,
 gate-checked `Election` view — one elected surface per kind — and carries the
 per-kind presentation-claim gate (`check_surface_declared`), the identity
-translation relation (`build_identity_translation_sql`) and the render-time
-uniqueness guard (`check_elected_key_unique`). Every mode engine imports this
+translation relation (`build_identity_translation_sql`), the elected-key
+counts (`elected_key_counts`) and the render-time uniqueness guard built on
+them (`check_elected_key_unique`). Every mode engine imports this
 module; it never imports any mode's own package (`exporters.dimensional.*` /
 `exporters.source.*` / `exporters.base.*`), mirroring `exporters/query_spec.py`'s
 layering (`docs/sprints/key-election/contracts.md` § module placement).
@@ -240,22 +241,52 @@ def _presentation_key_sql(
     )
 
 
+def _identity_relation_end_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    surface: Literal["record_index", "presentation_id"],
+) -> str:
+    """One kind's end-of-tape identity relation for a non-record_id surface.
+
+    The record-index or presentation-key relation projecting
+    `(record_id, <surface>)` — the relation the source translation groups
+    and the source elected-key check counts.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        kind: The record kind.
+        surface: The elected surface.
+
+    Returns:
+        `_record_index_sql` / `_presentation_key_sql` with horizon None.
+
+    Raises:
+        TableNotFoundError: `records__<kind>` is absent (propagated).
+    """
+    if surface == "record_index":
+        return _record_index_sql(sidecar, fork_path, kind, None)
+    return _presentation_key_sql(sidecar, fork_path, kind, None)
+
+
 def build_identity_translation_sql(
     sidecar: "Sidecar", fork_path: str, kind: str, surface: "KeySurface"
 ) -> str:
     """One kind's record_id -> elected-surface translation relation.
 
-    A two-column relation `(record_id, elected_value)`, one row per record
-    of `kind`: the elected surface's value — record_id verbatim,
-    record_index digit-rendered, presentation_id via the presentation-key
-    derivation. `elected_value` is always VARCHAR — the common carrier; a
-    caller needing a typed column (an item_id) CASTs the joined value to its
-    resolved rendered type. Horizon-free: elected surfaces are
-    creation-constant, so no as-of position exists to pass.
-
-    Composes `_record_index_sql` / `_presentation_key_sql` and the
-    records-spine read; a 'record_id' surface still composes (identity
-    projection) so callers need no special case.
+    A two-column relation `(record_id, elected_value)`, one row per
+    `record_id` of `kind` on any emit (doc Decision 33), so no join onto it
+    multiplies a row. `record_index` / `presentation_id`: the end-of-tape
+    record-index / presentation-key relation grouped by record_id, the value
+    its least key (MIN over the typed surface, NULLs ignored, then CAST;
+    NULL only when the record carries no non-NULL key). `record_id`: the
+    distinct record ids of the kind's records spine, the value the id.
+    `elected_value` is always VARCHAR — the common carrier; a caller needing
+    a typed column (an item_id) CASTs the joined value to its resolved
+    rendered type. Horizon-free: elected surfaces are creation-constant, so
+    no as-of position exists to pass. Never joins the records spine row by
+    row.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -269,27 +300,78 @@ def build_identity_translation_sql(
     Raises:
         TableNotFoundError: `records__<kind>` is absent (propagated).
     """
-    records_sql = build_records_relation_sql(sidecar, fork_path, kind, {})
-    if surface == "record_index":
-        value_sql = 'CAST("_idx"."record_index" AS VARCHAR)'
-        index_sql = _record_index_sql(sidecar, fork_path, kind, None)
-        join = (
-            f' LEFT JOIN ({index_sql}) AS "_idx"'
-            ' ON "_rec"."record_id" = "_idx"."record_id"'
+    if surface == "record_id":
+        records_sql = build_records_relation_sql(sidecar, fork_path, kind, {})
+        return (
+            'SELECT DISTINCT "_rec"."record_id" AS "record_id",'
+            ' CAST("_rec"."record_id" AS VARCHAR) AS "elected_value"'
+            f' FROM ({records_sql}) AS "_rec"'
         )
-    elif surface == "presentation_id":
-        value_sql = 'CAST("_pid"."presentation_id" AS VARCHAR)'
-        presentation_sql = _presentation_key_sql(sidecar, fork_path, kind, None)
-        join = (
-            f' LEFT JOIN ({presentation_sql}) AS "_pid"'
-            ' ON "_rec"."record_id" = "_pid"."record_id"'
-        )
-    else:
-        value_sql = 'CAST("_rec"."record_id" AS VARCHAR)'
-        join = ""
+    relation_sql = _identity_relation_end_sql(sidecar, fork_path, kind, surface)
     return (
-        f'SELECT "_rec"."record_id" AS "record_id", {value_sql} AS "elected_value"'
-        f' FROM ({records_sql}) AS "_rec"{join}'
+        'SELECT "_ident"."record_id" AS "record_id",'
+        f' CAST(MIN("_ident"."{surface}") AS VARCHAR) AS "elected_value"'
+        f' FROM ({relation_sql}) AS "_ident" GROUP BY "_ident"."record_id"'
+    )
+
+
+@dataclass(frozen=True)
+class ElectedKeyCounts:
+    """The four counts of one composed identity relation (doc Decision 26)."""
+
+    rows: int
+    distinct_record_ids: int
+    distinct_values: int
+    null_values: int
+
+    @property
+    def is_bijection(self) -> bool:
+        """rows == distinct_record_ids == distinct_values and null_values == 0."""
+        return (
+            self.rows == self.distinct_record_ids == self.distinct_values
+            and self.null_values == 0
+        )
+
+
+def elected_key_counts(
+    emit: "Emit",
+    relation_sql: str,
+    surface: Literal["record_index", "presentation_id"],
+) -> ElectedKeyCounts:
+    """The one aggregate query of the elected-key check.
+
+    Runs over a composed identity relation verbatim: a record-index or
+    presentation-key relation projecting `(record_id, <surface>)`, never the
+    `(record_id, elected_value)` translation relation (doc Decision 29). One
+    query, one row. Deterministic: no sampling, no thresholds.
+
+    Args:
+        emit: The open emit.
+        relation_sql: The identity relation, already composed for the
+            invocation's horizon (shadow-wrapped over the truncated tape under
+            a windowed compile).
+        surface: The elected surface; also the counted column's name.
+
+    Returns:
+        The four counts.
+
+    Raises:
+        RunDatabaseError: The aggregate fails to execute (propagated from
+            `emit.query`).
+    """
+    sql = (
+        "SELECT COUNT(*), "
+        'COUNT(DISTINCT "record_id"), '
+        f'COUNT(DISTINCT "{surface}"), '
+        f'COUNT(*) FILTER (WHERE "{surface}" IS NULL) '
+        f'FROM ({relation_sql}) AS "_rel"'
+    )
+    row = emit.query(sql, ())[0]
+    return ElectedKeyCounts(
+        rows=cast(int, row[0]),
+        distinct_record_ids=cast(int, row[1]),
+        distinct_values=cast(int, row[2]),
+        null_values=cast(int, row[3]),
     )
 
 
@@ -302,24 +384,18 @@ def check_elected_key_unique(
     """Assert one composed identity relation is a bijection on record_id.
 
     The render-time uniqueness guard (doc § The elected-key uniqueness guard;
-    business rule ElectedKeyUnique). Executes exactly one aggregate query over
-    the emit and passes iff the row count, the count of distinct record_id,
-    and the count of distinct elected values are all equal, with the elected
-    value never NULL. The check ranges over the join relation, never output
-    rows. Deterministic: no sampling, no thresholds; a pure function of
-    (emit, arguments).
+    business rule ElectedKeyUnique). Raises from `elected_key_counts` — the
+    one aggregate source's notice shares (doc Decision 26) — when the row
+    count, the count of distinct record_id and the count of distinct elected
+    values are not all equal, or an elected value is NULL. The check ranges
+    over the join relation, never output rows.
 
-    The elected column name is not a separate parameter: both identity
-    relations project exactly (record_id, <surface>) under the surface's
-    contract column name (RECORD_INDEX_COLUMNS / PRESENTATION_KEY_COLUMNS),
-    so `surface` names the counted column AND the surface reported in the
-    error — one value, no drift. `record_id` needs no guard call (verbatim
-    structural identity; the doc scopes the guard to non-record_id
-    elections), hence the two-member Literal, not KeySurface.
+    `record_id` needs no guard call (verbatim structural identity; the doc
+    scopes the guard to non-record_id elections), hence the two-member
+    Literal, not KeySurface.
 
     Args:
-        emit: The open emit (the engine's own handle; the guard reads through
-            `emit.query` — one row of four counts, no Arrow surface needed).
+        emit: The open emit (the engine's own handle).
         relation_sql: The composed identity relation, verbatim — the exact
             SELECT the consuming render joins (the record-index or
             presentation-key derivation entry point at the table's horizon,
@@ -337,38 +413,19 @@ def check_elected_key_unique(
         None.
 
     Raises:
-        ElectedKeyDuplicate: The three-way equality fails or an elected value
-            is NULL; the message names
-            `context_label`, `surface`, and the four counts (rows, distinct
-            record_id, distinct elected value, NULL count) so a corrupted
-            emit is diagnosable without re-running.
-        RunDatabaseError: The aggregate fails to execute (propagated from
-            `emit.query`).
+        ElectedKeyDuplicate: The relation is not a bijection; the message
+            names `context_label`, `surface`, and the four counts (rows,
+            distinct record_id, distinct elected value, NULL count) so a
+            corrupted emit is diagnosable without re-running.
+        RunDatabaseError: The aggregate fails to execute (propagated).
     """
-    sql = (
-        "SELECT COUNT(*), "
-        'COUNT(DISTINCT "record_id"), '
-        f'COUNT(DISTINCT "{surface}"), '
-        f'COUNT(*) FILTER (WHERE "{surface}" IS NULL) '
-        f'FROM ({relation_sql}) AS "_rel"'
-    )
-    rows = emit.query(sql, ())
-    row = rows[0]
-    row_count = cast(int, row[0])
-    distinct_record_id = cast(int, row[1])
-    distinct_surface = cast(int, row[2])
-    null_count = cast(int, row[3])
-
-    if (
-        row_count != distinct_record_id
-        or row_count != distinct_surface
-        or null_count != 0
-    ):
+    counts = elected_key_counts(emit, relation_sql, surface)
+    if not counts.is_bijection:
         raise ElectedKeyDuplicate(
             f"{context_label}: elected {surface} key is not a bijection on "
-            f"record_id — rows={row_count}, distinct record_id="
-            f"{distinct_record_id}, distinct {surface}={distinct_surface}, "
-            f"NULL {surface}={null_count}"
+            f"record_id — rows={counts.rows}, distinct record_id="
+            f"{counts.distinct_record_ids}, distinct {surface}="
+            f"{counts.distinct_values}, NULL {surface}={counts.null_values}"
         )
 
 

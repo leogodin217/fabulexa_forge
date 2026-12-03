@@ -2,7 +2,8 @@ sprint: source-identity-and-init
 parent_branch: base-format-15
 baseline_sha: 0958c10b8c01c866ab53213d146ce8839caceada
 started: 2026-12-03
-current_phase: 2
+current_phase: 3
+resume_from: "Phase 3 (pending): start with its source step; Phases 1-2 committed and gated green. Paused by control 2026-12-03 for the owner."
 capabilities:
   - election: [elected-key-counts, identity-lookup-one-row-per-record]
   - source: [state-identity-from-own-row, elected-key-duplicate-notice, init-from-registries, determinism]
@@ -71,7 +72,7 @@ phases:
           - "tests/test_cli_export.py"
           - "tests/test_cli_init.py"
   2:
-    status: pending
+    status: complete
     name: "Identity one row per record and the elected-key notice"
     demo: "docs/sprints/source-identity-and-init/demos/phase_2_identity_and_notice.py"
     steps:

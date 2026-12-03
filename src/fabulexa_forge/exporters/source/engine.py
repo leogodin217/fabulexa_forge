@@ -16,7 +16,7 @@ now the playback seam's own post-compile step
 
 Layer-direction invariant: imports the reader (TYPE_CHECKING only), the
 mode-neutral election module (`resolve_election`), the sibling source
-plan/renders/events modules, config.models, anchor, and notices
+plan/renders/events/elected_keys modules, config.models, anchor, and notices
 (TYPE_CHECKING only where runtime use is not needed), errors, and the
 mode-neutral query_spec module. Never imports exporters.dimensional.* or
 exporters.streaming.*.
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import ExportConfig
+    from fabulexa_forge.derivations.truncated_tape import TruncatedTape
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.query_spec import ExportReport
@@ -55,6 +56,7 @@ from fabulexa_forge.exporters.query_spec import (
     keys_not_declarable_csv_notice,
     write_query_specs,
 )
+from fabulexa_forge.exporters.source.elected_keys import check_source_elected_keys
 from fabulexa_forge.exporters.source.events import (
     EVENT_LOG_COLUMNS,
     SourceEventLogPlan,
@@ -208,6 +210,44 @@ def source_window_delivery(
     return "snapshot"
 
 
+def _compile_at(
+    emit: "Emit",
+    config: "ExportConfig",
+    anchor: "EffectiveAnchor",
+    election: Election,
+    notice_sink: "NoticeSink",
+    fork_path: str,
+    at_sim_time: int,
+) -> "tuple[SourcePlan, list[QuerySpec], TruncatedTape]":
+    """One horizon compile of the windowed source export.
+
+    Opens the truncated tape at `at_sim_time`, builds the whole-config plan
+    against its sidecar view (plan notices reach the sink), and compiles it
+    with every spec's base reads shadowed by the tape's relations.
+
+    Args:
+        emit: The open physical emit.
+        config: The full export config (mode: source).
+        anchor: The resolved wallclock anchor.
+        election: The resolved key-election view.
+        notice_sink: Receiver for the plan's notices.
+        fork_path: The sole branch.
+        at_sim_time: The inclusive tape cutoff.
+
+    Returns:
+        (the horizon's plan, its shadowed specs in plan order, the tape).
+    """
+    tape = open_truncated_tape(emit.sidecar, fork_path, at_sim_time)
+    plan = build_source_plan(
+        emit.with_sidecar(tape.sidecar), config, anchor, election, notice_sink
+    )
+    specs = [
+        replace(spec, sql=shadow_base_relations(spec.sql, tape.base_relations))
+        for spec in build_source_query_specs(plan)
+    ]
+    return plan, specs, tape
+
+
 def build_windowed_source_query_specs(
     emit: "Emit",
     config: "ExportConfig",
@@ -233,7 +273,10 @@ def build_windowed_source_query_specs(
     end-horizon query with write_mode 'replace'; the event log's is `end
     EXCEPT ALL start` ordered by its columns with write_mode 'append'. Each
     horizon compile is the full plan build, so its plan notices reach the
-    sink once per horizon opened.
+    sink once per horizon opened. After every horizon compile, the
+    elected-key check (`check_source_elected_keys`) runs once over the end
+    plan's selected units against the end horizon's truncated tape, so its
+    notices follow every plan notice.
 
     Args:
         emit: The open physical emit.
@@ -241,7 +284,8 @@ def build_windowed_source_query_specs(
         anchor: The resolved wallclock anchor.
         election: The resolved key-election view.
         window: The half-open window to compile.
-        notice_sink: Receiver for plan notices, once per horizon opened.
+        notice_sink: Receiver for plan notices, once per horizon opened, then
+            the elected-key notices once.
         tables: The output table names to return, set semantics, or None
             for every unit. Every name must be an output table of the
             plan — the seam validates this before calling; an unknown name
@@ -256,17 +300,9 @@ def build_windowed_source_query_specs(
     """
     fork_path = require_single_branch(emit.sidecar)
 
-    def compile_at(at_sim_time: int) -> tuple[SourcePlan, list[QuerySpec]]:
-        tape = open_truncated_tape(emit.sidecar, fork_path, at_sim_time)
-        plan = build_source_plan(
-            emit.with_sidecar(tape.sidecar), config, anchor, election, notice_sink
-        )
-        return plan, [
-            replace(spec, sql=shadow_base_relations(spec.sql, tape.base_relations))
-            for spec in build_source_query_specs(plan)
-        ]
-
-    end_plan, end_specs = compile_at(window.end_ns - 1)
+    end_plan, end_specs, end_tape = _compile_at(
+        emit, config, anchor, election, notice_sink, fork_path, window.end_ns - 1
+    )
     units: list[SourceStateTablePlan | SourceJunctionTablePlan | SourceEventLogPlan] = (
         list(end_plan.tables)
     )
@@ -282,7 +318,16 @@ def build_windowed_source_query_specs(
     event_log_selected = end_plan.events is not None and (
         tables is None or end_plan.events.name in tables
     )
-    start_specs = compile_at(window.start_ns - 1)[1] if event_log_selected else None
+    start_specs = (
+        _compile_at(
+            emit, config, anchor, election, notice_sink, fork_path, window.start_ns - 1
+        )[1]
+        if event_log_selected
+        else None
+    )
+    check_source_elected_keys(
+        emit, end_plan, tables, end_tape.base_relations, notice_sink
+    )
 
     specs: list[QuerySpec] = []
     for index, unit in enumerate(units):
@@ -322,7 +367,9 @@ def export_source(
     ...)`), compiles it (`build_source_query_specs(plan)`). Immediately
     after compiling — before any write — validates `overlay`'s `table:`
     slots against the compiled plan's output tables when `overlay` is
-    present. Dispatches to the writer selected by fmt (mirroring
+    present, then runs the elected-key check (`check_source_elected_keys`
+    over every unit, the physical tables), whose `elected-key-duplicate`
+    notices precede any data. Dispatches to the writer selected by fmt (mirroring
     export_dimensional's full-export path). When `config.source.declare_keys`
     is true and `fmt == 'csv'`, emits `keys_not_declarable_csv_notice()` to
     notice_sink once, before any data is written — CSV carries no constraint
@@ -341,7 +388,7 @@ def export_source(
         anchor: The resolved effective anchor. Source requires one; None
             raises.
         notice_sink: Receiver for plan notices (slice-only-column-omitted,
-            keys-not-declarable-csv).
+            elected-key-duplicate, keys-not-declarable-csv).
         overlay: The parsed README overlay, or None.
 
     Returns:
@@ -370,6 +417,7 @@ def export_source(
     specs = list(build_source_query_specs(plan))
     if overlay is not None:
         validate_overlay_tables(overlay, [spec.table_name for spec in specs])
+    check_source_elected_keys(emit, plan, None, None, notice_sink)
     if declare_keys_active(config) and fmt == "csv":
         notice_sink(keys_not_declarable_csv_notice())
     report = write_query_specs(emit, specs, out, fmt)

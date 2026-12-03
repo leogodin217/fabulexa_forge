@@ -53,7 +53,8 @@ History spans sim times 0, 5, 10, 15, 20, 25, 30, 40, 50 and 60.
 
 `DUPLICATED_K01_ROW` is the fixture's named row-duplication defect: one exact
 extra copy of customer k01's records row, so `records__customer` holds three
-rows over two record ids.
+rows over two record ids. `CONFLICTING_K01_ROW` is its conflicting-key
+sibling: the extra copy carries record_index 7, so k01's rows carry 0 and 7.
 """
 
 from __future__ import annotations
@@ -528,6 +529,20 @@ def _duplicate_k01_row(conn: duckdb.DuckDBPyConnection) -> None:
 
 DUPLICATED_K01_ROW = Defect(name="duplicated_k01_row", database=_duplicate_k01_row)
 """One exact extra copy of customer k01's records row (a row-duplicated emit)."""
+
+
+def _conflict_k01_row(conn: duckdb.DuckDBPyConnection) -> None:
+    """Insert one extra copy of customer k01's records row whose record_index is 7."""
+    conn.execute(
+        'INSERT INTO "records__customer"'
+        ' SELECT * REPLACE (7 AS "record_index") FROM "records__customer"'
+        " WHERE \"record_id\" = 'k01'"
+    )
+
+
+CONFLICTING_K01_ROW = Defect(name="conflicting_k01_row", database=_conflict_k01_row)
+"""One extra copy of customer k01's records row carrying record_index 7 (a record
+whose copies conflict on the key)."""
 
 
 def write_spanning(dest: Path, defect: Defect | None) -> None:

@@ -231,6 +231,7 @@ def write_source_emit(
     with_runtime: bool = True,
     timezone: str = "UTC",
     presentation_keys: Mapping[str, object] | None = None,
+    defect: Defect | None = None,
 ) -> Path:
     """Write the emit on a trunk sliced at `slice_at`.
 
@@ -243,6 +244,7 @@ def write_source_emit(
         timezone: The anchor's timezone.
         presentation_keys: The sidecar `presentation_keys` block, or None for
             none.
+        defect: A named defect applied to the written emit, or None.
 
     Returns:
         dest.
@@ -265,6 +267,7 @@ def write_source_emit(
             },
         ),
         extra=extra,
+        defect=defect,
     )
     return dest
 
@@ -1576,7 +1579,36 @@ def _party_row(owner: str, member: tuple[str, str]) -> dict[str, object]:
     )
 
 
-def build_source_election_emit(tmp_path: Path) -> Path:
+def _share_ord_a_presentation_id(conn: duckdb.DuckDBPyConnection) -> None:
+    """Give ord_b ord_a's presentation_id."""
+    conn.execute(
+        'UPDATE "records__order" SET "presentation_id" = \'ORD_001\''
+        " WHERE \"record_id\" = 'ord_b'"
+    )
+
+
+SHARED_ORDER_PRESENTATION_ID = Defect(
+    name="shared_order_presentation_id", database=_share_ord_a_presentation_id
+)
+"""The election emit's shared-key defect: ord_b carries ord_a's
+presentation_id `ORD_001`, so one value is shared by two orders."""
+
+
+def _null_ord_b_presentation_id(conn: duckdb.DuckDBPyConnection) -> None:
+    """Set ord_b's presentation_id NULL."""
+    conn.execute(
+        'UPDATE "records__order" SET "presentation_id" = NULL'
+        " WHERE \"record_id\" = 'ord_b'"
+    )
+
+
+NULL_ORDER_PRESENTATION_ID = Defect(
+    name="null_order_presentation_id", database=_null_ord_b_presentation_id
+)
+"""The election emit's NULL-key defect: ord_b's presentation_id is NULL."""
+
+
+def build_source_election_emit(tmp_path: Path, defect: Defect | None = None) -> Path:
     """Build the key-election render/engine test emit, sliced at 50ms: a
     tracked type (`device`, one `state` table), an untracked type referencing
     it (`order`, one `state` table), and `order`'s `MEMBERS_PROPERTY` (a
@@ -1600,6 +1632,8 @@ def build_source_election_emit(tmp_path: Path) -> Path:
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
+        defect: A named defect (`SHARED_ORDER_PRESENTATION_ID`,
+            `NULL_ORDER_PRESENTATION_ID`), or None.
 
     Returns:
         tmp_path (the emit directory).
@@ -1666,6 +1700,7 @@ def build_source_election_emit(tmp_path: Path) -> Path:
             }
             for kind, prefix in (("device", "DEV_"), ("order", "ORD_"))
         },
+        defect=defect,
     )
 
 

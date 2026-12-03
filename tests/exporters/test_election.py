@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import pytest
 from _support.emit_rows import member_columns
 from _support.sidecar_builder import key_space, partition_key
+from _support.spanning import CONFLICTING_K01_ROW, DUPLICATED_K01_ROW, write_spanning
 
 from exporters.source._source_emits import (
     listed_row,
@@ -28,9 +29,11 @@ from fabulexa_forge.errors import (
     ElectionPresentationUndeclared,
 )
 from fabulexa_forge.exporters.election import (
+    ElectedKeyCounts,
     build_identity_translation_sql,
     check_elected_key_unique,
     check_surface_declared,
+    elected_key_counts,
     rendered_reference_type,
     resolve_election,
     surface_type,
@@ -42,6 +45,8 @@ from fabulexa_forge.reader.errors import PresentationKeysInvalidError
 from fabulexa_forge.reader.sidecar import Sidecar
 
 if TYPE_CHECKING:
+    from _support.sidecar_builder import Defect
+
     from fabulexa_forge.config.models import KeySurface
 
 # ---------------------------------------------------------------------------
@@ -360,6 +365,65 @@ class TestCheckElectedKeyUnique:
             assert "NULL presentation_id=0" in message
 
 
+_CONFORMANT_RELATION = (
+    "SELECT * FROM (VALUES ('r1','ALPHA_1'),('r2','ALPHA_2'))"
+    " AS t(record_id, presentation_id)"
+)
+_SHARED_VALUE_RELATION = (
+    "SELECT * FROM (VALUES ('r1','ALPHA_1'),('r2','ALPHA_1'))"
+    " AS t(record_id, presentation_id)"
+)
+_NULL_VALUE_RELATION = (
+    "SELECT * FROM (VALUES ('r1', CAST(NULL AS VARCHAR)),('r2','ALPHA_2'))"
+    " AS t(record_id, presentation_id)"
+)
+
+
+class TestElectedKeyCounts:
+    @pytest.mark.parametrize(
+        ("relation_sql", "expected"),
+        [
+            (_CONFORMANT_RELATION, ElectedKeyCounts(2, 2, 2, 0)),
+            (_SHARED_VALUE_RELATION, ElectedKeyCounts(2, 2, 1, 0)),
+            (_NULL_VALUE_RELATION, ElectedKeyCounts(2, 2, 1, 1)),
+        ],
+        ids=["conformant", "duplicated-value", "null"],
+    )
+    def test_returns_the_four_counts(
+        self, tmp_path: Path, relation_sql: str, expected: ElectedKeyCounts
+    ) -> None:
+        """Rows, distinct record_id, distinct value and NULL value counts of
+        a conformant, a duplicated-value and a NULL relation (claim 48)."""
+        with open_emit(_minimal_emit(tmp_path)) as emit:
+            counts = elected_key_counts(emit, relation_sql, "presentation_id")
+        assert counts == expected
+        assert counts.is_bijection == (relation_sql == _CONFORMANT_RELATION)
+
+    @pytest.mark.parametrize(
+        "relation_sql",
+        [_SHARED_VALUE_RELATION, _NULL_VALUE_RELATION],
+        ids=["duplicated-value", "null"],
+    )
+    def test_guard_raises_the_unchanged_message_from_the_counts(
+        self, tmp_path: Path, relation_sql: str
+    ) -> None:
+        """`check_elected_key_unique` raises `ElectedKeyDuplicate` with its
+        unchanged message, carrying `elected_key_counts`' four counts
+        (claim 48)."""
+        with open_emit(_minimal_emit(tmp_path)) as emit:
+            counts = elected_key_counts(emit, relation_sql, "presentation_id")
+            with pytest.raises(ElectedKeyDuplicate) as excinfo:
+                check_elected_key_unique(
+                    emit, relation_sql, "presentation_id", "orders.id"
+                )
+        assert str(excinfo.value) == (
+            "orders.id: elected presentation_id key is not a bijection on"
+            f" record_id — rows={counts.rows}, distinct record_id="
+            f"{counts.distinct_record_ids}, distinct presentation_id="
+            f"{counts.distinct_values}, NULL presentation_id={counts.null_values}"
+        )
+
+
 # ---------------------------------------------------------------------------
 # build_identity_translation_sql
 # ---------------------------------------------------------------------------
@@ -510,3 +574,40 @@ class TestRenderedReferenceType:
     def test_no_target_renders_varchar(self) -> None:
         """A column with no declared target renders VARCHAR."""
         assert rendered_reference_type(_typed_presentation_sidecar(), ()) == "VARCHAR"
+
+
+# ---------------------------------------------------------------------------
+# build_identity_translation_sql over a corrupted spanning emit (Decision 33)
+# ---------------------------------------------------------------------------
+
+
+def _spanning_translation_rows(
+    tmp_path: Path, defect: Defect, surface: KeySurface
+) -> list[tuple[object, object]]:
+    """`customer`'s translation rows on the spanning fixture under `defect`,
+    in record_id order."""
+    write_spanning(tmp_path, defect)
+    with open_emit(tmp_path) as emit:
+        sql = build_identity_translation_sql(emit.sidecar, "trunk", "customer", surface)
+        rows = emit.query(sql, ())
+    return sorted((record_id, value) for record_id, value in rows)
+
+
+class TestIdentityTranslationOneRowPerRecord:
+    def test_duplicated_row_gives_one_row_per_record_id(self, tmp_path: Path) -> None:
+        """Under `DUPLICATED_K01_ROW`, `customer`'s record_index lookup is one
+        row per record_id (claim 52, lookup half)."""
+        rows = _spanning_translation_rows(tmp_path, DUPLICATED_K01_ROW, "record_index")
+        assert rows == [("k01", "0"), ("k02", "1")]
+
+    def test_conflicting_row_gives_the_least_key(self, tmp_path: Path) -> None:
+        """Under `CONFLICTING_K01_ROW` (k01 at 0 and 7) the lookup gives k01
+        its least key, `0`, once (claim 52, lookup half)."""
+        rows = _spanning_translation_rows(tmp_path, CONFLICTING_K01_ROW, "record_index")
+        assert rows == [("k01", "0"), ("k02", "1")]
+
+    def test_record_id_surface_gives_distinct_ids(self, tmp_path: Path) -> None:
+        """Under `record_id`, the duplicated k01 row reads once (claim 52,
+        lookup half)."""
+        rows = _spanning_translation_rows(tmp_path, DUPLICATED_K01_ROW, "record_id")
+        assert rows == [("k01", "k01"), ("k02", "k02")]
