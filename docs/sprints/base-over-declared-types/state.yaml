@@ -78,7 +78,7 @@ phases:
           - "tests/exporters/base/test_any_kind_references.py"
           - "tests/exporters/base/test_spanning_export.py"
   3:
-    status: pending
+    status: complete
     name: "The QA gates on a base export"
     demo: "docs/sprints/base-over-declared-types/demos/phase_3_base_gates.py"
     # Phase-3-only checks, run after the sprint gates and read before the commit

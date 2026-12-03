@@ -1,7 +1,7 @@
 """The five QA gates (`tools/qa/run_gates.sh`: scd2, refs, trace, zero,
-determinism) on DuckDB dimensional exports, decided by exit code and matrix.
+determinism) on DuckDB exports, decided by exit code and matrix.
 
-Two runs, one test:
+Three runs, one test:
 - `spanning`: the spanning fixture exported with
   `spanning_dimensional_config_text()` (filtered dimensions, FKs into them,
   the any-kind edge, `record_index` elections; no type-2 table).
@@ -15,10 +15,13 @@ Two runs, one test:
   `ticket` (lifecycle `service`, a constant fixed reference `member`); and an
   engine kind `engine__note` with a constant any-kind reference `about` (a
   commented stub).
+- `base`: the spanning fixture exported with `mode: base`, gated with an
+  expected-empty allowlist naming `engine__pairing` under `base:` (the
+  spanning fixture holds no pairing record, so its table is empty).
 
 Order: the bundle, then the config, then the DuckDB export, so no input is
-newer than the dataset. Every table is populated, so no `--expected-empty`
-allowlist is passed.
+newer than the dataset. The dimensional runs populate every table, so they
+pass no `--expected-empty` allowlist.
 """
 
 from __future__ import annotations
@@ -275,33 +278,53 @@ def _assert_type2_versions(dataset: Path) -> None:
     assert any(row is not None and row[0] > 1 for row in most), most
 
 
-def _spanning_run(root: Path) -> tuple[Path, Path, Path]:
-    """(bundle, config, dataset) of run (a)."""
+_BASE_CONFIG = "mode: base\n"
+
+_BASE_EXPECTED_EMPTY = """
+base:
+  engine__pairing: "the spanning fixture fires no pairing, so the kind has no record"
+"""
+
+#: A run's (bundle, config, dataset, expected-empty allowlist or None).
+_Run = tuple["Path", "Path", "Path", "Path | None"]
+
+
+def _spanning_run(root: Path) -> _Run:
+    """Run (a)."""
     bundle = write_spanning_bundle(root / "bundle")
     config, dataset = export_to_duckdb(bundle, spanning_dimensional_config_text(), root)
-    return bundle, config, dataset
+    return bundle, config, dataset, None
 
 
-def _init_proposal_run(root: Path) -> tuple[Path, Path, Path]:
-    """(bundle, config, dataset) of run (b); its scd2 cell is not vacuous."""
+def _init_proposal_run(root: Path) -> _Run:
+    """Run (b); its scd2 cell is not vacuous."""
     bundle = write_seconds_bundle(root / "bundle")
     config, dataset = export_to_duckdb(bundle, _init_proposal(bundle), root)
     _assert_type2_versions(dataset)
-    return bundle, config, dataset
+    return bundle, config, dataset, None
+
+
+def _base_run(root: Path) -> _Run:
+    """Run (c); `engine__pairing` is allowlisted as expected-empty."""
+    bundle = write_spanning_bundle(root / "bundle")
+    allowlist = root / "expected-empty.yaml"
+    allowlist.write_text(_BASE_EXPECTED_EMPTY, encoding="utf-8")
+    config, dataset = export_to_duckdb(bundle, _BASE_CONFIG, root)
+    return bundle, config, dataset, allowlist
 
 
 @pytest.mark.parametrize(
-    "build", [_spanning_run, _init_proposal_run], ids=["spanning", "init_proposal"]
+    "build",
+    [_spanning_run, _init_proposal_run, _base_run],
+    ids=["spanning", "init_proposal", "base"],
 )
-def test_five_gates_pass(
-    tmp_path: Path, build: Callable[[Path], tuple[Path, Path, Path]]
-) -> None:
+def test_five_gates_pass(tmp_path: Path, build: Callable[[Path], _Run]) -> None:
     """`run_gates.sh` exits 0 with PASS in all five cells."""
-    bundle, config, dataset = build(tmp_path)
+    bundle, config, dataset, expected_empty = build(tmp_path)
     label = "gated"
 
     proc = subprocess.run(
-        run_gates_command(bundle, config, dataset, label),
+        run_gates_command(bundle, config, dataset, label, expected_empty),
         capture_output=True,
         text=True,
         check=False,

@@ -42,7 +42,7 @@ def find_scd2_tables(con: duckdb.DuckDBPyConnection) -> list[str]:
     tables = [row[0] for row in con.execute("show tables").fetchall()]
     scd2_tables = []
     for table in tables:
-        cols = {row[0] for row in con.execute(f"describe {table}").fetchall()}
+        cols = {row[0] for row in con.execute(f'describe "{table}"').fetchall()}
         if {"id", "valid_from", "valid_to"} <= cols:
             scd2_tables.append(table)
     return scd2_tables
@@ -54,11 +54,11 @@ def detect_open_convention(
     """Detect whether the open/current row is marked by NULL valid_to or a
     max-sentinel value. Returns (convention, sentinel_value)."""
     null_count = con.execute(
-        f"select count(*) from {table} where valid_to is null"
+        f'select count(*) from "{table}" where valid_to is null'
     ).fetchone()[0]
     if null_count > 0:
         return "null", None
-    sentinel = con.execute(f"select max(valid_to) from {table}").fetchone()[0]
+    sentinel = con.execute(f'select max(valid_to) from "{table}"').fetchone()[0]
     return "sentinel", sentinel
 
 
@@ -80,14 +80,14 @@ def check_table(con: duckdb.DuckDBPyConnection, table: str) -> dict:
     inverted = con.execute(
         f"""
         select id, valid_from, valid_to
-        from {table}
+        from "{table}"
         where valid_to is not null and valid_from >= valid_to
         limit 5
         """
     ).fetchall()
     inverted_count = con.execute(
         f"""
-        select count(*) from {table}
+        select count(*) from "{table}"
         where valid_to is not null and valid_from >= valid_to
         """
     ).fetchone()[0]
@@ -108,7 +108,7 @@ def check_table(con: duckdb.DuckDBPyConnection, table: str) -> dict:
                     partition by id order by valid_from
                 ) as next_valid_from,
                 {is_open_expr} as is_open
-            from {table}
+            from "{table}"
         )
     """
     overlaps = con.execute(
@@ -176,7 +176,7 @@ def check_table(con: duckdb.DuckDBPyConnection, table: str) -> dict:
     open_counts = con.execute(
         f"""
         select id, count(*) as n_open
-        from {table}
+        from "{table}"
         where {is_open_expr}
         group by id
         having count(*) != 1
@@ -186,7 +186,7 @@ def check_table(con: duckdb.DuckDBPyConnection, table: str) -> dict:
     zero_open = con.execute(
         f"""
         select count(*) from (
-            select id from {table}
+            select id from "{table}"
             group by id
             having sum(case when {is_open_expr} then 1 else 0 end) = 0
         )
@@ -195,7 +195,7 @@ def check_table(con: duckdb.DuckDBPyConnection, table: str) -> dict:
     multi_open = con.execute(
         f"""
         select count(*) from (
-            select id from {table}
+            select id from "{table}"
             group by id
             having sum(case when {is_open_expr} then 1 else 0 end) > 1
         )

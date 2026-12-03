@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 import duckdb
+import yaml
 from _support.spanning import write_spanning
 
 from fabulexa_forge.cli import cmd_export
@@ -33,8 +34,10 @@ def write_spanning_bundle(dest: Path) -> Path:
 def export_to_duckdb(bundle: Path, config_text: str, root: Path) -> tuple[Path, Path]:
     """Write `config_text` under `root`, then export it from `bundle` to DuckDB.
 
-    The config is written before the export, so no input is newer than the
-    dataset (`run_gates.sh` reports a stale dataset rather than gating it).
+    The config and dataset files are named from the config's `mode`
+    (`<mode>.yaml`, `<mode>.duckdb`). The config is written before the export,
+    so no input is newer than the dataset (`run_gates.sh` reports a stale
+    dataset rather than gating it).
 
     Returns:
         (config path, dataset path).
@@ -42,9 +45,10 @@ def export_to_duckdb(bundle: Path, config_text: str, root: Path) -> tuple[Path, 
     Raises:
         AssertionError: The export exited non-zero.
     """
-    config = root / "dimensional.yaml"
+    mode = yaml.safe_load(config_text)["mode"]
+    config = root / f"{mode}.yaml"
     config.write_text(config_text, encoding="utf-8")
-    dataset = root / "dimensional.duckdb"
+    dataset = root / f"{mode}.duckdb"
     code = cmd_export(bundle, config, dataset, "duckdb")
     assert code == 0, f"export of {config} exited {code}"
     return config, dataset
@@ -74,9 +78,13 @@ def set_one_cell(dataset: Path, table: str, column: str, value: object) -> None:
 
 
 def run_gates_command(
-    bundle: Path, config: Path, dataset: Path, label: str
+    bundle: Path, config: Path, dataset: Path, label: str, expected_empty: Path | None
 ) -> list[str]:
-    """The `run_gates.sh` argv gating one dataset under the matrix row `label`."""
+    """The `run_gates.sh` argv gating one dataset under the matrix row `label`,
+    passing `expected_empty` as `--expected-empty` when not None."""
+    allowlist = (
+        [] if expected_empty is None else ["--expected-empty", str(expected_empty)]
+    )
     return [
         "bash",
         str(QA_TOOLS / "run_gates.sh"),
@@ -88,6 +96,7 @@ def run_gates_command(
         str(bundle),
         "--label",
         label,
+        *allowlist,
     ]
 
 
