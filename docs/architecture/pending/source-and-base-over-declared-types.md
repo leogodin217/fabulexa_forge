@@ -807,6 +807,11 @@ position: the ledgered incremental driver and companion tests
 `tests/exporters/test_companion_integration.py`) import it, so the rebuilt base tests
 and base's CLI cases move to a builder scaffold of their own and the old one is left
 for those ports.
+Source's retired scaffold (`tests/exporters/source/_source_fixtures.py`) is in the same
+position: the ledgered incremental driver, companion, CLI export and init, streaming
+`init` and base-relations tests import it, so the rebuilt source tests move to a
+builder scaffold of their own (`tests/exporters/source/_source_emits.py`) and the old
+one is left for those ports.
 The truncated records presenter's existing tests already run on the builder and guard
 the recorded-trail extraction. A source or base entry whose subject is another
 area's (incremental threading, playback shaped state, companion provenance, recipes,
@@ -961,8 +966,11 @@ class SourceEdgeSurface:
     column's `references_kinds`, a member field's `member__<f>__kind`
     `references_kinds`, a junction owner's `record_kind`) with that kind's
     elected surface. `kind_column` (new) names the per-row kind column
-    (`ref_kind__<p>` or `member__<f>__kind`), None for a single-target column.
-    `rendered_type` is the rendered-type rule's verdict."""
+    (`ref_kind__<p>` or `member__<f>__kind`) of every any-kind `prop__` and
+    member id column, whatever its number of declared targets (one target
+    included: a row naming another kind must still be told apart, § the
+    undeclared-kind row); None for a fixed reference and the junction owner
+    column. `rendered_type` is the rendered-type rule's verdict."""
 
     source_column: str
     per_kind_surfaces: "tuple[tuple[str, KeySurface], ...]"
@@ -1599,7 +1607,7 @@ Every rule above that a test can decide.
 18. `fork_path`, `ref_index__<p>` and an unelected `record_index` in `columns` raise `SourceColumnNotAddressable`.
 19. Engine-written columns project under their property names (`state__<L>`, `run__<L>`, `capacity__units`), typed as declared; `entered__<L>` (`slice_only`) is omitted with a notice.
 20. A junction projects `join_index` as `BIGINT` under `join_index`; it is selectable, omittable and renameable; a `render` key naming a projected `join_index` raises `RenderKeyResolves`.
-21. A junction is ordered by owner `record_id` then `join_index`: on the spanning fixture r01's holders come out o02 then o01, against element order.
+21. A junction is ordered by owner `record_id` then `join_index`, compared as a number: on a builder emit whose owner has eleven members joining at one instant (`join_index` 0–10), the member at `join_index` 2 comes out before the one at 10, which the old `VARCHAR` tie-break inverts; on the spanning fixture r01's holders come out o02 then o01, against element order (an illustration only: today's tie-break, which sorts `join_index` before `elem__claim`, gives the same order).
 22. The event log audits no `join_index`.
 
 **Source row selection (§ Source: row selection)**
