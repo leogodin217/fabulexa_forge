@@ -48,7 +48,8 @@ from fabulexa_forge.exporters.source.plan import SourcePlan, build_source_plan
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
-from ._source_fixtures import (
+from ._source_emits import (
+    MEMBERS_PROPERTY,
     build_empty_source_emit,
     build_source_keys_emit,
     build_source_test_emit,
@@ -73,7 +74,8 @@ _SPANNING_TABLES: "tuple[SourceTableDecl, ...]" = (
     SourceTableDecl(name="order", kind="order"),
     SourceTableDecl(name="actor", kind="actor"),
     SourceTableDecl(
-        name="visit_team", membership=MembershipRef(kind="visit", property="team")
+        name="visit_team",
+        membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
     ),
 )
 
@@ -82,7 +84,8 @@ _WINDOWED_TABLES: "tuple[SourceTableDecl, ...]" = (
     SourceTableDecl(name="order", kind="order"),
     SourceTableDecl(name="location", kind="location"),
     SourceTableDecl(
-        name="visit_team", membership=MembershipRef(kind="visit", property="team")
+        name="visit_team",
+        membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
     ),
 )
 
@@ -90,7 +93,8 @@ _KEYS_TABLES: "tuple[SourceTableDecl, ...]" = (
     SourceTableDecl(name="visit", kind="visit"),
     SourceTableDecl(name="actor", kind="actor"),
     SourceTableDecl(
-        name="visit_team", membership=MembershipRef(kind="visit", property="team")
+        name="visit_team",
+        membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
     ),
 )
 

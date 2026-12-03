@@ -7,24 +7,19 @@ identity surface.
 `build_source_plan` takes the open `Emit`, so every test resolves an
 `EffectiveAnchor` and an `Election` first, mirroring the engine's own
 resolve-then-plan sequencing (`exporters/source/engine.py`). Junction cases
-use a bespoke bare emit — an empty `run.duckdb` plus a hand-built
-`base.json` (`_support.sidecar_builder.write_emit`) — since edge resolution
-never queries data.
+use a bespoke bare emit — declared types with no rows
+(`_source_emits.write_source_emit`) — since edge resolution never queries
+data.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
+from _support.emit_rows import member_columns
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import (
-    identity_column,
-    key_space,
-    partition_key,
-    write_emit,
-)
+from _support.sidecar_builder import TypeDecl, key_space, partition_key
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
@@ -42,7 +37,12 @@ from fabulexa_forge.exporters.source.plan import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._source_fixtures import build_source_election_emit
+from ._source_emits import (
+    MEMBERS_PROPERTY,
+    build_source_election_emit,
+    listed_type,
+    write_source_emit,
+)
 
 # ---------------------------------------------------------------------------
 # Config / plan-build helpers
@@ -72,126 +72,47 @@ def _open_plan(
 # Bespoke bare emit: 'device' and 'team', a junction over either
 # ---------------------------------------------------------------------------
 
-_RUNTIME_EXTRA: "dict[str, object]" = {
-    "runtime": {"timezone": "UTC", "start_datetime": "2024-01-01T00:00:00+00:00"}
-}
-_LIFECYCLE_COLUMNS: "list[dict[str, object]]" = [
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-]
-
-
-def _col_ddl(col: "dict[str, object]") -> str:
-    """Build a single column DDL fragment (name + type only)."""
-    return f'"{col["name"]}" {col["type"]}'
-
-
-def _write_bare_emit(
-    tmp_path: Path,
-    tables: "list[dict[str, object]]",
-    *,
-    extra: "dict[str, object] | None" = None,
-) -> Path:
-    """Write a minimal bare emit: a `run.duckdb` carrying every declared
-    table, empty (0 rows), plus a hand-built `base.json`."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    for table in tables:
-        columns = table["columns"]
-        assert isinstance(columns, list)
-        col_fragments = ", ".join(_col_ddl(c) for c in columns)
-        conn.execute(f'CREATE TABLE "{table["name"]}" ({col_fragments})')
-    conn.close()
-    merged_extra = dict(_RUNTIME_EXTRA)
-    if extra is not None:
-        merged_extra.update(extra)
-    write_emit(tmp_path, tables=tables, extra=merged_extra)
-    return tmp_path
-
-
-def _device_table() -> "dict[str, object]":
-    """A 'device' records table, presentation_id-carrying."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "presentation_id", "type": "VARCHAR"},
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-    ]
-    return {
-        "name": "records__device",
-        "category": "records",
-        "record_kind": "device",
-        "columns": columns,
-        "rows": 0,
-    }
-
-
-def _team_table() -> "dict[str, object]":
-    """A 'team' records table, no presentation_id."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-    ]
-    return {
-        "name": "records__team",
-        "category": "records",
-        "record_kind": "team",
-        "columns": columns,
-        "rows": 0,
-    }
-
-
-def _watchers_membership_table(owner_kind: str) -> "dict[str, object]":
-    """A `membership__<owner_kind>__watchers` table whose member field
-    (`party`) admits every known kind."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "joined_sim_time", "type": "BIGINT"},
-        {"name": "left_sim_time", "type": "BIGINT"},
-        {"name": "member__party__kind", "type": "VARCHAR"},
-        {"name": "member__party__id", "type": "VARCHAR"},
-    ]
-    return {
-        "name": f"membership__{owner_kind}__watchers",
-        "category": "membership",
-        "record_kind": owner_kind,
-        "property": "watchers",
-        "columns": columns,
-        "rows": 0,
-    }
-
+_DEVICE = listed_type("device", (), presentation_id_type="VARCHAR")
+"""A 'device' type, presentation_id-carrying."""
 
 _DEVICE_KEYS: "dict[str, object]" = {
-    "presentation_keys": {
-        "device": {
-            "key": partition_key(key_space("counter", prefix="DEV_", width=3, start=1))
-        }
+    "device": {
+        "key": partition_key(key_space("counter", prefix="DEV_", width=3, start=1))
     }
 }
+
+
+def _watchers_owner(owner_kind: str, member_kinds: "tuple[str, ...]") -> TypeDecl:
+    """An `owner_kind` type whose `MEMBERS_PROPERTY` (the watchers) member
+    field (`party`) admits `member_kinds`."""
+    return listed_type(
+        owner_kind,
+        (),
+        members=member_columns("party", member_kinds),
+        presentation_id_type="VARCHAR" if owner_kind == "device" else None,
+    )
 
 
 def _device_owned_junction_emit(tmp_path: Path) -> Path:
-    """A bare emit: 'device' owning `membership__device__watchers`."""
-    return _write_bare_emit(
+    """A bare emit: 'device' owning the watchers junction."""
+    return write_source_emit(
         tmp_path,
-        [_device_table(), _watchers_membership_table("device")],
-        extra=_DEVICE_KEYS,
+        (_watchers_owner("device", ("device",)),),
+        {},
+        0,
+        presentation_keys=_DEVICE_KEYS,
     )
 
 
 def _team_owned_junction_with_device_member_emit(tmp_path: Path) -> Path:
-    """A bare emit: 'team' owning `membership__team__watchers`, whose member
-    field admits both 'team' and 'device'."""
-    return _write_bare_emit(
+    """A bare emit: 'team' owning the watchers junction, whose member field
+    admits both 'team' and 'device'."""
+    return write_source_emit(
         tmp_path,
-        [_team_table(), _device_table(), _watchers_membership_table("team")],
-        extra=_DEVICE_KEYS,
+        (_watchers_owner("team", ("team", "device")), _DEVICE),
+        {},
+        0,
+        presentation_keys=_DEVICE_KEYS,
     )
 
 
@@ -230,7 +151,7 @@ def test_junction_owner_edge_gate_passes_resolves_owner_election(
         tables=(
             SourceTableDecl(
                 name="watchers",
-                membership=MembershipRef(kind="device", property="watchers"),
+                membership=MembershipRef(kind="device", property=MEMBERS_PROPERTY),
             ),
         )
     )
@@ -249,7 +170,7 @@ def test_junction_member_field_gate_resolves_over_safe_domain(tmp_path: Path) ->
         tables=(
             SourceTableDecl(
                 name="watchers",
-                membership=MembershipRef(kind="team", property="watchers"),
+                membership=MembershipRef(kind="team", property=MEMBERS_PROPERTY),
             ),
         )
     )

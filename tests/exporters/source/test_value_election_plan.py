@@ -10,7 +10,7 @@ form-domain gate over a typed election, each election's own source-type
 gate (`DecimalSourceIsDouble` / `InstantSourceIsBigint` /
 `JsonPrecisionSourceIsVarchar`), the junction `elem__<f>` / member-pair-column
 key domain, and an elected source joining the `slice_only` refusal surface.
-Every fixture is `_source_fixtures.build_source_test_emit` (already carrying
+Every fixture is `_source_emits.build_source_test_emit` (already carrying
 a DOUBLE, a BIGINT, and several VARCHAR payload columns) or
 `build_slice_only_source_emit` for the slice_only composition case.
 """
@@ -49,7 +49,11 @@ from fabulexa_forge.exporters.source.plan import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._source_fixtures import build_slice_only_source_emit, build_source_test_emit
+from ._source_emits import (
+    MEMBERS_PROPERTY,
+    build_slice_only_source_emit,
+    build_source_test_emit,
+)
 
 if TYPE_CHECKING:
     from fabulexa_forge.exporters.source.plan import SourcePlan
@@ -291,7 +295,7 @@ def test_junction_typed_election_addresses_elem_field(tmp_path: Path) -> None:
             (
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     render={
                         "elem__role_name": JsonPrecisionElection(
                             json_precision={"x": 2}
@@ -321,7 +325,9 @@ def test_junction_typed_election_on_member_pair_column_refused(
                 (
                     SourceTableDecl(
                         name="visit_team",
-                        membership=MembershipRef(kind="visit", property="team"),
+                        membership=MembershipRef(
+                            kind="visit", property=MEMBERS_PROPERTY
+                        ),
                         render={
                             "member__actor__kind": JsonPrecisionElection(
                                 json_precision={"x": 2}

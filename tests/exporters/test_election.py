@@ -12,16 +12,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
 from _support.emit_rows import member_columns
-from _support.sidecar_builder import (
-    identity_column,
-    key_space,
-    partition_key,
-    write_emit,
-)
+from _support.sidecar_builder import key_space, partition_key
 
+from exporters.source._source_emits import (
+    listed_row,
+    listed_type,
+    write_source_emit,
+)
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.errors import (
     ElectedKeyDuplicate,
@@ -319,30 +318,7 @@ class TestElectionKeyErrors:
 def _minimal_emit(tmp_path: Path) -> Path:
     """An emit with no meaningful records data — check_elected_key_unique
     reads no sidecar table, only `emit.query` over caller-supplied SQL."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.close()
-    write_emit(
-        tmp_path,
-        tables=[
-            {
-                "name": "records__dummy",
-                "category": "records",
-                "record_kind": "dummy",
-                "columns": [
-                    identity_column("fork_path", "VARCHAR"),
-                    identity_column("record_id", "VARCHAR"),
-                    {"name": "created_sim_time", "type": "BIGINT"},
-                    {"name": "active", "type": "BOOLEAN"},
-                    {"name": "deactivated_at", "type": "BIGINT"},
-                    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-                    identity_column("record_index", "BIGINT"),
-                ],
-                "rows": 0,
-            }
-        ],
-    )
-    return tmp_path
+    return write_source_emit(tmp_path, (listed_type("dummy", ()),), {}, 0)
 
 
 class TestCheckElectedKeyUnique:
@@ -392,79 +368,30 @@ class TestCheckElectedKeyUnique:
 def _identity_translation_emit(tmp_path: Path) -> Path:
     """A presentation_id-carrying `device` kind plus a `widget` kind, for
     `build_identity_translation_sql`'s per-surface resolution tests."""
-    device_columns: list[dict[str, object]] = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "presentation_id", "type": "VARCHAR"},
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-    ]
-    widget_columns: list[dict[str, object]] = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-    ]
-
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(
-        'CREATE TABLE "records__device" ('
-        '"fork_path" VARCHAR, "record_id" VARCHAR, "presentation_id" VARCHAR,'
-        ' "created_sim_time" BIGINT, "active" BOOLEAN, "deactivated_at" BIGINT,'
-        ' "last_mutation_sim_time" BIGINT, "record_index" BIGINT)'
-    )
-    conn.execute(
-        'CREATE TABLE "records__widget" ('
-        '"fork_path" VARCHAR, "record_id" VARCHAR, "created_sim_time" BIGINT,'
-        ' "active" BOOLEAN, "deactivated_at" BIGINT,'
-        ' "last_mutation_sim_time" BIGINT, "record_index" BIGINT)'
-    )
-    conn.execute(
-        'INSERT INTO "records__device" VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
-        ["trunk", "dev1", "DAY_1", 10, True, 10, 0],
-    )
-    conn.execute(
-        'INSERT INTO "records__device" VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
-        ["trunk", "dev2", "NIGHT_1", 10, True, 10, 1],
-    )
-    conn.execute(
-        'INSERT INTO "records__device" VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
-        ["trunk", "dev3", "DAY_2", 20, True, 20, 2],
-    )
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, NULL, ?, ?)',
-        ["trunk", "w1", 10, True, 10, 0],
-    )
-    conn.close()
-
-    write_emit(
-        tmp_path,
-        tables=[
-            {
-                "name": "records__device",
-                "category": "records",
-                "record_kind": "device",
-                "columns": device_columns,
-                "rows": 3,
-            },
-            {
-                "name": "records__widget",
-                "category": "records",
-                "record_kind": "widget",
-                "columns": widget_columns,
-                "rows": 1,
-            },
+    rows = {
+        "records__device": [
+            listed_row("dev1", 0, 10, 10, {}, presentation_id="DAY_1"),
+            listed_row("dev2", 1, 10, 10, {}, presentation_id="NIGHT_1"),
+            listed_row("dev3", 2, 20, 20, {}, presentation_id="DAY_2"),
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        "records__widget": [listed_row("w1", 0, 10, 10, {})],
+    }
+    return write_source_emit(
+        tmp_path,
+        (
+            listed_type("device", (), presentation_id_type="VARCHAR"),
+            listed_type("widget", ()),
+        ),
+        rows,
+        100,
+        presentation_keys={
+            "device": {
+                "key": partition_key(
+                    key_space("counter", prefix="DEV_", width=3, start=1)
+                )
+            }
+        },
     )
-    return tmp_path
 
 
 def _elected_values(emit: Emit, sql: str) -> dict[str, str]:

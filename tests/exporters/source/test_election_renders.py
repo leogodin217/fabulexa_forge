@@ -37,7 +37,7 @@ from fabulexa_forge.exporters.source.renders import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._source_fixtures import build_source_election_emit
+from ._source_emits import MEMBERS_PROPERTY, build_source_election_emit
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -152,14 +152,14 @@ def test_reference_edge_uniform_record_index_renders_bigint(tmp_path: Path) -> N
 
 
 def test_junction_owner_column_follows_owner_election(tmp_path: Path) -> None:
-    """membership__order__watchers' owner column (order_id) follows order's
-    own election."""
+    """order's `MEMBERS_PROPERTY` junction's owner column (order_id)
+    follows order's own election."""
     emit_dir = build_source_election_emit(tmp_path)
     config = _config(
         tables=(
             SourceTableDecl(
                 name="watchers",
-                membership=MembershipRef(kind="order", property="watchers"),
+                membership=MembershipRef(kind="order", property=MEMBERS_PROPERTY),
             ),
         )
     )
@@ -180,7 +180,7 @@ def test_junction_member_mixed_kind_renders_per_row_varchar_with_kind_disambigua
         tables=(
             SourceTableDecl(
                 name="watchers",
-                membership=MembershipRef(kind="order", property="watchers"),
+                membership=MembershipRef(kind="order", property=MEMBERS_PROPERTY),
             ),
         )
     )

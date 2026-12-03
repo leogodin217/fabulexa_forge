@@ -38,7 +38,7 @@ from _support.sidecar_builder import (
 from _support.spanning import constant_property
 
 from exporters._emit_fixtures import _create_ddl, _table_spec
-from exporters.source._source_fixtures import build_source_test_emit
+from exporters.source._source_emits import build_source_test_emit
 from fabulexa_forge.cli import cmd_init, main
 from fabulexa_forge.config.loader import load_export_config
 

@@ -48,7 +48,11 @@ from fabulexa_forge.exporters.source.renders import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._source_fixtures import build_source_test_emit, build_value_election_source_emit
+from ._source_emits import (
+    MEMBERS_PROPERTY,
+    build_source_test_emit,
+    build_value_election_source_emit,
+)
 
 if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
@@ -240,7 +244,7 @@ def test_junction_render_json_precision_composes_authority_expr_on_elem_field(
     tables = (
         SourceTableDecl(
             name="visit_team",
-            membership=MembershipRef(kind="visit", property="team"),
+            membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
             render={"elem__role_name": JsonPrecisionElection(json_precision={"x": 2})},
         ),
     )

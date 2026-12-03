@@ -34,9 +34,11 @@ from _support.sidecar_builder import write_emit as _write_sidecar
 from _support.spanning import write_spanning
 
 import fabulexa_forge.cli
-from exporters._emit_fixtures import _create_ddl, _table_spec
 from exporters.base._base_emits import build_base_test_emit
-from exporters.source._source_fixtures import build_day_scale_source_emit
+from exporters.source._source_emits import (
+    build_day_scale_source_emit,
+    build_source_test_emit,
+)
 from fabulexa_forge.cli import cmd_export, main
 from fabulexa_forge.config.models import (
     ColumnDecl,
@@ -1107,69 +1109,6 @@ def test_mode_cdc_config_rejected(
 # Phase 4: mode: source dispatch + incremental-flag guard
 # ---------------------------------------------------------------------------
 
-_SOURCE_LOCATION_COLUMNS: list[dict[str, object]] = [
-    _identity_column("fork_path", "VARCHAR"),
-    _identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT", "history_tracked": False},
-    {"name": "active", "type": "BOOLEAN", "history_tracked": False},
-    {"name": "deactivated_at", "type": "BIGINT", "history_tracked": False},
-    {"name": "last_mutation_sim_time", "type": "BIGINT", "history_tracked": False},
-    _identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__name",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-]
-
-
-def build_source_emit(tmp_path: Path, with_runtime: bool = True) -> Path:
-    """Build a minimal single-kind emit valid for `mode: source`.
-
-    An untracked `location` kind with a `dimension` role — genre 'reference',
-    default output table `location`.
-
-    Args:
-        tmp_path: Directory to write the emit artifacts into.
-        with_runtime: Whether the sidecar carries a `runtime` anchor block
-            (False builds the SourceAnchorRequired fixture).
-
-    Returns:
-        tmp_path (the emit directory).
-    """
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__location", _SOURCE_LOCATION_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__location" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "loc001", 10, True, 10, 0, "Ward A"],
-    )
-    conn.close()
-
-    extra: dict[str, object] = {}
-    if with_runtime:
-        extra["runtime"] = {
-            "timezone": "UTC",
-            "start_datetime": "2024-01-01T00:00:00+00:00",
-        }
-    _write_sidecar(
-        tmp_path,
-        tables=[
-            _table_spec(
-                "records__location",
-                "records",
-                _SOURCE_LOCATION_COLUMNS,
-                1,
-                record_kind="location",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 200}],
-        extra=extra,
-    )
-    return tmp_path
-
 
 def write_source_config(config_path: Path) -> None:
     """Write a `mode: source` export config declaring one `state` table over
@@ -1188,7 +1127,9 @@ def test_cmd_export_source_mode_csv_success(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """mode: source dispatches to export_source and writes CSV."""
-    emit_dir = build_source_emit(tmp_path / "emit")
+    emit_subdir = tmp_path / "emit"
+    emit_subdir.mkdir()
+    emit_dir = build_source_test_emit(emit_subdir)
     config_path = tmp_path / "config.yaml"
     write_source_config(config_path)
     out_dir = tmp_path / "out_csv"
@@ -1203,7 +1144,9 @@ def test_cmd_export_source_mode_duckdb_success(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """mode: source dispatches to export_source and writes DuckDB."""
-    emit_dir = build_source_emit(tmp_path / "emit")
+    emit_subdir = tmp_path / "emit"
+    emit_subdir.mkdir()
+    emit_dir = build_source_test_emit(emit_subdir)
     config_path = tmp_path / "config.yaml"
     write_source_config(config_path)
     out_db = tmp_path / "out.duckdb"
@@ -1236,7 +1179,9 @@ def test_cmd_export_source_mode_next_supported(
 ) -> None:
     """mode: source + --next is supported (the incremental flags are no
     longer source-mode-rejected)."""
-    emit_dir = build_source_emit(tmp_path / "emit")
+    emit_subdir = tmp_path / "emit"
+    emit_subdir.mkdir()
+    emit_dir = build_source_test_emit(emit_subdir)
     config_path = tmp_path / "config.yaml"
     write_source_incremental_config(config_path)
     out = tmp_path / "wh.duckdb"
@@ -1250,7 +1195,9 @@ def test_cmd_export_source_mode_next_supported(
 def test_cmd_export_source_mode_from_to_supported(tmp_path: Path) -> None:
     """mode: source + --from/--to is supported (the incremental flags are no
     longer source-mode-rejected)."""
-    emit_dir = build_source_emit(tmp_path / "emit")
+    emit_subdir = tmp_path / "emit"
+    emit_subdir.mkdir()
+    emit_dir = build_source_test_emit(emit_subdir)
     config_path = tmp_path / "config.yaml"
     write_source_config(config_path)
     out = tmp_path / "range.duckdb"
@@ -1319,7 +1266,9 @@ def test_cmd_export_source_mode_no_anchor_surfaces_source_anchor_required(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """mode: source with no resolvable anchor -> SourceAnchorRequired, exit 1."""
-    emit_dir = build_source_emit(tmp_path / "emit", with_runtime=False)
+    emit_subdir = tmp_path / "emit"
+    emit_subdir.mkdir()
+    emit_dir = build_source_test_emit(emit_subdir, with_runtime=False)
     config_path = tmp_path / "config.yaml"
     write_source_config(config_path)
     out = tmp_path / "out"
@@ -1335,7 +1284,9 @@ def test_cmd_export_source_mode_cli_flags_reach_anchor(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """--base-date/--timezone reach the source anchor with no sidecar runtime."""
-    emit_dir = build_source_emit(tmp_path / "emit", with_runtime=False)
+    emit_subdir = tmp_path / "emit"
+    emit_subdir.mkdir()
+    emit_dir = build_source_test_emit(emit_subdir, with_runtime=False)
     config_path = tmp_path / "config.yaml"
     write_source_config(config_path)
     out_dir = tmp_path / "out_csv"
@@ -1390,7 +1341,9 @@ def test_main_export_source_mode_dispatches(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """main(['export', ...]) dispatches mode: source through the argparse path."""
-    emit_dir = build_source_emit(tmp_path / "emit")
+    emit_subdir = tmp_path / "emit"
+    emit_subdir.mkdir()
+    emit_dir = build_source_test_emit(emit_subdir)
     config_path = tmp_path / "config.yaml"
     write_source_config(config_path)
     out_dir = tmp_path / "out_csv"

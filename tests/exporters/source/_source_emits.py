@@ -25,12 +25,30 @@ Where the base-format contract forces a difference from the old fixtures:
   scenario declares the `agent` type its tickets' `assignee_id` names, with
   no rows.
 - A kind carries `presentation_id` iff `presentation_keys` claims it, so
-  `build_source_test_emit`'s `visit` gains a counter claim from 1001.
+  `build_source_test_emit`'s `visit` gains a counter claim from 1001 and
+  `build_windowed_source_test_emit`'s from 2001.
+- Every membership member names a record of a declared kind, so
+  `build_windowed_source_test_emit` declares the `actor` type its team
+  members name, with act001 and act002 created at 50ms.
+- The election emit's mixed-kind member field (`party`, naming a device
+  or an order) is the `order` type's `MEMBERS_PROPERTY` (whose member
+  field may name two kinds) in place of the old `watchers` collection.
+- The value-election events emit's `tags` collection (element `weight`)
+  is the `widget` type's `MEMBERS_PROPERTY`.
+- The election emit's `order` type carries the same `slice_only`, NULL
+  booking scalars as the scenarios above, so its omitted booking columns
+  draw `slice-only-column-omitted` notices (7 for `order`) where the old
+  fixture drew none; no election test asserts the notice count.
 
 `build_declared_targets_emit` has no `_source_fixtures.py` namesake: it
 carries the any-kind references (an engine kind's, the only place the
 contract writes them) and member fields whose declared targets the claim
 tests of referencing columns read.
+
+The value-election events emit's two offset constants
+(`_WIDGET_EVENTS_OFFSET_NO_US`, `_WIDGET_EVENTS_OFFSET_WITH_US`) are
+module-private here — no test imports them — where the namesake's were
+public.
 """
 
 from __future__ import annotations
@@ -57,6 +75,8 @@ from _support.sidecar_builder import (
     write_emit,
 )
 
+from fabulexa_forge.incremental.windows import Window
+
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
@@ -66,14 +86,19 @@ if TYPE_CHECKING:
 
 MS = 1_000_000  # one "tick" — 1 millisecond in sim-time nanoseconds.
 
+DAY_NS = 86_400 * 1_000_000_000  # one civil day, in sim-time nanoseconds.
+
 MEMBERS_PROPERTY = "booking__free_list"
 """The collection each scenario's membership table is: its owner's
 `booking__free_list` (`membership__<owner>__booking__free_list`)."""
 
-_RUNTIME: dict[str, object] = {
-    "timezone": "UTC",
-    "start_datetime": "2024-01-01T00:00:00+00:00",
-}
+
+def _runtime_anchor(timezone: str) -> dict[str, object]:
+    """The `runtime` anchor block: a 2024-01-01 UTC start in `timezone`."""
+    return {"timezone": timezone, "start_datetime": "2024-01-01T00:00:00+00:00"}
+
+
+_RUNTIME = _runtime_anchor("UTC")
 
 LISTED = OriginDecl("listed", "listed")
 
@@ -204,6 +229,7 @@ def write_source_emit(
     slice_at: int,
     *,
     with_runtime: bool = True,
+    timezone: str = "UTC",
     presentation_keys: Mapping[str, object] | None = None,
 ) -> Path:
     """Write the emit on a trunk sliced at `slice_at`.
@@ -213,7 +239,8 @@ def write_source_emit(
         types: The declared types.
         rows: Table name -> rows.
         slice_at: The trunk's `slice_at`.
-        with_runtime: Whether the sidecar carries the UTC `runtime` anchor.
+        with_runtime: Whether the sidecar carries the `runtime` anchor.
+        timezone: The anchor's timezone.
         presentation_keys: The sidecar `presentation_keys` block, or None for
             none.
 
@@ -222,7 +249,7 @@ def write_source_emit(
     """
     extra: dict[str, object] = {}
     if with_runtime:
-        extra["runtime"] = _RUNTIME
+        extra["runtime"] = _runtime_anchor(timezone)
     if presentation_keys is not None:
         extra["presentation_keys"] = presentation_keys
     write_emit(
@@ -330,6 +357,66 @@ def _visit_row(
     )
 
 
+def _order_row(
+    record_id: str, record_index: int, created: int, amount: float
+) -> dict[str, object]:
+    """One order, never changed after `created`, naming loc001."""
+    return listed_row(
+        record_id,
+        record_index,
+        created,
+        created,
+        {
+            "prop__location_id": "loc001",
+            "ref_index__location_id": 0,
+            "prop__amount": amount,
+        },
+    )
+
+
+def _actor_rows(created: int) -> list[dict[str, object]]:
+    """act001 (consultant, Dr. Lee) and act002 (nurse, Nurse Kim), both
+    created at `created`."""
+    return [
+        listed_row(
+            "act001",
+            0,
+            created,
+            created,
+            {"prop__actor_type": "consultant", "prop__name": "Dr. Lee"},
+        ),
+        listed_row(
+            "act002",
+            1,
+            created,
+            created,
+            {"prop__actor_type": "nurse", "prop__name": "Nurse Kim"},
+        ),
+    ]
+
+
+def _team_row(
+    owner: str,
+    interval: tuple[int, int | None],
+    join_index: int,
+    role_name: str,
+    actor_id: str,
+) -> dict[str, object]:
+    """One visit team row; `interval` is (joined, left or None while open)."""
+    joined, left = interval
+    return membership_row(
+        owner,
+        joined,
+        left,
+        join_index,
+        {
+            "elem__role_name": role_name,
+            "member__actor__kind": "actor",
+            "member__actor__id": actor_id,
+        },
+    )
+
+
 def build_source_test_emit(tmp_path: Path, with_runtime: bool = True) -> Path:
     """Build the spanning source-mode test emit.
 
@@ -391,34 +478,9 @@ def build_source_test_emit(tmp_path: Path, with_runtime: bool = True) -> Path:
             ),
         ],
         "records__order": [
-            listed_row(
-                "ord001",
-                0,
-                60 * MS,
-                60 * MS,
-                {
-                    "prop__location_id": "loc001",
-                    "ref_index__location_id": 0,
-                    "prop__amount": 250.5,
-                },
-            ),
+            _order_row("ord001", 0, 60 * MS, 250.5),
         ],
-        "records__actor": [
-            listed_row(
-                "act001",
-                0,
-                70 * MS,
-                70 * MS,
-                {"prop__actor_type": "consultant", "prop__name": "Dr. Lee"},
-            ),
-            listed_row(
-                "act002",
-                1,
-                70 * MS,
-                70 * MS,
-                {"prop__actor_type": "nurse", "prop__name": "Nurse Kim"},
-            ),
-        ],
+        "records__actor": _actor_rows(70 * MS),
         "history": [
             *_status_history(
                 "visit",
@@ -433,28 +495,8 @@ def build_source_test_emit(tmp_path: Path, with_runtime: bool = True) -> Path:
             history_row("shift", "sh001", "status", 80 * MS, "closed"),
         ],
         members_table("visit"): [
-            membership_row(
-                "v001",
-                100 * MS,
-                150 * MS,
-                0,
-                {
-                    "elem__role_name": "lead",
-                    "member__actor__kind": "actor",
-                    "member__actor__id": "act001",
-                },
-            ),
-            membership_row(
-                "v001",
-                160 * MS,
-                None,
-                1,
-                {
-                    "elem__role_name": "support",
-                    "member__actor__kind": "actor",
-                    "member__actor__id": "act002",
-                },
-            ),
+            _team_row("v001", (100 * MS, 150 * MS), 0, "lead", "act001"),
+            _team_row("v001", (160 * MS, None), 1, "support", "act002"),
         ],
     }
     return write_source_emit(
@@ -479,6 +521,168 @@ def build_empty_source_emit(tmp_path: Path) -> Path:
         tmp_path (the emit directory).
     """
     return write_source_emit(tmp_path, (_LOCATION,), {}, 100 * MS)
+
+
+# ---------------------------------------------------------------------------
+# Windowed and day-scale scenarios
+# ---------------------------------------------------------------------------
+
+
+def windowed_test_windows() -> tuple[Window, Window, Window]:
+    """The three sim-time windows `build_windowed_source_test_emit`'s activity
+    is split across: [0, 100ms), [100ms, 200ms), [200ms, 300ms).
+    """
+    return (
+        Window(index=0, start_ns=0, end_ns=100 * MS, label="w00000"),
+        Window(index=1, start_ns=100 * MS, end_ns=200 * MS, label="w00001"),
+        Window(index=2, start_ns=200 * MS, end_ns=300 * MS, label="w00002"),
+    )
+
+
+def build_windowed_source_test_emit(tmp_path: Path) -> Path:
+    """Build a source-mode test emit spanning the three `windowed_test_windows`,
+    sliced at 300ms.
+
+    Scenario, one tracked type, one untracked referencing type, one plain
+    untracked type, plus a junction, activity split across all three
+    windows:
+      - visit (tracked -> `state`; `presentation_id` 2001 + record_index):
+          v001 created in w0 (50ms), status 'closed' in w1 (120ms) ('c' then
+          'u'); v002 created in w1 (150ms), deactivated in w2 (250ms) ('c'
+          then 'd'); v003 created in w2 (220ms) only ('c').
+      - order (untracked -> `state`): one row's last_mutation_sim_time
+          lands in each window (ord001 60ms, ord002 130ms, ord003 240ms),
+          each naming loc001.
+      - location (untracked -> `state`): always a full snapshot regardless
+          of window; loc001 created at 50ms, loc002 created at 150ms and
+          deactivated at 220ms.
+      - actor: act001 and act002, created at 50ms — the team's members.
+      - visit's `MEMBERS_PROPERTY` (the team, extract-on-change): v001's
+          `lead` act001 joins in w0 (60ms) and leaves in w1 (130ms); v002's
+          `support` act001 joins in w0 (60ms) and never leaves; v003's
+          `temp` act002 joins and leaves within w2 (220ms, 260ms).
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    rows = {
+        "records__visit": [
+            listed_row(
+                "v001",
+                0,
+                50 * MS,
+                120 * MS,
+                {"prop__status": "closed", "prop__priority": 1},
+                presentation_id=2001,
+                booking=True,
+            ),
+            listed_row(
+                "v002",
+                1,
+                150 * MS,
+                250 * MS,
+                {"prop__status": "open", "prop__priority": 3},
+                deactivated_at=250 * MS,
+                presentation_id=2002,
+                booking=True,
+            ),
+            listed_row(
+                "v003",
+                2,
+                220 * MS,
+                220 * MS,
+                {"prop__status": "pending", "prop__priority": 9},
+                presentation_id=2003,
+                booking=True,
+            ),
+        ],
+        "records__order": [
+            _order_row("ord001", 0, 60 * MS, 100.0),
+            _order_row("ord002", 1, 130 * MS, 200.0),
+            _order_row("ord003", 2, 240 * MS, 300.0),
+        ],
+        "records__location": [
+            listed_row(
+                "loc001",
+                0,
+                50 * MS,
+                50 * MS,
+                {"prop__name": "Ward A", "prop__region": "North"},
+            ),
+            listed_row(
+                "loc002",
+                1,
+                150 * MS,
+                220 * MS,
+                {"prop__name": "Ward B", "prop__region": "South"},
+                deactivated_at=220 * MS,
+            ),
+        ],
+        "records__actor": _actor_rows(50 * MS),
+        "history": [
+            *_status_history(
+                "visit",
+                (
+                    ("v001", 50 * MS, "open", 1),
+                    ("v002", 150 * MS, "open", 3),
+                    ("v003", 220 * MS, "pending", 9),
+                ),
+            ),
+            history_row("visit", "v001", "status", 120 * MS, "closed"),
+        ],
+        members_table("visit"): [
+            _team_row("v001", (60 * MS, 130 * MS), 0, "lead", "act001"),
+            _team_row("v003", (220 * MS, 260 * MS), 0, "temp", "act002"),
+            _team_row("v002", (60 * MS, None), 0, "support", "act001"),
+        ],
+    }
+    return write_source_emit(
+        tmp_path,
+        (_VISIT, _ORDER, _LOCATION, _ACTOR),
+        rows,
+        300 * MS,
+        presentation_keys={
+            "visit": {
+                "key": partition_key(
+                    key_space("counter", prefix="", width=4, start=2001)
+                )
+            }
+        },
+    )
+
+
+def build_day_scale_source_emit(tmp_path: Path) -> Path:
+    """Build a `mode: source` emit spanning three calendar-day windows.
+
+    One tracked type, `widget` (a `state` table), anchored at
+    2024-01-01T00:00:00 UTC: w001 created day 0 (name 'alpha'), w002 created
+    day 1 ('beta'), w001's name changes day 2 ('alpha2'). `slice_at` sits
+    exactly on the day-3 boundary, so window index 3 is an empty emitted
+    window and index 4 drains.
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    widget = listed_type("widget", (prop("name", "VARCHAR", "tracked"),))
+    rows = {
+        "records__widget": [
+            listed_row("w001", 0, 0, 2 * DAY_NS, {"prop__name": "alpha2"}),
+            listed_row("w002", 1, DAY_NS, DAY_NS, {"prop__name": "beta"}),
+        ],
+        "history": [
+            history_row("widget", "w001", "name", 0, "alpha"),
+            history_row("widget", "w001", "name", 2 * DAY_NS, "alpha2"),
+            history_row("widget", "w002", "name", DAY_NS, "beta"),
+        ],
+    }
+    return write_source_emit(tmp_path, (widget,), rows, 3 * DAY_NS)
 
 
 # ---------------------------------------------------------------------------
@@ -1336,3 +1540,333 @@ def build_null_audited_emit(tmp_path: Path) -> Path:
         ],
     }
     return write_source_emit(tmp_path, (_GUEST,), rows, 100 * MS)
+
+
+# ---------------------------------------------------------------------------
+# Key-election scenario
+# ---------------------------------------------------------------------------
+
+
+def _election_order_row(
+    record_id: str,
+    record_index: int,
+    presentation_id: str,
+    device: tuple[str, int],
+) -> dict[str, object]:
+    """One order created at 20ms; `device` is (record_id, record_index)."""
+    return listed_row(
+        record_id,
+        record_index,
+        20 * MS,
+        20 * MS,
+        {"prop__device_id": device[0], "ref_index__device_id": device[1]},
+        presentation_id=presentation_id,
+        booking=True,
+    )
+
+
+def _party_row(owner: str, member: tuple[str, str]) -> dict[str, object]:
+    """One open `party` row joined at 25ms; `member` is (kind, record_id)."""
+    return membership_row(
+        owner,
+        25 * MS,
+        None,
+        0,
+        {"member__party__kind": member[0], "member__party__id": member[1]},
+    )
+
+
+def build_source_election_emit(tmp_path: Path) -> Path:
+    """Build the key-election render/engine test emit, sliced at 50ms: a
+    tracked type (`device`, one `state` table), an untracked type referencing
+    it (`order`, one `state` table), and `order`'s `MEMBERS_PROPERTY` (a
+    junction) whose member field `party` admits both kinds. Both types carry
+    a counter `presentation_keys` claim (`DEV_` / `ORD_`, width 3, from 1).
+
+    - device (constant `device_type`, tracked `status` 'open' from 10ms):
+        dev_day (active, presentation_id 'DAY_001'), dev_night
+        (presentation_id 'NIGHT_001', deactivated at 40ms — its own
+        event-log export renders a 'd' event, exercising the
+        identity-populated-on-d-rows case).
+    - order (created at 20ms): ord_a ('ORD_001') references dev_day, ord_b
+        ('ORD_002') references dev_night — `prop__device_id`'s edge resolves
+        ord_b's edge to dev_night's elected value despite dev_night's
+        deactivation (never through device's fold, which device carries
+        independent of this edge).
+    - order's `MEMBERS_PROPERTY` (joined at 25ms, open): ord_a's member is
+        dev_day (kind 'device'), ord_b's is ord_a (kind 'order') — a
+        mixed-kind member field for the `<f>_kind` disambiguator and
+        mixed-column type rule tests.
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    device = listed_type(
+        "device",
+        (
+            prop("device_type", "VARCHAR", "constant"),
+            prop("status", "VARCHAR", "tracked"),
+        ),
+        presentation_id_type="VARCHAR",
+    )
+    order = listed_type(
+        "order",
+        reference_columns(
+            "device_id", "device", history_tracked=False, temporal_class="constant"
+        ),
+        members=member_columns("party", ("device", "order")),
+        presentation_id_type="VARCHAR",
+    )
+    rows = {
+        "records__device": [
+            listed_row(
+                "dev_day",
+                0,
+                10 * MS,
+                10 * MS,
+                {"prop__device_type": "day", "prop__status": "open"},
+                presentation_id="DAY_001",
+            ),
+            listed_row(
+                "dev_night",
+                1,
+                10 * MS,
+                40 * MS,
+                {"prop__device_type": "night", "prop__status": "open"},
+                deactivated_at=40 * MS,
+                presentation_id="NIGHT_001",
+            ),
+        ],
+        "records__order": [
+            _election_order_row("ord_a", 0, "ORD_001", ("dev_day", 0)),
+            _election_order_row("ord_b", 1, "ORD_002", ("dev_night", 1)),
+        ],
+        "history": [
+            history_row("device", record_id, "status", 10 * MS, "open")
+            for record_id in ("dev_day", "dev_night")
+        ],
+        members_table("order"): [
+            _party_row("ord_a", ("device", "dev_day")),
+            _party_row("ord_b", ("order", "ord_a")),
+        ],
+    }
+    return write_source_emit(
+        tmp_path,
+        (device, order),
+        rows,
+        50 * MS,
+        presentation_keys={
+            kind: {
+                "key": partition_key(
+                    key_space("counter", prefix=prefix, width=3, start=1)
+                )
+            }
+            for kind, prefix in (("device", "DEV_"), ("order", "ORD_"))
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# Value-rendering election scenarios
+# ---------------------------------------------------------------------------
+
+_VALUE_ELECTION_WIDGET_OFFSET_NS = 5 * 3600 * MS
+"""`prop__requested_offset_ns` is set to the same raw ns offset as
+`created_sim_time` (`instant` renders identically to a structural instant of
+the same value)."""
+
+
+def build_value_election_source_emit(tmp_path: Path) -> Path:
+    """Build the value-rendering-election render fixture, sliced at 100ms:
+    one `widget` type, one row (w001, created at
+    `_VALUE_ELECTION_WIDGET_OFFSET_NS`), carrying one constant payload column
+    per election kind — `error_rate` 12.3456 (`decimal`),
+    `requested_offset_ns` (`instant`), `opened_at` '2024-02-01'
+    (`date_parse`), `context` `{"discount_pct": 0.125, "note": "vip"}`
+    (`json_precision`) — alongside the structural `created_sim_time` the
+    `instant` election's identical-value comparison needs.
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    widget = listed_type(
+        "widget",
+        (
+            prop("error_rate", "DOUBLE", "constant"),
+            prop("requested_offset_ns", "BIGINT", "constant"),
+            prop("opened_at", "VARCHAR", "constant"),
+            prop("context", "VARCHAR", "constant"),
+        ),
+    )
+    rows = {
+        "records__widget": [
+            listed_row(
+                "w001",
+                0,
+                _VALUE_ELECTION_WIDGET_OFFSET_NS,
+                _VALUE_ELECTION_WIDGET_OFFSET_NS,
+                {
+                    "prop__error_rate": 12.3456,
+                    "prop__requested_offset_ns": _VALUE_ELECTION_WIDGET_OFFSET_NS,
+                    "prop__opened_at": "2024-02-01",
+                    "prop__context": '{"discount_pct": 0.125, "note": "vip"}',
+                },
+            ),
+        ],
+    }
+    return write_source_emit(tmp_path, (widget,), rows, 100 * MS)
+
+
+_WIDGET_EVENTS_OFFSET_NO_US = 5 * 3600 * 1_000_000_000
+"""`prop__offset_ns`'s creation-time raw value: an exact-second offset (5
+hours in ns, zero microseconds — the naive-TIMESTAMP pin's omitted-µs
+branch)."""
+
+_WIDGET_EVENTS_OFFSET_WITH_US = _WIDGET_EVENTS_OFFSET_NO_US + 500_000
+"""`prop__offset_ns`'s update-time raw value: 500 microseconds (500,000 ns)
+past the creation offset (the naive-TIMESTAMP pin's shown-µs branch). Both
+land at UTC midnight in `America/New_York` (§
+`build_value_election_events_emit`), so every elected instant rendering has
+a fixed, hand-checkable pinned text."""
+
+
+def _widget_events_row(
+    record_id: str,
+    record_index: int,
+    last_mutation: int,
+    values: tuple[str, float, str, str, int],
+) -> dict[str, object]:
+    """One widget created at 100ms; `values` is (widget_type, amount,
+    payload, opened_at, offset_ns)."""
+    widget_type, amount, payload, opened_at, offset_ns = values
+    return listed_row(
+        record_id,
+        record_index,
+        100 * MS,
+        last_mutation,
+        {
+            "prop__widget_type": widget_type,
+            "prop__amount": amount,
+            "prop__payload": payload,
+            "prop__opened_at": opened_at,
+            "prop__offset_ns": offset_ns,
+        },
+        booking=True,
+    )
+
+
+def build_value_election_events_emit(tmp_path: Path) -> Path:
+    """Build the event-log reach fixture (doc § Event-log and after-image
+    reach), sliced at 300ms: one `widget` type, with a constant
+    `widget_type` property (safe/risky), carrying one tracked payload column
+    per election kind, plus its `MEMBERS_PROPERTY` (the tags, element
+    `weight`) for the `elem__<f>` reach test.
+
+    - amount (DOUBLE, `decimal`): w001 created@100ms 12.3456,
+        updated@150ms 45.6789 (a real change), updated@200ms 45.6791 (a
+        second raw change rounding to the SAME decimal(6,3) text as the
+        prior value, "45.679" — the invariance fixture: an "equal-looking"
+        `u` pair over a genuine raw change).
+    - payload (VARCHAR JSON, `json_precision`): w001 created@100ms
+        `{"pct": 0.125, "note": "x"}`, updated@150ms
+        `{"pct": 0.25, "note": "y"}`.
+    - opened_at (VARCHAR, `date_parse` "%Y-%m-%d"): w001 created@100ms
+        "2024-02-01", updated@150ms "2024-03-15".
+    - offset_ns (BIGINT, `instant`): w001 created@100ms
+        `_WIDGET_EVENTS_OFFSET_NO_US`, updated@150ms
+        `_WIDGET_EVENTS_OFFSET_WITH_US`.
+    - w002 (widget_type=risky): created@100ms only, amount=9999.99
+        (overflows a decimal(4,2) election) and payload=`{"pct": "oops"}`
+        (a non-numeric declared leaf) — values a `safe`-selecting `where`
+        never reaches, for the export-time-guard-at-the-log-site tests.
+    - widget's `MEMBERS_PROPERTY`: one still-open row on w001, joined@110ms,
+        `elem__weight`=3.14159 (`decimal`, the junction `elem__<f>` reach
+        test).
+
+    Runtime anchor: UTC start, `America/New_York` zone — a fixed -05:00
+    offset across every used sim_time (no DST straddled).
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    widget = listed_type(
+        "widget",
+        (
+            prop("widget_type", "VARCHAR", "constant"),
+            prop("amount", "DOUBLE", "tracked"),
+            prop("payload", "VARCHAR", "tracked"),
+            prop("opened_at", "VARCHAR", "tracked"),
+            prop("offset_ns", "BIGINT", "tracked"),
+        ),
+        members=({"name": "elem__weight", "type": "DOUBLE"},),
+    )
+    w001_history = (
+        ("amount", 100 * MS, "12.3456"),
+        ("payload", 100 * MS, '{"pct": 0.125, "note": "x"}'),
+        ("opened_at", 100 * MS, "2024-02-01"),
+        ("offset_ns", 100 * MS, str(_WIDGET_EVENTS_OFFSET_NO_US)),
+        ("amount", 150 * MS, "45.6789"),
+        ("payload", 150 * MS, '{"pct": 0.25, "note": "y"}'),
+        ("opened_at", 150 * MS, "2024-03-15"),
+        ("offset_ns", 150 * MS, str(_WIDGET_EVENTS_OFFSET_WITH_US)),
+        ("amount", 200 * MS, "45.6791"),
+    )
+    w002_history = (
+        ("amount", "9999.99"),
+        ("payload", '{"pct": "oops"}'),
+        ("opened_at", "2024-02-01"),
+        ("offset_ns", str(_WIDGET_EVENTS_OFFSET_NO_US)),
+    )
+    rows = {
+        "records__widget": [
+            _widget_events_row(
+                "w001",
+                0,
+                200 * MS,
+                (
+                    "safe",
+                    45.6791,
+                    '{"pct": 0.25, "note": "y"}',
+                    "2024-03-15",
+                    _WIDGET_EVENTS_OFFSET_WITH_US,
+                ),
+            ),
+            _widget_events_row(
+                "w002",
+                1,
+                100 * MS,
+                (
+                    "risky",
+                    9999.99,
+                    '{"pct": "oops"}',
+                    "2024-02-01",
+                    _WIDGET_EVENTS_OFFSET_NO_US,
+                ),
+            ),
+        ],
+        "history": [
+            *(
+                history_row("widget", "w001", name, sim_time, value)
+                for name, sim_time, value in w001_history
+            ),
+            *(
+                history_row("widget", "w002", name, 100 * MS, value)
+                for name, value in w002_history
+            ),
+        ],
+        members_table("widget"): [
+            membership_row("w001", 110 * MS, None, 0, {"elem__weight": 3.14159}),
+        ],
+    }
+    return write_source_emit(
+        tmp_path, (widget,), rows, 300 * MS, timezone="America/New_York"
+    )

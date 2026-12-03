@@ -8,11 +8,18 @@ site.
 Every scenario plans through `build_source_plan` (the plan-time gate under
 test) and renders through `build_event_log_sql`, over
 `build_value_election_events_emit` (one `widget` records kind carrying one
-tracked column per election kind, a constant safe/risky `widget_type`
-tier the scenarios' `where` selects on, plus a `tags` junction for the `elem__<f>` reach test) — the same
+tracked column per election kind, a constant safe/risky `prop__widget_type`
+tier the scenarios' `where` selects on, plus the `widget` type's
+`MEMBERS_PROPERTY` junction for the `elem__<f>` reach test) — the same
 style the phase-4 demo
 (`docs/sprints/value-rendering-elections/demos/phase_4_event_log_reach.py`)
 uses.
+
+`_safe_events` selects through `_SAFE_TABLE_WHERE` (`prop__widget_type`),
+not the bare `widget_type` key it once wrote: shipped row selection
+(doc § Source: row selection) resolves a `where` key only as a full
+records column name, so the bare key raises `SourceWhereColumnUnresolved`.
+The selected tier is unchanged.
 """
 
 from __future__ import annotations
@@ -45,7 +52,7 @@ from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 
 from ._event_log_helpers import changes_of, event_log_rows, row_for
-from ._source_fixtures import build_value_election_events_emit
+from ._source_emits import MEMBERS_PROPERTY, build_value_election_events_emit
 
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import TemporalRender
@@ -112,7 +119,7 @@ _SAFE_TABLE_WHERE: "dict[str, PredicateValue]" = {"prop__widget_type": "safe"}
 def _safe_events(**source_kwargs: object) -> SourceEventsDecl:
     """One `widget_events` log auditing the `safe` tier's records."""
     source = SourceEventSourceDecl(
-        kind="widget", where={"widget_type": "safe"}, **source_kwargs
+        kind="widget", where=_SAFE_TABLE_WHERE, **source_kwargs
     )
     return SourceEventsDecl(name="widget_events", sources=(source,))
 
@@ -435,7 +442,7 @@ class TestInvariance:
     ) -> None:
         """A junction `elem__<f>` election reaches the log's bare audited
         field `<f>` — the junction render's own name strip."""
-        tags_ref = MembershipRef(kind="widget", property="tags")
+        tags_ref = MembershipRef(kind="widget", property=MEMBERS_PROPERTY)
         table = SourceTableDecl(
             name="tags",
             membership=tags_ref,
