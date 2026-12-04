@@ -4,7 +4,7 @@
 #
 # Base format 15. Written for the real-emit check against a fresh published
 # emit of composite d03cd379 (world security-logs); every count below was
-# queried on that emit.
+# queried on that emit, and holds on the re-pinned emit of composite 5f64ab82.
 #
 # Base mode reconstructs one flat table per kind at the tape's end: every
 # tracked property carries its LATEST history value. No row filtering, no
@@ -206,5 +206,7 @@ base:
           destination_chosen, firewall_evaluated, account_presented,
           auth_rejected, session_opened.
         prop__context: >-
-          Raw JSON detail; carries bytes_transferred on session_opened
-          events, '{}' otherwise.
+          Raw JSON detail; carries stage and bytes_transferred on
+          session_opened events, stage on auth_rejected events, '{}'
+          otherwise. stage is the recording lifecycle state: attempt_rejected,
+          staging and moving occur only on the approach_* lifecycles.

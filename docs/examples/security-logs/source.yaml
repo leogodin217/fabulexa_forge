@@ -4,7 +4,7 @@
 #
 # Base format 15. Written for the real-emit check against a fresh published
 # emit of composite d03cd379 (world security-logs); every count below was
-# queried on that emit.
+# queried on that emit, and holds on the re-pinned emit of composite 5f64ab82.
 #
 # Source mode declares its own output shape (docs/architecture/source.md):
 # each `tables[]` entry is a state table (current state, one row per record)
@@ -50,6 +50,10 @@
 #              victim_account are generator ground truth) and
 #              elem__pick_index (0 on every row).
 #            Ground truth stays in the base export, deliberately.
+#            KNOWN LEAK (from composite 5f64ab82): security_events.details
+#            carries the recording lifecycle state as `stage`, and
+#            attempt_rejected / staging / moving occur only on the approach_*
+#            lifecycles. No source-mode surface drops one JSON key.
 #   FAITHFUL deactivated_at is NULL on every host / account / rule, but not on
 #            servers: metrics01..03 are soft-deleted mid-run. Do not "fix"
 #            the sparse column. engine__pairing (0 rows; the world declares
@@ -195,8 +199,9 @@ source:
           attempt), auth_rejected (a failed authentication), session_opened
           (a session established).
         prop__context: >-
-          Raw JSON detail; carries bytes_transferred on session_opened
-          events, '{}' otherwise.
+          Raw JSON detail; carries stage and bytes_transferred on
+          session_opened events, stage on auth_rejected events, '{}'
+          otherwise.
 
     # --- polymorphic event -> entity link ---
     - name: event_entities

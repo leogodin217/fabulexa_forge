@@ -3,7 +3,8 @@
 # `fabulexa-forge export <emit_dir> docs/examples/security-logs/dimensional.yaml <out> --fmt duckdb`
 #
 # Base format 15. Written for the payoff slice against a fresh emit of composite
-# d03cd379 (world security-logs); every count below was queried on that emit.
+# d03cd379 (world security-logs); every count below was queried on that emit,
+# and holds on the re-pinned emit of composite 5f64ab82.
 #
 # A 90-day SIEM corpus: 121 hosts (117 internal, 4 external) run session
 # lifecycles against 42 servers behind a 9-rule firewall. The star is ONE
