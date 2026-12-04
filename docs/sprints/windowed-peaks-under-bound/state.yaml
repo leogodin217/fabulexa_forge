@@ -1,0 +1,39 @@
+sprint: windowed-peaks-under-bound
+parent_branch: base-format-15
+baseline_sha: 9a796edaaefb2b539c0b7a28fdf5bbcb3cf09b38
+started: 2026-12-04
+current_phase: 1
+capabilities:
+  - incremental: [dimensional-windowed-compile-memory, source-event-log-one-horizon]
+  - playback: [source-window-inherits-one-horizon]
+gates:
+  tests:
+    # READ EVERY GATE BEFORE ANY COMMIT: the command's own exit code (make's,
+    # never a trailing echo's) and, for pytest runs, the final summary line.
+    # Non-zero exit, XPASS(strict), a stale-id collection error, or any
+    # failed/error count is red; nothing is committed on red, fixes included. A
+    # fix commits only after a fresh gate run on the fixed tree reads green.
+    # Record make check's summary line in the phase report.
+    #
+    # Heavy runs go through composite control2's plain gate script (memory is
+    # shared with composite's sessions). Never flock the lock files directly.
+    # Real-emit runs (sampler, isolation, re-measure) use `gate --exclusive`
+    # per invocation (spec § Operating rules); they are phase work, not gates.
+    # Pre-commit and few-file pytest need no gate.
+    #
+    # 1. The windowed surfaces: the horizon acceptance suite and driver
+    #    (tests/incremental), the recipe corpora, both modes' exporter tests and
+    #    the shaped playback head that shares the compiles.
+    - "~/.claude/handoffs/control2/gate uv run pytest tests/incremental tests/recipes tests/exporters/dimensional tests/exporters/source tests/playback -q -p no:randomly"
+    # 2. make check = lint + mypy strict over src + the whole suite with the
+    #    port ledger in force: exactly CI's "lint + typecheck + test" job.
+    - "~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: pending
+    name: "Dimensional horizon compile — diagnose, then remove the construct"
+    demo: "docs/sprints/windowed-peaks-under-bound/demos/phase_1_dimensional_horizon.py"
+  2:
+    status: pending
+    name: "Source event log at one horizon, and the retirement re-measure"
+    demo: "docs/sprints/windowed-peaks-under-bound/demos/phase_2_source_one_horizon.py"
