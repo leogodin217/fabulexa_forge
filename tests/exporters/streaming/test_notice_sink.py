@@ -21,6 +21,7 @@ from fabulexa_forge.exporters.streaming.driver import stream_export
 from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.exporters.streaming.mixer.scheduler import (
     Transport,
+    fill_buffers,
     seed_mixer_run,
 )
 from fabulexa_forge.reader.emit import open_emit
@@ -160,9 +161,11 @@ def test_seed_mixer_run_threads_notice_sink(
     with open_emit(emit_dir) as emit:
         anchor = make_anchor()
         transport = Transport(playing=False, speed=1.0)
-        buffers, _control, _frontier = seed_mixer_run(
+        feed, buffers, _control, _frontier = seed_mixer_run(
             emit, config, anchor, transport, discard_notice_sink
         )
+        assert all(not buffer for buffer in buffers.values())
+        fill_buffers(feed, buffers, 2**63 - 1)
 
     assert [e.op for e in buffers["widgets"]] == ["c"]
 

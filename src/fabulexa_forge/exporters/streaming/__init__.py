@@ -23,8 +23,10 @@ Public surface:
     TopicDials          — per-topic operator controls (mixer)
     ControlState        — full mutable operator state (mixer)
     FrontierState       — evolving frontier / edge state (mixer)
-    advance             — pure per-tick advance (mixer)
-    seed_mixer_run      — drain the engine once and build the initial mixer state
+    MixerFeed           — the engine's merged events with one event of lookahead (mixer)
+    fill_buffers        — move feed events up to a time into their buffers (mixer)
+    advance             — per-tick advance: fill to the frontier, then release (mixer)
+    seed_mixer_run      — prime the feed and build the initial mixer state
     schedule_releases   — async driver loop: advance every tick, drain to completion
 """
 
@@ -45,9 +47,11 @@ from fabulexa_forge.exporters.streaming.kafka_sink import (
 from fabulexa_forge.exporters.streaming.mixer import (
     ControlState,
     FrontierState,
+    MixerFeed,
     TopicDials,
     Transport,
     advance,
+    fill_buffers,
     schedule_releases,
     seed_mixer_run,
 )
@@ -65,6 +69,7 @@ from fabulexa_forge.exporters.streaming.types import StreamEvent, StreamOutcome
 __all__ = [
     "ControlState",
     "FrontierState",
+    "MixerFeed",
     "ResolvedClock",
     "StreamEvent",
     "StreamOutcome",
@@ -73,6 +78,7 @@ __all__ = [
     "advance",
     "build_debezium_value_schema",
     "encode_pinned",
+    "fill_buffers",
     "generate_stream_init_config",
     "iter_stream_events",
     "membership_route_attributes",

@@ -11,22 +11,53 @@ Covers:
 - MixerExtraUnavailable: FastAPI not importable -> exit 1 with the install hint
 - --join happy path: 'fact:dim' parses to ('fact', 'dim') through main()
 - Happy path: serve_mixer patched to a no-op coroutine, exit 0
+- --consumer's gating set (_nonempty_mixer_topics): empty topics excluded,
+  non-empty included, the pass stops once every topic is seen
+- A serve-startup error still closes the feed before the emit
 """
 
 from __future__ import annotations
 
+import inspect
 import sys
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
 import pytest
 import yaml
+from _support.notices import discard_notice_sink
 from _support.sidecar_builder import enum_options, identity_column
 
+from exporters.streaming._golden_scenarios import (
+    EMPTY_TOPIC,
+    build_golden_emit,
+    scenario_config,
+)
 from exporters.streaming._helpers import write_positional_emit
-from fabulexa_forge.cli import _parse_join_flag, cmd_mixer, main
+from exporters.streaming.test_mixer_golden import MIXER_SCENARIO
+from fabulexa_forge.anchor import resolve_effective_anchor
+from fabulexa_forge.cli import (
+    _nonempty_mixer_topics,
+    _parse_join_flag,
+    cmd_mixer,
+    main,
+)
 from fabulexa_forge.errors import KafkaConsumeError, KafkaDeliveryError
+from fabulexa_forge.exporters.streaming.engine import (
+    build_topic_set,
+    iter_stream_events,
+)
+from fabulexa_forge.reader import open_emit
+
+if TYPE_CHECKING:
+    from collections.abc import Generator, Iterator
+
+    from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.config.models import StreamConfig
+    from fabulexa_forge.exporters.streaming.types import StreamEvent
+    from fabulexa_forge.reader.emit import Emit
 
 # ---------------------------------------------------------------------------
 # Emit / config builder helpers
@@ -1164,3 +1195,136 @@ def test_mixer_extra_unavailable_exits_1_with_install_hint(
     captured = capsys.readouterr()
     assert "ERROR" in captured.err
     assert "fabulexa-export[mixer]" in captured.err
+
+
+# ---------------------------------------------------------------------------
+# --consumer's gating set: _nonempty_mixer_topics
+# ---------------------------------------------------------------------------
+
+
+def _golden_topics(
+    tmp_path: Path, scenario: str
+) -> tuple[Emit, StreamConfig, EffectiveAnchor, tuple[str, ...], ExitStack]:
+    """Open the golden emit under `scenario`'s config; the returned stack closes it."""
+    stack = ExitStack()
+    emit = stack.enter_context(open_emit(build_golden_emit(tmp_path)))
+    config = scenario_config(scenario)
+    anchor = resolve_effective_anchor(emit.sidecar.runtime(), config.rebase, None, None)
+    assert anchor is not None
+    return emit, config, anchor, build_topic_set(config), stack
+
+
+def test_nonempty_mixer_topics_excludes_a_declared_topic_with_no_events(
+    tmp_path: Path,
+) -> None:
+    """A declared topic no event routes to is not in the consumer's gating set."""
+    scenario, empty_topic = EMPTY_TOPIC
+    emit, config, anchor, topic_set, stack = _golden_topics(tmp_path, scenario)
+    with stack:
+        nonempty = _nonempty_mixer_topics(emit, config, anchor, topic_set)
+    assert empty_topic in topic_set
+    assert nonempty == tuple(t for t in topic_set if t != empty_topic)
+
+
+def test_nonempty_mixer_topics_includes_every_topic_with_events(
+    tmp_path: Path,
+) -> None:
+    """Every topic that carries an event is in the gating set, in topic-set order."""
+    emit, config, anchor, topic_set, stack = _golden_topics(tmp_path, MIXER_SCENARIO)
+    with stack:
+        routed = {
+            e.topic
+            for e in iter_stream_events(emit, config, anchor, discard_notice_sink)
+        }
+        nonempty = _nonempty_mixer_topics(emit, config, anchor, topic_set)
+    assert routed == set(topic_set)
+    assert nonempty == topic_set
+
+
+def test_nonempty_mixer_topics_stops_once_every_topic_is_seen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gating pass pulls events only until every topic has been seen, then
+    closes the engine's iterator."""
+    import fabulexa_forge.exporters.streaming.engine as engine_mod
+
+    emit, config, anchor, topic_set, stack = _golden_topics(tmp_path, MIXER_SCENARIO)
+    pulled: list[StreamEvent] = []
+    engines: list[Generator[StreamEvent, None, None]] = []
+
+    def _counting(*args: Any) -> Generator[StreamEvent, None, None]:
+        def _pull(events: Iterator[StreamEvent]) -> Generator[StreamEvent, None, None]:
+            for event in events:
+                pulled.append(event)
+                yield event
+
+        engines.append(_pull(iter_stream_events(*args)))
+        return engines[-1]
+
+    with stack:
+        every = list(iter_stream_events(emit, config, anchor, discard_notice_sink))
+        monkeypatch.setattr(engine_mod, "iter_stream_events", _counting)
+        _nonempty_mixer_topics(emit, config, anchor, topic_set)
+    last_new = max(
+        next(i for i, e in enumerate(every) if e.topic == t) for t in topic_set
+    )
+    assert last_new + 1 < len(every)
+    assert pulled == every[: last_new + 1]
+    assert inspect.getgeneratorstate(engines[0]) == inspect.GEN_CLOSED
+
+
+# ---------------------------------------------------------------------------
+# The feed closes before the emit on a serve-startup error
+# ---------------------------------------------------------------------------
+
+
+def test_serve_startup_error_closes_the_feed_before_the_emit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When serve_mixer fails before its lifespan runs (the mixer extra is
+    missing), cmd_mixer still closes the feed, and before the emit."""
+    import fabulexa_forge.cli as cli_mod
+    import fabulexa_forge.exporters.streaming.engine as engine_mod
+
+    emit_dir = _build_minimal_emit(tmp_path)
+    config_path = tmp_path / "config.yaml"
+    _write_stream_config(config_path)
+    closed: list[str] = []
+
+    def _logged_engine(*args: Any) -> Generator[StreamEvent, None, None]:
+        def _logged(
+            events: Iterator[StreamEvent],
+        ) -> Generator[StreamEvent, None, None]:
+            try:
+                yield from events
+            finally:
+                closed.append("feed")
+
+        return _logged(iter_stream_events(*args))
+
+    @contextmanager
+    def _logged_open_emit(path: Path) -> Iterator[Emit]:
+        with open_emit(path) as emit:
+            yield emit
+        closed.append("emit")
+
+    monkeypatch.setattr(engine_mod, "iter_stream_events", _logged_engine)
+    monkeypatch.setattr(cli_mod, "open_emit", _logged_open_emit)
+    monkeypatch.setitem(sys.modules, "fastapi", None)
+
+    code = cmd_mixer(
+        emit_dir=emit_dir,
+        config_path=config_path,
+        fmt="jsonl",
+        cli_base_date=None,
+        cli_timezone=None,
+        cli_speed=1.0,
+        cli_playing=False,
+        cli_tick_seconds=0.05,
+        cli_bootstrap_servers="localhost:9092",
+        host="127.0.0.1",
+        port=8765,
+    )
+
+    assert code == 1
+    assert closed == ["feed", "emit"]

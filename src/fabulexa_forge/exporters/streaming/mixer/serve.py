@@ -90,14 +90,17 @@ async def serve_mixer(
     composes [kafka], resolves both) rather than KafkaClientUnavailable. Then
     opens a KafkaSink, builds the app over `state`, and runs uvicorn on host:port
     with a lifespan that (startup) stamps the play origin when launched playing
-    and starts the schedule_releases task with sink=KafkaSink.deliver,
+    and starts the schedule_releases task over state.feed with sink=KafkaSink.deliver,
     sleep=asyncio.sleep, monotonic=state.monotonic, tick_seconds=tick_seconds;
-    and (shutdown) cancels the task and awaits KafkaSink.aclose(). The release
-    task carries a done-callback that, on a non-cancelled exception, flips
-    uvicorn's should_exit to begin shutdown. After server.serve() returns
-    (interrupt, drain, or task failure), serve_mixer re-raises a non-cancelled
-    task exception so cmd_mixer's funnel maps it to exit 1; a cancelled
-    (interrupt) or cleanly-returned (drain) task leaves no exception.
+    and (shutdown) cancels the task, closes the feed (MixerFeed.close) so its
+    cursors are released before the caller closes the emit, and awaits
+    KafkaSink.aclose(). The release task carries a done-callback that, on a
+    non-cancelled exception — including a RunDatabaseError or ExportError raised by
+    a fill from the feed — flips uvicorn's should_exit to begin shutdown. After
+    server.serve() returns (interrupt, drain, or task failure), serve_mixer
+    re-raises a non-cancelled task exception so cmd_mixer's funnel maps it to
+    exit 1; a cancelled (interrupt) or cleanly-returned (drain) task leaves no
+    exception.
 
     When consumer_launch is not None and state.consumer is not None, opens a
     KafkaSource after the sink, starts a second run_consumer task under the same
@@ -107,7 +110,8 @@ async def serve_mixer(
     aclose()s the already-open sink.
 
     Args:
-        state: The shared mutable run state.
+        state: The shared mutable run state; its emit must stay open until
+            serve_mixer returns.
         render_value: Serialise a StreamEvent to bytes for Kafka delivery.
         bootstrap_servers: Kafka bootstrap servers connection string.
         topic_set: The routed topic names the sink creates and publishes to.
@@ -125,6 +129,8 @@ async def serve_mixer(
         KafkaDeliveryError: topic creation, delivery, or flush fails.
         KafkaConsumeError: consumer poll or offset read fails.
         OSError: the server cannot bind host:port.
+        RunDatabaseError: a fill's batch read failed during serving.
+        ExportError: the engine's merge raised during a fill (ElectedKeyDuplicate).
     """
     _probe_mixer_extra()
 
@@ -174,6 +180,7 @@ async def serve_mixer(
 
         release_task: asyncio.Task[None] = asyncio.ensure_future(
             schedule_releases(
+                feed=state.feed,
                 buffers=state.buffers,
                 control=state.control,
                 frontier=state.frontier,
@@ -210,6 +217,9 @@ async def serve_mixer(
             await release_task
         except (asyncio.CancelledError, Exception):
             pass
+
+        # The release task has ended: release the feed's cursors before the emit closes.
+        state.feed.close()
 
         if consumer_task is not None:
             consumer_task.cancel()

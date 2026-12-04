@@ -330,10 +330,15 @@ class MixerFeed:
     """A single-pass reader over the engine's merged events with one event of
     lookahead, mutated in place by fill_buffers."""
 
-    events: "Iterator[StreamEvent]"
-    """The engine's merged iterator (global seq order)."""
+    events: "Generator[StreamEvent, None, None]"
+    """The engine's merged events (global seq order), delegated through a
+    generator so that close() reaches the engine's iterator."""
     head: "StreamEvent | None"
     """The next unread event, or None once the engine is exhausted."""
+
+    def close(self) -> None:
+        """Close the events generator, releasing the engine's cursors.
+        Idempotent (sprint decision F5, for the pending doc)."""
 
 
 def fill_buffers(
@@ -420,10 +425,10 @@ async def schedule_releases(
 
 `MixerRunState` gains a required field `feed: MixerFeed` (before the defaulted
 `consumer`). `serve_mixer` passes `state.feed` to `schedule_releases` and, at shutdown,
-after the release task has ended or been cancelled, closes the feed's iterator
-(`feed.events.close()` when it has one), so its cursors are released before the emit
-closes. The `mixer` verb in `cli.py` unpacks the four-tuple and builds the state with
-the feed. `MixerFeed` and `fill_buffers` are exported beside `advance` from
+after the release task has ended or been cancelled, calls `feed.close()`, so its
+cursors are released before the emit closes. The `mixer` verb in `cli.py` unpacks the
+four-tuple, builds the state with the feed, and registers `feed.close` on the emit's
+scope after the emit, so the feed closes first on every exit path (sprint decision F5, for the pending doc). `MixerFeed` and `fill_buffers` are exported beside `advance` from
 `exporters.streaming.mixer` and `exporters.streaming`. `derive_meters` is unchanged.
 
 ## Phases
@@ -736,7 +741,7 @@ backlog and buffered count beside the golden's.
 **Steps:** `source → author (test_mixer.py) → migrate (fan-out, 3 files) → author (2 files)`
 
 - *author (test_mixer.py):* every `advance(...)` and `schedule_releases(...)` call takes
-  a feed first (an exhausted feed, `MixerFeed(events=iter(()), head=None)`, where the
+  a feed first (an exhausted feed, `MixerFeed(events=(e for e in ()), head=None)`, where the
   test pre-fills its buffers, which keeps its intent); the seed tests move to the
   feed's contract (empty buffers, primed head) rather than asserting whole-run buffers.
 - *migrate:* `MixerRunState` construction and the serve and CLI call shapes take the

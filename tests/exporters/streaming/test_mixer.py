@@ -1,5 +1,5 @@
-"""Tests for mixer.py: Transport, TopicDials, ControlState, FrontierState, advance,
-seed_mixer_run, schedule_releases."""
+"""Tests for mixer.py: Transport, TopicDials, ControlState, FrontierState, MixerFeed,
+advance, seed_mixer_run, schedule_releases."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.streaming.mixer import (
     ControlState,
     FrontierState,
+    MixerFeed,
     TopicDials,
     Transport,
     advance,
@@ -93,6 +94,16 @@ def make_frontier(
     )
 
 
+def _exhausted_feed() -> MixerFeed:
+    """A feed with no events left, so a test's pre-filled buffers are the whole run."""
+    return MixerFeed(events=(e for e in ()), head=None)
+
+
+def _drain_feed(feed: MixerFeed) -> list[StreamEvent]:
+    """Every event the feed holds, head first, in feed (global seq) order."""
+    return [] if feed.head is None else [feed.head, *feed.events]
+
+
 # ---------------------------------------------------------------------------
 # Dataclass mutability and field round-trips
 # ---------------------------------------------------------------------------
@@ -152,13 +163,16 @@ def test_frontier_state_is_mutable() -> None:
 
 
 def test_phase1_names_importable_from_streaming_package() -> None:
-    """Transport, TopicDials, ControlState, FrontierState, advance import from streaming."""
+    """Transport, TopicDials, ControlState, FrontierState, MixerFeed, fill_buffers,
+    advance import from streaming."""
     from fabulexa_forge.exporters.streaming import (  # noqa: F401
         ControlState,
         FrontierState,
+        MixerFeed,
         TopicDials,
         Transport,
         advance,
+        fill_buffers,
     )
 
 
@@ -173,7 +187,7 @@ def test_advance_launched_paused_returns_empty() -> None:
     control = make_control(playing=False)
     frontier = make_frontier()
 
-    result = advance(buffers, control, frontier, 0.0)
+    result = advance(_exhausted_feed(), buffers, control, frontier, 0.0)
 
     assert result == []
     assert frontier.frontier_sim_time is None
@@ -200,7 +214,9 @@ def test_advance_init_tick_sets_frontier_to_global_min() -> None:
     control = make_control(playing=True, topics=topics)
     frontier = make_frontier(topic_names=["t1", "t2"])
 
-    advance(buffers, control, frontier, 5.0)  # delta discarded on init tick
+    advance(
+        _exhausted_feed(), buffers, control, frontier, 5.0
+    )  # delta discarded on init tick
 
     assert frontier.frontier_sim_time == 100 * _MS
 
@@ -218,7 +234,7 @@ def test_advance_init_tick_sets_edge_to_frontier_minus_lag() -> None:
     control = make_control(playing=True, topics=topics)
     frontier = make_frontier(topic_names=["t1"])
 
-    advance(buffers, control, frontier, 5.0)
+    advance(_exhausted_feed(), buffers, control, frontier, 5.0)
 
     assert frontier.frontier_sim_time == 200 * _MS
     assert frontier.edges["t1"] == 200 * _MS - lag_ns
@@ -230,7 +246,9 @@ def test_advance_init_tick_no_frontier_advance() -> None:
     control = make_control(playing=True, speed=100.0)
     frontier = make_frontier()
 
-    advance(buffers, control, frontier, 999.0)  # large delta, must be discarded
+    advance(
+        _exhausted_feed(), buffers, control, frontier, 999.0
+    )  # large delta, must be discarded
 
     assert frontier.frontier_sim_time == 100 * _MS
 
@@ -250,7 +268,7 @@ def test_advance_init_tick_all_empty_returns_empty_and_leaves_none() -> None:
     control = make_control(playing=True, topics=topics)
     frontier = make_frontier(topic_names=["t1", "t2"])
 
-    result = advance(buffers, control, frontier, 0.0)
+    result = advance(_exhausted_feed(), buffers, control, frontier, 0.0)
 
     assert result == []
     assert frontier.frontier_sim_time is None
@@ -276,7 +294,7 @@ def test_advance_init_tick_lag0_releases_only_global_min_match() -> None:
     control = make_control(playing=True, topics=topics)
     frontier = make_frontier(topic_names=["t1", "t2"])
 
-    released = advance(buffers, control, frontier, 0.0)
+    released = advance(_exhausted_feed(), buffers, control, frontier, 0.0)
 
     # t1 matches global min (100ms) → released; t2 (200ms) > frontier → not released
     assert len(released) == 1
@@ -297,7 +315,7 @@ def test_advance_init_tick_lag_positive_releases_nothing() -> None:
     control = make_control(playing=True, topics=topics)
     frontier = make_frontier(topic_names=["t1"])
 
-    released = advance(buffers, control, frontier, 0.0)
+    released = advance(_exhausted_feed(), buffers, control, frontier, 0.0)
 
     # edge = frontier - 100ms = 0 (init tick); t1's event at 100ms > 0 → not released
     assert released == []
@@ -315,10 +333,10 @@ def test_advance_subsequent_tick_frontier_advances() -> None:
     buffers = {"t1": deque([make_event(1, 0, "t1")])}
     control = make_control(playing=True, speed=1.0)
     frontier = make_frontier()
-    advance(buffers, control, frontier, 0.0)
+    advance(_exhausted_feed(), buffers, control, frontier, 0.0)
 
     # Now frontier == 0; empty buffer; subsequent tick with delta = 1.0s
-    advance(buffers, control, frontier, 1.0)
+    advance(_exhausted_feed(), buffers, control, frontier, 1.0)
     assert frontier.frontier_sim_time == int(1.0 * 1.0 * 1e9)
 
 
@@ -328,11 +346,13 @@ def test_advance_subsequent_tick_edge_advances_with_rate() -> None:
     buffers = {"t1": deque([make_event(1, init_time, "t1")])}
     control = make_control(playing=True, speed=1.0)
     frontier = make_frontier()
-    advance(buffers, control, frontier, 0.0)  # init tick; releases event at t=0
+    advance(
+        _exhausted_feed(), buffers, control, frontier, 0.0
+    )  # init tick; releases event at t=0
 
     # Subsequent tick: speed=1, delta=1s → delta_frontier = 1e9 ns
     # rate=1.0, so edge_advance = 1e9 ns; ceiling = 1e9 - 0 lag = 1e9
-    advance(buffers, control, frontier, 1.0)
+    advance(_exhausted_feed(), buffers, control, frontier, 1.0)
     assert frontier.edges["t1"] == 1 * _SEC
 
 
@@ -342,11 +362,13 @@ def test_advance_subsequent_tick_zero_delta_no_release() -> None:
     control = make_control(playing=True, speed=1.0)
     frontier = make_frontier()
     advance(
-        buffers, control, frontier, 0.0
+        _exhausted_feed(), buffers, control, frontier, 0.0
     )  # init tick; event at 1s > frontier 0 → not released
 
     prev_frontier = frontier.frontier_sim_time
-    result = advance(buffers, control, frontier, 0.0)  # zero delta playing tick
+    result = advance(
+        _exhausted_feed(), buffers, control, frontier, 0.0
+    )  # zero delta playing tick
     assert result == []
     assert frontier.frontier_sim_time == prev_frontier
 
@@ -375,7 +397,7 @@ def test_advance_lag_trails_frontier_invariant() -> None:
     # Run 5 ticks at 0.1s each
     for i in range(5):
         delta = 0.0 if i == 0 else 0.1
-        released = advance(buffers, control, frontier, delta)
+        released = advance(_exhausted_feed(), buffers, control, frontier, delta)
         for ev in released:
             assert frontier.frontier_sim_time is not None
             assert ev.event_sim_time <= frontier.frontier_sim_time - lag_ns
@@ -405,13 +427,13 @@ def test_advance_muted_topic_edge_holds() -> None:
     frontier = make_frontier(topic_names=["t1"])
 
     # Init tick: frontier=100ms (global min), edge=100ms; event[0] at 100ms releases.
-    advance(buffers, control, frontier, 0.0)
+    advance(_exhausted_feed(), buffers, control, frontier, 0.0)
 
     edge_after_init = frontier.edges["t1"]
 
     # Several subsequent ticks — muted, so edge must not advance
     for _ in range(3):
-        advance(buffers, control, frontier, 1.0)
+        advance(_exhausted_feed(), buffers, control, frontier, 1.0)
 
     assert frontier.edges["t1"] == edge_after_init
 
@@ -428,17 +450,17 @@ def test_advance_muted_backlog_drains_on_unmute() -> None:
     frontier = make_frontier(topic_names=["t1"])
 
     # Init tick: frontier=0, edge=0, event at 0 releases (edge == event_sim_time)
-    advance(buffers, control, frontier, 0.0)
+    advance(_exhausted_feed(), buffers, control, frontier, 0.0)
     # Events at 100ms, 200ms remain; edge stays 0 while muted
     for _ in range(5):
-        advance(buffers, control, frontier, 0.1)
+        advance(_exhausted_feed(), buffers, control, frontier, 0.1)
 
     assert len(buffers["t1"]) == 2  # backlog held
 
     # Un-mute
     control.topics[0].mute = False
     # Rate=1 tick; edge will advance from 0 to min(0 + delta_frontier, frontier - 0)
-    advance(buffers, control, frontier, 0.1)
+    advance(_exhausted_feed(), buffers, control, frontier, 0.1)
 
     # At least some events should drain (edge advanced past 100ms or 200ms)
     total_remaining = len(buffers["t1"])
@@ -460,11 +482,11 @@ def test_advance_rate_zero_edge_holds() -> None:
     control = make_control(playing=True, topics=topics)
     frontier = make_frontier(topic_names=["t1"])
 
-    advance(buffers, control, frontier, 0.0)  # init tick
+    advance(_exhausted_feed(), buffers, control, frontier, 0.0)  # init tick
     edge_after_init = frontier.edges["t1"]
 
     for _ in range(5):
-        advance(buffers, control, frontier, 0.1)
+        advance(_exhausted_feed(), buffers, control, frontier, 0.1)
 
     assert frontier.edges["t1"] == edge_after_init
 
@@ -486,11 +508,11 @@ def test_advance_rate_gt1_drains_backlog_up_to_ceiling() -> None:
     frontier = make_frontier(topic_names=["t1"])
 
     # Init tick; release events at 0
-    released = advance(buffers, control, frontier, 0.0)
+    released = advance(_exhausted_feed(), buffers, control, frontier, 0.0)
 
     # Several ticks at 0.1s each; rate=4 means edge advances at 4x frontier
     for _ in range(5):
-        tick_rel = advance(buffers, control, frontier, 0.1)
+        tick_rel = advance(_exhausted_feed(), buffers, control, frontier, 0.1)
         released.extend(tick_rel)
         # Invariant 2: edge never exceeds frontier - lag
         assert frontier.frontier_sim_time is not None
@@ -514,8 +536,8 @@ def test_advance_lag_raised_midrun_edge_holds() -> None:
     frontier = make_frontier(topic_names=["t1"])
 
     # Init tick + 2 subsequent ticks to advance frontier significantly
-    advance(buffers, control, frontier, 0.0)
-    advance(buffers, control, frontier, 0.5)
+    advance(_exhausted_feed(), buffers, control, frontier, 0.0)
+    advance(_exhausted_feed(), buffers, control, frontier, 0.5)
     edge_before_raise = frontier.edges["t1"]
 
     # Raise lag to push ceiling below current edge
@@ -523,7 +545,7 @@ def test_advance_lag_raised_midrun_edge_holds() -> None:
     control.topics[0].lag_ms = 600  # 600ms lag; ceiling = frontier - 600ms
 
     # After raising lag, on the next tick the ceiling drops; edge should be held by max
-    advance(buffers, control, frontier, 0.1)
+    advance(_exhausted_feed(), buffers, control, frontier, 0.1)
     assert frontier.edges["t1"] is not None
     assert frontier.edges["t1"] >= edge_before_raise  # max holds it non-decreasing
 
@@ -545,9 +567,9 @@ def test_advance_lag_lowered_midrun_edge_resumes() -> None:
     control = make_control(playing=True, speed=1.0, topics=topics)
     frontier = make_frontier(topic_names=["t1"])
 
-    advance(buffers, control, frontier, 0.0)
+    advance(_exhausted_feed(), buffers, control, frontier, 0.0)
     for _ in range(3):
-        advance(buffers, control, frontier, 0.1)
+        advance(_exhausted_feed(), buffers, control, frontier, 0.1)
 
     edge_before_lower = frontier.edges["t1"]
 
@@ -555,7 +577,7 @@ def test_advance_lag_lowered_midrun_edge_resumes() -> None:
     control.topics[0].lag_ms = 0
 
     for _ in range(3):
-        advance(buffers, control, frontier, 0.1)
+        advance(_exhausted_feed(), buffers, control, frontier, 0.1)
 
     # Edge should have advanced beyond previous position
     assert frontier.edges["t1"] is not None
@@ -577,7 +599,9 @@ def test_advance_within_topic_seq_order() -> None:
     all_released: list[StreamEvent] = []
     for i in range(10):
         delta = 0.0 if i == 0 else 0.1
-        all_released.extend(advance(buffers, control, frontier, delta))
+        all_released.extend(
+            advance(_exhausted_feed(), buffers, control, frontier, delta)
+        )
 
     for a, b in zip(all_released, all_released[1:]):
         assert a.event_sim_time <= b.event_sim_time
@@ -610,7 +634,7 @@ def test_advance_cross_topic_order_governed_by_lag() -> None:
     }
     frontier = make_frontier(topic_names=["t1", "t2"])
 
-    released = advance(buffers, control, frontier, 0.0)
+    released = advance(_exhausted_feed(), buffers, control, frontier, 0.0)
     released_topics = [e.topic for e in released]
     assert "t1" in released_topics
     assert "t2" not in released_topics
@@ -636,7 +660,7 @@ def test_advance_release_order_topics_then_fifo() -> None:
     control = make_control(playing=True, topics=topics)
     frontier = make_frontier(topic_names=["ta", "tb"])
 
-    released = advance(buffers, control, frontier, 0.0)
+    released = advance(_exhausted_feed(), buffers, control, frontier, 0.0)
 
     assert len(released) == 2
     assert released[0].topic == "ta"
@@ -655,7 +679,7 @@ def test_advance_invariant3_released_event_identical_to_seeded() -> None:
     control = make_control(playing=True)
     frontier = make_frontier()
 
-    released = advance(buffers, control, frontier, 0.0)
+    released = advance(_exhausted_feed(), buffers, control, frontier, 0.0)
 
     assert len(released) == 1
     ev = released[0]
@@ -686,7 +710,7 @@ def test_advance_invariant4_deterministic() -> None:
         result: list[tuple[str, int, int]] = []
         deltas = [0.0, 0.05, 0.05, 0.05, 0.05, 0.1, 0.1]
         for tick, delta in enumerate(deltas):
-            for ev in advance(buffers, control, frontier, delta):
+            for ev in advance(_exhausted_feed(), buffers, control, frontier, delta):
                 result.append((ev.topic, ev.event_sim_time, tick))
         return result
 
@@ -707,7 +731,7 @@ def test_advance_delivery_edges_updated_on_release() -> None:
 
     assert frontier.delivery_edges["t1"] is None
 
-    advance(buffers, control, frontier, 0.0)
+    advance(_exhausted_feed(), buffers, control, frontier, 0.0)
 
     assert frontier.delivery_edges["t1"] == ev.event_sim_time
 
@@ -803,7 +827,7 @@ def test_seed_buffer_keys_equal_topic_set(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         expected_topics = set(build_topic_set(config))
-        buffers, _, _ = seed_mixer_run(
+        _, buffers, _, _ = seed_mixer_run(
             emit,
             config,
             None,
@@ -812,6 +836,7 @@ def test_seed_buffer_keys_equal_topic_set(tmp_path: Path) -> None:
         )
 
     assert set(buffers.keys()) == expected_topics
+    assert all(len(buf) == 0 for buf in buffers.values())
 
 
 # ---------------------------------------------------------------------------
@@ -819,8 +844,9 @@ def test_seed_buffer_keys_equal_topic_set(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_seed_events_partitioned_by_topic(tmp_path: Path) -> None:
-    """Every drained event lands in the correct buffer; sum equals total events."""
+def test_seed_feed_events_route_to_buffer_topics(tmp_path: Path) -> None:
+    """The primed feed holds every event, each routed to a topic that has a buffer;
+    the buffers start empty."""
     rows_a = [("trunk", "r1", 10, True, None, 10, 0, "a", "x")]
     rows_b = [
         ("trunk", "r2", 20, True, None, 20, 0, "b", "y"),
@@ -830,19 +856,19 @@ def test_seed_events_partitioned_by_topic(tmp_path: Path) -> None:
     config = _make_stream_config(["alpha", "beta"])
 
     with open_emit(emit_dir) as emit:
-        buffers, _, _ = seed_mixer_run(
+        feed, buffers, _, _ = seed_mixer_run(
             emit,
             config,
             None,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )
+        assert all(len(buf) == 0 for buf in buffers.values())
+        events = _drain_feed(feed)
 
-    total = sum(len(buf) for buf in buffers.values())
-    assert total == 3
-    for topic, buf in buffers.items():
-        for event in buf:
-            assert event.topic == topic
+    assert len(events) == 3
+    for event in events:
+        assert event.topic in buffers
 
 
 # ---------------------------------------------------------------------------
@@ -850,8 +876,8 @@ def test_seed_events_partitioned_by_topic(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_seed_buffer_seq_order(tmp_path: Path) -> None:
-    """Each topic's buffer is in seq / event_sim_time order."""
+def test_seed_feed_seq_order(tmp_path: Path) -> None:
+    """The primed feed yields events in seq / event_sim_time order."""
     rows = [
         ("trunk", "r1", 10, True, None, 10, 0, "a", "x"),
         ("trunk", "r2", 20, True, None, 20, 1, "b", "y"),
@@ -861,16 +887,17 @@ def test_seed_buffer_seq_order(tmp_path: Path) -> None:
     config = _make_stream_config(["alpha", "beta"])
 
     with open_emit(emit_dir) as emit:
-        buffers, _, _ = seed_mixer_run(
+        feed, _, _, _ = seed_mixer_run(
             emit,
             config,
             None,
             _make_transport(),
             notice_sink=discard_notice_sink,
         )
+        events = _drain_feed(feed)
 
-    buf = list(buffers["alpha"])
-    for a, b in zip(buf, buf[1:]):
+    assert len(events) == 3
+    for a, b in zip(events, events[1:]):
         assert a.seq < b.seq
         assert a.event_sim_time <= b.event_sim_time
 
@@ -881,13 +908,14 @@ def test_seed_buffer_seq_order(tmp_path: Path) -> None:
 
 
 def test_seed_declared_but_empty_topic_present(tmp_path: Path) -> None:
-    """Declared-but-empty topic: present as a key with an empty buffer."""
+    """Declared-but-empty topic: present as a key with an empty buffer; the feed is
+    primed with the populated topic's event."""
     rows_a = [("trunk", "r1", 10, True, None, 10, 0, "a", "x")]
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", rows_a, "beta", [])
     config = _make_stream_config(["alpha", "beta"])
 
     with open_emit(emit_dir) as emit:
-        buffers, _, _ = seed_mixer_run(
+        feed, buffers, _, _ = seed_mixer_run(
             emit,
             config,
             None,
@@ -897,7 +925,9 @@ def test_seed_declared_but_empty_topic_present(tmp_path: Path) -> None:
 
     assert "beta" in buffers
     assert len(buffers["beta"]) == 0
-    assert len(buffers["alpha"]) == 1
+    assert len(buffers["alpha"]) == 0
+    assert feed.head is not None
+    assert feed.head.topic == "alpha"
 
 
 # ---------------------------------------------------------------------------
@@ -913,7 +943,7 @@ def test_seed_control_transport_preserved(tmp_path: Path) -> None:
     transport = Transport(playing=False, speed=2.5)
 
     with open_emit(emit_dir) as emit:
-        _, control, _ = seed_mixer_run(
+        _, _, control, _ = seed_mixer_run(
             emit, config, None, transport, notice_sink=discard_notice_sink
         )
 
@@ -932,7 +962,7 @@ def test_seed_control_topics_one_per_topic_in_order(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         expected = build_topic_set(config)
-        _, control, _ = seed_mixer_run(
+        _, _, control, _ = seed_mixer_run(
             emit,
             config,
             None,
@@ -955,7 +985,7 @@ def test_seed_topic_dials_neutral(tmp_path: Path) -> None:
     config = _make_stream_config(["alpha", "beta"])
 
     with open_emit(emit_dir) as emit:
-        _, control, _ = seed_mixer_run(
+        _, _, control, _ = seed_mixer_run(
             emit,
             config,
             None,
@@ -976,7 +1006,7 @@ def test_seed_topic_dials_content_stamped(tmp_path: Path) -> None:
     config = _make_stream_config(["alpha", "beta"])
 
     with open_emit(emit_dir) as emit:
-        _, control, _ = seed_mixer_run(
+        _, _, control, _ = seed_mixer_run(
             emit,
             config,
             None,
@@ -1003,7 +1033,7 @@ def test_seed_frontier_state_fresh(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         expected_topics = list(build_topic_set(config))
-        _, _, frontier = seed_mixer_run(
+        _, _, _, frontier = seed_mixer_run(
             emit,
             config,
             None,
@@ -1025,12 +1055,13 @@ def test_seed_frontier_state_fresh(tmp_path: Path) -> None:
 
 
 def test_seed_zero_event_emit(tmp_path: Path) -> None:
-    """Zero-event emit: every buffer is empty, state is still fully seeded."""
+    """Zero-event emit: the feed is exhausted, every buffer is empty, state is still
+    fully seeded."""
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", [], "beta", [])
     config = _make_stream_config(["alpha", "beta"])
 
     with open_emit(emit_dir) as emit:
-        buffers, control, frontier = seed_mixer_run(
+        feed, buffers, control, frontier = seed_mixer_run(
             emit,
             config,
             None,
@@ -1038,6 +1069,7 @@ def test_seed_zero_event_emit(tmp_path: Path) -> None:
             notice_sink=discard_notice_sink,
         )
 
+    assert feed.head is None
     assert all(len(buf) == 0 for buf in buffers.values())
     assert len(control.topics) == 2
     assert frontier.frontier_sim_time is None
@@ -1097,7 +1129,8 @@ def _build_single_membership_emit(
 
 
 def test_seed_membership_events_content_stamped(tmp_path: Path) -> None:
-    """Buffers + neutral dials seed correctly with content stamped 'membership-events'."""
+    """Feed + buffers + neutral dials seed correctly with content stamped
+    'membership-events'."""
     emit_dir = _build_single_membership_emit(
         tmp_path, "queue", "waiters", [("trunk", "r1", 10, None)]
     )
@@ -1113,7 +1146,7 @@ def test_seed_membership_events_content_stamped(tmp_path: Path) -> None:
     )
 
     with open_emit(emit_dir) as emit:
-        buffers, control, frontier = seed_mixer_run(
+        feed, buffers, control, frontier = seed_mixer_run(
             emit,
             config,
             None,
@@ -1122,6 +1155,9 @@ def test_seed_membership_events_content_stamped(tmp_path: Path) -> None:
         )
 
     assert len(buffers) > 0
+    assert all(len(buf) == 0 for buf in buffers.values())
+    assert feed.head is not None
+    assert feed.head.topic in buffers
     for dial in control.topics:
         assert dial.content == "membership-events"
         assert dial.rate == 1.0
@@ -1184,7 +1220,8 @@ class _TickBudgetSleep:
 
 
 def test_schedule_zero_event_returns_immediately() -> None:
-    """All buffers empty at start: returns before advance or sink is called."""
+    """Feed exhausted and all buffers empty at start: returns before advance or sink
+    is called."""
     import asyncio
 
     sink_calls: list[object] = []
@@ -1203,6 +1240,7 @@ def test_schedule_zero_event_returns_immediately() -> None:
             sink_calls.append(_e)
 
         await schedule_releases(
+            feed=_exhausted_feed(),
             buffers=buffers,
             control=control,
             frontier=frontier,
@@ -1247,6 +1285,7 @@ def test_schedule_first_delta_is_zero() -> None:
 
         try:
             await schedule_releases(
+                feed=_exhausted_feed(),
                 buffers=buffers,
                 control=control,
                 frontier=frontier,
@@ -1300,6 +1339,7 @@ def test_schedule_full_drain() -> None:
             pass
 
         await schedule_releases(
+            feed=_exhausted_feed(),
             buffers=buffers,
             control=control,
             frontier=frontier,
@@ -1350,6 +1390,7 @@ def test_schedule_measured_delta_advance() -> None:
 
         try:
             await schedule_releases(
+                feed=_exhausted_feed(),
                 buffers=buffers,
                 control=control,
                 frontier=frontier,
@@ -1414,6 +1455,7 @@ def test_schedule_pause_discards_interval() -> None:
 
         try:
             await schedule_releases(
+                feed=_exhausted_feed(),
                 buffers=buffers,
                 control=control,
                 frontier=frontier,
@@ -1468,6 +1510,7 @@ def test_schedule_launched_paused_then_played() -> None:
             collected.append(e)
 
         await schedule_releases(
+            feed=_exhausted_feed(),
             buffers=buffers,
             control=control,
             frontier=frontier,
@@ -1536,6 +1579,7 @@ def test_schedule_never_drains_does_not_return_on_own() -> None:
 
         try:
             await schedule_releases(
+                feed=_exhausted_feed(),
                 buffers=buffers,
                 control=control,
                 frontier=frontier,
@@ -1593,6 +1637,7 @@ def test_schedule_sink_called_in_release_order() -> None:
             collected.append(e.topic)
 
         await schedule_releases(
+            feed=_exhausted_feed(),
             buffers=buffers,
             control=control,
             frontier=frontier,
@@ -1657,6 +1702,7 @@ def test_schedule_cross_topic_lag_out_of_order() -> None:
             pass
 
         await schedule_releases(
+            feed=_exhausted_feed(),
             buffers=buffers,
             control=control,
             frontier=frontier,
@@ -1712,6 +1758,7 @@ def test_schedule_relative_determinism() -> None:
                 result.append((e.topic, e.event_sim_time))
 
             await schedule_releases(
+                feed=_exhausted_feed(),
                 buffers=buffers,
                 control=control,
                 frontier=frontier,

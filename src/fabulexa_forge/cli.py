@@ -35,7 +35,8 @@ zero" (1); row-count deltas are reported, not judged.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -57,7 +58,7 @@ if TYPE_CHECKING:
     from typing import BinaryIO
 
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import ExportConfig
+    from fabulexa_forge.config.models import ExportConfig, StreamConfig
     from fabulexa_forge.corrupters.state import CorruptReport
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.notices import Notice, NoticeSink
@@ -727,17 +728,59 @@ def _parse_join_flag(value: str) -> tuple[str, str] | None:
     return (parts[0], parts[1])
 
 
-def _discard_mixer_render_notice(_notice: "Notice") -> None:
-    """Drop a notice from the mixer's render-resolution pass.
+def _discard_mixer_repeat_notice(_notice: "Notice") -> None:
+    """Drop a notice from one of the mixer's repeat engine passes.
 
-    `cmd_mixer` runs streaming's eager business-rule pass twice over the same
-    (emit, config) — once inside `resolve_stream_render`, once inside
-    `seed_mixer_run`'s `iter_stream_events` — because the render surface is
-    self-vetting (§ resolve_stream_render). Both passes discover the same
-    notices; threading `render_notice_stderr` through only `seed_mixer_run`
-    keeps the mixer's stderr output at one line per notice, matching every
-    other verb (the spec's "both mixer surfaces" unaffected guarantee).
+    `cmd_mixer` runs streaming's eager business-rule pass more than once over the
+    same (emit, config) — inside `resolve_stream_render`, inside
+    `seed_mixer_run`'s `iter_stream_events`, and, with `--consumer`, inside
+    `_nonempty_mixer_topics` — because the render surface is self-vetting
+    (§ resolve_stream_render). Every pass discovers the same notices; threading
+    `render_notice_stderr` through only `seed_mixer_run` keeps the mixer's stderr
+    output at one line per notice, matching every other verb (the spec's "both
+    mixer surfaces" unaffected guarantee).
     """
+
+
+def _nonempty_mixer_topics(
+    emit: "Emit",
+    config: "StreamConfig",
+    anchor: "EffectiveAnchor",
+    topic_set: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Return the topics of topic_set, in its order, that carry at least one event.
+
+    The consumer's gating set. The mixer's buffers start empty — its feed fills
+    them during serving — so this reads the engine once more, keeping no event and
+    stopping as soon as every topic has been seen, then closes the iterator so its
+    cursors are released.
+
+    Args:
+        emit: The open emit.
+        config: The validated streaming configuration.
+        anchor: The resolved effective anchor.
+        topic_set: The routed topic set (build_topic_set order).
+
+    Returns:
+        The non-empty topics, in topic_set order.
+
+    Raises:
+        ExportError: The engine's eager pass or merge failed.
+        RunDatabaseError: A batch read failed.
+    """
+    from fabulexa_forge.exporters.streaming.engine import iter_stream_events
+
+    seen: set[str] = set()
+    events = iter_stream_events(emit, config, anchor, _discard_mixer_repeat_notice)
+    try:
+        for event in events:
+            seen.add(event.topic)
+            if len(seen) == len(topic_set):
+                break
+    finally:
+        if isinstance(events, Generator):
+            events.close()
+    return tuple(t for t in topic_set if t in seen)
 
 
 def cmd_mixer(
@@ -763,9 +806,12 @@ def cmd_mixer(
 
     Runs the synchronous setup phase (load config; resolve bootstrap; open_emit;
     resolve anchor and enforce KafkaRequiresAnchor; build the render closure;
-    build the topic set;
-    seed_mixer_run; close the emit) inside the (ReaderError, ExporterError)
-    funnel, then asyncio.run(serve_mixer(...)).
+    build the topic set; seed_mixer_run, which primes the feed) inside the
+    (ReaderError, ExporterError) funnel, then asyncio.run(serve_mixer(...)) inside
+    the same funnel. The emit stays open until serving ends — the feed reads it as
+    the buffers fill — and closes after the feed: the feed's close is registered on
+    the emit's scope after the emit, so it runs first on every exit path, a setup
+    or serve-startup error included.
     Flag-level usage checks (exit 1, before the funnel): --fmt must be jsonl|debezium;
     --speed in [0.1, 1000]; --tick > 0; --port in [1, 65535]; --window / --join
     require --consumer; --window must be > 0; --consumer-offset must be
@@ -773,7 +819,7 @@ def cmd_mixer(
     Kafka is the sole sink (no --sink choice).
 
     When cli_consumer is True: after seed_mixer_run, computes the non-empty topic
-    set from the producer buffers, parses cli_windows / cli_joins into specs,
+    set (_nonempty_mixer_topics), parses cli_windows / cli_joins into specs,
     calls seed_consumer_run() to build MixerRunState.consumer, builds a
     ConsumerLaunch (using cli_consumer_group or a fresh unique id, plus
     cli_consumer_offset), and passes it to serve_mixer.
@@ -810,6 +856,7 @@ def cmd_mixer(
     from fabulexa_forge.exporters.notices import render_notice_stderr
     from fabulexa_forge.exporters.streaming.engine import build_topic_set
     from fabulexa_forge.exporters.streaming.kafka_sink import resolve_bootstrap_servers
+    from fabulexa_forge.exporters.streaming.mixer.run_state import MixerRunState
     from fabulexa_forge.exporters.streaming.mixer.scheduler import (
         Transport,
         seed_mixer_run,
@@ -876,15 +923,17 @@ def cmd_mixer(
         )
         return 1
 
-    try:
-        config = load_stream_config(config_path)
+    with ExitStack() as emit_scope:
+        try:
+            config = load_stream_config(config_path)
 
-        env_bootstrap = os.environ.get("FABEXPORT_KAFKA_BOOTSTRAP")
-        bootstrap_servers = resolve_bootstrap_servers(
-            config.kafka, cli_bootstrap_servers, env_bootstrap
-        )
+            env_bootstrap = os.environ.get("FABEXPORT_KAFKA_BOOTSTRAP")
+            bootstrap_servers = resolve_bootstrap_servers(
+                config.kafka, cli_bootstrap_servers, env_bootstrap
+            )
 
-        with open_emit(emit_dir) as emit:
+            # The emit stays open through serving: the feed reads it as it fills.
+            emit = emit_scope.enter_context(open_emit(emit_dir))
             sidecar_runtime = emit.sidecar.runtime()
             anchor = resolve_effective_anchor(
                 sidecar_runtime, config.rebase, cli_base_date, cli_timezone
@@ -902,87 +951,91 @@ def cmd_mixer(
 
             fmt_lit = cast(Literal["jsonl", "debezium"], fmt)
             render = resolve_stream_render(
-                emit, config, fmt_lit, anchor, _discard_mixer_render_notice
+                emit, config, fmt_lit, anchor, _discard_mixer_repeat_notice
             )
             render_value = render.render_bytes
 
             launch_transport = Transport(playing=cli_playing, speed=cli_speed)
 
-            buffers, control, frontier = seed_mixer_run(
+            feed, buffers, control, frontier = seed_mixer_run(
                 emit,
                 config,
                 anchor,
                 launch_transport,
                 render_notice_stderr,
             )
+            # Closes the feed before the emit on every exit path, setup errors
+            # included; serve_mixer's own shutdown close makes this a no-op.
+            emit_scope.callback(feed.close)
 
-        from fabulexa_forge.exporters.streaming.mixer.run_state import MixerRunState
-
-        state = MixerRunState(
-            control=control,
-            frontier=frontier,
-            buffers=buffers,
-            anchor=anchor,
-            monotonic=__import__("time").monotonic,
-            play_origin_monotonic=None,
-        )
-
-        consumer_launch = None
-        if cli_consumer:
-            import uuid
-
-            from fabulexa_forge.exporters.streaming.mixer.consumer import (
-                ConsumerLaunch,
-                JoinSpec,
-                WindowSpec,
-                seed_consumer_run,
+            state = MixerRunState(
+                control=control,
+                frontier=frontier,
+                buffers=buffers,
+                anchor=anchor,
+                monotonic=__import__("time").monotonic,
+                play_origin_monotonic=None,
+                feed=feed,
             )
 
-            nonempty_topics = tuple(t for t in topic_set if buffers[t])
-            windows = tuple(WindowSpec(size_ms=ms) for ms in cli_windows)
-            joins = tuple(
-                JoinSpec(fact_topic=f, dimension_topic=d) for f, d in cli_joins
-            )
-            content = config.content
-            consumer_run_state = seed_consumer_run(
-                topic_set=topic_set,
-                content=content,
-                nonempty_topics=nonempty_topics,
-                windows=windows,
-                joins=joins,
-            )
-            state.consumer = consumer_run_state
+            consumer_launch = None
+            if cli_consumer:
+                import uuid
 
-            group_id = (
-                cli_consumer_group
-                if cli_consumer_group is not None
-                else str(uuid.uuid4())
-            )
-            offset_reset = cast(Literal["earliest", "latest"], cli_consumer_offset)
-            consumer_launch = ConsumerLaunch(
-                group_id=group_id, offset_reset=offset_reset
-            )
+                from fabulexa_forge.exporters.streaming.mixer.consumer import (
+                    ConsumerLaunch,
+                    JoinSpec,
+                    WindowSpec,
+                    seed_consumer_run,
+                )
 
-    except (ReaderError, ExporterError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
+                nonempty_topics = _nonempty_mixer_topics(
+                    emit, config, anchor, topic_set
+                )
+                windows = tuple(WindowSpec(size_ms=ms) for ms in cli_windows)
+                joins = tuple(
+                    JoinSpec(fact_topic=f, dimension_topic=d) for f, d in cli_joins
+                )
+                content = config.content
+                consumer_run_state = seed_consumer_run(
+                    topic_set=topic_set,
+                    content=content,
+                    nonempty_topics=nonempty_topics,
+                    windows=windows,
+                    joins=joins,
+                )
+                state.consumer = consumer_run_state
 
-    try:
-        asyncio.run(
-            serve_mixer(
-                state=state,
-                render_value=render_value,
-                bootstrap_servers=bootstrap_servers,
-                topic_set=topic_set,
-                tick_seconds=cli_tick_seconds,
-                host=host,
-                port=port,
-                consumer_launch=consumer_launch,
+                group_id = (
+                    cli_consumer_group
+                    if cli_consumer_group is not None
+                    else str(uuid.uuid4())
+                )
+                offset_reset = cast(Literal["earliest", "latest"], cli_consumer_offset)
+                consumer_launch = ConsumerLaunch(
+                    group_id=group_id, offset_reset=offset_reset
+                )
+
+        except (ReaderError, ExporterError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+
+        try:
+            asyncio.run(
+                serve_mixer(
+                    state=state,
+                    render_value=render_value,
+                    bootstrap_servers=bootstrap_servers,
+                    topic_set=topic_set,
+                    tick_seconds=cli_tick_seconds,
+                    host=host,
+                    port=port,
+                    consumer_launch=consumer_launch,
+                )
             )
-        )
-    except (ReaderError, ExporterError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
+        except (ReaderError, ExporterError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
 
     return 0
 
