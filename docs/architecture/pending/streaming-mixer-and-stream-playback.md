@@ -47,7 +47,10 @@ then merges the streams in Python. On security-logs at composite `5f64ab82`:
 | the `host` stream alone | 4.41 GB | 756,968 (36 published columns, 22 of them lifecycle columns, mostly `NULL`) |
 | the `engine__decision` stream alone | 1.10 GB | 438,499 |
 
-Both runs breach the 4 GiB working bound. The runs used the unpaced file sink, which
+Both runs breach the 4 GiB working bound. These are the triage's peaks, taken with the
+host's transparent huge pages (THP) set to `always`, like every peak in this doc. The
+owner has ruled that every peak is re-measured after the host restarts with THP set to
+`madvise` (Decision 28). The runs used the unpaced file sink, which
 also holds the whole rendered tape until the end (Decision 27), so part of each peak is
 the sink's. Fixing the engine alone would not bound the mixer:
 
@@ -142,7 +145,8 @@ streams:
   several answers can be read at once and the emit's own connection stays free for
   ordinary queries. The cursor is released when the answer is exhausted or closed. Rows
   and values are exactly what the row-tuple `query` returns. `open_emit` also sets a
-  DuckDB memory limit (default 1 GiB) and a spill directory on every connection, each
+  DuckDB memory limit (its default set from the post-restart re-measurement) and a
+  spill directory on every connection, each
   with an environment override beside the thread cap. This affects every mode
   (Decision 28).
 - **Streaming engine.** Each stream is read through the batched surface and merged
@@ -253,7 +257,8 @@ presentation question has a settled precedent in source or dimensional.
    and the real-emit check use) holds the whole rendered tape. It appends every line
    to a per-topic list and writes each topic with one `b"".join` at the end. The
    triage's peaks therefore include the sink. Today's Debezium run of the
-   security-logs `init` proposal peaks at 12.2 GB on 6.2 GB of output (Decision 27).
+   security-logs `init` proposal peaks at 12.2 GB on 6.2 GB of output (Decision 27;
+   THP `always`, to be re-measured).
 
 The seven failure causes are confirmed as the triage states them. The 88 in-scope ledger
 entries are streaming 70, stream playback 7, cli 3 and stream recipes 8.
@@ -458,7 +463,10 @@ change that goes to control with the measurement: a memory limit with spill on t
 connection, an environment setting like the thread cap. Reason: working before fast; the
 bound is enforced on evidence.
 
-**The probe pass's measurement (pending control's ruling).** The probe ran on
+**The probe pass's measurement.** Control ruled on it in Decision 28. The figures are
+provisional: they were taken with THP `always`, and the owner has ruled that every peak
+is re-measured after the host restarts with THP `madvise`. They record why the
+direction was chosen, not the numbers the bound is judged on. The probe ran on
 security-logs' `init` proposal, through `gate --exclusive` at the default thread cap,
 with the stdout sink so that no sink buffers. The prototype was a scratch build of
 Decisions 3 to 8.
@@ -490,7 +498,9 @@ file sink holding the tape (Decision 27). Batching bounds memory only together w
 DuckDB memory limit, and only if the per-stream sort stays narrow.
 
 **Decision 28: one sort per stream, the tail only where a record repeats, and a DuckDB
-memory limit with spill (control's ruling on the measurement above).** This supersedes
+memory limit with spill (control's ruling on the measurement above, as amended by the
+owner).** This is the chosen direction. The memory-limit default and every peak figure
+wait for the re-measurement after the host restarts with THP `madvise`. This supersedes
 three earlier statements:
 
 - Decision 3's per-stream query, which kept "the stream's fold, unchanged";
@@ -530,8 +540,10 @@ The rest of Decisions 3, 5, 8 and 10 stands.
 3. **A DuckDB memory limit with spill, on every emit connection.** `open_emit` passes
    both settings in the connect config, beside `threads`, so they cover every mode and
    every cursor.
-   - **`memory_limit`**: `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` if set, otherwise **1 GiB**.
-     The value is a DuckDB size string. Anything DuckDB refuses raises
+   - **`memory_limit`**: `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` if set, otherwise the
+     default. The default is not fixed here: it is chosen from the re-measurement after
+     the host restarts with THP `madvise` (§ Real-emit check, item 9). The value is a
+     DuckDB size string. Anything DuckDB refuses raises
      `RuntimeEnvironmentError` at open, as a bad thread count does.
    - **`temp_directory`** (the spill directory):
      `FABULEXA_FORGE_DUCKDB_TEMP_DIR` if set, otherwise one directory per process,
@@ -546,15 +558,18 @@ The rest of Decisions 3, 5, 8 and 10 stands.
      one sentence naming `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT`.
    - **Output does not depend on the limit.** Spilling changes where sort state lives,
      not the result.
-   - Default 1 GiB, because under it the probe's streaming run peaked at 2.30 GB RSS in
-     the same wall time, leaving about 1.7 GiB of the bound for Python's side: the
-     identity indexes, one batch per stream, rendering. Under 2 GB the first-draft
-     design peaked at 3.87 GiB, with no headroom left.
+   - **Choosing the default.** Pick the largest limit under which every mode, with
+     Python's side added (identity indexes, one batch per stream, rendering), peaks
+     under 4 GiB on both emits after the restart. The THP-`always` probe suggests about
+     1 GiB: the one-sort streaming run peaked at 2.30 GB under a 1 GB limit, and the
+     first-draft design at 3.87 GiB under 2 GB. That figure is not the basis. The chosen
+     value and its measurement are recorded here when the sprint that implements this
+     decision takes it.
 
 Reasons:
 
-- One sort and a narrow key are what let DuckDB spill. The first draft could not finish
-  under 1 GB.
+- One sort and a narrow key are what let DuckDB spill. In the probe (THP `always`) the
+  first draft could not finish under a 1 GB limit.
 - The explicit option keeps every other caller's statement identical by construction.
   Each caller states its choice, so nothing changes by default.
 - The limit is an environment setting like the thread cap, and output does not depend
@@ -628,7 +643,8 @@ would add a pass that a conformant emit never needs.
 and writes each topic at the end with one `b"".join`. That holds the whole rendered tape
 and copies the largest topic once more. On the security-logs `init` proposal the JSONL
 output is 954 MB and the Debezium output 6.2 GB, and today's Debezium run peaks at
-12.2 GB, whatever the engine does.
+12.2 GB, whatever the engine does (THP `always`; re-measured after the restart). Output
+size does not depend on THP, so the sink's cost scales with the tape either way.
 
 The unpaced path now writes through the paced path's per-topic handles: opened on a
 topic's first event, kept open, closed in a `finally`. It just skips the per-line
@@ -929,7 +945,8 @@ Same emit, same config and same code give identical output. This doc strengthens
 1. **Bounded engine, mixer feed and file sink** (Decisions 3 to 11 and 25 to 28): the identical-output tests
    first, then the change. At acceptance, the security-logs `init` proposal's streamed
    JSONL is byte-identical (sha256) to the pre-change engine's output, and its peak and
-   the `host` stream's peak are re-measured under the bound.
+   the `host` stream's peak are re-measured under the bound, on the host restarted with
+   THP `madvise`.
 2. **Format-15 presentation** (Decisions 12 to 19).
 3. **Tests, recipes and fixtures** (Decisions 20, 22 and 23; triage causes 1 to 5 and 7).
 
@@ -987,12 +1004,16 @@ It must show:
      events once unmuted.
 9. **Peak memory, every mode.** The DuckDB memory limit applies to every mode
    (Decision 28), so the check re-measures every mode under the default limit, not just
-   streaming. On both emits it runs `export` with the dimensional and source `init`
+   streaming. It runs after the host restarts with THP set to `madvise`. That run sets
+   Decision 28's memory-limit default, and every peak in this doc is re-measured in it:
+   the THP-`always` figures above are provisional. On both emits it runs `export` with
+   the dimensional and source `init`
    proposals and with `mode: base`, in addition to the streaming configs above. The
    peak RSS (`/usr/bin/time -v`) of every invocation is reported in GiB, including the
    `host` stream alone and items 7 and 8. Each report also records the host's THP
-   setting as it stands (`/sys/kernel/mm/transparent_hugepage/enabled`; `always` at the
-   probe pass), taken as the host has it, not changed. Every invocation must exit 0 and
+   setting as it stands (`/sys/kernel/mm/transparent_hugepage/enabled`: `always` at the
+   probe pass, `madvise` expected after the restart), taken as the host has it, not
+   changed. Every invocation must exit 0 and
    peak under 4 GiB. A failure under the limit or a peak over the bound is brought to
    control with the measurement.
 10. **Profile.** Each topic's counts and a sample of after-images read sensibly for the
@@ -1168,7 +1189,7 @@ passed in the DuckDB connect config (Decision 28):
 
 | Variable | Default | Invalid value |
 |---|---|---|
-| `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` | `1GiB` | DuckDB refuses the size string: `RuntimeEnvironmentError` |
+| `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` | set from the re-measurement after the THP `madvise` restart (Decision 28) | DuckDB refuses the size string: `RuntimeEnvironmentError` |
 | `FABULEXA_FORGE_DUCKDB_TEMP_DIR` | `<tempfile.gettempdir()>/fabulexa-forge-duckdb-<pid>`, created on the process's first open, removed at process exit | not creatable: `RuntimeEnvironmentError` |
 
 A `RunDatabaseError` raised for DuckDB's `Out of Memory Error` names
@@ -1608,7 +1629,8 @@ None. Consumer-visible changes that remove nothing:
 - On a corrupted emit, the mixer's `ElectedKeyDuplicate` (or a database error) can now
   stop a run mid-way instead of at launch (Decision 26).
 - Stream recipes change their story and names.
-- Every mode's DuckDB work runs under a memory limit (default 1 GiB) and spills to a
+- Every mode's DuckDB work runs under a memory limit (default set after the
+  re-measurement) and spills to a
   per-process temp directory. A query that cannot finish within the limit fails with a
   `RunDatabaseError` that names `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT`, where today it
   would use more memory. The real-emit check measures every mode under the default
@@ -1685,8 +1707,9 @@ Every rule above that a test or the real-emit check can decide.
 13. On security-logs' `init` proposal, sprint 1's JSONL output is byte-identical
     (sha256) to the pre-change engine's. The run's peak and the `host` stream's peak are
     each under 4 GiB (4,194,304 kB), as `/usr/bin/time -v` reports maximum resident set
-    size, under `gate --exclusive` at the default thread cap and the default DuckDB
-    memory limit, with both `--sink stdout` and `--sink file --fast`.
+    size, on the host restarted with THP `madvise`, under `gate --exclusive` at the
+    default thread cap and the default DuckDB memory limit, with both `--sink stdout`
+    and `--sink file --fast`.
 
 **The mixer (§ How stream playback and the mixer inherit the bound)**
 
@@ -1785,8 +1808,9 @@ tables through the reader)**
     Debezium render equals the driver's file output.
 46. The headless mixer releases each topic's events in the engine's order, and the
     muted-then-unmuted run releases the same events.
-47. The check's report lists the peak RSS in GiB of every invocation under the default
-    DuckDB memory limit, with the host's THP setting. That covers every mode
+47. On the host restarted with THP `madvise`, the check's report lists the peak RSS in
+    GiB of every invocation under the default DuckDB memory limit, with the host's THP
+    setting, and states the default that measurement chose. That covers every mode
     (dimensional, source and base `export`, and streaming) on both emits, the `host`
     stream alone included. Every invocation exits 0 and every peak is under 4 GiB.
 48. The profile's lifecycle states are declared states, and each `<p>_kind` value is
@@ -1821,7 +1845,8 @@ tables through the reader)**
 52. On the recipe world, no kind stream's order key carries an after-image column. On
     Claim 7's emit, the `staff` stream's key carries the tail and the `patient` stream's
     does not; output equals the unconditional-tail output on both emits.
-53. `open_emit` sets `memory_limit` to 1 GiB and `temp_directory` to the per-process
+53. `open_emit` sets `memory_limit` to Decision 28's default (the value recorded after
+    the re-measurement) and `temp_directory` to the per-process
     directory by default, and to the overrides when
     `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` and `FABULEXA_FORGE_DUCKDB_TEMP_DIR` are set. A
     cursor reads the same `memory_limit`. Two emits opened on one database in one
