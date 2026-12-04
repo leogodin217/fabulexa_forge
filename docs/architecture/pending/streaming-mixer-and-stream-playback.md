@@ -1,0 +1,1402 @@
+---
+status: draft
+---
+
+# Streaming, the mixer and stream playback
+
+The streaming exporter, the mixer and the stream half of playback, finished for the
+vendored contract's declared record types and held under the 4 GiB working bound. The
+streaming engine reads each declared stream's fold in batches from its own DuckDB cursor
+and merges the streams as it goes. The global `seq`, the interleave rules and Debezium's
+`lsn` stay exactly as they are today. Stream playback answers through the same lazy
+engine, and the mixer pulls from it only as far as its release frontier, so none of the
+three holds a whole tape in memory. A stream presents what format 15 added the way the
+source mode already does:
+
+- engine-written columns are ordinary payload;
+- an any-kind reference is the pair `<p>` / `<p>_kind`;
+- `where` keys are base column names, which reach `origin`, `origin_number` and
+  `ref_kind__<p>`;
+- every surface finds a membership table through the reader's locator;
+- `init` proposes active streams only under names the scenario chose.
+
+The seven stream recipes are rewritten over the bed world, each for what it teaches. The
+row-state-events tests move to conformant emits, and `init`'s empty-list defect is
+fixed. The `streaming` port-ledger area empties, as do the in-scope `cli`, `recipes` and
+stream-playback entries (88). A real-emit check on security-logs and nhs at the pin,
+with peak memory against 4 GiB, runs before the fold.
+
+---
+
+## Problem
+
+Doc 5's step-0 triage (`base-format-15-17`, report `docs/sprints/doc5-triage.md`) moved
+the area's fixtures onto the declaration builder. It left 88 failing tests in scope: 86
+are test-side and 2 come from one small `src/` defect. It also measured one streaming
+export on the real emit. Three things are wrong, and the measurement is the one that
+matters.
+
+**The engine holds every event of every stream in memory.** For each declared stream it
+runs that stream's fold with `fetchall`, keeps the whole result as Python tuples, and
+then merges the streams in Python. On security-logs at composite `5f64ab82`:
+
+| Run | Peak RSS | Events |
+|---|---|---|
+| `stream --fmt jsonl --sink file --fast` on the `init` proposal | 4.22 GB | 1,195,644 |
+| the `host` stream alone | 4.41 GB | 756,968 (36 published columns, 22 of them lifecycle columns, mostly `NULL`) |
+| the `engine__decision` stream alone | 1.10 GB | 438,499 |
+
+Both runs breach the 4 GiB working bound. Fixing the engine alone would not bound the
+mixer:
+
+```text
+# seed_mixer_run, as it stands
+for event in iter_stream_events(emit, config, anchor, notice_sink):
+    buffers[event.topic].append(event)        # every event of the run, before play
+```
+
+The mixer drains the whole engine into per-topic deques before the first tick ("bounded
+buffering is deferred"). Each `StreamEvent` carries a dict after-image, so on
+security-logs the mixer would hold more than the engine does today. Stream playback's
+bounded asks read the whole tape too: the bound filter skips every event past `end`
+instead of stopping at the first one.
+
+**Format-15 shapes reach a stream unvetted.**
+
+- An any-kind reference publishes its id with no kind, because output naming skips
+  `ref_kind__<p>`.
+- `where` can name only bare properties, so a stream cannot select by `origin` or by the
+  kind an any-kind reference names, which source and dimensional both can.
+- Four sites compose `membership__<owner>__<property>` instead of asking the reader:
+  - membership-stream validation;
+  - streaming's own copy of the reference-field lookup;
+  - two sites in `init`.
+- `init` proposes engine kinds as live streams named with machinery vocabulary
+  (`engine__decision`, `engine__pairing`), and auto-names membership streams `<K>_<p>`
+  (`engine__queue_waiters`, `host_roles__bound`).
+- `init` guards a name-collision case that format 15's naming grammar cannot produce.
+
+**`init` writes YAML its own loader refuses.** A type with nothing to list is written as
+a bare `properties:` (the membership alternative writes a bare `fields:`), which YAML
+reads as `null`:
+
+```yaml
+streams:
+  - name: engine__queue
+    kind: engine__queue
+    properties:            # null — StreamConfig refuses the proposal init just wrote
+```
+
+The seven stream recipes still name format-13 collections (`queue.waiters`,
+`team.members`, `patient.visits`) and a sub-type split. The row-state-events tests run on
+emits that fail conformance.
+
+## Solution
+
+The engine reads each stream's ordered fold through a new reader surface. That surface
+fetches rows in fixed-size batches from a cursor opened for that one read. The engine
+k-way-merges the per-stream readers with today's merge key and today's stable merge.
+Each stream's query states a total order at its outermost `SELECT` and applies its
+`where` selection as a SQL semi-join. As today, an answer computes nothing until it is
+pulled, and from then on it holds one cursor per stream until it is exhausted or closed.
+Stream playback's heads, seek and render already consume the engine's iterators, so they
+inherit the bound; a bounded ask stops reading at its `end`. The mixer keeps a one-event
+lookahead over the engine's iterator and moves events into its per-topic buffers only up
+to the master frontier, so a buffer holds only what lag, rate or mute is holding back.
+
+```text
+            per-stream query: fold → render elections → semi-join selection → ORDER BY stream key
+stream A ── cursor A ── batches ─┐
+stream B ── cursor B ── batches ─┼── heapq-merge on (event_sim_time, event_class, stream_name, record_id)
+stream C ── cursor C ── batches ─┘        │  seq stamped 1, 2, 3 … (unchanged)
+                                          ▼
+                       driver (stdout / files / Kafka)      — consumes lazily
+                       stream playback head (events, seek) — lazy answers, each its own cursors
+                       mixer feed ── fill to frontier ──▶ per-topic buffers ──▶ release edges
+```
+
+Presentation follows source, the closest mode (an application database and its change
+feed):
+
+```yaml
+content: state-changes
+streams:
+  - name: host_decisions
+    kind: engine__decision
+    properties: [subject, verdict]
+    where: {ref_kind__subject: host}     # base column names, as in source and dimensional
+# after-image: {"record_id": "...", "subject": "<id in host's elected surface>",
+#               "subject_kind": "host", "verdict": "..."}
+```
+
+---
+
+## Affected Subsystems
+
+- **Reader.** `Emit` gains one read surface: a query answered as an iterator of
+  fixed-size row batches. Each call reads from its own cursor on the emit's database, so
+  several answers can be read at once and the emit's own connection stays free for
+  ordinary queries. The cursor is released when the answer is exhausted or closed. Rows
+  and values are exactly what the row-tuple `query` returns.
+- **Streaming engine.** Each stream is read through the batched surface and merged
+  lazily. The stream's query carries its own total order: today's key, extended for kind
+  streams by every after-image column so that ties are only between identical rows.
+  `where` selection is a semi-join against the selection-spine relation; the engine no
+  longer holds a materialized id set, and the eager pass no longer reads rows. A bounded
+  ask stops at `end`. The seek snapshot phase is filtered, selected and ordered in SQL
+  and read in batches. Output on a conformant emit is byte-identical to today's.
+- **Streaming presentation.**
+  - An any-kind reference publishes as `<p>` (the id in the elected surface of the kind
+    the row names) and `<p>_kind` (that kind, through `kind_labels`).
+  - `where` keys are the subject kind's base column names: `prop__<p>`, `origin`,
+    `origin_number`, `ref_kind__<p>`.
+  - Membership tables are found only through `Sidecar.membership_table`, and reference
+    fields come from the reader's `membership_reference_fields`. Streaming's by-name copy
+    of that lookup is deleted.
+- **`init --mode streaming`.**
+  - Active streams are the types, named by type, in type-name order.
+  - Engine kinds and every membership alternative are written commented out, with the
+    name left to the author.
+  - An empty list is written `[]`.
+  - The cross-block name-collision namespace and its guard are deleted.
+- **Mixer.**
+  - `seed_mixer_run` builds a primed feed instead of draining the engine.
+  - `advance` fills the buffers from the feed up to the frontier before it releases.
+  - `schedule_releases` ends when the feed is exhausted and every buffer is empty.
+  - A topic's `backlog` meter counts the events at or before the frontier that it has
+    not yet released.
+  - Releases are identical to today's for every tick sequence.
+- **Stream playback.** No contract change. Its `events`, `seek` and render inherit the
+  engine's bound; bounded asks stop at `end`; each outstanding lazy answer holds its own
+  cursors, so outstanding answers stay independently pullable. Open no longer reads the
+  emit's rows.
+- **Derivations.** No change to the row-state-events or membership-events folds or their
+  order. The row-state-events tests move to conformant emits with their creation seeds
+  written as scenario data.
+- **Recipes.** The seven format-13 stream recipes are rewritten over the bed world
+  (Decision 20). The two `where` recipes move to base column names.
+
+## What Doesn't Change
+
+- The global merge key `(event_sim_time, event_class, stream_name, record_id)`, the
+  within-stream order on a conformant emit, `seq`, Debezium's `lsn` and `ts_ms`, the
+  JSONL and Debezium bytes, topic sets, declared-but-empty topics, pacing and the Kafka
+  sink. Output changes only through the presentation decisions below (the any-kind pair
+  and its per-row election, `where`'s key form, `init`'s proposal).
+- The folds: row-state-events and membership-events keep their SQL, columns and order.
+  Source's event log and Doc 7's playback events, which share them, are untouched.
+- Membership streams publish no `join_index`, and same-instant events of one owner keep
+  today's field-value order (Decision 14).
+- Engine-written `prop__` columns stay ordinary payload properties (Decision 12).
+- The notice channel, the notice codes (`predicate-value-outside-domain`), the eager
+  pass's gate identities, the election and identity-projection gates, and `rename`,
+  `kind_label` and `kind_labels` (except that `kind_labels` now also reaches
+  `<p>_kind`).
+- The mixer's wire models, dials, `advance`'s frontier and edge arithmetic, release
+  ordering within a tick, the consumer instrument and the control plane's single-loop
+  rule.
+- The stream-playback contract: bounds, entry-point-invariant `seq`, seek's
+  snapshot-then-stream equivalence, the render surface.
+- Playback's shaped and primitive tiers (Doc 7), the corrupters (Doc 6) and the windowed
+  export, including the other session's windowed-peak work on incremental.
+
+---
+
+## Semantics
+
+### Scope and process
+
+**Decision 1: Checkpoint 1 is decided here; the direction is the one above.** The doc
+designs the whole of the triage's scope: bounded memory across the engine, playback and
+the mixer; format-15 presentation; the recipes and fixtures. It is cut into three
+sprints and the real-emit check (Decision 24). None of it drops scope, removes an ability
+the plan does not already remove (§ Abilities this doc removes) or contradicts an owner
+decision, so nothing goes to the owner. Reason: the triage measured the risk, and every
+presentation question has a settled precedent in source or dimensional.
+
+**Decision 2: the triage's list holds, with four corrections from the code.**
+
+1. The mixer does not inherit a bound from the engine. It drains the engine into
+   whole-run buffers at seed, so it gets its own change (Decision 11).
+2. A stream's `where` selection is a second materialization, one id set per stream sized
+   by the kind's records (`engine__decision` has 438,499). It moves into SQL
+   (Decision 6).
+3. A bounded ask (`events(start, end)`, and seek's `seq` count) reads the whole tape,
+   because the bound filter skips past `end` instead of stopping (Decision 7).
+4. Streaming duplicates the reader's `membership_reference_fields` by name, which is the
+   reason one of the four composition sites exists (Decision 16).
+
+The seven failure causes are confirmed as the triage states them. The 88 in-scope ledger
+entries are streaming 70, stream playback 7, cli 3 and stream recipes 8.
+
+### Bounded memory in the streaming engine
+
+**Decision 3: a k-way merge over per-stream batched cursors, not a DuckDB-ordered
+union.** Each stream keeps its own query and column layout, ordered by its own key, read
+in batches from its own cursor. The merge is today's: Python's stable `heapq.merge`, on
+today's key. Reasons:
+
+- `seq` is identical by construction. Each per-stream order is the one today's fold
+  delivers, and the merge code and key do not change. Stream names are unique, so no two
+  streams' rows ever tie on the merge key, and within a stream the merge keeps the
+  stream's own order.
+- A single union would need one row shape for streams of different widths (after-images
+  packed into a list), a per-stream ordinal column for within-stream ties, and a
+  rewritten membership tie-break. That is new mechanism, and each piece is a place where
+  `seq` could drift.
+- DuckDB holds the same sorted data either way: N per-stream sorts, or one sort of their
+  union.
+
+A scratch probe on DuckDB 1.3.2 confirmed what the design relies on:
+
+- a Python scalar function registered on the emit's connection is visible on its cursors;
+- two cursors stream their results interleaved;
+- the emit's own connection runs queries while cursors stream.
+
+It also confirmed that batched reads really stream: an unordered 3-million-row read
+peaked at 108 MB, against 3.7 GB for `fetchall`. An ordered read keeps DuckDB's sort
+state resident (1.9 GB for that synthetic result), so DuckDB's side is what the real-emit
+check measures (Decision 10).
+
+**Decision 4: the batched surface belongs to the reader.** Principle 10 puts every read
+of `run.duckdb` through the one reader. `Emit.query_batches` opens a cursor on the emit's
+database for each call, so an answer's reads never invalidate another answer's result
+or the emit's own connection. That matters because stream playback promises outstanding
+answers that can each be pulled independently, and because the engine queries identity
+indexes on the emit's connection while it merges.
+
+| Condition | Result |
+|---|---|
+| `query_batches` called | Nothing executes until the first batch is pulled |
+| First pull | The statement executes on a fresh cursor; the first batch returns |
+| Each batch | At most `batch_rows` rows, in the statement's result order, values exactly as `query` returns them |
+| Result exhausted | The iterator ends and its cursor is closed |
+| Iterator closed or collected before exhaustion | Its cursor is closed |
+| Statement fails, at execution or at any fetch | `RunDatabaseError`, raised from the pull that failed |
+| The emit is closed while a batched answer is live | The next pull raises `RunDatabaseError` |
+
+**The per-stream query.** For each declared stream, one statement, built in this order:
+
+1. the stream's fold, unchanged;
+2. its render elections, applied as today at the codec seam;
+3. its `where` selection as a semi-join (Decision 6);
+4. an `ORDER BY` of the stream's order key at the outermost `SELECT`, evaluated over the
+   fold's values before rendering.
+
+**Decision 5: each stream's order is stated at its outermost `SELECT`, and total up to
+identical rows.** Today the order lives inside the fold and survives the render wrap
+only because DuckDB happens to preserve the order of a projection. The engine now states
+it where the rows leave.
+
+| Stream shape | Order key |
+|---|---|
+| kind (`state-changes`) | `event_sim_time`, `event_class`, `record_id`, then each after-image column of the fold in fold column order, compared as `VARCHAR`, `NULLS FIRST` |
+| membership (`membership-events`) | `event_sim_time`, `event_class`, `record_id`, then each selected field column in element-schema order, compared as `VARCHAR`, `NULLS FIRST` (a reference field by its kind, then its id). This is the fold's key today, unchanged |
+
+On a conformant emit a kind fold never ties on `(event_sim_time, event_class,
+record_id)`, so the added tail is never reached and the order is today's. On a corrupted
+emit a duplicated records row repeats its events; that cardinality is the derivations
+layer's settled posture ("the injected duplicate, carried"), and this doc leaves it
+alone. Today the order among those repeats is whatever DuckDB's sort yields, and a
+near-duplicate with different values can come out in either order from run to run. With
+the tail, ties remain only between rows whose output is identical, so the order no
+longer affects the bytes. Reason: determinism is an invariant, and the tail costs a
+comparison only on a tie.
+
+**Decision 6: selection is a semi-join, as in source.** A stream with a `where` composes
+the selection-spine relation into its query (owner-scoped through the parent lookup for
+a membership stream) as `record_id IN (spine)`. Semi-join semantics remove rows and never
+multiply them, even if a corrupted emit repeats a spine `record_id`. Dropped rows consume
+no `seq`, as today. `StreamResolution` carries each stream's spine SQL (or `None`)
+instead of an id set. The eager pass no longer reads rows, so opening a stream head is
+sidecar-only. Rule violations and notices still raise and fire at open; a database error
+in the spine read now surfaces at the first pull. Reasons:
+
+- it removes a per-record Python set from every selected stream;
+- it brings streaming onto the composition source already uses;
+- it is what lets the stream's own `ORDER BY` see only surviving rows.
+
+| Condition | Result |
+|---|---|
+| A stream declares no `where` | No semi-join is composed, and the query is the fold, render and order alone |
+| `where` on a kind stream | Every event of a non-satisfying record (`c`, `u` and `d`) is absent |
+| `where` on a membership stream | Every `join` / `leave` of a non-satisfying owner's collection is absent |
+| The selection satisfies no record | The declared-but-empty topic, exit 0 |
+
+**Decision 7: a bounded ask stops at `end`.** Events arrive in non-decreasing
+`event_sim_time`, so at the first event with `event_sim_time >= end` the bounded iterator
+stops and releases its cursors. This is pure row selection: every surviving event,
+`seq` included, is unchanged, and an ask with `start` still counts every in-scope event
+before `start` to stamp the first `seq`. Reason: seek's snapshot phase counts its `seq`
+by consuming the bounded iterator to `T + 1`, and that should not read the rest of the
+tape.
+
+**Decision 8: the seek snapshot phase reads in batches, filtered and ordered in SQL.**
+For each covering stream, in stream-name order, the phase makes one state-at query at
+horizon `T + 1`. The query keeps only the rows active at `T`, applies the stream's
+selection semi-join, orders by `record_id` and is read through `query_batches`. DuckDB
+compares `VARCHAR` bytewise, and UTF-8 byte order is code-point order, so this is the
+order today's Python sort of the id strings gives. Each `r` event is unchanged.
+
+**Merge and stamping.** Unchanged:
+
+- The merge pulls each stream's next row lazily and yields events in merge-key order.
+- `seq` runs from 1 with no gap over the in-scope events.
+- Identity rendering, reference translation, output naming and `ts` rendering run per
+  event, as today.
+- The identity-index cache still builds a whole kind's index on first use.
+
+**Decision 9: the per-record caches stay.** The identity-index cache and the reference
+translation's index each hold one entry per record of a kind whose non-`record_id`
+surface is published or translated. They scale with records, not events (security-logs:
+121 hosts and 438,499 decisions), and only an election other than `record_id` builds
+them. The real-emit check runs with the `init` proposal's `keys` block, which elects
+`record_index` for every kind, so these caches are part of what it measures.
+
+**Memory after the change.**
+
+| Holder | Size |
+|---|---|
+| Python, per live stream | one batch of fold rows, plus one merge-heap entry |
+| Python, per kind elected off `record_id` | one identity index (records-proportional, Decision 9) |
+| DuckDB, per live stream query | its sort state, columnar, under DuckDB's buffer manager |
+| The mixer | the events between each topic's release edge and the frontier (Decision 11) |
+| Stream playback, the driver, the pacer, the sinks | one event at a time (nothing buffers a tape) |
+
+`batch_rows` is an internal constant fixed by the engine, not a config knob. Output does
+not depend on it (Claim 6).
+
+**Decision 10: no DuckDB memory limit is designed in now.** DuckDB's sort state for the
+live streams is the remaining cost. Its own default memory limit (80 % of RAM) means it
+spills only well past the bound. An estimate from the `host` fold's width (756,968 rows,
+mostly `NULL` columns) puts every live stream's sort state together under 1.5 GiB, but
+that is an estimate, not a measurement. The real-emit check measures it. If any peak is
+over 4 GiB, the remedy (a memory limit with spill on the emit connection, which is an
+environment setting like the thread cap) is a design-level change that goes to control
+with the measurement. Reason: working before fast; the bound is enforced on evidence.
+
+### How stream playback and the mixer inherit the bound
+
+| Consumer | Reads through | What it holds |
+|---|---|---|
+| The `stream` driver (stdout, files, Kafka; paced or not) | the head's `events(None, None)` | one event at a time; Kafka's own producer queue |
+| Stream playback `events(start, end)` | the engine's bounded iterator | per answer, its streams' batches; stops at `end` |
+| Stream playback `seek(T, end)` | the snapshot phase (state-at in batches), then the bounded iterator | the snapshot's `seq` count opens and releases its cursors before the snapshot rows are read; then the live phase's |
+| `StreamRender` | one event | nothing |
+| The mixer | a feed over the engine's iterator (Decision 11) | held-back events only |
+
+Each outstanding lazy answer holds its own cursors, so two answers of one head still
+pull independently, as the stream-playback contract promises. Their memory adds up only
+while both are live.
+
+**Decision 11: the mixer fills its buffers from a feed, up to the frontier.**
+`seed_mixer_run` builds a `MixerFeed`: the engine's iterator plus a one-event lookahead.
+It primes the feed by reading the first event, so DuckDB's sorts run during the mixer's
+synchronous setup, before serving starts. Its buffers start empty. `advance` keeps
+today's arithmetic. After it sets or advances the frontier on a playing tick, it moves
+every feed event with `event_sim_time <=` the frontier into its topic's buffer, in feed
+order. Only then does its release step run, unchanged.
+
+Releases are identical to today's. A topic's release edge never exceeds the frontier,
+because lag is never negative and the edge is clamped to frontier minus lag. So every
+event today's whole-run buffer would release at a tick is in the lazy buffer by then, in
+the same order.
+
+| Condition | Result |
+|---|---|
+| Seed | Topic set, neutral dials and a fresh frontier as today; buffers empty; feed primed (an eager-pass error raises here, as today) |
+| The initialization tick (frontier `None`, playing) | The frontier starts at the smallest head `event_sim_time` among the feed's lookahead and the non-empty buffers; with none, it stays `None` and nothing releases |
+| A playing tick | Frontier and edges advance as today; the buffers fill to the frontier; the release step runs as today |
+| A paused tick | Nothing advances, fills or releases |
+| A muted topic | Its edge holds, so its buffer keeps every event up to the frontier until unmuted. That backlog is the operator's held-back set: up to that topic's events in the muted span, never the rest of the run |
+| `schedule_releases` termination | When the feed is exhausted and every buffer is empty |
+| A zero-event emit | The feed is exhausted at seed; the first loop check returns, as today |
+| `backlog` meter | `len(buffer)`: events at or before the frontier that the topic has not released. Before the first play tick it is 0. After the drain it is 0 |
+
+Filling reads from the feed's cursors on the event loop, one batch at a time. The large
+read (the sorts) happens at the priming in setup, so a fill during serving is a bounded,
+short call.
+
+**The `backlog` meter's meaning changes.** Today it counts every unreleased event, so it
+starts at the topic's whole size and only falls. Now it counts what lag, rate or mute is
+holding back. That is the reading the FabulMixer board was built to show: turn a lag
+fader up and that strip's backlog climbs; mute a strip and its backlog runs away; raise
+the speed to drain. The board's own simulated backend already behaves that way. The
+field, its type and its formula (`len(buffer)`) do not change.
+
+### Engine-written columns
+
+**Decision 12: engine-written `prop__` columns stay ordinary payload, and `init` keeps
+proposing them.** The lifecycle columns (`state__<L>`, `run__<L>`, `entered__<L>`) and
+the capacity, booking and parent-link columns are selectable in `properties`, audited by
+their class, and proposed by `init` unless `slice_only` (`entered__<L>` is `slice_only`
+by default, so it is omitted with a notice). Reasons:
+
+- A stream is the change feed of an application table, and a record's lifecycle state is
+  that table's status column; source made the same choice for its state tables and
+  event log.
+- Dimensional dropped lifecycle columns from its dimension stubs because each change
+  versioned the dimension, and its journey facts carry them instead. A stream has no
+  such sibling.
+- A stream's event set does not depend on its payload. Leaving the columns out of
+  `properties` while the default change scope still audits them would emit `u` events
+  whose after-image shows no change. Leaving them out of both would need `init` to
+  propose `ignore`, which is author intent that `init` never proposes.
+
+The width cost (22 lifecycle columns on security-logs' `host`) is a memory question, and
+Decisions 3 to 11 answer it.
+
+**Decision 13: `where` keys are base column names, as in source and dimensional.** A key
+names a records column of the subject kind (the owner kind on a membership stream):
+
+| Key | Accepted when | Declared domain for the notice |
+|---|---|---|
+| `prop__<p>` | `<p>`'s class is `constant` | `enum_domains[kind][p]`, when present |
+| `origin` | always: it is set at creation | the type's origin ids (`("engine",)` for an engine kind) |
+| `origin_number` | always | none |
+| `ref_kind__<p>` | the any-kind `<p>`'s class is `constant` | `<p>`'s `references_kinds` |
+
+Literals are typed by the column's sidecar type (`origin` and `ref_kind__<p>` are
+`VARCHAR`; `origin_number` is `BIGINT`). Every other key is refused:
+
+| Key | Result |
+|---|---|
+| `prop__<p>` of class `tracked` | `StreamWhereNotConstant`, as today |
+| `prop__<p>` of class `slice_only` | refused as today |
+| `ref_kind__<p>` beside a non-`constant` `<p>` | `StreamWhereNotConstant` |
+| a bare property name, `<p>_kind`, any other structural column, an element field, or an unknown name | `StreamWhereColumnUnresolved` |
+
+Reasons:
+
+- Source and dimensional key their predicates by base column names, and that is what
+  tells an author property named `origin` (which the author name grammar allows) apart
+  from the contract's `origin` column. A bare-key scheme would need a precedence rule
+  that leaves one of the two unreachable.
+- One spelling across the three modes lets an author carry a predicate from one mode's
+  config to another's.
+- It keeps the existing rule that element fields are not predicate-addressable, with no
+  owner-versus-element precedence.
+
+This breaks every streaming config with a `where`. Two recipes and about forty test
+sites move to `prop__<p>`; the grammar may break (principle 1).
+
+**Decision 14: streams publish neither `origin` / `origin_number` nor `join_index`, and
+membership order is unchanged.**
+
+- A stream's after-image is the record's property state. Provenance selects a feed
+  (`where: {origin: …}` gives one topic per origin) rather than riding every event.
+  Publishing it would need a second addressing form in `properties` that clashes with an
+  author property named `origin`.
+- For `join_index` and same-instant order, streaming stays consistent with source's
+  event log, which audits no `join_index` and orders same-instant membership events by
+  field values. Replay is deterministic without `join_index`, because the producer
+  closes the open row with the lowest `join_index` when one of several identical members
+  leaves.
+- Whether a feed should carry the engine's join order at an instant is a fidelity
+  question for both modes together. It belongs to the queue-state export (stage 5;
+  § Forward constraints introduced).
+
+### The any-kind reference pair
+
+**Decision 15: an any-kind reference publishes as `<p>` and `<p>_kind`, as in source.**
+The fold already carries `ref_kind__<p>` after an any-kind `prop__<p>`. The one naming
+authority now gives it an output entry instead of skipping it.
+
+| Condition | Result |
+|---|---|
+| `properties` selects an any-kind `<p>` | The after-image carries `<p>` and then `<p>_kind`, adjacent, at `<p>`'s position in column order |
+| The row names kind `K` | `<p>` is the id rendered in `K`'s elected surface. This is per-row translation, the rule membership member fields already follow. Under the default `record_id` election the value is today's |
+| The id has no entry in `K`'s identity index (a dangling or unknown id on a corrupted emit) | `<p>` renders the base `record_id` verbatim, the fixed-reference fallback today |
+| `<p>` is `NULL` | Both are `null` (the three contract columns are `NULL` together) |
+| `kind_labels` maps `K` | `<p>_kind` renders the label. A per-stream `kind_label` stays envelope-only |
+| `rename: {<p>: <r>}` | The pair becomes `<r>` and `<r>_kind`. A `rename` key `<p>_kind` names no property and is `StreamRenameUnresolvable` |
+| `<p>_kind` (or `<r>_kind`) equals another output key | `StreamOutputNameCollision` |
+| A `d` event | after-image `null`, as today |
+| A seek `r` event | the same pair, from the state-at relation |
+| Debezium | Both fields are in the stream's value schema, as optional strings like every after-image field |
+| `only` / `ignore` names `<p>` | As today. The kind column adds no event of its own |
+| `<p>` is `slice_only` | `StreamPropertySliceOnly`, as today. `init` omits the pair under one `slice-only-column-omitted` notice |
+
+Reason: this is the `commentable_id` / `commentable_type` idiom that source's state tables
+and streaming's own member pairs already use. Without the kind, a consumer cannot join
+the id (security-logs' `engine__decision.subject` names a host, an account or a server).
+
+### Membership tables through the reader
+
+**Decision 16: all four sites use the reader's locator.**
+
+- Membership-stream validation resolves the table with `Sidecar.membership_table(K, p)`.
+  An absent table is `ExportError`: `"stream '{name}': membership '{K}.{p}' has no
+  membership table in this emit"`.
+- Reference fields come from the reader's `membership_reference_fields` over the located
+  entry, intersected with the stream's `fields`. Streaming's by-name duplicate is
+  deleted.
+- `init` enumerates collections with `Sidecar.membership_tables(owner)` and reads each
+  entry's columns and description from the located entry.
+
+The Debezium `route_table` leaf of a membership stream stays `<K>__<p>`. It is a
+presentation value built from the entry's fields, equal to the table name without its
+category prefix under the contract's naming rule. It does not look a table up, and
+nothing reads an owner or a property out of a name.
+
+### `init --mode streaming`
+
+**Decision 17: `init` proposes from the registries, with machinery names left to the
+author, as dimensional's and source's `init` do.** One namespace of active names remains,
+and it is type names, which are distinct by construction.
+
+| Emit condition | Proposal |
+|---|---|
+| Each type, in type-name order | One active kind stream: `name: <type>`, `kind: <type>`, the type's description as a comment, `properties` every non-`slice_only` property (block-listed with each property's documentation), or `properties: []` when there is none |
+| A type with no tracked property among those proposed | The lifecycle-only advisory comment, as today |
+| A type with no rows | Proposed active like any type; it streams as a declared-but-empty topic |
+| Each engine kind, in name order | One kind stream, commented out: `name: <name this <kind> stream>`, with `kind`, `properties` and the kind's registry description |
+| Each collection (owners in the order above, each owner's collections in registry order) | One entry in the commented `content: membership-events` alternative: `name: <name this stream>`, `membership: {kind, property}`, `fields` every element field (or `fields: []`), with the table's and each field's documentation |
+| Every kind | The `keys` menu, unchanged |
+| A `slice_only` column | Never proposed; one notice each, and one for an any-kind pair |
+| No records kind | `StreamInitNothingToStream`, as today |
+
+A placeholder name such as `<name this engine__decision stream>` is a YAML string that
+fails the topic-name rule, so an uncommented stub refuses to load until it is named. The
+active part, unedited, parses and streams clean on a conformant emit (Claim 30).
+
+**Decision 18: the auto-name and the collision guard are deleted.** The contract's
+naming grammar makes a collision between `init` proposals unreachable:
+
+- an author name has no `__`;
+- every collection property is either engine-written (it contains `__`) or one of the
+  three engine-kind collections (`waiters`, `bindings`, `priority_map`);
+- an engine-kind name is reserved as `engine__<name>`.
+
+Decision 17 also leaves every machinery name to the author. So the `<K>_<p>` auto-name,
+the collision classification and its NOTE lines go, together with the tests of an
+unreachable case (`test_membership_underscore_ambiguity_collision` and the other
+collision tests).
+
+**Decision 19: an empty list is written `[]`** (`properties: []`, `fields: []`, in the
+commented alternative too). This fixes triage cause 6: the proposal's own loader refused
+it.
+
+### The stream recipes
+
+**Decision 20: each recipe is rewritten for what it teaches in the bed world.** In the
+bed world, patients wait in `q002` for a bed (`engine__queue.waiters`), hold one
+(`bed.capacity__holders`) and leave. Stream names are domain words; no engine kind name
+reaches a topic.
+
+| Recipe | Streams | What it teaches | Expected events |
+|---|---|---|---|
+| `custom-stream-name` | `cdc.nurse` and `cdc.physician` over `staff`, `where: {prop__staff_type: nurse}` / `physician` | `name` is the author's topic, verbatim; one kind can feed several named streams. This replaces the retired sub-type split | `s001` and `s002`, one `c` each (the current expect, unchanged) |
+| `membership-events` | `bed_waits` over `engine__queue.waiters`, fields `[subject, priority]` | The waiting line as an append-only join/leave log, keyed by its queue; a member reference is the `subject_kind` / `subject_id` pair | 3 events on owner `q002`: `p001` joins, `p002` joins and `p001` leaves at 2×DAY (join before leave) |
+| `debezium-membership-events` | the same in Debezium | Insert-only rendering; `source.table` reports the base relation `engine__queue__waiters` unless `table_identity: topic` | `ts_ms` 1704153600000, then 1704240000000 twice |
+| `kind-vocabulary` | `bed_waits`, with `kind_labels: {engine__queue: bed_queue, patient: inpatient}` and a per-stream `kind_label` | An engine kind's name need never reach the wire; `kind_labels` relabels value cells and the envelope, and `kind_label` overrides the envelope alone | envelope `kind` is the `kind_label`; `subject_kind` is `inpatient` |
+| `membership-identity-only` | `bed_occupancy` over `bed.capacity__holders`, `fields: []` | `fields: []` is the presence signal: which bed was taken or freed, and when | `b001` join at 2×DAY, leave at 3×DAY |
+| `membership-owner-where` | `north_ward_beds` over `bed.capacity__holders`, `where: {prop__ward: north}` | `where` on a membership stream reads the owner's constant columns through the parent lookup; the whole interval drops | `b001`'s join and leave; a `south` variant is the declared-but-empty topic |
+| `multi-membership-streams` | `bed_waits` (waiters, `[subject, priority]`) and `bed_stays` (holders, `[subject, claim]`) | One patient's journey across two topics, ordered by one global `seq`: wait, then stay | 5 events; at 2×DAY the joins precede the leave, and the two streams' joins order by stream name |
+
+The `queue.waiters`-to-`engine__queue.waiters` renames the triage ran on today's code
+confirm the event counts. Each expect file is the engine's output reviewed by hand
+against the world's story, not a transcript. Two recipes that already pass change only
+their `where` key form: `stream-where` (`prop__<p>`) and `membership-owner-where`.
+
+**Decision 21: no new recipe for the any-kind pair.** The recipe world has no any-kind
+reference. Adding one (an engine decision about a patient) would change the world under
+every mode's recipes, which is section 5's scope. The pair is tested in the streaming
+tests and shown on `engine__decision.subject` in the real-emit check's configs.
+
+### Fixtures and tests
+
+**Decision 22: the row-state-events emits become conformant; the streaming adapter writes
+no seeds.**
+
+- The two seedless builders in the row-state-events tests (`_write_oracle_emit`,
+  `wide_emit`) are rebuilt as conformant emits. Each tracked property's creation seed is
+  written as scenario data, and each builder asserts `assert_conformant`, following the
+  versioned-intervals tests. This retires the forward constraint (triage design item 6).
+- The streaming adapter (`write_positional_emit`) stays seedless. Owner decision 2 says
+  the builder derives shape, never values, and a seed is a value. The streaming engine
+  tests test presentation, merge and selection over the rows they declare.
+- The tests this doc adds for ordering, batching, the mixer feed and the pair are built
+  conformant (the recipe world, or an emit asserted conformant), so their answers do not
+  rest on a non-conformant shape.
+
+**Rebuild before change.** The first sprint lands identical-output tests before the
+engine changes:
+
+- Golden JSONL and Debezium outputs captured from today's engine over a scenario set that
+  covers the following, each across more than one batch boundary at the test's batch
+  size:
+  - same-instant events across streams (the stream-name tie-break);
+  - `c` / `u` / `d` at one instant;
+  - membership ties between identical rows;
+  - render elections;
+  - `where` on both shapes;
+  - a `keys` election;
+  - seek at a mid-tape `T`.
+- A mixer tick script (play, lag, rate, mute, pause and unmute over two topics) whose
+  per-tick released `seq` lists are captured from today's whole-run seeding.
+
+The change must leave both byte-identical.
+
+**The remaining test work** (triage causes 1 to 5 and 7):
+
+- **Cause 1.** Configs and assertions move to `engine__queue.waiters` and
+  `<owner>.capacity__holders`, member field `subject`; expected values follow.
+- **Cause 2.** The notice code becomes `predicate-value-outside-domain`.
+- **Cause 3.** `custom-stream-name` moves to `where`.
+- **Cause 4.** The adapter passes kind and collection descriptions through the builder's
+  declarations, as scenario data.
+- **Cause 5.** The two zero-row membership tables declare their member kinds.
+- **Cause 7.** The `init` tests move to new names; the collision tests go with the guard
+  (Decision 18).
+
+Every `where` in the tests moves to base column names (Decision 13).
+
+**Decision 23: the ledger's carried entries.**
+
+- The four `test_demo_presets` entries stay ledgered for section 5, which owns the
+  format-15 demo bundles (triage Decision 6).
+- The two Kafka CLI tests leave the ledger on the triage's file-sink evidence; CI's
+  `kafka` job on the pushed commit confirms them (triage Decision 5).
+- The test-file mypy errors are nits and are left alone (triage Decision 7).
+
+### Forward constraints settled
+
+| Constraint (raised by) | Settlement |
+|---|---|
+| Contract columns await the streaming port (streaming) | Decisions 12 to 15 |
+| Streaming receives the any-kind pair from row-state-events (streaming) | Decision 15 |
+| Streaming locates membership tables by name (streaming) | Decision 16 (and 18) |
+| The stream recipes inherit the bed world (streaming; Doc 4) | Decision 20 |
+| The row-state-events tests run on emits without creation seeds (streaming) | Decision 22 |
+| Out-of-domain predicate values stay notices until every mode refuses together (dimensional) | Carried. Streaming keeps the notice; no mode refuses alone |
+| Playback's constraints (positional selections, the any-kind pair in playback, `snapshot` ignoring `record_ids`, playback composing a membership name, seedless point-in-time tests) | Doc 7's. None touches `playback/stream.py` or `stream_render.py` (triage-verified) |
+| Windowed peaks over their one-shots (incremental) | Not this doc's. Another session is working on it |
+
+### Determinism
+
+Same emit, same config and same code give identical output. This doc strengthens that:
+
+- each stream's order is total up to identical rows (Decision 5), so output no longer
+  depends on DuckDB's sort order among a corrupted emit's repeated events;
+- the output does not depend on `batch_rows` or on DuckDB's thread count;
+- the mixer stays non-deterministic in timing only, as designed, and its release
+  sequence for a given tick script is deterministic (Claim 15).
+
+### Real-emit check
+
+**Decision 24: the cut and the check.** Three sprints, as the triage proposed:
+
+1. **Bounded engine and mixer feed** (Decisions 3 to 11): the identical-output tests
+   first, then the change. At acceptance, the security-logs `init` proposal's streamed
+   JSONL is byte-identical (sha256) to the pre-change engine's output, and its peak and
+   the `host` stream's peak are re-measured under the bound.
+2. **Format-15 presentation** (Decisions 12 to 19).
+3. **Tests, recipes and fixtures** (Decisions 20, 22 and 23; triage causes 1 to 5 and 7).
+
+The real-emit check follows, before the fold. Estimate: about 12.5 h cut. That is the
+triage's 10.5 h, plus the mixer feed, the `where` key form, the semi-join and the golden
+tests.
+
+The check runs on the reusable emits at
+`~/.cache/forge-control/emits/5f64ab82/{security-logs,nhs}/bundle`, each invocation
+through `~/.claude/handoffs/control2/gate --exclusive`, at the default thread cap
+(`FABULEXA_FORGE_DUCKDB_THREADS` unset). Its configs live in scratch under the task's
+handoff directory, outside both repos.
+
+| World | Config | Shape |
+|---|---|---|
+| security-logs | `init` proposal, unedited | `account`, `fw_rule`, `host`, `server` active; with the `keys` block it proposes |
+| security-logs | authored state-changes | the proposal, plus `engine__decision` uncommented as `decisions` (properties including `subject`), plus `host_decisions` (`where: {ref_kind__subject: host}`) |
+| security-logs | authored membership-events | `host_roles` over `host.roles__bound` (325,792 intervals) and `decision_bindings` over `engine__decision.bindings` (325,939) |
+| nhs | `init` proposal, unedited | the ten types active |
+| nhs | authored membership-events | `consultant_holds` over `consultant.capacity__holders`, `patient_roles` over `patient.roles__bound`, and `waits` over `engine__queue.waiters` (empty at the pin: a declared-but-empty topic) |
+
+It must show:
+
+1. `fabulexa-forge validate` passes on both emits.
+2. Every config streams with exit 0 in `--fmt jsonl --sink file --fast` and
+   `--fmt debezium --sink file --fast`.
+3. **Counts.** Each topic's event count equals an independent SQL count over the emit:
+   - a kind stream: `c` = rows of the kind (selected), `d` = deactivated rows, `u` =
+     distinct post-creation instants of its change scope's tracked properties;
+   - a membership stream: `join` = intervals, `leave` = closed intervals.
+4. **Order.** Ordered by `seq`, the merged files run 1 to N with no gap and
+   non-decreasing `event_sim_time`; Debezium `lsn` equals `seq`.
+5. **Integrity.** Every published reference resolves to a record in the emit: fixed
+   references, each `<p>` / `<p>_kind` pair (with `<p>_kind` among `subject`'s
+   `references_kinds`), and each member pair. Every `host_decisions` event names a host.
+6. **Determinism.** A second run of the security-logs authored state-changes config is
+   byte-identical (sha256) in both formats.
+7. **Stream playback.** On security-logs' authored state-changes config, at `T` the
+   tape's midpoint:
+   - `seek(T)` equals a full play over `[T + 1, end)` byte for byte after its snapshot
+     phase;
+   - the snapshot phase's `r` count equals the records live at `T` by SQL;
+   - the Debezium render of the head's events equals the driver's file output (the
+     driver adds no bytes).
+8. **The mixer, headless.** The mixer verb is Kafka-only and Docker is not available
+   here, so the check drives `seed_mixer_run` and `advance` through the library with a
+   fake clock and an in-memory sink, at a speed that drains the tape:
+   - its released `seq` order per topic equals the engine's;
+   - a second run with one topic muted for the first half of the tape releases the same
+     events once unmuted.
+9. **Peak memory.** The peak RSS (`/usr/bin/time -v`) of every invocation is reported in
+   GiB, including the `host` stream alone and items 7 and 8. Every peak must be under
+   4 GiB; a peak over it is a defect fixed before the fold, or brought to control under
+   Decision 10.
+10. **Profile.** Each topic's counts and a sample of after-images read sensibly for the
+    domain:
+    - lifecycle states are declared states;
+    - `subject_kind` takes the kinds the registry declares;
+    - `NULL` lifecycle columns appear only for never-started lifecycles.
+
+The probe pass after review includes a corrupted-emit probe of the order and joins this
+doc changes. It uses `corrupt` with `duplicate_rows` (exact, and with `mutation`) on
+`records__engine__decision` and `history`, and a repeated `record_id` across two types'
+rows, and covers:
+
+- the stream order key's tail (two runs identical; the repeated events adjacent and
+  ordered);
+- the selection semi-join (no fan-out on a repeated spine `record_id`);
+- the any-kind per-row translation under a `record_index` election over a repeated
+  target;
+- the mixer feed's fill on a tied frontier instant;
+- batch-size invariance on the corrupted emit.
+
+---
+
+## Configuration
+
+The stream configs keep their grammar. Two author-facing changes: `where` keys are base
+column names (Decision 13), and an any-kind property publishes its kind column
+(Decision 15).
+
+```yaml
+# custom-stream-name — one kind, two author-named topics
+content: state-changes
+streams:
+  - name: cdc.nurse
+    kind: staff
+    where: {prop__staff_type: nurse}
+    properties: [name]
+  - name: cdc.physician
+    kind: staff
+    where: {prop__staff_type: physician}
+    properties: [name]
+```
+
+```yaml
+# membership-owner-where — occupancy on one ward
+content: membership-events
+streams:
+  - name: north_ward_beds
+    membership: {kind: bed, property: capacity__holders}
+    where: {prop__ward: north}       # the owner's constant column, through the parent lookup
+    fields: [subject, claim]
+```
+
+```yaml
+# kind-vocabulary — no engine kind name on the wire
+content: membership-events
+kind_labels:
+  engine__queue: bed_queue
+  patient: inpatient
+streams:
+  - name: bed_waits
+    membership: {kind: engine__queue, property: waiters}
+    fields: [subject, priority]
+    kind_label: admissions          # envelope only; beats kind_labels[engine__queue]
+```
+
+```yaml
+# an any-kind pair, selected by the kind it names (security-logs)
+content: state-changes
+streams:
+  - name: host_decisions
+    kind: engine__decision
+    properties: [subject]            # publishes subject and subject_kind
+    where: {ref_kind__subject: host}
+    rename: {subject: target}        # → target, target_kind
+```
+
+`init`'s proposal for a type with no properties, and for an engine kind:
+
+```yaml
+streams:
+  - name: ward              # a type that declares no property
+    kind: ward
+    properties: []
+  # <the engine kind's registry description>.
+  # - name: <name this engine__queue stream>
+  #   kind: engine__queue
+  #   properties:
+  #     - serves
+```
+
+| Field | Type | Required | Change |
+|---|---|---|---|
+| `streams[].where` (both shapes) | map of base column name → `PredicateValue` | No | Keys are `prop__<p>`, `origin`, `origin_number` or `ref_kind__<p>` of the subject (owner) kind; a bare property name is refused |
+| `streams[].properties` | list of bare property names | Yes | An any-kind name publishes `<p>` and `<p>_kind` |
+| `streams[].rename` | map | No | A key `<p>` of an any-kind property renames the pair |
+| `kind_labels` | map | No | Also relabels `<p>_kind` values |
+
+## Interface Contracts
+
+### Functions: reader
+
+```python
+def query_batches(
+    self,
+    sql: str,
+    parameters: tuple[object, ...],
+    batch_rows: int,
+) -> "Iterator[list[tuple[object, ...]]]":
+    """Execute a read-only SELECT and yield its rows in batches, on its own cursor.
+
+    The batched read surface over the emit's DuckDB, beside the row-tuple
+    `query` and the columnar `query_arrow`. Lazy: nothing executes until the
+    first batch is pulled. The statement then runs on a cursor opened for this
+    call alone on the emit's database, so several batched answers read
+    concurrently and the emit's own connection stays free for `query`. Rows
+    and values are exactly what `query` returns for the same statement, in the
+    statement's result order, at most `batch_rows` per batch; the last batch
+    may be shorter and no batch is empty. The cursor is closed when the
+    answer is exhausted, when the iterator is closed, or when it is collected.
+
+    Args:
+        sql: A read-only SELECT against run.duckdb.
+        parameters: Positional bind parameters; the empty tuple when none.
+        batch_rows: The most rows per batch; a positive integer.
+
+    Returns:
+        An iterator of row batches, each a non-empty list of tuples.
+
+    Raises:
+        RunDatabaseError: The statement fails to execute or a fetch fails
+            (raised from the pull that failed), or the emit was closed
+            before that pull.
+    """
+```
+
+### Runtime types: streaming
+
+```python
+@dataclass(frozen=True)
+class StreamResolution:
+    """The eager business-rule pass's resolved outputs for one (emit, config).
+
+    A pure function of (emit sidecar, config): the pass reads no emit rows.
+    """
+
+    fork_path: str
+    """The resolved single branch's fork_path."""
+    election: "Election"
+    """The resolved message-key election."""
+    identity_by_stream: "Mapping[str, IdentityProjection]"
+    """Every stream's gated identity projection, by stream name."""
+    kind_vocabulary: "Mapping[str, str]"
+    """The resolved config-level kind -> label map."""
+    selection_sql_by_stream: "Mapping[str, str | None]"
+    """Every stream's selection-spine SELECT (record_id over the subject kind,
+    owner kind for a membership stream), composed by the engine as a
+    semi-join; None when the stream declares no `where`."""
+```
+
+### Functions: streaming
+
+```python
+def resolve_stream_selection(
+    sidecar: "Sidecar",
+    fork_path: str,
+    stream: "StreamDeclaration",
+    notice_sink: "NoticeSink",
+) -> str | None:
+    """Resolve one stream's `where` to its selection-spine SQL.
+
+    Each key resolves to a records column of the subject kind (the owner kind
+    on a membership stream) by its base column name: `prop__<p>` of class
+    constant, `origin`, `origin_number`, or `ref_kind__<p>` beside a constant
+    any-kind `<p>`. Each element is cast to the column's sidecar type at
+    resolution time. An element outside the column's declared domain draws
+    one `predicate-value-outside-domain` notice; keys in config order,
+    elements in declared order. Reads the sidecar only.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch's fork_path.
+        stream: One declared stream.
+        notice_sink: Receiver for the out-of-domain notices.
+
+    Returns:
+        The spine's `SELECT "record_id" …`, or None when the stream declares
+        no `where`.
+
+    Raises:
+        StreamWhereColumnUnresolved: A key is not one of the four addressable
+            forms on the subject kind.
+        StreamWhereNotConstant: A `prop__<p>` key's class is not constant, or
+            a `ref_kind__<p>` key's sibling's class is not constant.
+        StreamWhereValueUncastable: An element does not cast to the column's
+            sidecar type.
+    """
+
+
+def iter_resolved_stream_events(
+    emit: "Emit",
+    config: "StreamConfig",
+    anchor: "EffectiveAnchor | None",
+    resolution: StreamResolution,
+    start: int | None,
+    end: int | None,
+) -> "Iterator[StreamEvent]":
+    """Yield bounded events under a pre-resolved eager pass, reading lazily.
+
+    Each declared stream is one query (its fold, its render elections, its
+    selection semi-join, ordered by the stream's order key at the outermost
+    SELECT) read through `Emit.query_batches`. The streams merge on
+    (event_sim_time, event_class, stream_name, record_id), stable within a
+    stream, and seq is stamped 1, 2, … over the in-scope events. Pure row
+    selection by [start, end): every surviving event, seq included, is
+    byte-identical to its (None, None) self; the first event of a bounded ask
+    carries seq = 1 + N, N the in-scope events strictly before start.
+    Reading stops at the first event at or past `end`, and every cursor the
+    answer opened is released when it stops, is exhausted, or is closed. No
+    cursor opens before the first pull. Emits no notices and re-runs no
+    gates.
+
+    Args:
+        emit: The open emit.
+        config: The validated streaming configuration.
+        anchor: The resolved effective anchor, or None (raw-ns ts).
+        resolution: The pair's own eager-pass result.
+        start: Inclusive lower bound (ns), or None for tape start.
+        end: Exclusive upper bound (ns), or None for tape end.
+
+    Returns:
+        An iterator of StreamEvent in canonical order.
+
+    Raises:
+        RunDatabaseError: A stream's query fails, raised from the pull that
+            ran it.
+    """
+
+
+def iter_resolved_snapshot_events(
+    emit: "Emit",
+    config: "StreamConfig",
+    anchor: "EffectiveAnchor | None",
+    resolution: StreamResolution,
+    at_sim_time: int,
+) -> "Iterator[StreamEvent]":
+    """Yield the seek snapshot phase: one 'r' event per record live at T per
+    covering stream, ordered (stream_name ASC, record_id ASC).
+
+    state-changes content: per stream, in stream-name order, the state-at
+    relation at horizon T + 1, filtered in SQL to rows active at T and to the
+    stream's selection, ordered by record_id, read through
+    `Emit.query_batches`. Each 'r' carries seq = N (the in-scope events with
+    event_sim_time <= T, counted by the engine's bounded iterator to T + 1,
+    whose cursors are released before the first snapshot row is read),
+    event_sim_time = T, ts = T rendered under `anchor`, and the record's
+    published image at T exactly as a 'c'/'u' image renders, the any-kind
+    pair included. membership-events content: yields nothing. Lazy; no
+    notices.
+
+    Args:
+        emit: The open emit.
+        config: The validated streaming configuration.
+        anchor: The resolved effective anchor, or None.
+        resolution: The pair's own eager-pass result.
+        at_sim_time: The snapshot position T (ns), inclusive.
+
+    Returns:
+        An iterator of 'r' StreamEvents, possibly empty.
+
+    Raises:
+        RunDatabaseError: A query fails, raised from the pull that ran it.
+    """
+
+
+def resolve_stream_output_columns(
+    sidecar: "Sidecar",
+    kind: str,
+    properties: "Sequence[str]",
+    rename: "Mapping[str, str] | None",
+    identity: IdentityProjection,
+) -> list[OutputEntry]:
+    """Resolve a kind-shaped stream's after-image entries.
+
+    The single naming authority. Order: published identity surfaces in
+    sidecar column order, then the selected properties in the column-order
+    producer's order. An any-kind `prop__<p>` yields `<p>` (or its rename
+    target `<r>`) and the following `ref_kind__<p>` yields `<p>_kind` (or
+    `<r>_kind`); every output key, the kind columns included, is claimed
+    through the one collision check.
+
+    Args:
+        sidecar: The typed sidecar.
+        kind: The stream's records kind, bare.
+        properties: The stream's declared projection, bare names.
+        rename: The stream's rename map, or None.
+        identity: The stream's resolved, gated identity projection.
+
+    Returns:
+        Ordered OutputEntry list, the one list the after-image keying, the
+        JSONL renderer, and the Debezium value schema all consume.
+
+    Raises:
+        StreamRenameUnresolvable: A rename key names neither a selected
+            property nor a published surface (a `<p>_kind` key included).
+        StreamOutputNameCollision: Two output keys collide, or one collides
+            with a published identity key.
+    """
+
+
+def generate_stream_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
+    """Generate a commented candidate StreamConfig YAML from an emit's registries.
+
+    A pure function of (emit, code version). Types in type-name order, each
+    one active kind stream named by its type with every non-slice_only
+    property block-listed, or `properties: []`; engine kinds in name order,
+    each a commented-out stream whose name is a placeholder the author
+    replaces; then the `keys` menu; then a fully commented membership-events
+    alternative with one entry per collection (types' collections, then
+    engine kinds', each owner's in registry order, located through the
+    reader), each with a placeholder name and its element fields, or
+    `fields: []`. Annotated through the emit's documentation view. The active
+    part, unedited, parses into a valid StreamConfig and streams clean on a
+    conformant emit.
+
+    Args:
+        emit: An open, version-gated emit.
+        notice_sink: Receives one 'slice-only-column-omitted' notice per
+            omitted column, one per omitted any-kind pair.
+
+    Returns:
+        The candidate config YAML.
+
+    Raises:
+        StreamInitNothingToStream: The emit carries no records kind.
+        ReaderError: Sidecar access failures surface unchanged.
+    """
+```
+
+### Runtime types and functions: the mixer
+
+```python
+@dataclass
+class MixerFeed:
+    """A single-pass reader over the engine's merged events with one event of
+    lookahead, mutated in place by fill_buffers."""
+
+    events: "Iterator[StreamEvent]"
+    """The engine's merged iterator (global seq order)."""
+    head: "StreamEvent | None"
+    """The next unread event, or None once the engine is exhausted."""
+
+
+def fill_buffers(
+    feed: MixerFeed,
+    buffers: "dict[str, deque[StreamEvent]]",
+    through_sim_time: int,
+) -> None:
+    """Move every feed event with event_sim_time <= through_sim_time into its
+    topic's buffer, in feed order, leaving the first later event as the head.
+
+    Args:
+        feed: The run's feed; advanced in place.
+        buffers: Per-topic FIFO buffers; appended in place.
+        through_sim_time: The inclusive fill bound (the master frontier).
+
+    Raises:
+        RunDatabaseError: A batch read fails.
+    """
+
+
+def seed_mixer_run(
+    emit: "Emit",
+    config: "StreamConfig",
+    anchor: "EffectiveAnchor | None",
+    transport: Transport,
+    notice_sink: "NoticeSink",
+) -> "tuple[MixerFeed, dict[str, deque[StreamEvent]], ControlState, FrontierState]":
+    """Resolve the streams, prime the feed and build the initial mixer state.
+
+    Runs the engine's eager pass (iter_stream_events), wraps its iterator in a
+    MixerFeed and primes the head by reading the first event, so the stream
+    queries execute here, in synchronous setup, before serving. Creates an
+    empty FIFO buffer for every topic of build_topic_set(config), and a
+    ControlState and FrontierState exactly as before. Holds no event but the
+    head.
+
+    Args:
+        emit: The open emit.
+        config: The validated streaming configuration.
+        anchor: The resolved effective anchor, or None.
+        transport: The launch transport from the mixer-verb flags.
+        notice_sink: Passed through to the eager pass.
+
+    Returns:
+        (the primed feed, the empty per-topic buffers, the seeded
+        ControlState, a fresh FrontierState).
+
+    Raises:
+        ExportError: The engine's eager pass failed, unchanged.
+        RunDatabaseError: Priming the feed failed.
+    """
+
+
+def advance(
+    feed: MixerFeed,
+    buffers: "dict[str, deque[StreamEvent]]",
+    control: ControlState,
+    frontier: FrontierState,
+    delta_real_seconds: float,
+) -> "list[StreamEvent]":
+    """Advance the frontier and per-topic edges by one tick; return released events.
+
+    Synchronous; no clock and no sleep. Reads beyond the feed's lookahead are
+    its only I/O, and the return value is a function of the inputs and the
+    feed's contents. Unchanged arithmetic: when paused, nothing advances and
+    the list is empty. The initialization tick (frontier None, playing) starts
+    the frontier at the smallest event_sim_time among the feed's head and the
+    non-empty buffers' heads (none: the frontier stays None, nothing
+    releases) and each edge at frontier - lag. A later playing tick advances
+    the frontier by speed × delta and each non-muted edge by rate × the
+    frontier's advance, clamped to [previous edge, frontier - lag]. After the
+    frontier is set or advanced, fill_buffers(feed, buffers, frontier) runs;
+    then every topic, in control.topics order, releases its head events with
+    event_sim_time <= its edge.
+
+    Args:
+        feed: The run's feed; advanced in place.
+        buffers: Per-topic FIFO buffers; filled and popped in place.
+        control: The current operator state (read only).
+        frontier: The evolving frontier / edge / delivery-edge state.
+        delta_real_seconds: Measured real seconds since the previous tick.
+
+    Returns:
+        The events released on this tick, in release order.
+
+    Raises:
+        RunDatabaseError: A fill's batch read fails.
+    """
+
+
+async def schedule_releases(
+    feed: MixerFeed,
+    buffers: "dict[str, deque[StreamEvent]]",
+    control: ControlState,
+    frontier: FrontierState,
+    sink: "Callable[[StreamEvent], Awaitable[None]]",
+    sleep: "Callable[[float], Awaitable[None]]",
+    monotonic: "Callable[[], float]",
+    tick_seconds: float,
+) -> None:
+    """Drive the release loop until the feed is exhausted and every buffer is empty.
+
+    As before, with the termination check at the top of each tick: return
+    when feed.head is None and every buffer is empty. A zero-event emit
+    returns before advance is ever called. A run that never drains (a
+    permanently muted topic, a launch left paused) runs until cancelled.
+
+    Args:
+        feed: The run's feed.
+        buffers: Per-topic FIFO buffers.
+        control: The mutable operator state, re-read every tick.
+        frontier: The evolving frontier / edge state.
+        sink: Async per-event delivery callable.
+        sleep: Async sleep of N real seconds.
+        monotonic: Monotonic real-clock reading in seconds.
+        tick_seconds: The release-loop tick quantum in real seconds.
+
+    Returns:
+        None, once drained.
+    """
+```
+
+`MixerRunState` carries the feed beside the buffers. `derive_meters` keeps its formula:
+`backlog` is `len(buffers[topic])`, which now means the events at or before the frontier
+that the topic has not released.
+
+## Validation Rules
+
+### Parse-Time (Pydantic)
+
+No new model validators. The docstrings of `KindStream.where` and `MembershipStream.where`
+state the base-column key forms, and the `properties` and `rename` docstrings state the
+any-kind pair (the config-docstring convention).
+
+### Business Rules
+
+| Rule | Checks | Error Message |
+|---|---|---|
+| `StreamWhereColumnUnresolved` | Each `where` key is `prop__<p>`, `origin`, `origin_number` or `ref_kind__<p>` of the subject (owner) kind | `"stream '{name}': where key '{key}' is not a records column of kind '{kind}' that row selection can read"` |
+| `StreamWhereNotConstant` | A `prop__<p>` key is class `constant`; a `ref_kind__<p>` key's `<p>` is class `constant` | `"stream '{name}': where key '{key}' is not creation-constant ({class})"` |
+| `StreamWhereValueUncastable` | Unchanged; literals typed by the column (`origin_number` `BIGINT`) | unchanged |
+| `StreamRenameUnresolvable` | Unchanged; `<p>_kind` is not a key | unchanged |
+| `StreamOutputNameCollision` | Also claims each `<p>_kind` / `<r>_kind` | unchanged |
+| `MembershipResolvable` (`ExportError`) | `Sidecar.membership_table(K, p)` locates an entry | `"stream '{name}': membership '{K}.{p}' has no membership table in this emit"` |
+| `StreamPropertySliceOnly` | Unchanged; an any-kind `slice_only` property takes its kind column with it | unchanged |
+
+`init`'s name-collision rule is removed (Decision 18). Its active names are type names.
+
+## Abilities this doc removes
+
+None. Consumer-visible changes that remove nothing:
+
+- A streaming `where` keyed by a bare property name is refused; the same selection is
+  written `prop__<p>` (Decision 13).
+- An any-kind property's after-image gains `<p>_kind`, and under a non-`record_id`
+  election `<p>` renders the elected surface of the kind its row names (Decision 15).
+- `init` no longer proposes engine kinds as live streams, nor auto-names membership
+  streams. Both are offered commented, for the author to name (Decision 17).
+- The mixer's `backlog` meter counts held-back events rather than every unreleased event
+  (Decision 11).
+- On a corrupted emit with repeated kind events, their order is now deterministic
+  (Decision 5).
+- Stream recipes change their story and names.
+
+## Forward constraints introduced
+
+- **A membership feed orders same-instant events by field values, not by the engine's
+  join order.** Source's event log and streaming's membership events both order a
+  same-owner, same-instant tie by element values, and neither publishes `join_index`. A
+  consumer replaying a queue therefore cannot recover the engine's order among
+  simultaneous joins. *Retirement trigger:* the queue-state export design (stage 5),
+  which decides for both modes whether a feed carries join order.
+
+## Claims
+
+Every rule above that a test or the real-emit check can decide.
+
+**Bounded engine (§ Bounded memory in the streaming engine)**
+
+1. On the golden scenario set, JSONL and Debezium output after the change is
+   byte-identical to the captured pre-change output, `seq` and `lsn` included.
+2. `Emit.query_batches` is lazy (no statement runs before the first pull), returns the
+   rows `query` returns, in order, in batches of at most `batch_rows`, none empty, and
+   closes its cursor on exhaustion and on `close()`.
+3. Two `query_batches` answers on one emit read interleaved, with `query` calls between
+   pulls, and each returns its full result.
+4. A failing statement raises `RunDatabaseError` from the first pull; a pull after the
+   emit is closed raises `RunDatabaseError`.
+5. The engine reads no stream through `Emit.query`: each per-stream fold and each
+   snapshot state-at read goes through `query_batches`.
+6. Streaming output at `batch_rows` 1 equals the output at the engine's batch size, on
+   the golden scenarios and on a corrupted emit.
+7. On an emit with a records row of a kind duplicated by `duplicate_rows` with
+   `mutation`, two runs are byte-identical, and the repeated events of that record are
+   adjacent and ordered by their after-image values, `NULLS FIRST`.
+8. A stream with `where` composes the selection as a semi-join: its output equals the
+   pre-change output, and on an emit repeating a spine `record_id` no event is repeated
+   that the unselected stream does not repeat.
+9. Opening a stream head over a config with `where` executes no statement against
+   `run.duckdb` (a counting wrapper over the emit's query surfaces sees none), and
+   still raises every eager-pass rule and notice at open.
+10. A bounded `events(start, end)` stops at the first event at or past `end` (a counting
+    wrapper sees no fold row after it), and its events equal the corresponding slice of
+    the whole-tape output.
+11. `seek(T)`'s snapshot phase equals the pre-change snapshot phase (the golden seek
+    case), and `seek(T)` after its snapshot equals `events(T + 1, None)`.
+12. Two outstanding answers of one stream head, pulled alternately, each equal their
+    independently pulled selves.
+13. On security-logs' `init` proposal, sprint 1's JSONL output is byte-identical
+    (sha256) to the pre-change engine's, and the run's peak and the `host` stream's peak
+    are each under 4 GiB.
+
+**The mixer (§ How stream playback and the mixer inherit the bound)**
+
+14. `seed_mixer_run` returns empty buffers and a primed feed whose head is the engine's
+    first event; an eager-pass error raises from it unchanged.
+15. For the captured tick script (play, lag, rate, mute, pause and unmute over two
+    topics), the per-tick released `seq` lists equal the pre-change lists.
+16. After every tick, every buffered event has `event_sim_time` at or before the
+    frontier, and every feed event at or before the frontier has been moved into a
+    buffer.
+17. `schedule_releases` returns when the feed is exhausted and the buffers are empty,
+    and returns before any `advance` on a zero-event emit.
+18. `backlog` is 0 for every topic before the first play tick and after the drain, and
+    for a muted topic it equals its events in `(edge, frontier]`.
+
+**Presentation (§ Engine-written columns, § The any-kind reference pair, § Membership
+tables through the reader)**
+
+19. A stream selecting an any-kind `<p>` publishes `<p>` then `<p>_kind`, adjacent, in
+    the JSONL after-image and the Debezium value schema; both `null` when the reference
+    is `NULL`.
+20. Under a `record_index` election on the named kind, `<p>` renders that kind's
+    `record_index` per row, for rows naming two different kinds in one stream.
+21. `kind_labels` relabels `<p>_kind`; a per-stream `kind_label` does not.
+22. `rename: {<p>: <r>}` yields `<r>` and `<r>_kind`; a `rename` key `<p>_kind` is
+    `StreamRenameUnresolvable`; an author property `<p>_kind` selected beside `<p>` is
+    `StreamOutputNameCollision`.
+23. A seek `r` event carries the same pair as a same-instant `c`/`u` image.
+24. `where: {origin: …}`, `{origin_number: …}`, `{ref_kind__<p>: …}` and
+    `{prop__<p>: …}` each select exactly the satisfying records' events, on a kind stream
+    and on a membership stream's owner.
+25. A bare-property `where` key, a `<p>_kind` key, an element-field key and a
+    `record_id` key each raise `StreamWhereColumnUnresolved`; a `ref_kind__<p>` key
+    beside a tracked `<p>` raises `StreamWhereNotConstant`.
+26. An `origin` value outside the type's origin ids, and a `ref_kind__<p>` value
+    outside `references_kinds`, each draw one `predicate-value-outside-domain` notice
+    and no error.
+27. A membership stream over a table whose property contains `__`
+    (`capacity__holders`) and one over an engine-kind owner (`engine__queue`,
+    `waiters`) both resolve, validate and stream; an absent collection raises the
+    `MembershipResolvable` message naming `'{K}.{p}'`.
+28. No streaming module composes a membership table name; streaming's reference-field
+    lookup is the reader's `membership_reference_fields`.
+29. Engine-written lifecycle, capacity and parent-link columns selected in `properties`
+    publish under their property names; `entered__<L>` of class `slice_only` is refused
+    in `properties` and omitted by `init` with one notice.
+
+**`init` (§ `init --mode streaming`)**
+
+30. The unedited `init` proposal over the recipe world and over the spanning fixture
+    parses and streams with exit 0.
+31. A type with no properties is proposed `properties: []`, and a collection with no
+    element fields `fields: []`. Uncommenting the membership alternative and naming its
+    entries yields a config that loads (triage cause 6).
+32. Active streams are exactly the types, in type-name order, named by type; each
+    engine kind appears only as a commented stub whose `name` is a placeholder the
+    loader refuses.
+33. Each collection appears in the commented alternative, enumerated through the
+    reader's locator, with a placeholder name; no proposed line names `<K>_<p>`.
+34. A slice-only any-kind property draws one notice and neither column is proposed.
+
+**Recipes and fixtures (§ The stream recipes, § Fixtures and tests)**
+
+35. Each of the seven rewritten recipes loads and runs, and its events match its expect
+    file, with the counts Decision 20's table states.
+36. No stream recipe names an engine kind as a stream `name`, and every streaming
+    recipe's `where` uses base column names.
+37. Each row-state-events test emit passes `assert_conformant`, and every
+    row-state-events test passes on it.
+38. The port ledger has no `streaming` area and no in-scope `cli`, `recipes` (stream
+    recipes) or stream-playback entry; the four `test_demo_presets` entries remain;
+    `make check` reports no unexpected pass and no failure.
+39. The two Kafka CLI tests pass in CI's `kafka` job on the pushed commit.
+
+**Real-emit check (§ Real-emit check)**
+
+40. `validate` passes on both emits, and every check config streams with exit 0 in
+    both formats.
+41. Every topic's event count equals the independent SQL count for its shape.
+42. The merged output is `seq` 1 to N with no gap and non-decreasing `event_sim_time`,
+    and Debezium `lsn` equals `seq`.
+43. Every published reference resolves; every `host_decisions` event's `subject_kind` is
+    `host`.
+44. A second run of the security-logs authored state-changes config is byte-identical in
+    both formats.
+45. On security-logs, `seek(T)` at mid-tape equals the full play over `[T + 1, end)`
+    after its snapshot; its `r` count equals the live records at `T`; the head's
+    Debezium render equals the driver's file output.
+46. The headless mixer releases each topic's events in the engine's order, and the
+    muted-then-unmuted run releases the same events.
+47. The check's report lists the peak RSS in GiB of every invocation, the `host` stream
+    alone included, and every peak is under 4 GiB.
+48. The profile's lifecycle states are declared states, `subject_kind` values are among
+    the registry's kinds, and `NULL` lifecycle columns occur only for never-started
+    lifecycles.
