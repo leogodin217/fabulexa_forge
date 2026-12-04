@@ -12,11 +12,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import enum_options, identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
 
 from fabulexa_forge.config.models import KindStream, StreamConfig
 from fabulexa_forge.exporters.streaming.driver import stream_export
@@ -27,7 +25,7 @@ from fabulexa_forge.exporters.streaming.mixer.scheduler import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import make_anchor
+from ._helpers import make_anchor, write_positional_emit
 
 _RECORD_COLS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
@@ -45,53 +43,18 @@ _RECORD_COLS: list[dict[str, object]] = [
     },
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
 
 def _build_single_record_emit(
     tmp_path: Path, extra: dict[str, object] | None = None
 ) -> Path:
     """Build a minimal one-kind, one-record emit: a single 'c' event."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    columns_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _RECORD_COLS)
-    conn.execute(f'CREATE TABLE "records__widget" ({columns_ddl})')
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "w1", 0, True, None, 0, 0, "pending"],
-    )
-    history_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _HISTORY_COLS)
-    conn.execute(f'CREATE TABLE "history" ({history_ddl})')
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            {
-                "name": "records__widget",
-                "category": "records",
-                "columns": _RECORD_COLS,
-                "rows": 1,
-                "record_kind": "widget",
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLS,
-                "rows": 0,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={
+            "widget": (_RECORD_COLS, [("trunk", "w1", 0, True, None, 0, 0, "pending")])
+        },
         extra=extra,
     )
-    return tmp_path
 
 
 _ENUM_DOMAINS: dict[str, object] = {"widget": {"status": enum_options("pending")}}

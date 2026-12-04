@@ -14,15 +14,14 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import duckdb
 import pytest
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
+    Defect,
     identity_column,
     key_space,
     partition_key,
 )
-from _support.sidecar_builder import write_emit as _write_sidecar
 
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.config.models import KindStream, MembershipStream, StreamConfig
@@ -52,7 +51,7 @@ from fabulexa_forge.exporters.streaming.presentation import (
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TemporalClassUnavailableError
 
-from ._helpers import _ddl, _membership_table_spec
+from ._helpers import write_positional_emit
 
 # ---------------------------------------------------------------------------
 # Column definitions
@@ -123,24 +122,6 @@ _RECORD_ID_IDENTITY = IdentityProjection(elected="record_id", published=("record
 # ---------------------------------------------------------------------------
 
 
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, object]],
-    rows: int,
-    record_kind: str | None = None,
-) -> dict[str, object]:
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    return spec
-
-
 def _build_single_kind_emit(
     tmp_path: Path,
     kind: str,
@@ -151,52 +132,23 @@ def _build_single_kind_emit(
     extra: dict[str, object] | None = None,
 ) -> Path:
     """Build a minimal emit with one kind and optional multi-branch support."""
-    if record_cols is None:
-        record_cols = _RECORD_COLS
-
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(f"records__{kind}", record_cols))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
-    placeholders = ", ".join("?" for _ in record_cols)
-    for row in record_rows:
-        conn.execute(
-            f'INSERT INTO "records__{kind}" VALUES ({placeholders})', list(row)
-        )
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    if n_branches == 1:
-        branches: list[dict[str, object]] = [
-            {"fork_path": "trunk", "parent": None, "slice_at": 9999}
-        ]
-    else:
-        branches = [
-            {"fork_path": "trunk", "parent": None, "slice_at": 9999},
-            {"fork_path": "trunk@alt", "parent": "trunk", "slice_at": 100},
-        ]
-
-    _write_sidecar(
+    branches: list[dict[str, object]] = [
+        {"fork_path": "trunk", "parent": None, "slice_at": 9999}
+    ]
+    if n_branches != 1:
+        branches.append({"fork_path": "trunk@alt", "parent": "trunk", "slice_at": 100})
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                f"records__{kind}",
-                "records",
-                record_cols,
-                len(record_rows),
-                record_kind=kind,
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLS, len(history_rows)),
-        ],
+        records={kind: (record_cols or _RECORD_COLS, record_rows)},
+        history=history_rows,
         branches=branches,
         extra=extra,
         # The vendored schema pins branches to exactly one entry; the
         # multi-branch guard fixture is schema-invalid by construction.
-        schema_valid=n_branches == 1,
+        defect=None
+        if n_branches == 1
+        else Defect(name="two-branches", schema_valid=False),
     )
-    return tmp_path
 
 
 def _build_two_kind_emit(
@@ -210,51 +162,14 @@ def _build_two_kind_emit(
     cols_b: list[dict[str, object]] | None = None,
 ) -> Path:
     """Build a minimal emit with two kinds."""
-    if cols_a is None:
-        cols_a = _RECORD_COLS
-    if cols_b is None:
-        cols_b = _RECORD_COLS
-
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(f"records__{kind_a}", cols_a))
-    conn.execute(_ddl(f"records__{kind_b}", cols_b))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
-    ph_a = ", ".join("?" for _ in cols_a)
-    for row in kind_a_rows:
-        conn.execute(f'INSERT INTO "records__{kind_a}" VALUES ({ph_a})', list(row))
-
-    ph_b = ", ".join("?" for _ in cols_b)
-    for row in kind_b_rows:
-        conn.execute(f'INSERT INTO "records__{kind_b}" VALUES ({ph_b})', list(row))
-
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                f"records__{kind_a}",
-                "records",
-                cols_a,
-                len(kind_a_rows),
-                record_kind=kind_a,
-            ),
-            _table_spec(
-                f"records__{kind_b}",
-                "records",
-                cols_b,
-                len(kind_b_rows),
-                record_kind=kind_b,
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLS, len(history_rows)),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={
+            kind_a: (cols_a or _RECORD_COLS, kind_a_rows),
+            kind_b: (cols_b or _RECORD_COLS, kind_b_rows),
+        },
+        history=history_rows,
     )
-    return tmp_path
 
 
 # ---------------------------------------------------------------------------
@@ -1216,23 +1131,6 @@ _MEMBERSHIP_REF_COLS: list[dict[str, object]] = [
 # ---------------------------------------------------------------------------
 
 
-def _owner_records_table_spec(
-    conn: duckdb.DuckDBPyConnection, kind: str
-) -> dict[str, object]:
-    """Create and spec a minimal zero-row flat records table for `kind`.
-
-    Election resolution (`resolve_stream_surfaces` / `Election.surface_for`)
-    requires every kind a membership stream can name — the owner kind, and
-    any membership reference field's per-row target kind — to carry a
-    declared `records__<kind>` table, even under the no-`keys` default. The
-    membership fixtures below carry no records data of their own, so this
-    builds the minimal conformant shell.
-    """
-    table_name = f"records__{kind}"
-    conn.execute(_ddl(table_name, _RECORD_COLS))
-    return _table_spec(table_name, "records", _RECORD_COLS, 0, record_kind=kind)
-
-
 def _build_single_membership_emit(
     tmp_path: Path,
     owner_kind: str,
@@ -1244,33 +1142,19 @@ def _build_single_membership_emit(
 ) -> Path:
     """Build a minimal emit with one membership table.
 
-    Also declares a minimal records table for `owner_kind` and every kind in
-    `extra_kinds` (a membership reference field's target kind).
+    Also declares a zero-row records table for `owner_kind` and every kind in
+    `extra_kinds` (a membership reference field's target kind): election
+    resolution requires every kind a membership stream can name to carry one.
     """
-    table_name = f"membership__{owner_kind}__{property_name}"
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(table_name, mem_cols))
-    placeholders = ", ".join("?" for _ in mem_cols)
-    for row in mem_rows:
-        conn.execute(f'INSERT INTO "{table_name}" VALUES ({placeholders})', list(row))
-
-    tables = [
-        _membership_table_spec(
-            table_name, mem_cols, len(mem_rows), owner_kind, property_name
-        )
-    ]
-    for kind in dict.fromkeys((owner_kind, *extra_kinds)):
-        tables.append(_owner_records_table_spec(conn, kind))
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=tables,
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={
+            kind: (_RECORD_COLS, [])
+            for kind in dict.fromkeys((owner_kind, *extra_kinds))
+        },
+        memberships={(owner_kind, property_name): (mem_cols, mem_rows)},
         extra=extra,
     )
-    return tmp_path
 
 
 def _build_two_membership_emit(
@@ -1284,37 +1168,19 @@ def _build_two_membership_emit(
     cols_b: list[dict[str, object]],
     rows_b: list[tuple[Any, ...]],
 ) -> Path:
-    """Build a minimal emit with two membership tables and their owners' records
-    tables (see `_owner_records_table_spec`)."""
-    table_a = f"membership__{owner_kind_a}__{property_a}"
-    table_b = f"membership__{owner_kind_b}__{property_b}"
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_ddl(table_a, cols_a))
-    ph_a = ", ".join("?" for _ in cols_a)
-    for row in rows_a:
-        conn.execute(f'INSERT INTO "{table_a}" VALUES ({ph_a})', list(row))
-
-    conn.execute(_ddl(table_b, cols_b))
-    ph_b = ", ".join("?" for _ in cols_b)
-    for row in rows_b:
-        conn.execute(f'INSERT INTO "{table_b}" VALUES ({ph_b})', list(row))
-
-    tables = [
-        _membership_table_spec(table_a, cols_a, len(rows_a), owner_kind_a, property_a),
-        _membership_table_spec(table_b, cols_b, len(rows_b), owner_kind_b, property_b),
-    ]
-    for kind in dict.fromkeys((owner_kind_a, owner_kind_b)):
-        tables.append(_owner_records_table_spec(conn, kind))
-    conn.close()
-
-    _write_sidecar(
+    """Build a minimal emit with two membership tables and zero-row records
+    tables for their owners."""
+    return write_positional_emit(
         tmp_path,
-        tables=tables,
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={
+            kind: (_RECORD_COLS, [])
+            for kind in dict.fromkeys((owner_kind_a, owner_kind_b))
+        },
+        memberships={
+            (owner_kind_a, property_a): (cols_a, rows_a),
+            (owner_kind_b, property_b): (cols_b, rows_b),
+        },
     )
-    return tmp_path
 
 
 # ---------------------------------------------------------------------------
@@ -1833,13 +1699,7 @@ class TestMembershipResolvable:
 
     def test_missing_table_raises_export_error(self, tmp_path: Path) -> None:
         """membership__queue__waiters absent -> ExportError at call time."""
-        db_path = tmp_path / "run.duckdb"
-        duckdb.connect(str(db_path)).close()
-        _write_sidecar(
-            tmp_path,
-            tables=[],
-            branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
-        )
+        write_positional_emit(tmp_path)
 
         config = _membership_events_config(
             [_membership_stream("waiters_feed", "queue", "waiters", [])]

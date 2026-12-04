@@ -7,11 +7,9 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pytest
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
+from _support.sidecar_builder import Defect, identity_column
 
 from fabulexa_forge.config.models import (
     KindStream,
@@ -32,7 +30,7 @@ from fabulexa_forge.exporters.streaming.mixer import (
 from fabulexa_forge.exporters.streaming.types import StreamEvent
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import _ddl
+from ._helpers import write_positional_emit
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -740,33 +738,6 @@ _RECORD_COLS: list[dict[str, object]] = [
     },
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    {"name": "kind", "type": "VARCHAR"},
-    identity_column("record_id", "VARCHAR"),
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
-
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, object]],
-    rows: int,
-    record_kind: str | None = None,
-) -> dict[str, object]:
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    return spec
-
 
 def _build_two_kind_emit(
     tmp_path: Path,
@@ -777,52 +748,21 @@ def _build_two_kind_emit(
     n_branches: int = 1,
 ) -> Path:
     """Build a minimal two-kind emit with the standard record columns."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(f"records__{kind_a}", _RECORD_COLS))
-    conn.execute(_ddl(f"records__{kind_b}", _RECORD_COLS))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-    ph = ", ".join("?" for _ in _RECORD_COLS)
-    for row in rows_a:
-        conn.execute(f'INSERT INTO "records__{kind_a}" VALUES ({ph})', list(row))
-    for row in rows_b:
-        conn.execute(f'INSERT INTO "records__{kind_b}" VALUES ({ph})', list(row))
-    conn.close()
-
-    branches: list[dict[str, object]]
-    if n_branches == 1:
-        branches = [{"fork_path": "trunk", "parent": None, "slice_at": 9999}]
-    else:
-        branches = [
-            {"fork_path": "trunk", "parent": None, "slice_at": 9999},
-            {"fork_path": "trunk@alt", "parent": "trunk", "slice_at": 100},
-        ]
-
-    _write_sidecar(
+    branches: list[dict[str, object]] = [
+        {"fork_path": "trunk", "parent": None, "slice_at": 9999}
+    ]
+    if n_branches != 1:
+        branches.append({"fork_path": "trunk@alt", "parent": "trunk", "slice_at": 100})
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                f"records__{kind_a}",
-                "records",
-                _RECORD_COLS,
-                len(rows_a),
-                record_kind=kind_a,
-            ),
-            _table_spec(
-                f"records__{kind_b}",
-                "records",
-                _RECORD_COLS,
-                len(rows_b),
-                record_kind=kind_b,
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLS, 0),
-        ],
+        records={kind_a: (_RECORD_COLS, rows_a), kind_b: (_RECORD_COLS, rows_b)},
         branches=branches,
         # The vendored schema pins branches to exactly one entry; the
         # multi-branch guard fixture is schema-invalid by construction.
-        schema_valid=n_branches == 1,
+        defect=None
+        if n_branches == 1
+        else Defect(name="two-branches", schema_valid=False),
     )
-    return tmp_path
 
 
 def _make_stream_config(kinds: list[str]) -> StreamConfig:
@@ -1149,38 +1089,11 @@ def _build_single_membership_emit(
     """Build a minimal emit with one membership table and its owner's minimal
     records table — election resolution requires the owner kind to carry a
     declared records table, even under the no-`keys` default."""
-    table_name = f"membership__{owner_kind}__{property_name}"
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(table_name, _MEMBERSHIP_BASIC_COLS))
-    ph = ", ".join("?" for _ in _MEMBERSHIP_BASIC_COLS)
-    for row in mem_rows:
-        conn.execute(f'INSERT INTO "{table_name}" VALUES ({ph})', list(row))
-    conn.execute(_ddl(f"records__{owner_kind}", _RECORD_COLS))
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            {
-                "name": table_name,
-                "category": "membership",
-                "columns": _MEMBERSHIP_BASIC_COLS,
-                "rows": len(mem_rows),
-                "record_kind": owner_kind,
-                "property": property_name,
-            },
-            {
-                "name": f"records__{owner_kind}",
-                "category": "records",
-                "record_kind": owner_kind,
-                "columns": _RECORD_COLS,
-                "rows": 0,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={owner_kind: (_RECORD_COLS, [])},
+        memberships={(owner_kind, property_name): (_MEMBERSHIP_BASIC_COLS, mem_rows)},
     )
-    return tmp_path
 
 
 def test_seed_membership_events_content_stamped(tmp_path: Path) -> None:

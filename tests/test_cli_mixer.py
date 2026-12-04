@@ -20,12 +20,11 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-import duckdb
 import pytest
 import yaml
 from _support.sidecar_builder import enum_options, identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
 
+from exporters.streaming._helpers import write_positional_emit
 from fabulexa_forge.cli import _parse_join_flag, cmd_mixer, main
 from fabulexa_forge.errors import KafkaConsumeError, KafkaDeliveryError
 
@@ -49,63 +48,21 @@ _RECORD_COLS: list[dict[str, object]] = [
     },
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
-
-def _ddl(table: str, cols: list[dict[str, object]]) -> str:
-    parts = ", ".join(f'"{c["name"]}" {c["type"]}' for c in cols)
-    return f'CREATE TABLE "{table}" ({parts})'
-
 
 def _build_minimal_emit(tmp_path: Path) -> Path:
     """Build a minimal single-branch emit with one kind and a rebase anchor."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir(parents=True, exist_ok=True)
-    db_path = emit_dir / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl("records__actor", _RECORD_COLS))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
     _DAY = 86_400_000_000_000
-    actor_rows: list[tuple[Any, ...]] = [
-        ("trunk", "a001", 1 * _DAY, True, None, 1 * _DAY, 0, "active"),
-    ]
-    for row in actor_rows:
-        conn.execute(
-            'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?)', list(row)
-        )
-    history_rows: list[tuple[Any, ...]] = [
-        ("trunk", "actor", "a001", "status", 1 * _DAY, "active"),
-    ]
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         emit_dir,
-        tables=[
-            {
-                "name": "records__actor",
-                "category": "records",
-                "columns": _RECORD_COLS,
-                "rows": 1,
-                "record_kind": "actor",
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLS,
-                "rows": 1,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={
+            "actor": (
+                _RECORD_COLS,
+                [("trunk", "a001", 1 * _DAY, True, None, 1 * _DAY, 0, "active")],
+            )
+        },
+        history=[("trunk", "actor", "a001", "status", 1 * _DAY, "active")],
         extra={
             "runtime": {
                 "start_datetime": "2026-01-01T00:00:00+00:00",
@@ -113,7 +70,6 @@ def _build_minimal_emit(tmp_path: Path) -> Path:
             },
         },
     )
-    return emit_dir
 
 
 _CONSTANT_RECORD_COLS: list[dict[str, object]] = [
@@ -140,39 +96,15 @@ def _build_minimal_emit_with_status_domain(tmp_path: Path) -> Path:
     notice per eager pass."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir(parents=True, exist_ok=True)
-    db_path = emit_dir / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl("records__actor", _CONSTANT_RECORD_COLS))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
     _DAY = 86_400_000_000_000
-    actor_rows: list[tuple[Any, ...]] = [
-        ("trunk", "a001", 1 * _DAY, True, None, 1 * _DAY, 0, "active"),
-    ]
-    for row in actor_rows:
-        conn.execute(
-            'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?)', list(row)
-        )
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         emit_dir,
-        tables=[
-            {
-                "name": "records__actor",
-                "category": "records",
-                "columns": _CONSTANT_RECORD_COLS,
-                "rows": 1,
-                "record_kind": "actor",
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLS,
-                "rows": 0,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={
+            "actor": (
+                _CONSTANT_RECORD_COLS,
+                [("trunk", "a001", 1 * _DAY, True, None, 1 * _DAY, 0, "active")],
+            )
+        },
         extra={
             "runtime": {
                 "start_datetime": "2026-01-01T00:00:00+00:00",
@@ -181,7 +113,6 @@ def _build_minimal_emit_with_status_domain(tmp_path: Path) -> Path:
             "enum_domains": {"actor": {"status": enum_options("active")}},
         },
     )
-    return emit_dir
 
 
 def _write_where_stream_config(config_path: Path) -> None:
@@ -505,31 +436,7 @@ def test_no_resolvable_anchor_exits_1(
     # Build emit WITHOUT a sidecar runtime anchor so no anchor resolves.
     emit_dir = tmp_path / "emit_no_anchor"
     emit_dir.mkdir(parents=True, exist_ok=True)
-    db_path = emit_dir / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl("records__actor", _RECORD_COLS))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-    conn.close()
-
-    _write_sidecar(
-        emit_dir,
-        tables=[
-            {
-                "name": "records__actor",
-                "category": "records",
-                "columns": _RECORD_COLS,
-                "rows": 0,
-                "record_kind": "actor",
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLS,
-                "rows": 0,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
-    )
+    write_positional_emit(emit_dir, records={"actor": (_RECORD_COLS, [])})
 
     config_path = tmp_path / "config.yaml"
     _write_stream_config(config_path)

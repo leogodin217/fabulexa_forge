@@ -17,11 +17,9 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import duckdb
 import pytest
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import identity_column, prop_column
-from _support.sidecar_builder import write_emit as _write_sidecar
 
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.config.models import (
@@ -44,7 +42,7 @@ from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.exporters.streaming.types import StreamEvent
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import _ddl, _membership_table_spec
+from ._helpers import write_positional_emit
 
 _MS = 1_000_000  # one sim-time "tick", in nanoseconds
 _HOUR_NS = 3_600_000_000_000  # one hour of sim time, in nanoseconds
@@ -87,84 +85,52 @@ _KIND_RENDER_COLS: list[dict[str, object]] = [
     ),
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
 
 def _build_kind_render_emit(tmp_path: Path) -> Path:
     """One `widget` kind, two records: `w1` is created then updated (a
     `c`/`u` pair over a changing `prop__volume`); `w2` is created then
     deactivated (a `d` tombstone). `prop__context` is constant, so it never
     changes value across `w1`'s events."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl("records__widget", _KIND_RENDER_COLS))
-    conn.executemany(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [
-            (
-                "trunk",
-                "w1",
-                0,
-                True,
-                None,
-                5 * _MS,
-                0,
-                8.2564,
-                '{"pct": 0.1234}',
-                _HOUR_NS,
-            ),
-            (
-                "trunk",
-                "w2",
-                0,
-                False,
-                10 * _MS,
-                10 * _MS,
-                1,
-                3.5001,
-                '{"pct": 0.6789}',
-                None,
-            ),
-        ],
-    )
-    conn.execute(_ddl("history", _HISTORY_COLS))
-    conn.executemany(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        [
+    return write_positional_emit(
+        tmp_path,
+        records={
+            "widget": (
+                _KIND_RENDER_COLS,
+                [
+                    (
+                        "trunk",
+                        "w1",
+                        0,
+                        True,
+                        None,
+                        5 * _MS,
+                        0,
+                        8.2564,
+                        '{"pct": 0.1234}',
+                        _HOUR_NS,
+                    ),
+                    (
+                        "trunk",
+                        "w2",
+                        0,
+                        False,
+                        10 * _MS,
+                        10 * _MS,
+                        1,
+                        3.5001,
+                        '{"pct": 0.6789}',
+                        None,
+                    ),
+                ],
+            )
+        },
+        history=[
             ("trunk", "widget", "w1", "volume", 0, "5.1111"),
             ("trunk", "widget", "w1", "volume", 5 * _MS, "8.2564"),
             ("trunk", "widget", "w2", "volume", 0, "3.5001"),
         ],
-    )
-    conn.close()
-
-    _write_sidecar(
-        tmp_path,
-        tables=[
-            {
-                "name": "records__widget",
-                "category": "records",
-                "columns": _KIND_RENDER_COLS,
-                "rows": 2,
-                "record_kind": "widget",
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLS,
-                "rows": 3,
-            },
-        ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100 * _MS}],
     )
-    return tmp_path
 
 
 def _kind_stream_render(
@@ -211,44 +177,28 @@ _OWNER_RECORD_COLS: list[dict[str, object]] = [
 def _build_membership_render_emit(tmp_path: Path) -> Path:
     """One `membership__queue__waiters` table, one closed-interval member
     (a `join`/`leave` pair), and `queue`'s minimal owner records shell."""
-    table_name = "membership__queue__waiters"
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(table_name, _MEMBERSHIP_RENDER_COLS))
-    conn.execute(
-        f'INSERT INTO "{table_name}" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [
-            "trunk",
-            "m1",
-            100,
-            300,
-            8.2564,
-            '{"pct": 0.4321}',
-            2 * _HOUR_NS,
-            "owner_kind",
-            "o1",
-        ],
-    )
-    conn.execute(_ddl("records__queue", _OWNER_RECORD_COLS))
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _membership_table_spec(
-                table_name, _MEMBERSHIP_RENDER_COLS, 1, "queue", "waiters"
-            ),
-            {
-                "name": "records__queue",
-                "category": "records",
-                "columns": _OWNER_RECORD_COLS,
-                "rows": 0,
-                "record_kind": "queue",
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={"queue": (_OWNER_RECORD_COLS, [])},
+        memberships={
+            ("queue", "waiters"): (
+                _MEMBERSHIP_RENDER_COLS,
+                [
+                    (
+                        "trunk",
+                        "m1",
+                        100,
+                        300,
+                        8.2564,
+                        '{"pct": 0.4321}',
+                        2 * _HOUR_NS,
+                        "owner_kind",
+                        "o1",
+                    )
+                ],
+            )
+        },
     )
-    return tmp_path
 
 
 def _membership_stream_render(

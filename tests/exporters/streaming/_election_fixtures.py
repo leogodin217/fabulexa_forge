@@ -26,14 +26,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 from _support.sidecar_builder import (
     identity_column,
     key_space,
     partition_key,
     prop_column,
-    write_emit,
 )
+
+from ._helpers import write_positional_emit
 
 DAY_NS = 86_400 * 1_000_000_000  # one civil day, in sim-time nanoseconds
 
@@ -101,15 +101,6 @@ _WAITERS_COLS: list[dict[str, object]] = [
     {"name": "member__companion__id", "type": "VARCHAR"},
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
 
 def _presentation_key(prefix: str) -> dict[str, object]:
     """One kind's presentation_keys claim over a counter key space."""
@@ -125,12 +116,6 @@ FULL_REGISTRY: dict[str, object] = {
     "person": _presentation_key("P_"),
     "pet": _presentation_key("PET_"),
 }
-
-
-def _ddl(table: str, cols: list[dict[str, object]]) -> str:
-    """Build a CREATE TABLE DDL statement."""
-    parts = ", ".join(f'"{c["name"]}" {c["type"]}' for c in cols)
-    return f'CREATE TABLE "{table}" ({parts})'
 
 
 def build_election_emit(
@@ -153,64 +138,12 @@ def build_election_emit(
     Returns:
         tmp_path (the emit directory).
     """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_ddl("records__widget", _WIDGET_COLS))
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "w1", "W_001", 0, True, 100, 0, "active"],
-    )
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "w2", "W_002", 0, False, 200, 200, 1, "waiting"],
-    )
-    widget_rows = 2
-    if duplicate_widget_presentation_id:
-        conn.execute(
-            'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-            ["trunk", "w1b", "W_001", 0, True, 0, 2, "new"],
-        )
-        widget_rows = 3
-
-    conn.execute(_ddl("history", _HISTORY_COLS))
-    history_rows = [
-        ("trunk", "widget", "w1", "status", 0, "new"),
-        ("trunk", "widget", "w1", "status", 100, "active"),
-        ("trunk", "widget", "w2", "status", 0, "waiting"),
+    widget_rows: list[tuple[object, ...]] = [
+        ("trunk", "w1", "W_001", 0, True, None, 100, 0, "active"),
+        ("trunk", "w2", "W_002", 0, False, 200, 200, 1, "waiting"),
     ]
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-
-    conn.execute(_ddl("records__gadget", _GADGET_COLS))
-    conn.execute(
-        'INSERT INTO "records__gadget" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, NULL)',
-        ["trunk", "g1", 0, True, 0, 0, "w1"],
-    )
-    conn.execute(
-        'INSERT INTO "records__gadget" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, NULL)',
-        ["trunk", "g2", 0, True, 0, 1, "w2"],
-    )
-
-    conn.execute(_ddl("records__person", _PERSON_COLS))
-    conn.execute(
-        'INSERT INTO "records__person" VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
-        ["trunk", "p1", "P_001", 0, True, 0, 0],
-    )
-
-    conn.execute(_ddl("records__pet", _PET_COLS))
-    conn.execute(
-        'INSERT INTO "records__pet" VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
-        ["trunk", "q1", "PET_001", 0, True, 0, 0],
-    )
-
-    conn.execute(_ddl("membership__person__waiters", _WAITERS_COLS))
-    conn.execute(
-        'INSERT INTO "membership__person__waiters" VALUES (?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "p1", 0, 300, "high", "pet", "q1"],
-    )
-
-    conn.close()
+    if duplicate_widget_presentation_id:
+        widget_rows.append(("trunk", "w1b", "W_001", 0, True, None, 0, 2, "new"))
 
     extra: dict[str, object] = {
         "runtime": {
@@ -221,53 +154,31 @@ def build_election_emit(
     if presentation_keys is not None:
         extra["presentation_keys"] = presentation_keys
 
-    write_emit(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            {
-                "name": "records__widget",
-                "category": "records",
-                "record_kind": "widget",
-                "columns": _WIDGET_COLS,
-                "rows": widget_rows,
-            },
-            {
-                "name": "records__gadget",
-                "category": "records",
-                "record_kind": "gadget",
-                "columns": _GADGET_COLS,
-                "rows": 2,
-            },
-            {
-                "name": "records__person",
-                "category": "records",
-                "record_kind": "person",
-                "columns": _PERSON_COLS,
-                "rows": 1,
-            },
-            {
-                "name": "records__pet",
-                "category": "records",
-                "record_kind": "pet",
-                "columns": _PET_COLS,
-                "rows": 1,
-            },
-            {
-                "name": "membership__person__waiters",
-                "category": "membership",
-                "record_kind": "person",
-                "property": "waiters",
-                "columns": _WAITERS_COLS,
-                "rows": 1,
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLS,
-                "rows": len(history_rows),
-            },
+        records={
+            "widget": (_WIDGET_COLS, widget_rows),
+            "gadget": (
+                _GADGET_COLS,
+                [
+                    ("trunk", "g1", 0, True, None, 0, 0, "w1", None),
+                    ("trunk", "g2", 0, True, None, 0, 1, "w2", None),
+                ],
+            ),
+            "person": (_PERSON_COLS, [("trunk", "p1", "P_001", 0, True, None, 0, 0)]),
+            "pet": (_PET_COLS, [("trunk", "q1", "PET_001", 0, True, None, 0, 0)]),
+        },
+        memberships={
+            ("person", "waiters"): (
+                _WAITERS_COLS,
+                [("trunk", "p1", 0, 300, "high", "pet", "q1")],
+            )
+        },
+        history=[
+            ("trunk", "widget", "w1", "status", 0, "new"),
+            ("trunk", "widget", "w1", "status", 100, "active"),
+            ("trunk", "widget", "w2", "status", 0, "waiting"),
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 5 * DAY_NS}],
         extra=extra,
     )
-    return tmp_path

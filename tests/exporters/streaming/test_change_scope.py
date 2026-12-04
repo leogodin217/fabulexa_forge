@@ -15,18 +15,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pytest
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
 
 from fabulexa_forge.config.models import KindStream, StreamConfig
 from fabulexa_forge.errors import ExportError, StreamChangeScopeUnresolvable
 from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import _ddl
+from ._helpers import write_positional_emit
 
 # ---------------------------------------------------------------------------
 # Column definitions
@@ -66,15 +64,6 @@ _RECORD_COLS: list[dict[str, object]] = [
     },
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
 # r1: created t=10, status/level change independently at t=100/t=200, then
 #     coincide at t=300 -- the scope-narrowing matrix.
 # r2: created t=5, deactivated t=50, no property changes -- the c/d-never-
@@ -99,38 +88,11 @@ _HISTORY_ROWS: list[tuple[Any, ...]] = [
 
 def _build_emit(tmp_path: Path) -> Path:
     """Build the shared `item`-kind emit: two records, four history rows."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl("records__item", _RECORD_COLS))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
-    placeholders = ", ".join("?" for _ in _RECORD_COLS)
-    for row in _RECORD_ROWS:
-        conn.execute(f'INSERT INTO "records__item" VALUES ({placeholders})', list(row))
-    for row in _HISTORY_ROWS:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            {
-                "name": "records__item",
-                "category": "records",
-                "columns": _RECORD_COLS,
-                "rows": len(_RECORD_ROWS),
-                "record_kind": "item",
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLS,
-                "rows": len(_HISTORY_ROWS),
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={"item": (_RECORD_COLS, _RECORD_ROWS)},
+        history=_HISTORY_ROWS,
     )
-    return tmp_path
 
 
 def _kind_stream(

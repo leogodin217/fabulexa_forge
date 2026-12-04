@@ -30,16 +30,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
     identity_column,
     prop_column,
-    write_emit,
 )
 
-from exporters.source._source_fixtures import build_source_test_emit
+from exporters.source._source_emits import build_source_test_emit
 from exporters.streaming._election_fixtures import (
     FULL_REGISTRY,
     build_election_emit,
@@ -51,7 +49,7 @@ from fabulexa_forge.exporters.streaming.init import generate_stream_init_config
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TemporalClassUnavailableError
 
-from ._helpers import _ddl, _membership_table_spec
+from ._helpers import write_positional_emit
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -103,25 +101,6 @@ def _uncomment_membership_alternative(content: str) -> str:
     return f"{uncommented}\n\n{keys_block}"
 
 
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, object]],
-    rows: int,
-    record_kind: str | None = None,
-) -> dict[str, object]:
-    """Build a records/fixed-category table spec dict for the sidecar."""
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    return spec
-
-
 _IDENTITY_PREFIX: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
@@ -130,19 +109,6 @@ _IDENTITY_PREFIX: list[dict[str, object]] = [
     {"name": "deactivated_at", "type": "BIGINT"},
     {"name": "last_mutation_sim_time", "type": "BIGINT"},
     identity_column("record_index", "BIGINT"),
-]
-
-#: A `history` table is only queried when a live stream selects a tracked
-#: property (an 'u' event source) -- round-tripped fixtures with >= 1 tracked
-#: property carry this (possibly empty) sidecar declaration so that read
-#: succeeds; fixtures never round-tripped omit it.
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
 ]
 
 
@@ -232,53 +198,25 @@ def _build_membership_underscore_ambiguity_emit(tmp_path: Path) -> Path:
     """Kind `a_b` owns `membership__a_b__c` (auto-name `a_b_c`); kind `a`
     owns `membership__a__b_c` (auto-name `a_b_c` too) -- the underscore-
     ambiguous collision, declared in that order."""
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_ddl("records__a_b", _PRODUCT_COLUMNS))
-    conn.execute(_ddl("membership__a_b__c", _AB_MEMBER_COLUMNS))
-    conn.execute(_ddl("records__a", _PRODUCT_COLUMNS))
-    conn.execute(_ddl("membership__a__b_c", _A_MEMBER_COLUMNS))
-    conn.execute(_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__a_b" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "ab1", 10, True, 10, 0, "live"],
-    )
-    conn.execute(
-        'INSERT INTO "membership__a_b__c" VALUES (?, ?, ?, NULL, ?)',
-        ["trunk", "ab1", 10, "window"],
-    )
-    conn.execute(
-        'INSERT INTO "records__a" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "a1", 10, True, 10, 0, "live"],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "a_b", "ab1", "status", 10, "live"],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "a", "a1", "status", 10, "live"],
-    )
-    conn.execute(
-        'INSERT INTO "membership__a__b_c" VALUES (?, ?, ?, NULL, ?)',
-        ["trunk", "a1", 10, "corner"],
-    )
-    conn.close()
-    write_emit(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _table_spec("records__a_b", "records", _PRODUCT_COLUMNS, 1, "a_b"),
-            _membership_table_spec(
-                "membership__a_b__c", _AB_MEMBER_COLUMNS, 1, "a_b", "c"
+        records={
+            "a_b": (
+                _PRODUCT_COLUMNS,
+                [("trunk", "ab1", 10, True, None, 10, 0, "live")],
             ),
-            _table_spec("records__a", "records", _PRODUCT_COLUMNS, 1, "a"),
-            _membership_table_spec(
-                "membership__a__b_c", _A_MEMBER_COLUMNS, 1, "a", "b_c"
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 2),
+            "a": (_PRODUCT_COLUMNS, [("trunk", "a1", 10, True, None, 10, 0, "live")]),
+        },
+        memberships={
+            ("a_b", "c"): (_AB_MEMBER_COLUMNS, [("trunk", "ab1", 10, None, "window")]),
+            ("a", "b_c"): (_A_MEMBER_COLUMNS, [("trunk", "a1", 10, None, "corner")]),
+        },
+        history=[
+            ("trunk", "a_b", "ab1", "status", 10, "live"),
+            ("trunk", "a", "a1", "status", 10, "live"),
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        slice_at=100,
     )
-    return tmp_path
 
 
 def test_membership_underscore_ambiguity_collision(tmp_path: Path) -> None:
@@ -362,15 +300,7 @@ def test_membership_table_proposes_commented_stream_with_bare_fields(
 def _build_no_records_kind_emit(tmp_path: Path) -> Path:
     """An emit carrying no `records__<kind>` table at all -- only a `fixed`
     table."""
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_ddl("history", _HISTORY_COLUMNS))
-    conn.close()
-    write_emit(
-        tmp_path,
-        tables=[_table_spec("history", "fixed", _HISTORY_COLUMNS, 0)],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-    )
-    return tmp_path
+    return write_positional_emit(tmp_path, slice_at=100)
 
 
 def test_no_records_kind_raises_nothing_to_stream(tmp_path: Path) -> None:
@@ -390,21 +320,16 @@ _LEGACY_COLUMNS: list[dict[str, object]] = [
 def _build_temporal_class_unavailable_emit(tmp_path: Path) -> Path:
     """A kind whose sole `prop__` column carries neither
     `history_tracked` nor `temporal_class` -- an emit predating the flags."""
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_ddl("records__legacy", _LEGACY_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__legacy" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "l1", 10, True, 10, 0, "Widget"],
-    )
-    conn.close()
-    write_emit(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _table_spec("records__legacy", "records", _LEGACY_COLUMNS, 1, "legacy")
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        records={
+            "legacy": (
+                _LEGACY_COLUMNS,
+                [("trunk", "l1", 10, True, None, 10, 0, "Widget")],
+            )
+        },
+        slice_at=100,
     )
-    return tmp_path
 
 
 def test_emit_predating_temporal_classes_raises(tmp_path: Path) -> None:
@@ -433,21 +358,16 @@ _SENSOR2_COLUMNS: list[dict[str, object]] = [
 def _build_slice_only_notice_emit(tmp_path: Path) -> Path:
     """A kind carrying one tracked property and one `slice_only`
     property."""
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_ddl("records__sensor2", _SENSOR2_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__sensor2" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "s1", 10, True, 10, 0, "online", "north"],
-    )
-    conn.close()
-    write_emit(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _table_spec("records__sensor2", "records", _SENSOR2_COLUMNS, 1, "sensor2")
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        records={
+            "sensor2": (
+                _SENSOR2_COLUMNS,
+                [("trunk", "s1", 10, True, None, 10, 0, "online", "north")],
+            )
+        },
+        slice_at=100,
     )
-    return tmp_path
 
 
 def test_slice_only_column_never_proposed_one_notice(tmp_path: Path) -> None:
@@ -579,59 +499,31 @@ def _build_documented_streaming_emit(
 ) -> Path:
     """A documented `location` kind plus a documented `vehicle` kind owning
     a `passengers` membership table."""
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_ddl("records__location", _DOC_LOCATION_COLUMNS))
-    conn.execute(_ddl("records__vehicle", _DOC_VEHICLE_COLUMNS))
-    conn.execute(_ddl("membership__vehicle__passengers", _DOC_PASSENGERS_COLUMNS))
-    conn.execute(_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__location" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)',
-        ["trunk", "loc1", 10, True, 10, 0, "Central Depot", 40, None],
-    )
-    conn.execute(
-        'INSERT INTO "records__vehicle" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "veh1", 10, True, 10, 0, "Shuttle-1"],
-    )
-    conn.execute(
-        'INSERT INTO "membership__vehicle__passengers" VALUES (?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "veh1", 5, "1A", "location", "loc1"],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "location", "loc1", "name", 10, "Central Depot"],
-    )
-    conn.close()
-    location_table = _table_spec(
-        "records__location", "records", _DOC_LOCATION_COLUMNS, 1, "location"
-    )
-    location_table["description"] = "Physical locations recorded during the run."
-    vehicle_table = _table_spec(
-        "records__vehicle", "records", _DOC_VEHICLE_COLUMNS, 1, "vehicle"
-    )
-    vehicle_table["description"] = "Vehicles operating in the fleet."
-    passengers_table = _membership_table_spec(
-        "membership__vehicle__passengers",
-        _DOC_PASSENGERS_COLUMNS,
-        1,
-        "vehicle",
-        "passengers",
-    )
-    passengers_table["description"] = "Passengers riding each vehicle."
     extra: dict[str, object] = {}
     if scenario_description is not None:
         extra["scenario_description"] = scenario_description
-    write_emit(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            location_table,
-            vehicle_table,
-            passengers_table,
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 1),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        records={
+            "location": (
+                _DOC_LOCATION_COLUMNS,
+                [("trunk", "loc1", 10, True, None, 10, 0, "Central Depot", 40, None)],
+            ),
+            "vehicle": (
+                _DOC_VEHICLE_COLUMNS,
+                [("trunk", "veh1", 10, True, None, 10, 0, "Shuttle-1")],
+            ),
+        },
+        memberships={
+            ("vehicle", "passengers"): (
+                _DOC_PASSENGERS_COLUMNS,
+                [("trunk", "veh1", 5, None, "1A", "location", "loc1")],
+            )
+        },
+        history=[("trunk", "location", "loc1", "name", 10, "Central Depot")],
+        slice_at=100,
         extra=extra,
     )
-    return tmp_path
 
 
 def test_scenario_comment_present_when_declared(tmp_path: Path) -> None:
