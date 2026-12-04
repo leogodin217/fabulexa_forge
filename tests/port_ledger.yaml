@@ -414,6 +414,4 @@ recipes:
 datasets:
   - "tests/datasets/test_manifest_hygiene.py::test_shipped_manifest_version_agreement"
 integration:
-  - "tests/integration/kafka/test_kafka_cli.py::TestKafkaCliDebezium::test_debezium_delivers_full_stream"
-  - "tests/integration/kafka/test_kafka_cli.py::TestKafkaCliJsonl::test_jsonl_delivers_full_stream"
   - "tests/integration/test_corrupt_source.py::test_corrupt_then_source_export_surfaces_declared_defect"
