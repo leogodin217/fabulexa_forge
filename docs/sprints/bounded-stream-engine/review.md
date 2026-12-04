@@ -50,3 +50,20 @@ the orchestrator recorded its report here verbatim in substance.
 ## Recommendation
 
 **REVISIONS NEEDED** (one blocker, gate 5).
+
+## Cycle 2 (after cleanup 5b09683)
+
+**Recommendation: APPROVED-WITH-NOTES** (no blockers; observations carried).
+
+| Gate | Severity | Findings | Notes |
+|---|---|---|---|
+| 1. Dead code | clean | 0 | Scaffolding/print checks re-run over the whole sprint diff; sprint symbols referenced. |
+| 2. Consistency / DRY | observations | 2 | Carried: `_kind_records_repeat` per stream (`engine.py:1611`, also the snapshot path); `_nonempty_mixer_topics` narrowing + second pass (`cli.py`), acceptable. |
+| 3. Test names | clean | 0 | Reused; the new test's name matches its body. |
+| 4. Test value | clean | 0 | Reused. |
+| 5. Coverage | observations | 1 | Blocker resolved (`emit.py:158-159` covered). Remaining gaps predate the sprint: `driver.py:156,288,292`, `scheduler.py:321,333`, `engine.py:379-388`; sprint files 97-99%. |
+| 6. Type-ignore density | clean | 0 | None added. |
+| 7. Spec ↔ codebase | clean | 0 | Both docstring observations fixed. |
+| 8. Workspace | clean | 0 | Clean. |
+| 9. Pre-commit | clean | 0 | `--all-files` exit 0, nothing modified. |
+| 10. Demos | clean | 0 | Six demos exit 0 on both runs; only PID-suffixed temp paths differ. |
