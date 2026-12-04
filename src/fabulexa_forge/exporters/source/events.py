@@ -96,6 +96,7 @@ EVENT_LOG_COLUMNS: tuple[str, ...] = (
     "occurred_at",
     "changes",
 )
+_LOG_PROJECTION = ", ".join(f'"{c}"' for c in EVENT_LOG_COLUMNS)
 
 #: The deactivation changeset's fixed keys — the log's published rendering of
 #: a record's end-of-life (doc § The event log — the deactivation changeset).
@@ -1154,6 +1155,50 @@ def _build_membership_arm_sql(
 # ---------------------------------------------------------------------------
 
 
+def _build_numbered_log_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    log: "SourceEventLogPlan",
+    anchor: "EffectiveAnchor",
+) -> str:
+    """The log's numbered relation: every source's arm, UNION ALL in
+    declaration order, `id` the ROW_NUMBER over the total order key
+    (§ `build_event_log_sql`), projecting `EVENT_LOG_COLUMNS` then the
+    unprojected `event_sim_time` a windowed narrowing reads.
+
+    Args:
+        sidecar: The plan's sidecar.
+        fork_path: The sole branch.
+        log: The resolved event-log unit.
+        anchor: The resolved wallclock anchor.
+
+    Returns:
+        The numbered SELECT, unordered.
+    """
+    arms = [
+        _build_membership_arm_sql(
+            sidecar, fork_path, anchor, source, log.item_id_type, log.render, log.name
+        )
+        if source.property is not None
+        else _build_records_arm_sql(
+            sidecar, fork_path, anchor, source, log.item_id_type, log.render, log.name
+        )
+        for source in log.sources
+    ]
+    union_sql = " UNION ALL ".join(arms)
+
+    order_key = (
+        '"_log"."event_sim_time", "_log"."item_type", "_log"."event_class",'
+        ' "_log"."_order_record_id", "_log"."_order_fields" NULLS FIRST'
+    )
+    return (
+        f'SELECT ROW_NUMBER() OVER (ORDER BY {order_key}) AS "id",'
+        ' "_log"."item_type", "_log"."item_id", "_log"."event",'
+        ' "_log"."occurred_at", "_log"."changes", "_log"."event_sim_time"'
+        f' FROM ({union_sql}) AS "_log"'
+    )
+
+
 def build_event_log_sql(
     sidecar: "Sidecar",
     fork_path: str,
@@ -1213,11 +1258,11 @@ def build_event_log_sql(
     duplicated records row) only the former keeps the emitted row order
     monotone in `id`.
 
-    A windowed export runs this same render over the truncated tape at
-    each horizon (`engine.build_windowed_source_query_specs`): the tape at
-    T carries exactly the events at or before T, so the numbering is a
-    prefix of the full tape's and a window's delta is the events in its
-    range with their whole-tape `id`s. `id` sits above the arms' update
+    The tape truncated at T carries exactly the events at or before T, so
+    its log's numbering is a prefix of the full tape's; a windowed export
+    therefore renders the window's end horizon only, narrowed to the
+    window's events (`build_event_log_window_sql`), each with its
+    whole-tape `id`. `id` sits above the arms' update
     suppression, so a suppressed update consumes no number and `id` stays
     dense.
 
@@ -1230,28 +1275,48 @@ def build_event_log_sql(
     Returns:
         The render SELECT.
     """
-    arms = [
-        _build_membership_arm_sql(
-            sidecar, fork_path, anchor, source, log.item_id_type, log.render, log.name
-        )
-        if source.property is not None
-        else _build_records_arm_sql(
-            sidecar, fork_path, anchor, source, log.item_id_type, log.render, log.name
-        )
-        for source in log.sources
-    ]
-    union_sql = " UNION ALL ".join(arms)
-
-    order_key = (
-        '"_log"."event_sim_time", "_log"."item_type", "_log"."event_class",'
-        ' "_log"."_order_record_id", "_log"."_order_fields" NULLS FIRST'
-    )
-    numbered_sql = (
-        f'SELECT ROW_NUMBER() OVER (ORDER BY {order_key}) AS "id",'
-        ' "_log"."item_type", "_log"."item_id", "_log"."event",'
-        ' "_log"."occurred_at", "_log"."changes", "_log"."event_sim_time"'
-        f' FROM ({union_sql}) AS "_log"'
+    numbered_sql = _build_numbered_log_sql(sidecar, fork_path, log, anchor)
+    return (
+        f'SELECT {_LOG_PROJECTION} FROM ({numbered_sql}) AS "_numbered" ORDER BY "id"'
     )
 
-    projection = ", ".join(f'"{c}"' for c in EVENT_LOG_COLUMNS)
-    return f'SELECT {projection} FROM ({numbered_sql}) AS "_numbered" ORDER BY "id"'
+
+def build_event_log_window_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    log: "SourceEventLogPlan",
+    anchor: "EffectiveAnchor",
+    from_sim_time: int,
+) -> str:
+    """The event log's rows whose event instant is at or after `from_sim_time`.
+
+    The same render as `build_event_log_sql` over the same arms, the same
+    `ROW_NUMBER` order key and the same `EVENT_LOG_COLUMNS` projection; `id` is
+    numbered over every row the log emits for the tape before the narrowing, so a
+    kept row carries the id the whole log gives it. Narrowed on the numbered
+    relation's `event_sim_time` (`>= from_sim_time`), which is not projected.
+    Ordered by `id`.
+
+    Over the truncated tape at a window's end cutoff with `from_sim_time =
+    start_ns`, this is exactly `end EXCEPT ALL start` for the window: the log over
+    the tape at a cutoff is a prefix of the log over a longer tape (source.md §
+    Incremental composition, `id` under incremental), so the start horizon's log is
+    the end horizon's rows with `event_sim_time < start_ns`. `build_event_log_sql`
+    and this function share one private builder of the numbered relation; neither
+    duplicates the arms.
+
+    Args:
+        sidecar: The plan's sidecar.
+        fork_path: The sole branch.
+        log: The resolved event-log unit.
+        anchor: The resolved wallclock anchor.
+        from_sim_time: The window's `start_ns` (0 keeps every row).
+
+    Returns:
+        The render SELECT, `EVENT_LOG_COLUMNS` in order, ordered by `id`.
+    """
+    numbered_sql = _build_numbered_log_sql(sidecar, fork_path, log, anchor)
+    return (
+        f'SELECT {_LOG_PROJECTION} FROM ({numbered_sql}) AS "_numbered"'
+        f' WHERE "_numbered"."event_sim_time" >= {int(from_sim_time)} ORDER BY "id"'
+    )

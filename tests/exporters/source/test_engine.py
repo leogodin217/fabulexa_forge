@@ -302,11 +302,11 @@ def test_windowed_query_specs_state_only_selection_replace_notice_once(
     assert len(sink.notices) == 1
 
 
-def test_windowed_query_specs_event_log_selection_append_last_notice_twice(
+def test_windowed_query_specs_event_log_selection_append_last_notice_once(
     tmp_path: Path,
 ) -> None:
     """A selection including the event log returns it last with write_mode
-    'append' and emits each plan notice twice (both horizons open)."""
+    'append' and emits each plan notice once (only the end horizon opens)."""
     config = _config((_SENSOR_STATE_TABLE,), events=_SENSOR_EVENTS)
     sink = RecordingNoticeSink()
     specs = _windowed_specs(
@@ -318,7 +318,7 @@ def test_windowed_query_specs_event_log_selection_append_last_notice_twice(
     )
     assert [s.table_name for s in specs] == ["sensor_state", "sensor_versions"]
     assert specs[-1].write_mode == "append"
-    assert len(sink.notices) == 2
+    assert len(sink.notices) == 1
 
 
 def test_windowed_query_specs_selected_spec_equals_tables_none_spec(

@@ -34,6 +34,6 @@ phases:
     name: "Dimensional horizon compile — diagnose, then remove the construct"
     demo: "docs/sprints/windowed-peaks-under-bound/demos/phase_1_dimensional_horizon.py"
   2:
-    status: pending
+    status: complete
     name: "Source event log at one horizon, and the retirement re-measure"
     demo: "docs/sprints/windowed-peaks-under-bound/demos/phase_2_source_one_horizon.py"
