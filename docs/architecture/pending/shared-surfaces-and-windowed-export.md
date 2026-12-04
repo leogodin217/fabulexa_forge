@@ -9,9 +9,9 @@ record types, and the windowed check of the three ported modes run to the end. E
 reconstruction of a records row (state-at, the truncated records presenter,
 row-state-events and the SCD-2 version reconstruction) reads a property's value at an
 instant by one as-of rule, so all of them agree on an emit with tied or `NULL`
-`history` rows. Every forge surface outside the reader finds a membership table
-through the reader's sidecar-entry locator, and the companion dictionary takes a source
-table's family from its sidecar entry. The recipe world is rebuilt around the
+`history` rows. Every forge surface in scope, the reader's own membership relation
+included, finds a membership table through the reader's sidecar-entry locator, and the
+companion dictionary takes a source table's family and kind from its sidecar entry. The recipe world is rebuilt around the
 collections the engine actually writes: a ward's beds, the patients holding them, and
 the queue patients wait in for a bed. The dimensional, source and base membership
 recipes teach those collections, and the horizon acceptance suite checks their windowed
@@ -49,7 +49,7 @@ kind. Nine recipes (`fact-from-membership`, `fact-fk-via-membership`,
 `fact-identity-via-thin-dim`, `source-junction-from-membership`, `source-log-only`,
 `source-domain-vocabulary`, `base-exclude-kind`, `base-rename-table`,
 `base-rename-descriptions`) are refused at load or compile because they name `queue`,
-`queue.waiters` or `patient.visits`, and six expect files predate the remap.
+`queue.waiters` or `patient.visits`, and five expect files predate the remap.
 
 **2. The windowed export of membership is unverified.** The horizon acceptance suite
 (drip equals one-shot, and every window honest at its cutoff) passes 155 cases. Its 45
@@ -75,13 +75,15 @@ and the corrupt-then-export pipeline is a documented teaching path. There, a dim
 type-2 table hides the injected `NULL` behind an earlier value, and base and a source
 event log describe one record two ways.
 
-**4. Two surfaces read a membership table's identity from its name.** The derivations
-compose `membership__<owner>__<property>` themselves in four places, and the companion
-dictionary answers "membership" for a provenance source table whose name starts with
-`membership__`. Both give the right answer in format 15, but the contract identifies a
-membership table by its sidecar entry, and the reader already has the entry locator
-(`Sidecar.membership_table`) that dimensional and source use. Two surfaces keep a second
-authority for the same fact.
+**4. Three surfaces read a table's identity from its name.** The derivations compose
+`membership__<owner>__<property>` themselves in four places, the reader's own membership
+relation composes it a fifth time, and the companion dictionary answers "membership" for
+a provenance source table whose name starts with `membership__` and reads a records
+table's kind by stripping `records__`. All give the right answer in format 15, but the
+contract identifies a table by its sidecar entry (names are composed, never parsed), and
+the reader already has the entry locator
+(`Sidecar.membership_table`) that dimensional and source use. Three surfaces keep a
+second authority for the same fact.
 
 **5. The derivation tests test collections that no longer exist.** The membership-events,
 membership-state-at and truncated-membership tests name `queue.waiters`, `team.members`
@@ -108,9 +110,10 @@ over it.
   non-`NULL` value beating `NULL`. The single-horizon reconstructions keep their rank
   and order ties by it. The SCD-2 version reconstruction leaves DuckDB's `ASOF` join
   for the window carry row-state-events already uses, shared as one builder.
-- **One membership locator.** The derivations resolve every membership table through
-  `Sidecar.membership_table`; the dictionary reads a source table's family from the
-  entry's `category`.
+- **One membership locator.** The derivations and the reader's membership relation
+  resolve every membership table through `Sidecar.membership_table`; the dictionary
+  reads a source table's family and kind from the entry's `category` and `record_kind`,
+  never from its name.
 - **A recipe world with a story.** A ward's beds are unit-capacity supply; patients
   wait for a bed in the bed queue and then hold one:
 
@@ -141,18 +144,26 @@ day 3   p001 discharged                    releases b001
   reconstruction reads each property's value at a version start through the window
   carry row-state-events uses, now one shared builder, so it carries `NULL` and breaks
   ties the same way; its record-set restriction parameter loses the sub-type word
-  (`discriminator_filter` becomes `records_filter`). The membership-events,
+  (`discriminator_filter` becomes `records_filter`, Decision 20). The membership-events,
   membership-state-at and truncated-membership builders locate their table through the
   reader's entry locator. No derivation output shape changes.
-- **Companion artifacts (documentation channel)** — the dictionary's structural rewrite
-  lookup takes the source table's family from the sidecar entry, through a new
-  `Documentation.table_category`. Rendered READMEs and manifests are byte-identical on
-  a conformant emit.
+- **Reader** — the membership relation (`build_membership_relation_sql`, behind the
+  dimensional membership grain and the source junction) resolves its table through
+  `Sidecar.membership_table` instead of composing the name (Decision 6). The records
+  relation's restriction parameter becomes `records_filter` (Decision 20). A new
+  `Documentation.table_entry` hands the companion a declared table's sidecar entry
+  (Decision 7); the table-name parser `records_kind_from_table` loses its last caller and
+  is removed.
+- **Companion artifacts (documentation channel)** — the dictionary takes a provenance
+  source table's family (structural rewrites) and kind (enum options) from its sidecar
+  entry, through `Documentation.table_entry`. Rendered READMEs and manifests are
+  byte-identical on a conformant emit.
 - **Incremental, writers, shared exporter modules, CLI `export` / `init` /
   `readme_overlay`** — no contract or behavior change. Their remaining failing tests are
-  corrected (causes 4 to 7). The incremental driver is proved by the horizon suite on the
-  rebuilt recipe world and by the real-emit drip.
-- **Dimensional, source and base** — no code change. On an emit with tied or `NULL`
+  corrected (§ Small test-side corrections). The incremental driver is proved by the
+  horizon suite on the rebuilt recipe world and by the real-emit drip.
+- **Dimensional, source and base** — no behavior change; dimensional's records-relation
+  calls pass the renamed `records_filter`. On an emit with tied or `NULL`
   `history` rows, a dimensional type-2 table, base, and every windowed export now agree
   with the source event log (the as-of rule). Their membership and engine-kind recipes
   are rewritten.
@@ -181,24 +192,22 @@ day 3   p001 discharged                    releases b001
 
 ### Scope and process
 
-**Decision 1: one doc, two sprints.** The triage found six small design items, four
-already settled by forward constraints, and no failure needing a decision in
-incremental, companion, writers or the CLI. The midpoint review's 4a/4b split is not
-needed. The cut is expected to make two sprints: derivations (the as-of rule, the
-locator, the dictionary family, the derivation test rewrites), then the recipe world and
-the small test-side causes with the horizon re-run. The real-emit check follows the last
-sprint and precedes the fold.
+**Decision 1: one doc.** The triage found six small design items, four already settled
+by forward constraints, and no failure needing a decision in incremental, companion,
+writers or the CLI, so the midpoint review's 4a/4b split is not needed.
 
-**Decision 2: checkpoint 1 is taken here.** The problem and direction above are this
-doc's own approval. Nothing in them drops scope, removes an ability (§ Abilities this
-doc removes lists none) or contradicts an owner decision.
+**Decision 2: nothing here needs an owner ruling.** Nothing in the problem or direction
+drops scope, removes an ability (§ Abilities this doc removes lists none) or contradicts
+an owner decision.
 
 **Decision 3: the triage's "no `src/` change" holds for its 120 failures, not for the
 doc.** Every remaining failure is test-side; a targeted `--runxfail` run of the
 derivations, exporters, writers and incremental-driver entries reproduces the triage's
-causes 1, 4 to 6, 7 and 8 exactly (52 failures). The doc itself changes `src/` in four
-places: the as-of tie order, the SCD-2 carry (a finding the triage did not have, § The
-as-of rule), the derivations' membership locator, and the dictionary's family lookup.
+causes 1, 4 to 6, 7 and 8 exactly (52 failures). The doc itself changes `src/` in five
+places, none changing an output on a conformant emit: the as-of tie order, the SCD-2
+carry (a finding the triage did not have, § The as-of rule), the membership locator in
+the derivations and the reader's membership relation, the dictionary's family and kind
+lookup, and the `records_filter` rename.
 
 ### The as-of rule
 
@@ -243,29 +252,40 @@ to the records filter's `record_id`s. The relation stays one row per
 `(record_id, version_start)` whatever the emit holds: a duplicated `history` row adds no
 boundary and the carry adds no row.
 
-**Agreement.** On any emit, for every record, tracked property and instant:
+**Decision 17: the readers agree at matching bounds.** State-at's horizon is exclusive
+(it reads rows strictly before *H*, the half-open window arithmetic); the truncated
+presenter, the SCD-2 version and row-state-events read inclusively (at or before the
+instant). Sim time is integer nanoseconds, so state-at at *H* = *t* + 1 reads exactly
+the rows the inclusive readers read at *t*. Every agreement below is stated at that
+pairing; neither bound changes.
+
+**Agreement.** On any emit, for every record, tracked property and instant *t*:
 
 | Pair of readers | Agree on |
 |---|---|
-| state-at at horizon *T* and the truncated records presenter at *T* | the projected `prop__<p>` (and an any-kind pair's split) of every record live at *T* |
-| the SCD-2 version starting at *s* and state-at's end-of-tape or the truncated presenter at *s* | `prop__<p>` for every projected tracked *p* |
-| row-state-events' after-image on the event at *s* and the SCD-2 version starting at *s* | `prop__<p>` |
+| state-at at horizon *t* + 1 and the truncated records presenter at *t* | the projected `prop__<p>` (and an any-kind pair's split) of every record both relations contain |
+| the SCD-2 version starting at *s* and the truncated presenter at *s* | `prop__<p>` for every projected tracked *p* |
+| a record's last SCD-2 version and state-at's end-of-tape entry point | `prop__<p>` for every projected tracked *p* |
+| row-state-events' after-image on a `c` or `u` event at *s* and the SCD-2 version starting at *s*, with the stream's projection and change scope both the type-2 table's tracked properties | `prop__<p>` (a `d` event's after-image is `NULL` by definition and is outside the pairing) |
 
 **Test.** One tied emit, built through the declaration fixture builder: a kind with two
-tracked properties; record r1 with two rows tied at one instant on property *a*
-(different non-`NULL` values), a `NULL`/non-`NULL` tie on property *b*, and a later
-`NULL` row on *a* (a non-`NULL`→`NULL` write); record r2 conformant. It is
-deliberately non-conformant and says so. On it, state-at at three horizons, the
-truncated records presenter at the same three instants, row-state-events, and a
-dimensional type-2 reconstruction projecting both properties all answer per the table
-above, and r2 answers exactly as on the conformant emit. The emit is built twice with
-the tied rows inserted in opposite orders; every answer is identical.
+tracked properties *a* and *b*; record r1 with creation seeds at *c*, two rows tied at
+*t1* > *c* on *a* (different non-`NULL` values), a `NULL`/non-`NULL` tie at *t1* on *b*,
+and a later `NULL` row on *a* at *t2* (a non-`NULL`→`NULL` write); record r2
+conformant. It is deliberately non-conformant and says so. The probe instants are *t1*,
+an instant *m* strictly between *t1* and *t2* (a carry across no change), and *t2*. At
+each, the truncated records presenter at the instant, state-at at the instant + 1,
+row-state-events' events at *t1* and *t2*, and a dimensional type-2 reconstruction
+projecting both properties all answer per the as-of rule above, and r2 answers exactly
+as on the conformant emit. The emit is built twice with the tied rows inserted in
+opposite orders; every answer is identical.
 
 ### Membership tables through the reader
 
-**Decision 6: derivations resolve membership tables through the entry locator.**
-Membership-events (both its column resolver and its builder), membership-state-at and
-the truncated-membership builder take the table from
+**Decision 6: every membership read resolves its table through the entry locator.**
+Membership-events (both its column resolver and its builder), membership-state-at, the
+truncated-membership builder and the reader's own membership relation (behind the
+dimensional membership grain and the source junction) take the table from
 `Sidecar.membership_table(owner_kind, property_name)`, the locator that reads the
 entry's `category`, `record_kind` and `property`. The contract permits composing a name,
 so this changes no answer on a conformant emit. It gives every consumer one authority
@@ -273,18 +293,21 @@ and one error: an absent pair raises `TableNotFoundError` naming the
 `(owner, property)` pair rather than a composed name that never existed. Reason: least
 new mechanism; the locator exists and dimensional and source already use it.
 
-**Where names are still composed.** After this doc, no derivation, companion,
-incremental, writer, shared-exporter, dimensional, source or base site composes or
-parses a membership table name. The reader composes the name once as the contract's
-own naming rule, and conformance checks that each entry's name equals the composition.
+**Where names are still composed.** After this doc, no reader relation, derivation,
+companion, incremental, writer, shared-exporter, dimensional, source or base site
+composes or parses a membership table name, and none parses a records table name. The
+one composition left in scope is conformance's check that each entry's name equals the
+contract's naming rule.
 Streaming's routing and init, playback's selection and the corrupter manifest's locator
 pattern still compose or match names; each belongs to its own port (§ Forward
 constraints introduced).
 
-**Decision 7: the dictionary reads the family from the entry.** The dictionary's
-structural-rewrite lookup asks for a provenance source table's family: `history`,
-`records` or `membership`. It now answers from the table's sidecar entry, through
-`Documentation.table_category`:
+**Decision 7: the dictionary reads family and kind from the entry.** The dictionary
+asks two things of a provenance source table: its family (`history`, `records` or
+`membership`) for the structural-rewrite lookup, and, for a records table, its kind for
+the enum-options lookup. Both now answer from the table's sidecar entry, through one
+reader method, `Documentation.table_entry`, which returns the declared entry verbatim.
+The family reads from `category`:
 
 | Entry `category` | Family |
 |---|---|
@@ -293,11 +316,14 @@ structural-rewrite lookup asks for a provenance source table's family: `history`
 | `fixed`, table `history` | `history` |
 | any other `fixed` table | none (no rewrite) |
 
-The lookup runs only after the column's documentation has resolved through
-`Documentation.column_doc`, which raises for an undeclared table, so the entry always
-exists. A records table's kind is still read by stripping the `records__` prefix where a
-kind is needed; that is the inverse of the contract's composition and unambiguous,
-because the whole remainder is the kind.
+The kind reads from `record_kind` on an entry whose `category` is `records`; any other
+entry has no enum options. Every provenance source table is a declared table (provenance
+is stamped from the plan's sidecar sources), and the structural lookup runs only after
+`Documentation.column_doc` has resolved the column, so the entry always exists. The
+contract says table names are composed, never parsed; with this change the dictionary's
+`records__` prefix strip goes too, and `records_kind_from_table` is removed with its last
+caller. Reason: one method serves both lookups, the shape `table_description` already
+has.
 
 ### The membership derivations' tests
 
@@ -333,9 +359,11 @@ nothing else. The rewritten
 entry loses every `slice_only` column, one with an `enum_domains` entry included (no
 enum exemption), and keeps every other column, `last_mutation_sim_time` and the tracked
 properties included. Its sibling, which passes today only because its kind has no
-`slice_only` column, is renamed for what it checks and given a unit-capacity type, so it
-shows the engine-written `capacity__allocated` (`slice_only`) dropped. A records entry
-with no `slice_only` column passes through unchanged, as a third case.
+`slice_only` column, is renamed for what it checks and given a unit-capacity type with
+the builder's default capacity block, so it shows the engine-written
+`capacity__retiring` (`slice_only`) dropped and its tracked sibling
+`capacity__allocated` kept. A records entry with no `slice_only` column passes through
+unchanged, as a third case.
 
 ### The recipe world
 
@@ -345,11 +373,11 @@ waiters of the queue that serves it (`engine__queue.waiters`, queueing). The con
 itself names them for exactly these readings. The recipe world puts both on one new type,
 `bed`, so a recipe teaches what a real emit holds, and the two collections tell one
 story. `patient` stops being capacity. `team` keeps its unit capacity and staff holders
-(a team's roster position), which only the stream recipes read.
+(a team's roster position); only the stream recipes read the team's holders.
 
 | Table | Content after this doc |
 |---|---|
-| `records__bed` (new type, role dimension, listed) | `b001` ward `north`, `b002` ward `south`; created at 50; unit capacity, one unit each, served by queue `q002`; `capacity__allocated` `slice_only`; `capacity__retiring` false |
+| `records__bed` (new type, role dimension, listed, no lifecycle) | `b001` ward `north`, `b002` ward `south` (`ward` a constant property); created at 50; unit capacity, one unit each, served by queue `q002`; `capacity__allocated` `slice_only`, 0 on both (the count at `slice_at`, after `b001`'s release); `capacity__retiring` `slice_only`, false (Decision 18) |
 | `records__engine__queue` | `q001` serves `team`, `q002` serves `bed` (`enum_domains`: `serves` lists `bed`, `team`) |
 | `records__patient` | as today, without the capacity block |
 | `records__team`, `records__doctor`, `records__staff`, `records__admission` | as today |
@@ -365,12 +393,23 @@ The join of `p002` and the leave of `p001` still coincide at 2·DAY, keeping the
 join-before-leave order case.
 
 **Decision 11: the fixture uses the engine's element field names.** The engine at the
-pin writes `member__subject__kind` / `member__subject__id`, `elem__claim` and
-`elem__priority` on both collections. The recipe world uses those names (the triage's
+pin writes the member pair `member__subject__kind` / `member__subject__id` on both
+collections, `elem__claim` on `capacity__holders` and `elem__priority` on both (the nhs
+emit at the pin, read from its sidecar). The recipe world uses those names (the triage's
 `holder` / `waiter` were invented), so a recipe's `member_field: subject` or `rename`
 key works unchanged on a real emit. The fixture declares only the fields the recipes
 read; the engine's other element fields are left out. The fixture still writes nothing
 the declarations do not derive.
+
+**Decision 18: the bed's two scenario-variable capacity columns stay `slice_only`.** The
+contract lets a scenario untrack `capacity__allocated`, and a run that can retire makes
+`capacity__retiring` `slice_only`; the engine at the pin tracks the first and gives the
+second class `constant` when nothing retires. The fixture keeps both `slice_only`, as
+the triage built them, so it writes no occupancy counter series the holders table
+already carries, and so the `slice_only` omission keeps a case in base and in the
+truncated sidecar. Reason: least new fixture data; windowed honesty of a tracked
+property is already covered by the patient and team series. Both columns are absent
+from base output and from every truncated sidecar.
 
 **What each membership recipe teaches.**
 
@@ -378,10 +417,16 @@ the declarations do not derive.
 |---|---|---|---|
 | `fact-from-membership` | a fact at membership grain: one row per interval, keyed on the contract's row key `(owner, join_index)`; owner, member, the interval's two instants and an element field | `bed.capacity__holders` | `fact_bed_stay`: 1 row — `b001`, `join_index` 0, `p001`, 2·DAY, 3·DAY, `inpatient` |
 | `fact-fk-via-membership` | an FK resolved through a membership edge from the owner's dimension to the member's | `bed.capacity__holders`, `member_field: subject` | `dim_patient` 2 rows; `dim_bed` 2 rows, `occupant_fk` `p001` on `b001`, `NULL` on `b002` |
-| `fact-identity-via-thin-dim` | an elected identity reaches a membership fact only through an FK into a thin dimension; a plain `from:` on the member column stays the raw id | `engine__queue.waiters`, `keys: {patient: record_index}` | `dim_patient` 2 rows keyed 0, 1; `fact_bed_wait` 2 rows: `patient_key` 0 / 1, `patient_record_id` `p001` / `p002`, `priority` `2` / `1` |
+| `fact-identity-via-thin-dim` | an elected identity reaches a membership fact only through an FK into a thin dimension; a plain `from:` on the member column stays the raw id | `engine__queue.waiters`, `keys: {patient: record_index}` | `dim_patient` 2 rows keyed 0, 1; `fact_bed_wait` 2 rows keyed on the row key `[queue_id, join_index]` (Decision 19): `q002`, 0 / 1, `patient_key` 0 / 1, `patient_record_id` `p001` / `p002`, `priority` `2` / `1` |
 | `source-junction-from-membership` | the junction render: one row per interval, `left_at` `NULL` while open, `join_index`, the member pair; `rename` takes the default names into the domain | `engine__queue.waiters` | `bed_waits`: 2 rows on `queue_id` `q002`; `p001` closed, `p002` open |
 | `source-log-only` | a log-only source config; the event log's membership source shape (`item_id` is the owner, the member pair expands in `changes`); `item_type` named for the domain | `engine__queue.waiters` | `waiter_log`: 3 rows, `item_type` `bed_wait`, `item_id` `q002`: create, create, destroy |
 | `source-domain-vocabulary` | `kind_labels` renders engine and type names as domain values: the default membership `item_type` and every `<f>_kind` value; per-source `item_type` and `rename` beside it | `engine__queue.waiters` and `admission` | `bed_waits` (owner column renamed `queue_id`) with `subject_kind` `person`; `versions` 6 rows: 3 `encounter` (changes keyed `department`), 3 `bed_queue.waiters` |
+
+**Decision 19: the wait fact keys on the contract's row key.** Today's wait fact keys on
+`[patient_key]`, which holds only while no patient waits twice; on a real emit a patient
+can re-queue. Both membership-grain facts key on `(owner, join_index)`, so a recipe
+copied onto a real emit keeps a valid key. `fact_bed_wait` gains `queue_id` (from
+`record_id`) and `join_index`.
 
 The FK recipe states its cardinality rule in its comments: the edge resolves every
 binding the owner ever had, so a bed held by several patients over time fans its row
@@ -394,7 +439,7 @@ output for `engine__queue` is the table `engine__queue` with self key
 
 | Recipe | Teaches | Output |
 |---|---|---|
-| `base-current-state` | the bare current-state dump: one table per kind, `engine__queue` and `bed` included | seven tables at the tape's end; `bed` carries the capacity block's columns other than the `slice_only` `capacity__allocated` |
+| `base-current-state` | the bare current-state dump: one table per kind, `engine__queue` and `bed` included | seven tables at the tape's end; `bed` carries the capacity block's columns other than its two `slice_only` columns, `capacity__allocated` and `capacity__retiring` |
 | `base-exclude-kind` | `exclude` drops a kind's table; an excluded target keeps its key (base's rule) | `exclude: [engine__queue]`: six tables; `bed` and `team` still carry their `capacity__queue` key into the excluded kind |
 | `base-rename-table` | `rename.table` is sidecar identity (`records__engine__queue`), the way an engine kind's table gets a domain name | `queues`: 2 rows, `prop__serves` `team` / `bed` |
 | `base-rename-descriptions` | description overrides ride the `rename` entry and are documentation-inert | identical dataset to `base-rename-table`; the descriptions name `prop__serves` |
@@ -404,9 +449,14 @@ table, then confirmed against a run. The nine rewritten recipes' expects and the
 the triage found stale without a config change (`base-current-state`,
 `base-render-election`, `base-slice-at`, `source-descriptions`, `source-state-tables`)
 follow the world change.
-A currently passing recipe test that the world change breaks (the eight passing stream
-recipes over `patient`, for instance, if one asserts a capacity column) has its expect
-corrected in this doc; its teaching is Doc 5's.
+
+**Every other consumer of the recipe world keeps its status.** The recipe world also
+feeds the stream and corrupt recipe corpora, playback's shaped-calendar tests, the
+corrupt-then-base integration test and the mixer demo emit. A test among them that
+passes today and that the world change breaks (a stream recipe over `patient` asserting
+a capacity column, say) is corrected in this doc in its expect or assertion only,
+keeping its scenario; its teaching stays its own port's. One that is ledgered today
+stays ledgered (§ Forward constraints introduced).
 
 **Decision 12: the horizon suite stops generating `base.slice_at` cases.** A recipe that
 pins `base.slice_at` cannot take a cadence (the config refuses it), so the suite's five
@@ -495,32 +545,43 @@ measures the dimensional type-2 exports that use it.
 
 ### Tests and the port ledger
 
-The two sprints remove every entry of the `derivations` (44), `incremental` (52),
+This doc removes every entry of the `derivations` (44), `incremental` (52),
 `exporters` (4) and `writers` (2) areas, and the 23 in-scope `recipes` entries
 (dimensional, source, base and determinism). The in-scope `cli` entries are already
 gone. Of the 125: 120 pass after the corrections above, and the five `base-slice-at`
 horizon cases stop being generated (Decision 12). Every entry leaves by its test
 passing as an ordinary test; none is deleted with its test. Rebuild before change: the
-derivations sprint first moves the reconstruction tests it touches onto conformant
-builder emits with their outputs unchanged, then adds the tied emit and changes the
-code.
+reconstruction tests the as-of change touches move onto conformant builder emits with
+their outputs unchanged before the tied emit is added and the code changes, so Claim 11
+is shown on the old code first.
 
 ### Real-emit check
 
-Run after the last sprint and before the fold, on the reusable published emits at
+Run once this doc's changes are in and before the fold, on the reusable published emits at
 `~/.cache/forge-control/emits/5f64ab82/{security-logs,nhs}/bundle`, through
 `~/.claude/handoffs/control2/gate` (no composite world runs, so no `--exclusive`), at the
 default thread cap (`FABULEXA_FORGE_DUCKDB_THREADS` unset).
 
 **Decision 15: the configs.** security-logs uses its three committed configs
-(dimensional, source, base), which passed the re-pin check. nhs has no format-15
-configs (its committed ones name `actor` and `entity`), so it uses the unedited
-`init --mode dimensional` and `init --mode source` proposals, with one edit each: the
-proposal's commented membership units over `consultant.capacity__holders` and
-`engine__queue.waiters` are made active (a membership fact, a junction and a membership
-events source), so the drip exercises windowed membership on real data. Base on nhs is a
-bare `mode: base`. security-logs' source config already carries the `bindings`
-junction. These configs live in scratch; section 5 authors the nhs examples.
+(dimensional, source, base), which passed the re-pin check, and its committed zero-row
+allowlist; its source config already carries the `engine__decision.bindings` junction
+(325,939 rows), the emit's windowed membership case. nhs has no format-15 configs (its
+committed ones name `actor` and `entity`). It uses the `init --mode dimensional` and
+`init --mode source` proposals with the edits below. Its membership case is
+`consultant.capacity__holders` (12,865 rows); `engine__queue.waiters` is empty on the
+nhs emit at the pin, so it is not activated (the recipes carry the waiters case).
+
+| nhs config | Edit to the unedited proposal |
+|---|---|
+| dimensional | One added fact, `fact_consultant_hold`: grain `membership` over `consultant.capacity__holders`, key `[consultant_id, join_index]`, columns `record_id`, `join_index`, `member__subject__id`, `joined_sim_time`, `left_sim_time`, `elem__claim` (the `fact-from-membership` shape). The proposal has no membership unit to uncomment: `dim_consultant` is type-2, which takes no candidates, and the membership candidates sit on unnamed engine-kind stubs |
+| source | The commented `consultant.capacity__holders` junction made active and named `consultant_holds`; the commented `membership: {kind: consultant, property: capacity__holders}` events source made active in `versions` |
+| base | None: a bare `mode: base` |
+
+A table these configs export empty fails the zero-row gate unless a scratch allowlist
+names it with its reason, as security-logs' does. Base on nhs names the two empty engine
+kinds, `engine__pairing` and `engine__waiter`; an active proposal table that exports
+empty is allowlisted the same way, never edited out to pass. These configs and the
+allowlist live in scratch; section 5 authors the nhs examples.
 
 **Decision 16: the cadence.** security-logs spans 90 days and takes `period: week`
 (13 windows); nhs spans 1,095 days and takes `period: month` (36 windows). Each window
@@ -538,8 +599,9 @@ It must show, for each of the six world × mode cases:
 4. Honesty at one cutoff: after the window nearest mid-tape, the warehouse equals the
    one-shot export of the emit sliced at that cutoff (the test-side producer slice, run
    from scratch).
-5. The five QA gates pass on each one-shot export (security-logs' passed at the re-pin;
-   nhs's are new), so by item 3 they hold for the drained warehouse.
+5. The five QA gates pass on each one-shot export, under Decision 15's zero-row
+   allowlists (security-logs' passed at the re-pin; nhs's are new), so by item 3 they
+   hold for the drained warehouse.
 6. Peak resident memory (`/usr/bin/time -v`) of every invocation, each window and the
    one-shot, is reported per case as the largest window peak and the one-shot peak, both
    under 4 GB. A breach is a defect fixed before the fold (principle 3's working rule),
@@ -626,26 +688,58 @@ fixture, confirmed against a run (§ The recipe world).
 
 ```python
 class Documentation:
-    def table_category(self, table_name: str) -> str:
-        """One declared table's sidecar `category`, verbatim.
+    def table_entry(self, table_name: str) -> TableSpec:
+        """One declared table's sidecar entry, verbatim.
 
-        The family a table answers under is the contract's: `records`,
-        `membership` or `fixed` (in format 15 the one fixed table is
-        `history`). Read from the sidecar entry, never from the table name.
+        The companion reads a table's family from `category` ("records",
+        "membership" or "fixed"; in format 15 the one fixed table is
+        `history`) and a records table's kind from `record_kind`. Read from
+        the sidecar entry, never from the table name.
 
         Args:
             table_name: A table the sidecar declares.
 
         Returns:
-            The entry's `category`: "records", "membership" or "fixed".
+            The entry, as `Sidecar.table(table_name)` returns it.
 
         Raises:
             TableNotFoundError: table_name is not declared by the sidecar.
         """
+
+
+def build_membership_relation_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    owner_kind: str,
+    property_name: str,
+    where_predicate: Mapping[str, str | list[str]],
+) -> str:
+    """Build a faithful SELECT over the membership table for (owner_kind, property).
+
+    The table is the entry Sidecar.membership_table(owner_kind,
+    property_name) returns; its name is read from the entry, never composed.
+    Otherwise unchanged: filtered to fork_path and the predicate over elem__
+    columns, the table's full sidecar column list, no ORDER BY.
+
+    Raises:
+        TableNotFoundError: No membership entry for (owner_kind,
+            property_name), with the locator's message.
+        ExportError: A predicate column's sidecar type is not one the shared
+            typed-literal renderer recognizes (unchanged).
+    """
 ```
 
-`Sidecar.membership_table(owner_kind, property_name)` is unchanged; the derivations
-become its callers.
+`Sidecar.membership_table(owner_kind, property_name)` is unchanged; the derivations and
+the reader's membership relation become its callers. `build_records_relation_sql`
+keeps its behavior; its record-set restriction parameter is renamed from
+`discriminator_filter` to `records_filter` (Decision 20). `records_kind_from_table` is
+removed.
+
+**Decision 20: `records_filter` along the whole chain.** The sub-type word names a
+format-13 concept. Renaming only the versioned-intervals parameter would leave the
+reader's records relation, which receives the same mapping, under the old word, so the
+one mapping changes name mid-call. The rename covers the records relation and
+dimensional's callers; behavior and every argument value are unchanged.
 
 ### Functions — derivations
 
@@ -761,6 +855,9 @@ def build_versioned_intervals_sql(
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
+        ExportError: A records_filter column's sidecar type is not one the
+            shared typed-literal renderer recognizes (from the reader records
+            relation).
     """
 ```
 
@@ -816,7 +913,8 @@ None added or changed.
 ### Business Rules
 
 None added or changed. An absent `(owner, property)` pair keeps raising
-`TableNotFoundError` from the derivations, now with the locator's message.
+`TableNotFoundError` from the derivations and the reader's membership relation, now with
+the locator's message.
 
 ## Abilities this doc removes
 
@@ -825,8 +923,8 @@ None. Consumer-visible changes that remove nothing:
 - On an emit with tied or `NULL`-after-creation `history` rows (non-conformant; in
   practice a corrupted one), a dimensional type-2 table and the history-interval grain
   carry the `NULL` and the least tied value where they carried an earlier or arbitrary
-  value, and base and every windowed export take the least tied value where they took an
-  arbitrary one (Decisions 4 and 5).
+  value, and base, playback's `state` and every windowed export take the least tied value
+  where they took an arbitrary one (Decisions 4 and 5).
 - The recipe world and the nine membership and engine-kind recipes change their story
   and names (recipes are teaching, not an export ability).
 
@@ -837,6 +935,11 @@ None. Consumer-visible changes that remove nothing:
   rewrites them over `engine__queue.waiters`, `bed.capacity__holders` and
   `team.capacity__holders`, with member field `subject`, deciding what each teaches.
   *Retirement trigger:* the streaming port's fold.
+- **The corrupt recipes inherit the bed world.** Corrupt recipes over the recipe world
+  name the old holder member `member__doctor__id` (`null-and-dangle`,
+  `target-glob-and-record-kind`), which no longer exists. The corrupter port rewrites
+  them over the bed world's collections, deciding what each teaches. *Retirement
+  trigger:* the corrupter port's fold.
 - **Playback composes a membership table name.** Playback's selection builds
   `membership__<owner>__<property>`; the playback port moves it onto
   `Sidecar.membership_table`. *Retirement trigger:* the playback port's fold.
@@ -852,19 +955,22 @@ Every rule above that a test or the real-emit check can decide.
 
 **The as-of rule (§ The as-of rule)**
 
-1. On the tied emit, state-at at each horizon returns, for r1's property *a* at the tied
-   instant, the least of the tied non-`NULL` values.
-2. On the tied emit, a `NULL`/non-`NULL` tie on property *b* gives the non-`NULL` value
-   in state-at, the truncated presenter, row-state-events and the SCD-2 version.
-3. On the tied emit, r1's later `NULL` row on *a* gives `NULL` at and after its instant
-   in all four readers; the SCD-2 version starting there carries `NULL`, not the earlier
-   value.
-4. The truncated records presenter at each of the three instants equals state-at at the
-   same instant on every projected column of every live record.
+1. On the tied emit, the truncated presenter at *t1* and state-at at horizon *t1* + 1
+   return, for r1's property *a*, the least of the tied non-`NULL` values.
+2. On the tied emit, the `NULL`/non-`NULL` tie on property *b* gives the non-`NULL`
+   value in state-at, the truncated presenter, row-state-events and the SCD-2 version.
+3. On the tied emit, r1's later `NULL` row on *a* gives `NULL` at *t2* in all four
+   readers (state-at at *t2* + 1); the SCD-2 version starting at *t2* carries `NULL`, not
+   the earlier value.
+4. At each probe instant *t* (*t1*, *m*, *t2*), state-at at horizon *t* + 1 equals the
+   truncated records presenter at *t* on every projected column of every record both
+   contain.
 5. The SCD-2 version starting at each change instant equals the truncated presenter at
-   that instant on every projected tracked column.
-6. Row-state-events' after-image on each event equals the SCD-2 version starting at that
-   event's instant on every projected tracked column.
+   that instant on every projected tracked column, and a record's last version equals
+   state-at's end-of-tape entry point.
+6. With projection and change scope both the type-2 table's tracked properties,
+   row-state-events' after-image on each `c` and `u` event equals the SCD-2 version
+   starting at that event's instant on every projected tracked column.
 7. Building the tied emit with the tied rows in the opposite order changes no answer of
    any of the four readers.
 8. r2 (conformant) answers identically in all four readers to the same record on a
@@ -879,17 +985,18 @@ Every rule above that a test or the real-emit check can decide.
 
 **Membership through the reader (§ Membership tables through the reader)**
 
-12. Each of the four membership builders resolves a table whose property contains `__`
-    (`capacity__holders`) and an engine-kind owner (`engine__queue`).
+12. Each of the four membership derivation builders and the reader's membership
+    relation resolves a table whose property contains `__` (`capacity__holders`) and an
+    engine-kind owner (`engine__queue`).
 13. Each raises `TableNotFoundError` naming the `(owner, property)` pair for an absent
     pair.
-14. `Documentation.table_category` returns the entry's `category` for a records, a
-    membership and the `history` table, and raises `TableNotFoundError` for an
-    undeclared name.
+14. `Documentation.table_entry` returns the declared entry for a records, a membership
+    and the `history` table, and raises `TableNotFoundError` for an undeclared name.
 15. The dictionary's structural rewrite of membership `record_id` applies to a junction
     column over `membership__engine__queue__waiters`, and the history and records
-    rewrites apply as before; a README and manifest over the recipe fixture are
-    byte-identical before and after the change.
+    rewrites apply as before; enum options resolve through the entry's `record_kind`; a
+    README and manifest over the recipe fixture are byte-identical before and after the
+    change.
 
 **Membership derivation tests (§ The membership derivations' tests)**
 
@@ -909,8 +1016,8 @@ Every rule above that a test or the real-emit check can decide.
 22. The truncated sidecar drops every `slice_only` column of a records entry, one with
     an `enum_domains` entry included, and nothing else; `last_mutation_sim_time` and the
     tracked properties stay declared.
-23. A unit-capacity type's `capacity__allocated` is absent from its truncated sidecar
-    entry.
+23. A unit-capacity type with the builder's default block loses `capacity__retiring`
+    from its truncated sidecar entry and keeps `capacity__allocated`.
 24. A records entry with no `slice_only` column, and every non-records entry, passes
     through the truncated sidecar unchanged.
 
@@ -921,8 +1028,9 @@ Every rule above that a test or the real-emit check can decide.
     2·DAY, 3·DAY, `inpatient`.
 27. `fact-fk-via-membership` exports `dim_bed` with `occupant_fk` `p001` on `b001` and
     `NULL` on `b002`.
-28. `fact-identity-via-thin-dim` exports `fact_bed_wait` with `patient_key` 0 / 1 and
-    `patient_record_id` `p001` / `p002`.
+28. `fact-identity-via-thin-dim` exports `fact_bed_wait` keyed `[queue_id, join_index]`
+    with `q002` / 0 and `q002` / 1, `patient_key` 0 / 1 and `patient_record_id` `p001` /
+    `p002`.
 29. `source-junction-from-membership` exports `bed_waits` with two rows on `q002`,
     `p001` with `left_at` set, `p002` with `left_at` `NULL`, and a `join_index` column.
 30. `source-log-only` exports three `waiter_log` rows with `item_type` `bed_wait` and
@@ -931,14 +1039,17 @@ Every rule above that a test or the real-emit check can decide.
     the `versions` changesets, and the membership source's default `item_type` as
     `bed_queue.waiters`.
 32. `base-current-state` exports seven tables, `engine__queue` and `bed` among them,
-    with `bed` lacking `capacity__allocated`.
+    with `bed` lacking `capacity__allocated` and `capacity__retiring`.
 33. `base-exclude-kind` exports six tables, no `engine__queue`, and `bed` and `team`
     keep a non-`NULL` `capacity__queue` key.
 34. `base-rename-table` and `base-rename-descriptions` export `queues` with two rows and
     identical datasets.
 35. Every recipe of the dimensional, source and base corpora passes its run-and-assert
     and determinism tests.
-36. Every stream recipe test that passed before the world change passes after it.
+36. Every test over the recipe world outside those corpora (stream and corrupt recipes,
+    playback's shaped-calendar tests, the corrupt-then-base integration test) that
+    passed before the world change passes after it, and every one ledgered before stays
+    ledgered.
 
 **Windowed export (§ Closing the horizon risk)**
 
@@ -963,6 +1074,7 @@ port ledger)**
 44. Each of the six world × mode drips reaches drained in the cadence's window count and
     equals its one-shot export under `fabulexa-forge compare`.
 45. Each case is honest at its mid-tape cutoff.
-46. The five QA gates pass on each one-shot export.
+46. The five QA gates pass on each one-shot export under Decision 15's zero-row
+    allowlists.
 47. Every invocation of every case peaks under 4 GB at the default thread cap.
 48. A second nhs source drip is content-identical to the first.
