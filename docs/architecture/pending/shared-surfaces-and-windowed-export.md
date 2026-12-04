@@ -66,9 +66,14 @@ resolved to the least value. The other three reconstructions do not:
 | state-at (base) and the truncated records presenter (windowed dimensional and source, playback `state`) | a rank by `sim_time` only | whichever row DuckDB reads first | `NULL` |
 | SCD-2 version reconstruction (dimensional type-2 tables, the history-interval grain) | DuckDB `ASOF LEFT JOIN` | whichever row DuckDB reads first | the earlier row's value |
 
-DuckDB 1.3.2, on a `history` with `r: a@1, NULL@2` and `t: x@1, z@5, y@5`: the `ASOF`
-read gives `a` at versions 2 and 3 (where the value is `NULL`) and `z` at 5 (where the
-least value is `y`). A conformant emit never holds either shape: the contract makes a
+DuckDB 1.3.2, on a builder emit whose record `r1` has property `a` written `a0` at 10,
+`x` and `w` both at 20, and `NULL` at 40, with a second tracked property `b` writing
+`NULL` and `bb` both at 20: the dimensional type-2 table gives `a` = `x` for the
+versions starting at 20 and at 40 (the least tied value is `w`, and the write at 40 is
+`NULL`); with the tied rows inserted in the opposite order it gives `w` at both.
+State-at and the truncated presenter flip between `x`/`NULL` and `w`/`bb` the same way;
+row-state-events answers `w`, `bb` and `NULL` in either order. A conformant emit never
+holds either shape: the contract makes a
 `NULL` property write illegal after creation and a series strictly increasing in
 `sim_time`. A corrupted one does, from `null_cells` or `duplicate_rows` on `history`,
 and the corrupt-then-export pipeline is a documented teaching path. There, a dimensional
@@ -95,8 +100,9 @@ kind has no `slice_only` column at all.
 
 **6. Small test-side drift.** Expected `history` row counts written before the creation
 seeds (3, now 7); a renamed notice code (`discriminator-value-unobserved` is
-`predicate-value-outside-domain`); an incremental source config naming a membership
-table `visit_team` and a bare `where` key `amount`; a dimensional config naming
+`predicate-value-outside-domain`); an incremental source config whose junction
+`visit_team` reads the collection `visit.team`, which no longer exists, and a bare
+`where` key `amount`; a dimensional config naming
 `actor` / `journey_instance` over an emit that now builds `customer` / `order`.
 
 ## Solution
@@ -148,7 +154,8 @@ day 3   p001 discharged                    releases b001
   membership-state-at and truncated-membership builders locate their table through the
   reader's entry locator. No derivation output shape changes.
 - **Reader** — the membership relation (`build_membership_relation_sql`, behind the
-  dimensional membership grain and the source junction) resolves its table through
+  dimensional membership grain, a membership-grain FK target's population and the
+  source junction) resolves its table through
   `Sidecar.membership_table` instead of composing the name (Decision 6). The records
   relation's restriction parameter becomes `records_filter` (Decision 20). A new
   `Documentation.table_entry` hands the companion a declared table's sidecar entry
@@ -240,17 +247,25 @@ uses: probe rows interleaved with the kind's `history` rows per record, a `histo
 sorting before a probe at the same instant (the inclusive bound), tied `history` rows
 sorting so the carried value is the least, each value carried wrapped so a `NULL` value
 is a real carry. One builder serves both callers, so the two can never drift. The
-window pass is one sort however many tracked properties, the shape that brought
-source's fold from 10 GB to under 3 GB; its memory does not grow with versions per
-record. Reason: the dimensional type-2 table is the export most likely to sit
+window pass is one sort however many tracked properties: the shape the fold-window-pass
+sprint gave row-state-events, where the `ASOF` chain's cost grew about tenfold from 2 to
+22 tracked columns and the window pass's stayed flat, and source's events-only export
+fell from 5.6 GB to 2.6 GB peak at 32 threads (1.13 GB to 0.58 GB at 4). Its memory
+does not grow with the number of tracked properties. Reason: the dimensional type-2
+table is the export most likely to sit
 downstream of a corrupted `history`, and it was the only reconstruction that replaced
 an injected `NULL` with an older value.
 
 **Version spine unchanged.** Version boundaries stay the union of the projected tracked
 properties' change points, set-deduplicated on `(record_id, sim_time)` and semi-joined
-to the records filter's `record_id`s. The relation stays one row per
-`(record_id, version_start)` whatever the emit holds: a duplicated `history` row adds no
-boundary and the carry adds no row.
+to the records filter's `record_id`s. The relation (`build_versioned_intervals_sql`)
+stays one row per `(record_id, version_start)` whatever the emit holds: a duplicated
+`history` row adds no boundary, a duplicated records row only feeds the semi-join, and
+the carry adds no row. A duplicated records row is not deduplicated anywhere downstream,
+and this doc changes none of it: state-at, the truncated presenter and row-state-events'
+`c` event each repeat the record, and the type-2 table repeats each of its versions
+through its static-column join (measured: 7 rows for 5 versions with one record
+doubled). That is the injected duplicate, carried.
 
 **Decision 17: the readers agree at matching bounds.** State-at's horizon is exclusive
 (it reads rows strictly before *H*, the half-open window arithmetic); the truncated
@@ -298,9 +313,10 @@ companion, incremental, writer, shared-exporter, dimensional, source or base sit
 composes or parses a membership table name, and none parses a records table name. The
 one composition left in scope is conformance's check that each entry's name equals the
 contract's naming rule.
-Streaming's routing and init, playback's selection and the corrupter manifest's locator
-pattern still compose or match names; each belongs to its own port (§ Forward
-constraints introduced).
+Streaming's routing, init and engine, playback's selection and the corrupter manifest's
+locator grammar (which also reads a table's category from its `records__` prefix) still
+compose, match or parse names; each belongs to its own port (§ Forward constraints
+introduced).
 
 **Decision 7: the dictionary reads family and kind from the entry.** The dictionary
 asks two things of a provenance source table: its family (`history`, `records` or
@@ -373,7 +389,9 @@ waiters of the queue that serves it (`engine__queue.waiters`, queueing). The con
 itself names them for exactly these readings. The recipe world puts both on one new type,
 `bed`, so a recipe teaches what a real emit holds, and the two collections tell one
 story. `patient` stops being capacity. `team` keeps its unit capacity and staff holders
-(a team's roster position); only the stream recipes read the team's holders.
+(a team's roster position); no recipe reads the team's holders today, and the ledgered
+stream recipe `membership-owner-where`, which names `team.members`, inherits them
+(§ Forward constraints introduced).
 
 | Table | Content after this doc |
 |---|---|
@@ -416,11 +434,11 @@ from base output and from every truncated sidecar.
 | Recipe | Teaches | Over | Output |
 |---|---|---|---|
 | `fact-from-membership` | a fact at membership grain: one row per interval, keyed on the contract's row key `(owner, join_index)`; owner, member, the interval's two instants and an element field | `bed.capacity__holders` | `fact_bed_stay`: 1 row — `b001`, `join_index` 0, `p001`, 2·DAY, 3·DAY, `inpatient` |
-| `fact-fk-via-membership` | an FK resolved through a membership edge from the owner's dimension to the member's | `bed.capacity__holders`, `member_field: subject` | `dim_patient` 2 rows; `dim_bed` 2 rows, `occupant_fk` `p001` on `b001`, `NULL` on `b002` |
+| `fact-fk-via-membership` | an FK resolved through a membership edge from the owner's dimension to the member's | `bed.capacity__holders`, `member_field: subject` | `dim_patient` 2 rows; `dim_bed` 2 rows, `stay_patient_fk` `p001` on `b001`, `NULL` on `b002` |
 | `fact-identity-via-thin-dim` | an elected identity reaches a membership fact only through an FK into a thin dimension; a plain `from:` on the member column stays the raw id | `engine__queue.waiters`, `keys: {patient: record_index}` | `dim_patient` 2 rows keyed 0, 1; `fact_bed_wait` 2 rows keyed on the row key `[queue_id, join_index]` (Decision 19): `q002`, 0 / 1, `patient_key` 0 / 1, `patient_record_id` `p001` / `p002`, `priority` `2` / `1` |
-| `source-junction-from-membership` | the junction render: one row per interval, `left_at` `NULL` while open, `join_index`, the member pair; `rename` takes the default names into the domain | `engine__queue.waiters` | `bed_waits`: 2 rows on `queue_id` `q002`; `p001` closed, `p002` open |
+| `source-junction-from-membership` | the junction render: one row per interval, `left_at` `NULL` while open, `join_index`, the member pair; `rename` maps its source columns (`record_id`, the member pair) to domain names; the two end tables it links | `engine__queue.waiters`, with state tables over `engine__queue` and `patient` | `bed_waits`: 2 rows on `queue_id` `q002`; `p001` closed, `p002` open; `bed_queues` 2 rows, `patients` 2 rows |
 | `source-log-only` | a log-only source config; the event log's membership source shape (`item_id` is the owner, the member pair expands in `changes`); `item_type` named for the domain | `engine__queue.waiters` | `waiter_log`: 3 rows, `item_type` `bed_wait`, `item_id` `q002`: create, create, destroy |
-| `source-domain-vocabulary` | `kind_labels` renders engine and type names as domain values: the default membership `item_type` and every `<f>_kind` value; per-source `item_type` and `rename` beside it | `engine__queue.waiters` and `admission` | `bed_waits` (owner column renamed `queue_id`) with `subject_kind` `person`; `versions` 6 rows: 3 `encounter` (changes keyed `department`), 3 `bed_queue.waiters` |
+| `source-domain-vocabulary` | `kind_labels` renders engine and type names as domain values: the default membership `item_type` and every `<f>_kind` value; per-source `item_type` and `rename` beside it | `engine__queue.waiters` and `admission` | `bed_waits` (owner column renamed `queue_id`) with `subject_kind` `person`; `versions` 6 rows: 3 `encounter` (two with changes keyed `department`; `a002`'s deactivation keyed `active` / `deactivated_at`, which `rename` does not reach), 3 `bed_queue.waiters` |
 
 **Decision 19: the wait fact keys on the contract's row key.** Today's wait fact keys on
 `[patient_key]`, which holds only while no patient waits twice; on a real emit a patient
@@ -430,8 +448,9 @@ copied onto a real emit keeps a valid key. `fact_bed_wait` gains `queue_id` (fro
 
 The FK recipe states its cardinality rule in its comments: the edge resolves every
 binding the owner ever had, so a bed held by several patients over time fans its row
-out unless a `where` narrows the bindings. `b001` has one stay, so `occupant_fk` is a
-clean example; the recipe does not call it a current occupant.
+out unless a `where` narrows the bindings. `b001` has one stay, so `stay_patient_fk` is
+a clean example. The column is named for a stay, not an occupant: `b001` is empty at the
+tape's end, and the edge does not answer who holds a bed now.
 
 **The engine-kind recipes in base.** `mode: base` is kind-shaped by definition, so its
 output for `engine__queue` is the table `engine__queue` with self key
@@ -445,13 +464,16 @@ output for `engine__queue` is the table `engine__queue` with self key
 | `base-rename-descriptions` | description overrides ride the `rename` entry and are documentation-inert | identical dataset to `base-rename-table`; the descriptions name `prop__serves` |
 
 **Expect files.** Each expect is written from the semantics above and the fixture
-table, then confirmed against a run. The nine rewritten recipes' expects and the five
-the triage found stale without a config change (`base-current-state`,
-`base-render-election`, `base-slice-at`, `source-descriptions`, `source-state-tables`)
-follow the world change.
+table, then confirmed against a run. The nine rewritten recipes' expects follow the
+world change. Of the five the triage found stale without a config change, the three
+base ones (`base-current-state`, `base-render-election`, `base-slice-at`) are rewritten
+for `bed` and `engine__queue`; `source-descriptions` and `source-state-tables` failed
+only on `patient`'s capacity columns and pass unedited on the new world.
 
 **Every other consumer of the recipe world keeps its status.** The recipe world also
-feeds the stream and corrupt recipe corpora, playback's shaped-calendar tests, the
+feeds the stream and corrupt recipe corpora, the recipe conformance test
+(`tests/recipes/test_recipe_conformance.py`), the incremental date-dimension test
+(`tests/incremental/test_date_dimension.py`), playback's shaped-calendar tests, the
 corrupt-then-base integration test and the mixer demo emit. A test among them that
 passes today and that the world change breaks (a stream recipe over `patient` asserting
 a capacity column, say) is corrected in this doc in its expect or assertion only,
@@ -493,7 +515,7 @@ same holds for the determinism and recipe tests of the nine recipes.
 | Cause | Correction |
 |---|---|
 | Expected `history` counts in the writer and query-spec tests | the count the fixture now writes, 7 (the creation seeds), stated with why |
-| `discriminator-value-unobserved` in two notice tests | `predicate-value-outside-domain` |
+| `discriminator-value-unobserved` in two notice tests | `predicate-value-outside-domain`; the run-twice test asserts the whole notice line, so it takes the new code's message text too |
 | Incremental source configs | the membership table named by an existing `(owner, property)`; `where` keyed on the source column name `prop__amount` |
 | `test_dimensional_fk_hop_shadowed_total` | its config names the builder's `customer` / `order` |
 
@@ -549,8 +571,8 @@ This doc removes every entry of the `derivations` (44), `incremental` (52),
 `exporters` (4) and `writers` (2) areas, and the 23 in-scope `recipes` entries
 (dimensional, source, base and determinism). The in-scope `cli` entries are already
 gone. Of the 125: 120 pass after the corrections above, and the five `base-slice-at`
-horizon cases stop being generated (Decision 12). Every entry leaves by its test
-passing as an ordinary test; none is deleted with its test. Rebuild before change: the
+horizon cases stop being generated (Decision 12). Every other entry leaves by its test
+passing as an ordinary test; none of those 120 is deleted with its test. Rebuild before change: the
 reconstruction tests the as-of change touches move onto conformant builder emits with
 their outputs unchanged before the tied emit is added and the code changes, so Claim 11
 is shown on the old code first.
@@ -570,12 +592,17 @@ committed ones name `actor` and `entity`). It uses the `init --mode dimensional`
 `init --mode source` proposals with the edits below. Its membership case is
 `consultant.capacity__holders` (12,865 rows); `engine__queue.waiters` is empty on the
 nhs emit at the pin, so it is not activated (the recipes carry the waiters case).
+No committed config and no `init` proposal carries an `incremental:` block, and
+`export --next` refuses a config without one (`IncrementalConfigMissing`), so every one
+of the six configs, security-logs' three included, runs from a scratch copy with
+`incremental: {period: <cadence>}` added (Decision 16); that block is the only edit to
+the security-logs configs.
 
 | nhs config | Edit to the unedited proposal |
 |---|---|
 | dimensional | One added fact, `fact_consultant_hold`: grain `membership` over `consultant.capacity__holders`, key `[consultant_id, join_index]`, columns `record_id`, `join_index`, `member__subject__id`, `joined_sim_time`, `left_sim_time`, `elem__claim` (the `fact-from-membership` shape). The proposal has no membership unit to uncomment: `dim_consultant` is type-2, which takes no candidates, and the membership candidates sit on unnamed engine-kind stubs |
 | source | The commented `consultant.capacity__holders` junction made active and named `consultant_holds`; the commented `membership: {kind: consultant, property: capacity__holders}` events source made active in `versions` |
-| base | None: a bare `mode: base` |
+| base | A bare `mode: base`; the `incremental:` block is its only content beyond the mode |
 
 A table these configs export empty fails the zero-row gate unless a scratch allowlist
 names it with its reason, as security-logs' does. Base on nhs names the two empty engine
@@ -594,11 +621,14 @@ It must show, for each of the six world × mode cases:
 2. A drip through `fabulexa-forge export --next` from an empty warehouse reaches
    drained with every window `emitted`, and the window count is the one the cadence
    implies.
-3. The drained warehouse equals the one-shot DuckDB export: `fabulexa-forge compare`
-   exits 0 over every author table, bookkeeping tables excluded.
+3. The drained warehouse equals the one-shot DuckDB export: `fabulexa-forge compare
+   --tables <every author table>` exits 0. (A bare `compare` exits 1: the warehouse's
+   bookkeeping tables `_export_meta` and `_export_windows` count as extra tables.)
 4. Honesty at one cutoff: after the window nearest mid-tape, the warehouse equals the
-   one-shot export of the emit sliced at that cutoff (the test-side producer slice, run
-   from scratch).
+   one-shot export of the emit sliced at that cutoff by the test-side producer slice
+   (`tests/_support/slice_emit.py::slice_emit`, run from scratch). The sliced emit is
+   exported, not validated: the slicer copies `slice_only` columns verbatim, so a sliced
+   nhs emit fails C18 on `prop__entered__*`, which no export carries.
 5. The five QA gates pass on each one-shot export, under Decision 15's zero-row
    allowlists (security-logs' passed at the re-pin; nhs's are new), so by item 3 they
    hold for the drained warehouse.
@@ -641,7 +671,7 @@ dimensional:
 
 ```yaml
 # fact-fk-via-membership (the edge)
-        - name: occupant_fk
+        - name: stay_patient_fk
           fk:
             to: dim_patient
             via: membership
@@ -662,6 +692,10 @@ source:
         record_id: queue_id
         member__subject__kind: patient_kind
         member__subject__id: patient_id
+    - name: bed_queues                 # the junction's two ends
+      kind: engine__queue
+    - name: patients
+      kind: patient
 ```
 
 ```yaml
@@ -937,7 +971,8 @@ None. Consumer-visible changes that remove nothing:
   *Retirement trigger:* the streaming port's fold.
 - **The corrupt recipes inherit the bed world.** Corrupt recipes over the recipe world
   name the old holder member `member__doctor__id` (`null-and-dangle`,
-  `target-glob-and-record-kind`), which no longer exists. The corrupter port rewrites
+  `target-glob-and-record-kind`, `half-null-pair`, `point-in-time-dangle`,
+  `mispoint-reference`), which no longer exists. The corrupter port rewrites
   them over the bed world's collections, deciding what each teaches. *Retirement
   trigger:* the corrupter port's fold.
 - **Playback composes a membership table name.** Playback's selection builds
@@ -945,7 +980,9 @@ None. Consumer-visible changes that remove nothing:
   `Sidecar.membership_table`. *Retirement trigger:* the playback port's fold.
 - **The corrupter manifest matches membership names by pattern.** The `defects.json`
   locator grammar matches `membership__<id>__<id>`, which cannot tell a kind containing
-  `__` from a property containing it. The corrupter port's locator redesign decides
+  `__` from a property containing it, and infers a table's category from its name (a
+  `records__` prefix is records, anything else not `history` is membership). The
+  corrupter port's locator redesign decides
   whether a locator names a table or an `(owner, property)` pair. *Retirement trigger:*
   the corrupter port's fold.
 
@@ -963,8 +1000,7 @@ Every rule above that a test or the real-emit check can decide.
    readers (state-at at *t2* + 1); the SCD-2 version starting at *t2* carries `NULL`, not
    the earlier value.
 4. At each probe instant *t* (*t1*, *m*, *t2*), state-at at horizon *t* + 1 equals the
-   truncated records presenter at *t* on every projected column of every record both
-   contain.
+   truncated records presenter at *t* on `prop__a` and `prop__b` of r1 and of r2.
 5. The SCD-2 version starting at each change instant equals the truncated presenter at
    that instant on every projected tracked column, and a record's last version equals
    state-at's end-of-tape entry point.
@@ -973,10 +1009,13 @@ Every rule above that a test or the real-emit check can decide.
    starting at that event's instant on every projected tracked column.
 7. Building the tied emit with the tied rows in the opposite order changes no answer of
    any of the four readers.
-8. r2 (conformant) answers identically in all four readers to the same record on a
-   conformant emit.
-9. The SCD-2 reconstruction is one row per `(record_id, version_start)` on an emit with
-   a duplicated `history` row and on one with a duplicated records row.
+8. r2 (conformant) answers identically in all four readers to r2 on the tied emit's
+   conformant twin, the same emit with r1's tied rows each replaced by its least value
+   and r1's `NULL` write at *t2* removed.
+9. `build_versioned_intervals_sql` returns one row per `(record_id, version_start)`, as
+   many rows as on the emit without the duplicate, on an emit with an exact duplicate of
+   one `history` row and on one with an exact duplicate of one records row (the
+   `duplicate_rows` exact shape).
 10. `build_versioned_intervals_sql` with a non-empty `records_filter` yields only the
     selected records' versions, and an empty mapping restricts nothing.
 11. On every conformant fixture the dimensional, source and base outputs are unchanged
@@ -985,9 +1024,13 @@ Every rule above that a test or the real-emit check can decide.
 
 **Membership through the reader (§ Membership tables through the reader)**
 
-12. Each of the four membership derivation builders and the reader's membership
-    relation resolves a table whose property contains `__` (`capacity__holders`) and an
-    engine-kind owner (`engine__queue`).
+12. Each of `resolve_membership_columns`, `build_membership_events_sql`,
+    `build_membership_state_at_sql`, `build_truncated_membership_sql` and
+    `build_membership_relation_sql` resolves a table whose property contains `__`
+    (`capacity__holders`) and an engine-kind owner's table (`engine__queue`,
+    `waiters`): the resolver returns that table's payload columns, each builder its
+    rows. (On a conformant emit a composed name finds the same table, so the
+    locator is observable only through Claim 13's error.)
 13. Each raises `TableNotFoundError` naming the `(owner, property)` pair for an absent
     pair.
 14. `Documentation.table_entry` returns the declared entry for a records, a membership
@@ -995,8 +1038,8 @@ Every rule above that a test or the real-emit check can decide.
 15. The dictionary's structural rewrite of membership `record_id` applies to a junction
     column over `membership__engine__queue__waiters`, and the history and records
     rewrites apply as before; enum options resolve through the entry's `record_kind`; a
-    README and manifest over the recipe fixture are byte-identical before and after the
-    change.
+    README and manifest rendered over the rebuilt recipe fixture by the code before
+    Decision 7's change and by the code after it are byte-identical.
 
 **Membership derivation tests (§ The membership derivations' tests)**
 
@@ -1011,8 +1054,9 @@ Every rule above that a test or the real-emit check can decide.
     and never projects `left_sim_time`.
 20. The truncated membership at *T* drops intervals joined after *T*, masks a
     `left_sim_time` past *T* to `NULL`, and keeps one at or before *T*.
-21. The inverted, zero-width and overlapping-duplicate variants each break the check
-    their docstring names and still yield the documented deterministic rows.
+21. The inverted, zero-width and overlapping-duplicate variants each fail exactly the
+    conformance check their docstring names, and each membership builder returns on them
+    the rows the test states, identical across two runs.
 22. The truncated sidecar drops every `slice_only` column of a records entry, one with
     an `enum_domains` entry included, and nothing else; `last_mutation_sim_time` and the
     tracked properties stay declared.
@@ -1026,34 +1070,39 @@ Every rule above that a test or the real-emit check can decide.
 25. The recipe fixture passes C1 to C20 and `open_emit`.
 26. `fact-from-membership` exports `fact_bed_stay` with one row: `b001`, 0, `p001`,
     2·DAY, 3·DAY, `inpatient`.
-27. `fact-fk-via-membership` exports `dim_bed` with `occupant_fk` `p001` on `b001` and
-    `NULL` on `b002`.
+27. `fact-fk-via-membership` exports `dim_bed` with `stay_patient_fk` `p001` on `b001`
+    and `NULL` on `b002`.
 28. `fact-identity-via-thin-dim` exports `fact_bed_wait` keyed `[queue_id, join_index]`
     with `q002` / 0 and `q002` / 1, `patient_key` 0 / 1 and `patient_record_id` `p001` /
     `p002`.
 29. `source-junction-from-membership` exports `bed_waits` with two rows on `q002`,
-    `p001` with `left_at` set, `p002` with `left_at` `NULL`, and a `join_index` column.
+    `p001` with `left_at` set, `p002` with `left_at` `NULL`, and a `join_index` column,
+    beside `bed_queues` (2 rows) and `patients` (2 rows).
 30. `source-log-only` exports three `waiter_log` rows with `item_type` `bed_wait` and
     `item_id` `q002`: two creates and one destroy.
 31. `source-domain-vocabulary` renders `subject_kind` as `person` in `bed_waits` and in
     the `versions` changesets, and the membership source's default `item_type` as
     `bed_queue.waiters`.
-32. `base-current-state` exports seven tables, `engine__queue` and `bed` among them,
-    with `bed` lacking `capacity__allocated` and `capacity__retiring`.
-33. `base-exclude-kind` exports six tables, no `engine__queue`, and `bed` and `team`
-    keep a non-`NULL` `capacity__queue` key.
-34. `base-rename-table` and `base-rename-descriptions` export `queues` with two rows and
-    identical datasets.
+32. `base-current-state` exports exactly seven tables, `admission`, `bed`, `doctor`,
+    `engine__queue`, `patient`, `staff` and `team`, and `bed` has no
+    `prop__capacity__allocated` or `prop__capacity__retiring` column.
+33. `base-exclude-kind` exports six tables, no `engine__queue`, and
+    `capacity__queue_key` is non-`NULL` on every `bed` and `team` row.
+34. `base-rename-table` and `base-rename-descriptions` export `queues` with two rows
+    (`q001` serving `team`, `q002` serving `bed`), and `fabulexa-forge compare` of the
+    two outputs exits 0.
 35. Every recipe of the dimensional, source and base corpora passes its run-and-assert
     and determinism tests.
-36. Every test over the recipe world outside those corpora (stream and corrupt recipes,
-    playback's shaped-calendar tests, the corrupt-then-base integration test) that
-    passed before the world change passes after it, and every one ledgered before stays
-    ledgered.
+36. Over the recipe world outside those corpora (stream and corrupt recipes,
+    `tests/recipes/test_recipe_conformance.py`,
+    `tests/incremental/test_date_dimension.py`, playback's shaped-calendar tests, the
+    corrupt-then-base integration test), no test off the ledger fails and no ledgered
+    test passes unexpectedly.
 
 **Windowed export (§ Closing the horizon risk)**
 
-37. The horizon suite generates no case for a recipe whose config sets `base.slice_at`.
+37. `pytest --collect-only` of the horizon suite lists no case for a recipe whose
+    config sets `base.slice_at` (no `base-slice-at` case).
 38. Every generated horizon case passes: each recipe's drip equals its one-shot export,
     and each window is honest at its cutoff, the nine rewritten recipes included.
 39. The incremental driver's source `where`-narrowed drip equals the full export on the
@@ -1063,7 +1112,8 @@ Every rule above that a test or the real-emit check can decide.
 port ledger)**
 
 40. The writer and query-spec tests assert the fixture's seven `history` rows.
-41. The notice tests assert `predicate-value-outside-domain`.
+41. The two notice tests assert `predicate-value-outside-domain`, the run-twice test
+    with the new code's full notice line.
 42. `test_dimensional_fk_hop_shadowed_total` passes over `customer` / `order`.
 43. The port ledger has no `derivations`, `incremental`, `exporters` or `writers` area,
     and no `recipes` entry for the dimensional, source, base or determinism recipe tests;
@@ -1071,8 +1121,10 @@ port ledger)**
 
 **Real-emit check (§ Real-emit check)**
 
-44. Each of the six world × mode drips reaches drained in the cadence's window count and
-    equals its one-shot export under `fabulexa-forge compare`.
+44. Each of the six world × mode drips reaches drained after the cadence's window count
+    (13 weekly on security-logs, 36 monthly on nhs), and `fabulexa-forge compare
+    --tables <its author tables>` of the drained warehouse against its one-shot export
+    exits 0.
 45. Each case is honest at its mid-tape cutoff.
 46. The five QA gates pass on each one-shot export under Decision 15's zero-row
     allowlists.
