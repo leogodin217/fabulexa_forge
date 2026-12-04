@@ -37,9 +37,13 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
+from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.config.models import DimensionalConfig
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
-from fabulexa_forge.exporters.base_relations import apply_base_relations
+from fabulexa_forge.exporters.base_relations import (
+    apply_base_relations,
+    shadow_base_relations,
+)
 from fabulexa_forge.exporters.companion import (
     companion_artifact_paths,
     validate_overlay_tables,
@@ -388,6 +392,101 @@ def build_query_specs(
     return specs
 
 
+def _wrap_horizon_sql(
+    sql: str,
+    base_relations: "Mapping[str, str]",
+    presenters: "Collection[str]",
+) -> str:
+    """Wrap one horizon's compiled query with the tape's replacing relations.
+
+    A records presenter (`build_truncated_records_sql`: one as-of rank over
+    history per tracked property) the query reads at more than one site is
+    bound ``AS MATERIALIZED`` — derived once per query instead of once per
+    read, as DuckDB derives an inlined CTE at each reference; every other
+    replacing relation keeps the inlined binding, so a single read still
+    takes the predicates pushed into it and an unread one is never derived.
+    The two bindings are two `shadow_base_relations` wraps, the materialized
+    one outermost; each name is bound in exactly one, and every replacing
+    relation's own reads bind physical (`main.<table>`), so the query reads
+    the same relations as under one inlined wrap — the same rows. A read
+    site is an occurrence of the relation's quoted name in `sql`; a
+    miscount moves only memory, never a row.
+
+    Args:
+        sql: One compiled query over the tape (unwrapped).
+        base_relations: The tape's physical base-table name -> replacing
+            relation SELECT.
+        presenters: The records-category names among `base_relations`.
+
+    Returns:
+        The wrapped SELECT.
+    """
+    shared = {
+        name: base_relations[name]
+        for name in presenters
+        if sql.count(quote_identifier(name)) > 1
+    }
+    inlined = {
+        name: relation
+        for name, relation in base_relations.items()
+        if name not in shared
+    }
+    wrapped = shadow_base_relations(sql, inlined)
+    if not shared:
+        return wrapped
+    return shadow_base_relations(wrapped, shared, materialized=True)
+
+
+def _compile_horizon(
+    emit: "Emit",
+    config: DimensionalConfig,
+    anchor: "EffectiveAnchor | None",
+    at_sim_time: int,
+    notice_sink: "NoticeSink",
+    election: "Election",
+    tables: "Collection[str] | None",
+) -> list[QuerySpec]:
+    """The full-export compile over the truncated tape at one horizon.
+
+    Opens the tape at `at_sim_time`, runs `build_query_specs` (window None,
+    no `base_relations`) over its sidecar view, and wraps each compiled
+    query with the tape's relations (`_wrap_horizon_sql`) — the query
+    `build_query_specs(..., tape.base_relations, ...)` compiles, with the
+    records presenters it reads more than once bound materialized.
+
+    Args:
+        emit: The open physical emit.
+        config: The validated dimensional config.
+        anchor: The resolved EffectiveAnchor, or None.
+        at_sim_time: The inclusive truncation position (ns).
+        notice_sink: Receiver for plan notices.
+        election: The resolved election.
+        tables: The declared names to compile, or None for every table.
+
+    Returns:
+        One wrapped QuerySpec per compiled table, declaration order.
+    """
+    sidecar = emit.sidecar
+    tape = open_truncated_tape(sidecar, require_single_branch(sidecar), at_sim_time)
+    presenters = [
+        table.name for table in sidecar.tables() if table.category == "records"
+    ]
+    specs = build_query_specs(
+        emit.with_sidecar(tape.sidecar),
+        config,
+        anchor,
+        None,
+        notice_sink,
+        None,
+        election=election,
+        tables=tables,
+    )
+    return [
+        replace(spec, sql=_wrap_horizon_sql(spec.sql, tape.base_relations, presenters))
+        for spec in specs
+    ]
+
+
 def _build_windowed_query_specs(
     emit: "Emit",
     config: DimensionalConfig,
@@ -401,13 +500,13 @@ def _build_windowed_query_specs(
 
     Classifies the compiled tables only (`window_delivery_class` over the
     declarations `tables` selects, declaration order). Opens the end horizon
-    (`window.end_ns - 1`) always, through `build_query_specs(..., None, ...,
-    tables=tables)` over the truncated tape; opens the start horizon
-    (`window.start_ns - 1`) only when some compiled table's class is 'upsert'
-    or 'append'. Pairs end (and start) specs with the compiled declarations
-    positionally. No static rule runs here: `check_key_columns_stable` and
-    `check_reserved_table_name` are `validate_table`'s, run by every
-    horizon's full-export compile.
+    (`window.end_ns - 1`) always, through `_compile_horizon` (the full-export
+    compile over the truncated tape, each query wrapped by
+    `_wrap_horizon_sql`); opens the start horizon (`window.start_ns - 1`)
+    only when some compiled table's class is 'upsert' or 'append'. Pairs end
+    (and start) specs with the compiled declarations positionally. No static
+    rule runs here: `check_key_columns_stable` and `check_reserved_table_name`
+    are `validate_table`'s, run by every horizon's full-export compile.
 
     Args:
         emit: The open physical emit.
@@ -430,7 +529,6 @@ def _build_windowed_query_specs(
             refusal the horizon compiles raise.
     """
     sidecar = emit.sidecar
-    fork_path = require_single_branch(sidecar)
     compiled_decls = _selected_table_decls(config, tables)
     classes = [
         window_delivery_class(table_decl, config, sidecar)
@@ -438,21 +536,16 @@ def _build_windowed_query_specs(
     ]
     delta_bearing = any(delivery in ("upsert", "append") for delivery in classes)
 
-    def compile_at(at_sim_time: int) -> list[QuerySpec]:
-        tape = open_truncated_tape(sidecar, fork_path, at_sim_time)
-        return build_query_specs(
-            emit.with_sidecar(tape.sidecar),
-            config,
-            anchor,
-            None,
-            notice_sink,
-            tape.base_relations,
-            election=election,
-            tables=tables,
+    end_specs = _compile_horizon(
+        emit, config, anchor, window.end_ns - 1, notice_sink, election, tables
+    )
+    start_specs = (
+        _compile_horizon(
+            emit, config, anchor, window.start_ns - 1, notice_sink, election, tables
         )
-
-    end_specs = compile_at(window.end_ns - 1)
-    start_specs = compile_at(window.start_ns - 1) if delta_bearing else None
+        if delta_bearing
+        else None
+    )
 
     specs: list[QuerySpec] = []
     for index, (table_decl, delivery, end_spec) in enumerate(

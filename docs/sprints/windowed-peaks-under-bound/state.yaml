@@ -2,7 +2,7 @@ sprint: windowed-peaks-under-bound
 parent_branch: base-format-15
 baseline_sha: 9a796edaaefb2b539c0b7a28fdf5bbcb3cf09b38
 started: 2026-12-04
-current_phase: 1
+current_phase: 2
 capabilities:
   - incremental: [dimensional-windowed-compile-memory, source-event-log-one-horizon]
   - playback: [source-window-inherits-one-horizon]
@@ -30,7 +30,7 @@ gates:
     - "~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "Dimensional horizon compile — diagnose, then remove the construct"
     demo: "docs/sprints/windowed-peaks-under-bound/demos/phase_1_dimensional_horizon.py"
   2:
