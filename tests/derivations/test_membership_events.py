@@ -9,10 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pytest
 from _support.sidecar_builder import identity_column as _identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
 
 from fabulexa_forge.derivations.membership_events import (
     EVENT_CLASS_JOIN,
@@ -24,6 +22,8 @@ from fabulexa_forge.derivations.membership_events import (
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TableNotFoundError
+
+from ._fixtures import build_membership_emit as _build_emit
 
 FORK_PATH = "trunk"
 
@@ -67,86 +67,6 @@ _MEM_COLS_EMPTY: list[dict[str, Any]] = [
     {"name": "joined_sim_time", "type": "BIGINT"},
     {"name": "left_sim_time", "type": "BIGINT"},
 ]
-
-
-# ---------------------------------------------------------------------------
-# Emit builder helpers
-# ---------------------------------------------------------------------------
-
-
-def _ddl(table: str, cols: list[dict[str, Any]]) -> str:
-    parts = ", ".join(f'"{c["name"]}" {c["type"]}' for c in cols)
-    return f'CREATE TABLE "{table}" ({parts})'
-
-
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, Any]],
-    rows: int,
-    record_kind: str | None = None,
-    property_name: str | None = None,
-) -> dict[str, Any]:
-    spec: dict[str, Any] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    if property_name is not None:
-        spec["property"] = property_name
-    return spec
-
-
-def _build_emit(
-    tmp_path: Path,
-    owner_kind: str,
-    property_name: str,
-    mem_cols: list[dict[str, Any]],
-    mem_rows: list[tuple[Any, ...]],
-    extra_tables: list[dict[str, Any]] | None = None,
-    extra_db_ops: list[tuple[str, list[Any]]] | None = None,
-) -> Path:
-    """Build a minimal emit with one membership table."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    table_name = f"membership__{owner_kind}__{property_name}"
-    conn.execute(_ddl(table_name, mem_cols))
-
-    placeholders = ", ".join("?" for _ in mem_cols)
-    for row in mem_rows:
-        conn.execute(
-            f'INSERT INTO "{table_name}" VALUES ({placeholders})',
-            list(row),
-        )
-
-    if extra_db_ops:
-        for sql, params in extra_db_ops:
-            conn.execute(sql, params)
-
-    conn.close()
-
-    tables = [
-        _table_spec(
-            table_name,
-            "membership",
-            mem_cols,
-            len(mem_rows),
-            record_kind=owner_kind,
-            property_name=property_name,
-        )
-    ]
-    if extra_tables:
-        tables.extend(extra_tables)
-
-    _write_sidecar(
-        tmp_path,
-        tables=tables,
-        branches=[{"fork_path": FORK_PATH, "parent": None, "slice_at": 9999}],
-    )
-    return tmp_path
 
 
 def _run_membership_sql(

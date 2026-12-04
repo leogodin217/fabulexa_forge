@@ -33,21 +33,19 @@ from fabulexa_forge.derivations.truncated_tape import (
 from fabulexa_forge.reader.emit import Emit, open_emit
 from fabulexa_forge.reader.errors import TableNotFoundError
 
+from ._fixtures import (
+    history_dicts,
+    listed_rows,
+    listed_type,
+    membership_collection,
+)
+
 FORK_PATH = "trunk"
 OTHER_FORK_PATH = "trunk@branch_a"
 
 # ---------------------------------------------------------------------------
 # Column shapes
 # ---------------------------------------------------------------------------
-
-_HISTORY_COLS: list[dict[str, Any]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
 
 _MEM_COLS: list[dict[str, Any]] = [
     identity_column("fork_path", "VARCHAR"),
@@ -96,32 +94,6 @@ _GADGET_COLS: list[dict[str, Any]] = [
 ]
 
 
-def _ddl(table: str, cols: list[dict[str, Any]]) -> str:
-    parts = ", ".join(f'"{c["name"]}" {c["type"]}' for c in cols)
-    return f'CREATE TABLE "{table}" ({parts})'
-
-
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, Any]],
-    rows: int,
-    record_kind: str | None = None,
-    property_name: str | None = None,
-) -> dict[str, Any]:
-    spec: dict[str, Any] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    if property_name is not None:
-        spec["property"] = property_name
-    return spec
-
-
 def _build_full_emit(
     tmp_path: Path,
     *,
@@ -132,58 +104,42 @@ def _build_full_emit(
 ) -> Path:
     """Build a minimal emit carrying history, one membership table, and two
     records kinds — one carrying slice_only columns ("widget"), one not
-    ("gadget")."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-    conn.execute(_ddl("membership__queue__waiters", _MEM_COLS))
-    conn.execute(_ddl("records__widget", _WIDGET_COLS))
-    conn.execute(_ddl("records__gadget", _GADGET_COLS))
+    ("gadget").
 
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    mem_ph = ", ".join("?" for _ in _MEM_COLS)
-    for row in mem_rows:
-        conn.execute(
-            f'INSERT INTO "membership__queue__waiters" VALUES ({mem_ph})', list(row)
-        )
-    widget_ph = ", ".join("?" for _ in _WIDGET_COLS)
-    for row in widget_rows:
-        conn.execute(f'INSERT INTO "records__widget" VALUES ({widget_ph})', list(row))
-    gadget_ph = ", ".join("?" for _ in _GADGET_COLS)
-    for row in gadget_rows:
-        conn.execute(f'INSERT INTO "records__gadget" VALUES ({gadget_ph})', list(row))
-    conn.close()
-
+    Where the base-format contract forces a difference from the old builder:
+    `widget` and `gadget` are listed-origin dimension types whose rows
+    carry `origin` (`listed`) and `origin_number` (NULL); `widget_type` stays
+    a plain slice_only column; the author-declared `queue.waiters`
+    collection becomes `engine__queue`'s `waiters` (see
+    `_fixtures.membership_collection`), so its rows gain `join_index` and the
+    NULL `member__waiter__kind` / `__id` pair; the trunk entry carries
+    `replication`. The tracked properties get no creation-seed history row:
+    the callers' history rows are the scenario.
+    """
+    types, queue, mem_table, memberships = membership_collection(
+        "queue", "waiters", _MEM_COLS, mem_rows
+    )
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec("history", "fixed", _HISTORY_COLS, len(history_rows)),
-            _table_spec(
-                "membership__queue__waiters",
-                "membership",
-                _MEM_COLS,
-                len(mem_rows),
-                record_kind="queue",
-                property_name="waiters",
-            ),
-            _table_spec(
-                "records__widget",
-                "records",
-                _WIDGET_COLS,
-                len(widget_rows),
-                record_kind="widget",
-            ),
-            _table_spec(
-                "records__gadget",
-                "records",
-                _GADGET_COLS,
-                len(gadget_rows),
-                record_kind="gadget",
-            ),
-        ],
+        types=(
+            *types,
+            listed_type("widget", _WIDGET_COLS),
+            listed_type("gadget", _GADGET_COLS),
+        ),
+        engine_kinds=(queue,),
+        rows={
+            "history": history_dicts(history_rows),
+            mem_table: memberships,
+            "records__widget": listed_rows(_WIDGET_COLS, widget_rows),
+            "records__gadget": listed_rows(_GADGET_COLS, gadget_rows),
+        },
         branches=[
-            {"fork_path": FORK_PATH, "parent": None, "slice_at": 9999},
+            {
+                "fork_path": FORK_PATH,
+                "parent": None,
+                "slice_at": 9999,
+                "replication": "",
+            },
         ],
         extra={
             "enum_domains": {"widget": {"widget_type": enum_options("alpha", "beta")}},

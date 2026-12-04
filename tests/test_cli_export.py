@@ -28,8 +28,8 @@ from pathlib import Path
 import duckdb
 import pytest
 import yaml
-from _support.sidecar_builder import Defect
-from _support.sidecar_builder import identity_column as _identity_column
+from _support.emit_rows import structural_row
+from _support.sidecar_builder import Defect, OriginDecl, TypeDecl, prop_column
 from _support.sidecar_builder import write_emit as _write_sidecar
 from _support.spanning import write_spanning
 
@@ -546,21 +546,16 @@ def test_cmd_export_empty_rebase_block_config_error(
 # Phase 5: --next, --from/--to, drained exit code
 # ---------------------------------------------------------------------------
 
-_INCR_RECORDS_COLUMNS: list[dict[str, object]] = [
-    _identity_column("fork_path", "VARCHAR"),
-    _identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT", "history_tracked": False},
-    {"name": "active", "type": "BOOLEAN", "history_tracked": False},
-    {"name": "deactivated_at", "type": "BIGINT", "history_tracked": False},
-    {"name": "last_mutation_sim_time", "type": "BIGINT", "history_tracked": False},
-    _identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__name",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-]
+_INCR_ENTITY = TypeDecl(
+    name="entity",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        prop_column(
+            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
+    ),
+)
 
 _INCR_PERIOD_NS = 100
 
@@ -577,43 +572,39 @@ def build_incremental_emit(tmp_path: Path, slice_at: int = 250) -> Path:
     """
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir(parents=True, exist_ok=True)
-    db_path = emit_dir / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _INCR_RECORDS_COLUMNS)
-    conn.execute(f'CREATE TABLE "records__entity" ({col_ddl})')
-    for record_index, (entity_id, name, mutation_time) in enumerate(
-        [
-            ("e001", "Alice", 10),
-            ("e002", "Bob", 110),
-            ("e003", "Carol", 210),
-        ]
-    ):
-        conn.execute(
-            'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-            [
-                "trunk",
-                entity_id,
-                mutation_time,
-                True,
-                mutation_time,
-                record_index,
-                name,
-            ],
-        )
-    conn.close()
-
     _write_sidecar(
         emit_dir,
-        tables=[
+        types=(_INCR_ENTITY,),
+        rows={
+            "records__entity": [
+                {
+                    **structural_row(
+                        entity_id,
+                        record_index,
+                        mutation_time,
+                        mutation_time,
+                        "listed",
+                        None,
+                    ),
+                    "prop__name": name,
+                }
+                for record_index, (entity_id, name, mutation_time) in enumerate(
+                    [
+                        ("e001", "Alice", 10),
+                        ("e002", "Bob", 110),
+                        ("e003", "Carol", 210),
+                    ]
+                )
+            ]
+        },
+        branches=(
             {
-                "name": "records__entity",
-                "category": "records",
-                "columns": _INCR_RECORDS_COLUMNS,
-                "rows": 3,
-                "record_kind": "entity",
-            }
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": slice_at}],
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": slice_at,
+                "replication": "",
+            },
+        ),
     )
     return emit_dir
 

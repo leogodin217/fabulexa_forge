@@ -10,11 +10,17 @@ import warnings
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
-import duckdb
 import pytest
 import yaml
+from _support.emit_rows import structural_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
-from _support.sidecar_builder import enum_options, identity_column, write_emit
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    enum_options,
+    prop_column,
+    write_emit,
+)
 from _support.spanning import write_spanning
 
 from fabulexa_forge.cli import cmd_export
@@ -33,27 +39,18 @@ from fabulexa_forge.reader.emit import open_emit
 # Emit + config builders
 # ---------------------------------------------------------------------------
 
-_RECORDS_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT", "history_tracked": False},
-    {"name": "active", "type": "BOOLEAN", "history_tracked": False},
-    {"name": "deactivated_at", "type": "BIGINT", "history_tracked": False},
-    {"name": "last_mutation_sim_time", "type": "BIGINT", "history_tracked": False},
-    identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__name",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-    {
-        "name": "prop__entity_type",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-]
+_ENTITY = TypeDecl(
+    name="entity",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=tuple(
+        prop_column(name, "VARCHAR", history_tracked=False, temporal_class="constant")
+        for name in ("prop__name", "prop__entity_type")
+    ),
+)
+"""The old `entity` kind as a listed-origin dimension type; its `entity_type`
+sub-type discriminator stays a plain constant `prop__` column (the sub-type
+axis no longer exists)."""
 
 _PERIOD_NS = 100  # small period for incremental drip tests
 
@@ -73,42 +70,40 @@ def _build_notice_emit(tmp_path: Path, slice_at: int = 250) -> Path:
     """
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
-    db_path = emit_dir / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _RECORDS_COLUMNS)
-    conn.execute(f'CREATE TABLE "records__entity" ({col_ddl})')
-
-    for record_index, (entity_id, name, mutation_time) in enumerate(
-        [("e001", "Alice", 10), ("e002", "Bob", 110), ("e003", "Carol", 210)]
-    ):
-        conn.execute(
-            'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-            [
-                "trunk",
-                entity_id,
-                mutation_time,
-                True,
-                mutation_time,
-                record_index,
-                name,
-                "consultant",
-            ],
-        )
-    conn.close()
-
     write_emit(
         emit_dir,
-        tables=[
+        types=(_ENTITY,),
+        rows={
+            "records__entity": [
+                {
+                    **structural_row(
+                        entity_id,
+                        record_index,
+                        mutation_time,
+                        mutation_time,
+                        "listed",
+                        None,
+                    ),
+                    "prop__name": name,
+                    "prop__entity_type": "consultant",
+                }
+                for record_index, (entity_id, name, mutation_time) in enumerate(
+                    [
+                        ("e001", "Alice", 10),
+                        ("e002", "Bob", 110),
+                        ("e003", "Carol", 210),
+                    ]
+                )
+            ]
+        },
+        branches=(
             {
-                "name": "records__entity",
-                "category": "records",
-                "columns": _RECORDS_COLUMNS,
-                "rows": 3,
-                "record_kind": "entity",
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": slice_at,
+                "replication": "",
             },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": slice_at}],
+        ),
         extra={
             "enum_domains": {
                 "entity": {"entity_type": enum_options("consultant", "nurse")}

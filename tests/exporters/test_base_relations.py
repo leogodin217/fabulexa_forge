@@ -32,7 +32,7 @@ from exporters.dimensional.test_fk import (
     _from_col,
     build_reference_chain_emit,
 )
-from exporters.source._source_fixtures import build_source_test_emit
+from exporters.source._source_emits import build_source_test_emit
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
     DimensionalConfig,

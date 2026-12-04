@@ -20,11 +20,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
+from _support.emit_rows import structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
-    identity_column,
+    OriginDecl,
+    TypeDecl,
     key_space,
     partition_key,
     prop_column,
@@ -229,68 +230,52 @@ def test_render_preserves_active_declaration_order() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _create_table_ddl(table_name: str, columns: list[dict[str, object]]) -> str:
-    """Build a `CREATE TABLE` statement from a sidecar-shaped column list."""
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in columns)
-    return f'CREATE TABLE "{table_name}" ({col_ddl})'
-
-
 def _build_cross_mode_emit(tmp_path: Path) -> Path:
     """An unclaimed kind + a presentation_keys-claimed kind -- exercises both
-    alternative menus for the byte-identical cross-mode splice check."""
-    widget_columns: list[dict[str, object]] = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__status", "VARCHAR", history_tracked=False, temporal_class="constant"
+    alternative menus for the byte-identical cross-mode splice check.
+
+    Each old kind is a listed-origin dimension type; the builder writes
+    records tables in kind-name order, so `actor` precedes `widget`."""
+    listed = OriginDecl("listed", "listed")
+    widget = TypeDecl(
+        name="widget",
+        role="dimension",
+        origins=(listed,),
+        properties=(
+            prop_column(
+                "prop__status",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
         ),
-    ]
-    actor_columns: list[dict[str, object]] = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "presentation_id", "type": "VARCHAR"},
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-    ]
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_create_table_ddl("records__widget", widget_columns))
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "w1", 10, True, 10, 0, "active"],
     )
-    conn.execute(_create_table_ddl("records__actor", actor_columns))
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
-        ["trunk", "a1", "DRV_0001", 10, True, 10, 0],
+    actor = TypeDecl(
+        name="actor",
+        role="dimension",
+        origins=(listed,),
+        presentation_id_type="VARCHAR",
     )
-    conn.close()
     write_emit(
         tmp_path,
-        tables=[
-            {
-                "name": "records__widget",
-                "category": "records",
-                "record_kind": "widget",
-                "columns": widget_columns,
-                "rows": 1,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": actor_columns,
-                "rows": 1,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        types=(widget, actor),
+        rows={
+            "records__widget": [
+                {
+                    **structural_row("w1", 0, 10, 10, "listed", None),
+                    "prop__status": "active",
+                }
+            ],
+            "records__actor": [
+                {
+                    **structural_row("a1", 0, 10, 10, "listed", None),
+                    "presentation_id": "DRV_0001",
+                }
+            ],
+        },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+        ),
         extra={"presentation_keys": _counter_claim("actor", "DRV_")},
     )
     return tmp_path

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
 import yaml
 from _support.emit_rows import member_columns
@@ -37,7 +36,6 @@ from _support.sidecar_builder import (
 )
 from _support.spanning import constant_property
 
-from exporters._emit_fixtures import _create_ddl, _table_spec
 from exporters.source._source_emits import build_source_test_emit
 from fabulexa_forge.cli import cmd_init, main
 from fabulexa_forge.config.loader import load_export_config
@@ -797,81 +795,18 @@ def test_mode_bogus_is_argparse_error(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-_SIDECAR_TOP_LEVEL_KEYS = frozenset({"base_format_version", "branches", "tables"})
-
-
-def _write_sidecar(tmp_path: Path, sidecar: dict[str, object]) -> None:
-    """Write the sidecar JSON file to tmp_path via the canonical sidecar writer."""
-    extra = {
-        key: value
-        for key, value in sidecar.items()
-        if key not in _SIDECAR_TOP_LEVEL_KEYS
-    }
+def build_no_records_kind_emit(tmp_path: Path) -> Path:
+    """Build an emit carrying no `records__<kind>` table at all -- no declared
+    type or engine kind, only the fixed `history` table --
+    `generate_stream_init_config`'s `StreamInitNothingToStream` refusal
+    target."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     write_emit(
         tmp_path,
-        tables=sidecar["tables"],  # type: ignore[arg-type]
-        branches=sidecar.get("branches"),  # type: ignore[arg-type]
-        extra=extra or None,
-    )
-
-
-def _type_entry(
-    kind: str, role: str, tables: list[dict[str, object]]
-) -> dict[str, object]:
-    """One `types` registry entry for `kind`: its declared role, no lifecycles,
-    origins or capacity, and one collection per membership table it owns."""
-    return {
-        "key": kind,
-        "role": role,
-        "lifecycles": [],
-        "collections": [
-            table["property"]
-            for table in tables
-            if table["category"] == "membership" and table.get("record_kind") == kind
-        ],
-        "origins": {},
-        "capacity": None,
-    }
-
-
-def _base_sidecar(
-    tables: list[dict[str, object]], roles: dict[str, str]
-) -> dict[str, object]:
-    """Build a minimal sidecar dict whose `types` registry declares each kind
-    in `roles` with its role; `lifecycles` and `engine_kinds` are empty."""
-    return {
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 200}],
-        "tables": tables,
-        "types": {
-            kind: _type_entry(kind, role, tables) for kind, role in roles.items()
-        },
-        "lifecycles": {},
-        "engine_kinds": {},
-    }
-
-
-def build_no_records_kind_emit(tmp_path: Path) -> Path:
-    """Build an emit carrying no `records__<kind>` table at all -- only a
-    `fixed` table -- `generate_stream_init_config`'s `StreamInitNothingToStream`
-    refusal target."""
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    history_columns: list[dict[str, object]] = [
-        {"name": "fork_path", "type": "VARCHAR"},
-        {"name": "kind", "type": "VARCHAR"},
-        {"name": "record_id", "type": "VARCHAR"},
-        {"name": "property", "type": "VARCHAR"},
-        {"name": "sim_time", "type": "BIGINT"},
-        {"name": "value", "type": "VARCHAR"},
-    ]
-    conn.execute(_create_ddl("history", history_columns))
-    conn.close()
-    _write_sidecar(
-        tmp_path,
-        _base_sidecar(
-            tables=[_table_spec("history", "fixed", history_columns, 0)],
-            roles={},
+        types=(),
+        rows={},
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 200, "replication": ""},
         ),
     )
     return tmp_path

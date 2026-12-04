@@ -8,10 +8,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pytest
-from _support.sidecar_builder import identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
+from _support.sidecar_builder import identity_column, write_emit
 
 from fabulexa_forge.derivations.versioned_intervals import (
     VERSIONED_INTERVAL_COLUMNS,
@@ -19,6 +17,8 @@ from fabulexa_forge.derivations.versioned_intervals import (
 )
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TableNotFoundError
+
+from ._fixtures import history_dicts, listed_rows, listed_type
 
 # ---------------------------------------------------------------------------
 # Emit builders
@@ -36,41 +36,6 @@ _RECORD_COLS: list[dict[str, object]] = [
     {"name": "prop__score", "type": "VARCHAR"},
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
-
-def _ddl(table: str, cols: list[dict[str, object]]) -> str:
-    parts = ", ".join(f'"{c["name"]}" {c["type"]}' for c in cols)
-    return f'CREATE TABLE "{table}" ({parts})'
-
-
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, object]],
-    rows: int,
-    record_kind: str | None = None,
-    property_name: str | None = None,
-) -> dict[str, object]:
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    if property_name is not None:
-        spec["property"] = property_name
-    return spec
-
 
 def _build_emit(
     tmp_path: Path,
@@ -81,30 +46,26 @@ def _build_emit(
 ) -> Path:
     """Build a minimal emit for versioned-intervals tests.
 
-    Creates records__<kind> and history tables. Inserts the supplied rows.
+    Writes records__<kind> and history through `write_emit`: `kind` is a
+    declared listed-origin dimension type whose properties are the
+    `prop__` columns of `record_cols` (default `_RECORD_COLS`); a sub-type
+    discriminator stays a plain `prop__` column. Every records row
+    carries `origin` (`listed`) and `origin_number` (NULL). The callers'
+    history rows are the scenario: no creation-seed rows are added, as
+    `open_emit` runs no conformance check.
 
     Each `record_rows` tuple is (fork_path, record_id, active, deactivated_at,
     last_mutation_sim_time, *props) — the identity columns
-    (`created_sim_time`, `record_index`) are injected at their pinned slots
-    here so every call site can supply this shorter, derivation-relevant
-    tuple instead of repeating the full identity prefix per row.
-    `created_sim_time` is a fixed placeholder (unused by this derivation);
-    `record_index` is the row's 0-based position, matching the contract's
-    dense per-kind ordinal.
+    (`created_sim_time`, `record_index`) are injected here so every call site
+    can supply this shorter, derivation-relevant tuple instead of repeating
+    the full identity prefix per row. `created_sim_time` is a fixed
+    placeholder (unused by this derivation); `record_index` is the row's
+    0-based position, matching the contract's dense per-kind ordinal.
     """
     if record_cols is None:
         record_cols = _RECORD_COLS
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(f"records__{kind}", record_cols))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
-    col_placeholders = ", ".join("?" for _ in record_cols)
-    for record_index, row in enumerate(record_rows or []):
-        fork_path, record_id, active, deactivated_at, last_mutation_sim_time, *props = (
-            row
-        )
-        full_row = (
+    full_rows = [
+        (
             fork_path,
             record_id,
             0,  # created_sim_time
@@ -114,27 +75,25 @@ def _build_emit(
             record_index,
             *props,
         )
-        conn.execute(
-            f'INSERT INTO "records__{kind}" VALUES ({col_placeholders})',
-            list(full_row),
-        )
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    _write_sidecar(
+        for record_index, (
+            fork_path,
+            record_id,
+            active,
+            deactivated_at,
+            last_mutation_sim_time,
+            *props,
+        ) in enumerate(record_rows or [])
+    ]
+    write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                f"records__{kind}",
-                "records",
-                record_cols,
-                len(record_rows or []),
-                record_kind=kind,
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLS, len(history_rows)),
+        types=[listed_type(kind, record_cols)],
+        rows={
+            f"records__{kind}": listed_rows(record_cols, full_rows),
+            "history": history_dicts(history_rows),
+        },
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
     )
     return tmp_path
 
@@ -382,18 +341,18 @@ class TestErrors:
 
     def test_missing_records_table_raises_table_not_found(self, tmp_path: Path) -> None:
         """TableNotFoundError when records__<kind> is absent from the sidecar."""
-        db_path = tmp_path / "run.duckdb"
-        conn = duckdb.connect(str(db_path))
-        conn.execute(_ddl("history", _HISTORY_COLS))
-        conn.close()
-
-        _write_sidecar(
+        write_emit(
             tmp_path,
-            tables=[
-                _table_spec("history", "fixed", _HISTORY_COLS, 0),
-                # records__item intentionally absent
+            types=[],  # records__item intentionally absent
+            rows={},
+            branches=[
+                {
+                    "fork_path": "trunk",
+                    "parent": None,
+                    "slice_at": 100,
+                    "replication": "",
+                }
             ],
-            branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
         )
 
         with open_emit(tmp_path) as emit:
