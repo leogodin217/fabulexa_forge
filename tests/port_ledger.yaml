@@ -253,11 +253,6 @@ streaming:
   - "tests/exporters/streaming/test_value_election_stream.py::TestMembershipStreamRenderValidation::test_json_precision_on_non_varchar_field_raises"
   - "tests/exporters/streaming/test_value_election_stream.py::TestMembershipStreamRenderValidation::test_render_key_naming_reference_field_raises"
   - "tests/exporters/streaming/test_value_election_stream.py::TestMembershipStreamRenderValidation::test_render_key_not_in_fields_raises"
-exporters:
-  - "tests/exporters/test_base_relations.py::test_dimensional_fk_hop_shadowed_total"
-  - "tests/exporters/test_notices.py::test_cli_export_run_twice_byte_identical_notice_sequence"
-  - "tests/exporters/test_notices.py::test_export_window_threads_sink_to_dimensional_compile"
-  - "tests/exporters/test_query_spec.py::test_write_query_specs_duckdb_arm_lands_keyed_constraints"
 playback:
   - "tests/playback/test_consistency.py::test_algebra_over_the_whole_tape"
   - "tests/playback/test_consistency.py::test_snapshot_t2_minus_1_equals_snapshot_t1_minus_1_plus_events[1-9]"
@@ -492,14 +487,6 @@ playback:
   - "tests/playback/test_stream_seek.py::TestSnapshotFields::test_ts_rendered_under_anchor"
   - "tests/playback/test_stream_seek.py::TestSnapshotOrder::test_order_is_stream_name_then_record_id"
   - "tests/playback/test_stream_seek.py::TestSnapshotScoping::test_where_scope_excludes_out_of_scope_rows"
-incremental:
-  - "tests/incremental/test_driver.py::test_source_mode_events_where_narrowed_windowed_ids_match_full_export"
-  - "tests/incremental/test_driver.py::test_source_mode_export_window_explicit_range_dispatches_to_source_engine"
-  - "tests/incremental/test_horizon_acceptance.py::test_drip_reconciles_to_one_shot[base-slice-at]"
-  - "tests/incremental/test_horizon_acceptance.py::test_window_is_honest_at_its_cutoff[base-slice-at-0]"
-  - "tests/incremental/test_horizon_acceptance.py::test_window_is_honest_at_its_cutoff[base-slice-at-1]"
-  - "tests/incremental/test_horizon_acceptance.py::test_window_is_honest_at_its_cutoff[base-slice-at-2]"
-  - "tests/incremental/test_horizon_acceptance.py::test_window_is_honest_at_its_cutoff[base-slice-at-3]"
 corrupters:
   - "tests/corrupters/operations/test_distort_intervals.py::test_engine_end_to_end_preserves_rows_and_structural_conformance"
   - "tests/corrupters/operations/test_distort_intervals.py::test_fixture_is_c1_c12_conformant_and_yields_documented_populations"
@@ -592,9 +579,6 @@ corrupters:
   - "tests/corrupters/test_history_series_fixture.py::TestHistorySeries::test_one_series_has_at_least_four_events"
   - "tests/corrupters/test_history_series_fixture.py::TestHistorySeries::test_passes_all_conformance_checks"
   - "tests/corrupters/test_history_series_fixture.py::TestHistorySeries::test_sidecar_rows_match_table_contents"
-writers:
-  - "tests/writers/test_csv.py::test_write_csv_returns_row_count"
-  - "tests/writers/test_duckdb.py::test_write_duckdb_returns_row_counts"
 cli:
   - "tests/test_cli_corrupt.py::test_cmd_corrupt_bad_config_exit_1"
   - "tests/test_cli_corrupt.py::test_cmd_corrupt_business_rule_failure_exit_1"

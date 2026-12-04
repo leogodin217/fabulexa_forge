@@ -2,7 +2,7 @@ sprint: recipe-world-and-windowed-check
 parent_branch: base-format-15
 baseline_sha: 3eafd787a642288a91b352d434ef77996493d4bb
 started: 2026-12-04
-current_phase: 3
+current_phase: 4
 capabilities:
   - test-infrastructure: [bed-world-recipe-fixture, horizon-cases-without-base-slice-at]
   - recipes: [membership-recipes-over-the-bed-world, engine-kind-recipes-in-base, stale-base-expects]
@@ -85,7 +85,7 @@ phases:
           - "tests/port_ledger.yaml"
           - "tests/recipes/test_recipe_conformance.py"
   3:
-    status: pending
+    status: complete
     name: "Windowed closeout and the small corrections"
     demo: "docs/sprints/recipe-world-and-windowed-check/demos/phase_3_windowed_closeout.py"
   4:

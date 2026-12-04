@@ -287,26 +287,26 @@ def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         config = DimensionalConfig(
             tables=[
-                _dim("dim_actor", "actor", [_from_col("record_id", "record_id")]),
+                _dim("dim_customer", "customer", [_from_col("record_id", "record_id")]),
                 _fact(
-                    "fact_journey",
+                    "fact_order",
                     "records",
-                    "journey_instance",
+                    "order",
                     [
                         _from_col("record_id", "record_id"),
-                        _fk_col("actor_id", "dim_actor", "reference"),
+                        _fk_col("customer_id", "dim_customer", "reference"),
                     ],
                 ),
             ]
         )
-        # records__actor mapped (excludes a002); records__journey_instance left
-        # unmapped — its own rows (j001, j002) must still surface physically.
+        # records__customer mapped (excludes c002); records__order left
+        # unmapped — its own rows (o001, o002) must still surface physically.
         # The replacing relation schema-qualifies its self-read (main.<table>)
         # to reach the physical table under DuckDB's binder (see
         # test_replacing_relations_self_read_binds_physical).
         base_relations = {
-            "records__actor": (
-                "SELECT * FROM main.records__actor WHERE record_id <> 'a002'"
+            "records__customer": (
+                "SELECT * FROM main.records__customer WHERE record_id <> 'c002'"
             )
         }
         specs = build_query_specs(
@@ -318,17 +318,17 @@ def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
             base_relations=base_relations,
             tables=None,
         )
-        fact_spec = next(s for s in specs if s.table_name == "fact_journey")
+        fact_spec = next(s for s in specs if s.table_name == "fact_order")
         rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
 
-    actor_by_journey = dict(zip(rows["record_id"], rows["actor_id"]))
-    # Both journeys still present (records__journey_instance unmapped, physical).
-    assert set(actor_by_journey) == {"j001", "j002"}
-    # j001 -> a001 still resolves (a001 survives the replacing relation).
-    assert actor_by_journey["j001"] == "a001"
-    # j002 -> a002 resolves NULL: the FK hop's join read of records__actor
-    # went through the mapping, which excludes a002 — no physical leak.
-    assert actor_by_journey["j002"] is None
+    customer_by_order = dict(zip(rows["record_id"], rows["customer_id"]))
+    # Both orders still present (records__order unmapped, physical).
+    assert set(customer_by_order) == {"o001", "o002"}
+    # o001 -> c001 still resolves (c001 survives the replacing relation).
+    assert customer_by_order["o001"] == "c001"
+    # o002 -> c002 resolves NULL: the FK hop's join read of records__customer
+    # went through the mapping, which excludes c002 — no physical leak.
+    assert customer_by_order["o002"] is None
 
 
 # ---------------------------------------------------------------------------

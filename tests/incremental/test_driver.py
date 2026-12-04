@@ -24,6 +24,7 @@ from _support.sidecar_builder import (
 from exporters.base._base_emits import DAY_NS as _BASE_DAY_NS
 from exporters.base._base_emits import build_base_test_emit
 from exporters.source._source_emits import (
+    MEMBERS_PROPERTY,
     build_day_scale_source_emit,
     build_source_test_emit,
     build_windowed_source_test_emit,
@@ -1506,7 +1507,7 @@ def test_source_mode_export_window_explicit_range_dispatches_to_source_engine(
                 {"name": "location", "kind": "location"},
                 {
                     "name": "visit_team",
-                    "membership": {"kind": "visit", "property": "team"},
+                    "membership": {"kind": "visit", "property": MEMBERS_PROPERTY},
                 },
             ]
         }
@@ -1613,7 +1614,9 @@ def test_source_mode_events_where_narrowed_windowed_ids_match_full_export(
         source={
             "events": {
                 "name": "audit_log",
-                "sources": [{"kind": "order", "where": {"amount": ["100.0", "300.0"]}}],
+                "sources": [
+                    {"kind": "order", "where": {"prop__amount": ["100.0", "300.0"]}}
+                ],
             }
         }
     )

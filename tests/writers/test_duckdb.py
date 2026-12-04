@@ -50,7 +50,9 @@ def test_write_duckdb_returns_row_counts(tmp_path: Path) -> None:
         result = write_duckdb(emit, {"t1": sql_entity, "t2": sql_history}, out_path, {})
 
     assert result["t1"].row_count == 2
-    assert result["t2"].row_count == 3
+    # 7 = the fixture's five creation seeds for j001 (state, run, capacity units,
+    # allocated, queue at 5) plus its two state writes (in_progress 15, completed 25).
+    assert result["t2"].row_count == 7
 
 
 def test_write_duckdb_empty_grain_yields_empty_typed_table(tmp_path: Path) -> None:

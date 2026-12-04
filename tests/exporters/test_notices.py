@@ -152,9 +152,9 @@ def _config_with_filter(
     return ExportConfig.model_validate(data)
 
 
-_UNOBSERVED_MESSAGE = (
-    "discriminator value 'admin' not observed for"
-    " 'entity.prop__entity_type'; table will be empty"
+_ADMIN_OUTSIDE_MESSAGE = (
+    "table 'dim_entity': prop__entity_type value 'admin' is outside the"
+    " declared domain of 'entity'; the table will be empty"
 )
 
 # ---------------------------------------------------------------------------
@@ -415,7 +415,7 @@ def test_export_window_threads_sink_to_dimensional_compile(tmp_path: Path) -> No
         )
 
     assert len(sink.notices) == 1
-    assert sink.notices[0].code == "discriminator-value-unobserved"
+    assert sink.notices[0].code == PREDICATE_VALUE_OUTSIDE_DOMAIN
 
 
 def test_export_incremental_next_drip_reemits_notices_each_invocation(
@@ -520,4 +520,4 @@ def test_cli_export_run_twice_byte_identical_notice_sequence(
     cmd_export(emit_dir, config_path, out_dir_2, "csv")
     second_err = capsys.readouterr().err
 
-    assert first_err == second_err == f"notice: {_UNOBSERVED_MESSAGE}\n"
+    assert first_err == second_err == f"notice: {_ADMIN_OUTSIDE_MESSAGE}\n"
