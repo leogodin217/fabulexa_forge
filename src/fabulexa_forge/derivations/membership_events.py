@@ -67,7 +67,9 @@ def resolve_membership_columns(
 ) -> tuple[str, ...]:
     """Resolve a membership payload's column order.
 
-    Single producer of after-image order.
+    Single producer of after-image order. The table is the entry
+    Sidecar.membership_table(owner_kind, property_name) returns; its name and
+    columns are read from the entry, never composed.
 
     record_id first, then each selected element-schema field's column(s) in
     element-schema declaration order — a scalar field f -> ('elem__<f>',); a
@@ -79,10 +81,12 @@ def resolve_membership_columns(
     Raises:
         ExportError: A field resolves to neither an elem__<f> column nor a
             member__<f>__id / member__<f>__kind pair on the table.
-        TableNotFoundError: membership__<owner_kind>__<property_name> is absent.
+        TableNotFoundError: No membership entry for (owner_kind,
+            property_name), raised by Sidecar.membership_table.
     """
-    table_name = f"membership__{owner_kind}__{property_name}"
-    cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
+    table = sidecar.membership_table(owner_kind, property_name)
+    table_name = table.name
+    cols = table.columns
 
     col_names = {c.name for c in cols}
     fields_set = set(fields)
@@ -146,7 +150,8 @@ def fold_row_column_names(
         element-schema declaration order.
 
     Raises:
-        TableNotFoundError: membership__<owner_kind>__<property_name> is absent.
+        TableNotFoundError: No membership entry for (owner_kind,
+            property_name).
         ExportError: A selected field resolves to no elem__/member__ column.
     """
     payload_cols = resolve_membership_columns(
@@ -165,7 +170,8 @@ def build_membership_events_sql(
 ) -> str:
     """Build the membership join/leave event stream for one membership table.
 
-    Reads membership__<owner_kind>__<property_name> (filtered to fork_path only;
+    Reads the membership table Sidecar.membership_table(owner_kind,
+    property_name) locates (filtered to fork_path only;
     no sim_time window) and unpivots each interval into a join at joined_sim_time
     and, when left_sim_time is non-null, a leave at left_sim_time (UNION ALL of
     the join projection and the left_sim_time-non-null leave projection). Output
@@ -179,11 +185,12 @@ def build_membership_events_sql(
     membership table and the sidecar.
 
     Raises:
-        TableNotFoundError: membership__<owner_kind>__<property_name> is absent.
+        TableNotFoundError: No membership entry for (owner_kind,
+            property_name).
         ExportError: A selected field does not resolve to elem__/member__ columns.
     """
-    table_name = f"membership__{owner_kind}__{property_name}"
-    # raises TableNotFoundError if absent; also validates fields
+    table_name = sidecar.membership_table(owner_kind, property_name).name
+    # validates fields
     payload_cols = resolve_membership_columns(
         sidecar, owner_kind, property_name, fields
     )

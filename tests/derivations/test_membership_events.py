@@ -8,6 +8,7 @@ variants. Materialized against in-process emits via the reader.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -179,9 +180,10 @@ class TestResolveMembershipColumns:
             _resolve(tmp_path, QUEUE_KIND, WAITERS, ["nonexistent"])
 
     def test_raises_table_not_found_when_absent(self, tmp_path: Path) -> None:
-        """An (owner, property) pair with no membership table raises
-        TableNotFoundError."""
-        with pytest.raises(TableNotFoundError):
+        """An (owner, property) pair with no membership entry raises the
+        locator's TableNotFoundError, naming the pair."""
+        pair = re.escape(f"({QUEUE_KIND}, no_such_collection)")
+        with pytest.raises(TableNotFoundError, match=pair):
             _resolve(tmp_path, QUEUE_KIND, "no_such_collection", [])
 
 
@@ -268,9 +270,10 @@ class TestBuildMembershipEventsSql:
             _events(build_membership_emit(tmp_path), QUEUE_KIND, WAITERS, ["nope"])
 
     def test_absent_table_raises_table_not_found(self, tmp_path: Path) -> None:
-        """An (owner, property) pair with no membership table raises
-        TableNotFoundError."""
-        with pytest.raises(TableNotFoundError):
+        """An (owner, property) pair with no membership entry raises the
+        locator's TableNotFoundError, naming the pair."""
+        pair = re.escape(f"({QUEUE_KIND}, no_table)")
+        with pytest.raises(TableNotFoundError, match=pair):
             _events(build_membership_emit(tmp_path), QUEUE_KIND, "no_table", [])
 
 

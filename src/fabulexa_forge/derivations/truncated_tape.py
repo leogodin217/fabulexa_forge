@@ -95,9 +95,12 @@ def build_truncated_membership_sql(
     property_name: str,
     at_sim_time: int,
 ) -> str:
-    """membership__<owner_kind>__<property_name> truncated at T.
+    """The membership table for (owner_kind, property_name) truncated at T.
 
-    Intervals with joined_sim_time <= at_sim_time, filtered to fork_path;
+    The table is the entry Sidecar.membership_table(owner_kind,
+    property_name) returns; its name and columns are read from the entry,
+    never composed. Intervals with joined_sim_time <= at_sim_time, filtered
+    to fork_path;
     left_sim_time masked NULL when > at_sim_time (an interval still open at
     T, exactly as a slice-at-T emit renders it); every other column verbatim.
     The self-read is schema-qualified (`main."<table_name>"`) — see
@@ -116,11 +119,12 @@ def build_truncated_membership_sql(
         A complete SELECT with the membership table's column shape.
 
     Raises:
-        TableNotFoundError: No membership__<owner_kind>__<property_name>
-            table is in the sidecar.
+        TableNotFoundError: No membership entry for (owner_kind,
+            property_name).
     """
-    table_name = f"membership__{owner_kind}__{property_name}"
-    cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
+    table = sidecar.membership_table(owner_kind, property_name)
+    table_name = table.name
+    cols = table.columns
     fp_lit = _sql_literal(fork_path)
 
     select_parts = [

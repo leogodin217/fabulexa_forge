@@ -317,6 +317,26 @@ class Documentation:
         """
         return self._sidecar.table(table_name).description
 
+    def table_entry(self, table_name: str) -> TableSpec:
+        """One declared table's sidecar entry, verbatim.
+
+        The companion reads a table's family from `category` ("records",
+        "membership" or "fixed"; under the supported base format version
+        the one fixed table is `history`) and a records table's kind from
+        `record_kind`. Read from the sidecar entry, never from the table
+        name.
+
+        Args:
+            table_name: A table the sidecar declares.
+
+        Returns:
+            The entry, as `Sidecar.table(table_name)` returns it.
+
+        Raises:
+            TableNotFoundError: table_name is not declared by the sidecar.
+        """
+        return self._sidecar.table(table_name)
+
     def column_doc(self, table_name: str, column_name: str) -> ColumnDoc | None:
         """Resolve one declared column's documentation.
 

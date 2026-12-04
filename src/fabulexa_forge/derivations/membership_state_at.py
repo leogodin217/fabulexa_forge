@@ -1,9 +1,9 @@
 """Membership-state-at derivation: point-in-time membership containment fold.
 
-Canonical relation: one row per interval of a membership__<owner_kind>__<property>
-table that contains a constant horizon — the point-in-time counterpart to
-membership-events (membership_events.py). Reuses that module's column-order
-resolver so both folds' payload shapes are one source of truth.
+Canonical relation: one row per interval of the membership table for
+(owner_kind, property) that contains a constant horizon — the point-in-time
+counterpart to membership-events (membership_events.py). Reuses that module's
+column-order resolver so both folds' payload shapes are one source of truth.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors, and
 stdlib. Never imports exporters.* or config.
@@ -38,9 +38,10 @@ def build_membership_state_at_sql(
 ) -> str:
     """Build the canonical membership containment SELECT at one horizon.
 
-    One row per membership__<owner_kind>__<property_name> interval containing
-    the exclusive horizon: joined_sim_time < horizon_ns AND (left_sim_time IS
-    NULL OR left_sim_time >= horizon_ns). Columns are
+    One row per interval of the membership table Sidecar.membership_table(
+    owner_kind, property_name) locates containing the exclusive horizon:
+    joined_sim_time < horizon_ns AND (left_sim_time IS NULL OR left_sim_time
+    >= horizon_ns). Columns are
     MEMBERSHIP_STATE_AT_COLUMNS -- record_id (the owner), joined_sim_time (raw
     ns) -- plus each selected element-schema field's column shape (scalar
     elem__<f>, or the reference pair member__<f>__kind / member__<f>__id) in
@@ -64,13 +65,13 @@ def build_membership_state_at_sql(
         MEMBERSHIP_STATE_AT_COLUMNS plus the selected field columns.
 
     Raises:
-        TableNotFoundError: No membership__<owner_kind>__<property_name>
-            table is in the sidecar.
+        TableNotFoundError: No membership entry for (owner_kind,
+            property_name).
         ExportError: A selected field resolves to no elem__/member__ column
             shape on the table.
     """
-    table_name = f"membership__{owner_kind}__{property_name}"
-    # raises TableNotFoundError if absent; also validates fields
+    table_name = sidecar.membership_table(owner_kind, property_name).name
+    # validates fields
     payload_cols = resolve_membership_columns(
         sidecar, owner_kind, property_name, fields
     )

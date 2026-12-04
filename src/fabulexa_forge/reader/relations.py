@@ -155,8 +155,10 @@ def build_membership_relation_sql(
 ) -> str:
     """Build a faithful SELECT over the membership table for (owner_kind, property).
 
-    Resolves membership__<owner_kind>__<property_name> from the sidecar, filtered
-    to fork_path and to the predicate over elem__ columns, each entry rendered by
+    The table is the entry Sidecar.membership_table(owner_kind,
+    property_name) returns; its name and columns are read from the entry,
+    never composed. Filtered to fork_path and to the predicate over elem__
+    columns, each entry rendered by
     `render_predicate_condition` against the column's sidecar type. Columns are
     the membership table's full sidecar column list; no ORDER BY.
 
@@ -173,13 +175,15 @@ def build_membership_relation_sql(
         declared order.
 
     Raises:
-        TableNotFoundError: the membership table is not in the sidecar.
+        TableNotFoundError: No membership entry for (owner_kind,
+            property_name), with the locator's message.
         ExportError: a predicate column's sidecar type is not one the shared
             typed-literal renderer recognizes (§ Consolidating the literal
             renderers).
     """
-    table_name = f"membership__{owner_kind}__{property_name}"
-    cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
+    table = sidecar.membership_table(owner_kind, property_name)
+    table_name = table.name
+    cols = table.columns
 
     col_list = ", ".join(f'"{c.name}"' for c in cols)
     col_types: dict[str, str] = {c.name: c.type for c in cols}

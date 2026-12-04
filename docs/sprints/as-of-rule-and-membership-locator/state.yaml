@@ -2,7 +2,7 @@ sprint: as-of-rule-and-membership-locator
 parent_branch: base-format-15
 baseline_sha: bef1133fdd715c019435fc50172f1ab690c12d70
 started: 2026-12-04
-current_phase: 4
+current_phase: 5
 capabilities:
   - derivations: [as-of-tie-order, shared-tracked-carry, scd2-versions-on-the-carry, records-filter-rename, membership-through-the-locator]
   - reader: [membership-relation-through-the-locator, documentation-table-entry, records-kind-from-table-removed]
@@ -66,7 +66,7 @@ phases:
           - "tests/derivations/test_truncated_tape.py"
           - "tests/port_ledger.yaml"
   4:
-    status: pending
+    status: complete
     name: "Membership tables and dictionary families from the sidecar entry"
     demo: "docs/sprints/as-of-rule-and-membership-locator/demos/phase_4_entry_locator.py"
     steps:

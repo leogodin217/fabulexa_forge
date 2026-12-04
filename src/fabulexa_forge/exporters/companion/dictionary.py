@@ -63,10 +63,7 @@ from fabulexa_forge.exporters.date_dimension import (
     DATE_DIMENSION_TABLE_NAME,
 )
 from fabulexa_forge.reader.documentation import ColumnDoc, EnumOption
-from fabulexa_forge.reader.records_columns import (
-    RECORDS_TABLE_PREFIX,
-    records_kind_from_table,
-)
+from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 
 if TYPE_CHECKING:
     from fabulexa_forge.exporters.query_spec import ColumnProvenance, TableReport
@@ -92,10 +89,6 @@ _LEAD_SIM_TIME_DESCRIPTION = (
     " next change took effect; NULL while the value is still current at the"
     " slice boundary."
 )
-
-#: The `membership__<K>__<p>` table-name prefix — family membership only;
-#: nothing here parses the owner kind or property out of the name.
-_MEMBERSHIP_TABLE_PREFIX = "membership__"
 
 #: The source event log's forge-pinned documentation (design doc § The
 #: pinned event-log documentation) — mode-definitional, like the log's fixed
@@ -210,22 +203,29 @@ _EXPORT_STRUCTURAL_REWRITES: "dict[tuple[str, str], str]" = {
 }
 
 
-def _structural_family(source_table: str) -> str | None:
+def _structural_family(doc: "Documentation", source_table: str) -> str | None:
     """The pinned-block family a provenance source table answers under.
 
+    Read from the table's sidecar entry `category`, never from its name: a
+    records or membership entry answers under its category; the fixed
+    `history` table under "history"; any other fixed table under none.
+
     Args:
+        doc: The emit's documentation view.
         source_table: A `ColumnProvenance.source_table` value.
 
     Returns:
         "history" / "records" / "membership", or None for a source table
         outside the three pinned families.
+
+    Raises:
+        TableNotFoundError: source_table is not declared by the sidecar.
     """
-    if source_table == _HISTORY_TABLE:
+    entry = doc.table_entry(source_table)
+    if entry.category in ("records", "membership"):
+        return entry.category
+    if entry.name == _HISTORY_TABLE:
         return "history"
-    if records_kind_from_table(source_table) is not None:
-        return "records"
-    if source_table.startswith(_MEMBERSHIP_TABLE_PREFIX):
-        return "membership"
     return None
 
 
@@ -409,7 +409,7 @@ def resolve_column_doc(
     if column_doc is None:
         return None
     if column_doc.origin == "contract":
-        family = _structural_family(provenance.source_table)
+        family = _structural_family(doc, provenance.source_table)
         rewrite = (
             None
             if family is None
@@ -434,8 +434,9 @@ def resolve_column_enum_options(
 
     Returns:
         The source property's declared options, in sidecar order; empty
-        when the column carries no provenance, its source table is not a
-        `records__<kind>` table, or the source `(kind, property)` declares
+        when the column carries no provenance, its source table's sidecar
+        entry is not records-category (the kind is the entry's
+        `record_kind`), or the source `(kind, property)` declares
         no closed domain. A value-mapped carry (`provenance.value_map` set)
         declares the values the column actually renders: each source option
         is translated through the map, keeping its gloss; a source option
@@ -445,9 +446,11 @@ def resolve_column_enum_options(
     provenance = table.provenance.get(column_name)
     if provenance is None:
         return ()
-    kind = records_kind_from_table(provenance.source_table)
-    if kind is None:
+    entry = doc.table_entry(provenance.source_table)
+    if entry.category != "records":
         return ()
+    kind = entry.record_kind
+    assert kind is not None, "records table must declare record_kind"
     prop = provenance.source_column.removeprefix(_PROP_COLUMN_PREFIX)
     try:
         options = doc.enum_options(kind, prop)

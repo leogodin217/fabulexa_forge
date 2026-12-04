@@ -420,6 +420,62 @@ def test_table_description_unknown_table_raises_table_not_found() -> None:
 
 
 # ---------------------------------------------------------------------------
+# table_entry
+# ---------------------------------------------------------------------------
+
+
+def _entry_sidecar() -> Sidecar:
+    """A sidecar declaring one table per family: an engine-kind records
+    table, an engine-kind membership table (both names split on `__` more
+    than once) and the fixed `history` table."""
+    return _build_sidecar(
+        [
+            _records_table("engine__queue", []),
+            _membership_table("engine__queue", "waiters"),
+            _HISTORY_TABLE,
+        ]
+    )
+
+
+def test_table_entry_records_table_is_the_declared_entry() -> None:
+    """A records table's entry is the sidecar's, carrying category "records"
+    and the record_kind the dictionary reads the kind from."""
+    sidecar = _entry_sidecar()
+    entry = sidecar.documentation().table_entry("records__engine__queue")
+    assert entry == sidecar.table("records__engine__queue")
+    assert (entry.category, entry.record_kind) == ("records", "engine__queue")
+
+
+def test_table_entry_membership_table_is_the_declared_entry() -> None:
+    """A membership table's entry is the sidecar's, carrying category
+    "membership" with its owner kind and property as declared."""
+    sidecar = _entry_sidecar()
+    entry = sidecar.documentation().table_entry("membership__engine__queue__waiters")
+    assert entry == sidecar.table("membership__engine__queue__waiters")
+    assert (entry.category, entry.record_kind, entry.property) == (
+        "membership",
+        "engine__queue",
+        "waiters",
+    )
+
+
+def test_table_entry_history_table_is_the_declared_entry() -> None:
+    """The history table's entry is the sidecar's, category "fixed"."""
+    sidecar = _entry_sidecar()
+    entry = sidecar.documentation().table_entry("history")
+    assert entry == sidecar.table("history")
+    assert entry.category == "fixed"
+
+
+def test_table_entry_undeclared_table_raises_table_not_found() -> None:
+    """table_entry raises TableNotFoundError for a name the sidecar does not
+    declare."""
+    sidecar = _entry_sidecar()
+    with pytest.raises(TableNotFoundError):
+        sidecar.documentation().table_entry("records__phantom")
+
+
+# ---------------------------------------------------------------------------
 # enum_options
 # ---------------------------------------------------------------------------
 

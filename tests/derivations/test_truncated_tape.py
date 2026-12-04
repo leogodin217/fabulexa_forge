@@ -9,6 +9,7 @@ of the origin columns.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import duckdb
@@ -379,9 +380,11 @@ class TestBuildTruncatedMembershipSql:
         ]
 
     def test_raises_table_not_found_when_absent(self, tmp_path: Path) -> None:
-        """TableNotFoundError when the membership table is absent."""
+        """An (owner, property) pair with no membership entry raises the
+        locator's TableNotFoundError, naming the pair."""
         emit_dir = build_membership_emit(tmp_path)
-        with pytest.raises(TableNotFoundError):
+        pair = re.escape(f"({QUEUE_KIND}, no_such_property)")
+        with pytest.raises(TableNotFoundError, match=pair):
             _truncated_membership(emit_dir, QUEUE_KIND, "no_such_property", 100)
 
 

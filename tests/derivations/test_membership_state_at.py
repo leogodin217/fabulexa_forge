@@ -8,6 +8,7 @@ against in-process emits via the reader.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -222,9 +223,10 @@ class TestErrors:
     """The builder's documented raises."""
 
     def test_raises_table_not_found_when_absent(self, tmp_path: Path) -> None:
-        """An (owner, property) pair with no membership table raises
-        TableNotFoundError."""
-        with pytest.raises(TableNotFoundError):
+        """An (owner, property) pair with no membership entry raises the
+        locator's TableNotFoundError, naming the pair."""
+        pair = re.escape(f"({DESK_KIND}, no_table)")
+        with pytest.raises(TableNotFoundError, match=pair):
             _state_at(build_membership_emit(tmp_path), DESK_KIND, "no_table", (), 100)
 
     def test_raises_export_error_on_unknown_field(self, tmp_path: Path) -> None:

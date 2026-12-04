@@ -458,6 +458,47 @@ def test_structural_identity_strings_rewritten_for_export(tmp_path: Path) -> Non
     assert "sidecar" not in section
 
 
+def _engine_queue_waiters_junction_report() -> TableReport:
+    """A dimensional junction over `membership__engine__queue__waiters`: the
+    owning queue's id carried from the membership table's `record_id` -- an
+    engine-kind owner whose table name splits on `__` more than once."""
+    return TableReport(
+        name="queue_waiter_bridge",
+        columns=(("queue_id", "VARCHAR"),),
+        row_count=1,
+        keys=None,
+        provenance={
+            "queue_id": ColumnProvenance(
+                "membership__engine__queue__waiters", "record_id"
+            ),
+        },
+        kind_values={},
+        author_descriptions={},
+        author_table_description=None,
+        event_log=False,
+        supplement=None,
+        calendar=None,
+        references={},
+        window_bounds={},
+    )
+
+
+def test_membership_record_id_rewrite_applies_to_engine_owned_junction_column(
+    tmp_path: Path,
+) -> None:
+    """A junction column carried from an engine-kind owner's membership
+    `record_id` takes the membership-family rewrite: the family is read from
+    the sidecar entry's category, so the `engine__queue` owner's multi-`__`
+    table name answers exactly as a user-kind owner's does."""
+    text = _render_report(tmp_path, _engine_queue_waiters_junction_report())
+    section = text[text.index("### queue_waiter_bridge") :]
+
+    assert _column_line(section, "queue_id") == (
+        "- `queue_id` (VARCHAR): Id of the record that owns the collection."
+    )
+    assert "record_kind" not in section
+
+
 def test_structural_string_without_rewrite_stays_contract_verbatim(
     tmp_path: Path,
 ) -> None:
