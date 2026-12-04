@@ -38,7 +38,13 @@ from fabulexa_forge.exporters.streaming.types import StreamEvent, StreamOutcome
 from fabulexa_forge.playback.stream_render import StreamRender, resolve_stream_render
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import make_anchor, write_positional_emit
+from ._helpers import (
+    HOLDERS,
+    QUEUE_KIND,
+    WAITERS,
+    make_anchor,
+    write_positional_emit,
+)
 
 # ---------------------------------------------------------------------------
 # Column / sidecar helpers (minimal, mirrors test_engine.py patterns)
@@ -1099,8 +1105,8 @@ def _build_membership_emit(
 ) -> Path:
     """Build a minimal emit with two membership tables.
 
-    Table membership__queue__waiters has elem__priority; membership__team__members
-    has no element fields. waiters_rows is (fork_path, record_id, joined_sim_time,
+    The adapter maps them to membership__engine__queue__waiters (elem__priority)
+    and membership__team__capacity__holders (no element fields). waiters_rows is (fork_path, record_id, joined_sim_time,
     left_sim_time, elem__priority); members_rows is (fork_path, record_id,
     joined_sim_time, left_sim_time).
     """
@@ -1127,12 +1133,12 @@ def _make_membership_config(
         streams=[
             MembershipStream(
                 name="queue-waiters",
-                membership=MembershipRef(kind="queue", property="waiters"),
+                membership=MembershipRef(kind=QUEUE_KIND, property=WAITERS),
                 fields=waiters_fields if waiters_fields is not None else ["priority"],
             ),
             MembershipStream(
                 name="team-members",
-                membership=MembershipRef(kind="team", property="members"),
+                membership=MembershipRef(kind="team", property=HOLDERS),
                 fields=members_fields if members_fields is not None else [],
             ),
         ],
@@ -1353,12 +1359,12 @@ def _make_membership_debezium_config(
         streams=[
             MembershipStream(
                 name="queue-waiters",
-                membership=MembershipRef(kind="queue", property="waiters"),
+                membership=MembershipRef(kind=QUEUE_KIND, property=WAITERS),
                 fields=waiters_fields if waiters_fields is not None else ["priority"],
             ),
             MembershipStream(
                 name="team-members",
-                membership=MembershipRef(kind="team", property="members"),
+                membership=MembershipRef(kind="team", property=HOLDERS),
                 fields=members_fields if members_fields is not None else [],
             ),
         ],

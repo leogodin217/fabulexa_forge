@@ -180,4 +180,4 @@ def test_stream_export_emits_eager_pass_notices_twice(tmp_path: Path) -> None:
 
     assert len(sink.notices) == 2
     assert sink.notices[0] == sink.notices[1]
-    assert sink.notices[0].code == "discriminator-value-unobserved"
+    assert sink.notices[0].code == "predicate-value-outside-domain"

@@ -692,7 +692,7 @@ class TestLayerAOnlyRouting:
             [("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("wait_events", "queue", "waiters", [])]
+            [_membership_stream("wait_events", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -701,7 +701,7 @@ class TestLayerAOnlyRouting:
 
         assert len(events) == 1
         assert events[0].topic == "wait_events"
-        assert events[0].route_table == "queue__waiters"
+        assert events[0].route_table == "engine__queue__waiters"
 
 
 # ---------------------------------------------------------------------------
@@ -990,7 +990,7 @@ class TestStreamPropertySliceOnly:
             mem_rows=[("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("team_events", "item", "team", [])]
+            [_membership_stream("team_events", "item", "capacity__holders", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1121,8 +1121,8 @@ _MEMBERSHIP_REF_COLS: list[dict[str, object]] = [
     identity_column("record_id", "VARCHAR"),
     {"name": "joined_sim_time", "type": "BIGINT"},
     {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "member__owner__kind", "type": "VARCHAR"},
-    {"name": "member__owner__id", "type": "VARCHAR"},
+    {"name": "member__subject__kind", "type": "VARCHAR"},
+    {"name": "member__subject__id", "type": "VARCHAR"},
 ]
 
 
@@ -1206,8 +1206,8 @@ class TestMembershipCrossTableMerge:
         )
         config = _membership_events_config(
             [
-                _membership_stream("waiters_feed", "queue", "waiters", []),
-                _membership_stream("members_feed", "team", "members", []),
+                _membership_stream("waiters_feed", "engine__queue", "waiters", []),
+                _membership_stream("members_feed", "team", "capacity__holders", []),
             ]
         )
         with open_emit(emit_dir) as emit:
@@ -1233,8 +1233,8 @@ class TestMembershipCrossTableMerge:
         )
         config = _membership_events_config(
             [
-                _membership_stream("waiters_feed", "queue", "waiters", []),
-                _membership_stream("members_feed", "team", "members", []),
+                _membership_stream("waiters_feed", "engine__queue", "waiters", []),
+                _membership_stream("members_feed", "team", "capacity__holders", []),
             ]
         )
         with open_emit(emit_dir) as emit:
@@ -1256,7 +1256,7 @@ class TestMembershipCrossTableMerge:
             [("trunk", "r1", 100, 300)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1278,7 +1278,7 @@ class TestMembershipCrossTableMerge:
             [("trunk", "r1", 100, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1307,7 +1307,7 @@ class TestMembershipStreamEventFields:
             [("trunk", "r1", 10, 50)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1326,7 +1326,7 @@ class TestMembershipStreamEventFields:
             [("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1334,7 +1334,7 @@ class TestMembershipStreamEventFields:
             )
 
         assert len(events) == 1
-        assert events[0].kind == "queue"
+        assert events[0].kind == "engine__queue"
 
     def test_membership_event_record_id_is_owner_record_id(
         self, tmp_path: Path
@@ -1348,7 +1348,7 @@ class TestMembershipStreamEventFields:
             [("trunk", "myrecord", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1370,7 +1370,7 @@ class TestMembershipStreamEventFields:
             [("trunk", "r1", 10, 50)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1403,7 +1403,7 @@ class TestMembershipAfterImage:
             [("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             resolved = resolve_membership_output_columns(
@@ -1435,7 +1435,11 @@ class TestMembershipAfterImage:
             [("trunk", "r1", 10, None, "high")],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", ["priority"])]
+            [
+                _membership_stream(
+                    "waiters_feed", "engine__queue", "waiters", ["priority"]
+                )
+            ]
         )
         with open_emit(emit_dir) as emit:
             resolved = resolve_membership_output_columns(
@@ -1470,13 +1474,17 @@ class TestMembershipAfterImage:
             extra_kinds=("person",),
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", ["owner"])]
+            [
+                _membership_stream(
+                    "waiters_feed", "engine__queue", "waiters", ["subject"]
+                )
+            ]
         )
         with open_emit(emit_dir) as emit:
             resolved = resolve_membership_output_columns(
                 emit.sidecar,
                 config.streams[0].membership,
-                ["owner"],
+                ["subject"],
                 None,
                 _RECORD_ID_IDENTITY,
             )
@@ -1490,11 +1498,11 @@ class TestMembershipAfterImage:
         assert list(after.keys()) == [entry.output_key for entry in resolved]
         assert list(after.keys()) == [
             "record_id",
-            "owner_kind",
-            "owner_id",
+            "subject_kind",
+            "subject_id",
         ]
-        assert after["owner_kind"] == "person"
-        assert after["owner_id"] == "p1"
+        assert after["subject_kind"] == "person"
+        assert after["subject_id"] == "p1"
 
     def test_after_values_are_str_or_none(self, tmp_path: Path) -> None:
         """All after-image values are str or None (never int, bool, etc.)."""
@@ -1506,7 +1514,11 @@ class TestMembershipAfterImage:
             [("trunk", "r1", 10, None, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", ["priority"])]
+            [
+                _membership_stream(
+                    "waiters_feed", "engine__queue", "waiters", ["priority"]
+                )
+            ]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1538,7 +1550,7 @@ class TestMembershipTsRebase:
             [("trunk", "r1", 42_000_000_000, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1560,7 +1572,7 @@ class TestMembershipTsRebase:
             [("trunk", "r1", 3_600_000_000_000, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1603,8 +1615,8 @@ class TestMembershipStreamNameTiebreak:
         )
         config = _membership_events_config(
             [
-                _membership_stream("a_feed", "beta", "members", []),
-                _membership_stream("z_feed", "alpha", "members", []),
+                _membership_stream("a_feed", "beta", "capacity__holders", []),
+                _membership_stream("z_feed", "alpha", "capacity__holders", []),
             ]
         )
         with open_emit(emit_dir) as emit:
@@ -1629,7 +1641,7 @@ class TestMembershipStreamNameTiebreak:
             ],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1681,8 +1693,8 @@ class TestBuildTopicSet:
         """Membership-content topic set is likewise the declared names, in order."""
         config = _membership_events_config(
             [
-                _membership_stream("waiters_feed", "queue", "waiters", []),
-                _membership_stream("members_feed", "team", "members", []),
+                _membership_stream("waiters_feed", "engine__queue", "waiters", []),
+                _membership_stream("members_feed", "team", "capacity__holders", []),
             ]
         )
         assert build_topic_set(config) == ("waiters_feed", "members_feed")
@@ -1698,17 +1710,17 @@ class TestMembershipResolvable:
     yield, naming the stream."""
 
     def test_missing_table_raises_export_error(self, tmp_path: Path) -> None:
-        """membership__queue__waiters absent -> ExportError at call time."""
+        """membership__engine__queue__waiters absent -> ExportError at call time."""
         write_positional_emit(tmp_path)
 
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(tmp_path) as emit:
             with pytest.raises(
                 ExportError,
-                match="stream 'waiters_feed': membership 'queue.waiters'"
-                " has no membership__queue__waiters table",
+                match="stream 'waiters_feed': membership 'engine__queue.waiters'"
+                " has no membership__engine__queue__waiters table",
             ):
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
 
@@ -1728,7 +1740,11 @@ class TestMembershipFieldResolvable:
             [("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", ["nonexistent"])]
+            [
+                _membership_stream(
+                    "waiters_feed", "engine__queue", "waiters", ["nonexistent"]
+                )
+            ]
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(
@@ -2170,7 +2186,7 @@ class TestResolvedBoundedIteration:
             [("trunk", "r1", 10, None), ("trunk", "r2", 30, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("wait_events", "queue", "waiters", [])]
+            [_membership_stream("wait_events", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             whole_tape = list(
@@ -2198,7 +2214,7 @@ class TestResolvedBoundedIteration:
             [("trunk", "r1", 10, None), ("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("wait_events", "queue", "waiters", [])]
+            [_membership_stream("wait_events", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             whole_tape = list(

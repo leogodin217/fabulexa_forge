@@ -1,0 +1,6 @@
+{"seq":1,"op":"c","ts":"2024-01-01T00:00:00+00:00","kind":"sensor","key":{"record_id":"s01"},"after":{"record_id":"s01","status":"idle"}}
+{"seq":2,"op":"c","ts":"2024-01-01T00:00:20+00:00","kind":"sensor","key":{"record_id":"s05"},"after":{"record_id":"s05","status":"active"}}
+{"seq":3,"op":"u","ts":"2024-01-01T00:00:20+00:00","kind":"sensor","key":{"record_id":"s01"},"after":{"record_id":"s01","status":"active"}}
+{"seq":4,"op":"u","ts":"2024-01-01T00:00:40+00:00","kind":"sensor","key":{"record_id":"s01"},"after":{"record_id":"s01","status":"active"}}
+{"seq":5,"op":"c","ts":"2024-01-01T00:00:50+00:00","kind":"sensor","key":{"record_id":"s03"},"after":{"record_id":"s03","status":"idle"}}
+{"seq":6,"op":"u","ts":"2024-01-01T00:01:00+00:00","kind":"sensor","key":{"record_id":"s01"},"after":{"record_id":"s01","status":"idle"}}

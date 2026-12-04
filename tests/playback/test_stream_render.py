@@ -2,8 +2,8 @@
 
 Materialized against the shared `_scenario.build_full_scenario` emit (two
 kind-shaped streams over patient/widget, two membership-shaped streams over
-team/tags). Covers byte parity against the still-shipped
-`stream_export` + `write_jsonl_stream` / `write_debezium_stream` path (the
+patient.capacity__holders / widget.capacity__holders). Covers byte parity
+against the still-shipped `stream_export` + `write_jsonl_stream` / `write_debezium_stream` path (the
 oracle for every op the shipped formats emit today — 'r' is new this sprint
 and has no shipped oracle, so it is exercised in `test_jsonl.py` /
 `test_debezium.py` instead), key-bytes and timestamp parity,
@@ -86,12 +86,13 @@ def _state_config() -> StreamConfig:
 
 
 def _membership_config() -> StreamConfig:
-    """Two membership-shaped streams (team, tags) with a debezium block."""
+    """Two membership-shaped streams (patient and widget
+    capacity__holders) with a debezium block."""
     return StreamConfig(
         content="membership-events",
         streams=[
-            membership_stream("team_events", "patient", "team", []),
-            membership_stream("tag_events", "widget", "tags", []),
+            membership_stream("team_events", "patient", "capacity__holders", []),
+            membership_stream("tag_events", "widget", "capacity__holders", []),
         ],
         debezium=_debezium_config(),
     )
@@ -423,8 +424,10 @@ class TestValueSchemas:
         config = StreamConfig(
             content="membership-events",
             streams=[
-                membership_stream("team_events", "patient", "team", ["role"]),
-                membership_stream("tag_events", "widget", "tags", ["tag"]),
+                membership_stream(
+                    "team_events", "patient", "capacity__holders", ["role"]
+                ),
+                membership_stream("tag_events", "widget", "capacity__holders", ["tag"]),
             ],
             debezium=_debezium_config(),
         )
@@ -546,7 +549,7 @@ class TestResolveTimeGates:
         with open_emit(emit_dir) as emit:
             resolve_stream_render(emit, config, "jsonl", None, sink)
         assert len(sink.notices) == 1
-        assert sink.notices[0].code == "discriminator-value-unobserved"
+        assert sink.notices[0].code == "predicate-value-outside-domain"
 
 
 # ---------------------------------------------------------------------------

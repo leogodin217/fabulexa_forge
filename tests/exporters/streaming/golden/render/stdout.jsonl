@@ -1,0 +1,10 @@
+{"seq":1,"op":"c","ts":"2024-01-01T00:00:00+00:00","kind":"sensor","key":{"record_id":"s01"},"after":{"record_id":"s01","installed_at":"2024-01-01 00:00:00","level":"1.25"}}
+{"seq":2,"op":"c","ts":"2024-01-01T00:00:00+00:00","kind":"sensor","key":{"record_id":"s02"},"after":{"record_id":"s02","installed_at":"2024-01-01 00:00:00","level":"3.13"}}
+{"seq":3,"op":"c","ts":"2024-01-01T00:00:10+00:00","kind":"sensor","key":{"record_id":"s04"},"after":{"record_id":"s04","installed_at":"2024-01-01 00:00:10","level":"7.75"}}
+{"seq":4,"op":"c","ts":"2024-01-01T00:00:20+00:00","kind":"sensor","key":{"record_id":"s05"},"after":{"record_id":"s05","installed_at":"2024-01-01 00:00:20","level":"9.38"}}
+{"seq":5,"op":"u","ts":"2024-01-01T00:00:20+00:00","kind":"sensor","key":{"record_id":"s01"},"after":{"record_id":"s01","installed_at":"2024-01-01 00:00:00","level":"1.25"}}
+{"seq":6,"op":"u","ts":"2024-01-01T00:00:40+00:00","kind":"sensor","key":{"record_id":"s01"},"after":{"record_id":"s01","installed_at":"2024-01-01 00:00:00","level":"2.50"}}
+{"seq":7,"op":"c","ts":"2024-01-01T00:00:50+00:00","kind":"sensor","key":{"record_id":"s03"},"after":{"record_id":"s03","installed_at":"2024-01-01 00:00:50","level":"0.50"}}
+{"seq":8,"op":"u","ts":"2024-01-01T00:00:50+00:00","kind":"sensor","key":{"record_id":"s02"},"after":{"record_id":"s02","installed_at":"2024-01-01 00:00:00","level":"4.06"}}
+{"seq":9,"op":"d","ts":"2024-01-01T00:00:50+00:00","kind":"sensor","key":{"record_id":"s04"},"after":null}
+{"seq":10,"op":"u","ts":"2024-01-01T00:01:00+00:00","kind":"sensor","key":{"record_id":"s01"},"after":{"record_id":"s01","installed_at":"2024-01-01 00:00:00","level":"2.50"}}

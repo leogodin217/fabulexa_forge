@@ -1,0 +1,13 @@
+{"seq":1,"op":"join","ts":"2024-01-01T00:00:10+00:00","kind":"bay","key":{"record_id":"b1"},"after":{"record_id":"b1","subject_kind":"sensor","subject_id":"s01","claim":"a"}}
+{"seq":2,"op":"join","ts":"2024-01-01T00:00:20+00:00","kind":"bay","key":{"record_id":"b2"},"after":{"record_id":"b2","subject_kind":"sensor","subject_id":"s02","claim":"c"}}
+{"seq":3,"op":"join","ts":"2024-01-01T00:00:20+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"2"}}
+{"seq":4,"op":"join","ts":"2024-01-01T00:00:20+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"2"}}
+{"seq":5,"op":"join","ts":"2024-01-01T00:00:30+00:00","kind":"bay","key":{"record_id":"b1"},"after":{"record_id":"b1","subject_kind":"sensor","subject_id":"s05","claim":"b"}}
+{"seq":6,"op":"leave","ts":"2024-01-01T00:00:30+00:00","kind":"bay","key":{"record_id":"b1"},"after":{"record_id":"b1","subject_kind":"sensor","subject_id":"s01","claim":"a"}}
+{"seq":7,"op":"leave","ts":"2024-01-01T00:00:30+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"2"}}
+{"seq":8,"op":"leave","ts":"2024-01-01T00:00:40+00:00","kind":"bay","key":{"record_id":"b2"},"after":{"record_id":"b2","subject_kind":"sensor","subject_id":"s02","claim":"c"}}
+{"seq":9,"op":"leave","ts":"2024-01-01T00:00:40+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"2"}}
+{"seq":10,"op":"join","ts":"2024-01-01T00:00:50+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"1"}}
+{"seq":11,"op":"join","ts":"2024-01-01T00:01:00+00:00","kind":"bay","key":{"record_id":"b1"},"after":{"record_id":"b1","subject_kind":"sensor","subject_id":"s03","claim":"a"}}
+{"seq":12,"op":"leave","ts":"2024-01-01T00:01:00+00:00","kind":"bay","key":{"record_id":"b1"},"after":{"record_id":"b1","subject_kind":"sensor","subject_id":"s05","claim":"b"}}
+{"seq":13,"op":"leave","ts":"2024-01-01T00:01:00+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"1"}}

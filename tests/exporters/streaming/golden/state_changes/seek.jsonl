@@ -1,0 +1,14 @@
+{"seq":8,"op":"r","ts":"2024-01-01T00:00:30+00:00","kind":"valve","key":{"record_id":"v01"},"after":{"record_id":"v01","state":"closed"}}
+{"seq":8,"op":"r","ts":"2024-01-01T00:00:30+00:00","kind":"valve","key":{"record_id":"v02"},"after":{"record_id":"v02","state":"open"}}
+{"seq":8,"op":"r","ts":"2024-01-01T00:00:30+00:00","kind":"sensor","key":{"record_id":"s01"},"after":{"record_id":"s01","site":"north","status":"active","level":"1.25"}}
+{"seq":8,"op":"r","ts":"2024-01-01T00:00:30+00:00","kind":"sensor","key":{"record_id":"s02"},"after":{"record_id":"s02","site":"south","status":"idle","level":"3.125"}}
+{"seq":8,"op":"r","ts":"2024-01-01T00:00:30+00:00","kind":"sensor","key":{"record_id":"s04"},"after":{"record_id":"s04","site":"south","status":"idle","level":"7.75"}}
+{"seq":8,"op":"r","ts":"2024-01-01T00:00:30+00:00","kind":"sensor","key":{"record_id":"s05"},"after":{"record_id":"s05","site":"north","status":"active","level":"9.375"}}
+{"seq":9,"op":"c","ts":"2024-01-01T00:00:40+00:00","kind":"valve","key":{"record_id":"v03"},"after":{"record_id":"v03","state":"closed"}}
+{"seq":10,"op":"u","ts":"2024-01-01T00:00:40+00:00","kind":"sensor","key":{"record_id":"s01"},"after":{"record_id":"s01","site":"north","status":"active","level":"2.5"}}
+{"seq":11,"op":"c","ts":"2024-01-01T00:00:50+00:00","kind":"sensor","key":{"record_id":"s03"},"after":{"record_id":"s03","site":"north","status":"idle","level":"0.5"}}
+{"seq":12,"op":"u","ts":"2024-01-01T00:00:50+00:00","kind":"valve","key":{"record_id":"v01"},"after":{"record_id":"v01","state":"open"}}
+{"seq":13,"op":"u","ts":"2024-01-01T00:00:50+00:00","kind":"sensor","key":{"record_id":"s02"},"after":{"record_id":"s02","site":"south","status":"idle","level":"4.0625"}}
+{"seq":14,"op":"d","ts":"2024-01-01T00:00:50+00:00","kind":"sensor","key":{"record_id":"s04"},"after":null}
+{"seq":15,"op":"u","ts":"2024-01-01T00:01:00+00:00","kind":"sensor","key":{"record_id":"s01"},"after":{"record_id":"s01","site":"north","status":"idle","level":"2.5"}}
+{"seq":16,"op":"d","ts":"2024-01-01T00:01:00+00:00","kind":"valve","key":{"record_id":"v03"},"after":null}

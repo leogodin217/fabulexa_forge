@@ -235,7 +235,7 @@ class TestOpenTimeBehavior:
         with open_emit(emit_dir) as emit:
             open_stream_playback(emit, config, None, sink)
         assert len(sink.notices) == 1
-        assert sink.notices[0].code == "discriminator-value-unobserved"
+        assert sink.notices[0].code == "predicate-value-outside-domain"
 
     def test_nothing_computes_until_an_iterator_is_pulled(
         self, tmp_path: "Path", monkeypatch: pytest.MonkeyPatch

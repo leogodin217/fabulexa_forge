@@ -1278,13 +1278,13 @@ def _write_membership_debezium_config(config_path: Path, schemas_enable: bool) -
         "content": "membership-events",
         "streams": [
             {
-                "name": "queue__waiters",
-                "membership": {"kind": "queue", "property": "waiters"},
+                "name": "engine__queue__waiters",
+                "membership": {"kind": "engine__queue", "property": "waiters"},
                 "fields": ["priority"],
             },
             {
-                "name": "team__members",
-                "membership": {"kind": "team", "property": "members"},
+                "name": "team__capacity__holders",
+                "membership": {"kind": "team", "property": "capacity__holders"},
                 "fields": [],
             },
         ],
@@ -1308,13 +1308,13 @@ def _write_membership_no_debezium_block_config(config_path: Path) -> None:
         "content": "membership-events",
         "streams": [
             {
-                "name": "queue__waiters",
-                "membership": {"kind": "queue", "property": "waiters"},
+                "name": "engine__queue__waiters",
+                "membership": {"kind": "engine__queue", "property": "waiters"},
                 "fields": ["priority"],
             },
             {
-                "name": "team__members",
-                "membership": {"kind": "team", "property": "members"},
+                "name": "team__capacity__holders",
+                "membership": {"kind": "team", "property": "capacity__holders"},
                 "fields": [],
             },
         ],
@@ -1328,8 +1328,8 @@ def _write_membership_jsonl_config(config_path: Path) -> None:
         "content": "membership-events",
         "streams": [
             {
-                "name": "queue__waiters",
-                "membership": {"kind": "queue", "property": "waiters"},
+                "name": "engine__queue__waiters",
+                "membership": {"kind": "engine__queue", "property": "waiters"},
                 "fields": ["priority"],
             },
         ],
@@ -1368,12 +1368,12 @@ class TestMembershipDebeziumCli:
         )
         capsys.readouterr()
         assert rc == 0
-        assert (out_dir / "queue__waiters.jsonl").exists()
-        assert (out_dir / "team__members.jsonl").exists()
+        assert (out_dir / "engine__queue__waiters.jsonl").exists()
+        assert (out_dir / "team__capacity__holders.jsonl").exists()
 
-        content = (out_dir / "queue__waiters.jsonl").read_text(encoding="utf-8")
+        content = (out_dir / "engine__queue__waiters.jsonl").read_text(encoding="utf-8")
         non_empty = [ln for ln in content.splitlines() if ln.strip()]
-        assert non_empty, "queue__waiters.jsonl must have at least one line"
+        assert non_empty, "engine__queue__waiters.jsonl must have at least one line"
         for line in non_empty:
             msg = json.loads(line)
             payload = msg["payload"]
@@ -1477,9 +1477,9 @@ class TestMembershipDebeziumCli:
         )
         capsys.readouterr()
         assert rc == 0
-        content = (out_dir / "queue__waiters.jsonl").read_text(encoding="utf-8")
+        content = (out_dir / "engine__queue__waiters.jsonl").read_text(encoding="utf-8")
         non_empty = [ln for ln in content.splitlines() if ln.strip()]
-        assert non_empty, "queue__waiters.jsonl must have JSONL lines"
+        assert non_empty, "engine__queue__waiters.jsonl must have JSONL lines"
         for line in non_empty:
             obj = json.loads(line)
             assert "op" in obj

@@ -1,0 +1,6 @@
+{"seq":1,"op":"c","ts":"2024-01-01T00:00:00+00:00","kind":"valve","key":{"record_id":"v01"},"after":{"record_id":"v01","state":"open"}}
+{"seq":5,"op":"c","ts":"2024-01-01T00:00:20+00:00","kind":"valve","key":{"record_id":"v02"},"after":{"record_id":"v02","state":"open"}}
+{"seq":7,"op":"u","ts":"2024-01-01T00:00:20+00:00","kind":"valve","key":{"record_id":"v01"},"after":{"record_id":"v01","state":"closed"}}
+{"seq":9,"op":"c","ts":"2024-01-01T00:00:40+00:00","kind":"valve","key":{"record_id":"v03"},"after":{"record_id":"v03","state":"closed"}}
+{"seq":12,"op":"u","ts":"2024-01-01T00:00:50+00:00","kind":"valve","key":{"record_id":"v01"},"after":{"record_id":"v01","state":"open"}}
+{"seq":16,"op":"d","ts":"2024-01-01T00:01:00+00:00","kind":"valve","key":{"record_id":"v03"},"after":null}

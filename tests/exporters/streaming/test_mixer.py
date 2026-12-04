@@ -1105,8 +1105,8 @@ def test_seed_membership_events_content_stamped(tmp_path: Path) -> None:
         content="membership-events",
         streams=[
             MembershipStream(
-                name="queue.waiters",
-                membership=MembershipRef(kind="queue", property="waiters"),
+                name="engine__queue.waiters",
+                membership=MembershipRef(kind="engine__queue", property="waiters"),
                 fields=[],
             )
         ],

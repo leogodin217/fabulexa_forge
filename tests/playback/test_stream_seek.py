@@ -350,7 +350,7 @@ class TestMembershipEventsSnapshotIsEmpty:
             ],
         )
         config = membership_events_config(
-            [membership_stream("team_feed", "crew", "team", [])]
+            [membership_stream("team_feed", "crew", "capacity__holders", [])]
         )
         with open_emit(emit_dir) as emit:
             head = open_stream_playback(emit, config, None, discard_notice_sink)
@@ -373,7 +373,7 @@ class TestMembershipEventsSnapshotIsEmpty:
             ],
         )
         config = membership_events_config(
-            [membership_stream("team_feed", "crew", "team", [])]
+            [membership_stream("team_feed", "crew", "capacity__holders", [])]
         )
         with open_emit(emit_dir) as emit:
             head = open_stream_playback(emit, config, None, discard_notice_sink)

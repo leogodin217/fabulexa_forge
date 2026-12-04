@@ -1,0 +1,5 @@
+{"seq":1,"op":"join","ts":"2024-01-01T00:00:10+00:00","kind":"bay","key":{"record_id":"b1"},"after":{"record_id":"b1","subject_kind":"sensor","subject_id":"s01","claim":"a"}}
+{"seq":2,"op":"join","ts":"2024-01-01T00:00:30+00:00","kind":"bay","key":{"record_id":"b1"},"after":{"record_id":"b1","subject_kind":"sensor","subject_id":"s05","claim":"b"}}
+{"seq":3,"op":"leave","ts":"2024-01-01T00:00:30+00:00","kind":"bay","key":{"record_id":"b1"},"after":{"record_id":"b1","subject_kind":"sensor","subject_id":"s01","claim":"a"}}
+{"seq":4,"op":"join","ts":"2024-01-01T00:01:00+00:00","kind":"bay","key":{"record_id":"b1"},"after":{"record_id":"b1","subject_kind":"sensor","subject_id":"s03","claim":"a"}}
+{"seq":5,"op":"leave","ts":"2024-01-01T00:01:00+00:00","kind":"bay","key":{"record_id":"b1"},"after":{"record_id":"b1","subject_kind":"sensor","subject_id":"s05","claim":"b"}}
