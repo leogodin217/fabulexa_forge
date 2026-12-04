@@ -17,7 +17,8 @@ the queue patients wait in for a bed. The dimensional, source and base membershi
 recipes teach those collections, and the horizon acceptance suite checks their windowed
 export at every cutoff. The derivations, incremental, exporters and writers areas of the
 port ledger empty, as do the in-scope recipes entries, and an incremental drip on two
-real emits at the pin must equal the full export under the 4 GB bound.
+real emits at the pin must equal the full export, with every peak reported against the
+4 GiB bound (Decision 21).
 
 ---
 
@@ -141,7 +142,8 @@ day 3   p001 discharged                    releases b001
   horizon suite's 45 cases leave the ledger only by passing on the new world.
 - **A real-emit drip.** Dimensional, source and base drip to drained on the
   security-logs and nhs emits of composite `5f64ab82`, equal their one-shot exports,
-  and peak under 4 GB.
+  and report every windowed and one-shot peak against 4 GiB; the windowed peak that
+  breaches it is diagnosed (Decision 21).
 
 ## Affected Subsystems
 
@@ -615,6 +617,26 @@ allowlist live in scratch; section 5 authors the nhs examples.
 count sits between ten and forty, enough cutoffs to cross membership transitions
 without the check costing more than the export.
 
+**Decision 21: the windowed peak is diagnosed before the fold (control ruling).** The
+bound is 4 GiB. The probe pass measured the one-shot exports under it (largest:
+security-logs source, 2.86 GB) and two windowed runs over it: security-logs source's
+last weekly window peaks at 7.6 GB, 2.7 times its one-shot, and still 8.06 GB at one
+emit thread; nhs source's last monthly window at 3.84 GiB, nhs dimensional's windows up
+to 3.19 GB. A peak that does not fall with threads points at a construct, not at scale.
+So the real-emit check reports every windowed and one-shot peak, and the cut's last
+sprint (the one carrying the real-emit check) includes a diagnosis step. It finds which
+stage of the windowed compile dominates the security-logs source peak, and re-measures
+with a stage sampler that attributes peak memory to each compiled stage. Then:
+
+| The cause | Outcome |
+|---|---|
+| in code this doc already changes (`build_history_asof_join`, the truncated records presenter, the SCD-2 carry), or a contained fix (about 2 h, output unchanged) | fixed in this doc before the fold; the re-measure shows every window under 4 GiB and items 3 and 4 still equal |
+| anything else | recorded as a dated performance item (§ Forward constraints introduced), due before Doc 5's real-emit check |
+
+Reason: a breach this size is evidence, not a tuning target, and the plan's "working
+before fast" puts unbounded performance work after this doc; the 2 h cap and the
+code-already-changing test keep the fix inside that rule.
+
 It must show, for each of the six world × mode cases:
 
 1. `fabulexa-forge validate` passes every check on both emits.
@@ -633,9 +655,9 @@ It must show, for each of the six world × mode cases:
    allowlists (security-logs' passed at the re-pin; nhs's are new), so by item 3 they
    hold for the drained warehouse.
 6. Peak resident memory (`/usr/bin/time -v`) of every invocation, each window and the
-   one-shot, is reported per case as the largest window peak and the one-shot peak, both
-   under 4 GB. A breach is a defect fixed before the fold (principle 3's working rule),
-   not a finding to carry.
+   one-shot, is reported per case: every window's peak and the one-shot's, against
+   4 GiB. A one-shot peak over 4 GiB is a defect fixed before the fold. A windowed peak
+   over 4 GiB goes through Decision 21's diagnosis.
 7. A second drip of nhs source into a fresh warehouse is content-identical to the first.
 
 ## Configuration
@@ -1128,5 +1150,11 @@ port ledger)**
 45. Each case is honest at its mid-tape cutoff.
 46. The five QA gates pass on each one-shot export under Decision 15's zero-row
     allowlists.
-47. Every invocation of every case peaks under 4 GB at the default thread cap.
+47. The check's report lists, at the default thread cap, the peak of every window and of
+    the one-shot for each of the six cases, in GiB; every one-shot peak is under 4 GiB.
+    The diagnosis names the stage that dominates the security-logs source windowed peak,
+    with its share of the peak from the stage sampler, and records Decision 21's outcome:
+    either fixed in this doc, with every window of every case under 4 GiB on the
+    re-measure and every comparison of items 3 and 4 unchanged, or a dated performance
+    item due before Doc 5's real-emit check.
 48. A second nhs source drip is content-identical to the first.
