@@ -1132,8 +1132,9 @@ class TestAnyKindPairChangeDetection:
     def test_kind_change_carries_both_halves_unchanged_pair_carries_neither(
         self, tmp_path: Path
     ) -> None:
-        """Claim 35 (source.md § The event log, any-kind entries): h01's `at` moves `alpha:x01` ->
-        `beta:x01` — the id text is unchanged, yet the update carries both
+        """Claim 35 (source.md § The event log, any-kind entries): h01's `at`
+        moves `alpha:x01` -> `beta:x01` — the id text is unchanged, yet the
+        update carries both
         `at` and `at_kind`; the later `note` update changes neither half and
         carries neither."""
         rows = _planned_log_rows(
@@ -1163,6 +1164,25 @@ class TestMembershipNullFieldsOmitted:
         destroys = [r for r in rows if r["event"] == "destroy"]
         assert [_changes(r) for r in creates] == [{}, {"note": [None, "vip"]}]
         assert [_changes(r) for r in destroys] == [{}]
+
+    def test_every_field_ignored_keeps_every_join_and_leave(
+        self, tmp_path: Path
+    ) -> None:
+        """A membership source whose `ignore` lists every element field audits
+        no field: each join and leave still logs, with `changes = {}`, under
+        the same ids and event set as the unfiltered source — the order key's
+        field tail is then NULL for every row of the source."""
+        emit_dir = build_null_audited_emit(tmp_path)
+        members = MembershipRef(kind="guest", property=MEMBERS_PROPERTY)
+
+        audited = _planned_log_rows(emit_dir, SourceEventSourceDecl(membership=members))
+        bare = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(membership=members, ignore=("note",))
+        )
+
+        assert {r["event"] for r in bare} == {"create", "destroy"}
+        assert [_changes(r) for r in bare] == [{}] * len(bare)
+        assert _event_identity(bare) == _event_identity(audited)
 
 
 class TestNullEntryDropsKeepEventIdentity:

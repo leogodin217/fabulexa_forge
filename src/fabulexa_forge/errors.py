@@ -281,11 +281,14 @@ class SourceEventSourceOverlap(ExportError):
 
 
 class SourceWhereColumnUnresolved(ExportError):
-    """A `where` key names no payload property of the declaring unit's
-    subject kind (the owner kind for a membership unit) — structural
-    columns, membership element fields, and unknown columns all land here.
-    Message per doc § Business Rules:
-    `"{owner}: where key '{key}' not a payload property of kind '{kind}'"`."""
+    """A `where` key is not a records column of the declaring unit's subject
+    kind (the owner kind for a membership unit) that row selection can read:
+    keys are source column names — a `prop__<p>`, `origin`, `origin_number`,
+    or a `ref_kind__<p>` — so an identity or lifecycle column, a membership
+    element field or `member__` column, a bare property name, and an unknown
+    column all land here. Message per source.md § Validation Rules:
+    `"{owner}: where key '{key}' is not a records column of kind '{kind}'
+    that row selection can read"`."""
 
 
 class SourceWhereNotConstant(ExportError):

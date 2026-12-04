@@ -674,6 +674,16 @@ any id.
   elected-key check: it compiles through the connection-free compile and rewrites
   its relations afterwards, so it runs none, while `window()` runs it through
   the windowed compile. Retires with the playback port.
+- **`snapshot` ignores `record_ids`.** The instance axis (§ The atom selection
+  surface) reaches the event stream only: `snapshot(T)` composes state-at and
+  membership-state-at over the whole kind or table, never narrowing by a record
+  atom's `record_ids` or a membership atom's `owner_record_ids`
+  ([`playback/snapshot.py`](../../src/fabulexa_forge/playback/snapshot.py)). Under an
+  instance restriction a `PlaybackPosition` therefore pairs a snapshot of every
+  record with an event tail of the selected ones. The playback port applies the
+  instance axis to both snapshot tables, as pure row selection on the (owner) record
+  id, so the two halves of the consistency algebra select the same instances.
+  Retires with the playback port.
 
 ## Boundaries
 

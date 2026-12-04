@@ -2016,6 +2016,16 @@ corrupter family's tests assert directly against `validate`'s output.
   `null_cells`). But invariant 26 names only `record_index` and `ref_index__*`; the
   corrupters port states it over every identity column the contract lists, `origin`
   and `origin_number` included. Retires with the corrupters port.
+- **`row_census` is copied unchanged.** The base-emit writer
+  ([`corrupters/base_writer.py`](../../src/fabulexa_forge/corrupters/base_writer.py))
+  copies the source sidecar with only `tables` replaced, so after an operation that
+  changes a row count (`delete_rows`, `insert_rows`, `duplicate_rows`, `drop_events`)
+  the census describes the source's rows, not the written ones (§ The base-emit
+  writer). No conformance check reads it, but a consumer that does — dimensional
+  `init`'s versions-per-record comment ([`dimensional.md`](dimensional.md)) — reads
+  the pre-corruption counts. The corrupters port re-derives the census from the written
+  tables, so a corrupted emit's census describes its own rows. Retires with the
+  corrupters port.
 
 ## Boundaries
 
