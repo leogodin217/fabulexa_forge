@@ -542,7 +542,8 @@ The rest of Decisions 3, 5, 8 and 10 stands.
    every cursor.
    - **`memory_limit`**: `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` if set, otherwise the
      default. The default is not fixed here: it is chosen from the re-measurement after
-     the host restarts with THP `madvise` (§ Real-emit check, item 9). The value is a
+     the host restarts with THP `madvise`, in sprint 1's measurement phase (Choosing the
+     default, below). The value is a
      DuckDB size string. Anything DuckDB refuses raises
      `RuntimeEnvironmentError` at open, as a bad thread count does.
    - **`temp_directory`** (the spill directory):
@@ -560,7 +561,10 @@ The rest of Decisions 3, 5, 8 and 10 stands.
      not the result.
    - **Choosing the default.** Pick the largest limit under which every mode, with
      Python's side added (identity indexes, one batch per stream, rendering), peaks
-     under 4 GiB on both emits after the restart. The THP-`always` probe suggests about
+     under 4 GiB on both emits after the restart. Sprint 1 measures it as its last
+     phase, on a ladder from 3 GiB down in 0.5 GiB steps (the cut,
+     `docs/sprints/streaming-mixer-and-stream-playback-cut.md`, decisions 3 and 4); the
+     real-emit check re-confirms it on every mode. The THP-`always` probe suggests about
      1 GiB: the one-sort streaming run peaked at 2.30 GB under a 1 GB limit, and the
      first-draft design at 3.87 GiB under 2 GB. That figure is not the basis. The chosen
      value and its measurement are recorded here when the sprint that implements this
@@ -950,6 +954,11 @@ Same emit, same config and same code give identical output. This doc strengthens
 2. **Format-15 presentation** (Decisions 12 to 19).
 3. **Tests, recipes and fixtures** (Decisions 20, 22 and 23; triage causes 1 to 5 and 7).
 
+The cut moves each ledgered test rewrite into the sprint whose behaviour it tests: the
+engine, driver, mixer, notice, stream-playback and stream-CLI rewrites into sprint 1,
+the presentation, election and `init` rewrites into sprint 2. Sprint 3 keeps the
+recipes, the conformant row-state-events emits and the ledger closure (cut decision 1).
+
 The real-emit check follows, before the fold.
 
 The check runs on the reusable emits at
@@ -1004,9 +1013,11 @@ It must show:
      events once unmuted.
 9. **Peak memory, every mode.** The DuckDB memory limit applies to every mode
    (Decision 28), so the check re-measures every mode under the default limit, not just
-   streaming. It runs after the host restarts with THP set to `madvise`. That run sets
-   Decision 28's memory-limit default, and every peak in this doc is re-measured in it:
-   the THP-`always` figures above are provisional. On both emits it runs `export` with
+   streaming. It runs after the host restarts with THP set to `madvise`. Sprint 1's
+   measurement sets Decision 28's memory-limit default; this run re-confirms it, and
+   every peak in this doc is re-measured: the THP-`always` figures above are
+   provisional. It also runs the six windowed drips of Doc 4's kit once each under the
+   default (cut decision 6). On both emits it runs `export` with
    the dimensional and source `init`
    proposals and with `mode: base`, in addition to the streaming configs above. The
    peak RSS (`/usr/bin/time -v`) of every invocation is reported in GiB, including the
@@ -1679,8 +1690,9 @@ Every rule above that a test or the real-emit check can decide.
    stream.
 6. Streaming output at `batch_rows` 1 equals the output at the engine's batch size, on
    the golden scenarios and on a corrupted emit.
-7. On the recipe world with `staff` row `s001` duplicated by `duplicate_rows` with
-   `mutation: {kind: case, form: upper}` on `prop__name`, a stream over `staff` with
+7. On the recipe world with `staff` row `s001` duplicated as `duplicate_rows` with
+   `mutation: {kind: case, form: upper}` on `prop__name` writes it (built with the fixture
+   builder; the corrupter is Doc 6's), a stream over `staff` with
    `properties: [name]` gives byte-identical output on two runs. Its repeated `s001`
    `c` events are adjacent, every `NORA VEGA` image before every `Nora Vega` image
    (bytewise order). A `seek` at `T = 50`, where `s001` is live, orders its repeated
@@ -1810,7 +1822,7 @@ tables through the reader)**
     muted-then-unmuted run releases the same events.
 47. On the host restarted with THP `madvise`, the check's report lists the peak RSS in
     GiB of every invocation under the default DuckDB memory limit, with the host's THP
-    setting, and states the default that measurement chose. That covers every mode
+    setting, and confirms the default sprint 1's measurement chose. That covers every mode
     (dimensional, source and base `export`, and streaming) on both emits, the `host`
     stream alone included. Every invocation exits 0 and every peak is under 4 GiB.
 48. The profile's lifecycle states are declared states, and each `<p>_kind` value is
