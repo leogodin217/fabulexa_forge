@@ -37,7 +37,7 @@ gates:
 #   that list is re-run, not counted.
 phases:
   1:
-    status: pending
+    status: complete
     name: "Fold window pass"
     demo: "docs/sprints/fold-window-pass/demos/phase_1_fold_window_pass.py"
     # Before/after proof (spec § Phase 1, Order of work): the four new test

@@ -8,13 +8,25 @@ classes the folds distinguish — tracked (a history row per change),
 `slice_only` (the current value only) and constant — in the order the caller
 declares them, and an optional `presentation_id`. Every row value is the
 caller's.
+
+`write_wide_fold_emit` builds one wide type (many tracked properties) through
+the same scaffold, and `measure_fold_peak` runs the fold over a raw read-only
+connection with DuckDB's profiler — the memory test and the sprint demo share
+both.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import json
+import random
+from typing import TYPE_CHECKING, Any
 
+import duckdb
+from _support.emit_rows import history_row
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
+
+from fabulexa_forge.derivations.row_state_events import build_row_state_events_sql
+from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -151,3 +163,103 @@ def write_fold_emit(
         branches=_TRUNK,
     )
     return dest
+
+
+def write_wide_fold_emit(
+    dest: Path,
+    *,
+    kind: str,
+    records: int,
+    tracked_count: int,
+    changes_per_property: int,
+    seed: int,
+) -> frozenset[str]:
+    """Write a conformant emit of one kind with many tracked properties.
+
+    `records` records created at 0; `tracked_count` tracked VARCHAR properties
+    named p00, p01, ...; each record's series is a genesis row at 0 then
+    `changes_per_property` changes at distinct seeded-random instants with
+    values differing from their predecessor; every fifth record deactivated
+    after its last change. Written through `write_fold_emit` only.
+
+    Returns:
+        The property names, for the fold's `properties` / `change_scope`.
+    """
+    rng = random.Random(seed)
+    names = [f"p{i:02d}" for i in range(tracked_count)]
+    horizon = changes_per_property * 10
+    record_rows: list[dict[str, object]] = []
+    history: list[dict[str, object]] = []
+    for index in range(records):
+        record_id = f"r{index:04d}"
+        current: dict[str, object] = {}
+        last_mutation = 0
+        for name in names:
+            history.append(history_row(kind, record_id, name, 0, "v0"))
+            instants = sorted(rng.sample(range(1, horizon), changes_per_property))
+            for change, instant in enumerate(instants, start=1):
+                history.append(
+                    history_row(kind, record_id, name, instant, f"v{change}")
+                )
+            current[name] = f"v{changes_per_property}"
+            last_mutation = max(last_mutation, instants[-1])
+        deactivated = index % 5 == 4
+        record_rows.append(
+            record_row(
+                record_id,
+                created=0,
+                last_mutation=last_mutation + 1 if deactivated else last_mutation,
+                record_index=index,
+                props=current,
+                active=not deactivated,
+                deactivated_at=last_mutation + 1 if deactivated else None,
+            )
+        )
+    write_fold_emit(
+        dest, fold_type(kind, [tracked(n) for n in names]), record_rows, history
+    )
+    return frozenset(names)
+
+
+def measure_fold_peak(
+    emit_dir: Path,
+    profile_path: Path,
+    *,
+    kind: str,
+    properties: frozenset[str],
+    change_scope: frozenset[str],
+) -> tuple[int, list[tuple[Any, ...]]]:
+    """Run the fold on one thread and read DuckDB's peak buffer memory for it.
+
+    Builds the fold SQL through the reader, then executes it over a fresh
+    read-only connection to `run.duckdb` with `threads=1` and JSON profiling
+    (`SYSTEM_PEAK_BUFFER_MEMORY` enabled) written to `profile_path`.
+
+    Args:
+        emit_dir: The emit directory.
+        profile_path: Where DuckDB writes the query profile.
+        kind: The record kind.
+        properties: The after-image properties.
+        change_scope: The properties driving 'u' membership.
+
+    Returns:
+        (system_peak_buffer_memory in bytes, the fold's rows).
+    """
+    with open_emit(emit_dir) as emit:
+        sql = build_row_state_events_sql(
+            emit.sidecar, "trunk", kind, properties, change_scope
+        )
+    conn = duckdb.connect(str(emit_dir / "run.duckdb"), read_only=True)
+    try:
+        conn.execute("SET threads = 1")
+        conn.execute("PRAGMA enable_profiling = 'json'")
+        conn.execute(f"SET profiling_output = '{profile_path}'")
+        conn.execute(
+            "SET custom_profiling_settings = "
+            """'{"SYSTEM_PEAK_BUFFER_MEMORY": "true"}'"""
+        )
+        rows = conn.execute(sql).fetchall()
+    finally:
+        conn.close()
+    profile = json.loads(profile_path.read_text())
+    return int(profile["system_peak_buffer_memory"]), rows

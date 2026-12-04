@@ -8,8 +8,9 @@ presentation_id, column order, change_scope, and the error conditions.
 
 from __future__ import annotations
 
+import random
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from _support.emit_rows import history_row
@@ -20,6 +21,7 @@ from fabulexa_forge.derivations.row_state_events import (
     EVENT_CLASS_UPDATE,
     ROW_STATE_EVENT_COLUMNS,
     build_row_state_events_sql,
+    fold_row_column_names,
     resolve_stream_columns,
 )
 from fabulexa_forge.errors import ExportError
@@ -31,9 +33,16 @@ from ._fold_emits import (
     NAME,
     STATUS_SCORE,
     fold_type,
+    measure_fold_peak,
     record_row,
+    slice_only,
+    tracked,
     write_fold_emit,
+    write_wide_fold_emit,
 )
+
+if TYPE_CHECKING:
+    from fabulexa_forge.reader.emit import Emit
 
 
 def _run(
@@ -1354,3 +1363,286 @@ class TestChangeScopeSplit:
                     frozenset(),
                     change_scope=frozenset({"bogus"}),
                 )
+
+
+# ---------------------------------------------------------------------------
+# Window-pass equivalence (contract point-in-time oracle)
+# ---------------------------------------------------------------------------
+
+_ORACLE_KIND = "gadget"
+_ORACLE_TRACKED = ("alpha", "gamma", "delta")
+_ORACLE_PROPS = (
+    tracked("alpha"),
+    slice_only("beta"),
+    tracked("gamma"),
+    tracked("delta"),
+)
+
+
+def _write_oracle_emit(dest: Path) -> Path:
+    """~20 records with colliding seeded-random change instants across properties.
+
+    Some series seed a genesis NULL; every fourth record deactivates after its
+    last change, and r03 deactivates at the instant of its last change (an
+    update and a deactivation sharing an instant).
+    """
+    rng = random.Random(20261203)
+    records: list[dict[str, object]] = []
+    history: list[dict[str, object]] = []
+    for index in range(20):
+        record_id = f"r{index:02d}"
+        created = rng.randint(0, 5)
+        props: dict[str, object] = {"beta": f"b{index}"}
+        last_mutation = created
+        for prop in _ORACLE_TRACKED:
+            value: str | None = None if rng.random() < 0.3 else f"{prop}0"
+            history.append(history_row(_ORACLE_KIND, record_id, prop, created, value))
+            instants = sorted(
+                rng.sample(range(created + 1, created + 15), rng.randint(0, 4))
+            )
+            for change, instant in enumerate(instants, start=1):
+                value = f"{prop}{change}"
+                history.append(
+                    history_row(_ORACLE_KIND, record_id, prop, instant, value)
+                )
+                last_mutation = max(last_mutation, instant)
+            props[prop] = value
+        deactivated_at: int | None = None
+        if index == 3:
+            deactivated_at = last_mutation
+        elif index % 4 == 0:
+            deactivated_at = last_mutation + rng.randint(1, 3)
+        records.append(
+            record_row(
+                record_id,
+                created=created,
+                last_mutation=max(last_mutation, deactivated_at or 0),
+                record_index=index,
+                props=props,
+                active=deactivated_at is None,
+                deactivated_at=deactivated_at,
+                presentation_id=1000 + index,
+            )
+        )
+    return write_fold_emit(
+        dest,
+        fold_type(_ORACLE_KIND, _ORACLE_PROPS, presentation_id_type="BIGINT"),
+        records,
+        history,
+    )
+
+
+def _oracle_value(emit: Emit, record_id: str, prop: str, at: int) -> str | None:
+    """The contract's point-in-time lookup: the latest history value at or before."""
+    rows = emit.query(
+        'SELECT CAST("value" AS VARCHAR) FROM "history"'
+        ' WHERE "fork_path" = \'trunk\' AND "kind" = ? AND "record_id" = ?'
+        ' AND "property" = ? AND "sim_time" <= ?'
+        ' ORDER BY "sim_time" DESC LIMIT 1',
+        (_ORACLE_KIND, record_id, prop, at),
+    )
+    return rows[0][0] if rows else None
+
+
+def _expected_event_keys(
+    emit: Emit, change_tracked: frozenset[str]
+) -> list[tuple[int, int, str]]:
+    """(event_sim_time, event_class, record_id) per expected event, fold-ordered."""
+    keys: set[tuple[int, int, str]] = set()
+    spine = emit.query(
+        'SELECT "record_id", "created_sim_time", "deactivated_at"'
+        f' FROM "records__{_ORACLE_KIND}"',
+        (),
+    )
+    for record_id, created, deactivated_at in spine:
+        keys.add((created, EVENT_CLASS_CREATE, record_id))
+        if deactivated_at is not None:
+            keys.add((deactivated_at, EVENT_CLASS_DELETE, record_id))
+    for record_id, sim_time, prop in emit.query(
+        'SELECT "h"."record_id", "h"."sim_time", "h"."property" FROM "history" AS "h"'
+        f' JOIN "records__{_ORACLE_KIND}" AS "r" USING ("record_id")'
+        ' WHERE "h"."sim_time" > "r"."created_sim_time"',
+        (),
+    ):
+        if prop in change_tracked:
+            keys.add((sim_time, EVENT_CLASS_UPDATE, record_id))
+    return sorted(keys)
+
+
+class TestWindowPassEquivalence:
+    """The fold's tracked after-images equal the contract's point-in-time lookup."""
+
+    @pytest.mark.parametrize(
+        ("properties", "change_scope"),
+        [
+            pytest.param(
+                frozenset({"alpha", "beta", "gamma", "delta"}),
+                frozenset({"alpha", "beta", "gamma", "delta"}),
+                id="scope-equal",
+            ),
+            pytest.param(
+                frozenset({"alpha", "beta"}),
+                frozenset({"alpha", "beta", "gamma", "delta"}),
+                id="scope-wider",
+            ),
+            pytest.param(
+                frozenset({"alpha", "beta"}),
+                frozenset({"gamma", "delta"}),
+                id="scope-disjoint",
+            ),
+        ],
+    )
+    def test_after_images_match_point_in_time_oracle(
+        self,
+        tmp_path: Path,
+        properties: frozenset[str],
+        change_scope: frozenset[str],
+    ) -> None:
+        """Every row's every tracked after-image column equals the oracle; NULL
+        on 'd' rows; row count and order follow the fold's ORDER BY."""
+        emit_dir = _write_oracle_emit(tmp_path)
+        rows = _run(emit_dir, _ORACLE_KIND, properties, change_scope)
+        with open_emit(emit_dir) as emit:
+            columns = fold_row_column_names(emit.sidecar, _ORACLE_KIND, properties)
+            expected_keys = _expected_event_keys(
+                emit, change_scope & frozenset(_ORACLE_TRACKED)
+            )
+            assert [(r[_EVT], r[_CLS], r[_REC_ID]) for r in rows] == expected_keys
+            mismatches = [
+                (row[_REC_ID], row[_EVT], prop, row[columns.index(f"prop__{prop}")])
+                for row in rows
+                for prop in sorted(properties & frozenset(_ORACLE_TRACKED))
+                if row[columns.index(f"prop__{prop}")]
+                != (
+                    None
+                    if row[_OP] == "d"
+                    else _oracle_value(emit, row[_REC_ID], prop, row[_EVT])
+                )
+            ]
+        assert mismatches == []
+
+
+# ---------------------------------------------------------------------------
+# Same-instant ties and NULL carry (non-conformant emits)
+# ---------------------------------------------------------------------------
+
+
+def _alpha_after_images(
+    dest: Path, alpha_history: list[tuple[int, str | None]]
+) -> list[tuple[int, str | None]]:
+    """(event_sim_time, prop__alpha) per r1 row of an INTERLEAVED emit.
+
+    alpha's series is `alpha_history` written in the given order; gamma
+    changes at 6 (g0 at 0, g1 at 6), so a 'u' lands at 6 whatever alpha does.
+    """
+    dest.mkdir(exist_ok=True)
+    emit_dir = write_fold_emit(
+        dest,
+        fold_type("widget", INTERLEAVED),
+        [
+            record_row(
+                "r1",
+                created=0,
+                last_mutation=max(t for t, _ in alpha_history + [(6, None)]),
+                record_index=0,
+                props={"alpha": alpha_history[-1][1], "beta": "b0", "gamma": "g1"},
+            ),
+        ],
+        [
+            *(history_row("widget", "r1", "alpha", t, v) for t, v in alpha_history),
+            history_row("widget", "r1", "gamma", 0, "g0"),
+            history_row("widget", "r1", "gamma", 6, "g1"),
+        ],
+    )
+    rows = _run(emit_dir, "widget", frozenset({"alpha", "gamma"}))
+    with open_emit(emit_dir) as emit:
+        alpha = fold_row_column_names(
+            emit.sidecar, "widget", frozenset({"alpha", "gamma"})
+        ).index("prop__alpha")
+    return [(r[_EVT], r[alpha]) for r in rows if r[_REC_ID] == "r1"]
+
+
+class TestSameInstantTies:
+    """Two history rows for one record, property and instant: least value wins."""
+
+    def test_least_value_wins_independent_of_write_order(self, tmp_path: Path) -> None:
+        """`b` and `a` at 5, written in both orders, read `a` at 5 and 6."""
+        for order in (("b", "a"), ("a", "b")):
+            images = _alpha_after_images(
+                tmp_path / "".join(order),
+                [(0, "seed"), (5, order[0]), (5, order[1])],
+            )
+            assert images == [(0, "seed"), (5, "a"), (6, "a")], order
+
+    def test_value_beats_null_at_the_same_instant(self, tmp_path: Path) -> None:
+        """NULL and `x` at 5, written in both orders, read `x`."""
+        for name, tied in (("null-first", (None, "x")), ("x-first", ("x", None))):
+            images = _alpha_after_images(
+                tmp_path / name, [(0, "seed"), (5, tied[0]), (5, tied[1])]
+            )
+            assert images == [(0, "seed"), (5, "x"), (6, "x")], name
+
+    def test_all_null_tie_reads_null(self, tmp_path: Path) -> None:
+        """Two NULLs at 5 read NULL."""
+        images = _alpha_after_images(tmp_path, [(0, "seed"), (5, None), (5, None)])
+        assert images == [(0, "seed"), (5, None), (6, None)]
+
+
+class TestNullCarry:
+    """A NULL history value carries as NULL, as the point-in-time lookup reads it."""
+
+    def test_mid_series_null_reads_null_until_next_change(self, tmp_path: Path) -> None:
+        """`x` at 0, NULL at 5, `y` at 7 read x, NULL, NULL, y at 0, 5, 6, 7."""
+        images = _alpha_after_images(tmp_path, [(0, "x"), (5, None), (7, "y")])
+        assert images == [(0, "x"), (5, None), (6, None), (7, "y")]
+
+
+# ---------------------------------------------------------------------------
+# Peak memory vs after-image width
+# ---------------------------------------------------------------------------
+
+_WIDE_KIND = "host"
+
+
+@pytest.fixture(scope="module")
+def wide_emit(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, frozenset[str]]:
+    """12 records, 22 tracked properties, 10 changes each (2,904 history rows)."""
+    dest = tmp_path_factory.mktemp("wide_fold_emit")
+    names = write_wide_fold_emit(
+        dest,
+        kind=_WIDE_KIND,
+        records=12,
+        tracked_count=22,
+        changes_per_property=10,
+        seed=22,
+    )
+    return dest, names
+
+
+class TestFoldMemory:
+    """The fold's peak memory does not scale with the after-image width."""
+
+    def test_peak_buffer_memory_bounded_across_after_image_width(
+        self, wide_emit: tuple[Path, frozenset[str]], tmp_path: Path
+    ) -> None:
+        """At a fixed event set (change scope = all 22), 22 after-image columns
+        peak at most 3x two columns."""
+        emit_dir, names = wide_emit
+        narrow_peak, narrow_rows = measure_fold_peak(
+            emit_dir,
+            tmp_path / "narrow.json",
+            kind=_WIDE_KIND,
+            properties=frozenset({"p00", "p01"}),
+            change_scope=names,
+        )
+        wide_peak, wide_rows = measure_fold_peak(
+            emit_dir,
+            tmp_path / "wide.json",
+            kind=_WIDE_KIND,
+            properties=names,
+            change_scope=names,
+        )
+        assert len(wide_rows) == len(narrow_rows)
+        assert wide_peak <= 3 * narrow_peak, (
+            f"peak at 22 columns {wide_peak} B > 3 x peak at 2 columns {narrow_peak} B"
+        )
