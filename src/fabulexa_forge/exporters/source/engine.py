@@ -223,7 +223,11 @@ def _compile_at(
 
     Opens the truncated tape at `at_sim_time`, builds the whole-config plan
     against its sidecar view (plan notices reach the sink), and compiles it
-    with every spec's base reads shadowed by the tape's relations.
+    with every spec's base reads shadowed by the tape's relations. The event
+    log's shadow relations are materialized: its arms read a source kind's
+    truncated records relation at many sites, each of which would otherwise
+    re-derive it (Decision 21). A state or junction unit keeps the inlined
+    wrap, which derives no relation the unit does not read.
 
     Args:
         emit: The open physical emit.
@@ -242,7 +246,12 @@ def _compile_at(
         emit.with_sidecar(tape.sidecar), config, anchor, election, notice_sink
     )
     specs = [
-        replace(spec, sql=shadow_base_relations(spec.sql, tape.base_relations))
+        replace(
+            spec,
+            sql=shadow_base_relations(
+                spec.sql, tape.base_relations, materialized=spec.event_log
+            ),
+        )
         for spec in build_source_query_specs(plan)
     ]
     return plan, specs, tape

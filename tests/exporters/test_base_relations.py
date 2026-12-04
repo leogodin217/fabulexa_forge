@@ -169,6 +169,20 @@ def test_shadow_wraps_a_query_that_already_opens_with_with() -> None:
     assert rows == [(1,)]
 
 
+def test_shadow_materialized_declares_every_cte_materialized() -> None:
+    """`materialized=True` declares each replacing relation AS MATERIALIZED and
+    returns the rows the inlined wrap returns."""
+    con = duckdb.connect(":memory:")
+    sql = 'SELECT h.sim_time FROM "history" AS h, "history" AS g ORDER BY 1'
+    mapping = {"history": "SELECT * FROM range(3) AS r(sim_time)"}
+    wrapped = shadow_base_relations(sql, mapping, materialized=True)
+    assert wrapped.startswith(
+        'WITH "history" AS MATERIALIZED (SELECT * FROM range(3) AS r(sim_time))'
+    )
+    inlined = shadow_base_relations(sql, mapping)
+    assert con.execute(wrapped).fetchall() == con.execute(inlined).fetchall()
+
+
 def test_apply_base_relations_none_is_identity() -> None:
     """apply_base_relations(sql, None) returns sql unchanged."""
     sql = 'SELECT * FROM "history"'
