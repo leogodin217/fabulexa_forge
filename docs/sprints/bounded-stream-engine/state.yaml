@@ -2,7 +2,7 @@ sprint: bounded-stream-engine
 parent_branch: base-format-15
 baseline_sha: 10baccf17f5cbee59affbcc80081ca9d12924998
 started: 2026-12-04
-current_phase: 3
+current_phase: 4
 capabilities:
   - reader: [batched read surface (Emit.query_batches), DuckDB memory limit and spill directory]
   - derivations: [fold builders' required ordered keyword]
@@ -74,7 +74,7 @@ phases:
           - "tests/reader/test_duckdb_memory_settings.py"
           - "tests/derivations/test_fold_sql_golden.py"
   3:
-    status: pending
+    status: complete
     name: "The engine's batched, merged, selected and bounded live phase"
     demo: "docs/sprints/bounded-stream-engine/demos/phase_3_bounded_engine.py"
     gate: "uv run pytest tests/exporters/streaming tests/playback tests/test_cli_stream.py tests/test_cli_mixer.py tests/recipes/test_stream_recipes.py -q  # ~1 min"

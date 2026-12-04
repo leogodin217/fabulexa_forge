@@ -340,13 +340,13 @@ def resolve_stream_render(
     output keys; for debezium, the (topic, table-identity)-keyed value
     schemas and the table_identity resolution) and enforces the format's
     business rules. Self-vetting: runs streaming's eager business-rule pass
-    exactly as open_stream_playback does (the pass's selection-resolution
-    spine read included), so a render resolves with no head open.
+    exactly as open_stream_playback does (sidecar-only, reading no rows),
+    so a render resolves with no head open.
     `anchor` is the same resolved anchor the paired head was opened with
     (one run, one anchor — the caller's contract; the seam does not compare).
 
     Args:
-        emit: The open emit (the eager pass's reads only; no replay).
+        emit: The open emit (its sidecar, for the eager pass; no replay).
         config: The validated streaming configuration.
         fmt: The output format.
         anchor: The resolved effective anchor, or None.

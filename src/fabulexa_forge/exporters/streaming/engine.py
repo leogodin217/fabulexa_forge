@@ -1,38 +1,41 @@
-"""Streaming engine: validation pass, per-stream fold materialization, k-way merge.
+"""Streaming engine: validation pass, per-stream batched fold reads, lazy k-way merge.
 
 Produces StreamEvent objects in the canonical total order with seq stamped and
-ts rendered from the EffectiveAnchor. Materializes one fold per declared
-stream (not per kind/table): a kind-shaped stream's event set is
-payload-independent (change scope = its `only` / audited-minus-`ignore` /
-audited property set — the audited default, unset, is byte-identical to the
-shipped full-property-set invocation; projection = the stream's declared
-properties), and every stream's rows merge under a
+ts rendered from the EffectiveAnchor. Reads one query per declared stream
+(not per kind/table) in batches through `Emit.query_batches`, each stream
+sorted once at its query's outermost SELECT, and merges them lazily (design
+doc § Bounded memory in the streaming engine). A kind-shaped stream's event
+set is payload-independent (change scope = its `only` /
+audited-minus-`ignore` / audited property set — the audited default, unset,
+is byte-identical to the shipped full-property-set invocation; projection =
+the stream's declared properties), and every stream's rows merge under a
 canonical key whose source-identity component is the declared stream name.
 Also resolves the message-key election (`exporters.election`) and renders the
 elected key and after-image identity through it (design doc § Message-key
 election). A declared stream's `render` map (`decimal` / `json_precision` /
-payload `instant`) applies at the codec seam — the post-fold SELECT
-`_wrap_stream_render_sql` composes ahead of the after-image assembly,
-through the same `fabulexa_forge._sql` / `fabulexa_forge.anchor` rendering
-authorities the table modes compose, an `instant` entry pinned to the
-writers' temporal text form (design doc § Streaming attach). Naming and
-vocabulary — after-image
-output keys, member-kind values, the envelope `kind` — resolve through
-`presentation.py`, the single naming authority also read by the driver's
-Debezium value-schema builders (design doc § Output-name resolution, § Kind
-vocabulary). Row selection (`where`) resolves through `selection.py`'s
-`resolve_stream_selection`, once per stream in the eager pass; the engine's
-own drop device (`_filter_rows_by_selection`) narrows each stream's fold
-rows post-fold (design doc § Row selection). Layer-direction invariant:
-imports derivations, config, reader, anchor, `fabulexa_forge._sql`, the
-mode-neutral election module, and the sibling presentation / selection
-modules, and errors — never writers or CLI.
+payload `instant`) applies at the codec seam — the select list
+`_render_select_list` composes at the stream query's outermost SELECT, ahead
+of the after-image assembly, through the same `fabulexa_forge._sql` /
+`fabulexa_forge.anchor` rendering authorities the table modes compose, an
+`instant` entry pinned to the writers' temporal text form (design doc
+§ Streaming attach). Naming and vocabulary — after-image output keys,
+member-kind values, the envelope `kind` — resolve through `presentation.py`,
+the single naming authority also read by the driver's Debezium value-schema
+builders (design doc § Output-name resolution, § Kind vocabulary). Row
+selection (`where`) resolves through `selection.py`'s
+`resolve_stream_selection`, once per stream in the eager pass, to the
+selection spine's SQL; the engine composes it into the stream's query as a
+`record_id IN (spine)` semi-join, so the eager pass reads no rows (Decision
+6). Layer-direction invariant: imports derivations, config, reader, anchor,
+`fabulexa_forge._sql`, the mode-neutral election module, and the sibling
+presentation / selection modules, and errors — never writers or CLI.
 """
 
 from __future__ import annotations
 
 import heapq
 from dataclasses import dataclass
+from operator import itemgetter
 from typing import TYPE_CHECKING, Iterator, Literal, Sequence, cast
 
 from fabulexa_forge._sql import (
@@ -110,7 +113,7 @@ from fabulexa_forge.reader.emit import pin_session_timezone
 from fabulexa_forge.reader.errors import TableNotFoundError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Generator, Mapping
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import (
@@ -128,10 +131,21 @@ _IDX_RECORD_ID = 0
 _IDX_EVENT_SIM_TIME = 1
 _IDX_EVENT_CLASS = 2
 _IDX_OP = 3
+# The fold row's first after-image column (after the fixed 4-column prefix).
+_AFTER_IMAGE_START = 4
 
 # Index into the state-at fold's row (STATE_AT_COLUMNS): the seek snapshot
 # phase's liveness flag.
 _IDX_STATE_ACTIVE = 2
+
+_BATCH_ROWS = 8192
+"""Rows per batch for every engine read through Emit.query_batches. An internal
+constant, not a knob: output does not depend on it (Claim 6). Tests patch it."""
+
+#: The alias of a stream query's fold relation at its outermost SELECT —
+#: the render elections, the selection semi-join and the order key all
+#: address the fold's own (pre-render) columns through it.
+_STREAM_FOLD_ALIAS = "_render"
 
 # The canonical merge key: (event_sim_time, event_class, stream_name, record_id).
 _MergeKey = tuple[int, int, str, str]
@@ -959,7 +973,8 @@ class StreamResolution:
 
     Produced by resolve_streams; consumed by the engine's resolved iterators
     and by the playback seam's head and render. A pure function of
-    (emit, config) — two resolutions of one pair are equal.
+    (emit sidecar, config): the pass reads no emit rows — two resolutions of
+    one pair are equal.
     """
 
     fork_path: str
@@ -970,8 +985,10 @@ class StreamResolution:
     """Every stream's gated identity projection, by stream name."""
     kind_vocabulary: "Mapping[str, str]"
     """The resolved config-level kind -> label map."""
-    selection_by_stream: "Mapping[str, frozenset[str] | None]"
-    """Every stream's resolved selection set (None = no narrowing device)."""
+    selection_sql_by_stream: "Mapping[str, str | None]"
+    """Every stream's selection-spine SELECT (record_id over the subject kind,
+    owner kind for a membership stream), composed by the engine as a
+    semi-join; None when the stream declares no `where`."""
 
 
 def resolve_streams(
@@ -989,7 +1006,8 @@ def resolve_streams(
     membership-shaped streams run MembershipResolvable /
     MembershipFieldResolvable; then every stream resolves its row selection
     (`resolve_stream_selection`, the `StreamWhere*` gates, the per-element
-    out-of-domain notice through `notice_sink`). Then resolves the election
+    out-of-domain notice through `notice_sink`) to its spine's SQL, reading
+    no rows. Then resolves the election
     and runs the identity-projection gates over every published surface
     (`resolve_stream_identities`), the naming gates
     (`_validate_stream_naming`), and the kind-vocabulary gates
@@ -1035,17 +1053,17 @@ def resolve_streams(
         TemporalRenderRequiresAnchor: An `instant` render entry is declared
             and no anchor resolved.
     """
-    fork_path = require_single_branch(emit.sidecar)
     sidecar = emit.sidecar
+    fork_path = require_single_branch(sidecar)
     _check_stream_render_anchor(emit, config, anchor)
-    selection_by_stream: dict[str, "frozenset[str] | None"] = {}
+    selection_sql_by_stream: dict[str, str | None] = {}
     for stream in config.streams:
         if isinstance(stream, KindStream):
             _validate_kind_stream(sidecar, stream)
         else:
             _validate_membership_stream(sidecar, stream)
-        selection_by_stream[stream.name] = resolve_stream_selection(
-            emit, stream, notice_sink
+        selection_sql_by_stream[stream.name] = resolve_stream_selection(
+            sidecar, fork_path, stream, notice_sink
         )
     election = resolve_election(sidecar, config.keys)
     identity_by_stream = resolve_stream_identities(sidecar, election, config)
@@ -1056,7 +1074,7 @@ def resolve_streams(
         election=election,
         identity_by_stream=identity_by_stream,
         kind_vocabulary=kind_vocabulary,
-        selection_by_stream=selection_by_stream,
+        selection_sql_by_stream=selection_sql_by_stream,
     )
 
 
@@ -1117,86 +1135,106 @@ def _resolve_kind_change_scope(
     return audited
 
 
-def _filter_rows_by_selection(
-    rows: list[tuple[object, ...]],
-    selected_ids: "frozenset[str] | None",
-) -> list[tuple[object, ...]]:
-    """Drop fold rows outside a stream's resolved `where` / owner selection.
+def _kind_records_repeat(emit: "Emit", fork_path: str, kind: str) -> bool:
+    """Whether records__<kind> repeats a record_id on the branch (Decision 28.2).
 
-    `resolve_stream_selection`'s satisfying record set (owner set, for a
-    membership stream) — a kind stream's `where`-narrowed record set, or a
-    membership stream's `where`-narrowed owner set (design doc § Row
-    selection). Dropped rows consume no `seq`.
-
-    Args:
-        rows: Materialized fold rows for one stream (record_id first,
-            owner record_id for a membership fold).
-        selected_ids: The stream's resolved selection set, or None when the
-            stream declares no selection this device narrows (every row
-            stays in scope).
-
-    Returns:
-        `rows` unchanged when `selected_ids` is None; otherwise only the
-        rows whose record_id is a member.
-    """
-    if selected_ids is None:
-        return rows
-    return [row for row in rows if str(row[_IDX_RECORD_ID]) in selected_ids]
-
-
-def _rows_to_keyed(
-    rows: list[tuple[object, ...]],
-    stream_name: str,
-) -> list[_MergeRow]:
-    """Pair each fold row with its canonical merge key and declaring stream name.
-
-    The canonical total order is (event_sim_time, event_class, stream_name,
-    record_id) — the source-identity component is the declared stream name
-    (design doc § Merge order): unique by the stream_names_unique validator,
-    so the inter-stream tiebreak stays deterministic.
+    One row through Emit.query:
+    `SELECT count(*) - count(DISTINCT record_id) FROM records__<kind> WHERE
+    fork_path = ?`. Read at the stream's first pull, never at open. Only a
+    repeated record_id ties a kind fold on (event_sim_time, event_class,
+    record_id), so only then does the stream's order key carry the
+    after-image tail.
 
     Args:
-        rows: Materialized fold rows for one stream.
-        stream_name: The declaring stream's name.
+        emit: The open emit.
+        fork_path: The sole branch's fork_path.
+        kind: The record kind.
 
     Returns:
-        A list of (merge_key, row, stream_name) tuples, in the same order as rows.
+        True when the count is positive.
     """
-    keyed: list[_MergeRow] = []
-    for row in rows:
-        event_sim_time = cast(int, row[_IDX_EVENT_SIM_TIME])
-        event_class = cast(int, row[_IDX_EVENT_CLASS])
-        record_id = cast(str, row[_IDX_RECORD_ID])
-        merge_key = (event_sim_time, event_class, stream_name, record_id)
-        keyed.append((merge_key, row, stream_name))
-    return keyed
+    rows = emit.query(
+        f'SELECT count(*) - count(DISTINCT "record_id") FROM "records__{kind}"'
+        ' WHERE "fork_path" = ?',
+        (fork_path,),
+    )
+    return cast(int, rows[0][0]) > 0
 
 
-def _wrap_stream_render_sql(
-    fold_sql: str,
+def _selection_semi_join_sql(selection_sql: str | None) -> str:
+    """The WHERE clause composing a stream's selection spine as a semi-join.
+
+    Addresses the fold relation through `_STREAM_FOLD_ALIAS`. Semi-join
+    semantics remove rows and never multiply them, even where a spine
+    repeats a record_id (Decision 6); dropped rows consume no `seq`.
+
+    Args:
+        selection_sql: The stream's selection-spine SELECT, or None when the
+            stream declares no `where`.
+
+    Returns:
+        ` WHERE "<alias>"."record_id" IN (<spine>)`, or the empty string
+        when `selection_sql` is None (no semi-join is composed).
+    """
+    if selection_sql is None:
+        return ""
+    return f' WHERE "{_STREAM_FOLD_ALIAS}"."record_id" IN ({selection_sql})'
+
+
+def _stream_order_by_sql(col_names: "Sequence[str]", after_image_tail: bool) -> str:
+    """A stream query's ORDER BY list, over the fold's pre-render values.
+
+    The stream's order key (Decision 5): (event_sim_time, event_class,
+    record_id), then, when `after_image_tail`, each after-image column in
+    fold column order compared as VARCHAR, NULLS FIRST. A kind stream takes
+    the tail only when its records table repeats a record_id (Decision
+    28.2); a membership stream always does — its fold's own key, field tail
+    included.
+
+    Args:
+        col_names: The fold row's column names, in emission order.
+        after_image_tail: Whether the key carries the after-image tail.
+
+    Returns:
+        The comma-separated ORDER BY terms, each qualified by
+        `_STREAM_FOLD_ALIAS`.
+    """
+    key_columns = (
+        col_names[_IDX_EVENT_SIM_TIME],
+        col_names[_IDX_EVENT_CLASS],
+        col_names[_IDX_RECORD_ID],
+    )
+    terms = [f'"{_STREAM_FOLD_ALIAS}"."{name}"' for name in key_columns]
+    if after_image_tail:
+        terms.extend(
+            f'CAST("{_STREAM_FOLD_ALIAS}"."{name}" AS VARCHAR) NULLS FIRST'
+            for name in col_names[_AFTER_IMAGE_START:]
+        )
+    return ", ".join(terms)
+
+
+def _render_select_list(
     col_names: "Sequence[str]",
     render: "Mapping[str, StreamRenderElection] | None",
     prefix: str,
     stream_name: str,
     anchor: "EffectiveAnchor | None",
 ) -> str:
-    """Wrap a fold's SQL with the stream's render elections, applied at the
-    codec seam (design doc § Streaming attach): the post-fold SELECT
-    that assembles after-images, upstream of `_build_after_image` /
+    """The stream's render elections, applied at the codec seam (design doc
+    § Streaming attach): the select list of the stream query's outermost
+    SELECT, which assembles after-images upstream of `_build_after_image` /
     `_build_membership_after_image`. An elected column's codec-VARCHAR value
     renders through the shared decimal/instant/json_precision authorities in
     place — an `instant` entry through the shared temporal renderer, pinned
     to the writers' temporal text form (the same text the event log's
     `changes` entries carry); every other column passes through verbatim.
-    `render` empty/None -> `fold_sql` unchanged (byte-identical to today).
 
     Args:
-        fold_sql: The fold's own SELECT (row-state-events or
-            membership-events); its after-image columns are codec VARCHAR.
         col_names: The fold row's column names, in emission order (the fixed
-            4-column prefix, then the after-image columns).
+            4-column prefix, then the after-image columns); each is read
+            from the fold relation `_STREAM_FOLD_ALIAS`.
         render: The stream's resolved render map (bare name -> election), or
-            None/empty.
+            None/empty (every column passes through).
         prefix: The after-image column prefix a render key addresses
             (`prop__` for a kind stream, `elem__` for a membership stream).
         stream_name: The declaring stream's name, for guard attribution.
@@ -1205,16 +1243,15 @@ def _wrap_stream_render_sql(
             guarantee).
 
     Returns:
-        The wrapping SELECT, or `fold_sql` unchanged when `render` is empty.
+        The comma-separated select list, one item per fold column, each
+        named as its fold column.
     """
-    if not render:
-        return fold_sql
-    alias = "_render"
+    elections = render or {}
     select_parts: list[str] = []
     for name in col_names:
-        qualified = f'"{alias}"."{name}"'
+        qualified = f'"{_STREAM_FOLD_ALIAS}"."{name}"'
         bare = name[len(prefix) :] if name.startswith(prefix) else None
-        election = render.get(bare) if bare is not None else None
+        election = elections.get(bare) if bare is not None else None
         if election is None:
             select_parts.append(f'{qualified} AS "{name}"')
         elif isinstance(election, DecimalElection):
@@ -1238,8 +1275,112 @@ def _wrap_stream_render_sql(
                 qualified, election.json_precision, name, stream_name
             )
             select_parts.append(f'{json_expr} AS "{name}"')
-    select_list = ", ".join(select_parts)
-    return f'SELECT {select_list} FROM ({fold_sql}) AS "{alias}"'
+    return ", ".join(select_parts)
+
+
+def _compose_stream_query(
+    fold_sql: str,
+    col_names: "Sequence[str]",
+    render: "Mapping[str, StreamRenderElection] | None",
+    prefix: str,
+    stream_name: str,
+    anchor: "EffectiveAnchor | None",
+    selection_sql: str | None,
+    after_image_tail: bool,
+) -> str:
+    """Compose one declared stream's query (design doc § The per-stream query).
+
+    Built in this order: the stream's fold (the caller builds it with
+    ordered=False); its render elections (`_render_select_list`); its
+    selection as `record_id IN (spine)` (`_selection_semi_join_sql`); an
+    ORDER BY of the stream's order key (`_stream_order_by_sql`) at the
+    outermost SELECT, over the fold's values before rendering — so the
+    stream is sorted exactly once.
+
+    Args:
+        fold_sql: The fold's own SELECT, without its ORDER BY.
+        col_names: The fold row's column names, in emission order.
+        render: The stream's resolved render map, or None/empty.
+        prefix: The after-image column prefix a render key addresses.
+        stream_name: The declaring stream's name, for guard attribution.
+        anchor: The resolved effective anchor, or None.
+        selection_sql: The stream's selection-spine SELECT, or None.
+        after_image_tail: Whether the order key carries the after-image tail.
+
+    Returns:
+        The stream's single SELECT.
+    """
+    select_list = _render_select_list(col_names, render, prefix, stream_name, anchor)
+    semi_join = _selection_semi_join_sql(selection_sql)
+    order_by = _stream_order_by_sql(col_names, after_image_tail)
+    return (
+        f'SELECT {select_list} FROM ({fold_sql}) AS "{_STREAM_FOLD_ALIAS}"'
+        f"{semi_join} ORDER BY {order_by}"
+    )
+
+
+def _iter_keyed_stream_rows(
+    emit: "Emit", sql: str, stream_name: str
+) -> "Generator[_MergeRow, None, None]":
+    """Read one stream's query in batches, pairing each row with its merge key.
+
+    The canonical total order is (event_sim_time, event_class, stream_name,
+    record_id) — the source-identity component is the declared stream name
+    (design doc § Merge order): unique by the stream_names_unique validator,
+    so the inter-stream tiebreak stays deterministic. The query runs through
+    Emit.query_batches at `_BATCH_ROWS`, on the cursor this generator alone
+    holds: nothing executes before the first pull, and closing the
+    generator releases the cursor.
+
+    Args:
+        emit: The open emit.
+        sql: The stream's composed query (`_compose_stream_query`).
+        stream_name: The declaring stream's name.
+
+    Yields:
+        (merge_key, row, stream_name), in the query's result order.
+    """
+    for batch in emit.query_batches(sql, (), _BATCH_ROWS):
+        for row in batch:
+            merge_key = (
+                cast(int, row[_IDX_EVENT_SIM_TIME]),
+                cast(int, row[_IDX_EVENT_CLASS]),
+                stream_name,
+                cast(str, row[_IDX_RECORD_ID]),
+            )
+            yield (merge_key, row, stream_name)
+
+
+def _merge_stream_rows(
+    emit: "Emit", sql_by_stream: "Mapping[str, str]", end: int | None
+) -> Iterator[_MergeRow]:
+    """Merge the streams' batched reads lazily, stopping at `end` (Decision 7).
+
+    Python's stable heapq.merge on the canonical merge key: no two streams
+    tie (stream names are unique), and within a stream the merge keeps the
+    stream's own order. Every cursor opens at the first pull. Reading stops
+    at the first row with event_sim_time >= end, and every stream's cursor
+    is released when the merge stops, is exhausted, or is closed.
+
+    Args:
+        emit: The open emit.
+        sql_by_stream: Every declared stream's composed query, by name.
+        end: Exclusive upper bound on event_sim_time, or None for tape end.
+
+    Yields:
+        (merge_key, row, stream_name), in canonical order.
+    """
+    stream_rows = [
+        _iter_keyed_stream_rows(emit, sql, name) for name, sql in sql_by_stream.items()
+    ]
+    try:
+        for merge_row in heapq.merge(*stream_rows, key=itemgetter(0)):
+            if end is not None and merge_row[0][0] >= end:
+                return
+            yield merge_row
+    finally:
+        for rows in stream_rows:
+            rows.close()
 
 
 def _build_after_image(
@@ -1267,7 +1408,7 @@ def _build_after_image(
     """
     after: dict[str, object] = {}
     after["record_id"] = row[_IDX_RECORD_ID]
-    for i in range(4, len(col_names)):
+    for i in range(_AFTER_IMAGE_START, len(col_names)):
         after[col_names[i]] = row[i]
     return after
 
@@ -1291,7 +1432,7 @@ def _build_membership_after_image(
     """
     after: dict[str, object] = {}
     after["record_id"] = row[_IDX_RECORD_ID]
-    for i in range(4, len(col_names)):
+    for i in range(_AFTER_IMAGE_START, len(col_names)):
         after[col_names[i]] = row[i]
     return after
 
@@ -1300,46 +1441,44 @@ def _iter_kind_streams_inner(
     emit: "Emit",
     config: "StreamConfig",
     anchor: "EffectiveAnchor | None",
-    fork_path: str,
-    sidecar: "Sidecar",
-    election: "Election",
-    identity_by_stream: "Mapping[str, IdentityProjection]",
-    kind_vocabulary: "Mapping[str, str]",
-    selection_by_stream: "Mapping[str, frozenset[str] | None]",
+    resolution: StreamResolution,
+    start: int | None,
+    end: int | None,
 ) -> Iterator[StreamEvent]:
-    """Materialize one fold per kind-shaped stream, merge, and yield StreamEvents.
+    """Read one query per kind-shaped stream, merge lazily, and yield StreamEvents.
 
-    Called only after the eager validation pass in iter_stream_events has
-    succeeded, for content='state-changes'. Each stream's fold runs with
-    change_scope = its `only` / audited-minus-`ignore` / audited change
-    scope (§ Change scope — payload-independent of the stream's own
-    `properties` selection, `properties` remains the fold's projection) and
-    projection = the stream's declared properties; a stream with a `where`
-    selection is filtered post-fold via `selection_by_stream` (§ Row
-    selection). Renders the elected key and every
-    published identity surface through `identity_by_stream` and `election`
-    (§ Message-key election, § Identity projection); absent `keys`, every
-    surface is 'record_id' and rendering is unchanged. The after-image's
-    payload keys and the envelope `kind` resolve through `kind_vocabulary`
-    and each stream's own `rename` / `kind_label` (§ Output-name resolution,
-    § Kind vocabulary); route_table is unaffected.
+    Called only after the eager validation pass has succeeded, for
+    content='state-changes'. Nothing runs before the first pull. Each
+    stream's fold runs with change_scope = its `only` /
+    audited-minus-`ignore` / audited change scope (§ Change scope —
+    payload-independent of the stream's own `properties` selection,
+    `properties` remains the fold's projection) and projection = the
+    stream's declared properties, composed by `_compose_stream_query`: its
+    render elections, its `where` as a semi-join (§ Row selection), and its
+    order key, the after-image tail included only when
+    `_kind_records_repeat`. Renders the elected key and every
+    published identity surface through the resolution's identity projections
+    and election (§ Message-key election, § Identity projection); absent
+    `keys`, every surface is 'record_id' and rendering is unchanged. The
+    after-image's payload keys and the envelope `kind` resolve through the
+    kind vocabulary and each stream's own `rename` / `kind_label`
+    (§ Output-name resolution, § Kind vocabulary); route_table is
+    unaffected.
 
     Args:
         emit: The open emit (reader + connection).
         config: The validated streaming configuration.
         anchor: The resolved effective anchor, or None for raw-ns timestamps.
-        fork_path: The sole branch fork_path (from require_single_branch).
-        sidecar: The open emit's sidecar view.
-        election: The resolved election.
-        identity_by_stream: Every stream's gated identity projection.
-        kind_vocabulary: The resolved config-level kind -> label mapping.
-        selection_by_stream: Every stream's resolved `where` selection set
-            (None = no selection this device narrows).
+        resolution: The pair's own eager-pass result.
+        start: Inclusive lower bound (ns), or None for tape start.
+        end: Exclusive upper bound (ns), or None for tape end.
 
     Returns:
         An iterator of StreamEvent in global seq order.
     """
-    stream_rows: list[list[_MergeRow]] = []
+    sidecar = emit.sidecar
+    fork_path = resolution.fork_path
+    sql_by_stream: dict[str, str] = {}
     col_names_by_stream: dict[str, list[str]] = {}
     kind_by_stream: dict[str, str] = {}
     reference_targets_by_stream: dict[str, dict[str, str]] = {}
@@ -1357,28 +1496,30 @@ def _iter_kind_streams_inner(
         change_scope = _resolve_kind_change_scope(audited, stream.only, stream.ignore)
 
         col_names = record_fold_row_column_names(sidecar, kind, properties)
-        sql = build_row_state_events_sql(
+        fold_sql = build_row_state_events_sql(
             sidecar,
             fork_path,
             kind,
             properties,
             change_scope=change_scope,
-            ordered=True,
+            ordered=False,
         )
-        sql = _wrap_stream_render_sql(
-            sql, col_names, stream.render, "prop__", stream.name, anchor
+        sql_by_stream[stream.name] = _compose_stream_query(
+            fold_sql,
+            col_names,
+            stream.render,
+            "prop__",
+            stream.name,
+            anchor,
+            resolution.selection_sql_by_stream[stream.name],
+            _kind_records_repeat(emit, fork_path, kind),
         )
-        rows = emit.query(sql, ())
-
-        rows = _filter_rows_by_selection(rows, selection_by_stream[stream.name])
-
-        stream_rows.append(_rows_to_keyed(rows, stream.name))
         col_names_by_stream[stream.name] = col_names
         kind_by_stream[stream.name] = kind
         reference_targets_by_stream[stream.name] = kind_reference_targets(
             sidecar, kind, stream.properties, known_kinds
         )
-        identity = identity_by_stream[stream.name]
+        identity = resolution.identity_by_stream[stream.name]
         output_columns_by_stream[stream.name] = resolve_stream_output_columns(
             sidecar,
             kind,
@@ -1390,11 +1531,11 @@ def _iter_kind_streams_inner(
             stream.rename, identity.elected
         )
         envelope_kind_by_stream[stream.name] = resolve_stream_envelope_kind(
-            stream.kind_label, kind_vocabulary, kind
+            stream.kind_label, resolution.kind_vocabulary, kind
         )
 
     seq = 0
-    for _merge_key, row, stream_name in heapq.merge(*stream_rows, key=lambda x: x[0]):
+    for _merge_key, row, stream_name in _merge_stream_rows(emit, sql_by_stream, end):
         seq += 1
 
         op = str(row[_IDX_OP])
@@ -1404,7 +1545,7 @@ def _iter_kind_streams_inner(
 
         col_names = col_names_by_stream[stream_name]
 
-        identity = identity_by_stream[stream_name]
+        identity = resolution.identity_by_stream[stream_name]
         identity_values = _resolve_row_identity_values(
             record_id, identity.published, kind, emit, fork_path, identity_index_cache
         )
@@ -1416,12 +1557,14 @@ def _iter_kind_streams_inner(
             reference_targets_by_stream[stream_name],
             emit,
             fork_path,
-            election,
+            resolution.election,
             identity_index_cache,
         )
         after = _apply_output_columns(
             after, output_columns_by_stream[stream_name], identity_values
         )
+        if start is not None and event_sim_time < start:
+            continue
         ts = render_ts(event_sim_time, anchor)
 
         attrs = route_attributes(kind)
@@ -1445,45 +1588,42 @@ def _iter_membership_streams_inner(
     emit: "Emit",
     config: "StreamConfig",
     anchor: "EffectiveAnchor | None",
-    fork_path: str,
-    sidecar: "Sidecar",
-    election: "Election",
-    identity_by_stream: "Mapping[str, IdentityProjection]",
-    kind_vocabulary: "Mapping[str, str]",
-    selection_by_stream: "Mapping[str, frozenset[str] | None]",
+    resolution: StreamResolution,
+    start: int | None,
+    end: int | None,
 ) -> Iterator[StreamEvent]:
-    """Materialize one fold per membership-shaped stream, merge, and yield events.
+    """Read one query per membership-shaped stream, merge lazily, and yield events.
 
-    Called only after the eager validation pass in iter_stream_events has
-    succeeded, for content='membership-events'. A stream's owner `where`
-    selection is filtered post-fold via `selection_by_stream` (§
-    Row selection) — every `join`/`leave` of a non-satisfying owner's
-    collection is dropped. Renders the owner's elected key and every
-    published owner identity surface, and translates every reference-valued
-    member field to its member row's own kind's elected surface, through
-    `identity_by_stream` and `election` (§ Message-key election, § Identity
-    projection); absent `keys`, every surface is 'record_id' and rendering
-    is unchanged. The after-image's payload keys, its `<f>_kind` values, and
-    the envelope `kind` resolve through `kind_vocabulary` and each stream's
-    own `rename` / `kind_label` (§ Output-name resolution, § Kind
-    vocabulary); route_table is unaffected.
+    Called only after the eager validation pass has succeeded, for
+    content='membership-events'. Nothing runs before the first pull. Each
+    stream's query is composed by `_compose_stream_query`: its render
+    elections, its owner `where` as a semi-join (§ Row selection) — every
+    `join`/`leave` of a non-satisfying owner's collection is absent — and
+    the membership fold's own order key, field tail included. Renders the
+    owner's elected key and every published owner identity surface, and
+    translates every reference-valued member field to its member row's own
+    kind's elected surface, through the resolution's identity projections
+    and election (§ Message-key election, § Identity projection); absent
+    `keys`, every surface is 'record_id' and rendering is unchanged. The
+    after-image's payload keys, its `<f>_kind` values, and the envelope
+    `kind` resolve through the kind vocabulary and each stream's own
+    `rename` / `kind_label` (§ Output-name resolution, § Kind vocabulary);
+    route_table is unaffected.
 
     Args:
         emit: The open emit (reader + connection).
         config: The validated streaming configuration.
         anchor: The resolved effective anchor, or None for raw-ns timestamps.
-        fork_path: The sole branch fork_path (from require_single_branch).
-        sidecar: The open emit's sidecar view.
-        election: The resolved election.
-        identity_by_stream: Every stream's gated owner identity projection.
-        kind_vocabulary: The resolved config-level kind -> label mapping.
-        selection_by_stream: Every stream's resolved owner `where` selection
-            set (None = no selection this device narrows).
+        resolution: The pair's own eager-pass result.
+        start: Inclusive lower bound (ns), or None for tape start.
+        end: Exclusive upper bound (ns), or None for tape end.
 
     Returns:
         An iterator of StreamEvent in global seq order.
     """
-    stream_rows: list[list[_MergeRow]] = []
+    sidecar = emit.sidecar
+    fork_path = resolution.fork_path
+    sql_by_stream: dict[str, str] = {}
     col_names_by_stream: dict[str, list[str]] = {}
     owner_kind_by_stream: dict[str, str] = {}
     property_by_stream: dict[str, str] = {}
@@ -1501,23 +1641,26 @@ def _iter_membership_streams_inner(
         col_names = membership_fold_row_column_names(
             sidecar, owner_kind, property_name, stream.fields
         )
-        sql = build_membership_events_sql(
-            sidecar, fork_path, owner_kind, property_name, stream.fields, ordered=True
+        fold_sql = build_membership_events_sql(
+            sidecar, fork_path, owner_kind, property_name, stream.fields, ordered=False
         )
-        sql = _wrap_stream_render_sql(
-            sql, col_names, stream.render, "elem__", stream.name, anchor
+        sql_by_stream[stream.name] = _compose_stream_query(
+            fold_sql,
+            col_names,
+            stream.render,
+            "elem__",
+            stream.name,
+            anchor,
+            resolution.selection_sql_by_stream[stream.name],
+            True,
         )
-        rows = emit.query(sql, ())
-        rows = _filter_rows_by_selection(rows, selection_by_stream[stream.name])
-
-        stream_rows.append(_rows_to_keyed(rows, stream.name))
         col_names_by_stream[stream.name] = col_names
         owner_kind_by_stream[stream.name] = owner_kind
         property_by_stream[stream.name] = property_name
         reference_fields_by_stream[stream.name] = membership_reference_fields(
             sidecar, owner_kind, property_name, stream.fields
         )
-        owner_identity = identity_by_stream[stream.name]
+        owner_identity = resolution.identity_by_stream[stream.name]
         output_columns_by_stream[stream.name] = resolve_membership_output_columns(
             sidecar,
             stream.membership,
@@ -1529,11 +1672,11 @@ def _iter_membership_streams_inner(
             stream.rename, owner_identity.elected
         )
         envelope_kind_by_stream[stream.name] = resolve_stream_envelope_kind(
-            stream.kind_label, kind_vocabulary, owner_kind
+            stream.kind_label, resolution.kind_vocabulary, owner_kind
         )
 
     seq = 0
-    for _merge_key, row, stream_name in heapq.merge(*stream_rows, key=lambda x: x[0]):
+    for _merge_key, row, stream_name in _merge_stream_rows(emit, sql_by_stream, end):
         seq += 1
 
         op = str(row[_IDX_OP])
@@ -1544,7 +1687,7 @@ def _iter_membership_streams_inner(
 
         col_names = col_names_by_stream[stream_name]
 
-        owner_identity = identity_by_stream[stream_name]
+        owner_identity = resolution.identity_by_stream[stream_name]
         identity_values = _resolve_row_identity_values(
             record_id,
             owner_identity.published,
@@ -1562,11 +1705,11 @@ def _iter_membership_streams_inner(
             reference_fields,
             emit,
             fork_path,
-            election,
+            resolution.election,
             identity_index_cache,
         )
         after = _apply_kind_vocabulary_to_member_fields(
-            after, reference_fields, kind_vocabulary
+            after, reference_fields, resolution.kind_vocabulary
         )
         after = cast(
             "dict[str, object]",
@@ -1574,6 +1717,8 @@ def _iter_membership_streams_inner(
                 after, output_columns_by_stream[stream_name], identity_values
             ),
         )
+        if start is not None and event_sim_time < start:
+            continue
         ts = render_ts(event_sim_time, anchor)
 
         attrs = membership_route_attributes(owner_kind, property_name)
@@ -1602,13 +1747,14 @@ def iter_stream_events(
     """Yield the stream's events in canonical total order with seq stamped.
 
     Split into two phases: an eager validation pass that runs at call time
-    (before the first next()), then an inner generator that materializes one
-    fold per declared stream (kind-shaped: change scope = its `only` /
-    audited-minus-`ignore` / audited property set — the audited default,
-    unset, is byte-identical to the shipped full-property-set invocation;
-    projection = the stream's declared properties; membership-shaped:
-    unchanged), drops rows outside the stream's resolved `where` / owner
-    selection post-fold (§ Row selection),
+    (before the first next()) and reads no emit rows, then an inner
+    generator that reads lazily, in batches: one query per declared stream
+    (kind-shaped: change scope = its `only` / audited-minus-`ignore` /
+    audited property set — the audited default, unset, is byte-identical to
+    the shipped full-property-set invocation; projection = the stream's
+    declared properties; membership-shaped: unchanged), its `where` / owner
+    selection a semi-join (§ Row selection), its order stated once at its
+    outermost SELECT, each read through Emit.query_batches; then lazily
     k-way-merges under (event_sim_time, event_class, stream_name, record_id),
     stamps seq, renders ts, stamps topic = the declaring stream's name and
     route_table = the per-event leaf, and yields StreamEvents.
@@ -1654,33 +1800,6 @@ def iter_stream_events(
     return iter_resolved_stream_events(emit, config, anchor, resolution, None, None)
 
 
-def _filter_events_by_bounds(
-    events: Iterator[StreamEvent], start: int | None, end: int | None
-) -> Iterator[StreamEvent]:
-    """Restrict a merged, seq-stamped event stream to a half-open time window.
-
-    Pure row selection: every surviving event (seq included) is untouched —
-    the caller's inner iterator already stamped seq over the whole in-scope
-    set before this filter runs. Total over any int pair: `start > end` and
-    `start == end` both yield nothing; a bound past the last event exhausts
-    without error.
-
-    Args:
-        events: The merged, seq-stamped event stream in canonical order.
-        start: Inclusive lower bound on event_sim_time, or None for no floor.
-        end: Exclusive upper bound on event_sim_time, or None for no ceiling.
-
-    Returns:
-        An iterator yielding only in-window events, in the same order.
-    """
-    for event in events:
-        if start is not None and event.event_sim_time < start:
-            continue
-        if end is not None and event.event_sim_time >= end:
-            continue
-        yield event
-
-
 def iter_resolved_stream_events(
     emit: "Emit",
     config: "StreamConfig",
@@ -1689,20 +1808,33 @@ def iter_resolved_stream_events(
     start: int | None,
     end: int | None,
 ) -> Iterator[StreamEvent]:
-    """Yield bounded events under a pre-resolved eager pass.
+    """Yield bounded events under a pre-resolved eager pass, reading lazily.
 
-    The post-pass half of iter_stream_events: materializes the per-stream
-    folds, applies selection drops, merges, stamps seq, renders ts.
-    Pure row selection over the merged in-scope set: every surviving event is
-    byte-identical (seq included) to its (None, None) self; the first event
-    of a bounded ask carries seq = 1 + N, N = the internal deterministic
-    count of in-scope events strictly before start. Bounds are total: any int
-    pair is a legal selection (start > end selects nothing); the seam's
-    PlaybackError bound check is the head's, not the engine's. Emits no
-    notices and re-runs no gates; `resolution` must be
+    The post-pass half of iter_stream_events. Each declared stream is one
+    query, built in this order: its fold with ordered=False; its render
+    elections; its selection as `record_id IN (spine)`; an ORDER BY of the
+    stream's order key at the outermost SELECT, over the fold's values
+    before rendering (`_compose_stream_query`). Kind stream key:
+    (event_sim_time, event_class, record_id), then, only when
+    `_kind_records_repeat`, each after-image column in fold column order as
+    VARCHAR NULLS FIRST. Membership stream key: the membership fold's own
+    key, field tail included. Each query is read through
+    Emit.query_batches(sql, (), _BATCH_ROWS). The streams merge with
+    heapq.merge on (event_sim_time, event_class, stream_name, record_id),
+    stable within a stream; seq is stamped 1, 2, … over the in-scope events.
+    Pure row selection by [start, end): every surviving event, seq included,
+    is byte-identical to its (None, None) self; the first event of a
+    bounded ask carries seq = 1 + N, N = the in-scope events strictly before
+    start. Reading stops at the first event with event_sim_time >= end, and
+    every cursor the answer opened is released when it stops, is exhausted,
+    or is closed. No cursor opens before the first pull. Bounds are total:
+    any int pair is a legal selection (start > end selects nothing); the
+    seam's PlaybackError bound check is the head's, not the engine's. Emits
+    no notices and re-runs no gates; `resolution` must be
     resolve_streams(emit, config, ...) for this same pair — threading a
-    foreign resolution is a caller error the engine does not detect. Lazy:
-    nothing computes until pulled.
+    foreign resolution is a caller error the engine does not detect. The
+    identity-index cache and reference translation are unchanged
+    (Decision 9).
 
     Args:
         emit: The open emit.
@@ -1714,35 +1846,17 @@ def iter_resolved_stream_events(
 
     Returns:
         An iterator of StreamEvent in canonical order.
+
+    Raises:
+        RunDatabaseError: A stream's query fails, raised from the pull that
+            ran it.
+        ExportError: ElectedKeyDuplicate on a kind's first use, unchanged.
     """
-    sidecar = emit.sidecar
-
     if config.content == "membership-events":
-        events = _iter_membership_streams_inner(
-            emit,
-            config,
-            anchor,
-            resolution.fork_path,
-            sidecar,
-            resolution.election,
-            resolution.identity_by_stream,
-            resolution.kind_vocabulary,
-            resolution.selection_by_stream,
+        return _iter_membership_streams_inner(
+            emit, config, anchor, resolution, start, end
         )
-    else:
-        events = _iter_kind_streams_inner(
-            emit,
-            config,
-            anchor,
-            resolution.fork_path,
-            sidecar,
-            resolution.election,
-            resolution.identity_by_stream,
-            resolution.kind_vocabulary,
-            resolution.selection_by_stream,
-        )
-
-    return _filter_events_by_bounds(events, start, end)
+    return _iter_kind_streams_inner(emit, config, anchor, resolution, start, end)
 
 
 def _iter_kind_snapshot_events(
@@ -1803,14 +1917,14 @@ def _iter_kind_snapshot_events(
         after_image_cols = resolve_stream_columns(sidecar, kind, properties)
         col_names = list(STATE_AT_COLUMNS) + after_image_cols[1:]
 
-        sql = build_state_at_sql(
+        state_sql = build_state_at_sql(
             sidecar, fork_path, kind, properties, horizon_ns, ordered=True
         )
-        rows = [row for row in emit.query(sql, ()) if row[_IDX_STATE_ACTIVE]]
-
-        rows = _filter_rows_by_selection(
-            rows, resolution.selection_by_stream[stream.name]
+        semi_join = _selection_semi_join_sql(
+            resolution.selection_sql_by_stream[stream.name]
         )
+        sql = f'SELECT * FROM ({state_sql}) AS "{_STREAM_FOLD_ALIAS}"{semi_join}'
+        rows = [row for row in emit.query(sql, ()) if row[_IDX_STATE_ACTIVE]]
         rows.sort(key=lambda row: str(row[_IDX_RECORD_ID]))
 
         reference_targets = kind_reference_targets(

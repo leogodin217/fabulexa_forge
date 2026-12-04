@@ -131,6 +131,8 @@ from _support.sidecar_builder import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from _support.sidecar_builder import Defect
+
 # One whole day in nanoseconds (sim_time unit = ns offset from runtime anchor).
 # 1*DAY → 2024-01-02, 2*DAY → 2024-01-03, 3*DAY → 2024-01-04.
 DAY: int = 86_400_000_000_000
@@ -447,15 +449,17 @@ def _history() -> list[dict[str, object]]:
     ]
 
 
-def build_recipe_emit(dest: Path) -> None:
+def build_recipe_emit(dest: Path, defect: Defect | None = None) -> None:
     """Build the recipe fixture emit (the bed world) into dest.
 
     Writes run.duckdb + base.json. Fully deterministic (no randomness, no
     clock calls). Valid against the vendored contract: ``open_emit(dest)``
-    and ``fabulexa-forge validate`` will pass.
+    and ``fabulexa-forge validate`` will pass, unless a defect is applied.
 
     Args:
         dest: Directory to write the emit artifacts into (created if absent).
+        defect: A defect `write_emit` applies to the consistent world (a
+            corrupted variant), or None for the world as declared.
     """
     dest.mkdir(parents=True, exist_ok=True)
     write_emit(
@@ -488,4 +492,5 @@ def build_recipe_emit(dest: Path) -> None:
                 "engine__queue": {"serves": enum_options("bed", "team")},
             },
         },
+        defect=defect,
     )

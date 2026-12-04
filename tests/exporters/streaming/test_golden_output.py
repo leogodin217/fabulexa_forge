@@ -1,17 +1,21 @@
 """The streaming goldens: every scenario's stdout bytes, unpaced file-sink
 topic files and the seek answer equal the files captured from the engine
-before the bounded-stream-engine sprint (`golden/`), byte for byte.
+before the bounded-stream-engine sprint (`golden/`), byte for byte, at the
+engine's `_BATCH_ROWS` 1, 2 and its default: output does not depend on the
+batch size (Claims 1 and 6).
 
 Regenerating a golden is explicit and never passes: see `_support.golden`.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from _support.conformant import assert_conformant
 from _support.golden import assert_matches_golden, assert_matches_golden_dir
+
+from fabulexa_forge.exporters.streaming import engine
 
 from ._golden_scenarios import (
     EMPTY_TOPIC,
@@ -37,6 +41,14 @@ if TYPE_CHECKING:
 _MIN_STREAM_EVENTS = 5
 """Events every non-empty stream carries, so each crosses a batch boundary at
 two rows per batch."""
+
+
+@pytest.fixture(
+    params=[1, 2, engine._BATCH_ROWS], ids=["batch-1", "batch-2", "batch-default"]
+)
+def batch_rows(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Patch the engine's `_BATCH_ROWS` to the parameter for the test."""
+    monkeypatch.setattr(engine, "_BATCH_ROWS", cast(int, request.param))
 
 
 @pytest.fixture(scope="module")
@@ -67,6 +79,7 @@ def test_every_stream_crosses_a_batch_boundary(
 
 @pytest.mark.parametrize("fmt", FORMATS)
 @pytest.mark.parametrize("scenario", SCENARIOS)
+@pytest.mark.usefixtures("batch_rows")
 def test_stdout_matches_golden(golden_emit: Path, scenario: str, fmt: Format) -> None:
     """The scenario's stdout bytes, `seq` and `lsn` included, equal its golden."""
     actual = capture_stdout(golden_emit, scenario_config(scenario), fmt)
@@ -75,6 +88,7 @@ def test_stdout_matches_golden(golden_emit: Path, scenario: str, fmt: Format) ->
 
 @pytest.mark.parametrize("fmt", FORMATS)
 @pytest.mark.parametrize("scenario", SCENARIOS)
+@pytest.mark.usefixtures("batch_rows")
 def test_file_sink_matches_golden(
     golden_emit: Path, scenario: str, fmt: Format, tmp_path: Path
 ) -> None:
@@ -90,6 +104,7 @@ def test_empty_topic_golden_is_an_empty_file(fmt: Format) -> None:
     assert (file_sink_golden_dir(scenario, fmt) / f"{topic}.jsonl").read_bytes() == b""
 
 
+@pytest.mark.usefixtures("batch_rows")
 def test_seek_matches_golden(golden_emit: Path) -> None:
     """A mid-tape seek's answer (snapshot phase, then live phase) equals its
     golden as JSONL."""

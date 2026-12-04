@@ -8,13 +8,14 @@ way that would make sharing a worse abstraction than repeating this ~50-line
 walk (design doc § Row selection).
 
 A membership stream's `where` resolves through the spine's owner-kind
-parent lookup.
+parent lookup. Resolution reads the sidecar only: it returns the spine's
+SQL, which the engine composes into each stream's query as a semi-join.
 
-Layer-direction invariant: imports the reader, config.models
-(`MembershipStream` at runtime for the shape `isinstance` dispatch;
-`KindStream` / `PredicateValue` TYPE_CHECKING only), `fabulexa_forge._sql`
-(`cast_predicate_element`), `derivations.guard` (`require_single_branch`),
-the mode-neutral `exporters.selection_spine` (`WhereEntry`, `build_selection_spine_sql`,
+Layer-direction invariant: imports the reader's sidecar (TYPE_CHECKING
+only), config.models (`MembershipStream` at runtime for the shape
+`isinstance` dispatch; `KindStream` / `PredicateValue` TYPE_CHECKING only),
+`fabulexa_forge._sql` (`cast_predicate_element`), the mode-neutral
+`exporters.selection_spine` (`WhereEntry`, `build_selection_spine_sql`,
 `check_where_values_declared`, `where_predicate_elements`), `errors`, and
 `exporters.notices` (TYPE_CHECKING only). Never imports `exporters.source.*`.
 """
@@ -28,12 +29,10 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import KindStream, PredicateValue
     from fabulexa_forge.exporters.notices import NoticeSink
-    from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import cast_predicate_element
 from fabulexa_forge.config.models import MembershipStream
-from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.errors import (
     StreamWhereColumnUnresolved,
     StreamWhereNotConstant,
@@ -162,33 +161,33 @@ def _where_outside_domain_message(
 
 
 def resolve_stream_selection(
-    emit: "Emit",
+    sidecar: "Sidecar",
+    fork_path: str,
     stream: "KindStream | MembershipStream",
     notice_sink: "NoticeSink",
-) -> frozenset[str] | None:
-    """Compute a stream's satisfying record set (owner set, for a
-    membership stream) from its declared `where`, or None when the stream
-    declares none. A membership stream's `where` resolves through the
-    parent-lookup spine over its owner kind.
+) -> str | None:
+    """Resolve one stream's `where` to its selection-spine SQL.
 
-    Compiles the predicate through the shared rendering authority against
-    the subject kind's records spine (via the shared selection-spine
-    parent lookup for a membership stream); the constant-column gate and
-    the plan-time value casts run first. Emits the per-element
-    `predicate-value-outside-domain` notice for each `where` element
-    outside its column's declared `enum_domains` entry.
+    Today's key form (a bare property name of the subject kind, class
+    constant); sprint 2 moves keys to base column names (Decision 13). The
+    constant-column gate and the plan-time value casts run first; then the
+    per-element `predicate-value-outside-domain` notice fires for each
+    `where` element outside its column's declared `enum_domains` entry. The
+    predicate compiles through the shared rendering authority against the
+    subject kind's records spine (the owner kind's, through the shared
+    selection-spine parent lookup, for a membership stream). Reads the
+    sidecar only: the engine composes the spine into the stream's query as
+    a `record_id IN (spine)` semi-join (Decision 6).
 
     Args:
-        emit: The open emit.
-        stream: The declared stream.
-        notice_sink: The caller-supplied sink the out-of-domain notices
-            flow through.
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch's fork_path.
+        stream: One declared stream.
+        notice_sink: Receiver for the out-of-domain notices.
 
     Returns:
-        The record_ids whose events the stream carries — codec-encoded
-        strings, the type the engine's shipped str-keyed row-scoping
-        device compares — or None when the stream declares no selection
-        (all rows in scope).
+        The spine's `SELECT "record_id" …`, or None when the stream declares
+        no `where`.
 
     Raises:
         StreamWhereNotConstant: A `where` key names a tracked or
@@ -197,9 +196,6 @@ def resolve_stream_selection(
             property of the subject kind.
         StreamWhereValueUncastable: A value fails its column's cast.
     """
-    sidecar = emit.sidecar
-    fork_path = require_single_branch(sidecar)
-
     if not stream.where:
         return None
     subject_kind = (
@@ -216,9 +212,4 @@ def resolve_stream_selection(
             stream.name, key, element, wholly
         ),
     )
-
-    spine_sql = build_selection_spine_sql(sidecar, fork_path, subject_kind, entries)
-    if spine_sql is None:
-        return None
-    rows = emit.query(spine_sql, ())
-    return frozenset(str(row[0]) for row in rows)
+    return build_selection_spine_sql(sidecar, fork_path, subject_kind, entries)
