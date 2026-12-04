@@ -21,9 +21,11 @@ companion. Sprint 2 is test-side but for a possible Decision 21 fix, so it runs 
 that no longer changes under it, and its horizon run checks the windowed modes over the
 new as-of rule. The companion's entry lookup (Decision 7) rides sprint 1 with the
 locator: one theme (a table is known by its sidecar entry, never by its name), and it
-leaves sprint 2 free of `src/` design work. The diagnosis is sprint 2's last phase
-because it measures the code both sprints leave and the cause it finds may lie in code
-sprint 1 changed.
+leaves sprint 2 free of `src/` design work. The diagnosis is sprint 2's first phase
+(control, at sprint 2's planning: early enough that a contained fix fits): it still
+measures the code both sprints leave, since sprint 2's other phases change no `src/`,
+and the cause it finds may lie in code sprint 1 changed; the later horizon run then
+re-proves the windowed modes over any fix.
 
 Estimates are calibrated on Doc 3, whose four sprints took 1.7, 1.7, 2.2 and 2.8 h
 against 2.5, 2.5, 3 and 2.5 h planned (about 0.8 of plan). The triage estimated 6 cut
