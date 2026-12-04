@@ -1,124 +1,124 @@
 # ExportConfig — security-logs bundle, source mode (SIEM backing store)
 # ============================================================
-# `fabulexa-forge export docs/examples/security-logs/bundle docs/examples/security-logs/source.yaml <out> --fmt duckdb`
+# `fabulexa-forge export <emit_dir> docs/examples/security-logs/source.yaml <out> --fmt duckdb`
 #
-# Source mode DECLARES its own output shape (docs/architecture/source.md):
-# each `tables[]` entry is a `state` table (current-state, one row per record)
-# over a `kind:`, or a `junction` over a `membership:`. The declared shape here
-# is the normalized backing store of a SIEM / log platform: an event table,
-# an event->entity link table, and the four inventory tables analysts join
-# against. Naming follows the atlas, never the engine ontology:
+# Base format 15. Written for the real-emit check against a fresh published
+# emit of composite d03cd379 (world security-logs); every count below was
+# queried on that emit.
 #
-#   actor              -> hosts
-#   entity/server      -> servers
-#   entity/account     -> accounts
-#   entity/fw_rule     -> firewall_rules
-#   journey_instance   -> sessions        (the correlation table)
-#   tick_decision      -> security_events (the log itself)
-#   ...bindings        -> event_entities  (polymorphic event->entity link)
+# Source mode declares its own output shape (docs/architecture/source.md):
+# each `tables[]` entry is a state table (current state, one row per record)
+# over a `kind:`, or a junction over a `membership:`; `events:` is one
+# polymorphic audit log. The shape here is the normalized backing store of a
+# SIEM: four inventory tables (hosts split in two), the event log itself, its
+# event -> entity link table, and the endpoint agent's session audit.
 #
-#   SPLIT    entity -> servers / accounts / firewall_rules via `sub_types:`.
-#            `sub_types:` narrows ROWS, not columns, so each table enumerates
-#            `columns:` from its own sub_type_columns partition — without
-#            this, servers would carry account_name etc. at 100% NULL.
-#   OWNER    accounts.owner_host_id is the account's immutable `owner`
-#            reference (entity -> actor), rendered as the host's elected
-#            index — a real FK to hosts.id on all 117 accounts.
-#            owner_hostname stays as a readable label (what an auth log
-#            prints); join on the key.
+#   SPLIT    host has two origin entries: `listed` (17 hand-authored hosts:
+#            ws01-ws10, dmz01-dmz03, ext01-ext04) and `generated` (104
+#            bulk-provisioned workstations, ws11 up). managed_hosts and
+#            fleet_hosts split the type by `origin`, and the events block
+#            splits the host audit the same way into two disjoint sources.
+#            fleet_hosts carries `origin_number` (the provisioning ordinal,
+#            0..103) as fleet_number: the fleet's natural key beside the id.
+#   EVENTS   security_events is the decision kind (438,499 rows), one
+#            immutable row per collected event, so it keeps no lifecycle
+#            columns. Its source host is the any-kind `subject` reference,
+#            projected as the polymorphic pair subject_id / subject_type
+#            (every value names a host; subject_type renders 'host').
+#   LINKS    event_entities is the decision's `bindings` collection: which
+#            server, account or firewall rule an event involved, as the
+#            polymorphic pair entity_type / entity_id (entity_type through
+#            kind_labels). join_index orders an event's bindings; every
+#            event here carries exactly one, so it is 0 on all 325,939 rows.
+#   AUDIT    `versions` is the endpoint agent's session tracker: each host's
+#            routing and session lifecycle state and run count, plus the
+#            server port changes (mail_maintenance). A lifecycle that never
+#            started on a host carries no entry at create (64 of the 104
+#            fleet workstations never run session_developer).
 #   SIEM-REALISTIC (the bundle's premise: the attack signal is behavioral,
 #            never a label). Dropped everywhere:
-#            - hosts: role ('external' flat labels the four attackers),
-#              home_service / stale_service / breadth / auth_reliability /
-#              failed_attempts / pending_dst_zone / pending_dst_port (the
-#              connection being resolved is engine state, not inventory),
-#              last_octet / subnet_octet (IP-minting internals; ip_address
-#              carries the result).
-#            - sessions: journey_type (approach_* values label the intrusion
-#              journeys) and current_state (probing / staging / moving —
-#              engine narration that would hand students the answer).
-#              sessions keeps host_id + lifecycle: a correlation table.
+#            - hosts: host_role ('external' labels the four attackers) and
+#              the generator internals no device logs (home_service,
+#              stale_service, breadth, auth_reliability, failed_attempts,
+#              pending_dst_zone, pending_dst_port, subnet_octet, last_octet);
+#              the lifecycle state/run columns live in the audit log only.
+#            - the audit log: the approach_* lifecycles (they name the four
+#              intrusion walks), host_role, and the generator internals
+#              above. A `create` entry carries every audited property,
+#              constants included, so the constant ones are ignored too.
 #            - event_entities: elem__role_name (dest_stale / probe_target /
 #              victim_account are generator ground truth) and
-#              member__entity__kind (constant 'entity' — the linked table is
-#              told apart by id, all three inventories share the entity id
-#              space). elem__pick_index is dropped as constant 0 across all
-#              327,622 rows.
+#              elem__pick_index (0 on every row).
 #            Ground truth stays in the base export, deliberately.
-#   EVENTS   security_events keeps the decision lifecycle OUT: a log row is
-#            immutable, so active / deactivated_at / last_mutation_sim_time
-#            are noise there; created_sim_time renames to occurred_at. The
-#            inventory tables keep the created_at/active/deactivated_at/
-#            updated_at quartet — the source archetype's soft-delete shape.
-#   FAITHFUL  deactivated_at is NULL on every host / account / rule — nothing
-#            retires them — but NOT on servers: metrics01..03 are soft-deleted
-#            (active=false, deactivated 2026-02-14). The metrics tier really
-#            is decommissioned mid-run; hosts with the stale metrics habit
-#            keep dialing it. Do not "fix" the sparse column.
-#   NO AUDIT LOG. The `events:` block is a Rails-style field-change audit
-#            stream; a security store has no such surface, and the tracked
-#            actor properties it would audit (breadth, failed_attempts, ...)
-#            are exactly the ground truth this config excludes. Tables-only
-#            is a legal source config.
+#   FAITHFUL deactivated_at is NULL on every host / account / rule, but not on
+#            servers: metrics01..03 are soft-deleted mid-run. Do not "fix"
+#            the sparse column. engine__pairing (0 rows; the world declares
+#            no match) and the host role-binding collections are not
+#            exported: an app database has no surface for them.
 #
-# KEYS: every kind elects `record_index` — each table's id is a compact
-# BIGINT and every reference column (sessions.host_id,
-# security_events.session_id, event_entities ids) renders its target's index.
-# The engine record_id is simulator identity no app database would key on;
-# the sidecar registers no presentation_keys.
-#
-# A `temporal_class: slice_only` column is auto-omitted with a notice
-# whatever this config says — here journey_instance's state_entry_time /
-# complete. The export's `notice:` lines are the authoritative list.
+# KEYS: every kind elects record_index, so each table's id is a compact
+# BIGINT and every reference column renders its target's index:
+# accounts.owner_host_id joins managed_hosts.id or fleet_hosts.id, and
+# security_events.subject_id the same. event_entities.entity_id is BIGINT
+# too: every declared member target (server, account, fw_rule) elects
+# record_index, so the polymorphic id carries one type; entity_type says
+# which table it joins.
 #
 # Timestamps: no `rebase:` block — the anchor is the sidecar runtime
-# (2026-01-05T08:00:00 UTC).
+# (2026-01-05T08:00:00 UTC); the tape runs 90 days to 2026-04-05.
 
 mode: source
 
 keys:
-  actor: record_index
-  entity: record_index
-  journey_instance: record_index
-  tick_decision: record_index
+  account: record_index
+  engine__decision: record_index
+  fw_rule: record_index
+  host: record_index
+  server: record_index
 
 source:
+  kind_labels:
+    engine__decision: security_event
+    fw_rule: firewall_rule
+
   tables:
-    - name: hosts
-      kind: actor
+    # --- inventory: the hand-authored hosts (origin listed) ---
+    - name: managed_hosts
+      kind: host
+      where: {origin: listed}
       columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
                 prop__name, prop__ip_address, prop__zone, prop__subnet]
       rename:
         prop__name: hostname
       description: >-
-        One machine that originates connections.
-      descriptions:
-        record_index: Surrogate key for the host; join target of sessions.host_id.
-        created_sim_time: Time the row was created.
-        active: FALSE if the row was soft-deleted from inventory.
-        deactivated_at: Time the row was retired from inventory; NULL while active.
-        last_mutation_sim_time: Time the row was last modified.
-
-    - name: servers
-      kind: entity
-      sub_types: [server]
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__hostname, prop__ip_address, prop__zone, prop__port,
-                prop__service]
-      description: >-
-        One destination in the service estate a host can connect to.
+        One hand-managed machine that originates connections: a named
+        workstation, a DMZ service box, or an external host.
       descriptions:
         record_index: >-
-          Surrogate key for the server; join target of event_entities.entity_id
-          (CAST to BIGINT).
-        created_sim_time: Time the row was created.
-        active: FALSE if the row was soft-deleted from inventory.
-        deactivated_at: Time the row was retired from inventory; NULL while active.
-        last_mutation_sim_time: Time the row was last modified.
+          Surrogate key for the host; join target of accounts.owner_host_id
+          and security_events.subject_id.
+
+    # --- inventory: the bulk-provisioned workstation fleet (origin generated) ---
+    - name: fleet_hosts
+      kind: host
+      where: {origin: generated}
+      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
+                origin_number, prop__name, prop__ip_address, prop__zone,
+                prop__subnet]
+      rename:
+        origin_number: fleet_number
+        prop__name: hostname
+      description: >-
+        One workstation of the bulk-provisioned fleet.
+      descriptions:
+        record_index: >-
+          Surrogate key for the workstation; join target of
+          accounts.owner_host_id and security_events.subject_id.
+        origin_number: >-
+          The workstation's provisioning ordinal within the fleet, from 0.
 
     - name: accounts
-      kind: entity
-      sub_types: [account]
+      kind: account
       columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
                 prop__account_name, prop__account_type, prop__owner,
                 prop__owner_host, prop__owner_first, prop__owner_last]
@@ -130,79 +130,64 @@ source:
       descriptions:
         record_index: >-
           Surrogate key for the account; join target of
-          event_entities.entity_id (CAST to BIGINT).
-        prop__owner: Host this account belongs to; join to hosts.id.
+          event_entities.entity_id where entity_type is
+          'account'.
+        prop__owner: >-
+          Host this account belongs to; join to managed_hosts.id or
+          fleet_hosts.id.
         prop__owner_host: >-
           Hostname of the owning host, kept as a readable label; join on
           owner_host_id.
-        created_sim_time: Time the row was created.
-        active: FALSE if the row was soft-deleted from inventory.
-        deactivated_at: Time the row was retired from inventory; NULL while active.
-        last_mutation_sim_time: Time the row was last modified.
+
+    - name: servers
+      kind: server
+      description: >-
+        One destination in the service estate a host can connect to.
+      descriptions:
+        record_index: >-
+          Surrogate key for the server; join target of
+          event_entities.entity_id where entity_type is
+          'server'.
 
     - name: firewall_rules
-      kind: entity
-      sub_types: [fw_rule]
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__rule_name, prop__src_zone, prop__dst_zone, prop__dst_port,
-                prop__action]
+      kind: fw_rule
       description: >-
         One entry in the authored firewall ruleset, matching a route to a
         disposition.
       descriptions:
         record_index: >-
-          Surrogate key for the firewall rule; join target of
-          event_entities.entity_id (CAST to BIGINT).
-        created_sim_time: Time the row was created.
-        active: FALSE if the row was soft-deleted from inventory.
-        deactivated_at: Time the row was retired from inventory; NULL while active.
-        last_mutation_sim_time: Time the row was last modified.
+          Surrogate key for the rule; join target of event_entities.entity_id
+          where entity_type is 'firewall_rule'.
 
-    # correlation table: one row per session / probe sequence; every
-    # security_events row carries its id as session_id
-    - name: sessions
-      kind: journey_instance
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__actor]
-      rename:
-        prop__actor: host_id
-      description: >-
-        One session a host runs — the correlation row every security_events
-        entry in it shares by session_id.
-      descriptions:
-        record_index: >-
-          Surrogate key for the session; join target of
-          security_events.session_id.
-        created_sim_time: Time the row was created (the session's start).
-        active: FALSE if the row was soft-deleted from inventory.
-        deactivated_at: Time the row was retired; NULL while active.
-        last_mutation_sim_time: Time the row was last modified.
-        prop__actor: Host that ran this session; join to hosts.id.
-
-    # the log itself: one immutable row per event
+    # --- the log itself: one immutable row per collected event ---
     - name: security_events
-      kind: tick_decision
-      columns: [created_sim_time, prop__journey_instance, prop__decision_type,
-                prop__context]
+      kind: engine__decision
+      columns: [created_sim_time, prop__subject, ref_kind__subject,
+                prop__lifecycle, prop__run, prop__decision_type, prop__context]
       rename:
         created_sim_time: occurred_at
-        prop__journey_instance: session_id
+        prop__subject: subject_id
+        ref_kind__subject: subject_type
+        prop__lifecycle: session_type
+        prop__run: session_number
         prop__decision_type: event_type
-        prop__context: context
+        prop__context: details
       description: >-
-        One immutable log row for one event the collector recorded — a
+        One immutable log row for one event the collector recorded: a
         connection attempt, firewall evaluation, authentication attempt or
         rejection, or session opening.
-      # source mode has no value-remap surface, so event_type keeps the
-      # collector's raw vocabulary; the description below glosses each value
-      # with the warehouse name the dimensional export maps it to.
       descriptions:
         record_index: >-
           Surrogate key for the event; join target of event_entities.event_id.
         created_sim_time: Time the event was logged.
-        prop__journey_instance: >-
-          Correlation id shared by every event in one session; join to
-          sessions.id.
+        prop__subject: >-
+          Host that originated the event; join to managed_hosts.id or
+          fleet_hosts.id.
+        ref_kind__subject: The kind of record subject_id names; always 'host'.
+        prop__lifecycle: >-
+          The session type the event belongs to; with subject_id and
+          session_number it identifies one session.
+        prop__run: The host's run count of that session type.
         prop__decision_type: >-
           Event category, in the collector's raw vocabulary:
           destination_chosen (a connection attempt), firewall_evaluated (an
@@ -213,25 +198,43 @@ source:
           Raw JSON detail; carries bytes_transferred on session_opened
           events, '{}' otherwise.
 
-    # polymorphic event -> entity link: which server / rule / account an
-    # event involved (the entity's own table tells which it is). entity_id
-    # carries the elected record_index values but is VARCHAR-typed — a
-    # junction member column is inherently VARCHAR under any non-default
-    # election (member kind is per-row, so the planner types the column
-    # over the full kind universe; source.md § The junction render). Join
-    # with CAST(entity_id AS BIGINT); verified all 327,622 values resolve
-    # into servers/accounts/firewall_rules ids.
+    # --- polymorphic event -> entity link ---
     - name: event_entities
-      membership: {kind: tick_decision, property: bindings}
-      columns: [member__entity__id]
+      membership: {kind: engine__decision, property: bindings}
+      columns: [join_index, member__bound__kind, member__bound__id]
       rename:
         record_id: event_id
-        member__entity__id: entity_id
+        member__bound__kind: entity_type
+        member__bound__id: entity_id
       description: >-
         One binding of a security event to the server, account, or firewall
         rule it involved.
       descriptions:
         record_id: The security_events.id this link belongs to.
-        member__entity__id: >-
-          Id of the server, account, or firewall rule involved in the event
-          (VARCHAR; CAST to BIGINT to join its inventory table).
+        join_index: Position of this binding among its event's bindings, from 0.
+        member__bound__kind: >-
+          Which inventory table entity_id points into: server, account, or
+          firewall_rule.
+        member__bound__id: >-
+          Id of the server, account, or firewall rule involved; join to the
+          inventory table entity_type names.
+
+  # --- the endpoint agent's session audit ---
+  events:
+    name: versions
+    sources:
+      - kind: host
+        where: {origin: listed}
+        item_type: managed_host
+        ignore: &host_audit_ignore
+          [host_role, home_service, stale_service, auth_reliability,
+           subnet_octet, last_octet,
+           breadth, failed_attempts, pending_dst_zone, pending_dst_port,
+           state__approach_anytime, run__approach_anytime,
+           state__approach_burst, run__approach_burst,
+           state__approach_business_hours, run__approach_business_hours]
+      - kind: host
+        where: {origin: generated}
+        item_type: fleet_host
+        ignore: *host_audit_ignore
+      - kind: server
