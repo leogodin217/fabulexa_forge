@@ -417,6 +417,12 @@ contract prose, not sidecar prose. `scenario_description` and
 `scenario_name` each answer their top-level field verbatim, `None` when
 absent, with no fallback in either direction.
 
+**A declared table's entry.** `table_entry(table_name)` returns the table's sidecar
+entry verbatim (as `Sidecar.table` does), raising `TableNotFoundError` for an
+undeclared name. It is how a documentation consumer learns a table's family (from
+`category`) and a records table's kind (from `record_kind`) — read from the entry,
+never from the name.
+
 **Enum glosses share the routing surface's parse floor.**
 `enum_options(kind, prop)` answers the ordered declared value objects as
 `(value, gloss-or-None)` pairs. Membership and order equal the typed
@@ -501,9 +507,9 @@ base-table rows that match.
 
 | Builder | Relation | Filtered to |
 |---|---|---|
-| `build_records_relation_sql` | `records__<kind>`, full sidecar column list | `fork_path` + a predicate over the kind's columns |
+| `build_records_relation_sql` | `records__<kind>`, full sidecar column list | `fork_path` + `records_filter`, a predicate over the kind's columns |
 | `build_history_relation_sql` | `history` (the six fixed columns) | `fork_path`, `kind`, `property`, and — when given — `value`, compared as a raw `VARCHAR` literal against `history.value`, never type-coerced, since `history.value` is always `VARCHAR` per contract |
-| `build_membership_relation_sql` | `membership__<owner_kind>__<property>`, full column list | `fork_path` + a `where` predicate over `elem__` columns |
+| `build_membership_relation_sql` | the entry `Sidecar.membership_table(owner_kind, property)` returns — its name read from the entry, never composed — full column list | `fork_path` + a `where` predicate over `elem__` columns |
 
 Each predicate value is a scalar or a non-empty list of alternatives, compiled to
 `=` or `IN` by the one rendering authority
@@ -515,8 +521,20 @@ producer-custom array or struct — is refused with an `ExportError` naming the
 type on the records and membership builders, rather than compared as a `VARCHAR`
 literal that would quietly match nothing.
 
-A missing table raises `TableNotFoundError`. Field shapes and the exact SQL are the
-function definitions in [`relations.py`](../../src/fabulexa_forge/reader/relations.py).
+A missing table raises `TableNotFoundError` — for the membership relation, the
+locator's error naming the `(owner, property)` pair. Field shapes and the exact SQL
+are the function definitions in
+[`relations.py`](../../src/fabulexa_forge/reader/relations.py).
+
+**Names are composed in one place.** Within the reader, the derivations and the
+dimensional, source, base, companion, incremental and writer surfaces, no site
+composes or parses a membership table name, and none parses a records table name: a
+membership table is found by the locator, a table's family and kind by its entry.
+The one composition the reader keeps is conformance's check that each entry's name
+equals the contract's naming rule (C3). Streaming's routing, `init` and engine,
+playback's selection
+and the corrupter manifest's locator grammar still compose or match names; each
+mode's doc carries that as a forward constraint.
 
 These builders are faithful by construction — they name a base table and return its
 rows narrowed only by branch and author predicates. A read that narrows by a

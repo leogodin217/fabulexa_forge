@@ -40,9 +40,10 @@ by `mode: base`.
 Every mode reads the vendored contract's declared record types one kind at a time.
 How each mode presents the columns the contract adds — lifecycle state, origins,
 capacity and booking, any-kind references, membership join order — is that mode's
-port. The dimensional mode is ported; in source, base and streaming, until each port
-lands, those columns reach output only through the mode's existing dispatch for their
-role (each mode doc's § Forward constraints). Tests that await a
+port. The dimensional, source and base modes are ported, as are the derivations layer,
+incremental export and the companion artifacts; in streaming, playback and the
+corrupters, until each port lands, those columns reach output only through the
+existing dispatch for their role (each doc's § Forward constraints). Tests that await a
 port run as strict expected failures listed in the port ledger
 ([`architecture/README.md`](architecture/README.md) § The port ledger).
 
@@ -382,7 +383,13 @@ Each mode reads the same emit and writes a different target shape.
   horizon compile — `state` / `junction` snapshots, the event log appended. A
   window with no delta-delivered table compiles the cutoff horizon only. Base: every table reconstructed at the window horizon — a full-table
   snapshot per kind per window. Any mode: a growing DuckDB warehouse (cursor
-  atomic with data) or one CSV drop directory per window. See
+  atomic with data) or one CSV drop directory per window. Drip ≡ one-shot is
+  checked on every recipe that takes a cadence and on two real emits
+  (security-logs weekly, nhs monthly). Peak memory is per window and can exceed the
+  one-shot's: a long source event log's late windows reach about 5 GiB on the
+  security-logs weekly drip (one-shot 2.9 GiB), a dated item in
+  [`architecture/incremental.md`](architecture/incremental.md) § Forward
+  constraints. See
   [`architecture/incremental.md`](architecture/incremental.md). *Teaches:
   incremental / merge ETL, landing zones, late-arriving data, building SCD-2
   yourself.*

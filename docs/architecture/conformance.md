@@ -412,7 +412,11 @@ a scenario. `fabulexa-forge validate` is its only user surface.
   `(…, sim_time)` history row — *passes* `validate` by design. Those deeper
   guarantees belong to the producer's separate QA tooling, not the bundle
   conformance contract; a checker for them would be a separate checker, not an
-  extension of `validate`.
+  extension of `validate`. C1–C13 and C15–C20 likewise pass tied `history` rows, a `NULL` write
+  after creation, an exact duplicate row, a zero-width membership interval, and a
+  fixed table other than `history`; which of these the contract's text makes a
+  conformance failure is traced, and ruled for corrupter-made defects, in
+  [`corrupters.md`](corrupters.md) § Forward constraints.
 - **Pair agreement is checked where the contract checks it.** C7 holds a reference's
   identity columns NULL-together, and C17 resolves each reference to one target row
   whose `record_index` equals its `ref_index__<n>` sibling. Beyond those clauses,

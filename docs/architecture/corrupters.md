@@ -2026,6 +2026,36 @@ corrupter family's tests assert directly against `validate`'s output.
   the pre-corruption counts. The corrupters port re-derives the census from the written
   tables, so a corrupted emit's census describes its own rows. Retires with the
   corrupters port.
+- **Conformance does not detect four defects an operation can inject.** C1–C13 and
+  C15–C20 ([`conformance.md`](conformance.md)) pass an emit with `history` rows tied on
+  record, property and instant, a `NULL` property write after creation, an exact
+  duplicate row, or a zero-width membership interval. Of the four, only the zero-width
+  interval is traced to contract text so far (the membership join-order rule,
+  `contract/base-format.md` § Membership-category tables). The schema and C3 also accept
+  a fixed table other than `history`, which the contract does not allow. Exports stay
+  total on all of these (the as-of rule, [`derivations.md`](derivations.md)), but a
+  defect conformance cannot see is one `validate` cannot confirm. The corrupters port
+  traces each to the contract text it breaks and rules whether a corrupter-made tie
+  must fail conformance, which decides each defect's declared `impact` and the
+  manifest / validate agreement over it. Retires with the corrupters port.
+- **The manifest names membership tables by pattern.** The `defects.json` locator
+  grammar matches `membership__<id>__<id>`, which cannot tell a kind containing `__`
+  from a property containing it, and infers a table's category from its name (a
+  `records__` prefix is records, anything else not `history` is membership), where
+  every ported surface reads both from the sidecar entry
+  ([`reader.md`](reader.md) § Faithful-read SQL builders). The corrupters port's
+  locator redesign decides whether a locator names a table or an
+  `(owner, property)` pair. Retires with the corrupters port.
+- **The corrupt recipes inherit the bed world.** Five corrupt recipes
+  (`null-and-dangle`, `target-glob-and-record-kind`, `half-null-pair`,
+  `point-in-time-dangle`, `mispoint-reference`) name the member column
+  `member__doctor__id` of their own fixture's author-declared collection
+  ([`tests/reader/_fixtures_build.py`](../../tests/reader/_fixtures_build.py)), a
+  collection the contract does not let an author declare — the engine writes every
+  collection. The corrupters port rewrites them over the recipe world's collections —
+  the ward's beds
+  ([`../recipes/README.md`](../recipes/README.md) § The recipe world) — deciding what
+  each teaches. Retires with the corrupters port.
 
 ## Boundaries
 

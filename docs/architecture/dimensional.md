@@ -310,9 +310,15 @@ versioned-intervals derivation (`build_versioned_intervals_sql`,
 [`derivations.md`](derivations.md)) over the dim's kind and that projected set
 (`projected_tracked_props`): the derivation supplies one row per
 `(record_id, version)` with `version_start` / `version_end` (raw ns; `version_end`
-`NULL` on the last version) and each tracked `prop__<p>` as the most-recent
-`history.value` at or before `version_start`. This is the single interval primitive
-the `history_interval` grain also composes — one implementation, two consumers.
+`NULL` on the last version) and each tracked `prop__<p>` as its as-of value at
+`version_start`, read through the shared window carry row-state-events also reads
+([`derivations.md`](derivations.md) § The as-of rule). This is the single interval
+primitive the `history_interval` grain also composes — one implementation, two
+consumers. On a corrupted `history` the versions follow the as-of rule: a `NULL`
+written after creation is carried as `NULL` (never hidden behind an earlier value),
+and rows tied at one instant give the least value whatever their order in the emit, so
+a type-2 table, base, and every windowed export agree with the source event log. The
+dim's `source.filter` reaches the derivation as its `records_filter`.
 
 Within one property's series consecutive `history` values always differ (the
 contract makes a value-unchanged write a no-op), so every boundary changes at least

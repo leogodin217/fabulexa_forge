@@ -226,8 +226,9 @@ def _compile_at(
     with every spec's base reads shadowed by the tape's relations. The event
     log's shadow relations are materialized: its arms read a source kind's
     truncated records relation at many sites, each of which would otherwise
-    re-derive it (Decision 21). A state or junction unit keeps the inlined
-    wrap, which derives no relation the unit does not read.
+    re-derive it (docs/architecture/source.md § Incremental composition). A
+    state or junction unit keeps the inlined wrap, which derives no relation
+    the unit does not read.
 
     Args:
         emit: The open physical emit.

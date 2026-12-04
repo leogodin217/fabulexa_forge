@@ -8,9 +8,9 @@ against an independent oracle: the one-shot log of the emit sliced
 (`slice_emit`) at the window's end cutoff minus the one-shot log sliced at its
 start cutoff, `id` included, in order. The notice sequence is pinned as the
 literal the code emitted before the windowed compile materialized its
-truncated-tape relations (Decision 21), so that change is shown not to move a
-notice; the compile itself is checked to materialize the event log's
-tape relations and no other unit's.
+truncated-tape relations (source.md § Incremental composition), so that change
+is shown not to move a notice; the compile itself is checked to materialize the
+event log's tape relations and no other unit's.
 """
 
 from __future__ import annotations
@@ -221,7 +221,8 @@ def test_drained_warehouse_equals_the_one_shot_export(
 
 def test_only_the_event_log_materializes_its_tape_relations(emit_dir: Path) -> None:
     """The log's two horizon wraps declare the tape relations AS MATERIALIZED
-    (one derivation per query, Decision 21); the state table's wrap inlines."""
+    (one derivation per query, source.md § Incremental composition); the state
+    table's wrap inlines."""
     window = Window(index=None, start_ns=DAY, end_ns=2 * DAY, label="")
     with open_emit(emit_dir) as emit:
         specs = build_windowed_source_query_specs(

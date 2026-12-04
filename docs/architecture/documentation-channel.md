@@ -96,6 +96,23 @@ applies only to contract-answered docs, and never touches sidecar prose or
 units. The reader's `Documentation` view itself is contract-verbatim —
 the rewrite is a companion-rendering concern, not a reader one.
 
+**A source table's family and kind come from its entry.** The dictionary asks two
+things of a provenance source table: its family, which keys the rewrite lookup, and,
+for a records table, its kind, which keys the enum-options lookup. Both answer from
+the table's sidecar entry through `Documentation.table_entry`
+([`reader.md`](reader.md) § The documentation view), never from the table's name:
+
+| Entry `category` | Family |
+|---|---|
+| `records` | `records` (kind: the entry's `record_kind`) |
+| `membership` | `membership` |
+| `fixed`, table `history` | `history` |
+| any other `fixed` table | none — no rewrite |
+
+Any entry other than a records one has no enum options. Every provenance source table
+is a declared table (provenance is stamped from the plan's sidecar sources), and the
+lookup runs only after the column's doc has resolved, so the entry always exists.
+
 **Re-derived keys are computed, not carried.** A key surface produced by
 re-derivation rather than projection — base's `<kind>_key` self key and
 `<p>_key` reference keys, a `record_index` or `ref_index` surface
@@ -448,17 +465,11 @@ uncommenting keeps the documentation.
   They ride `ColumnSpec` because the corrupter's round-trip fidelity requires
   them; rendering them in the dictionary is a separable decision with its own
   presentation questions.
-
-## Forward constraints
-
-- **The dictionary finds membership tables by name.** `_structural_family` in
-  [`dictionary.py`](../../src/fabulexa_forge/exporters/companion/dictionary.py)
-  answers "membership" for a provenance source table whose name starts with
-  `membership__`, and the export-rewrite lookup keys on that answer. The contract
-  identifies a membership table by its sidecar entry — `category`, `record_kind` and
-  `property` — never by its name (a property name may itself contain `__`). The port
-  that owns the companion artifacts reads the family from the entry. Retires with
-  that port.
+- **A table's family is its entry's, not its name's.** The contract composes table
+  names and identifies a table by its sidecar entry; a property name may itself
+  contain `__`, so a prefix match is a second authority for a fact the entry already
+  states. One reader method serves both the family and the kind lookup, the shape
+  `table_description` already has.
 
 ## Boundaries
 

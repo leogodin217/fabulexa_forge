@@ -236,7 +236,9 @@ projected column** — a total order over distinct rows that needs no internal
 column (byte-identical duplicates, which the contract allows and the multiset
 difference preserves, are the only ties and are indistinguishable). A
 `snapshot` table's spec is the end-horizon query alone. The delta relation is
-schema-identical to the one-shot table.
+schema-identical to the one-shot table. A source event log's two wraps declare their
+replacing relations `AS MATERIALIZED` ([`source.md`](source.md) § Incremental
+composition); every other spec keeps the inlined wrap.
 
 **The compile over a selection.** `build_query_specs` (and the source mode's
 `build_windowed_source_query_specs`) takes a required `tables` argument — a
@@ -559,7 +561,28 @@ usage error on stderr, exit 1, before the emit opens).
   half-million-row bundle; the design was established empirically over every
   dimensional recipe before it was built, and the acceptance suite that drove it
   (drip-then-`compare` against the one-shot export; window k against a test-side
-  producer slice at the cutoff) is the regression gate.
+  producer slice at the cutoff) is the regression gate. The suite generates a case
+  for every dimensional, source and base recipe that takes a cadence (a recipe whose
+  config pins `base.slice_at` cannot, so it generates none); the recipe world puts a
+  membership transition on each side of every day cutoff — an interval joined in a
+  window with its leave masked open, an open interval closing in a later window, a
+  join and a leave at one instant, a leave at a window's first instant, a wait still
+  open at the tape's end ([`../recipes/README.md`](../recipes/README.md) § The recipe
+  world).
+- **Drip ≡ one-shot holds on real emits.** On the security-logs and nhs emits of
+  composite `5f64ab82` — security-logs weekly (13 windows), nhs monthly (36) — the
+  dimensional, source and base drips each reach drained with every window emitted,
+  equal their one-shot DuckDB export under `compare --tables <author tables>`, and
+  equal the one-shot export of a producer slice at the mid-tape cutoff; the five QA
+  gates pass on every one-shot export, `validate` passes every check (C1–C13,
+  C15–C20) on both emits, and a second nhs source drip is content-identical to the
+  first. Each case's membership collection crosses the cutoffs: the security-logs
+  `engine__decision.bindings` junction, the nhs `consultant.capacity__holders` fact
+  and junction. Peak resident memory (`/usr/bin/time -v`) was measured per
+  invocation, each invocation run alone on the host, at the default thread cap: every
+  one-shot is under 4 GiB (largest, security-logs source, 2.88 GiB), nhs source's
+  windows reach 2.65 GiB, and the windows near or over the bound are § Forward
+  constraints' item.
 - **`upsert` by default, `append` only where total.** Delete-by-key-then-insert is
   correct for every table with a stable unique key; insert-only is an optimization
   admitted only where every channel is provably invariant, because a wrong `append`
@@ -577,6 +600,23 @@ usage error on stderr, exit 1, before the emit opens).
 - **A range never appends.** All drip state lives in the output target; a range is
   stateless by definition, so it writes its own fresh target rather than splicing into
   drip state. Re-driving one past window is a range to a fresh path.
+
+## Forward constraints
+
+- **Windowed peaks exceed their one-shot exports (dated: before the streaming port's
+  real-emit check).** The working bound is 4 GiB peak resident memory. Measured at
+  composite `5f64ab82`, default thread cap, each invocation alone on the host:
+  security-logs source's weekly windows 10–13 peak at 4.45, 4.64, 4.58 and 5.16 GiB
+  against a 2.88 GiB one-shot — the event-log delta builds the whole log at both
+  horizons ([`source.md`](source.md) § Incremental composition; the materialized wrap
+  already removed the per-read re-derivation). The dimensional drips sit just under
+  the bound against small one-shots: nhs windows up to 3.87 GiB against 0.53 GiB, and
+  security-logs windows at 3.07–3.84 GiB from window 1 against 1.04 GiB. A peak that
+  is already high on a one-week window and does not track the tape's length points at
+  a construct of the horizon compile, not at scale. The windowed compile's memory is
+  diagnosed and brought under the bound, output-identical, before the streaming
+  port's real-emit check. *Retirement trigger:* every window of the dimensional,
+  source and base drips on both emits under 4 GiB on re-measure.
 
 ## Boundaries
 

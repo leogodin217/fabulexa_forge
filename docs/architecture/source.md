@@ -855,8 +855,9 @@ pin), which is the lever on a memory-constrained host. The driver is the event
 log's after-image width — an events source's audited columns, not its rows — and
 within it the previous-after-image `LAG` and `changes` JSON stage. Measured on the
 security-logs emit (whose `host` type carries the widest lifecycle after-image)
-at the 4-thread default: an authored source export peaks at 2.78 GB and
-`init`'s unedited proposal at 2.94 GB.
+at the 4-thread default: an authored source export peaks at 2.88 GiB and
+`init`'s unedited proposal at 2.94 GB. A windowed export's peak is per window
+(§ Incremental composition).
 
 ### Delivery
 
@@ -941,6 +942,25 @@ notices therefore appear once per horizon opened. The one data-reading step,
 the elected-key check, runs once per invocation after every horizon compile
 (§ Identity and key election) and reports by notice, so a source shape has no
 data-level refusal.
+
+**The event log's horizon wraps are materialized.** Each horizon compile wraps a
+spec so its base-table reads resolve to the tape's replacing relations
+(`shadow_base_relations`, [`playback.md`](playback.md) § The compile indirection).
+DuckDB inlines a CTE at every reference, and the event log's arms read a source
+kind's truncated records relation at many sites, so an inlined wrap would re-derive
+the truncated records presenter's per-record fold over `history` once per read. The
+event log's two horizon wraps therefore declare the replacing relations
+`AS MATERIALIZED` — derived once per query, the same rows either way. A `state` or
+`junction` unit keeps the inlined wrap: DuckDB derives a materialized CTE even when
+the query never reads it, so only a query that reads the tape at many sites opts in.
+On the security-logs emit (903,617 `history` rows; a weekly drip of 13 windows at
+the default thread cap) the event-log delta's execution dominates every late
+window's peak — 0.889 of it at the default cap, 0.916 at one thread, so it does not
+fall with threads — and materializing cut the last window from 11.16 to 5.41 GiB.
+The delta still builds the whole log at both horizons, so late windows peak above
+the one-shot export; [`incremental.md`](incremental.md) § Forward constraints carries
+that as a dated performance item. Output identity with the inlined wrap is pinned in
+[`tests/exporters/source/test_windowed_event_log.py`](../../tests/exporters/source/test_windowed_event_log.py).
 
 No render sees a window, so there is no windowed render shape and no
 windowed refusal: a `columns` / `rename` entry naming `last_mutation_sim_time`

@@ -1540,6 +1540,22 @@ engine and the writers also assert the sink/out pairing defensively
   all discovery) is what source and dimensional read; the streaming port moves routing
   onto it, so no mode reads a membership table's owner or property from its name.
   *Retirement trigger:* the streaming port's fold.
+- **The stream recipes inherit the bed world.** Eight ledgered tests over seven stream
+  recipes (`custom-stream-name`, `debezium-membership-events`, `kind-vocabulary`,
+  `membership-events`, `membership-identity-only`, `membership-owner-where`,
+  `multi-membership-streams`) name `queue`, `queue.waiters`, `team.members` and
+  `patient.visits`, none of which the recipe world holds
+  ([`../recipes/README.md`](../recipes/README.md) § The recipe world). The streaming
+  port rewrites them over `engine__queue.waiters`, `bed.capacity__holders` and
+  `team.capacity__holders`, member field `subject`, deciding what each teaches.
+  *Retirement trigger:* the streaming port's fold.
+- **The row-state-events tests run on emits without creation seeds.** The emits of
+  [`tests/derivations/test_row_state_events.py`](../../tests/derivations/test_row_state_events.py),
+  built on the declaration fixture builder, carry no creation seeds, so they fail
+  conformance; the tests pass because the fold's answers on untied rows do not depend
+  on the seeds. The streaming port, the next to change the fold's readers, rebuilds
+  them on conformant emits, seeds written as scenario data. *Retirement trigger:* the
+  streaming port's fold.
 
 ## Boundaries
 

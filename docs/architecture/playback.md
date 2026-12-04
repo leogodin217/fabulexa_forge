@@ -684,6 +684,25 @@ any id.
   instance axis to both snapshot tables, as pure row selection on the (owner) record
   id, so the two halves of the consistency algebra select the same instances.
   Retires with the playback port.
+- **Playback composes a membership table name.** Playback's selection
+  ([`playback/selection.py`](../../src/fabulexa_forge/playback/selection.py)) builds
+  `membership__<owner>__<property>`, where every other ported surface finds the table
+  through the reader's locator (`Sidecar.membership_table`, [`reader.md`](reader.md)
+  § Faithful-read SQL builders). The playback port moves it onto the locator.
+  Retires with the playback port.
+- **The point-in-time reconstruction tests run on emits without creation seeds.** The
+  emits of
+  [`test_state_at.py`](../../tests/derivations/test_state_at.py),
+  [`test_state_at_end.py`](../../tests/derivations/test_state_at_end.py),
+  [`test_truncated_records.py`](../../tests/derivations/test_truncated_records.py) and
+  [`tests/exporters/dimensional/test_windowing.py`](../../tests/exporters/dimensional/test_windowing.py),
+  built on the declaration fixture builder, carry no creation seeds, so they fail
+  conformance (with the row-state-events tests, [`streaming.md`](streaming.md)
+  § Forward constraints, 82 emits); the tests pass because the reconstructions'
+  answers on untied rows do not depend on the seeds. The playback port, the next to
+  change these readers,
+  rebuilds them on conformant emits, seeds written as scenario data. Retires with the
+  playback port.
 
 ## Boundaries
 
