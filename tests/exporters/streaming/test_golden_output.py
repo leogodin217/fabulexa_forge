@@ -2,7 +2,9 @@
 topic files and the seek answer equal the files captured from the engine
 before the bounded-stream-engine sprint (`golden/`), byte for byte, at the
 engine's `_BATCH_ROWS` 1, 2 and its default: output does not depend on the
-batch size (Claims 1 and 6).
+batch size (Claims 1 and 6). The seek golden splits at its snapshot phase:
+the phase alone, read in SQL, and the live phase after it, `events(T + 1,
+None)`, each equal their half of it (Claim 11).
 
 Regenerating a golden is explicit and never passes: see `_support.golden`.
 """
@@ -27,6 +29,7 @@ from ._golden_scenarios import (
     build_golden_emit,
     capture_file_sink,
     capture_seek,
+    capture_seek_halves,
     capture_stdout,
     file_sink_golden_dir,
     scenario_config,
@@ -110,3 +113,16 @@ def test_seek_matches_golden(golden_emit: Path) -> None:
     golden as JSONL."""
     actual = capture_seek(golden_emit, scenario_config(SEEK_SCENARIO), SEEK_AT)
     assert_matches_golden(SEEK_GOLDEN, actual)
+
+
+@pytest.mark.usefixtures("batch_rows")
+def test_seek_halves_match_golden(golden_emit: Path) -> None:
+    """The golden seek's snapshot phase (`seek(T, T + 1)`) equals the golden's
+    leading `r` lines, and `events(T + 1, None)` equals the rest (Claim 11)."""
+    snapshot, live = capture_seek_halves(
+        golden_emit, scenario_config(SEEK_SCENARIO), SEEK_AT
+    )
+    golden = SEEK_GOLDEN.read_bytes()
+    assert snapshot
+    assert all(b'"op":"r"' in line for line in snapshot.splitlines())
+    assert snapshot + live == golden

@@ -69,7 +69,10 @@ from fabulexa_forge.playback.stream_render import resolve_stream_render
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.exporters.streaming.types import StreamEvent
     from fabulexa_forge.reader.emit import Emit
 
 GOLDEN_DIR = Path(__file__).parent / "golden"
@@ -558,6 +561,13 @@ def capture_file_sink(
     return {path.name: path.read_bytes() for path in sorted(out.iterdir())}
 
 
+def _render_jsonl(emit: Emit, config: StreamConfig) -> Callable[[StreamEvent], bytes]:
+    """The JSONL line renderer a CLI run resolves over `emit`."""
+    anchor = _anchor(emit, config)
+    render = resolve_stream_render(emit, config, "jsonl", anchor, discard_notice_sink)
+    return lambda event: render.render_bytes(event) + b"\n"
+
+
 def capture_seek(emit_dir: Path, config: StreamConfig, at_sim_time: int) -> bytes:
     """A seek at `at_sim_time` (snapshot phase, then live phase) as JSONL lines.
 
@@ -570,11 +580,35 @@ def capture_seek(emit_dir: Path, config: StreamConfig, at_sim_time: int) -> byte
         One JSONL line per event of the answer.
     """
     with open_emit(emit_dir) as emit:
-        anchor = _anchor(emit, config)
-        head = open_stream_playback(emit, config, anchor, discard_notice_sink)
-        render = resolve_stream_render(
-            emit, config, "jsonl", anchor, discard_notice_sink
+        head = open_stream_playback(
+            emit, config, _anchor(emit, config), discard_notice_sink
         )
-        return b"".join(
-            render.render_bytes(event) + b"\n" for event in head.seek(at_sim_time)
+        line = _render_jsonl(emit, config)
+        return b"".join(line(event) for event in head.seek(at_sim_time))
+
+
+def capture_seek_halves(
+    emit_dir: Path, config: StreamConfig, at_sim_time: int
+) -> tuple[bytes, bytes]:
+    """A seek's two halves, each asked alone, as JSONL lines: the snapshot
+    phase (`seek(T, T + 1)`) and the live phase (`events(T + 1, None)`).
+
+    Args:
+        emit_dir: The emit directory.
+        config: The scenario config (state-changes).
+        at_sim_time: The seek position T, in ns.
+
+    Returns:
+        (snapshot lines, live lines).
+    """
+    with open_emit(emit_dir) as emit:
+        head = open_stream_playback(
+            emit, config, _anchor(emit, config), discard_notice_sink
+        )
+        line = _render_jsonl(emit, config)
+        snapshot = head.seek(at_sim_time, at_sim_time + 1)
+        live = head.events(at_sim_time + 1, None)
+        return (
+            b"".join(line(event) for event in snapshot),
+            b"".join(line(event) for event in live),
         )

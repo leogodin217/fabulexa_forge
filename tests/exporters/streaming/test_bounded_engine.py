@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import dataclasses
 import gc
-import re
 import tracemalloc
 from functools import partial
 from itertools import zip_longest
@@ -50,6 +49,13 @@ from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.playback.stream import open_stream_playback
 from fabulexa_forge.reader.emit import open_emit
 
+from ._engine_spies import (
+    Batches,
+    CountingEmit,
+    add_row_count,
+    plan_operators,
+    repeat_defect,
+)
 from ._golden_scenarios import (
     SCENARIOS,
     build_golden_emit,
@@ -58,20 +64,16 @@ from ._golden_scenarios import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator
+    from collections.abc import Iterator
     from pathlib import Path
 
     import duckdb
-    import pyarrow
 
     from fabulexa_forge.errors import ExportError
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.streaming.types import StreamEvent
     from fabulexa_forge.playback.stream import StreamPlayback
     from fabulexa_forge.reader.emit import Emit
-
-_Row = tuple[object, ...]
-_Batches = list[list[_Row]]
 
 _SECOND = 1_000_000_000
 
@@ -87,9 +89,6 @@ _REPEAT_CHECK = 'SELECT count(*) - count(DISTINCT "record_id")'
 
 _AFTER_IMAGE_TAIL = "NULLS FIRST"
 """Present in a stream query's ORDER BY only when it carries the after-image tail."""
-
-_PLAN_OPERATOR = re.compile(r"│\s*([A-Z][A-Z_]+)\s*│")
-"""An operator name in DuckDB's boxed EXPLAIN rendering."""
 
 _BUILD_IDENTITY_INDEX = engine.build_elected_identity_index
 
@@ -208,53 +207,7 @@ streams:
 """A `where` value outside `engine__queue.serves`' declared domain (bay)."""
 
 
-class CountingEmit:
-    """Delegates to an open emit, recording every statement run through its
-    three query surfaces and, per batched answer, every batch it read."""
-
-    def __init__(self, emit: Emit) -> None:
-        self.inner = emit
-        self.statements: list[tuple[str, str]] = []
-        self.answers: list[_Batches] = []
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(self.inner, name)
-
-    def query(self, sql: str, parameters: tuple[object, ...]) -> list[_Row]:
-        self.statements.append(("query", sql))
-        return self.inner.query(sql, parameters)
-
-    def query_arrow(self, sql: str, parameters: tuple[object, ...]) -> pyarrow.Table:
-        self.statements.append(("query_arrow", sql))
-        return self.inner.query_arrow(sql, parameters)
-
-    def query_batches(
-        self, sql: str, parameters: tuple[object, ...], batch_rows: int
-    ) -> Iterator[list[_Row]]:
-        self.statements.append(("query_batches", sql))
-        answer: _Batches = []
-        self.answers.append(answer)
-        batches = self.inner.query_batches(sql, parameters, batch_rows)
-        return _recorded(cast("Generator[list[_Row], None, None]", batches), answer)
-
-    def sql_of(self, surface: str) -> list[str]:
-        """Every statement run through `surface`, in run order."""
-        return [sql for name, sql in self.statements if name == surface]
-
-
-def _recorded(
-    batches: Generator[list[_Row], None, None], into: _Batches
-) -> Generator[list[_Row], None, None]:
-    """Yield `batches`, appending each to `into`; closing closes `batches`."""
-    try:
-        for batch in batches:
-            into.append(batch)
-            yield batch
-    finally:
-        batches.close()
-
-
-def _rows_after_end_batch(answer: _Batches, end: int) -> int | None:
+def _rows_after_end_batch(answer: Batches, end: int) -> int | None:
     """Rows an answer read after the first batch holding a row at or past
     `end`; None when no batch holds one."""
     for index, batch in enumerate(answer):
@@ -279,39 +232,6 @@ def _identity_index_off_counter(
 def _always_repeats(emit: Emit, fork_path: str, kind: str) -> bool:
     """`_kind_records_repeat` replaced: every kind stream carries the tail."""
     return True
-
-
-def _repeat_row(
-    conn: duckdb.DuckDBPyConnection, table: str, record_id: str, replace: str
-) -> None:
-    """Append a copy of `record_id`'s row to `table`, `replace` applied."""
-    conn.execute(
-        f'INSERT INTO "{table}" SELECT * {replace} FROM "{table}"'
-        ' WHERE "record_id" = ?',
-        [record_id],
-    )
-
-
-def _add_row_count(
-    sidecar: dict[str, object], table: str, added: int
-) -> dict[str, object]:
-    """The sidecar with `table`'s row count raised by the `added` rows a
-    database step writes."""
-    for entry in cast("list[dict[str, object]]", sidecar["tables"]):
-        if entry["name"] == table:
-            entry["rows"] = cast(int, entry["rows"]) + added
-    return sidecar
-
-
-def _repeat_defect(table: str, record_id: str, replace: str) -> Defect:
-    """The recipe world with `record_id`'s row of `table` repeated."""
-    return Defect(
-        name=f"repeated {record_id}",
-        sidecar=partial(_add_row_count, table=table, added=1),
-        database=partial(
-            _repeat_row, table=table, record_id=record_id, replace=replace
-        ),
-    )
 
 
 def _config(text: str) -> StreamConfig:
@@ -416,7 +336,7 @@ def _write_item_tape(dest: Path, events: int) -> Path:
         ],
         defect=Defect(
             name=f"{events} item records",
-            sidecar=partial(_add_row_count, table="records__item", added=events),
+            sidecar=partial(add_row_count, table="records__item", added=events),
             database=partial(_insert_items, events=events),
         ),
     )
@@ -455,7 +375,7 @@ def recipe_emit(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def staff_repeat_emit(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Claim 7's emit: s001 repeated, the copy's name upper-cased."""
     dest = tmp_path_factory.mktemp("staff_repeat")
-    defect = _repeat_defect(
+    defect = repeat_defect(
         "records__staff",
         _REPEATED_STAFF,
         'REPLACE (upper("prop__name") AS "prop__name")',
@@ -468,7 +388,7 @@ def staff_repeat_emit(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def team_repeat_emit(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The recipe world with team t001 repeated verbatim."""
     dest = tmp_path_factory.mktemp("team_repeat")
-    build_recipe_emit(dest, _repeat_defect("records__team", _REPEATED_TEAM, ""))
+    build_recipe_emit(dest, repeat_defect("records__team", _REPEATED_TEAM, ""))
     return dest
 
 
@@ -628,8 +548,7 @@ def test_every_stream_query_sorts_once(plant_emit: Path, scenario: str) -> None:
     queries = _stream_queries(plant_emit, scenario_config(scenario))
     with open_emit(plant_emit) as emit:
         for sql in queries:
-            plan = "\n".join(str(row[1]) for row in emit.query(f"EXPLAIN {sql}", ()))
-            assert _PLAN_OPERATOR.findall(plan).count("ORDER_BY") == 1, sql
+            assert plan_operators(emit, sql).count("ORDER_BY") == 1, sql
 
 
 def test_recipe_world_order_keys_carry_no_tail(recipe_emit: Path) -> None:

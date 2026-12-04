@@ -2,7 +2,7 @@ sprint: bounded-stream-engine
 parent_branch: base-format-15
 baseline_sha: 10baccf17f5cbee59affbcc80081ca9d12924998
 started: 2026-12-04
-current_phase: 4
+current_phase: 5
 capabilities:
   - reader: [batched read surface (Emit.query_batches), DuckDB memory limit and spill directory]
   - derivations: [fold builders' required ordered keyword]
@@ -87,7 +87,7 @@ phases:
           - "tests/exporters/streaming/test_bounded_engine.py"
           - "tests/exporters/streaming/test_golden_output.py"
   4:
-    status: pending
+    status: complete
     name: "The seek snapshot in SQL and the file sink that writes as it goes"
     demo: "docs/sprints/bounded-stream-engine/demos/phase_4_snapshot_and_sink.py"
     gate: "uv run pytest tests/exporters/streaming tests/playback tests/test_cli_stream.py -q  # ~1 min"

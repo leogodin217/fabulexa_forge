@@ -138,6 +138,12 @@ _AFTER_IMAGE_START = 4
 # phase's liveness flag.
 _IDX_STATE_ACTIVE = 2
 
+#: The live phase's per-stream order key (Decision 5) and the seek
+#: snapshot's (Decision 8), as fold column indices; the after-image tail
+#: follows either when composed.
+_STREAM_ORDER_KEY = (_IDX_EVENT_SIM_TIME, _IDX_EVENT_CLASS, _IDX_RECORD_ID)
+_SNAPSHOT_ORDER_KEY = (_IDX_RECORD_ID,)
+
 _BATCH_ROWS = 8192
 """Rows per batch for every engine read through Emit.query_batches. An internal
 constant, not a knob: output does not depend on it (Claim 6). Tests patch it."""
@@ -1161,8 +1167,8 @@ def _kind_records_repeat(emit: "Emit", fork_path: str, kind: str) -> bool:
     return cast(int, rows[0][0]) > 0
 
 
-def _selection_semi_join_sql(selection_sql: str | None) -> str:
-    """The WHERE clause composing a stream's selection spine as a semi-join.
+def _selection_predicates(selection_sql: str | None) -> tuple[str, ...]:
+    """The predicate composing a stream's selection spine as a semi-join.
 
     Addresses the fold relation through `_STREAM_FOLD_ALIAS`. Semi-join
     semantics remove rows and never multiply them, even where a spine
@@ -1173,38 +1179,39 @@ def _selection_semi_join_sql(selection_sql: str | None) -> str:
             stream declares no `where`.
 
     Returns:
-        ` WHERE "<alias>"."record_id" IN (<spine>)`, or the empty string
-        when `selection_sql` is None (no semi-join is composed).
+        (`"<alias>"."record_id" IN (<spine>)`,), or () when `selection_sql`
+        is None (no semi-join is composed).
     """
     if selection_sql is None:
-        return ""
-    return f' WHERE "{_STREAM_FOLD_ALIAS}"."record_id" IN ({selection_sql})'
+        return ()
+    return (f'"{_STREAM_FOLD_ALIAS}"."record_id" IN ({selection_sql})',)
 
 
-def _stream_order_by_sql(col_names: "Sequence[str]", after_image_tail: bool) -> str:
-    """A stream query's ORDER BY list, over the fold's pre-render values.
+def _stream_order_by_sql(
+    col_names: "Sequence[str]",
+    key_indices: "Sequence[int]",
+    after_image_tail: bool,
+) -> str:
+    """A fold query's ORDER BY list, over the fold's pre-render values.
 
-    The stream's order key (Decision 5): (event_sim_time, event_class,
-    record_id), then, when `after_image_tail`, each after-image column in
-    fold column order compared as VARCHAR, NULLS FIRST. A kind stream takes
-    the tail only when its records table repeats a record_id (Decision
-    28.2); a membership stream always does — its fold's own key, field tail
+    The fold columns at `key_indices`, then, when `after_image_tail`, each
+    after-image column in fold column order compared as VARCHAR, NULLS
+    FIRST (Decisions 5, 8). The live phase's key is `_STREAM_ORDER_KEY`,
+    the seek snapshot's `_SNAPSHOT_ORDER_KEY`. A kind query takes the tail
+    only when its records table repeats a record_id (Decision 28.2); a
+    membership stream always does — its fold's own key, field tail
     included.
 
     Args:
         col_names: The fold row's column names, in emission order.
+        key_indices: The order key's leading fold column indices.
         after_image_tail: Whether the key carries the after-image tail.
 
     Returns:
         The comma-separated ORDER BY terms, each qualified by
         `_STREAM_FOLD_ALIAS`.
     """
-    key_columns = (
-        col_names[_IDX_EVENT_SIM_TIME],
-        col_names[_IDX_EVENT_CLASS],
-        col_names[_IDX_RECORD_ID],
-    )
-    terms = [f'"{_STREAM_FOLD_ALIAS}"."{name}"' for name in key_columns]
+    terms = [f'"{_STREAM_FOLD_ALIAS}"."{col_names[i]}"' for i in key_indices]
     if after_image_tail:
         terms.extend(
             f'CAST("{_STREAM_FOLD_ALIAS}"."{name}" AS VARCHAR) NULLS FIRST'
@@ -1278,6 +1285,46 @@ def _render_select_list(
     return ", ".join(select_parts)
 
 
+def _compose_fold_query(
+    fold_sql: str,
+    col_names: "Sequence[str]",
+    render: "Mapping[str, StreamRenderElection] | None",
+    prefix: str,
+    stream_name: str,
+    anchor: "EffectiveAnchor | None",
+    predicates: "Sequence[str]",
+    order_by: str,
+) -> str:
+    """Wrap a fold in a stream's render, filters and order, at one SELECT.
+
+    The shared shape of the live phase's per-stream query and the seek
+    snapshot's per-stream query: the fold (built with ordered=False) under
+    `_STREAM_FOLD_ALIAS`, the render elections as the select list
+    (`_render_select_list`), the predicates ANDed into one WHERE, and the
+    ORDER BY at the outermost SELECT — so the fold is sorted exactly once.
+
+    Args:
+        fold_sql: The fold's own SELECT, without its ORDER BY.
+        col_names: The fold row's column names, in emission order.
+        render: The stream's resolved render map, or None/empty.
+        prefix: The after-image column prefix a render key addresses.
+        stream_name: The declaring stream's name, for guard attribution.
+        anchor: The resolved effective anchor, or None.
+        predicates: Row filters over the fold's columns; none composes no
+            WHERE.
+        order_by: The ORDER BY terms (`_stream_order_by_sql`).
+
+    Returns:
+        The single SELECT.
+    """
+    select_list = _render_select_list(col_names, render, prefix, stream_name, anchor)
+    where = f" WHERE {' AND '.join(predicates)}" if predicates else ""
+    return (
+        f'SELECT {select_list} FROM ({fold_sql}) AS "{_STREAM_FOLD_ALIAS}"'
+        f"{where} ORDER BY {order_by}"
+    )
+
+
 def _compose_stream_query(
     fold_sql: str,
     col_names: "Sequence[str]",
@@ -1292,10 +1339,10 @@ def _compose_stream_query(
 
     Built in this order: the stream's fold (the caller builds it with
     ordered=False); its render elections (`_render_select_list`); its
-    selection as `record_id IN (spine)` (`_selection_semi_join_sql`); an
-    ORDER BY of the stream's order key (`_stream_order_by_sql`) at the
-    outermost SELECT, over the fold's values before rendering — so the
-    stream is sorted exactly once.
+    selection as `record_id IN (spine)` (`_selection_predicates`); an
+    ORDER BY of the stream's order key `_STREAM_ORDER_KEY`
+    (`_stream_order_by_sql`) at the outermost SELECT, over the fold's
+    values before rendering — so the stream is sorted exactly once.
 
     Args:
         fold_sql: The fold's own SELECT, without its ORDER BY.
@@ -1310,13 +1357,81 @@ def _compose_stream_query(
     Returns:
         The stream's single SELECT.
     """
-    select_list = _render_select_list(col_names, render, prefix, stream_name, anchor)
-    semi_join = _selection_semi_join_sql(selection_sql)
-    order_by = _stream_order_by_sql(col_names, after_image_tail)
-    return (
-        f'SELECT {select_list} FROM ({fold_sql}) AS "{_STREAM_FOLD_ALIAS}"'
-        f"{semi_join} ORDER BY {order_by}"
+    return _compose_fold_query(
+        fold_sql,
+        col_names,
+        render,
+        prefix,
+        stream_name,
+        anchor,
+        _selection_predicates(selection_sql),
+        _stream_order_by_sql(col_names, _STREAM_ORDER_KEY, after_image_tail),
     )
+
+
+def _compose_snapshot_query(
+    state_sql: str,
+    col_names: "Sequence[str]",
+    render: "Mapping[str, StreamRenderElection] | None",
+    stream_name: str,
+    anchor: "EffectiveAnchor | None",
+    selection_sql: str | None,
+    after_image_tail: bool,
+) -> str:
+    """Compose one kind stream's seek-snapshot query (Decision 8).
+
+    The state-at fold at horizon T + 1 (the caller builds it with
+    ordered=False), wrapped by the stream's render elections exactly as the
+    live fold's are, filtered to the rows active at T and to `record_id IN
+    (spine)`, ordered by `_SNAPSHOT_ORDER_KEY` (record_id) and, when
+    `after_image_tail`, each after-image column in fold column order as
+    VARCHAR NULLS FIRST — so the 'r' image renders as a 'c'/'u' image does
+    and the snapshot is sorted exactly once.
+
+    Args:
+        state_sql: The state-at fold's SELECT, without its ORDER BY.
+        col_names: The state-at row's column names (STATE_AT_COLUMNS, then
+            the after-image columns).
+        render: The stream's resolved render map, or None/empty.
+        stream_name: The declaring stream's name, for guard attribution.
+        anchor: The resolved effective anchor, or None.
+        selection_sql: The stream's selection-spine SELECT, or None.
+        after_image_tail: Whether the order key carries the after-image tail.
+
+    Returns:
+        The snapshot's single SELECT for this stream.
+    """
+    active = f'"{_STREAM_FOLD_ALIAS}"."{col_names[_IDX_STATE_ACTIVE]}"'
+    return _compose_fold_query(
+        state_sql,
+        col_names,
+        render,
+        "prop__",
+        stream_name,
+        anchor,
+        (active, *_selection_predicates(selection_sql)),
+        _stream_order_by_sql(col_names, _SNAPSHOT_ORDER_KEY, after_image_tail),
+    )
+
+
+def _iter_query_rows(
+    emit: "Emit", sql: str
+) -> "Generator[tuple[object, ...], None, None]":
+    """Read one engine query's rows in batches, in its result order.
+
+    The query runs through Emit.query_batches at `_BATCH_ROWS`, on the
+    cursor this generator alone holds: nothing executes before the first
+    pull, and closing the generator releases the cursor.
+
+    Args:
+        emit: The open emit.
+        sql: A composed stream or snapshot query.
+
+    Yields:
+        Each row, in the query's result order.
+    """
+    for batch in emit.query_batches(sql, (), _BATCH_ROWS):
+        yield from batch
 
 
 def _iter_keyed_stream_rows(
@@ -1327,10 +1442,9 @@ def _iter_keyed_stream_rows(
     The canonical total order is (event_sim_time, event_class, stream_name,
     record_id) — the source-identity component is the declared stream name
     (design doc § Merge order): unique by the stream_names_unique validator,
-    so the inter-stream tiebreak stays deterministic. The query runs through
-    Emit.query_batches at `_BATCH_ROWS`, on the cursor this generator alone
-    holds: nothing executes before the first pull, and closing the
-    generator releases the cursor.
+    so the inter-stream tiebreak stays deterministic. Reads through
+    `_iter_query_rows`: nothing executes before the first pull, and closing
+    the generator releases the cursor.
 
     Args:
         emit: The open emit.
@@ -1340,15 +1454,14 @@ def _iter_keyed_stream_rows(
     Yields:
         (merge_key, row, stream_name), in the query's result order.
     """
-    for batch in emit.query_batches(sql, (), _BATCH_ROWS):
-        for row in batch:
-            merge_key = (
-                cast(int, row[_IDX_EVENT_SIM_TIME]),
-                cast(int, row[_IDX_EVENT_CLASS]),
-                stream_name,
-                cast(str, row[_IDX_RECORD_ID]),
-            )
-            yield (merge_key, row, stream_name)
+    for row in _iter_query_rows(emit, sql):
+        merge_key = (
+            cast(int, row[_IDX_EVENT_SIM_TIME]),
+            cast(int, row[_IDX_EVENT_CLASS]),
+            stream_name,
+            cast(str, row[_IDX_RECORD_ID]),
+        )
+        yield (merge_key, row, stream_name)
 
 
 def _merge_stream_rows(
@@ -1866,22 +1979,28 @@ def _iter_kind_snapshot_events(
     resolution: StreamResolution,
     at_sim_time: int,
 ) -> Iterator[StreamEvent]:
-    """Materialize the seek snapshot phase for content='state-changes'.
+    """Read the seek snapshot phase for content='state-changes', lazily.
 
     One 'r' event per record live at T (created_sim_time <= T, not
     deactivated at any instant <= T — compaction semantics) per covering
-    stream, ordered (stream_name ASC, record_id ASC). Reconstructs each
-    live record's after-image via the state-at fold (`build_state_at_sql`)
-    at the exclusive horizon T + 1 — which renders T's own creation,
-    history, and deactivation points inclusive — then runs the same
+    stream, ordered (stream_name ASC, record_id ASC). Per stream, in
+    stream-name order, one query (`_compose_snapshot_query`): the state-at
+    fold (`build_state_at_sql`, ordered=False) at the exclusive horizon
+    T + 1 — which renders T's own creation, history, and deactivation
+    points inclusive — wrapped by the stream's render elections, filtered
+    in SQL to the rows active at T and to the selection spine, ordered by
+    record_id (the after-image tail only when `_kind_records_repeat`), read
+    through Emit.query_batches. Each row then runs the same
     reference-translation / output-column / identity-rendering pipeline a
     'c'/'u' after-image runs, so the image is identical to a same-instant
-    change event's. seq is shared by the whole phase: the count of in-scope
-    events with event_sim_time <= T (0 when the phase precedes every
-    event), read by consuming the engine's own bounded resolved iterator
-    over (None, T + 1) — the same seq-stamping pass, never re-derived.
-    Called only for content='state-changes'; iter_resolved_snapshot_events
-    short-circuits membership-events to empty.
+    change event's, render included (Decision 8). seq is shared by the
+    whole phase: the count of in-scope events with event_sim_time <= T (0
+    when the phase precedes every event), read by draining the engine's
+    own bounded resolved iterator over (None, T + 1) — the same
+    seq-stamping pass, never re-derived — whose cursors are released
+    before the first snapshot row is read. Called only for
+    content='state-changes'; iter_resolved_snapshot_events short-circuits
+    membership-events to empty.
 
     Args:
         emit: The open emit.
@@ -1918,14 +2037,17 @@ def _iter_kind_snapshot_events(
         col_names = list(STATE_AT_COLUMNS) + after_image_cols[1:]
 
         state_sql = build_state_at_sql(
-            sidecar, fork_path, kind, properties, horizon_ns, ordered=True
+            sidecar, fork_path, kind, properties, horizon_ns, ordered=False
         )
-        semi_join = _selection_semi_join_sql(
-            resolution.selection_sql_by_stream[stream.name]
+        sql = _compose_snapshot_query(
+            state_sql,
+            col_names,
+            stream.render,
+            stream.name,
+            anchor,
+            resolution.selection_sql_by_stream[stream.name],
+            _kind_records_repeat(emit, fork_path, kind),
         )
-        sql = f'SELECT * FROM ({state_sql}) AS "{_STREAM_FOLD_ALIAS}"{semi_join}'
-        rows = [row for row in emit.query(sql, ()) if row[_IDX_STATE_ACTIVE]]
-        rows.sort(key=lambda row: str(row[_IDX_RECORD_ID]))
 
         reference_targets = kind_reference_targets(
             sidecar, kind, stream.properties, known_kinds
@@ -1939,7 +2061,7 @@ def _iter_kind_snapshot_events(
         )
         route_table = route_attributes(kind)["route_table"]
 
-        for row in rows:
+        for row in _iter_query_rows(emit, sql):
             record_id = str(row[_IDX_RECORD_ID])
             identity_values = _resolve_row_identity_values(
                 record_id,
@@ -1994,12 +2116,18 @@ def iter_resolved_snapshot_events(
     the whole phase), event_sim_time = T, ts = T rendered under `anchor`,
     and after = the record's full published image at T — the state fold
     over the kind's full tracked + constant property set, projected through
-    the stream's identity projection, properties, renames, vocabulary, and
-    codec exactly as a 'c'/'u' image. Change scope does not narrow the 'r'
-    set or image. membership-events content: yields nothing (an
-    append-only fact log has no per-key state), so the head's seek is
-    content-uniform: chain(this, events(T + 1, end)). Total over any int
-    T (T < 0 selects nothing); the PlaybackError check is the head's.
+    the stream's identity projection, properties, renames, vocabulary,
+    codec and render elections exactly as a 'c'/'u' image (Decision 8).
+    Change scope does not narrow the 'r' set or image. Per stream, in
+    stream-name order, one state-at query at horizon T + 1, filtered in SQL
+    to the rows active at T and to the selection spine, ordered by record_id
+    (then, only when the kind's records table repeats a record_id, each
+    after-image column as VARCHAR NULLS FIRST), read through
+    Emit.query_batches; the `seq` count's cursors are released before the
+    first snapshot row is read. membership-events content: yields nothing
+    (an append-only fact log has no per-key state), so the head's seek is
+    content-uniform: chain(this, events(T + 1, end)). Total over any int T
+    (T < 0 selects nothing); the PlaybackError check is the head's.
     Lazy; no notices.
 
     Args:
@@ -2011,6 +2139,9 @@ def iter_resolved_snapshot_events(
 
     Returns:
         An iterator of 'r' StreamEvents, possibly empty.
+
+    Raises:
+        RunDatabaseError: A query fails, raised from the pull that ran it.
     """
     if config.content == "membership-events":
         return iter(())

@@ -199,22 +199,28 @@ def _write_line_stdout_paced(
     return total_events
 
 
-def _write_line_file_paced(
+def _write_line_file(
     events: "Iterable[StreamEvent]",
     render_value: "Callable[[StreamEvent], bytes]",
     out: Path,
     events_per_topic: dict[str, int],
+    paced: bool,
 ) -> int:
-    """Write rendered lines to per-topic files with lazy open and per-line flush.
+    """Write rendered lines to per-topic files as each event arrives.
 
-    Each topic's handle is opened on first event, kept open across the run, and
-    closed in a finally on completion or abort. A zero-event topic opens no handle.
+    Each topic's handle is opened on its first event, kept open across the
+    run, and closed in a finally on completion or abort; every line is
+    written as its event arrives, so no topic's lines are held in memory
+    (Decision 27). A zero-event topic opens no handle (its empty file is the
+    driver's). Paced delivery flushes each line; unpaced delivery skips only
+    that flush.
 
     Args:
         events: The ordered events to write.
         render_value: Per-event unframed message-body bytes.
         out: The output directory for topic files.
         events_per_topic: Mutable dict updated with per-topic counts.
+        paced: True to flush each line as written.
 
     Returns:
         Total events written.
@@ -229,7 +235,8 @@ def _write_line_file_paced(
             if topic not in handles:
                 handles[topic] = open(out / f"{topic}.jsonl", "wb")  # noqa: WPS515
             handles[topic].write(render_value(event) + b"\n")
-            handles[topic].flush()
+            if paced:
+                handles[topic].flush()
             events_per_topic[topic] = events_per_topic.get(topic, 0) + 1
             total_events += 1
     finally:
@@ -267,7 +274,8 @@ def write_line_stream(
         topic_set: Ordered topic set for initializing zero-count entries;
             provided by the driver from build_topic_set.
         paced: True to flush each line as written (incremental delivery); False for
-            buffered/at-close delivery. Byte output is identical across modes.
+            unflushed delivery. Either way the file sink writes each line as its
+            event arrives. Byte output is identical across modes.
 
     Returns:
         The StreamOutcome (total and per-topic counts).
@@ -300,21 +308,9 @@ def write_line_stream(
                 total_events += 1
     else:
         assert out is not None
-        if paced:
-            total_events = _write_line_file_paced(
-                events, render_value, out, events_per_topic
-            )
-        else:
-            buffers: dict[str, list[bytes]] = {}
-            for event in events:
-                topic = event.topic
-                buffers.setdefault(topic, []).append(render_value(event) + b"\n")
-                events_per_topic[topic] = events_per_topic.get(topic, 0) + 1
-                total_events += 1
-
-            for topic, lines in buffers.items():
-                file_path = out / f"{topic}.jsonl"
-                file_path.write_bytes(b"".join(lines))
+        total_events = _write_line_file(
+            events, render_value, out, events_per_topic, paced
+        )
 
     return StreamOutcome(
         total_events=total_events,

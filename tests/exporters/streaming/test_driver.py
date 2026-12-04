@@ -729,7 +729,7 @@ class TestWriteLineStreamPacedAbort:
     ) -> None:
         """An exception mid-stream closes every per-topic handle (finally cleanup).
 
-        Covers _write_line_file_paced's ``finally: for handle in
+        Covers _write_line_file's ``finally: for handle in
         handles.values(): handle.close()`` abort path: when the event source
         raises mid-run (e.g. the pacer's clock fails), the exception propagates
         AND every lazily-opened per-topic handle is closed — no leaked open
