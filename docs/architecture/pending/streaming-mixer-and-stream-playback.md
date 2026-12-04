@@ -141,10 +141,14 @@ streams:
   fixed-size row batches. Each call reads from its own cursor on the emit's database, so
   several answers can be read at once and the emit's own connection stays free for
   ordinary queries. The cursor is released when the answer is exhausted or closed. Rows
-  and values are exactly what the row-tuple `query` returns.
+  and values are exactly what the row-tuple `query` returns. `open_emit` also sets a
+  DuckDB memory limit (default 1 GiB) and a spill directory on every connection, each
+  with an environment override beside the thread cap. This affects every mode
+  (Decision 28).
 - **Streaming engine.** Each stream is read through the batched surface and merged
-  lazily. The stream's query carries its own total order: today's key, extended for kind
-  streams by every after-image column so that ties are only between identical rows.
+  lazily. The stream's query carries its own total order, sorted once: today's key,
+  extended by every after-image column only for a kind whose records table repeats a
+  `record_id`, so that ties are only between identical rows (Decision 28).
   `where` selection is a semi-join against the selection-spine relation; the engine no
   longer holds a materialized id set, and the eager pass no longer reads rows. A bounded
   ask stops at `end`. The seek snapshot phase is filtered, selected and ordered in SQL
@@ -182,9 +186,12 @@ streams:
   open-time change: open no longer reads the emit's rows, so it becomes sidecar-only
   like tier 1's open, and a database error in a `where` selection's read surfaces at the
   first pull instead of at open (Decision 6).
-- **Derivations.** No change to the row-state-events or membership-events folds or their
-  order. The row-state-events tests move to conformant emits with their creation seeds
-  written as scenario data.
+- **Derivations.** The row-state-events, membership-events and state-at builders take a
+  required `ordered` keyword. `ordered=True` is today's statement text byte for byte,
+  and every non-streaming caller passes it. `ordered=False` drops the trailing
+  `ORDER BY`, for streaming's outer order (Decision 28). The folds' columns, rows and
+  cardinality do not change. The row-state-events tests move to conformant emits with
+  their creation seeds written as scenario data.
 - **Recipes.** The seven format-13 stream recipes are rewritten over the bed world
   (Decision 20). `stream-where` keeps its story and moves to base column names; the
   rewritten `custom-stream-name` and `membership-owner-where` are written with them.
@@ -199,8 +206,9 @@ streams:
   image under a `render` map now rendering as its `c`/`u` image does (Decision 8), and,
   on a corrupted emit only, through the now-deterministic order of repeated events
   (Decisions 5 and 8). The file sink's bytes are unchanged (Decision 27).
-- The folds: row-state-events and membership-events keep their SQL, columns and order.
-  Source's event log and Doc 7's playback events, which share them, are untouched.
+- The folds' columns, rows and cardinality. Under `ordered=True` (Decision 28) every
+  builder returns today's statement text, so source's event log, Doc 7's playback
+  events and snapshot, and base's renders, which pass it, are byte-identical.
 - Membership streams publish no `join_index`, and same-instant events of one owner keep
   today's field-value order (Decision 14).
 - Engine-written `prop__` columns stay ordinary payload properties (Decision 12).
@@ -327,7 +335,8 @@ process holds on the same database.
 
 **The per-stream query.** For each declared stream, one statement, built in this order:
 
-1. the stream's fold, unchanged;
+1. the stream's fold, built with `ordered=False` so that the stream is sorted once
+   (Decision 28);
 2. its render elections, applied as today at the codec seam;
 3. its `where` selection as a semi-join (Decision 6);
 4. an `ORDER BY` of the stream's order key at the outermost `SELECT`, evaluated over the
@@ -344,7 +353,9 @@ it where the rows leave.
 | membership (`membership-events`) | `event_sim_time`, `event_class`, `record_id`, then each selected field column in element-schema order, compared as `VARCHAR`, `NULLS FIRST` (a reference field by its kind, then its id). This is the fold's key today, unchanged |
 
 On a conformant emit a kind fold never ties on `(event_sim_time, event_class,
-record_id)`, so the added tail is never reached and the order is today's.
+record_id)`, so the added tail is never reached and the order is today's. Decision 28
+narrows the kind row: the tail is composed only for a kind whose records table repeats a
+`record_id`, the only source of such ties.
 
 On a corrupted emit a duplicated records row repeats that record's events. The fold's
 cardinality is the derivations layer's, and this doc leaves it alone. The probe pass
@@ -395,8 +406,9 @@ tape.
 **Decision 8: the seek snapshot phase reads in batches, filtered and ordered in SQL.**
 For each covering stream, in stream-name order, the phase makes one state-at query at
 horizon `T + 1`. The query keeps only the rows active at `T`, applies the stream's
-selection semi-join, orders by `record_id` and then by Decision 5's tail (each
-after-image column in fold column order, as `VARCHAR`, `NULLS FIRST`), and is read
+selection semi-join, orders by `record_id` (and then, only for a kind whose records
+table repeats a `record_id`, by Decision 5's tail: each after-image column in fold
+column order, as `VARCHAR`, `NULLS FIRST`; Decision 28), and is read
 through `query_batches`. DuckDB compares `VARCHAR` bytewise, and UTF-8 byte order is
 code-point order, so on a conformant emit (one live row per `record_id`) this is the
 order today's Python sort of the id strings gives. On a corrupted emit with a repeated
@@ -433,14 +445,14 @@ them. The real-emit check runs with the `init` proposal's `keys` block, which el
 |---|---|
 | Python, per live stream | one batch of fold rows, plus one merge-heap entry |
 | Python, per kind elected off `record_id` | one identity index (records-proportional, Decision 9) |
-| DuckDB, per live stream query | its sort state, columnar, under DuckDB's buffer manager |
+| DuckDB, per live stream query | its sort state, columnar, under DuckDB's buffer manager, spilled past the connection's memory limit (Decision 28) |
 | The mixer | the events between each topic's release edge and the frontier (Decision 11) |
 | Stream playback, the driver, the pacer, the sinks | one event at a time (nothing buffers a tape; the unpaced file sink changes to write as it goes, Decision 27) |
 
 `batch_rows` is an internal constant fixed by the engine, not a config knob. Output does
 not depend on it (Claim 6).
 
-**Decision 10: no DuckDB memory limit is designed in now.** DuckDB's sort state for the
+**Decision 10: no DuckDB memory limit is designed in now (superseded by Decision 28).** DuckDB's sort state for the
 live streams is the remaining cost. If any peak is over 4 GiB, the remedy is a design-level
 change that goes to control with the measurement: a memory limit with spill on the emit
 connection, an environment setting like the thread cap. Reason: working before fast; the
@@ -476,6 +488,79 @@ Decisions 3 to 8.
 Today's engine alone is under 4 GiB on this proposal. The triage's breach came from the
 file sink holding the tape (Decision 27). Batching bounds memory only together with a
 DuckDB memory limit, and only if the per-stream sort stays narrow.
+
+**Decision 28: one sort per stream, the tail only where a record repeats, and a DuckDB
+memory limit with spill (control's ruling on the measurement above).** This supersedes
+three earlier statements:
+
+- Decision 3's per-stream query, which kept "the stream's fold, unchanged";
+- Decision 5's and Decision 8's unconditional tail;
+- Decision 10's "no DuckDB memory limit".
+
+The rest of Decisions 3, 5, 8 and 10 stands.
+
+1. **The fold builders take an explicit ordering option.** `build_row_state_events_sql`,
+   `build_membership_events_sql` and `build_state_at_sql` gain a required keyword
+   `ordered: bool`, so every caller states its choice.
+   - `ordered=True` returns today's statement text byte for byte, its trailing `ORDER BY`
+     included. Source's event log, playback's events and snapshot, base's renders and
+     the derivations tests pass `True` and are unchanged.
+   - `ordered=False` returns the same statement without its trailing `ORDER BY`. It is
+     for a caller that imposes the order at its own outermost `SELECT`: only streaming's
+     per-stream query and seek snapshot.
+   - So each stream is sorted once. `EXPLAIN` shows one `ORDER_BY` per stream query,
+     where the first draft had two.
+2. **The tail only where a record repeats.** When the engine composes a kind stream's
+   query, at the first pull, it reads
+   `SELECT count(*) - count(DISTINCT record_id) FROM records__<kind> WHERE fork_path = ?`
+   through `Emit.query`. This is one row, about 20 ms on security-logs' 438,499
+   decisions.
+   - When the count is 0, the order key is `(event_sim_time, event_class, record_id)`
+     for the live phase and `record_id` for the seek snapshot. That order is already
+     total: a conformant kind fold never ties on it.
+   - When it is positive, Decision 5's tail follows: each after-image column as
+     `VARCHAR`, `NULLS FIRST`.
+   - Ties need a repeated `record_id`, because `u` events are `DISTINCT (record_id,
+     sim_time)`. So the conditional tail keeps Decision 5's determinism on every emit,
+     and costs nothing on a conformant one.
+   - A membership stream's order key is unchanged: the membership fold's own key, field
+     tail included, now stated once at the outermost `SELECT`.
+   - The check reads the emit at the first pull, not at open, so opening a head stays
+     sidecar-only (Claim 9).
+3. **A DuckDB memory limit with spill, on every emit connection.** `open_emit` passes
+   both settings in the connect config, beside `threads`, so they cover every mode and
+   every cursor.
+   - **`memory_limit`**: `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` if set, otherwise **1 GiB**.
+     The value is a DuckDB size string. Anything DuckDB refuses raises
+     `RuntimeEnvironmentError` at open, as a bad thread count does.
+   - **`temp_directory`** (the spill directory):
+     `FABULEXA_FORGE_DUCKDB_TEMP_DIR` if set, otherwise one directory per process,
+     created on the process's first open as `<system temp>/fabulexa-forge-duckdb-<pid>`
+     and removed when the process exits. Never next to the emit, whose directory may be
+     read-only and is the author's.
+   - **Both values are fixed for the life of a process.** DuckDB refuses a second
+     connection to one database with a different configuration (`ConnectionException`,
+     probe pass), and refuses to move a spill directory that has been used.
+   - **When a query cannot spill within the limit**, it fails with DuckDB's
+     `Out of Memory Error`, surfaced as today's `RunDatabaseError`. The reader appends
+     one sentence naming `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT`.
+   - **Output does not depend on the limit.** Spilling changes where sort state lives,
+     not the result.
+   - Default 1 GiB, because under it the probe's streaming run peaked at 2.30 GB RSS in
+     the same wall time, leaving about 1.7 GiB of the bound for Python's side: the
+     identity indexes, one batch per stream, rendering. Under 2 GB the first-draft
+     design peaked at 3.87 GiB, with no headroom left.
+
+Reasons:
+
+- One sort and a narrow key are what let DuckDB spill. The first draft could not finish
+  under 1 GB.
+- The explicit option keeps every other caller's statement identical by construction.
+  Each caller states its choice, so nothing changes by default.
+- The limit is an environment setting like the thread cap, and output does not depend
+  on it.
+- The real-emit check re-measures every mode under it, because the limit applies to
+  every mode.
 
 ### How stream playback and the mixer inherit the bound
 
@@ -841,7 +926,7 @@ Same emit, same config and same code give identical output. This doc strengthens
 
 **Decision 24: the cut and the check.** Three sprints, as the triage proposed:
 
-1. **Bounded engine, mixer feed and file sink** (Decisions 3 to 11 and 25 to 27): the identical-output tests
+1. **Bounded engine, mixer feed and file sink** (Decisions 3 to 11 and 25 to 28): the identical-output tests
    first, then the change. At acceptance, the security-logs `init` proposal's streamed
    JSONL is byte-identical (sha256) to the pre-change engine's output, and its peak and
    the `host` stream's peak are re-measured under the bound.
@@ -900,10 +985,16 @@ It must show:
    - its released `seq` order per topic equals the engine's;
    - a second run with one topic muted for the first half of the tape releases the same
      events once unmuted.
-9. **Peak memory.** The peak RSS (`/usr/bin/time -v`) of every invocation is reported in
-   GiB, including the `host` stream alone and items 7 and 8. Every peak must be under
-   4 GiB; a peak over it is a defect fixed before the fold, or brought to control under
-   Decision 10.
+9. **Peak memory, every mode.** The DuckDB memory limit applies to every mode
+   (Decision 28), so the check re-measures every mode under the default limit, not just
+   streaming. On both emits it runs `export` with the dimensional and source `init`
+   proposals and with `mode: base`, in addition to the streaming configs above. The
+   peak RSS (`/usr/bin/time -v`) of every invocation is reported in GiB, including the
+   `host` stream alone and items 7 and 8. Each report also records the host's THP
+   setting as it stands (`/sys/kernel/mm/transparent_hugepage/enabled`; `always` at the
+   probe pass), taken as the host has it, not changed. Every invocation must exit 0 and
+   peak under 4 GiB. A failure under the limit or a peak over the bound is brought to
+   control with the measurement.
 10. **Profile.** Each topic's counts and a sample of after-images read sensibly for the
     domain:
     - lifecycle states are declared states;
@@ -1072,6 +1163,57 @@ def query_batches(
     """
 ```
 
+`open_emit` gains two environment settings beside `FABULEXA_FORGE_DUCKDB_THREADS`, both
+passed in the DuckDB connect config (Decision 28):
+
+| Variable | Default | Invalid value |
+|---|---|---|
+| `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` | `1GiB` | DuckDB refuses the size string: `RuntimeEnvironmentError` |
+| `FABULEXA_FORGE_DUCKDB_TEMP_DIR` | `<tempfile.gettempdir()>/fabulexa-forge-duckdb-<pid>`, created on the process's first open, removed at process exit | not creatable: `RuntimeEnvironmentError` |
+
+A `RunDatabaseError` raised for DuckDB's `Out of Memory Error` names
+`FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT`.
+
+### Functions: derivations
+
+```python
+def build_row_state_events_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    properties: frozenset[str],
+    change_scope: frozenset[str],
+    *,
+    ordered: bool,
+) -> str: ...
+
+def build_membership_events_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    owner_kind: str,
+    property_name: str,
+    fields: "Sequence[str]",
+    *,
+    ordered: bool,
+) -> str: ...
+
+def build_state_at_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    properties: frozenset[str],
+    horizon_ns: int,
+    *,
+    ordered: bool,
+) -> str: ...
+```
+
+Each docstring gains one `Args` entry: "`ordered`: True returns the statement with its
+declared `ORDER BY`, byte-identical to the builder's text before this option existed;
+False returns the same statement without its trailing `ORDER BY`, for a caller that
+states the order at its own outermost `SELECT`. Required: every caller states it." The
+row and column contracts are otherwise unchanged.
+
 ### Runtime types: streaming
 
 ```python
@@ -1188,8 +1330,9 @@ def iter_resolved_snapshot_events(
     state-changes content: per stream, in stream-name order, the state-at
     relation at horizon T + 1, its render elections applied as on the live
     fold, filtered in SQL to rows active at T and to the
-    stream's selection, ordered by record_id then by each after-image column
-    in fold column order (as VARCHAR, NULLS FIRST), read through
+    stream's selection, ordered by record_id (then, for a kind whose
+    records table repeats a record_id, by each after-image column in fold
+    column order, as VARCHAR, NULLS FIRST), read through
     `Emit.query_batches`. Each 'r' carries seq = N (the in-scope events with
     event_sim_time <= T, counted by the engine's bounded iterator to T + 1,
     whose cursors are released before the first snapshot row is read),
@@ -1465,6 +1608,11 @@ None. Consumer-visible changes that remove nothing:
 - On a corrupted emit, the mixer's `ElectedKeyDuplicate` (or a database error) can now
   stop a run mid-way instead of at launch (Decision 26).
 - Stream recipes change their story and names.
+- Every mode's DuckDB work runs under a memory limit (default 1 GiB) and spills to a
+  per-process temp directory. A query that cannot finish within the limit fails with a
+  `RunDatabaseError` that names `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT`, where today it
+  would use more memory. The real-emit check measures every mode under the default
+  (Decision 28).
 
 ## Forward constraints introduced
 
@@ -1474,9 +1622,9 @@ None. Consumer-visible changes that remove nothing:
   row then yields `n²` `c` events and `n` `u` events per instant, against `n` and 1
   without the join (Decision 5). "The injected duplicate, carried" holds only for the
   unjoined shape. The fold is shared with source's event log and Doc 7's playback
-  events, so this doc leaves it alone. *Retirement trigger:* a derivations change that
-  carries each records row once whatever the projection. It is scheduled by control
-  (see the probe pass report).
+  events, so this doc leaves its cardinality alone. *Retirement trigger:* the corrupters
+  port (Doc 6), which carries each records row once whatever the projection
+  ([`corrupters.md`](../corrupters.md) § Forward constraints).
 - **A membership feed orders same-instant events by field values, not by the engine's
   join order.** Source's event log and streaming's membership events both order a
   same-owner, same-instant tie by element values, and neither publishes `join_index`. A
@@ -1504,7 +1652,9 @@ Every rule above that a test or the real-emit check can decide.
 4. A failing statement raises `RunDatabaseError` from the first pull; a pull after the
    emit is closed raises `RunDatabaseError`.
 5. The engine reads no stream through `Emit.query`: each per-stream fold and each
-   snapshot state-at read goes through `query_batches`.
+   snapshot state-at read goes through `query_batches`. Its only `Emit.query` reads at
+   pull time are the identity indexes and Decision 28's one-row repeat check per kind
+   stream.
 6. Streaming output at `batch_rows` 1 equals the output at the engine's batch size, on
    the golden scenarios and on a corrupted emit.
 7. On the recipe world with `staff` row `s001` duplicated by `duplicate_rows` with
@@ -1535,8 +1685,8 @@ Every rule above that a test or the real-emit check can decide.
 13. On security-logs' `init` proposal, sprint 1's JSONL output is byte-identical
     (sha256) to the pre-change engine's. The run's peak and the `host` stream's peak are
     each under 4 GiB (4,194,304 kB), as `/usr/bin/time -v` reports maximum resident set
-    size, under `gate --exclusive` at the default thread cap, with both `--sink stdout`
-    and `--sink file --fast`.
+    size, under `gate --exclusive` at the default thread cap and the default DuckDB
+    memory limit, with both `--sink stdout` and `--sink file --fast`.
 
 **The mixer (§ How stream playback and the mixer inherit the bound)**
 
@@ -1635,8 +1785,10 @@ tables through the reader)**
     Debezium render equals the driver's file output.
 46. The headless mixer releases each topic's events in the engine's order, and the
     muted-then-unmuted run releases the same events.
-47. The check's report lists the peak RSS in GiB of every invocation, the `host` stream
-    alone included, and every peak is under 4 GiB.
+47. The check's report lists the peak RSS in GiB of every invocation under the default
+    DuckDB memory limit, with the host's THP setting. That covers every mode
+    (dimensional, source and base `export`, and streaming) on both emits, the `host`
+    stream alone included. Every invocation exits 0 and every peak is under 4 GiB.
 48. The profile's lifecycle states are declared states, and each `<p>_kind` value is
     among `<p>`'s `references_kinds`. In every after-image, `state__<L>` is `null`
     exactly when `run__<L>` is `"0"`.
@@ -1648,3 +1800,31 @@ tables through the reader)**
     empty file. A test sink that records every write sees each topic's lines written
     before the iterator is exhausted: the first line is written before the second event
     is pulled.
+
+**One sort, conditional tail, memory limit (Decision 28)**
+
+50. For each of `build_row_state_events_sql`, `build_membership_events_sql` and
+    `build_state_at_sql`, the text with `ordered=True` equals the pre-change text,
+    captured as a golden over the recipe world's kinds and collections and the spanning
+    fixture. With `ordered=False` the text is the `ordered=True` text minus its trailing
+    `ORDER BY` clause. Every caller other than streaming passes `ordered=True`, and its
+    suite passes unchanged (ledgered entries stay ledgered):
+    - source's event log: `tests/exporters/source/test_events_render.py`,
+      `test_windowed_event_log.py`, `test_value_election_events.py`;
+    - playback: `tests/playback/test_events.py`, `tests/playback/test_snapshot.py`;
+    - base's renders: `tests/exporters/base/test_renders.py`;
+    - the derivations: `tests/derivations/test_row_state_events.py`,
+      `test_membership_events.py`, `test_state_at.py`, `test_any_kind_pair.py`,
+      `test_as_of_rule.py`.
+51. Each streaming per-stream query and each seek snapshot query has exactly one
+    `ORDER_BY` operator in its `EXPLAIN` plan.
+52. On the recipe world, no kind stream's order key carries an after-image column. On
+    Claim 7's emit, the `staff` stream's key carries the tail and the `patient` stream's
+    does not; output equals the unconditional-tail output on both emits.
+53. `open_emit` sets `memory_limit` to 1 GiB and `temp_directory` to the per-process
+    directory by default, and to the overrides when
+    `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` and `FABULEXA_FORGE_DUCKDB_TEMP_DIR` are set. A
+    cursor reads the same `memory_limit`. Two emits opened on one database in one
+    process both open. An invalid size raises `RuntimeEnvironmentError`. Streaming
+    output on the golden scenarios is byte-identical at a 10 MiB limit (forcing spill)
+    and at the default.

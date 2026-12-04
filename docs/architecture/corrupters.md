@@ -2016,6 +2016,22 @@ corrupter family's tests assert directly against `validate`'s output.
   `null_cells`). But invariant 26 names only `record_index` and `ref_index__*`; the
   corrupters port states it over every identity column the contract lists, `origin`
   and `origin_number` included. Retires with the corrupters port.
+- **The row-state-events fold squares a duplicated records row.**
+  [`derivations/row_state_events.py`](../../src/fabulexa_forge/derivations/row_state_events.py)`::build_row_state_events_sql`
+  takes its `c` and `d` events from `records__<kind>`. When the projection needs a
+  current-value property or `presentation_id`, it then `LEFT JOIN`s `records__<kind>`
+  again on `record_id`. With `n` rows for one record (a `duplicate_rows` output), that
+  gives `n²` `c` events and `n` `u` events per instant. Without the join the counts are
+  `n` and 1. So on a corrupted emit the event count of a stream, of source's event log
+  and of playback's events depends on the projection, which breaks "the injected
+  duplicate, carried" ([`derivations.md`](derivations.md)) and the streams'
+  payload-independent event set. Measured on the recipe world with `staff` `s001`
+  duplicated: a `properties: [name]` stream gives 4 `c` events for `s001`, and a
+  `properties: []` stream gives 2
+  ([`pending/streaming-mixer-and-stream-playback.md`](pending/streaming-mixer-and-stream-playback.md)
+  § Forward constraints introduced). The corrupters port makes the fold carry each
+  records row once, whatever the projection, and states the count its `duplicate_rows`
+  defects declare. Retires with the corrupters port.
 - **`row_census` is copied unchanged.** The base-emit writer
   ([`corrupters/base_writer.py`](../../src/fabulexa_forge/corrupters/base_writer.py))
   copies the source sidecar with only `tables` replaced, so after an operation that
