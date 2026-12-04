@@ -1,17 +1,19 @@
 """Tests for derivations.truncated_tape.
 
-Covers build_truncated_history_sql, build_truncated_membership_sql, and
-build_truncated_sidecar, and build_truncated_records_sql's carriage of the
-origin columns.
+Covers build_truncated_history_sql, build_truncated_membership_sql (over the
+membership scaffold's two real collections, `engine__queue.waiters` and the
+unit-capacity `desk`'s `capacity__holders`, and its named distortion
+variants), build_truncated_sidecar, and build_truncated_records_sql's carriage
+of the origin columns.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import duckdb
 import pytest
+from _support.conformant import assert_conformant, failing_checks
 from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
@@ -34,11 +36,27 @@ from fabulexa_forge.reader.emit import Emit, open_emit
 from fabulexa_forge.reader.errors import TableNotFoundError
 
 from ._fixtures import (
+    DESK_KIND,
+    HOLDERS,
+    QUEUE_KIND,
+    SCAFFOLD_HOLDERS,
+    SCAFFOLD_WAITERS,
+    VARIANT_JOINED,
+    WAITERS,
+    build_membership_emit,
+    duplicate_variant,
     history_dicts,
+    holder,
+    inverted_variant,
     listed_rows,
     listed_type,
-    membership_collection,
+    waiter,
+    zero_width_variant,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
 
 FORK_PATH = "trunk"
 OTHER_FORK_PATH = "trunk@branch_a"
@@ -47,16 +65,8 @@ OTHER_FORK_PATH = "trunk@branch_a"
 # Column shapes
 # ---------------------------------------------------------------------------
 
-_MEM_COLS: list[dict[str, Any]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "elem__priority", "type": "VARCHAR"},
-]
-
 # A kind ("widget") with an enum-domain slice_only column, a tracked property,
-# and a non-exempt slice_only property.
+# and a second slice_only property.
 _WIDGET_COLS: list[dict[str, Any]] = [
     {"name": "fork_path", "type": "VARCHAR"},
     {"name": "record_id", "type": "VARCHAR"},
@@ -79,59 +89,34 @@ _WIDGET_COLS: list[dict[str, Any]] = [
     ),
 ]
 
-# A kind ("gadget") with identity/lifecycle only and one tracked prop.
-_GADGET_COLS: list[dict[str, Any]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__label", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-]
+_W1_ROW = (FORK_PATH, "w1", 0, True, None, 0, 0, "alpha", "on", "n/a")
+_W1_SEED = (FORK_PATH, "widget", "w1", "status", 0, "on")
+"""The pinned widget w1, created at 0, and its tracked status's creation
+seed."""
 
 
-def _build_full_emit(
+def _build_widget_emit(
     tmp_path: Path,
     *,
     history_rows: list[tuple[Any, ...]],
-    mem_rows: list[tuple[Any, ...]],
     widget_rows: list[tuple[Any, ...]],
-    gadget_rows: list[tuple[Any, ...]],
 ) -> Path:
-    """Build a minimal emit carrying history, one membership table, and two
-    records kinds — one carrying slice_only columns ("widget"), one not
-    ("gadget").
+    """Build a minimal emit carrying history and one records kind, "widget",
+    with slice_only columns.
 
     Where the base-format contract forces a difference from the old builder:
-    `widget` and `gadget` are listed-origin dimension types whose rows
-    carry `origin` (`listed`) and `origin_number` (NULL); `widget_type` stays
-    a plain slice_only column; the author-declared `queue.waiters`
-    collection becomes `engine__queue`'s `waiters` (see
-    `_fixtures.membership_collection`), so its rows gain `join_index` and the
-    NULL `member__waiter__kind` / `__id` pair; the trunk entry carries
-    `replication`. The tracked properties get no creation-seed history row:
-    the callers' history rows are the scenario.
+    `widget` is a listed-origin dimension type whose rows carry `origin`
+    (`listed`) and `origin_number` (NULL); `widget_type` stays a plain
+    slice_only column; the trunk entry carries `replication`. The tracked
+    property gets no creation-seed history row: the callers' history rows
+    are the scenario.
     """
-    types, queue, mem_table, memberships = membership_collection(
-        "queue", "waiters", _MEM_COLS, mem_rows
-    )
     write_emit(
         tmp_path,
-        types=(
-            *types,
-            listed_type("widget", _WIDGET_COLS),
-            listed_type("gadget", _GADGET_COLS),
-        ),
-        engine_kinds=(queue,),
+        types=(listed_type("widget", _WIDGET_COLS),),
         rows={
             "history": history_dicts(history_rows),
-            mem_table: memberships,
             "records__widget": listed_rows(_WIDGET_COLS, widget_rows),
-            "records__gadget": listed_rows(_GADGET_COLS, gadget_rows),
         },
         branches=[
             {
@@ -212,12 +197,10 @@ class TestBuildTruncatedHistorySql:
             (FORK_PATH, "widget", "w1", "status", 100, "off"),
             (FORK_PATH, "widget", "w1", "status", 150, "on"),
         ]
-        emit_dir = _build_full_emit(
+        emit_dir = _build_widget_emit(
             tmp_path,
             history_rows=history_rows,
-            mem_rows=[],
             widget_rows=[],
-            gadget_rows=[],
         )
         with open_emit(emit_dir) as emit:
             sql = build_truncated_history_sql(FORK_PATH, 100)
@@ -230,12 +213,10 @@ class TestBuildTruncatedHistorySql:
             (FORK_PATH, "widget", "w1", "status", 50, "on"),
             (OTHER_FORK_PATH, "widget", "w2", "status", 50, "on"),
         ]
-        emit_dir = _build_full_emit(
+        emit_dir = _build_widget_emit(
             tmp_path,
             history_rows=history_rows,
-            mem_rows=[],
             widget_rows=[],
-            gadget_rows=[],
         )
         with open_emit(emit_dir) as emit:
             sql = build_truncated_history_sql(FORK_PATH, 1000)
@@ -245,12 +226,10 @@ class TestBuildTruncatedHistorySql:
     def test_column_shape_verbatim(self, tmp_path: Path) -> None:
         """Every history column is present, in the physical table's order."""
         history_rows = [(FORK_PATH, "widget", "w1", "status", 50, "on")]
-        emit_dir = _build_full_emit(
+        emit_dir = _build_widget_emit(
             tmp_path,
             history_rows=history_rows,
-            mem_rows=[],
             widget_rows=[],
-            gadget_rows=[],
         )
         with open_emit(emit_dir) as emit:
             sql = build_truncated_history_sql(FORK_PATH, 1000)
@@ -263,91 +242,211 @@ class TestBuildTruncatedHistorySql:
 # ---------------------------------------------------------------------------
 
 
+def _truncated_membership(
+    emit_dir: Path, owner_kind: str, property_name: str, at_sim_time: int
+) -> list[dict[str, Any]]:
+    """Materialize the truncated membership at `at_sim_time`, one dict per
+    row, ordered by (record_id, join_index)."""
+    with open_emit(emit_dir) as emit:
+        sql = build_truncated_membership_sql(
+            emit.sidecar, FORK_PATH, owner_kind, property_name, at_sim_time
+        )
+        rows: list[dict[str, Any]] = emit.query_arrow(sql, ()).to_pylist()
+    return sorted(rows, key=lambda row: (row["record_id"], row["join_index"]))
+
+
+def _waiters_at(emit_dir: Path, at_sim_time: int) -> list[dict[str, Any]]:
+    """The truncated `engine__queue.waiters` at `at_sim_time`."""
+    return _truncated_membership(emit_dir, QUEUE_KIND, WAITERS, at_sim_time)
+
+
+def _holders_at(emit_dir: Path, at_sim_time: int) -> list[dict[str, Any]]:
+    """The truncated `desk.capacity__holders` at `at_sim_time`."""
+    return _truncated_membership(emit_dir, DESK_KIND, HOLDERS, at_sim_time)
+
+
+def _assert_holders_variant(
+    tmp_path: Path,
+    holders: Sequence[dict[str, object]],
+    checks: set[str],
+    expected: dict[int, list[dict[str, object]]],
+) -> None:
+    """Build the holders variant twice: each build fails exactly `checks`,
+    and each run returns `expected` (rows by T)."""
+    runs = []
+    for name in ("first", "second"):
+        emit_dir = tmp_path / name
+        emit_dir.mkdir()
+        build_membership_emit(emit_dir, holders=holders)
+        assert failing_checks(emit_dir) == checks
+        runs.append({at: _holders_at(emit_dir, at) for at in expected})
+    assert runs == [expected, expected]
+
+
+_Q1_P1 = waiter("q1", 100, 200, 0, ("customer", "p1"), "high")
+_Q1_E1 = waiter("q1", 200, None, 1, ("staff", "e1"), None)
+_Q2_P3 = waiter("q2", 120, 260, 0, ("customer", "p3"), "high")
+_D1_P1 = holder("d1", 100, 250, 0, ("customer", "p1"), "seat")
+_D1_E1 = holder("d1", 250, None, 1, ("staff", "e1"), "seat")
+_D2_P2 = holder("d2", 150, 400, 0, ("customer", "p2"), None)
+"""The scaffold's intervals the truncation tests name, as physical rows."""
+
+
+def _left_masked(row: dict[str, object]) -> dict[str, object]:
+    """`row` as open: its left_sim_time NULL, every other column verbatim."""
+    return {**row, "left_sim_time": None}
+
+
 class TestBuildTruncatedMembershipSql:
-    """Tests for build_truncated_membership_sql."""
+    """Tests for build_truncated_membership_sql over the scaffold."""
 
     def test_joined_after_t_excluded(self, tmp_path: Path) -> None:
-        """An interval whose joined_sim_time > T is excluded entirely."""
-        mem_rows = [(FORK_PATH, "r1", 150, None, "high")]
-        emit_dir = _build_full_emit(
-            tmp_path, history_rows=[], mem_rows=mem_rows, widget_rows=[], gadget_rows=[]
-        )
-        with open_emit(emit_dir) as emit:
-            sql = build_truncated_membership_sql(
-                emit.sidecar, FORK_PATH, "queue", "waiters", 100
-            )
-            rows = emit.query(sql, ())
-        assert rows == []
+        """An interval whose joined_sim_time > T is excluded entirely: at 299
+        q1's three joins at 300 are absent; q1's p1 (left 200) and q2's p3
+        (left 260) are kept, e1 open."""
+        emit_dir = build_membership_emit(tmp_path)
+        assert_conformant(emit_dir)
+        assert _waiters_at(emit_dir, 299) == [_Q1_P1, _Q1_E1, _Q2_P3]
+
+    def test_joined_at_t_kept(self, tmp_path: Path) -> None:
+        """An interval joined exactly at T is kept: at 300 q1's three joins
+        at 300 are present."""
+        emit_dir = build_membership_emit(tmp_path)
+        assert_conformant(emit_dir)
+        joined = [row["join_index"] for row in _waiters_at(emit_dir, 300)]
+        assert joined == [0, 1, 2, 3, 4, 0]
 
     def test_left_after_t_masked_null(self, tmp_path: Path) -> None:
         """left_sim_time > T is masked NULL — the interval is still open at T,
         exactly as a slice-at-T emit renders it — while every other column,
-        including the physical joined_sim_time, is verbatim."""
-        mem_rows = [(FORK_PATH, "r1", 50, 150, "high")]
-        emit_dir = _build_full_emit(
-            tmp_path, history_rows=[], mem_rows=mem_rows, widget_rows=[], gadget_rows=[]
-        )
-        with open_emit(emit_dir) as emit:
-            sql = build_truncated_membership_sql(
-                emit.sidecar, FORK_PATH, "queue", "waiters", 100
-            )
-            rows = emit.query(sql, ())
-        assert len(rows) == 1
-        assert rows[0] == (FORK_PATH, "r1", 50, None, "high")
+        including the physical joined_sim_time, is verbatim: at 150 q1's p1
+        (left 200) and q2's p3 (left 260) are open."""
+        emit_dir = build_membership_emit(tmp_path)
+        assert_conformant(emit_dir)
+        assert _waiters_at(emit_dir, 150) == [
+            _left_masked(_Q1_P1),
+            _left_masked(_Q2_P3),
+        ]
 
     def test_left_at_or_before_t_kept_verbatim(self, tmp_path: Path) -> None:
-        """left_sim_time <= T is projected verbatim, unmasked."""
-        mem_rows = [(FORK_PATH, "r1", 50, 80, "high")]
-        emit_dir = _build_full_emit(
-            tmp_path, history_rows=[], mem_rows=mem_rows, widget_rows=[], gadget_rows=[]
-        )
-        with open_emit(emit_dir) as emit:
-            sql = build_truncated_membership_sql(
-                emit.sidecar, FORK_PATH, "queue", "waiters", 100
-            )
-            rows = emit.query(sql, ())
-        assert rows == [(FORK_PATH, "r1", 50, 80, "high")]
+        """left_sim_time <= T is projected verbatim, unmasked: at 260 q1's p1
+        keeps its 200 and q2's p3 its 260, left exactly at T."""
+        emit_dir = build_membership_emit(tmp_path)
+        assert_conformant(emit_dir)
+        assert _waiters_at(emit_dir, 260) == [_Q1_P1, _Q1_E1, _Q2_P3]
 
     def test_open_interval_left_null_stays_null(self, tmp_path: Path) -> None:
         """A physically-open interval (left_sim_time NULL) is included and
-        stays NULL."""
-        mem_rows = [(FORK_PATH, "r1", 50, None, "high")]
-        emit_dir = _build_full_emit(
-            tmp_path, history_rows=[], mem_rows=mem_rows, widget_rows=[], gadget_rows=[]
-        )
-        with open_emit(emit_dir) as emit:
-            sql = build_truncated_membership_sql(
-                emit.sidecar, FORK_PATH, "queue", "waiters", 100
-            )
-            rows = emit.query(sql, ())
-        assert rows == [(FORK_PATH, "r1", 50, None, "high")]
+        stays NULL: q1's e1 at every T from its join on."""
+        emit_dir = build_membership_emit(tmp_path)
+        assert_conformant(emit_dir)
+        for at in (200, 9999):
+            assert _Q1_E1 in _waiters_at(emit_dir, at)
+
+    def test_holders_beside_waiters(self, tmp_path: Path) -> None:
+        """The holders table beside the queue's waiters — two tables, two
+        owners — each truncates by its own (owner, property) pair: at 200 the
+        holders are d1's p1 and d2's p2, both open, and e1 (joining d1 at 250)
+        absent, while the waiters at 200 are q1's p1 and e1 and q2's p3."""
+        emit_dir = build_membership_emit(tmp_path)
+        assert_conformant(emit_dir)
+        assert _holders_at(emit_dir, 200) == [
+            _left_masked(_D1_P1),
+            _left_masked(_D2_P2),
+        ]
+        assert _waiters_at(emit_dir, 200) == [
+            _Q1_P1,
+            _Q1_E1,
+            _left_masked(_Q2_P3),
+        ]
 
     def test_fork_path_filtered(self, tmp_path: Path) -> None:
-        """Only the specified fork_path's rows appear."""
-        mem_rows = [
-            (FORK_PATH, "r1", 50, None, "high"),
-            (OTHER_FORK_PATH, "r2", 50, None, "high"),
+        """Only the specified fork_path's rows appear.
+
+        Deliberately non-conformant: one waiters row sits on
+        `trunk@branch_a`, a fork_path the branches list does not name, which
+        breaks C8 (branch enumeration matches table data).
+        """
+        stray = {
+            **waiter("q2", 50, None, 0, None, "stray"),
+            "fork_path": OTHER_FORK_PATH,
+        }
+        emit_dir = build_membership_emit(tmp_path, waiters=[*SCAFFOLD_WAITERS, stray])
+        assert failing_checks(emit_dir) == {"C8"}
+        assert _waiters_at(emit_dir, 150) == [
+            _left_masked(_Q1_P1),
+            _left_masked(_Q2_P3),
         ]
-        emit_dir = _build_full_emit(
-            tmp_path, history_rows=[], mem_rows=mem_rows, widget_rows=[], gadget_rows=[]
-        )
-        with open_emit(emit_dir) as emit:
-            sql = build_truncated_membership_sql(
-                emit.sidecar, FORK_PATH, "queue", "waiters", 100
-            )
-            rows = emit.query(sql, ())
-        assert [r[1] for r in rows] == ["r1"]
 
     def test_raises_table_not_found_when_absent(self, tmp_path: Path) -> None:
         """TableNotFoundError when the membership table is absent."""
-        emit_dir = _build_full_emit(
-            tmp_path, history_rows=[], mem_rows=[], widget_rows=[], gadget_rows=[]
+        emit_dir = build_membership_emit(tmp_path)
+        with pytest.raises(TableNotFoundError):
+            _truncated_membership(emit_dir, QUEUE_KIND, "no_such_property", 100)
+
+
+class TestTruncatedMembershipDistortionVariants:
+    """build_truncated_membership_sql on the scaffold's named distortion
+    variants, each added to d2's holders."""
+
+    def test_inverted_interval(self, tmp_path: Path) -> None:
+        """Deliberately non-conformant: d2 gains p2 joined at 500, left at
+        450, which breaks C10 (left_sim_time < joined_sim_time). Before its
+        join it is absent; at its join its left (450, at or before T) is kept
+        verbatim."""
+        inverted = {
+            **_D2_P2,
+            "joined_sim_time": VARIANT_JOINED,
+            "left_sim_time": VARIANT_JOINED - 50,
+            "join_index": 1,
+        }
+        _assert_holders_variant(
+            tmp_path,
+            inverted_variant(SCAFFOLD_HOLDERS, "d2"),
+            {"C10"},
+            {
+                VARIANT_JOINED - 1: [_D1_P1, _D1_E1, _D2_P2],
+                VARIANT_JOINED: [_D1_P1, _D1_E1, _D2_P2, inverted],
+            },
         )
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(TableNotFoundError):
-                build_truncated_membership_sql(
-                    emit.sidecar, FORK_PATH, "queue", "no_such_property", 100
-                )
+
+    def test_zero_width_interval(self, tmp_path: Path) -> None:
+        """Deliberately non-conformant: d2 gains p2 joined and left at 500,
+        which breaks the contract's join-order rule (a member that joins and
+        leaves within one instant has no row); no C1-C20 check flags it.
+        Before the instant it is absent; at it, it is kept, left 500."""
+        zero_width = {
+            **_D2_P2,
+            "joined_sim_time": VARIANT_JOINED,
+            "left_sim_time": VARIANT_JOINED,
+            "join_index": 1,
+        }
+        _assert_holders_variant(
+            tmp_path,
+            zero_width_variant(SCAFFOLD_HOLDERS, "d2"),
+            set(),
+            {
+                VARIANT_JOINED - 1: [_D1_P1, _D1_E1, _D2_P2],
+                VARIANT_JOINED: [_D1_P1, _D1_E1, _D2_P2, zero_width],
+            },
+        )
+
+    def test_overlapping_duplicate_interval(self, tmp_path: Path) -> None:
+        """Deliberately non-conformant: d2's p2 interval (150-400, join_index
+        0) appears twice, which breaks C20 (a repeated join_index). At 200
+        each copy yields one row, both masked open."""
+        _assert_holders_variant(
+            tmp_path,
+            duplicate_variant(SCAFFOLD_HOLDERS, "d2"),
+            {"C20"},
+            {
+                200: [
+                    _left_masked(_D1_P1),
+                    _left_masked(_D2_P2),
+                    _left_masked(_D2_P2),
+                ]
+            },
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -355,55 +454,84 @@ class TestBuildTruncatedMembershipSql:
 # ---------------------------------------------------------------------------
 
 
+def _slice_only_names(emit: Emit, table_name: str) -> set[str]:
+    """The columns of `table_name` the sidecar declares slice_only."""
+    return {
+        c.name
+        for c in emit.sidecar.columns(table_name)
+        if c.temporal_class == "slice_only"
+    }
+
+
 class TestBuildTruncatedSidecar:
     """Tests for build_truncated_sidecar."""
 
     def _open(self, tmp_path: Path) -> Path:
-        return _build_full_emit(
-            tmp_path, history_rows=[], mem_rows=[], widget_rows=[], gadget_rows=[]
-        )
+        return _build_widget_emit(tmp_path, history_rows=[], widget_rows=[])
 
-    def test_drops_non_exempt_slice_only_and_keeps_discriminator(
+    def test_drops_every_slice_only_column_enum_domain_included(
         self, tmp_path: Path
     ) -> None:
-        """A kind's non-exempt slice_only column is dropped; its slice_only
-        enum-domain column is kept; last_mutation_sim_time and
-        the tracked property stay declared."""
-        emit_dir = self._open(tmp_path)
+        """A records entry loses every slice_only column — prop__widget_type,
+        which has an enum_domains entry, as well as prop__note — and keeps
+        every other in order, last_mutation_sim_time and the tracked
+        prop__status included."""
+        emit_dir = _build_widget_emit(
+            tmp_path, history_rows=[_W1_SEED], widget_rows=[_W1_ROW]
+        )
+        assert_conformant(emit_dir)
         with open_emit(emit_dir) as emit:
             truncated = build_truncated_sidecar(emit.sidecar)
             physical_names = [c.name for c in emit.sidecar.columns("records__widget")]
             truncated_names = [c.name for c in truncated.columns("records__widget")]
+            assert "widget_type" in emit.sidecar.enum_domains()["widget"]
+            slice_only = _slice_only_names(emit, "records__widget")
 
-        assert "prop__note" in physical_names
-        assert "prop__note" not in truncated_names
-        assert "prop__widget_type" in truncated_names
-        assert "prop__status" in truncated_names
-        assert "last_mutation_sim_time" in truncated_names
-        # Every dropped column is exactly the non-exempt slice_only set.
-        assert set(physical_names) - set(truncated_names) == {"prop__note"}
+        assert slice_only == {"prop__widget_type", "prop__note"}
+        assert truncated_names == [n for n in physical_names if n not in slice_only]
+        assert {"last_mutation_sim_time", "prop__status"} <= set(truncated_names)
 
-    def test_non_subtyped_kind_drops_its_slice_only_columns_too(
-        self, tmp_path: Path
-    ) -> None:
-        """Any kind loses its non-exempt slice_only columns —
-        this fixture's gadget carries none, so its column list is unchanged."""
-        emit_dir = self._open(tmp_path)
+    def test_unit_capacity_type_drops_capacity_retiring(self, tmp_path: Path) -> None:
+        """A unit-capacity type with the default block loses its slice_only
+        prop__capacity__retiring and keeps the tracked
+        prop__capacity__allocated."""
+        emit_dir = build_membership_emit(tmp_path)
+        assert_conformant(emit_dir)
+        table_name = f"records__{DESK_KIND}"
         with open_emit(emit_dir) as emit:
             truncated = build_truncated_sidecar(emit.sidecar)
-            physical = emit.sidecar.columns("records__gadget")
-            truncated_cols = truncated.columns("records__gadget")
-        assert truncated_cols == physical
+            physical_names = [c.name for c in emit.sidecar.columns(table_name)]
+            truncated_names = [c.name for c in truncated.columns(table_name)]
 
-    def test_other_table_entries_unchanged(self, tmp_path: Path) -> None:
-        """history and membership table entries pass through unchanged."""
-        emit_dir = self._open(tmp_path)
+        assert set(physical_names) - set(truncated_names) == {
+            "prop__capacity__retiring"
+        }
+        assert "prop__capacity__allocated" in truncated_names
+
+    def test_entries_without_slice_only_columns_unchanged(self, tmp_path: Path) -> None:
+        """A records entry with no slice_only column and every non-records
+        entry — history and both membership tables — pass through
+        unchanged."""
+        emit_dir = build_membership_emit(tmp_path)
+        assert_conformant(emit_dir)
         with open_emit(emit_dir) as emit:
             truncated = build_truncated_sidecar(emit.sidecar)
-            assert truncated.table("history") == emit.sidecar.table("history")
-            assert truncated.table("membership__queue__waiters") == emit.sidecar.table(
-                "membership__queue__waiters"
-            )
+            unchanged = [
+                table.name
+                for table in emit.sidecar.tables()
+                if table.category != "records"
+                or not _slice_only_names(emit, table.name)
+            ]
+            for name in unchanged:
+                assert truncated.table(name) == emit.sidecar.table(name)
+
+        assert {
+            "history",
+            f"membership__{QUEUE_KIND}__{WAITERS}",
+            f"membership__{DESK_KIND}__{HOLDERS}",
+            f"records__{QUEUE_KIND}",
+            "records__customer",
+        } <= set(unchanged)
 
     def test_other_sidecar_fields_unchanged(self, tmp_path: Path) -> None:
         """branches (slice bound included), runtime, pinned_ids and

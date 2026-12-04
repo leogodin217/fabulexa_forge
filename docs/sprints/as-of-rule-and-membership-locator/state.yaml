@@ -2,7 +2,7 @@ sprint: as-of-rule-and-membership-locator
 parent_branch: base-format-15
 baseline_sha: bef1133fdd715c019435fc50172f1ab690c12d70
 started: 2026-12-04
-current_phase: 3
+current_phase: 4
 capabilities:
   - derivations: [as-of-tie-order, shared-tracked-carry, scd2-versions-on-the-carry, records-filter-rename, membership-through-the-locator]
   - reader: [membership-relation-through-the-locator, documentation-table-entry, records-kind-from-table-removed]
@@ -47,7 +47,7 @@ phases:
         files:
           - "tests/derivations/test_as_of_rule.py"
   3:
-    status: pending
+    status: complete
     name: "Membership derivation tests on real collections"
     demo: "docs/sprints/as-of-rule-and-membership-locator/demos/phase_3_membership_scaffold.py"
     steps:

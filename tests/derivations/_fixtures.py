@@ -4,11 +4,12 @@ Every builder writes through `_support.sidecar_builder.write_emit`. The
 records scaffold (`_build_emit`, with `listed_type` / `listed_rows` /
 `history_dicts`) serves `test_record_index.py`, `test_presentation_key.py`,
 `test_versioned_intervals.py` and `test_truncated_tape.py`; the membership
-scaffold (`build_membership_emit`, over `membership_collection`) serves
-`test_membership_events.py`, `test_membership_state_at.py` and
+scaffold (`build_membership_emit`, over the two real collections
+`engine__queue.waiters` and a unit-capacity type's `capacity__holders`)
+serves `test_membership_events.py`, `test_membership_state_at.py` and
 `test_truncated_tape.py`.
 
-Where the base-format contract forces a difference from the old scaffold:
+Where the base-format contract forces a difference in the records scaffold:
 
 - A records kind is a declared type (listed origin, role dimension)
   whose properties are the `prop__` columns of the caller's column list; a
@@ -18,8 +19,6 @@ Where the base-format contract forces a difference from the old scaffold:
 - Every records row carries `origin` (`listed`) and `origin_number` (NULL).
 - A `presentation_id` column in the column list declares the type's
   `presentation_id` at that column's type.
-- An author-declared collection no longer exists; see
-  `membership_collection` for its mapping onto an engine-written one.
 - The trunk entry carries `replication` (the schema requires it).
 - Tracked columns get no creation-seed history row: the callers'
   history rows are the scenario, and `open_emit` runs no conformance check.
@@ -27,20 +26,26 @@ Where the base-format contract forces a difference from the old scaffold:
 
 from __future__ import annotations
 
-from collections import Counter
 from typing import TYPE_CHECKING, Any
 
-from _support.emit_rows import member_columns
+from _support.emit_rows import (
+    history_row,
+    member_columns,
+    membership_row,
+    structural_row,
+)
 from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
+    enum_options,
     identity_column,
     prop_column,
     write_emit,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 _RECORD_COLS: list[dict[str, object]] = [
@@ -129,109 +134,258 @@ def _build_emit(
     return tmp_path
 
 
-def membership_collection(
-    owner_kind: str,
-    property_name: str,
-    mem_cols: list[dict[str, Any]],
-    mem_rows: list[tuple[Any, ...]],
-) -> tuple[tuple[TypeDecl, ...], EngineKindDecl, str, list[dict[str, object]]]:
-    """Map an author-declared format-13 collection onto an engine-written one.
+QUEUE_KIND = "engine__queue"
+"""The engine kind owning the `waiters` collection."""
 
-    A `waiters` collection becomes `engine__queue`'s `waiters` (member field
-    `waiter`; scalar `elem__` fields kept verbatim); any other becomes the
-    `capacity__holders` of a unit-capacity type named `owner_kind` (member
-    field `holder`; `elem__priority` carried as `elem__claim`, other scalar
-    fields dropped), whose `capacity__queue` needs `engine__queue` declared.
-    The old `member__ref` field becomes the member field; a collection without
-    one has NULL members. The member field declares no `references_kinds`:
-    the old members name no declared kind. `join_index` numbers each owning
-    record's rows from 0 in row order. No owner records rows are written:
-    `open_emit` runs no conformance check.
+WAITERS = "waiters"
+"""`engine__queue`'s collection: member field `subject`, element `priority`."""
 
-    Args:
-        owner_kind: The old owning kind.
-        property_name: The old collection property.
-        mem_cols: The old membership column list (the row tuples' layout).
-        mem_rows: The old membership row tuples.
+DESK_KIND = "desk"
+"""The unit-capacity type owning the `capacity__holders` collection."""
 
-    Returns:
-        The types to declare, the `engine__queue` engine kind, the membership
-        table name, and its rows.
-    """
-    names = [str(column["name"]) for column in mem_cols]
-    waiters = property_name == "waiters"
-    field = "waiter" if waiters else "holder"
-    if waiters:
-        scalars = tuple(c for c in mem_cols if str(c["name"]).startswith("elem__"))
-    else:
-        scalars = ({"name": "elem__claim", "type": "VARCHAR"},)
-    elements = (*member_columns(field, ()), *scalars)
-    types: tuple[TypeDecl, ...] = ()
-    table = "membership__engine__queue__waiters"
-    if not waiters:
-        types = (
-            TypeDecl(
-                name=owner_kind,
-                role="dimension",
-                origins=(OriginDecl("listed", "listed"),),
-                capacity="units",
-                queue={"discipline": "fifo", "on_full": "queue"},
-                element_columns={"capacity__holders": elements},
-            ),
-        )
-        table = f"membership__{owner_kind}__capacity__holders"
-    queue = EngineKindDecl(
-        name="engine__queue",
-        role="dimension",
-        description="A wait line.",
-        columns=(),
-        element_columns={"waiters": elements} if waiters else {},
+HOLDERS = "capacity__holders"
+"""`desk`'s collection: member field `subject`, element `claim`."""
+
+VARIANT_JOINED = 500
+"""The instant a distortion variant's extra interval joins, after every
+scaffold instant."""
+
+_LISTED = OriginDecl("listed", "listed")
+
+_MEMBERS: dict[str, tuple[str, ...]] = {
+    "customer": ("p1", "p2", "p3"),
+    "staff": ("e1", "e2"),
+}
+"""The member kinds and their record ids. Each staff id sorts before every
+customer id, so an order by kind then id differs from one by id alone."""
+
+_DESK_QUEUES: dict[str, str] = {"d1": "q1", "d2": "q2"}
+"""Each desk and the `engine__queue` row its `capacity__queue` names."""
+
+
+def _subject_elements(
+    subject: tuple[str, str] | None, scalar: str, value: str | None
+) -> dict[str, object]:
+    """The `subject` member pair (both NULL for None) and one scalar element."""
+    kind, record_id = subject if subject is not None else (None, None)
+    return {
+        "member__subject__kind": kind,
+        "member__subject__id": record_id,
+        f"elem__{scalar}": value,
+    }
+
+
+def _collection_elements(scalar: str) -> tuple[dict[str, object], ...]:
+    """A collection's element columns: the `subject` pair, then `elem__<scalar>`."""
+    return (
+        *member_columns("subject", tuple(_MEMBERS)),
+        {"name": f"elem__{scalar}", "type": "VARCHAR"},
     )
-    joins: Counter[tuple[object, object]] = Counter()
-    rows: list[dict[str, object]] = []
-    for row in mem_rows:
-        old = dict(zip(names, row, strict=True))
-        owner = (old["fork_path"], old["record_id"])
-        new: dict[str, object] = {
-            "fork_path": old["fork_path"],
-            "record_id": old["record_id"],
-            "joined_sim_time": old["joined_sim_time"],
-            "left_sim_time": old["left_sim_time"],
-            "join_index": joins[owner],
-            f"member__{field}__kind": old.get("member__ref__kind"),
-            f"member__{field}__id": old.get("member__ref__id"),
+
+
+_MEMBER_TYPES = tuple(
+    TypeDecl(name=kind, role="dimension", origins=(_LISTED,)) for kind in _MEMBERS
+)
+
+_DESK = TypeDecl(
+    name=DESK_KIND,
+    role="dimension",
+    origins=(_LISTED,),
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={HOLDERS: _collection_elements("claim")},
+)
+
+_QUEUE = EngineKindDecl(
+    name=QUEUE_KIND,
+    role="dimension",
+    description="A desk's wait line.",
+    columns=(
+        prop_column(
+            "prop__serves", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
+    ),
+    element_columns={WAITERS: _collection_elements("priority")},
+)
+
+
+def waiter(
+    record_id: str,
+    joined: int,
+    left: int | None,
+    join_index: int,
+    subject: tuple[str, str] | None,
+    priority: str | None,
+) -> dict[str, object]:
+    """One `engine__queue.waiters` interval; `subject` is (kind, id) or None."""
+    return membership_row(
+        record_id,
+        joined,
+        left,
+        join_index,
+        _subject_elements(subject, "priority", priority),
+    )
+
+
+def holder(
+    record_id: str,
+    joined: int,
+    left: int | None,
+    join_index: int,
+    subject: tuple[str, str] | None,
+    claim: str | None,
+) -> dict[str, object]:
+    """One `desk.capacity__holders` interval; `subject` is (kind, id) or None."""
+    return membership_row(
+        record_id,
+        joined,
+        left,
+        join_index,
+        _subject_elements(subject, "claim", claim),
+    )
+
+
+SCAFFOLD_WAITERS: tuple[dict[str, object], ...] = (
+    waiter("q1", 100, 200, 0, ("customer", "p1"), "high"),
+    waiter("q1", 200, None, 1, ("staff", "e1"), None),
+    waiter("q1", 300, None, 2, ("staff", "e2"), "low"),
+    waiter("q1", 300, None, 3, ("customer", "p3"), "low"),
+    waiter("q1", 300, None, 4, ("customer", "p2"), "low"),
+    waiter("q2", 120, 260, 0, ("customer", "p3"), "high"),
+)
+"""The scaffold's waiters. q1: p1 closed 100-200; e1 joins at 200, the
+instant p1 leaves, and stays; e2, p3, p2 join at 300 in that queue order, all
+open. q2: p3 closed 120-260."""
+
+SCAFFOLD_HOLDERS: tuple[dict[str, object], ...] = (
+    holder("d1", 100, 250, 0, ("customer", "p1"), "seat"),
+    holder("d1", 250, None, 1, ("staff", "e1"), "seat"),
+    holder("d2", 150, 400, 0, ("customer", "p2"), None),
+)
+"""The scaffold's holders. d1: p1 closed 100-250, then e1 from 250, open.
+d2: p2 closed 150-400 with a NULL claim."""
+
+
+def _owner_rows() -> dict[str, list[dict[str, object]]]:
+    """The records rows of the members, the desks and their queues, all
+    created at 0 and never changed."""
+    rows: dict[str, list[dict[str, object]]] = {
+        f"records__{kind}": [
+            structural_row(record_id, index, 0, 0, "listed", None)
+            for index, record_id in enumerate(ids)
+        ]
+        for kind, ids in _MEMBERS.items()
+    }
+    rows[f"records__{DESK_KIND}"] = [
+        {
+            **structural_row(desk, index, 0, 0, "listed", None),
+            "prop__capacity__units": 1,
+            "prop__capacity__allocated": 0,
+            "prop__capacity__retiring": False,
+            "prop__capacity__queue": queue,
+            "ref_index__capacity__queue": index,
         }
-        joins[owner] += 1
-        if waiters:
-            new.update({str(c["name"]): old[str(c["name"])] for c in scalars})
-        else:
-            new["elem__claim"] = old.get("elem__priority")
-        rows.append(new)
-    return types, queue, table, rows
+        for index, (desk, queue) in enumerate(_DESK_QUEUES.items())
+    ]
+    rows[f"records__{QUEUE_KIND}"] = [
+        {
+            **structural_row(queue, index, 0, 0, "engine", None),
+            "prop__serves": DESK_KIND,
+        }
+        for index, queue in enumerate(_DESK_QUEUES.values())
+    ]
+    return rows
+
+
+def _creation_seeds() -> list[dict[str, object]]:
+    """Each desk's tracked capacity properties at its creation, 0."""
+    return [
+        history_row(DESK_KIND, desk, prop, 0, value)
+        for desk, queue in _DESK_QUEUES.items()
+        for prop, value in (
+            ("capacity__units", "1"),
+            ("capacity__allocated", "0"),
+            ("capacity__queue", queue),
+        )
+    ]
 
 
 def build_membership_emit(
     tmp_path: Path,
-    owner_kind: str,
-    property_name: str,
-    mem_cols: list[dict[str, Any]],
-    mem_rows: list[tuple[Any, ...]],
+    waiters: Sequence[dict[str, object]] = SCAFFOLD_WAITERS,
+    holders: Sequence[dict[str, object]] = SCAFFOLD_HOLDERS,
 ) -> Path:
-    """Build a minimal emit with one membership table (see `membership_collection`).
+    """Build the membership scaffold: two collections, two owners.
 
-    Each row tuple follows `mem_cols`: (fork_path, record_id, joined_sim_time,
-    left_sim_time, *element fields).
+    `membership__engine__queue__waiters` (owners q1, q2, each serving
+    `desk`) and `membership__desk__capacity__holders` (owners d1, d2, the
+    unit-capacity desks whose `capacity__queue` names q1, q2), with the
+    owner and member (`customer`, `staff`) records rows and the desks'
+    creation seeds. With the default intervals the emit passes C1-C20.
+
+    Args:
+        tmp_path: The emit directory.
+        waiters: The waiters intervals (`waiter` rows).
+        holders: The holders intervals (`holder` rows).
+
+    Returns:
+        tmp_path (the emit directory).
     """
-    types, queue, table, rows = membership_collection(
-        owner_kind, property_name, mem_cols, mem_rows
-    )
     write_emit(
         tmp_path,
-        types=types,
-        engine_kinds=(queue,),
-        rows={table: rows},
+        types=(*_MEMBER_TYPES, _DESK),
+        engine_kinds=(_QUEUE,),
+        rows={
+            **_owner_rows(),
+            f"membership__{QUEUE_KIND}__{WAITERS}": waiters,
+            f"membership__{DESK_KIND}__{HOLDERS}": holders,
+            "history": _creation_seeds(),
+        },
         branches=[
             {"fork_path": "trunk", "parent": None, "slice_at": 9999, "replication": ""}
         ],
+        extra={"enum_domains": {QUEUE_KIND: {"serves": enum_options(DESK_KIND)}}},
     )
     return tmp_path
+
+
+def _with_interval(
+    rows: Sequence[dict[str, object]], record_id: str, joined: int, left: int | None
+) -> list[dict[str, object]]:
+    """`rows` plus a copy of `record_id`'s last interval at the next
+    `join_index`, spanning `joined` to `left`."""
+    owned = [row for row in rows if row["record_id"] == record_id]
+    extra = {
+        **owned[-1],
+        "joined_sim_time": joined,
+        "left_sim_time": left,
+        "join_index": len(owned),
+    }
+    return [*rows, extra]
+
+
+def inverted_variant(
+    rows: Sequence[dict[str, object]], record_id: str
+) -> list[dict[str, object]]:
+    """`rows` plus an inverted interval on `record_id`: joined at
+    VARIANT_JOINED, left 50 earlier. Breaks C10 (left_sim_time <
+    joined_sim_time)."""
+    return _with_interval(rows, record_id, VARIANT_JOINED, VARIANT_JOINED - 50)
+
+
+def zero_width_variant(
+    rows: Sequence[dict[str, object]], record_id: str
+) -> list[dict[str, object]]:
+    """`rows` plus a zero-width interval on `record_id`, joined and left at
+    VARIANT_JOINED. Breaks the contract's join-order rule (a member that joins
+    and leaves within one instant has no row); no C1-C20 check flags it."""
+    return _with_interval(rows, record_id, VARIANT_JOINED, VARIANT_JOINED)
+
+
+def duplicate_variant(
+    rows: Sequence[dict[str, object]], record_id: str
+) -> list[dict[str, object]]:
+    """`rows` plus an exact copy of `record_id`'s first interval, overlapping
+    it whole. Breaks C20 (a repeated `join_index`)."""
+    first = next(row for row in rows if row["record_id"] == record_id)
+    return [*rows, dict(first)]
