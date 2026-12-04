@@ -116,7 +116,7 @@ phases:
           - "tests/exporters/streaming/test_mixer_feed.py"
           - "tests/exporters/streaming/test_mixer_golden.py"
   6:
-    status: pending
+    status: complete
     name: "The memory-limit default, measured"
     demo: "docs/sprints/bounded-stream-engine/demos/phase_6_memory_default.py"
     gate: "kit selftest (mutants killed) -> real runs once each via gate --exclusive -> ~/.claude/handoffs/control2/gate make check  # reader is a shared surface"

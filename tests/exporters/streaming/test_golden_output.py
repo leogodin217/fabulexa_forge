@@ -4,7 +4,8 @@ before the bounded-stream-engine sprint (`golden/`), byte for byte, at the
 engine's `_BATCH_ROWS` 1, 2 and its default: output does not depend on the
 batch size (Claims 1 and 6). The seek golden splits at its snapshot phase:
 the phase alone, read in SQL, and the live phase after it, `events(T + 1,
-None)`, each equal their half of it (Claim 11).
+None)`, each equal their half of it (Claim 11). Every golden is also met under
+a 10 MiB DuckDB memory limit and under the measured default (Claim 53).
 
 Regenerating a golden is explicit and never passes: see `_support.golden`.
 """
@@ -15,9 +16,11 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 from _support.conformant import assert_conformant
+from _support.duckdb_introspect import reported_memory_limit
 from _support.golden import assert_matches_golden, assert_matches_golden_dir
 
 from fabulexa_forge.exporters.streaming import engine
+from fabulexa_forge.reader.emit import _DEFAULT_DUCKDB_MEMORY_LIMIT, open_emit
 
 from ._golden_scenarios import (
     EMPTY_TOPIC,
@@ -44,6 +47,13 @@ if TYPE_CHECKING:
 _MIN_STREAM_EVENTS = 5
 """Events every non-empty stream carries, so each crosses a batch boundary at
 two rows per batch."""
+
+_MEMORY_LIMIT_ENV = "FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT"
+
+_THREADS_ENV = "FABULEXA_FORGE_DUCKDB_THREADS"
+
+_SMALL_MEMORY_LIMIT = "10MiB"
+"""A memory limit far below the default, set through the variable."""
 
 
 @pytest.fixture(
@@ -126,3 +136,58 @@ def test_seek_halves_match_golden(golden_emit: Path) -> None:
     assert snapshot
     assert all(b'"op":"r"' in line for line in snapshot.splitlines())
     assert snapshot + live == golden
+
+
+def _set_env(monkeypatch: pytest.MonkeyPatch, name: str, value: str | None) -> None:
+    """Set `name` to `value`, or unset it when `value` is None."""
+    if value is None:
+        monkeypatch.delenv(name, raising=False)
+    else:
+        monkeypatch.setenv(name, value)
+
+
+@pytest.mark.parametrize(
+    ("memory_limit", "threads", "in_force"),
+    [
+        (_SMALL_MEMORY_LIMIT, "1", _SMALL_MEMORY_LIMIT),
+        (None, None, _DEFAULT_DUCKDB_MEMORY_LIMIT),
+    ],
+    ids=["10MiB", "default"],
+)
+def test_goldens_hold_under_memory_limit(
+    memory_limit: str | None,
+    threads: str | None,
+    in_force: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Under the variable at 10 MiB and unset (the measured default), the
+    emit's batched cursor reports that limit, and every scenario's stdout and
+    file-sink output and the seek answer equal their goldens (Claim 53).
+
+    The 10 MiB case runs one DuckDB thread, so the working set fits the limit;
+    the default case runs the default thread cap. Output depends on neither.
+    Each case builds its own emit: DuckDB refuses a second connection to one
+    database under a different configuration."""
+    _set_env(monkeypatch, _MEMORY_LIMIT_ENV, memory_limit)
+    _set_env(monkeypatch, _THREADS_ENV, threads)
+    emit_dir = build_golden_emit(tmp_path / "plant")
+    with open_emit(emit_dir) as emit:
+        (((reported,),),) = emit.query_batches(
+            "SELECT current_setting('memory_limit')", (), 1
+        )
+    assert reported == reported_memory_limit(in_force)
+    for scenario in SCENARIOS:
+        config = scenario_config(scenario)
+        for fmt in FORMATS:
+            assert_matches_golden(
+                stdout_golden(scenario, fmt), capture_stdout(emit_dir, config, fmt)
+            )
+            out = tmp_path / f"{scenario}-{fmt}"
+            out.mkdir()
+            assert_matches_golden_dir(
+                file_sink_golden_dir(scenario, fmt),
+                capture_file_sink(emit_dir, config, fmt, out),
+            )
+    actual = capture_seek(emit_dir, scenario_config(SEEK_SCENARIO), SEEK_AT)
+    assert_matches_golden(SEEK_GOLDEN, actual)

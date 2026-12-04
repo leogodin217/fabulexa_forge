@@ -1,9 +1,9 @@
 """Tests for the emit connection's DuckDB memory limit and spill directory.
 
-Verifies (Claim 53, mechanism half): FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT reaches
-the connection and a query_batches cursor; FABULEXA_FORGE_DUCKDB_TEMP_DIR is the
-connection's temp_directory, and unset it is the per-process directory under
-the system temp directory; two emits opened on one database in one process both
+Verifies (Claim 53): FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT reaches the connection
+and a query_batches cursor, and unset the measured default does;
+FABULEXA_FORGE_DUCKDB_TEMP_DIR is the connection's temp_directory, and unset it
+is the per-process directory under the system temp directory; two emits opened on one database in one process both
 open and render alike; an invalid size and an uncreatable directory raise
 RuntimeEnvironmentError. Then two DuckDB-metric tests: under a 10 MiB limit a
 sort larger than the limit spills to the directory and reads through
@@ -21,10 +21,10 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
+from _support.duckdb_introspect import reported_memory_limit
 
-from fabulexa_forge.reader.emit import Emit, open_emit
+from fabulexa_forge.reader.emit import _DEFAULT_DUCKDB_MEMORY_LIMIT, Emit, open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError, RuntimeEnvironmentError
 
 from ._emit_helpers import write_minimal_emit
@@ -88,18 +88,6 @@ def settings(emit: Emit) -> tuple[tuple[object, ...], tuple[object, ...]]:
     return connection, cursor
 
 
-def reported_memory_limit(size: str) -> object:
-    """How DuckDB reports `size` as `memory_limit` on a database of its own."""
-    conn = duckdb.connect(":memory:", config={"memory_limit": size})
-    try:
-        ((reported,),) = conn.execute(
-            "SELECT current_setting('memory_limit')"
-        ).fetchall()
-    finally:
-        conn.close()
-    return reported
-
-
 def test_memory_limit_reaches_connection_and_cursor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -109,6 +97,20 @@ def test_memory_limit_reaches_connection_and_cursor(
     ) as emit:
         connection, cursor = settings(emit)
     expected = reported_memory_limit("20MiB")
+    assert connection[0] == expected
+    assert cursor[0] == expected
+
+
+def test_unset_memory_limit_is_the_measured_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unset, the measured default is the connection's and a batched cursor's
+    memory_limit."""
+    with open_under(
+        tmp_path, monkeypatch, memory_limit=None, temp_dir=tmp_path / "spill"
+    ) as emit:
+        connection, cursor = settings(emit)
+    expected = reported_memory_limit(_DEFAULT_DUCKDB_MEMORY_LIMIT)
     assert connection[0] == expected
     assert cursor[0] == expected
 

@@ -38,6 +38,9 @@ _RUN_DUCKDB = "run.duckdb"
 _DUCKDB_THREADS_ENV = "FABULEXA_FORGE_DUCKDB_THREADS"
 _DEFAULT_DUCKDB_THREADS = 4
 _DUCKDB_MEMORY_LIMIT_ENV = "FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT"
+_DEFAULT_DUCKDB_MEMORY_LIMIT = "3GiB"
+"""The highest rung (3GiB) at which every measured run on both real emits peaked
+under 4 GiB, at the default thread cap under THP `madvise`, measured 2026-12-04."""
 _DUCKDB_TEMP_DIR_ENV = "FABULEXA_FORGE_DUCKDB_TEMP_DIR"
 _DUCKDB_TEMP_DIR_PREFIX = "fabulexa-forge-duckdb-"
 _QUERY_BATCHES_FAILED = "query_batches failed"
@@ -121,17 +124,19 @@ def _duckdb_threads() -> int:
     return int(raw)
 
 
-def _duckdb_memory_limit() -> str | None:
+def _duckdb_memory_limit() -> str:
     """Return the DuckDB memory limit for the emit connection.
 
-    `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` when set, else None (no limit is
-    passed; DuckDB's own behaviour applies). The value is a DuckDB size
-    string, passed through verbatim. Read at every open, like the thread cap.
+    `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` when set, else
+    `_DEFAULT_DUCKDB_MEMORY_LIMIT` (3GiB, the measured rung: every measured run
+    on both real emits peaked under 4 GiB under THP `madvise`, 2026-12-04). The
+    value is a DuckDB size string, passed through verbatim. Read at every open,
+    like the thread cap.
 
     Returns:
-        The size string to pass as `memory_limit`, or None.
+        The size string to pass as `memory_limit`.
     """
-    return os.environ.get(_DUCKDB_MEMORY_LIMIT_ENV)
+    return os.environ.get(_DUCKDB_MEMORY_LIMIT_ENV, _DEFAULT_DUCKDB_MEMORY_LIMIT)
 
 
 def _duckdb_temp_dir() -> Path:
@@ -176,7 +181,7 @@ def _memory_limit_refused(memory_limit: str) -> bool:
     apart from an unreadable run.duckdb without parsing DuckDB's messages.
 
     Args:
-        memory_limit: The size string from the environment.
+        memory_limit: The size string in force (the variable or the default).
 
     Returns:
         True when DuckDB refuses the string.
@@ -215,7 +220,7 @@ def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection"
     """Open run.duckdb read-only under the emit connection's DuckDB settings.
 
     The connect config carries the capped thread count, the spill directory,
-    and the memory limit when one is set.
+    and the memory limit.
 
     Args:
         run_duckdb_path: Path to run.duckdb.
@@ -232,17 +237,16 @@ def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection"
     """
     import duckdb
 
+    memory_limit = _duckdb_memory_limit()
     config: dict[str, str | int] = {
         "threads": _duckdb_threads(),
         "temp_directory": str(_duckdb_temp_dir()),
+        "memory_limit": memory_limit,
     }
-    memory_limit = _duckdb_memory_limit()
-    if memory_limit is not None:
-        config["memory_limit"] = memory_limit
     try:
         conn = duckdb.connect(str(run_duckdb_path), read_only=True, config=config)
     except Exception as exc:
-        if memory_limit is not None and _memory_limit_refused(memory_limit):
+        if _memory_limit_refused(memory_limit):
             raise RuntimeEnvironmentError(
                 f"{_DUCKDB_MEMORY_LIMIT_ENV} must be a DuckDB size string, "
                 f"got {memory_limit!r}"
