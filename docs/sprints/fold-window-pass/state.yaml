@@ -1,0 +1,49 @@
+sprint: fold-window-pass
+parent_branch: base-format-15
+baseline_sha: 62b166b6d292d75d8ab5953787b1ff5e9fe196e8
+started: 2026-12-03
+current_phase: 1
+capabilities:
+  - derivations: [row-state-events-window-pass, same-instant-tie-rule, null-faithful-carry]
+gates:
+  tests:
+    # READ EVERY GATE BEFORE ANY COMMIT: the command's own exit code (make's,
+    # never a trailing echo's) and, for pytest runs, the final summary line.
+    # Non-zero exit, XPASS(strict), a stale-id collection error, or any
+    # failed/error count is red; nothing is committed on red, fixes included. A
+    # fix commits only after a fresh gate run on the fixed tree reads green.
+    # Record make check's summary line in the phase report.
+    #
+    # 1. Every fold consumer: derivations, streaming, playback, source, the
+    #    stream CLI. Several directories, so through the gate script.
+    - "~/.claude/handoffs/control2/gate uv run pytest tests/derivations tests/exporters/streaming tests/playback tests/exporters/source tests/test_cli_stream.py -q -p no:randomly"
+    # 2. make check = lint + mypy strict over src + the whole suite with the
+    #    port ledger in force: exactly CI's "lint + typecheck + test" job.
+    #    Through composite control2's gate script (memory is shared with
+    #    composite's sessions; it runs up to three long suites at a time and
+    #    waits for a free slot). Run it in the background. Never flock the lock
+    #    files directly. Pre-commit and targeted pytest need no gate.
+    - "~/.claude/handoffs/control2/gate make check"
+# Rules for every agent prompt (RULES § Safety, § Known traps):
+# - rm: a literal path typed out, or "${VAR:?}" of a variable set in the same
+#   command; never a command substitution, a path read from a file, or chained
+#   after another command.
+# - Never write a bare base-format version literal in a test or source file;
+#   compare against SUPPORTED_BASE_FORMAT_VERSION (test_version_literal_hygiene).
+# - Heavy runs only through ~/.claude/handoffs/control2/gate; never flock the
+#   lock files.
+# - Every phase review lists each file of the diff it read and cites, for each
+#   claim of the phase, the deciding test by file and line; an approval without
+#   that list is re-run, not counted.
+phases:
+  1:
+    status: pending
+    name: "Fold window pass"
+    demo: "docs/sprints/fold-window-pass/demos/phase_1_fold_window_pass.py"
+    # Before/after proof (spec § Phase 1, Order of work): the four new test
+    # classes are authored and run against the UNCHANGED builder first — the
+    # oracle test passes; the tie, NULL-carry and memory tests fail. The phase
+    # report records that run's pytest summary line and the memory test's two
+    # peaks, then the same after the rewrite.
+    extra_gates:
+      - "! grep -q 'ASOF LEFT JOIN' src/fabulexa_forge/derivations/row_state_events.py"
