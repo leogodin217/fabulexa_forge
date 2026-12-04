@@ -32,7 +32,8 @@ from fabulexa_forge.config.models import (
     SourceEventSourceDecl,
     SourceTableDecl,
 )
-from fabulexa_forge.errors import ElectedKeyDuplicate
+from fabulexa_forge.errors import ElectedKeyDuplicate, ReadmeOverlayUnknownTable
+from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
 from fabulexa_forge.exporters.election import (
     _record_index_sql,
     check_elected_key_unique,
@@ -398,6 +399,22 @@ def test_export_notices_before_any_output_file_exists(tmp_path: Path) -> None:
     assert len(_elected_key_notices(sink)) == 2
     assert out.exists()
     assert not any(sink.output_existed)
+
+
+def test_refused_overlay_runs_no_elected_key_check(tmp_path: Path) -> None:
+    """An overlay naming a table the plan does not produce is refused before
+    the elected-key check runs: a failing relation draws no notice and no
+    output is written (claim 46; Decision 4 — a refused overlay runs no
+    check)."""
+    emit_dir = _spanning(tmp_path, CONFLICTING_K01_ROW)
+    out = tmp_path / "out.duckdb"
+    sink = RecordingNoticeSink()
+    config = source_config(_CUSTOMERS, _ORDERS, keys=_CUSTOMER_INDEX)
+    overlay = ReadmeOverlay(overview=None, table_notes={"nowhere": "A note."})
+    with open_emit(emit_dir) as emit, pytest.raises(ReadmeOverlayUnknownTable):
+        export_source(emit, config, out, "duckdb", resolved_anchor(emit), sink, overlay)
+    assert _elected_key_notices(sink) == []
+    assert not out.exists()
 
 
 # ---------------------------------------------------------------------------
