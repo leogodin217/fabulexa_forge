@@ -1,0 +1,122 @@
+sprint: bounded-stream-engine
+parent_branch: base-format-15
+baseline_sha: 10baccf17f5cbee59affbcc80081ca9d12924998
+started: 2026-12-04
+current_phase: 1
+capabilities:
+  - reader: [batched read surface (Emit.query_batches), DuckDB memory limit and spill directory]
+  - derivations: [fold builders' required ordered keyword]
+  - streaming: [bounded engine (batched merge, semi-join selection, one sort, bounded stop, snapshot in SQL), unpaced file sink writes as it goes]
+  - mixer: [feed filled to the frontier]
+  - playback: [stream playback inherits the bound; open is sidecar-only]
+gates:
+  # Tiered (RULES v2 § Gates). This list is the common per-phase floor; each phase's
+  # own gate (phases.<N>.gate) adds to it. Phases 2 and 6 change a shared surface and
+  # take the full make check through the gate script. The sprint-end ledger check is
+  # the full make check once on the final committed tree (spec § Sprint end).
+  tests:
+    - "uv run pytest tests/exporters/streaming tests/playback tests/test_cli_stream.py tests/test_cli_mixer.py -q"
+phases:
+  1:
+    status: pending
+    name: "Goldens and the engine-path tests on format-15 collections"
+    demo: "docs/sprints/bounded-stream-engine/demos/phase_1_goldens.py"
+    gate: "uv run pytest tests/exporters/streaming tests/playback tests/derivations tests/test_cli_stream.py tests/test_cli_mixer.py -q  # ~1.5 min"
+    steps:
+      - kind: author
+        summary: "Golden scenario emit (conformant + recipe world) and goldens captured from today's engine: JSONL/Debezium stdout, file-sink files, seek, mixer tick script, fold-builder texts; tests comparing to them"
+        files:
+          - "tests/exporters/streaming/_golden_scenarios.py"
+          - "tests/exporters/streaming/test_golden_output.py"
+          - "tests/exporters/streaming/test_mixer_golden.py"
+          - "tests/derivations/test_fold_sql_golden.py"
+      - kind: migrate
+        tactic: fan-out
+        change: "Triage causes 1-2: configs/assertions move to engine__queue.waiters and <owner>.capacity__holders, member field subject, expected values follow; notice code predicate-value-outside-domain. Do not edit tests/port_ledger.yaml; verify with --runxfail."
+        files:
+          - "tests/exporters/streaming/test_engine.py"
+          - "tests/exporters/streaming/test_driver.py"
+          - "tests/exporters/streaming/test_mixer.py"
+          - "tests/exporters/streaming/test_notice_sink.py"
+          - "tests/playback/test_stream_head.py"
+          - "tests/playback/test_stream_render.py"
+          - "tests/playback/test_stream_seek.py"
+          - "tests/test_cli_stream.py"
+      - kind: author
+        summary: "Remove the 51 now-passing entries from the port ledger (streaming 41, playback 7, cli 3) and confirm each passes without --runxfail"
+        files:
+          - "tests/port_ledger.yaml"
+  2:
+    status: pending
+    name: "The batched read surface, the memory settings and the ordered option"
+    demo: "docs/sprints/bounded-stream-engine/demos/phase_2_batched_reads.py"
+    gate: "~/.claude/handoffs/control2/gate make check  # shared surfaces: reader + fold builders; 6-11 min"
+    steps:
+      - kind: source
+        summary: "Emit.query_batches (cursor per answer, session zone copied); memory_limit from env only + per-process temp_directory in the connect config; OOM sentence; required ordered= on the three fold builders, every caller passes ordered=True"
+      - kind: migrate
+        tactic: codemod
+        change: "Add ordered=True to every build_row_state_events_sql / build_membership_events_sql / build_state_at_sql call"
+        files:
+          - "tests/derivations/_fold_emits.py"
+          - "tests/derivations/test_any_kind_pair.py"
+          - "tests/derivations/test_as_of_rule.py"
+          - "tests/derivations/test_row_state_events.py"
+          - "tests/derivations/test_membership_events.py"
+          - "tests/derivations/test_state_at.py"
+          - "tests/derivations/test_state_at_end.py"
+          - "tests/exporters/base/test_any_kind_references.py"
+          - "tests/exporters/base/test_renders.py"
+      - kind: author
+        summary: "query_batches and memory-setting tests (claims 2-4, 53 mechanism half, spill metric, OOM message); the ordered=True/False halves of the fold-SQL golden test (claim 50)"
+        files:
+          - "tests/reader/test_query_batches.py"
+          - "tests/reader/test_duckdb_memory_settings.py"
+          - "tests/derivations/test_fold_sql_golden.py"
+  3:
+    status: pending
+    name: "The engine's batched, merged, selected and bounded live phase"
+    demo: "docs/sprints/bounded-stream-engine/demos/phase_3_bounded_engine.py"
+    gate: "uv run pytest tests/exporters/streaming tests/playback tests/test_cli_stream.py tests/test_cli_mixer.py tests/recipes/test_stream_recipes.py -q  # ~1 min"
+    steps:
+      - kind: source
+        summary: "Per-stream query (ordered=False fold, render wrap, record_id IN spine, outer ORDER BY with the conditional tail) read via query_batches and merged lazily; resolve_stream_selection returns SQL (sidecar-only open); bounded stop at end"
+      - kind: author
+        summary: "Claims 1, 5-10, 12, 51 (live), 52 and the tracemalloc ratio test; golden test at _BATCH_ROWS 1, 2 and default"
+        files:
+          - "tests/exporters/streaming/test_bounded_engine.py"
+          - "tests/exporters/streaming/test_golden_output.py"
+  4:
+    status: pending
+    name: "The seek snapshot in SQL and the file sink that writes as it goes"
+    demo: "docs/sprints/bounded-stream-engine/demos/phase_4_snapshot_and_sink.py"
+    gate: "uv run pytest tests/exporters/streaming tests/playback tests/test_cli_stream.py -q  # ~1 min"
+  5:
+    status: pending
+    name: "The mixer's feed"
+    demo: "docs/sprints/bounded-stream-engine/demos/phase_5_mixer_feed.py"
+    gate: "uv run pytest tests/exporters/streaming tests/test_cli_mixer.py -q  # ~0.6 min"
+    steps:
+      - kind: source
+        summary: "MixerFeed + fill_buffers; seed primes the feed with empty buffers; advance fills to the frontier before releasing; schedule_releases ends on feed exhausted + buffers empty; MixerRunState.feed; serve passes and closes the feed; cli mixer verb; package exports"
+      - kind: author
+        summary: "test_mixer.py: advance/schedule_releases take an exhausted feed where buffers are pre-filled; seed tests move to the feed's contract"
+        files:
+          - "tests/exporters/streaming/test_mixer.py"
+      - kind: migrate
+        tactic: fan-out
+        change: "MixerRunState takes feed=; serve/CLI call shapes take the feed and seed's four-tuple"
+        files:
+          - "tests/exporters/streaming/mixer/_helpers.py"
+          - "tests/exporters/streaming/mixer/test_mixer_serve.py"
+          - "tests/test_cli_mixer.py"
+      - kind: author
+        summary: "Claims 14-18 (feed, golden tick script through the feed, frontier invariant over randomized tick scripts, termination and Decision 26 failure path, backlog)"
+        files:
+          - "tests/exporters/streaming/test_mixer_feed.py"
+          - "tests/exporters/streaming/test_mixer_golden.py"
+  6:
+    status: pending
+    name: "The memory-limit default, measured"
+    demo: "docs/sprints/bounded-stream-engine/demos/phase_6_memory_default.py"
+    gate: "kit selftest (mutants killed) -> real runs once each via gate --exclusive -> ~/.claude/handoffs/control2/gate make check  # reader is a shared surface"
