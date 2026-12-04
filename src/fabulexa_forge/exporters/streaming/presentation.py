@@ -188,8 +188,9 @@ def resolve_stream_output_columns(
     sidecar column order, then selected properties in the column-order
     producer's order. No absorption branch — under a presentation_id
     election the surface is published once, as identity. A fold column named
-    `ref_kind__<p>` yields no entry (Decision 25: until the streaming port
-    decides the kind column's presentation, a stream publishes the id alone),
+    `ref_kind__<p>` yields no entry (streaming.md § Output names and `rename`:
+    until the streaming port decides the kind column's presentation, a stream
+    publishes the id alone),
     so every consumer of the entry list skips it.
 
     Args:

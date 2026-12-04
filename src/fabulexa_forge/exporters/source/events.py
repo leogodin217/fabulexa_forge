@@ -373,7 +373,7 @@ def _null_pair_condition(old_expr: str, new_expr: str) -> str:
 
 def _build_diff_changes_expr(groups: "tuple[_ChangesGroup, ...]") -> str:
     """The update-diff `changes` expression: only groups with a raw half
-    whose old value differs from its new value (doc Decision 27: an
+    whose old value differs from its new value (source.md § The event log: an
     any-kind pair is one audited property, carried whole when either half
     differs).
 
@@ -396,7 +396,8 @@ def _build_diff_changes_expr(groups: "tuple[_ChangesGroup, ...]") -> str:
 
 def _build_create_changes_expr(groups: "tuple[_ChangesGroup, ...]") -> str:
     """The `create` `changes` expression: every group but those whose every
-    raw new value is NULL (doc Decision 11: `[null, null]` records nothing).
+    raw new value is NULL (source.md § The event log:
+    `[null, null]` records nothing).
     Decided on raw values, so the event set is unaffected; a create whose
     every audited value is NULL renders `'{}'`.
 
@@ -665,7 +666,7 @@ def _records_changes_group(
     any-kind property (an edge with a `kind_column`) is the pair `output`
     (the per-row translated id) then `output_kind` (the raw kind through
     `build_kind_label_expr`), deciding on its raw
-    `prop__<p>` / `ref_kind__<p>` halves (doc Decision 27).
+    `prop__<p>` / `ref_kind__<p>` halves (source.md § The event log).
 
     Args:
         anchor: The resolved wallclock anchor.

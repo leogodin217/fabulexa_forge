@@ -2,7 +2,7 @@
 
 The row-state-events fold carries `ref_kind__<p>` after every selected
 any-kind `prop__<p>`; until the streaming port decides that column's
-presentation (Decision 25), a stream publishes the id alone — no after-image
+presentation (streaming.md § Output names and `rename`), a stream publishes the id alone — no after-image
 key and no Debezium value-schema field derives from `ref_kind__<p>`. Every emit
 is the spanning fixture (`_support.spanning`), written through `write_emit`
 only.

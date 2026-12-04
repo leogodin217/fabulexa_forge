@@ -141,7 +141,8 @@ class ReferenceKey:
     value_column_shipped: bool
     """Whether `prop__<p>` renders at all. False only when `target_kinds` is
     non-empty and every target elects record_index — the value would repeat
-    `<p>_key`, so it is dropped (Decision 24)."""
+    `<p>_key`, so it is dropped (base.md § Elected identity
+    surfaces)."""
     rendered_type: str
     """The `prop__<p>` value column's DuckDB type, by the rendered-type
     rule: the one surface type when every target's surface shares it
@@ -440,8 +441,9 @@ def _resolve_reference_keys(
     targets (`column_target_kinds`: a fixed reference's one kind, an
     any-kind reference's `references_kinds`, possibly empty). Every target
     takes its elected surface; `prop__<p>` ships unless every target elects
-    record_index (Decision 24) and is typed by the rendered-type rule. The
-    always-on `<p>_key` record-index edge key is unaffected by election.
+    record_index (base.md § Elected identity surfaces) and is typed by the
+    rendered-type rule. The always-on `<p>_key` record-index edge key is
+    unaffected by election.
 
     Args:
         sidecar: The open emit's sidecar.

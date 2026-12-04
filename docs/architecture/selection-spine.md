@@ -8,7 +8,9 @@ answers it from one place: a
 `record_id`-producing SELECT over a kind's records spine, composed as a
 semi-join by the caller. It is the single seam for both directions of that
 read — a records-backed unit narrowing its own rows, and a membership unit
-reaching its **owner** through the parent lookup.
+reaching its **owner** through the parent lookup. The module also holds the
+one declared-domain resolver every mode's predicate-value notice reads —
+dimensional's `filter` check included (§ The outside-domain notice).
 
 **Source:** [`exporters/selection_spine.py`](../../src/fabulexa_forge/exporters/selection_spine.py).
 Tests: [`tests/exporters/source/test_where_plan.py`](../../tests/exporters/source/test_where_plan.py)
@@ -18,7 +20,8 @@ and [`tests/exporters/streaming/test_selection.py`](../../tests/exporters/stream
 
 - **In:** a `Sidecar`, the sole `fork_path`, the subject kind, and the
   caller's resolved predicate entries
-  (`WhereEntry` — the key as written, its `prop__<p>` base-table column, the
+  (`WhereEntry` — the key as written, its base-table column (`prop__<p>`, or for
+  source also `origin`, `origin_number` or `ref_kind__<p>`), the
   column's sidecar-declared DuckDB type, the config value verbatim, and the
   per-element plan-time cast results).
 - **Out:** one `SELECT "record_id" …` string, or `None` when no entry
@@ -74,9 +77,19 @@ member pairs — is untouched by it.
 
 `check_where_values_declared` emits one `predicate-value-outside-domain`
 [notice](notices.md) per `where` element that falls outside its column's
-declared `enum_domains` entry; a column with no entry is unchecked, and an
-out-of-domain element is never an error. The check reads the declaration, never
-the rows: a declared value no row holds draws nothing, so one config
+declared domain; a column with no declared domain is unchecked, and an
+out-of-domain element is never an error. The declared domain is
+`declared_domain(sidecar, kind, column)`, the one resolver dimensional, source
+and streaming share, read from the registries alone:
+
+| Column of `records__<kind>` | Declared domain |
+|---|---|
+| `prop__<p>` | `enum_domains[kind][p]`, when present |
+| `origin` | the type's origin ids in position order; `("engine",)` for an engine kind |
+| `ref_kind__<p>` | the sibling `prop__<p>`'s `references_kinds` — an empty list is a declared, empty domain |
+| any other column | none — unchecked |
+
+The check reads the declaration, never the rows: a declared value no row holds draws nothing, so one config
 legitimately serves a family of emits, and the zero-match outcome is legal —
 declared intent drives existence.
 

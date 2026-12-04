@@ -49,7 +49,8 @@ ELECTED_KEY_DUPLICATE_CODE = "elected-key-duplicate"
 """The notice code (doc § Source: the elected-key uniqueness notice)."""
 
 #: The event log's two identity-rendering columns, in the order a notice
-#: names them (doc Decision 32) — the log's published column names.
+#: names them (source.md § Identity and key election) — the log's published
+#: column names.
 _LOG_ITEM_COLUMN = "item_id"
 _LOG_CHANGES_COLUMN = "changes"
 
@@ -202,13 +203,15 @@ def check_source_elected_keys(
     junction's owner and member id columns) under the column's output name;
     the event log's `item_id` (each source's `item_surface`) and `changes`
     (each source's `change_edges`), named at most once each, `item_id` first
-    (Decision 32). Each `(kind, surface)` is counted once
+    (source.md § Identity and key election). Each `(kind, surface)` is counted once
     (`elected_key_counts`) over the kind's end-of-tape record-index /
     presentation-key relation built from `plan.sidecar` and `plan.fork_path`
     (`_identity_relation_end_sql`: `_record_index_sql` /
     `_presentation_key_sql` with horizon None),
-    shadow-wrapped by `base_relations` when given (Decision 29). A relation
-    that is not a bijection emits one notice with the doc's § Notice text, in
+    shadow-wrapped by `base_relations` when given (source.md § Rationale: one count,
+    two outcomes). A relation
+    that is not a bijection emits one notice with the text source.md § Identity and key
+    election states, in
     `(kind, surface)` order; the least-key sentence is appended when rows >
     distinct record_id.
 
@@ -217,8 +220,9 @@ def check_source_elected_keys(
         plan: The compiled plan — the full-export plan, or the end horizon's
             plan under a windowed compile.
         tables: The selected output table names, or None for every unit
-            (Decision 28): a kind only unselected units render is not checked,
-            and a notice names only selected tables.
+            (source.md § Identity and key election): a kind only unselected
+            units render is not checked, and a notice names only selected
+            tables.
         base_relations: The end horizon's truncated-tape base relations under a
             windowed compile; None at a full export (the physical tables).
         notice_sink: Receiver for the notices.

@@ -74,8 +74,9 @@ table above, never widens it — a table that declares no `PRIMARY KEY`
 an election resolve exactly per the table. One posture is scoped to the elected
 identity column alone: as an *elected identity column*, `presentation_id` is
 the PK — in base its non-NULL table-wide uniqueness is established by the
-election's render-time guard; source runs no guard, so there the declared
-constraint itself is the enforcement point — while non-elected declared claims
+election's render-time guard; source's elected-key check reports by notice
+rather than refusing, so there the declared constraint itself is the
+enforcement point — while non-elected declared claims
 keep the `UNIQUE`-never-`PRIMARY KEY` posture above.
 
 | Condition | Result |

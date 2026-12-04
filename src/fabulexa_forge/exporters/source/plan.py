@@ -156,7 +156,8 @@ _IDENTITY_DEFAULT_OUTPUT = "id"
 _OPT_IN_IDENTITY_COLUMNS: frozenset[str] = frozenset({"origin", "origin_number"})
 
 #: The membership row's position in its owner's join order (contract §
-#: Membership-category tables); projects under its own name (doc Decision 7).
+#: Membership-category tables); projects under its own name (source.md § The
+#: `junction` render).
 _JOIN_INDEX_COLUMN = "join_index"
 
 #: Structural lifecycle columns renamed to their operational default. Neither

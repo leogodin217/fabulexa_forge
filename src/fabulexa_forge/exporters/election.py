@@ -276,7 +276,8 @@ def build_identity_translation_sql(
     """One kind's record_id -> elected-surface translation relation.
 
     A two-column relation `(record_id, elected_value)`, one row per
-    `record_id` of `kind` on any emit (doc Decision 33), so no join onto it
+    `record_id` of `kind` on any emit (key-election.md § The identity join
+    relations), so no join onto it
     multiplies a row. `record_index` / `presentation_id`: the end-of-tape
     record-index / presentation-key relation grouped by record_id, the value
     its least key (MIN over the typed surface, NULLs ignored, then CAST;
@@ -317,7 +318,8 @@ def build_identity_translation_sql(
 
 @dataclass(frozen=True)
 class ElectedKeyCounts:
-    """The four counts of one composed identity relation (doc Decision 26)."""
+    """The four counts of one composed identity relation (key-election.md § The
+    elected-key uniqueness guard)."""
 
     rows: int
     distinct_record_ids: int
@@ -342,7 +344,8 @@ def elected_key_counts(
 
     Runs over a composed identity relation verbatim: a record-index or
     presentation-key relation projecting `(record_id, <surface>)`, never the
-    `(record_id, elected_value)` translation relation (doc Decision 29). One
+    `(record_id, elected_value)` translation relation (key-election.md § The
+    elected-key uniqueness guard). One
     query, one row. Deterministic: no sampling, no thresholds.
 
     Args:
@@ -385,7 +388,8 @@ def check_elected_key_unique(
 
     The render-time uniqueness guard (doc § The elected-key uniqueness guard;
     business rule ElectedKeyUnique). Raises from `elected_key_counts` — the
-    one aggregate source's notice shares (doc Decision 26) — when the row
+    one aggregate source's notice shares (source.md § Identity and key
+    election) — when the row
     count, the count of distinct record_id and the count of distinct elected
     values are not all equal, or an elected value is NULL. The check ranges
     over the join relation, never output rows.

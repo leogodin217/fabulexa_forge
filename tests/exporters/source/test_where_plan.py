@@ -441,7 +441,7 @@ def test_events_records_source_where_source_column_key_resolves(
     tmp_path: Path,
 ) -> None:
     """A records events source's `where` key is a source column name — the
-    state table's `prop__<p>` form (Decision 9)."""
+    state table's `prop__<p>` form (source.md § Row selection)."""
     events = _events(
         SourceEventSourceDecl(kind="location", where={"prop__name": "Ward A"})
     )

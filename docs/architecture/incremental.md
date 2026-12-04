@@ -269,18 +269,24 @@ compile, guard, or notice. The delivered content is the same either way (a
 lost: dimensional elected-key uniqueness is monotone under row-subsetting (a
 creation-constant surface unique over the rows at `h` is unique over the
 subset at `h'`) and `WindowKeyDuplicate` is defined over `state(h)` alone; the
-source plan-time uniqueness guard runs against the physical tape through the
-shared connection whichever truncated view the plan builds over (conservatively
-strict — a collision among rows the truncation drops still refuses), so the
-start-horizon plan's verdict is the end-horizon plan's.
+source plan reads no rows, so the start-horizon plan's verdict is the end-horizon
+plan's, and source's one data check — the elected-key check — runs once per
+invocation at the end horizon after every horizon compile, reporting a corrupted
+elected key by the `elected-key-duplicate` notice rather than refusing
+([`source.md`](source.md) § Identity and key election). A creation-constant
+surface unique over the end horizon's rows is unique over the start horizon's.
 
 **The recorded-trail condition.** The truncated tape presents
 `last_mutation_sim_time` as the recorded trail, honest at every horizon and
-advancing across windows (an `upsert` channel). The full export reads the
-physical value. The two agree — and the drained warehouse equals the full
-export on an lmst-sourced column — exactly when the producer holds the trail on
-every record ([`playback.md`](playback.md) § The recorded trail); the reference
-producer does.
+advancing across windows (an `upsert` channel). Source's `updated_at` renders the
+trail in its full export too, so a drained source warehouse equals the full export
+by construction. A dimensional lmst-sourced column's full export reads the
+physical value, so there the two agree — and the drained warehouse equals the full
+export on that column — exactly when the producer holds the trail on the record
+([`playback.md`](playback.md) § The recorded trail). The physical value exceeds
+the trail only through writes `history` does not record — at the supported format,
+writes to `slice_only` columns (`entered__<L>` by default), which every mode
+omits or refuses ([`slice-only.md`](slice-only.md)).
 
 | Edge | Result |
 |---|---|
@@ -465,8 +471,8 @@ a sibling `<out parent>/.tmp_<label>` and atomically renamed to `out`.
 3. **Reconciliation (DuckDB).** After each window is applied, every author-named
    dimensional table equals `state(end_k − 1)` as a multiset; after the tape drains,
    every table equals the full export under the table's deterministic `ORDER BY`
-   (physical insertion order may differ; the recorded-trail condition on
-   lmst-sourced columns).
+   (physical insertion order may differ; the recorded-trail condition on a
+   dimensional lmst-sourced column).
 4. **Concatenation (CSV).** Per class: `append` — the ordered concatenation of a
    table's drops equals the full export as a multiset; `upsert` — the concatenation
    reduced by latest-drop-wins per key equals the full export as a multiset;

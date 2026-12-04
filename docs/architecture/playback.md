@@ -262,10 +262,13 @@ Rules), the source mode's plan rules — runs at `open_shaped_playback` as part
 of the mode's always-on validation. A shape that opens has no static reason any
 table cannot be windowed: `tables()` carries the complete windowability surface
 (the delivery class), and no `window()` ask raises a rule the one-shot export
-of the same config would not. The only ask-time refusals are the data guards
-(`WindowKeyDuplicate` over an `upsert` table's end-horizon relation,
-`ElectedKeyDuplicate` on a guarded fk edge or a reached dim, a source plan's
-data-dependent rules) and the selection gates below.
+of the same config would not. The only ask-time refusals are a dimensional shape's
+data guards (`WindowKeyDuplicate` over an `upsert` table's end-horizon relation,
+`ElectedKeyDuplicate` on a guarded fk edge or a reached dim) and the selection gates
+below. A source shape has no data-level refusal: its `window()` runs the windowed
+source compile's elected-key check, which reports a corrupted elected key by the
+`elected-key-duplicate` notice and answers ([`source.md`](source.md) § Identity and
+key election).
 
 **Supplement tables.** A dimensional shape's table set includes its supplements
 ([`supplements.md`](supplements.md)): `open_shaped_playback` binds the
@@ -425,13 +428,18 @@ content event and the contract binds it only as a high-water mark, so a
 relation therefore presents it as the **recorded trail** —
 `greatest(created_sim_time, the latest tracked history instant ≤ T,
 deactivated_at when ≤ T)`, the last *recorded* content change, computable at
-every T. Membership activity is deliberately not a component: a membership
-interval is its own fact on its own tables. The trail never exceeds the
-physical value; equality is producer behavior (the reference producer holds it
-on every record). Every shipped value channel that reads
-`last_mutation_sim_time` — the source `updated_at` default, a dimensional
-records-grain source, a records-grain `ordinal.order_by` — works over the
-presented column, honest at T.
+every T ([`derivations.md`](derivations.md) § The recorded-trail derivation).
+Membership activity is deliberately not a component: a membership interval is
+its own fact on its own tables. The trail never exceeds the physical value, and
+falls short of it exactly through writes `history` does not record — at the
+supported format, writes to `slice_only` columns (`entered__<L>` by default).
+Every shipped value channel that reads `last_mutation_sim_time` — the source
+`updated_at` default, a dimensional records-grain source, a records-grain
+`ordinal.order_by` — works over the presented column, honest at T. Source's
+`updated_at` renders the trail in its full export too, so the two agree by
+construction; a dimensional lmst-sourced column's full export reads the physical
+value, so there they agree exactly when the producer holds the trail on the
+record (the **recorded-trail condition**).
 
 **The bridging theorem.** Truncation at the slice bound is the identity
 presentation of the tape, so `state(T_slice)` is value-identical to the shape's
@@ -477,10 +485,10 @@ zero events and zero-row typed tables (declared atoms always answer).
 Selection-resolvability failure raises `PlaybackError` at open, before any data
 read; a source shape with `anchor=None` raises at `open_shaped_playback`; a
 tier-2 table selection that is a bare `str`, empty, or names an undeclared
-table raises `PlaybackError` before any compile; the data guards
-(`WindowKeyDuplicate` / `ElectedKeyDuplicate` for a dimensional shape, the
-source plan's data-dependent rules for a source shape) raise on the ask whose
-selection runs them and refuse that ask whole; `window(T, T)` (the empty tape
+table raises `PlaybackError` before any compile; a dimensional shape's data
+guards (`WindowKeyDuplicate` / `ElectedKeyDuplicate`) raise on the ask whose
+selection runs them and refuse that ask whole, while a source shape's elected-key
+check notices and answers; `window(T, T)` (the empty tape
 at both horizons for `T = 0`) answers empty deltas and whole snapshots. Upstream guard/reader
 errors (`ExportError`, `TableNotFoundError`, the version gate) pass through
 untouched.
@@ -641,9 +649,8 @@ any id.
   answers the `snapshot` table from the end — projection invariance is
   untouched either way.
 - **Source selection reaches the specs and the horizon, never the plan.** The
-  source mode's data-dependent guards are plan-time and population-scoped, and
-  the plan is whole-config by construction (junctions and the event log span
-  tables). Threading a selection into the plan would change what it validates;
+  source plan reads no rows and is whole-config by construction (junctions and
+  the event log span tables). Threading a selection into the plan would change what it validates;
   the selection reaches the source engine only to choose which specs come back
   and whether the start horizon is opened.
 - **An empty selection refuses.** An ask that names nothing is far more likely
@@ -657,6 +664,16 @@ any id.
   build `RecordAtomSelection` / `MembershipAtomSelection` positionally; the
   playback port rewrites them to build selections by field name. Retires with
   the playback port.
+- **Playback receives the any-kind pair from both folds.** The record-state table
+  is the state-at relation, so it carries `ref_kind__<name>` after an any-kind
+  `prop__<name>`; the event after-image keeps selected `prop__` columns only, so it
+  carries the id — split from a tracked `<kind>:<id>` value — without its kind
+  ([`derivations.md`](derivations.md) § The state-at derivation). How playback
+  presents the pair, and whether its after-image gains the kind, is the playback
+  port's decision. So is whether shaped `state(T)` over a source shape runs the
+  elected-key check: it compiles through the connection-free compile and rewrites
+  its relations afterwards, so it runs none, while `window()` runs it through
+  the windowed compile. Retires with the playback port.
 
 ## Boundaries
 

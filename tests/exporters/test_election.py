@@ -577,7 +577,8 @@ class TestRenderedReferenceType:
 
 
 # ---------------------------------------------------------------------------
-# build_identity_translation_sql over a corrupted spanning emit (Decision 33)
+# build_identity_translation_sql over a corrupted spanning emit (key-election.md
+# § The identity join relations)
 # ---------------------------------------------------------------------------
 
 

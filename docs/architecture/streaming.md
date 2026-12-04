@@ -355,6 +355,16 @@ renames a published surface the same way.
 | Rename present, after-image order | The single column-order producer's order — rename relabels, never reorders |
 | `render:` map keys | Bare source identities — rename does not move election keys |
 
+**The fold's `ref_kind__` columns resolve no output key.** The row-state-events fold
+carries an any-kind reference as `prop__<p>` (the id, a tracked value's `<kind>:<id>`
+already split) followed by `ref_kind__<p>` ([`derivations.md`](derivations.md)
+§ The row-state-events derivation). Output-name resolution — the one entry list the
+after-image keying, the JSONL renderer and the Debezium value schema consume — passes
+over every `ref_kind__` column, so a stream publishes the id alone under `<p>`;
+stripping `prop__` from the kind column would publish it under a mangled key. Shaped
+playback's stream render names its payload keys through the same function, so the
+skip covers it too. How a stream presents the kind is open (§ Forward constraints).
+
 Two consequences follow from the reservation tracking what publishes.
 `rename: {record_index: status}` on a stream that publishes `record_index` and
 also selects a `status` property is a collision — the identity moved onto the
@@ -1510,11 +1520,26 @@ engine and the writers also assert the sink/out pairing defensively
   outside the three publishable surfaces, so no stream projects them. `join_index` is
   not an element field, so no membership stream projects it. An any-kind reference's
   `prop__<name>` names no single `references` target, so a stream selecting it renders
-  the raw id, untranslated by the election. How these columns present — and how a
-  stream presents the any-kind reference graph — is decided by the streaming port, as
-  is widening the `where` domain check beyond `enum_domains` to the other declared
-  domains the dimensional mode checks (a type's origin ids, an any-kind column's
-  `references_kinds`). *Retirement trigger:* the streaming port's fold.
+  the id — split from a tracked `<kind>:<id>` value by the fold — untranslated by the
+  election. How these columns present is decided by the streaming port, as is
+  widening `where` keys beyond bare properties to the other creation-constant columns
+  source and dimensional select on (`origin`, a constant sibling's `ref_kind__<name>`);
+  the domain check already reads the shared resolver ([`selection-spine.md`](selection-spine.md)).
+  *Retirement trigger:* the streaming port's fold.
+- **Streaming receives the any-kind pair from row-state-events.** The fold carries
+  `ref_kind__<name>` after an any-kind `prop__<name>`, and the one after-image
+  column-order producer lists it, so the kind column reaches streaming's after-image
+  keying and value schema. Output-name resolution skips it (§ Output names and
+  `rename`), so a stream publishes the id alone. Whether a stream publishes the kind
+  column, projects it away, or presents the pair some other way is the streaming
+  port's decision. *Retirement trigger:* the streaming port's fold.
+- **Streaming locates membership tables by name.** Routing
+  ([`exporters/streaming/routing.py`](../../src/fabulexa_forge/exporters/streaming/routing.py))
+  finds a collection as `membership__<owner>__<prop>`. The reader's entry-field
+  locator (`Sidecar.membership_table`, [`reader.md`](reader.md) § The sidecar drives
+  all discovery) is what source and dimensional read; the streaming port moves routing
+  onto it, so no mode reads a membership table's owner or property from its name.
+  *Retirement trigger:* the streaming port's fold.
 
 ## Boundaries
 

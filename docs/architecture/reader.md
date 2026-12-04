@@ -134,6 +134,8 @@ learns what exists by reading the `Sidecar`:
 | Which records table do a membership element's ids belong to? | `ColumnSpec.ids_of_kind_in` (the owning kind's `prop__` column whose value is that kind) |
 | What record kind does a `records__*` / `membership__*` table carry? | `TableSpec.record_kind` |
 | What collection-struct property does a `membership__*` table project? | `TableSpec.property` |
+| Which membership table holds kind K's collection `p`? | `Sidecar.membership_table(K, p)` (raises `TableNotFoundError` when none); every collection K owns, in sidecar order: `Sidecar.membership_tables(K)` — the **membership locator**, selecting by the entry's `category`, `record_kind` and `property`, never by its name (a property name may itself contain `__`) |
+| Which fields of a membership table are references? | `membership_reference_fields(table)` — each `<f>` whose `member__<f>__kind` column carries `references_kinds` and whose `member__<f>__id` sibling is present, in column order |
 | Which branches, and where sliced? | `Sidecar.branches()` → `BranchEntry.{fork_path,parent,slice_at,replication}` |
 | Which kinds exist, and what is each? | `Sidecar.types()`, `Sidecar.engine_kinds()`, `Sidecar.lifecycles()` (§ The declared registries) |
 | Is kind K a dimension or a fact? | `Sidecar.role_of(K)` |

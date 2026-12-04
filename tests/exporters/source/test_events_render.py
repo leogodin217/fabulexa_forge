@@ -232,7 +232,7 @@ class TestRecordsSourceCreateUpdateDeactivation:
         }
 
         # t003's assignee_id is NULL — a `[null, null]` entry records
-        # nothing, so the create omits it (doc Decision 11).
+        # nothing, so the create omits it (source.md § The event log).
         t003_create = _row_for(rows, "t003", "create")
         assert _changes(t003_create) == {
             "ticket_type": [None, "feature"],
@@ -1132,7 +1132,7 @@ class TestAnyKindPairChangeDetection:
     def test_kind_change_carries_both_halves_unchanged_pair_carries_neither(
         self, tmp_path: Path
     ) -> None:
-        """Claim 35 (Decision 27): h01's `at` moves `alpha:x01` ->
+        """Claim 35 (source.md § The event log, any-kind entries): h01's `at` moves `alpha:x01` ->
         `beta:x01` — the id text is unchanged, yet the update carries both
         `at` and `at_kind`; the later `note` update changes neither half and
         carries neither."""

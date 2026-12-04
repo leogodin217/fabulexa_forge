@@ -14,7 +14,7 @@ tests in [`tests/exporters/test_notices.py`](../../tests/exporters/test_notices.
 ## Boundary
 
 - **In:** a `Notice` from any plan/compile path (dimensional validation, source
-  plan, base plan, `init` proposal).
+  plan and its pre-write elected-key check, base plan, `init` proposal).
 - **Out:** each notice passed, synchronously and in discovery order, to the
   `NoticeSink` the caller supplied.
 - Every entry point that can emit a notice takes a **required** `notice_sink`
@@ -42,8 +42,8 @@ tests in [`tests/exporters/test_notices.py`](../../tests/exporters/test_notices.
 | `code` | Emitted by | Meaning |
 |---|---|---|
 | `slice-only-column-omitted` | source plan (per unit × column), base plan (per kind × column), `init` (per kind × column) | A `slice_only` column was dropped from an auto-projected surface (see [`slice-only.md`](slice-only.md)) |
-| `predicate-value-outside-domain` | dimensional validation, the source plan, and the streaming eager pass (each per predicate element outside its column's declared domain) | A predicate element lies outside the column's declared closed domain — the sidecar's declaration, never the rows. In dimensional, a records `filter` element (domains: `enum_domains`, a type's origin ids for `origin`, the sibling's `references_kinds` for `ref_kind__<name>`) or a `history_point` `value`; in source and streaming, a `where` element against its column's `enum_domains` entry. The message states the output will be empty when no element of the entry is in the domain; otherwise it states only that this element contributes no rows or events. Every mode renders its own wording over the one two-case device ([`selection-spine.md`](selection-spine.md)) |
-| `reference-key-target-absent` | base plan (per kind × property) | A reference property's target kind has no records table in the emit, so no index-space key column is produced for that edge; the id-space column is unaffected (see [`base.md`](base.md) § Record-index key columns) |
+| `predicate-value-outside-domain` | dimensional validation, the source plan, and the streaming eager pass (each per predicate element outside its column's declared domain) | A predicate element lies outside the column's declared closed domain — the sidecar's declaration, never the rows. Domains come from the one shared resolver (`declared_domain`, [`selection-spine.md`](selection-spine.md)): `enum_domains` for a property, a type's origin ids for `origin`, the sibling's `references_kinds` for `ref_kind__<name>`. In dimensional, a records `filter` element or a `history_point` `value`; in source, a `where` element on any key it admits (`prop__<p>`, `origin`, `ref_kind__<p>`); in streaming, a `where` element on a property. The message states the output will be empty when no element of the entry is in the domain; otherwise it states only that this element contributes no rows or events. Every mode renders its own wording over the one two-case device ([`selection-spine.md`](selection-spine.md)) |
+| `elected-key-duplicate` | `export_source` and the windowed source compile (per `(kind, surface)` per invocation, after the plan's notices and before any data) | A kind's elected identity relation is not one-to-one with `record_id` on a corrupted emit; the export proceeds with the emit's rows as they are, and a record with more than one key renders its least key in referencing columns (see [`source.md`](source.md) § Identity and key election). Base, dimensional and streaming refuse the same condition (`ElectedKeyDuplicate`) |
 | `keys-not-declarable-csv` | base / source full-export entry path, each incremental driver invocation (once per invocation, before data) | `declare_keys` met a resolved `csv` format: the data is identical and the key declaration undeliverable — CSV carries no constraint surface (see [`declared-keys.md`](declared-keys.md)) |
 
 ## Invariants
@@ -73,9 +73,9 @@ tests in [`tests/exporters/test_notices.py`](../../tests/exporters/test_notices.
 |---|---|
 | [`slice-only.md`](slice-only.md) | The policy whose omissions the channel reports |
 | [`dimensional.md`](dimensional.md) | Emits `predicate-value-outside-domain`; `init` emits skip notices |
-| [`source.md`](source.md) | Emits `slice-only-column-omitted` per unit × column and the per-element outside-domain notice |
+| [`source.md`](source.md) | Emits `slice-only-column-omitted` per unit × column, the per-element outside-domain notice, and `elected-key-duplicate` per failing `(kind, surface)` |
 | [`streaming.md`](streaming.md) | Emits the per-element outside-domain notice from the eager pass; `iter_stream_events` and `seed_mixer_run` take the required sink |
 | [`selection-spine.md`](selection-spine.md) | The shared device that renders the two-case outside-domain notice for every mode |
-| [`base.md`](base.md) | Emits `slice-only-column-omitted` per kind × column and `reference-key-target-absent` per kind × property |
+| [`base.md`](base.md) | Emits `slice-only-column-omitted` per kind × column |
 | [`declared-keys.md`](declared-keys.md) | The capability whose CSV posture `keys-not-declarable-csv` reports |
 | [`incremental.md`](incremental.md) | Threads the sink through windowed compiles |

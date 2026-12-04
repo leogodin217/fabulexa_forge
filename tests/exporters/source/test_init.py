@@ -1,5 +1,5 @@
 """Tests for `exporters.source.init.generate_source_init_config`: the proposal
-from the registries (doc § `init --mode source`, Decision 20), claims 70-74
+from the registries (source.md § `init --mode source` inference contract), claims 70-74
 and the kept rules.
 
 Covers:

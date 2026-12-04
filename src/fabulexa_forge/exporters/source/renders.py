@@ -28,10 +28,11 @@ against this seam called on the owner kind.
 An elected identity column (`table.identity_surface`, `state` only) is the
 records row's own `record_index` / `presentation_id` column, projected
 verbatim — never a join, so the table's rows are the emit's rows each with
-the key it carries (doc Decision 33). Edge (`table.edge_surfaces`) columns
-are rendered via `build_identity_translation_sql` (`exporters.election`,
-§ 3a) — the shared one-row-per-record_id identity-translation relation —
-LEFT JOINed onto the render's own relation: one join per
+the key it carries (source.md § Identity and key election). Edge
+(`table.edge_surfaces`) columns are rendered via
+`build_identity_translation_sql` (`exporters.election`, § 3a) — the shared
+one-row-per-record_id identity-translation relation — LEFT JOINed onto the
+render's own relation: one join per
 referencing/member column resolving a non-default surface
 (`events.edge_translation_join`, the join the event log's change edges
 share), keyed on `record_id` (a fixed reference, the junction owner) or
@@ -399,8 +400,8 @@ def build_state_render_sql(
     `build_kind_label_expr(table.kind_labels)`. The plan's (source ->
     output) projection, wallclock rendering of structural instants through
     the anchor renderer, identity column per `table.identity_surface`
-    (the row's own surface column, projected verbatim — never a join, doc
-    Decision 33), reference columns per
+    (the row's own surface column, projected verbatim — never a join, source.md
+    § Identity and key election), reference columns per
     `table.edge_surfaces` (LEFT JOIN on `build_identity_translation_sql` per
     non-default edge, CAST to the edge's rendered_type), NULL stays NULL.
     When `table.where` is non-empty, each entry's

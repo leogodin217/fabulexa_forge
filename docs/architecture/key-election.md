@@ -64,7 +64,7 @@ contract column names:
 | Surface | Type in output |
 |---|---|
 | `record_id` | `VARCHAR`, verbatim |
-| `record_index` | `BIGINT` (digit-rendered in a junction member column — § Cross-kind junction member columns) |
+| `record_index` | `BIGINT` (digit-rendered in a referencing column whose declared targets' surfaces differ in type — § Referencing columns over declared targets) |
 | `presentation_id` | The sidecar's declared `presentation_id` type |
 
 | Config shape | Meaning |
@@ -123,7 +123,16 @@ through a join relation keyed on `record_id` — never read from a physical
 | `presentation_id` | the presentation-key derivation — the record-index relation's exact sibling: horizoned + end-of-tape entry points, creation-time filter, verbatim projection, `DISTINCT`, `active` never a predicate ([`derivations.md`](derivations.md) § The presentation-key derivation) | genesis-minted, never re-minted, never in `history` — creation-constant by the same argument that makes the record-index projection temporally honest |
 
 Both relations are fan-out-free on a conformant emit (`record_id` unique per
-kind per branch). The relations compose at the same horizon as the table's
+kind per branch). Source translates through a lookup built from the identity
+relation alone (`build_identity_translation_sql`) — the end-of-tape record-index or
+presentation-key relation grouped by `record_id`, its value the record's **least
+key** (`MIN` over the typed surface before the `VARCHAR` cast, `NULL`s ignored), or
+for a `record_id` surface the records spine's distinct `record_id`s — so the lookup
+is one row per `record_id` on *any* emit and no referencing column, junction owner or
+member column, `item_id` or `changes` reference multiplies a row. A source state
+table's identity column reads its own records row's surface column instead of
+joining. On a conformant emit both equal the joined value; the least key is a value
+the emit carries. The relations compose at the same horizon as the table's
 value reconstruction — end-of-tape, `slice_at: T`, or the incremental window's
 end — the modes' horizon-binding rule. A table with no value-reconstruction
 horizon composes the end-of-tape entry point: the event log (its span
@@ -134,8 +143,10 @@ so this is one rule, not two.
 
 ### The elected-key uniqueness guard
 
-When a kind's identity renders in a non-`record_id` surface, the export asserts
-at render time, over a composed identity relation (`check_elected_key_unique`):
+When a kind's identity renders in a non-`record_id` surface, the export checks
+at render time, over a composed identity relation projecting
+`(record_id, <surface>)`, the four counts of the one shared aggregate
+`elected_key_counts` (rows, distinct `record_id`s, distinct values, `NULL` values):
 
 ```
 row count  =  COUNT(DISTINCT record_id)  =  COUNT(DISTINCT elected value)
@@ -151,7 +162,7 @@ relation spans the whole kind. Where it runs, per mode:
 | Base | Each emitted table's self identity relation, when its kind's election is non-`record_id` — before any writer runs |
 | Dimensional | Every FK column whose resolved surface is non-`record_id`: the destination dim's source kind's identity relation — the relation the FK render joins, which is also the dim's own key relation, so one check covers both sides of the join |
 | Streaming | Every (kind, surface) relation a stream composes — the message key, each published identity surface, and each reference translation — once per relation |
-| Source | None — source composes the identity-translation relation without a guard call |
+| Source | Every `(kind, surface)` the invocation renders — a state table's identity, a referencing column's declared target, a junction owner or member target, the event log's `item_id` or a `changes` reference — once per invocation, at the end horizon. A failure is the `elected-key-duplicate` notice, never a refusal ([`source.md`](source.md) § Identity and key election) |
 
 The three-way equality is deliberate: distinct-values-versus-rows alone would
 pass the one corrupted shape `DISTINCT` cannot collapse — a duplicated row
@@ -162,8 +173,12 @@ for one `record_id` with *distinct* values, which fans the identity join's
 spine out.
 
 The guard is deterministic (no sampling) and runs per window under an
-incremental invocation. Violation fails the export loudly
-(`ElectedKeyDuplicate`) naming the table, edge, or kind and the surface. This
+incremental invocation. In base, dimensional and streaming a violation fails the
+export loudly (`ElectedKeyDuplicate`, raised by `check_elected_key_unique` from
+the counts) naming the table, edge, or kind and the surface. Source reports the
+same counts as a notice and proceeds, because `corrupt → source` is a teaching
+pipeline whose dirty dump must land; its referencing columns then render a
+record's least key. This
 is the one data check election performs, and it is deliberate: election makes
 the surface *the* join identity of the output, and emitting silently-broken
 joins would violate integrity preservation (Principle #4). It complements, not
@@ -225,10 +240,11 @@ target kind's election:
 
 | Render site | No election / `record_id` | `record_index` | `presentation_id` |
 |---|---|---|---|
-| State-table `id` | `record_id` verbatim | `BIGINT` index via the join | declared type via the join; the standalone `presentation_id` payload column is absorbed (it *is* `id` — emitting both would duplicate a column) |
-| Reference-valued `prop__<p>` → `<p>` (state render) | verbatim | target's index at the table's horizon | target's `presentation_id` at the table's horizon |
-| Junction owner `<K>_id` | verbatim | owner kind's election, same joins | same |
-| Junction member `<f>_id` | verbatim | per the member row's kind's election, `VARCHAR` (§ Cross-kind junction member columns; the `<f>_kind` column is the disambiguator; cross-kind columns carry no uniqueness claim, per the contract's consumer rules) | same |
+| State-table `id` | `record_id` verbatim | `BIGINT` index, the row's own `record_index` | declared type, the row's own `presentation_id`; the standalone `presentation_id` payload column is absorbed (it *is* `id` — emitting both would duplicate a column) |
+| Reference-valued `prop__<p>` → `<p>` (state render) | verbatim | target's index through the lookup | target's `presentation_id` through the lookup |
+| Any-kind `prop__<p>` → `<p>` beside `<p>_kind` | verbatim | per the row's named kind's election, typed by the rendered-type rule (§ Referencing columns over declared targets) | same |
+| Junction owner `<K>_id` | verbatim | owner kind's election, same lookup | same |
+| Junction member `<f>_id` | verbatim | per the member row's kind's election over the field's declared targets, typed by the rendered-type rule (the `<f>_kind` column is the disambiguator; cross-kind columns carry no uniqueness claim, per the contract's consumer rules) | same |
 | Event-log `item_id` | fold's `record_id` (owner's, for a membership source) | the audited kind's election via the identity join — populated on deactivation rows too (identity is not an after-image) | same |
 | Reference-valued entries inside event-log `changes` | verbatim after-image strings | target's index, translated before the diff's lag | target's `presentation_id`, same |
 
@@ -269,6 +285,12 @@ it) is independent of the identity slot: absorbed under the table's own
 | `record_id` (default) | `prop__<p>` verbatim, `<p>_key` |
 | `presentation_id` | `prop__<p>` renders the target's `presentation_id` (its declared type), `<p>_key` untouched by the election |
 | `record_index` | `prop__<p>` dropped — it would duplicate `<p>_key`, which already carries exactly this surface |
+
+An any-kind edge applies the per-edge rule per row, to the kind the row's
+`ref_kind__<p>` names: `prop__<p>` renders that kind's elected surface, typed by the
+rendered-type rule over the declared targets, and is dropped only when its
+`references_kinds` is non-empty and every declared target elects `record_index`
+(`ref_kind__<p>` and `<p>_key` then still ship).
 
 `rename` addressing follows the same rule as source: the self value column's
 rename key is the elected surface's contract column name, and a rename keyed
@@ -372,19 +394,32 @@ re-sorts. Every electable surface is creation-constant, so a record's events
 keep one key for life and the `d` keys the tombstone — the compaction property
 the gates guarantee.
 
-### Cross-kind junction member columns (source and streaming)
+### Referencing columns over declared targets
 
-Every referencing column but one has a single target kind and renders that
-kind's one elected surface in its native type (`BIGINT` for `record_index`, the
-declared type for `presentation_id`, `VARCHAR` for `record_id`). The exception
-is a junction member column, which spans *kinds*: each row renders the
-**member row's kind's** elected surface, and the column's admitted set is every
-kind with a declared `records__<kind>` table in the emit (member kind is
-per-row, not statically declared). Source types a junction member column
-`VARCHAR` whatever the member kinds elect, with `record_index` values
-digit-rendered; streaming's membership `member__<f>` fields are codec `VARCHAR`
-like every streaming site. Cross-kind values carry no uniqueness claim;
-`<f>_kind` (streaming: `__kind`) disambiguates.
+In source and base, a referencing column renders, per row, the elected surface of the
+kind that row names, over the column's **declared targets** — the reference graph's
+answer ([`derivations.md`](derivations.md) § The reference-resolution derivations):
+a fixed reference's one kind, an any-kind `prop__<p>`'s `references_kinds` (the row's
+`ref_kind__<p>` naming its kind), a member field's `member__<f>__kind`
+`references_kinds`, a junction owner's `record_kind`. Which tables exist never enters
+the answer. One **rendered-type rule** (`rendered_reference_type`, in
+[`election.py`](../../src/fabulexa_forge/exporters/election.py)) types every such
+column, and source's event-log `item_id` over its sources' surfaces:
+
+| Elected surfaces of the declared targets | Column type |
+|---|---|
+| One target, or every target's surface of one type | That type — `VARCHAR` for `record_id`, `BIGINT` for `record_index`, the declared `presentation_id` type |
+| Targets whose surface types differ | `VARCHAR`, a `record_index` digit-rendered |
+| No target (`references_kinds: []`) | `VARCHAR`; every value renders verbatim (no surface to translate to) — on a conformant emit every value is `NULL`, since no rule can fill the column |
+
+A row whose kind column names a kind outside the declared targets (a corrupted cell)
+renders its id verbatim, untranslated, when the column is `VARCHAR` — the label
+render's identity fall-through applied to identity — and `NULL` when the column's
+plan-fixed type cannot hold it, its kind column still naming the undeclared kind; the
+render never errors on it. The no-target column is the same rule: every non-`NULL`
+value names a kind outside the empty set. Cross-kind values carry no uniqueness claim;
+the kind column disambiguates. Streaming's membership `member__<f>` fields are codec
+`VARCHAR` like every streaming site, so the rule does not reach them.
 
 ### `init` proposals
 
@@ -450,7 +485,7 @@ edit, and own it.
 | Feature | Interaction |
 |---|---|
 | Incremental | Elected values are creation-constant, so a record carries the same elected identity in every window of a run — the merge-key property. The `keys` block participates in the config fingerprint as any config field does. Windowed tables resolve their identity joins at each window's horizon (the horizon-binding rule); tables with no value horizon compose the end-of-tape entry point (§ The identity join relations). |
-| `declare_keys` | On a DuckDB export with both features, the declared primary key follows the elected identity column; its table-wide uniqueness is guard-established in base, and in source — which runs no guard — the declared constraint itself is the enforcement point ([`declared-keys.md`](declared-keys.md) § Key resolution per output table). |
+| `declare_keys` | On a DuckDB export with both features, the declared primary key follows the elected identity column; its table-wide uniqueness is guard-established in base, and in source — whose elected-key check reports by notice rather than refusing — the declared constraint itself is the enforcement point ([`declared-keys.md`](declared-keys.md) § Key resolution per output table). |
 | `slice_only` | Prior and independent: an omitted reference property omits its edge in every encoding, election included. |
 | Playback (tier 2) | Shaped playback compiles the same relations; a `slice_at: T` export and the base-shape compile over the tape truncated at `T` are column-for-column equal with election in the config — the end-of-tape entry points are structural, so truncation bounds them with no horizon computed. |
 | Corrupt→export composition | Election composes over a corrupted emit like any config. Two sharpenings: a corruption that leaves the carried `presentation_keys` block incoherent fails the strict accessor on election-bearing exports (the claim-consuming-path posture); a corruption that falsifies the elected key itself (e.g. `mutate_cells` on `presentation_id`) fails the uniqueness guard loudly wherever the mode guards that relation (§ The elected-key uniqueness guard). To surface such defects as data, export without election — the default. |

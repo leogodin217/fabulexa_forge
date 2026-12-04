@@ -2006,6 +2006,16 @@ corrupter family's tests assert directly against `validate`'s output.
   `TestHistorySeries`, five ids) sit under the `corrupters` area of
   [`tests/port_ledger.yaml`](../../tests/port_ledger.yaml); the fixture's shape is the
   corrupters port's to design. Retires with the corrupters port.
+- **Identity columns are outside corruption.** Base's origin relation and the
+  record-index relation collapse a duplicated row by `DISTINCT` over identity columns,
+  and source's identity lookup takes a record's least key, so a duplicated record never
+  fans a join out ([`base.md`](base.md) § Corrupter composition). That holds only
+  while no operation rewrites `origin`, `origin_number` or `record_index` on one copy
+  of a row. None does: the cell operations' column classes are `prop__` / `elem__` /
+  `member__` (plus `presentation_id`, `deactivated_at` and `left_sim_time` for
+  `null_cells`). But invariant 26 names only `record_index` and `ref_index__*`; the
+  corrupters port states it over every identity column the contract lists, `origin`
+  and `origin_number` included. Retires with the corrupters port.
 
 ## Boundaries
 

@@ -1,8 +1,8 @@
 """Registry-driven candidate `mode: source` config generator for `init`.
 
 `generate_source_init_config` is a pure function of `(emit, code version)`
-proposed from the registries, never from table names (design doc § `init
---mode source`, Decision 20): one active `state` table per type named for the
+proposed from the registries, never from table names (source.md § `init
+--mode source` inference contract): one active `state` table per type named for the
 type; every engine kind and every collection's junction offered commented,
 its name left for the author; one `events` stub named `versions` whose active
 sources are the types carrying a tracked property.
@@ -265,8 +265,8 @@ def _events_block(sidecar: Sidecar) -> list[str]:
 
 def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     """A commented candidate `mode: source` config, a pure function of
-    (emit, code version), proposed from the registries (doc § `init --mode
-    source`, Decision 20).
+    (emit, code version), proposed from the registries (source.md § `init --mode
+    source` inference contract).
 
     In order: the scenario comment block when declared; header comments;
     `mode: source`; the cross-mode `keys` block (unchanged); `source:
@@ -292,7 +292,8 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     `slice_only` `prop__` column of every kind that gets a stub, types then
     engine kinds. A proposed active name equal to an earlier active one is
     written commented with the collision note — the only reachable case is
-    the `versions` events stub beside a type named `versions` (decision 8).
+    the `versions` events stub beside a type named `versions` (source.md
+    § `init --mode source` inference contract).
     Never composes a membership table name.
 
     Args:
