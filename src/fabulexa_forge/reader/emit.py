@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -21,12 +22,15 @@ from fabulexa_forge._sql import register_render_functions
 from fabulexa_forge.reader.errors import (
     EmitNotFoundError,
     RunDatabaseError,
+    RuntimeEnvironmentError,
     SidecarParseError,
 )
 from fabulexa_forge.reader.sidecar import Sidecar
 
 _BASE_JSON = "base.json"
 _RUN_DUCKDB = "run.duckdb"
+_DUCKDB_THREADS_ENV = "FABULEXA_FORGE_DUCKDB_THREADS"
+_DEFAULT_DUCKDB_THREADS = 4
 
 
 def _locate_artifacts(emit_dir: Path) -> tuple[Path, Path]:
@@ -75,8 +79,33 @@ def _parse_base_json(base_json_path: Path) -> dict[str, object]:
     return cast(dict[str, object], result)
 
 
+def _duckdb_threads() -> int:
+    """Return the DuckDB thread count for the emit connection.
+
+    `_DEFAULT_DUCKDB_THREADS` unless `FABULEXA_FORGE_DUCKDB_THREADS` is set. Peak
+    memory grows with DuckDB's thread count, and DuckDB's own default is the
+    machine's core count, so the cap keeps an export's peak a property of the
+    export rather than of the machine. Output does not depend on it.
+
+    Returns:
+        A positive thread count.
+
+    Raises:
+        RuntimeEnvironmentError: The variable is set to anything but a positive
+            decimal integer.
+    """
+    raw = os.environ.get(_DUCKDB_THREADS_ENV)
+    if raw is None:
+        return _DEFAULT_DUCKDB_THREADS
+    if not (raw.isascii() and raw.isdigit() and int(raw) >= 1):
+        raise RuntimeEnvironmentError(
+            f"{_DUCKDB_THREADS_ENV} must be a positive integer, got {raw!r}"
+        )
+    return int(raw)
+
+
 def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection":
-    """Open run.duckdb in read-only mode.
+    """Open run.duckdb in read-only mode with the capped DuckDB thread count.
 
     Args:
         run_duckdb_path: Path to run.duckdb.
@@ -85,12 +114,17 @@ def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection"
         An open read-only DuckDB connection.
 
     Raises:
+        RuntimeEnvironmentError: FABULEXA_FORGE_DUCKDB_THREADS is set but is not
+            a positive integer.
         RunDatabaseError: run.duckdb is present but not a readable DuckDB database.
     """
     import duckdb
 
+    threads = _duckdb_threads()
     try:
-        conn = duckdb.connect(str(run_duckdb_path), read_only=True)
+        conn = duckdb.connect(
+            str(run_duckdb_path), read_only=True, config={"threads": threads}
+        )
     except Exception as exc:
         raise RunDatabaseError(
             f"run.duckdb could not be opened as a DuckDB database: {exc}"
@@ -285,6 +319,8 @@ def open_emit(emit_dir: Path) -> Emit:
             supported version — base_format_version absent or non-integer, or the
             required top-level structure (branches, tables, or a required field of
             either) absent or mis-typed.
+        RuntimeEnvironmentError: FABULEXA_FORGE_DUCKDB_THREADS is set but is not
+            a positive integer.
         RunDatabaseError: run.duckdb is present but is not a readable DuckDB
             database.
     """

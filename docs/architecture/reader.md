@@ -637,6 +637,8 @@ accessor, or query API is election-aware, and no consumer below the modes
 calls the registered function — only expressions the modes' compiled
 elections emit invoke it.
 
+The emit's connection opens with DuckDB capped at 4 threads (DuckDB's own default is the core count, and peak memory grows with it); the environment variable `FABULEXA_FORGE_DUCKDB_THREADS` (a positive integer) overrides the cap, any other value is refused at open with `RuntimeEnvironmentError`, and no read's result depends on it.
+
 ## Invariants
 
 1. **Determinism.** The reader is a pure, read-only function of the emit files: the

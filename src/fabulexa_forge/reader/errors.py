@@ -49,6 +49,10 @@ class RunDatabaseError(ReaderError):
     """run.duckdb is unreadable, or a query failed to execute against it."""
 
 
+class RuntimeEnvironmentError(ReaderError):
+    """A forge runtime environment variable holds a value forge refuses."""
+
+
 class TableNotFoundError(ReaderError):
     """A table name was requested that the sidecar does not declare."""
 

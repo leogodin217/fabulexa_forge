@@ -14,6 +14,7 @@ from fabulexa_forge.reader import (
     Emit,
     EmitNotFoundError,
     RunDatabaseError,
+    RuntimeEnvironmentError,
     SidecarParseError,
     SidecarStructureError,
     UnsupportedBaseFormatVersionError,
@@ -236,3 +237,49 @@ def test_open_emit_normal_reads_unaffected_by_registration(tmp_path: Path) -> No
     with open_emit(tmp_path) as emit:
         rows = emit.query('SELECT * FROM "history"', ())
     assert rows == []
+
+
+# ---------------------------------------------------------------------------
+# DuckDB thread cap on the emit connection: 4 by default, overridable by
+# FABULEXA_FORGE_DUCKDB_THREADS, a bad value refused at open
+# ---------------------------------------------------------------------------
+
+
+def test_open_emit_caps_duckdb_threads_at_four_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the variable unset, the emit connection runs DuckDB at 4 threads,
+    not DuckDB's core-count default."""
+    monkeypatch.delenv("FABULEXA_FORGE_DUCKDB_THREADS", raising=False)
+    write_minimal_emit(tmp_path)
+    with open_emit(tmp_path) as emit:
+        rows = emit.query("SELECT current_setting('threads')", ())
+    assert rows == [(4,)]
+
+
+@pytest.mark.parametrize("value", ["1", "8"])
+def test_open_emit_duckdb_threads_follow_the_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """A positive integer in FABULEXA_FORGE_DUCKDB_THREADS sets the emit
+    connection's DuckDB thread count."""
+    monkeypatch.setenv("FABULEXA_FORGE_DUCKDB_THREADS", value)
+    write_minimal_emit(tmp_path)
+    with open_emit(tmp_path) as emit:
+        rows = emit.query("SELECT current_setting('threads')", ())
+    assert rows == [(int(value),)]
+
+
+@pytest.mark.parametrize("value", ["0", "-2", "", "four", "2.5", " 2"])
+def test_open_emit_bad_duckdb_threads_value_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """Anything but a positive integer is refused with RuntimeEnvironmentError
+    naming the variable and the value, before any connection opens."""
+    monkeypatch.setenv("FABULEXA_FORGE_DUCKDB_THREADS", value)
+    write_minimal_emit(tmp_path)
+    with pytest.raises(RuntimeEnvironmentError) as excinfo:
+        open_emit(tmp_path)
+    message = str(excinfo.value)
+    assert "FABULEXA_FORGE_DUCKDB_THREADS" in message
+    assert repr(value) in message
