@@ -89,6 +89,6 @@ phases:
     name: "Windowed closeout and the small corrections"
     demo: "docs/sprints/recipe-world-and-windowed-check/demos/phase_3_windowed_closeout.py"
   4:
-    status: pending
+    status: complete
     name: "The real-emit kit and the ledger closeout check"
     demo: "docs/sprints/recipe-world-and-windowed-check/demos/phase_4_kit_and_ledger.py"
