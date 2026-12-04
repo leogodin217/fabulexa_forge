@@ -1103,15 +1103,15 @@ def _build_membership_arm_sql(
         kind_col, id_col = cols
         kind_expr = build_kind_label_expr(f'"_fold"."{kind_col}"', source.kind_labels)
         id_raw_expr = f'"_fold"."{id_col}"'
-        edge = edges_by_source_column.get(id_col)
-        if edge is None:
-            id_value_expr = id_raw_expr
-        else:
-            alias = f"_edge__{field}"
-            join, id_value_expr = edge_translation_join(
-                sidecar, fork_path, edge, alias, id_raw_expr, f'"_fold"."{kind_col}"'
-            )
-            joins.append(join)
+        join, id_value_expr = edge_translation_join(
+            sidecar,
+            fork_path,
+            edges_by_source_column[id_col],
+            f"_edge__{field}",
+            id_raw_expr,
+            f'"_fold"."{kind_col}"',
+        )
+        joins.append(join)
         groups.append(
             _ChangesGroup(
                 raw=raw,

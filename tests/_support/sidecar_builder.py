@@ -69,6 +69,9 @@ _RESERVED_EXTRA = frozenset(
 )
 """Top-level members the builder derives or takes as its own argument."""
 
+_INSERT_BATCH_ROWS = 256
+"""Rows per multi-row `INSERT ... VALUES` statement in `_write_database`."""
+
 _DEFAULT_BRANCHES: tuple[dict[str, object], ...] = (
     {"fork_path": "trunk", "parent": None, "slice_at": 0, "replication": ""},
 )
@@ -1012,9 +1015,15 @@ def _write_database(
     defect: Defect | None,
 ) -> None:
     """Create one DuckDB table per sidecar table, insert its rows by column name
-    in the order given, then apply the defect's database transform."""
+    in the order given, then apply the defect's database transform.
+
+    Tables and rows are written in one transaction, rows in multi-row
+    `INSERT ... VALUES` batches: a file database commits every autocommitted
+    statement, so per-statement writes dominated the suite's fixture time.
+    """
     conn = duckdb.connect(str(path))
     try:
+        conn.begin()
         for table in tables:
             name = str(table["name"])
             spec = _columns_of(table)
@@ -1022,13 +1031,16 @@ def _write_database(
             ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in spec)
             conn.execute(f'CREATE TABLE "{name}" ({ddl})')
             table_rows = rows.get(name, ())
-            if table_rows:
-                quoted = ", ".join(f'"{column}"' for column in columns)
-                marks = ", ".join("?" for _ in columns)
-                conn.executemany(
-                    f'INSERT INTO "{name}" ({quoted}) VALUES ({marks})',
-                    [[row[column] for column in columns] for row in table_rows],
+            quoted = ", ".join(f'"{column}"' for column in columns)
+            row_marks = "(" + ", ".join("?" for _ in columns) + ")"
+            for start in range(0, len(table_rows), _INSERT_BATCH_ROWS):
+                batch = table_rows[start : start + _INSERT_BATCH_ROWS]
+                conn.execute(
+                    f'INSERT INTO "{name}" ({quoted}) '
+                    f"VALUES {', '.join([row_marks] * len(batch))}",
+                    [row[column] for row in batch for column in columns],
                 )
+        conn.commit()
         if defect is not None and defect.database is not None:
             defect.database(conn)
     finally:
