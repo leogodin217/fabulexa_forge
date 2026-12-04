@@ -575,9 +575,12 @@ This doc removes every entry of the `derivations` (44), `incremental` (52),
 gone. Of the 125: 120 pass after the corrections above, and the five `base-slice-at`
 horizon cases stop being generated (Decision 12). Every other entry leaves by its test
 passing as an ordinary test; none of those 120 is deleted with its test. Rebuild before change: the
-reconstruction tests the as-of change touches move onto conformant builder emits with
-their outputs unchanged before the tied emit is added and the code changes, so Claim 11
-is shown on the old code first.
+tests of the reconstruction whose read mechanism the as-of change replaces (the
+versioned-intervals and dimensional SCD-2 tests) move onto conformant builder emits, with
+their creation seeds written as scenario data, before the tied emit is added and the
+code changes, so Claim 11 is shown on the old code first. The state-at, truncated
+presenter and row-state-events tests are already on the builder; the change gives them
+only a tie-order term and an extraction that leave untied rows' answers alone.
 
 ### Real-emit check
 
@@ -610,7 +613,9 @@ A table these configs export empty fails the zero-row gate unless a scratch allo
 names it with its reason, as security-logs' does. Base on nhs names the two empty engine
 kinds, `engine__pairing` and `engine__waiter`; an active proposal table that exports
 empty is allowlisted the same way, never edited out to pass. These configs and the
-allowlist live in scratch; section 5 authors the nhs examples.
+allowlist live in scratch, under
+`~/.claude/handoffs/shared-surfaces-and-windowed-export/real-emit/`, outside both repos;
+section 5 authors the nhs examples.
 
 **Decision 16: the cadence.** security-logs spans 90 days and takes `period: week`
 (13 windows); nhs spans 1,095 days and takes `period: month` (36 windows). Each window
@@ -626,7 +631,9 @@ to 3.19 GB. A peak that does not fall with threads points at a construct, not at
 So the real-emit check reports every windowed and one-shot peak, and the cut's last
 sprint (the one carrying the real-emit check) includes a diagnosis step. It finds which
 stage of the windowed compile dominates the security-logs source peak, and re-measures
-with a stage sampler that attributes peak memory to each compiled stage. Then:
+with a stage sampler that attributes peak memory to each compiled stage, each run
+through `~/.claude/handoffs/control2/gate --exclusive` so nothing else shares the
+machine. Then:
 
 | The cause | Outcome |
 |---|---|
@@ -1041,8 +1048,8 @@ Every rule above that a test or the real-emit check can decide.
 10. `build_versioned_intervals_sql` with a non-empty `records_filter` yields only the
     selected records' versions, and an empty mapping restricts nothing.
 11. On every conformant fixture the dimensional, source and base outputs are unchanged
-    by the as-of change (the existing dimensional SCD-2 and history-interval tests pass
-    unedited).
+    by the as-of change (the existing dimensional SCD-2 and history-interval tests, once
+    on conformant emits, pass unedited by the change).
 
 **Membership through the reader (§ Membership tables through the reader)**
 
@@ -1060,8 +1067,9 @@ Every rule above that a test or the real-emit check can decide.
 15. The dictionary's structural rewrite of membership `record_id` applies to a junction
     column over `membership__engine__queue__waiters`, and the history and records
     rewrites apply as before; enum options resolve through the entry's `record_kind`; a
-    README and manifest rendered over the rebuilt recipe fixture by the code before
-    Decision 7's change and by the code after it are byte-identical.
+    README and manifest rendered over the recipe fixture (as the change finds it; it
+    already holds `membership__engine__queue__waiters`) by the code before Decision 7's
+    change and by the code after it are byte-identical.
 
 **Membership derivation tests (§ The membership derivations' tests)**
 
