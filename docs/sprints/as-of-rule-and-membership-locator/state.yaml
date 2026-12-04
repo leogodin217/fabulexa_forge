@@ -2,7 +2,7 @@ sprint: as-of-rule-and-membership-locator
 parent_branch: base-format-15
 baseline_sha: bef1133fdd715c019435fc50172f1ab690c12d70
 started: 2026-12-04
-current_phase: 1
+current_phase: 2
 capabilities:
   - derivations: [as-of-tie-order, shared-tracked-carry, scd2-versions-on-the-carry, records-filter-rename, membership-through-the-locator]
   - reader: [membership-relation-through-the-locator, documentation-table-entry, records-kind-from-table-removed]
@@ -32,7 +32,7 @@ gates:
     - "~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "SCD-2 and versioned-intervals tests on conformant emits"
     demo: "docs/sprints/as-of-rule-and-membership-locator/demos/phase_1_conformant_scd2_emits.py"
   2:

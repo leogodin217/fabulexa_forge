@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from _support.conformant import assert_conformant
 from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
@@ -75,14 +76,18 @@ _BRANCHES = [
 def _person_row(
     record_id: str,
     record_index: int,
+    created: int,
     last_mutation: int,
     name: str,
     status: str,
     person_type: str,
 ) -> dict[str, object]:
-    """One listed person row, created at 5."""
+    """One listed person row; its first status history row is the creation
+    seed at `created`."""
     return {
-        **structural_row(record_id, record_index, 5, last_mutation, "listed", None),
+        **structural_row(
+            record_id, record_index, created, last_mutation, "listed", None
+        ),
         "prop__name": name,
         "prop__status": status,
         "prop__person_type": person_type,
@@ -90,14 +95,15 @@ def _person_row(
 
 
 def _build_split_emit(tmp_path: Path) -> Path:
-    """Emit with a patient (a001, 2 status versions) and a staff (s001, 1)."""
+    """Emit with a patient (a001, 2 status versions) and a staff (s001, 1);
+    asserted to pass C1–C20."""
     write_emit(
         tmp_path,
         types=[_PERSON],
         rows={
             "records__person": [
-                _person_row("a001", 0, 20, "Alice", "discharged", "patient"),
-                _person_row("s001", 1, 15, "Sam", "active", "staff"),
+                _person_row("a001", 0, 10, 20, "Alice", "discharged", "patient"),
+                _person_row("s001", 1, 15, 15, "Sam", "active", "staff"),
             ],
             "history": [
                 history_row("person", "a001", "status", 10, "admitted"),
@@ -107,20 +113,22 @@ def _build_split_emit(tmp_path: Path) -> Path:
         },
         branches=_BRANCHES,
     )
+    assert_conformant(tmp_path)
     return tmp_path
 
 
 def _build_three_category_emit(tmp_path: Path) -> Path:
     """Emit with three person_type values: patient (2 versions), staff (1),
-    visitor (1) — for list-filter semi-join restriction tests."""
+    visitor (1) — for list-filter semi-join restriction tests; asserted to
+    pass C1–C20."""
     write_emit(
         tmp_path,
         types=[_PERSON],
         rows={
             "records__person": [
-                _person_row("a001", 0, 20, "Alice", "discharged", "patient"),
-                _person_row("s001", 1, 15, "Sam", "active", "staff"),
-                _person_row("v001", 2, 5, "Vic", "browsing", "visitor"),
+                _person_row("a001", 0, 10, 20, "Alice", "discharged", "patient"),
+                _person_row("s001", 1, 15, 15, "Sam", "active", "staff"),
+                _person_row("v001", 2, 5, 5, "Vic", "browsing", "visitor"),
             ],
             "history": [
                 history_row("person", "a001", "status", 10, "admitted"),
@@ -131,6 +139,7 @@ def _build_three_category_emit(tmp_path: Path) -> Path:
         },
         branches=_BRANCHES,
     )
+    assert_conformant(tmp_path)
     return tmp_path
 
 

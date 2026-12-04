@@ -27,6 +27,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from _support.conformant import assert_conformant
 from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
@@ -78,7 +79,8 @@ def _build_customer_emit(
     customer_rows: list[dict[str, object]],
     history_rows: list[dict[str, object]],
 ) -> Path:
-    """Build a records__customer + history emit for one rendering scenario.
+    """Build a records__customer + history emit for one rendering scenario,
+    asserted to pass C1–C20.
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -105,6 +107,7 @@ def _build_customer_emit(
             {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
         ],
     )
+    assert_conformant(tmp_path)
     return tmp_path
 
 
@@ -272,7 +275,7 @@ def test_decimal_overflow_in_historical_version_raises(tmp_path: Path) -> None:
         history_rows=[
             history_row("customer", "a1", "amount", 0, "1.00"),
             history_row("customer", "a1", "amount", 10, "1234.5"),
-            history_row("customer", "a1", "amount", 20, "2.50"),
+            history_row("customer", "a1", "amount", 20, "2.5"),
         ],
     )
     decimal_decl = _scd2_table_decl(

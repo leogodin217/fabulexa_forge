@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 import duckdb
 import pytest
 import yaml
+from _support.conformant import assert_conformant
 from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
@@ -270,6 +271,11 @@ def _status(record_id: str, sim_time: int, value: str) -> dict[str, object]:
     return history_row("patient", record_id, "status", sim_time, value)
 
 
+def _admission(record_id: str, sim_time: int, value: str) -> dict[str, object]:
+    """One patient admission_count history row (a creation seed in these tests)."""
+    return history_row("patient", record_id, "admission_count", sim_time, value)
+
+
 def _build_scd2_emit(
     tmp_path: Path,
     properties: list[dict[str, object]],
@@ -277,6 +283,10 @@ def _build_scd2_emit(
     history_rows: list[dict[str, object]],
 ) -> Path:
     """Build a test emit for SCD-2 tests: one listed dimension type `patient`.
+
+    Asserts the emit passes C1–C20: each record's `created_sim_time` is its
+    first history instant, where the caller's history rows carry a creation
+    seed for every tracked property (`status`, `admission_count`).
 
     Args:
         tmp_path: Directory for the emit.
@@ -302,6 +312,7 @@ def _build_scd2_emit(
             {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
         ],
     )
+    assert_conformant(tmp_path)
     return tmp_path
 
 
@@ -317,10 +328,11 @@ def test_n_versions_from_n_change_points(tmp_path: Path) -> None:
         tmp_path,
         _PATIENT_PROPERTIES,
         patient_rows=[
-            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
+            _patient_row("a001", 0, 10, 30, "Alice", "discharged", 3),
         ],
         history_rows=[
             _status("a001", 10, "admitted"),
+            _admission("a001", 10, "3"),
             _status("a001", 20, "under_treatment"),
             _status("a001", 30, "discharged"),
         ],
@@ -353,10 +365,11 @@ def test_valid_from_to_windowing(tmp_path: Path) -> None:
         tmp_path,
         _PATIENT_PROPERTIES,
         patient_rows=[
-            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
+            _patient_row("a001", 0, 10, 30, "Alice", "discharged", 3),
         ],
         history_rows=[
             _status("a001", 10, "admitted"),
+            _admission("a001", 10, "3"),
             _status("a001", 20, "under_treatment"),
             _status("a001", 30, "discharged"),
         ],
@@ -390,10 +403,11 @@ def test_tracked_column_takes_per_version_value(tmp_path: Path) -> None:
         tmp_path,
         _PATIENT_PROPERTIES,
         patient_rows=[
-            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
+            _patient_row("a001", 0, 10, 30, "Alice", "discharged", 3),
         ],
         history_rows=[
             _status("a001", 10, "admitted"),
+            _admission("a001", 10, "3"),
             _status("a001", 20, "under_treatment"),
             _status("a001", 30, "discharged"),
         ],
@@ -422,10 +436,11 @@ def test_static_column_constant_across_versions(tmp_path: Path) -> None:
         tmp_path,
         _PATIENT_PROPERTIES,
         patient_rows=[
-            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
+            _patient_row("a001", 0, 10, 30, "Alice", "discharged", 3),
         ],
         history_rows=[
             _status("a001", 10, "admitted"),
+            _admission("a001", 10, "3"),
             _status("a001", 20, "under_treatment"),
             _status("a001", 30, "discharged"),
         ],
@@ -460,11 +475,12 @@ def test_flag_authoritative_tracked_but_unchanged_single_version(
         tmp_path,
         _PATIENT_PROPERTIES,
         patient_rows=[
-            _patient_row("a001", 0, 0, 10, "Alice", "admitted", 1),
+            _patient_row("a001", 0, 10, 10, "Alice", "admitted", 1),
         ],
         history_rows=[
             # Only status changes; admission_count never changes
             _status("a001", 10, "admitted"),
+            _admission("a001", 10, "1"),
         ],
     )
 
@@ -485,8 +501,9 @@ def test_flag_authoritative_tracked_but_unchanged_single_version(
     # One version (only one change point for tracked columns)
     assert result.num_rows == 1
     # Flag-authoritative: tracked-but-unchanged column → single version spanning the run.
-    # admission_count has no history rows → subquery returns NULL (tracked path).
-    # The version count (1) is what validates flag-authoritative behavior.
+    # admission_count's only history row is its creation seed, at the status
+    # change's instant, so it adds no boundary. The version count (1) is what
+    # validates flag-authoritative behavior.
     assert rows["status"] == ["admitted"]
 
 
@@ -497,10 +514,11 @@ def test_projection_introduced_column_never_tracked(tmp_path: Path) -> None:
         tmp_path,
         _PATIENT_PROPERTIES,
         patient_rows=[
-            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
+            _patient_row("a001", 0, 10, 20, "Alice", "under_treatment", 3),
         ],
         history_rows=[
             _status("a001", 10, "admitted"),
+            _admission("a001", 10, "3"),
             _status("a001", 20, "under_treatment"),
         ],
     )
@@ -529,13 +547,15 @@ def test_total_order_by_record_id_valid_from(tmp_path: Path) -> None:
         tmp_path,
         _PATIENT_PROPERTIES,
         patient_rows=[
-            _patient_row("a001", 0, 0, 20, "Alice", "discharged", 2),
-            _patient_row("a002", 1, 0, 10, "Bob", "admitted", 1),
+            _patient_row("a001", 0, 10, 20, "Alice", "discharged", 2),
+            _patient_row("a002", 1, 10, 10, "Bob", "admitted", 1),
         ],
         history_rows=[
             _status("a001", 10, "admitted"),
+            _admission("a001", 10, "2"),
             _status("a001", 20, "discharged"),
             _status("a002", 10, "admitted"),
+            _admission("a002", 10, "1"),
         ],
     )
 
@@ -562,8 +582,11 @@ def test_build_twice_yields_identical_sql(tmp_path: Path) -> None:
     emit_dir = _build_scd2_emit(
         tmp_path,
         _PATIENT_PROPERTIES,
-        patient_rows=[_patient_row("a001", 0, 0, 10, "Alice", "admitted", 1)],
-        history_rows=[_status("a001", 10, "admitted")],
+        patient_rows=[_patient_row("a001", 0, 10, 10, "Alice", "admitted", 1)],
+        history_rows=[
+            _status("a001", 10, "admitted"),
+            _admission("a001", 10, "1"),
+        ],
     )
 
     with open_emit(emit_dir) as emit:
@@ -773,13 +796,15 @@ def test_multiple_records_multiple_versions(tmp_path: Path) -> None:
         tmp_path,
         _PATIENT_PROPERTIES,
         patient_rows=[
-            _patient_row("a001", 0, 0, 20, "Alice", "discharged", 2),
-            _patient_row("a002", 1, 0, 15, "Bob", "admitted", 1),
+            _patient_row("a001", 0, 10, 20, "Alice", "discharged", 2),
+            _patient_row("a002", 1, 15, 15, "Bob", "admitted", 1),
         ],
         history_rows=[
             _status("a001", 10, "admitted"),
+            _admission("a001", 10, "2"),
             _status("a001", 20, "discharged"),
             _status("a002", 15, "admitted"),
+            _admission("a002", 15, "1"),
         ],
     )
 
@@ -819,8 +844,11 @@ def test_scd_window_open_interval_valid_to_null_under_every_election(
     emit_dir = _build_scd2_emit(
         tmp_path,
         _PATIENT_PROPERTIES,
-        patient_rows=[_patient_row("a001", 0, 0, 10, "Alice", "admitted", 1)],
-        history_rows=[_status("a001", 10, "admitted")],
+        patient_rows=[_patient_row("a001", 0, 10, 10, "Alice", "admitted", 1)],
+        history_rows=[
+            _status("a001", 10, "admitted"),
+            _admission("a001", 10, "1"),
+        ],
     )
     anchor = EffectiveAnchor(
         start_instant=datetime.fromisoformat("2024-06-01T00:00:00+00:00"),
@@ -853,9 +881,10 @@ def test_scd_window_date_grained_same_day_versions_collapse(tmp_path: Path) -> N
     emit_dir = _build_scd2_emit(
         tmp_path,
         _PATIENT_PROPERTIES,
-        patient_rows=[_patient_row("a001", 0, 0, t3, "Alice", "discharged", 3)],
+        patient_rows=[_patient_row("a001", 0, t1, t3, "Alice", "discharged", 3)],
         history_rows=[
             _status("a001", t1, "admitted"),
+            _admission("a001", t1, "3"),
             _status("a001", t2, "under_treatment"),
             _status("a001", t3, "discharged"),
         ],
@@ -917,10 +946,11 @@ def test_scd_window_bare_literal_unchanged_by_election_grammar(tmp_path: Path) -
         tmp_path,
         _PATIENT_PROPERTIES,
         patient_rows=[
-            _patient_row("a001", 0, 0, 30, "Alice", "discharged", 3),
+            _patient_row("a001", 0, 10, 30, "Alice", "discharged", 3),
         ],
         history_rows=[
             _status("a001", 10, "admitted"),
+            _admission("a001", 10, "3"),
             _status("a001", 20, "under_treatment"),
             _status("a001", 30, "discharged"),
         ],
@@ -1072,12 +1102,13 @@ def test_derived_date_parse_untracked_exports_date_constant_across_versions(
         _PATIENT_PROPERTIES_WITH_DERIVED,
         patient_rows=[
             {
-                **_patient_row("a001", 0, 0, 20, "Alice", "discharged", 2),
+                **_patient_row("a001", 0, 10, 20, "Alice", "discharged", 2),
                 **_DERIVED_SOURCE_VALUES,
             },
         ],
         history_rows=[
             _status("a001", 10, "admitted"),
+            _admission("a001", 10, "2"),
             _status("a001", 20, "discharged"),
         ],
     )
@@ -1117,11 +1148,14 @@ def test_derived_date_parse_datetime_format_exports_timestamp_on_type2_dim(
         _PATIENT_PROPERTIES_WITH_DERIVED,
         patient_rows=[
             {
-                **_patient_row("a001", 0, 0, 10, "Alice", "admitted", 1),
+                **_patient_row("a001", 0, 10, 10, "Alice", "admitted", 1),
                 **_DERIVED_SOURCE_VALUES,
             },
         ],
-        history_rows=[_status("a001", 10, "admitted")],
+        history_rows=[
+            _status("a001", 10, "admitted"),
+            _admission("a001", 10, "1"),
+        ],
     )
     table_decl = _make_scd2_table_decl_with(
         ColumnDecl(
@@ -1164,14 +1198,21 @@ def test_derived_timestamp_elected_with_anchor_constant_across_versions(
         patient_rows=[
             {
                 **_patient_row(
-                    "a001", 0, 3_600_000_000_000, 20, "Alice", "discharged", 2
+                    "a001",
+                    0,
+                    3_600_000_000_000,
+                    3_600_000_000_010,
+                    "Alice",
+                    "discharged",
+                    2,
                 ),
                 **_DERIVED_SOURCE_VALUES,
             },
         ],
         history_rows=[
-            _status("a001", 10, "admitted"),
-            _status("a001", 20, "discharged"),
+            _status("a001", 3_600_000_000_000, "admitted"),
+            _admission("a001", 3_600_000_000_000, "2"),
+            _status("a001", 3_600_000_000_010, "discharged"),
         ],
     )
     table_decl = _make_scd2_table_decl_with(
@@ -1213,12 +1254,21 @@ def test_derived_timestamp_default_unelected_no_anchor_renders_raw_ns(
         patient_rows=[
             {
                 **_patient_row(
-                    "a001", 0, 3_600_000_000_000, 10, "Alice", "admitted", 1
+                    "a001",
+                    0,
+                    3_600_000_000_000,
+                    3_600_000_000_000,
+                    "Alice",
+                    "admitted",
+                    1,
                 ),
                 **_DERIVED_SOURCE_VALUES,
             },
         ],
-        history_rows=[_status("a001", 10, "admitted")],
+        history_rows=[
+            _status("a001", 3_600_000_000_000, "admitted"),
+            _admission("a001", 3_600_000_000_000, "1"),
+        ],
     )
     table_decl = _make_scd2_table_decl_with(
         ColumnDecl(
@@ -1252,12 +1302,13 @@ def test_derived_value_map_untracked_exports_typed_case_constant_across_versions
         _PATIENT_PROPERTIES_WITH_DERIVED,
         patient_rows=[
             {
-                **_patient_row("a001", 0, 0, 20, "Alice", "discharged", 2),
+                **_patient_row("a001", 0, 10, 20, "Alice", "discharged", 2),
                 **_DERIVED_SOURCE_VALUES,
             },
         ],
         history_rows=[
             _status("a001", 10, "admitted"),
+            _admission("a001", 10, "2"),
             _status("a001", 20, "discharged"),
         ],
     )
@@ -1353,8 +1404,11 @@ def test_build_scd2_sql_flag_path_uses_cast_for_bigint(tmp_path: Path) -> None:
     emit_dir = _build_scd2_emit(
         tmp_path,
         _PATIENT_PROPERTIES,
-        patient_rows=[_patient_row("a001", 0, 0, 10, "Alice", "admitted", 1)],
-        history_rows=[_status("a001", 10, "admitted")],
+        patient_rows=[_patient_row("a001", 0, 10, 10, "Alice", "admitted", 1)],
+        history_rows=[
+            _status("a001", 10, "admitted"),
+            _admission("a001", 10, "1"),
+        ],
     )
     with open_emit(emit_dir) as emit:
         config = _make_config(_make_scd2_table_decl())
@@ -1379,7 +1433,7 @@ def test_scd2_bigint_column_execution_succeeds(tmp_path: Path) -> None:
     emit_dir = _build_scd2_emit(
         tmp_path,
         _PATIENT_PROPERTIES,
-        patient_rows=[_patient_row("a001", 0, 0, 20, "Alice", "discharged", 3)],
+        patient_rows=[_patient_row("a001", 0, 10, 20, "Alice", "discharged", 3)],
         history_rows=[
             _status("a001", 10, "admitted"),
             _status("a001", 20, "discharged"),
@@ -1409,8 +1463,11 @@ def test_scd2_sql_embeds_versioned_intervals_derivation(tmp_path: Path) -> None:
     emit_dir = _build_scd2_emit(
         tmp_path,
         _PATIENT_PROPERTIES,
-        patient_rows=[_patient_row("a001", 0, 0, 10, "Alice", "admitted", 1)],
-        history_rows=[_status("a001", 10, "admitted")],
+        patient_rows=[_patient_row("a001", 0, 10, 10, "Alice", "admitted", 1)],
+        history_rows=[
+            _status("a001", 10, "admitted"),
+            _admission("a001", 10, "1"),
+        ],
     )
     with open_emit(emit_dir) as emit:
         config = _make_config(_make_scd2_table_decl())
