@@ -176,6 +176,16 @@ def test_uncreatable_temp_dir_raises_runtime_environment_error(
         open_under(tmp_path, monkeypatch, memory_limit=None, temp_dir=blocker / "spill")
 
 
+def test_empty_temp_dir_raises_runtime_environment_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The variable set to the empty string raises RuntimeEnvironmentError
+    naming the variable."""
+    monkeypatch.setenv(TEMP_DIR_ENV, "")
+    with pytest.raises(RuntimeEnvironmentError, match=f"{TEMP_DIR_ENV} must name"):
+        open_emit(write_minimal_emit(tmp_path))
+
+
 def test_sort_larger_than_the_limit_spills_and_completes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

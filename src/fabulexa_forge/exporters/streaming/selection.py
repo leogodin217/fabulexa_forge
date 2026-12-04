@@ -168,9 +168,8 @@ def resolve_stream_selection(
 ) -> str | None:
     """Resolve one stream's `where` to its selection-spine SQL.
 
-    Today's key form (a bare property name of the subject kind, class
-    constant); sprint 2 moves keys to base column names (Decision 13). The
-    constant-column gate and the plan-time value casts run first; then the
+    Each `where` key is a bare property name of the subject kind, class
+    constant. The constant-column gate and the plan-time value casts run first; then the
     per-element `predicate-value-outside-domain` notice fires for each
     `where` element outside its column's declared `enum_domains` entry. The
     predicate compiles through the shared rendering authority against the

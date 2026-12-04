@@ -571,10 +571,11 @@ def open_emit(emit_dir: Path) -> Emit:
             either) absent or mis-typed.
         RuntimeEnvironmentError: FABULEXA_FORGE_DUCKDB_THREADS is set but is not
             a positive integer; FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT (the DuckDB
-            memory limit, unset for DuckDB's own) is set to a size string
-            DuckDB refuses; or the spill directory
-            (FABULEXA_FORGE_DUCKDB_TEMP_DIR, else a per-process directory
-            under the system temp directory) cannot be created.
+            memory limit, unset for the measured 3GiB default) is set to a size
+            string DuckDB refuses; FABULEXA_FORGE_DUCKDB_TEMP_DIR is set to the
+            empty string; or the spill directory (FABULEXA_FORGE_DUCKDB_TEMP_DIR,
+            else a per-process directory under the system temp directory)
+            cannot be created.
         RunDatabaseError: run.duckdb is present but is not a readable DuckDB
             database.
     """
