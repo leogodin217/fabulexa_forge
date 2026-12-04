@@ -6,7 +6,9 @@ bounded-stream-engine sprint (`golden/fold_sql/<world>/`), one `.sql` file each.
 Each kind's builders take every one of its properties (as both scopes of the
 row-state fold); `state_at` takes the sole branch's `slice_at` as its horizon;
 each collection's builder takes every element field in column order. A golden
-file holds the text followed by one newline.
+file holds the text followed by one newline. Under `ordered=True` each text equals
+its golden; under `ordered=False` it equals the golden minus its trailing
+`ORDER BY` clause (Claim 50, text half).
 
 Regenerating a golden is explicit and never passes: see `_support.golden`.
 """
@@ -68,11 +70,12 @@ def element_fields(table: TableSpec) -> list[str]:
     return list(fields)
 
 
-def fold_texts(sidecar: Sidecar) -> dict[str, str]:
+def fold_texts(sidecar: Sidecar, *, ordered: bool) -> dict[str, str]:
     """Every fold-builder text of an emit, by golden file name.
 
     Args:
         sidecar: The emit's sidecar (single branch).
+        ordered: Passed to every builder.
 
     Returns:
         `row_state_events__<kind>.sql` and `state_at__<kind>.sql` per kind,
@@ -83,10 +86,15 @@ def fold_texts(sidecar: Sidecar) -> dict[str, str]:
     for kind in sidecar.record_kinds():
         properties = kind_properties(sidecar, kind)
         texts[f"row_state_events__{kind}.sql"] = build_row_state_events_sql(
-            sidecar, branch.fork_path, kind, properties, properties
+            sidecar, branch.fork_path, kind, properties, properties, ordered=ordered
         )
         texts[f"state_at__{kind}.sql"] = build_state_at_sql(
-            sidecar, branch.fork_path, kind, properties, branch.slice_at
+            sidecar,
+            branch.fork_path,
+            kind,
+            properties,
+            branch.slice_at,
+            ordered=ordered,
         )
         for table in sidecar.membership_tables(kind):
             assert table.property is not None
@@ -97,6 +105,7 @@ def fold_texts(sidecar: Sidecar) -> dict[str, str]:
                     kind,
                     table.property,
                     element_fields(table),
+                    ordered=ordered,
                 )
             )
     return texts
@@ -104,11 +113,36 @@ def fold_texts(sidecar: Sidecar) -> dict[str, str]:
 
 @pytest.mark.parametrize("world", WORLDS)
 def test_fold_texts_match_golden(world: str, tmp_path: Path) -> None:
-    """Each fold-builder text equals its golden `.sql` file."""
+    """Each fold-builder text under `ordered=True` equals its golden `.sql` file."""
     WORLDS[world](tmp_path)
     with open_emit(tmp_path) as emit:
-        texts = fold_texts(emit.sidecar)
+        texts = fold_texts(emit.sidecar, ordered=True)
     assert_matches_golden_dir(
         FOLD_SQL_GOLDEN_DIR / world,
         {name: f"{text}\n".encode() for name, text in texts.items()},
     )
+
+
+def without_trailing_order_by(text: str) -> str:
+    """`text` minus its trailing `ORDER BY` clause, which must close the
+    statement at its outermost level (its parentheses balance)."""
+    statement, separator, order_by = text.rpartition(" ORDER BY ")
+    assert separator, "golden text has no ORDER BY"
+    assert order_by.count("(") == order_by.count(")"), "ORDER BY is not trailing"
+    return statement
+
+
+@pytest.mark.parametrize("world", WORLDS)
+def test_unordered_fold_texts_drop_the_golden_order_by(
+    world: str, tmp_path: Path
+) -> None:
+    """Each fold-builder text under `ordered=False` equals its golden `.sql`
+    text minus the trailing `ORDER BY` clause."""
+    WORLDS[world](tmp_path)
+    with open_emit(tmp_path) as emit:
+        texts = fold_texts(emit.sidecar, ordered=False)
+    golden_dir = FOLD_SQL_GOLDEN_DIR / world
+    assert sorted(texts) == sorted(path.name for path in golden_dir.iterdir())
+    for name, text in texts.items():
+        golden = (golden_dir / name).read_text().removesuffix("\n")
+        assert text == without_trailing_order_by(golden), name

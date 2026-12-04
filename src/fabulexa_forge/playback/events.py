@@ -178,7 +178,12 @@ def _build_record_event_rows(
     full_properties = frozenset(resolved_record.full_properties)
 
     sql = build_row_state_events_sql(
-        sidecar, fork_path, kind, full_properties, change_scope=full_properties
+        sidecar,
+        fork_path,
+        kind,
+        full_properties,
+        change_scope=full_properties,
+        ordered=True,
     )
     rows = emit.query(sql, ())
     col_names = record_fold_row_column_names(sidecar, kind, full_properties)
@@ -303,7 +308,7 @@ def _build_membership_event_rows(
     full_fields = resolved_membership.full_fields
 
     sql = build_membership_events_sql(
-        sidecar, fork_path, owner_kind, property_name, full_fields
+        sidecar, fork_path, owner_kind, property_name, full_fields, ordered=True
     )
     rows = emit.query(sql, ())
     col_names = membership_fold_row_column_names(

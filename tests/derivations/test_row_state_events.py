@@ -63,6 +63,7 @@ def _run(
             kind,
             properties,
             change_scope=properties if change_scope is None else change_scope,
+            ordered=True,
         )
         return emit.query(sql, ())
 
@@ -895,6 +896,7 @@ class TestErrors:
                     "nonexistent_kind",
                     frozenset(),
                     change_scope=frozenset(),
+                    ordered=True,
                 )
 
     def test_unknown_property_raises_export_error(self, tmp_path: Path) -> None:
@@ -921,6 +923,7 @@ class TestErrors:
                     "item",
                     frozenset({"bogus"}),
                     change_scope=frozenset({"bogus"}),
+                    ordered=True,
                 )
 
 
@@ -1051,6 +1054,7 @@ class TestInterleavedPropAfterImageOrder:
                 "widget",
                 frozenset({"alpha", "beta", "gamma"}),
                 change_scope=frozenset({"alpha", "beta", "gamma"}),
+                ordered=True,
             )
             rows = emit.query(sql, ())
 
@@ -1192,6 +1196,7 @@ class TestChangeScopeSplit:
                 "item",
                 properties,
                 change_scope=properties,
+                ordered=True,
             )
             split_call_sql = build_row_state_events_sql(
                 emit.sidecar,
@@ -1199,6 +1204,7 @@ class TestChangeScopeSplit:
                 "item",
                 properties,
                 change_scope=frozenset({"status"}),
+                ordered=True,
             )
         assert single_scope_sql == split_call_sql
         assert _run(emit_dir, "item", properties) == _run(
@@ -1362,6 +1368,7 @@ class TestChangeScopeSplit:
                     "item",
                     frozenset(),
                     change_scope=frozenset({"bogus"}),
+                    ordered=True,
                 )
 
 

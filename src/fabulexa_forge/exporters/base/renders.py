@@ -538,7 +538,9 @@ def build_base_render_sql(
             the record-index resident, or the presentation-key resident).
     """
     state_at_sql = (
-        build_state_at_sql(sidecar, fork_path, spec.kind, spec.properties, horizon_ns)
+        build_state_at_sql(
+            sidecar, fork_path, spec.kind, spec.properties, horizon_ns, ordered=True
+        )
         if horizon_ns is not None
         else build_state_at_end_sql(sidecar, fork_path, spec.kind, spec.properties)
     )

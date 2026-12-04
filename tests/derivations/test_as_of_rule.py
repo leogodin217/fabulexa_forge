@@ -187,7 +187,7 @@ def read_all(emit_dir: Path) -> Readings:
             presented = build_truncated_records_sql(sidecar, _FORK, _KIND, t)
             for record_id, ab in _ab(emit, presented).items():
                 truncated[(record_id, t)] = ab
-            at = build_state_at_sql(sidecar, _FORK, _KIND, _PROPS, t + 1)
+            at = build_state_at_sql(sidecar, _FORK, _KIND, _PROPS, t + 1, ordered=True)
             for record_id, ab in _ab(emit, at).items():
                 state_at[(record_id, t)] = ab
         end = _ab(emit, build_state_at_end_sql(sidecar, _FORK, _KIND, _PROPS))
@@ -196,7 +196,9 @@ def read_all(emit_dir: Path) -> Readings:
             build_versioned_intervals_sql(sidecar, _FORK, _KIND, _PROPS, {}),
             "version_start",
         )
-        events = build_row_state_events_sql(sidecar, _FORK, _KIND, _PROPS, _PROPS)
+        events = build_row_state_events_sql(
+            sidecar, _FORK, _KIND, _PROPS, _PROPS, ordered=True
+        )
         after_images = _ab_by_time(
             emit,
             f"SELECT * FROM ({events}) WHERE \"op\" IN ('c', 'u')",

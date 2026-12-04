@@ -167,6 +167,8 @@ def build_membership_events_sql(
     owner_kind: str,
     property_name: str,
     fields: Sequence[str],
+    *,
+    ordered: bool,
 ) -> str:
     """Build the membership join/leave event stream for one membership table.
 
@@ -178,11 +180,27 @@ def build_membership_events_sql(
     columns are MEMBERSHIP_EVENT_COLUMNS plus the resolve_membership_columns tail;
     the owner record_id and every element-field column are wrapped in
     CAST(<col> AS VARCHAR) (VARCHAR-or-NULL); event_sim_time and event_class are
-    projected as raw integers. ORDER BY (event_sim_time, event_class, record_id,
-    then the selected-field columns in resolve_membership_columns order); each
-    field column ordered NULLS FIRST (explicit — DuckDB ASC default is NULLS LAST),
-    a reference field by member__<f>__kind then member__<f>__id. Reads only the
-    membership table and the sidecar.
+    projected as raw integers. Under `ordered`, ORDER BY (event_sim_time,
+    event_class, record_id, then the selected-field columns in
+    resolve_membership_columns order); each field column ordered NULLS FIRST
+    (explicit — DuckDB ASC default is NULLS LAST), a reference field by
+    member__<f>__kind then member__<f>__id. Reads only the membership table and
+    the sidecar.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch, from require_single_branch.
+        owner_kind: The membership table's owner kind.
+        property_name: The owner's membership property.
+        fields: The selected element fields.
+        ordered: True returns the statement with its declared `ORDER BY`,
+            byte-identical to the builder's text before this option existed;
+            False returns the same statement without its trailing `ORDER BY`,
+            for a caller that states the order at its own outermost `SELECT`.
+            Required: every caller states it.
+
+    Returns:
+        The membership event SELECT.
 
     Raises:
         TableNotFoundError: No membership entry for (owner_kind,
@@ -236,11 +254,10 @@ def build_membership_events_sql(
 
     order_by = ", ".join(order_parts)
 
-    return (
-        f"SELECT * FROM ({join_select} UNION ALL {leave_select})"
-        f" AS _mem_events"
-        f" ORDER BY {order_by}"
-    )
+    statement = f"SELECT * FROM ({join_select} UNION ALL {leave_select}) AS _mem_events"
+    if not ordered:
+        return statement
+    return f"{statement} ORDER BY {order_by}"
 
 
 def _build_field_col_exprs(field_cols: tuple[str, ...]) -> list[str]:

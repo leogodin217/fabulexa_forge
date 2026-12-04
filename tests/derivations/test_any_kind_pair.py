@@ -88,7 +88,9 @@ def _state_at_sql(
     """State-at at horizon_ns, or the end-of-tape entry point when None."""
     if horizon_ns is None:
         return build_state_at_end_sql(emit.sidecar, FORK_PATH, kind, props)
-    return build_state_at_sql(emit.sidecar, FORK_PATH, kind, props, horizon_ns)
+    return build_state_at_sql(
+        emit.sidecar, FORK_PATH, kind, props, horizon_ns, ordered=True
+    )
 
 
 def _state_at_pairs(
@@ -107,7 +109,9 @@ def _queue_head_events(emit: Emit) -> list[tuple[object, ...]]:
     """(record_id, event_sim_time, op, prop__head, ref_kind__head) per
     row-state-events row over engine__queue with {head}, in fold order."""
     props = frozenset({"head"})
-    sql = build_row_state_events_sql(emit.sidecar, FORK_PATH, QUEUE, props, props)
+    sql = build_row_state_events_sql(
+        emit.sidecar, FORK_PATH, QUEUE, props, props, ordered=True
+    )
     return emit.query(
         'SELECT "record_id", "event_sim_time", "op", "prop__head",'
         f' "ref_kind__head" FROM ({sql})',
@@ -229,7 +233,9 @@ def test_fold_select_matches_fold_row_column_names(
     """Claim 6: the row-state-events fold's SELECT column names equal
     fold_row_column_names for the same arguments."""
     with open_emit(spanning) as emit:
-        sql = build_row_state_events_sql(emit.sidecar, FORK_PATH, kind, props, props)
+        sql = build_row_state_events_sql(
+            emit.sidecar, FORK_PATH, kind, props, props, ordered=True
+        )
         described = _describe_names(emit, sql)
         expected = fold_row_column_names(emit.sidecar, kind, props)
     assert described == expected

@@ -247,7 +247,7 @@ def measure_fold_peak(
     """
     with open_emit(emit_dir) as emit:
         sql = build_row_state_events_sql(
-            emit.sidecar, "trunk", kind, properties, change_scope
+            emit.sidecar, "trunk", kind, properties, change_scope, ordered=True
         )
     conn = duckdb.connect(str(emit_dir / "run.duckdb"), read_only=True)
     try:

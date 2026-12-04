@@ -239,6 +239,8 @@ def build_row_state_events_sql(
     kind: str,
     properties: frozenset[str],
     change_scope: frozenset[str],
+    *,
+    ordered: bool,
 ) -> str:
     """Build the canonical row-state-events SELECT for one kind.
 
@@ -302,12 +304,17 @@ def build_row_state_events_sql(
             drives 'u' event membership; may equal `properties` (the shipped
             single-scope behavior, byte-identical) and may be a superset or
             disjoint. Callers state both scopes explicitly — no default.
+        ordered: True returns the statement with its declared `ORDER BY`,
+            byte-identical to the builder's text before this option existed;
+            False returns the same statement without its trailing `ORDER BY`,
+            for a caller that states the order at its own outermost `SELECT`.
+            Required: every caller states it.
 
     Returns:
-        A complete, deterministic SELECT producing fold_row_column_names'
-        columns (ROW_STATE_EVENT_COLUMNS, presentation_id when present, the
-        selected properties' fold columns), ordered by (event_sim_time,
-        event_class, record_id).
+        A complete SELECT producing fold_row_column_names' columns
+        (ROW_STATE_EVENT_COLUMNS, presentation_id when present, the selected
+        properties' fold columns); under `ordered`, ordered by
+        (event_sim_time, event_class, record_id).
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar. Defensive: the
@@ -383,11 +390,15 @@ def build_row_state_events_sql(
     else:
         join_clause = ""
 
-    return (
+    statement = (
         f'WITH "_events" AS ({events_cte_sql}), "_fold" AS ({fold_cte_sql})'
         f" SELECT {select_sql}"
         f' FROM "_fold"'
         f"{join_clause}"
-        f' ORDER BY "_fold"."event_sim_time", "_fold"."event_class",'
+    )
+    if not ordered:
+        return statement
+    return (
+        f'{statement} ORDER BY "_fold"."event_sim_time", "_fold"."event_class",'
         f' "_fold"."record_id"'
     )

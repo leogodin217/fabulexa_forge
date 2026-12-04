@@ -150,7 +150,12 @@ def _build_record_state_table(
     horizon_ns = at_sim_time + 1
 
     sql = build_state_at_sql(
-        sidecar, fork_path, kind, frozenset(resolved_record.properties), horizon_ns
+        sidecar,
+        fork_path,
+        kind,
+        frozenset(resolved_record.properties),
+        horizon_ns,
+        ordered=True,
     )
     table = emit.query_arrow(sql, ())
     table = _drop_unpublished_presentation_id(table, resolved_record.identity)

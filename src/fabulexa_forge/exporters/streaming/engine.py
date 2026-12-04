@@ -1358,7 +1358,12 @@ def _iter_kind_streams_inner(
 
         col_names = record_fold_row_column_names(sidecar, kind, properties)
         sql = build_row_state_events_sql(
-            sidecar, fork_path, kind, properties, change_scope=change_scope
+            sidecar,
+            fork_path,
+            kind,
+            properties,
+            change_scope=change_scope,
+            ordered=True,
         )
         sql = _wrap_stream_render_sql(
             sql, col_names, stream.render, "prop__", stream.name, anchor
@@ -1497,7 +1502,7 @@ def _iter_membership_streams_inner(
             sidecar, owner_kind, property_name, stream.fields
         )
         sql = build_membership_events_sql(
-            sidecar, fork_path, owner_kind, property_name, stream.fields
+            sidecar, fork_path, owner_kind, property_name, stream.fields, ordered=True
         )
         sql = _wrap_stream_render_sql(
             sql, col_names, stream.render, "elem__", stream.name, anchor
@@ -1798,7 +1803,9 @@ def _iter_kind_snapshot_events(
         after_image_cols = resolve_stream_columns(sidecar, kind, properties)
         col_names = list(STATE_AT_COLUMNS) + after_image_cols[1:]
 
-        sql = build_state_at_sql(sidecar, fork_path, kind, properties, horizon_ns)
+        sql = build_state_at_sql(
+            sidecar, fork_path, kind, properties, horizon_ns, ordered=True
+        )
         rows = [row for row in emit.query(sql, ()) if row[_IDX_STATE_ACTIVE]]
 
         rows = _filter_rows_by_selection(

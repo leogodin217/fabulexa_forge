@@ -158,6 +158,8 @@ def build_state_at_sql(
     kind: str,
     properties: frozenset[str],
     horizon_ns: int,
+    *,
+    ordered: bool,
 ) -> str:
     """Build the canonical state-at SELECT for one kind at a single horizon.
 
@@ -178,10 +180,11 @@ def build_state_at_sql(
     reference is one column. No fold column reads ref_index__, origin or
     origin_number. The history_tracked
     partition applies the `is True` convention: a flag of exactly True is type-2
-    (history-tracked); False or None is type-1 (current-value). Ordered by
-    (created_sim_time, record_id). Reads history and records__<kind>, filtered to
-    fork_path. Values are raw; wallclock rendering and type casts beyond the
-    codec-VARCHAR after-image rule are the mode's representation.
+    (history-tracked); False or None is type-1 (current-value). Under
+    `ordered`, ordered by (created_sim_time, record_id). Reads history and
+    records__<kind>, filtered to fork_path. Values are raw; wallclock
+    rendering and type casts beyond the codec-VARCHAR after-image rule are the
+    mode's representation.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -190,11 +193,16 @@ def build_state_at_sql(
         properties: The selected property names (bare), of either class; may be
             empty (identity + lifecycle only).
         horizon_ns: The exclusive reconstruction horizon in sim-time ns; >= 0.
+        ordered: True returns the statement with its declared `ORDER BY`,
+            byte-identical to the builder's text before this option existed;
+            False returns the same statement without its trailing `ORDER BY`,
+            for a caller that states the order at its own outermost `SELECT`.
+            Required: every caller states it.
 
     Returns:
-        A complete, deterministic SELECT producing STATE_AT_COLUMNS (plus
-        presentation_id when present, plus one prop__<p> per selected property,
-        each any-kind one followed by its ref_kind__<p>), ordered by
+        A complete SELECT producing STATE_AT_COLUMNS (plus presentation_id
+        when present, plus one prop__<p> per selected property, each any-kind
+        one followed by its ref_kind__<p>); under `ordered`, ordered by
         (created_sim_time, record_id).
 
     Raises:
@@ -235,14 +243,16 @@ def build_state_at_sql(
     select_sql = ", ".join(select_parts)
     joins_sql = "".join(joins)
 
-    return (
+    statement = (
         f"SELECT {select_sql}"
         f' FROM "{table_name}" AS "_rec"'
         f"{joins_sql}"
         f' WHERE "_rec"."fork_path" = {fp_lit}'
         f' AND "_rec"."created_sim_time" < {horizon_ns}'
-        f' ORDER BY "_rec"."created_sim_time", "_rec"."record_id"'
     )
+    if not ordered:
+        return statement
+    return f'{statement} ORDER BY "_rec"."created_sim_time", "_rec"."record_id"'
 
 
 def build_state_at_end_sql(

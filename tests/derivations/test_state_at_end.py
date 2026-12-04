@@ -57,7 +57,9 @@ def _run_at(
 ) -> list[tuple[Any, ...]]:
     """Open the emit and materialize the horizoned state-at SQL."""
     with open_emit(emit_dir) as emit:
-        sql = build_state_at_sql(emit.sidecar, "trunk", kind, properties, horizon_ns)
+        sql = build_state_at_sql(
+            emit.sidecar, "trunk", kind, properties, horizon_ns, ordered=True
+        )
         return emit.query(sql, ())
 
 

@@ -35,7 +35,9 @@ def _run(
 ) -> list[tuple[Any, ...]]:
     """Open the emit and materialize the state-at SQL at horizon_ns."""
     with open_emit(emit_dir) as emit:
-        sql = build_state_at_sql(emit.sidecar, "trunk", kind, properties, horizon_ns)
+        sql = build_state_at_sql(
+            emit.sidecar, "trunk", kind, properties, horizon_ns, ordered=True
+        )
         return emit.query(sql, ())
 
 
@@ -546,7 +548,12 @@ class TestErrors:
         with open_emit(emit_dir) as emit:
             with pytest.raises(TableNotFoundError):
                 build_state_at_sql(
-                    emit.sidecar, "trunk", "nonexistent_kind", frozenset(), 10
+                    emit.sidecar,
+                    "trunk",
+                    "nonexistent_kind",
+                    frozenset(),
+                    10,
+                    ordered=True,
                 )
 
     def test_unknown_property_raises_export_error(self, tmp_path: Path) -> None:
@@ -568,7 +575,12 @@ class TestErrors:
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError, match="has no prop__bogus column"):
                 build_state_at_sql(
-                    emit.sidecar, "trunk", "item", frozenset({"bogus"}), 10
+                    emit.sidecar,
+                    "trunk",
+                    "item",
+                    frozenset({"bogus"}),
+                    10,
+                    ordered=True,
                 )
 
 
@@ -598,10 +610,10 @@ class TestDeterminism:
         )
         with open_emit(emit_dir) as emit:
             sql1 = build_state_at_sql(
-                emit.sidecar, "trunk", "item", frozenset({"status"}), 10
+                emit.sidecar, "trunk", "item", frozenset({"status"}), 10, ordered=True
             )
             sql2 = build_state_at_sql(
-                emit.sidecar, "trunk", "item", frozenset({"status"}), 10
+                emit.sidecar, "trunk", "item", frozenset({"status"}), 10, ordered=True
             )
         assert sql1 == sql2
 
