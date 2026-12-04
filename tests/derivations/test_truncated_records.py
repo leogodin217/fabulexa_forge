@@ -28,7 +28,12 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
-from _support.spanning import constant_property, write_spanning
+from _support.spanning import (
+    CONFLICTING_K01_ROW,
+    DUPLICATED_K01_ROW,
+    constant_property,
+    write_spanning,
+)
 
 from fabulexa_forge.derivations.properties import split_any_kind_history_value
 from fabulexa_forge.derivations.truncated_tape import (
@@ -41,6 +46,8 @@ from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from _support.sidecar_builder import Defect
 
 FORK_PATH = "trunk"
 AT_SIM_TIME = 100
@@ -421,6 +428,29 @@ class TestBuildTruncatedRecordsSql:
                     c.name for c in truncated_sidecar.columns(f"records__{kind}")
                 ]
                 assert produced_cols == expected_cols
+
+    @pytest.mark.parametrize(
+        "defect",
+        [DUPLICATED_K01_ROW, CONFLICTING_K01_ROW],
+        ids=["duplicated", "conflicting"],
+    )
+    def test_duplicated_target_spine_read_one_row_per_record(
+        self, tmp_path: Path, defect: Defect
+    ) -> None:
+        """A referencing row is never repeated over a row-duplicated target
+        record, and a conflicting key re-derives the record's least
+        record_index (spanning `order` -> customer k01, record_index 0 and 7)."""
+        write_spanning(tmp_path, defect)
+        with open_emit(tmp_path) as emit:
+            sql = build_truncated_records_sql(
+                emit.sidecar, FORK_PATH, "order", AT_SIM_TIME
+            )
+            rows = emit.query(
+                f'SELECT "record_id", "ref_index__customer" FROM ({sql})'
+                ' ORDER BY "record_id"',
+                (),
+            )
+        assert rows == [("o01", 0), ("o02", 1), ("o03", 0)]
 
 
 class TestAnyKindReferences:

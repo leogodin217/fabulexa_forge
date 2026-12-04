@@ -21,6 +21,7 @@ from fabulexa_forge.exporters.dimensional.fk import (
 )
 from fabulexa_forge.exporters.init_annotations import (
     column_doc_text,
+    origin_comment,
     scenario_comment_lines,
     table_description,
 )
@@ -211,24 +212,6 @@ def _proposed_columns(
     return proposed
 
 
-def _origin_comment(origins: Mapping[str, OriginEntry]) -> str:
-    """The comment listing a type's origin entries, in declared position order.
-
-    Args:
-        origins: The type's origin registry (`TypeEntry.origins`).
-
-    Returns:
-        `origin ids: <id> (form <form>[, name <name>]); ...`.
-    """
-    rendered = [
-        f"{entry.origin_id} (form {entry.form})"
-        if entry.name is None
-        else f"{entry.origin_id} (form {entry.form}, name {entry.name})"
-        for entry in sorted(origins.values(), key=lambda e: e.position)
-    ]
-    return "origin ids: " + "; ".join(rendered)
-
-
 def _target_stub_name(sidecar: Sidecar, kind: str) -> str:
     """The stub name a candidate names as its target kind's table.
 
@@ -408,7 +391,7 @@ def _records_stub(
     lines.append(_column_line(f"{{name: id, from: {id_surface}}}{id_suffix}"))
     if len(origins) > 1:
         origin_suffix = _column_entry_suffix(
-            [_origin_comment(origins), column_doc_text(sidecar, table_name, "origin")]
+            [origin_comment(origins), column_doc_text(sidecar, table_name, "origin")]
         )
         lines.append(_column_line(f"{{name: origin, from: origin}}{origin_suffix}"))
     for col in proposed:

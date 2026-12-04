@@ -1,145 +1,60 @@
-"""Sidecar-driven candidate `mode: source` config generator for `init`.
+"""Registry-driven candidate `mode: source` config generator for `init`.
 
 `generate_source_init_config` is a pure function of `(emit, code version)`
-(design doc § `init --mode source` inference contract): one `state` table per
-records kind and one `junction` table per `membership__<K>__<p>` table. One
-`events` stub named `versions` — an active source per tracked-property kind,
-membership sources and lifecycle-only kinds appended commented-out; fully
-commented when no kind carries a tracked property.
-Absent `columns` / `only` / `ignore` propose the full classified default
-(source's own absent-selection rule), so no column enumeration is needed
-here; `slice_only` columns are never proposed and each gets one
-'slice-only-column-omitted' notice. Two auto-derived names that collide
-(underscore-bearing identifiers) emit the later proposal commented, with a
-collision note — the emitted config always parses and plans clean.
+proposed from the registries, never from table names (design doc § `init
+--mode source`, Decision 20): one active `state` table per type named for the
+type; every engine kind and every collection's junction offered commented,
+its name left for the author; one `events` stub named `versions` whose active
+sources are the types carrying a tracked property.
+Absent `columns` / `where` propose the full classified default (source's own
+absent-selection rule), so no column enumeration is needed here; `slice_only`
+columns are never proposed and each gets one 'slice-only-column-omitted'
+notice.
 
 The `keys:` proposal shares the key-election `init` contract's cross-mode
 menu (`exporters.keys_init.propose_key_election` / `render_keys_block`) with
-dimensional and streaming's engines: uniform `record_index` active for every
-kind, with each kind's resolvable alternatives (`record_id` always,
-`presentation_id` where the registry claims the kind) offered as
-swap-not-join comments.
+dimensional and streaming's engines.
 """
 
 from __future__ import annotations
 
-import io
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Final
 
 from fabulexa_forge.exporters.init_annotations import (
+    origin_comment,
     scenario_comment_lines,
-    table_description,
 )
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
 from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.exporters.slice_only import is_slice_only
+from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PREFIX
 
 if TYPE_CHECKING:
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from fabulexa_forge.reader.sidecar import Sidecar, TypeEntry
 
-#: The `prop__` value-column name prefix.
-_PROP_PREFIX = "prop__"
+#: The events stub's name — the source mode's default event log.
+_EVENTS_NAME: Final[str] = "versions"
 
-
-@dataclass(frozen=True)
-class _StateUnit:
-    """One proposed `state` table: one records kind, named verbatim."""
-
-    name: str
-    kind: str
+#: Indent of a `source.tables` entry line.
+_ENTRY_INDENT: Final[str] = "    "
 
 
-@dataclass(frozen=True)
-class _JunctionUnit:
-    """One proposed `junction` table: one per membership table
-    (`name` = `<K>_<p>`)."""
-
-    name: str
-    owner_kind: str
-    property: str
-
-
-def _proposed_units(sidecar: "Sidecar") -> "tuple[_StateUnit | _JunctionUnit, ...]":
-    """One unit per records kind and one per `membership__<K>__<p>` table.
-
-    Args:
-        sidecar: The open emit's sidecar.
-
-    Returns:
-        The proposed units, sidecar table-declaration order.
-    """
-    units: "list[_StateUnit | _JunctionUnit]" = []
-    for table in sidecar.tables():
-        if table.category == "records":
-            kind = table.record_kind
-            assert kind is not None, "records table must declare record_kind"
-            units.append(_StateUnit(name=kind, kind=kind))
-        elif table.category == "membership":
-            owner_kind = table.record_kind
-            property_name = table.property
-            assert owner_kind is not None and property_name is not None, (
-                "membership table must declare record_kind and property"
-            )
-            units.append(
-                _JunctionUnit(
-                    name=f"{owner_kind}_{property_name}",
-                    owner_kind=owner_kind,
-                    property=property_name,
-                )
-            )
-    return tuple(units)
-
-
-def _kind_has_tracked_property(sidecar: "Sidecar", kind: str) -> bool:
-    """Whether any `prop__` column of a kind's records table is class-`tracked`.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The records kind.
-
-    Returns:
-        True iff some `prop__` column declares `temporal_class: tracked`.
-
-    Raises:
-        TemporalClassUnavailableError: A consulted column's temporal pair is
-            unavailable (non-conformant emit).
-    """
-    table_name = f"records__{kind}"
-    for col in sidecar.columns(table_name):
-        if not col.name.startswith(_PROP_PREFIX):
-            continue
-        if sidecar.temporal_class(table_name, col.name) == "tracked":
-            return True
-    return False
-
-
-# ---------------------------------------------------------------------------
-# `source.tables` proposal
-# ---------------------------------------------------------------------------
-
-
-def _slice_only_notices_for_kind(
-    sidecar: "Sidecar", kind: str, notice_sink: "NoticeSink"
-) -> None:
+def _slice_only_notices(sidecar: Sidecar, kind: str, notice_sink: NoticeSink) -> None:
     """Emit one 'slice-only-column-omitted' notice per slice_only column.
 
     Args:
         sidecar: The open emit's sidecar.
-        kind: The records kind.
+        kind: A type or engine kind.
         notice_sink: Receiver for the notices.
 
     Raises:
         TemporalClassUnavailableError: A consulted column's temporal pair is
             unavailable (non-conformant emit).
     """
-    table_name = f"records__{kind}"
-    for col in sidecar.columns(table_name):
-        if not col.name.startswith(_PROP_PREFIX):
-            continue
-        if is_slice_only(sidecar, kind, col.name):
+    for col in sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}"):
+        if col.name.startswith(PROP_PREFIX) and is_slice_only(sidecar, kind, col.name):
             notice_sink(
                 Notice(
                     code="slice-only-column-omitted",
@@ -151,242 +66,265 @@ def _slice_only_notices_for_kind(
             )
 
 
-def _write_collision_note(w: Callable[[str], None], name: str) -> None:
-    """Write the shared name-collision comment above a commented-out proposal.
+def _has_tracked_property(sidecar: Sidecar, kind: str) -> bool:
+    """Whether any `prop__` column of a kind's records table is class-`tracked`.
 
     Args:
-        w: Line-writing callable.
-        name: The colliding output name.
-    """
-    w(
-        f"    # NOTE: name '{name}' collides with an earlier proposal above;"
-        " rename one before uncommenting"
-    )
-
-
-def _write_state_unit(
-    w: Callable[[str], None],
-    unit: _StateUnit,
-    commented: bool,
-    sidecar: "Sidecar",
-) -> None:
-    """Write one proposed `state` table entry — one whole-kind stub. A name
-    collision comments out the whole entry instead, with a collision note.
-
-    Args:
-        w: Line-writing callable.
-        unit: The proposed unit.
-        commented: True when a same-named proposal was already emitted.
         sidecar: The open emit's sidecar.
-    """
-    description = table_description(sidecar, f"records__{unit.kind}")
-    prefix = "    # " if commented else "    "
-    if commented:
-        _write_collision_note(w, unit.name)
-    if description is not None:
-        w(f"    # {description}")
-    w(f"{prefix}- name: {unit.name}")
-    w(f"{prefix}  kind: {unit.kind}")
+        kind: A type.
 
-
-def _write_junction_unit(
-    w: Callable[[str], None],
-    unit: _JunctionUnit,
-    commented: bool,
-    sidecar: "Sidecar",
-) -> None:
-    """Write one proposed `junction` table entry, mirroring
-    `_write_state_unit`. No `where` is ever proposed.
-
-    Args:
-        w: Line-writing callable.
-        unit: The proposed unit.
-        commented: True when a same-named proposal was already emitted.
-        sidecar: The open emit's sidecar.
-    """
-    description = table_description(
-        sidecar, f"membership__{unit.owner_kind}__{unit.property}"
-    )
-    prefix = "    # " if commented else "    "
-    if commented:
-        _write_collision_note(w, unit.name)
-    if description is not None:
-        w(f"    # {description}")
-    w(f"{prefix}- name: {unit.name}")
-    w(f"{prefix}  membership: {{kind: {unit.owner_kind}, property: {unit.property}}}")
-
-
-def _write_tables_block(
-    w: Callable[[str], None], sidecar: "Sidecar", notice_sink: "NoticeSink"
-) -> None:
-    """Write the `source.tables` proposal — one entry per sidecar table.
-
-    Args:
-        w: Line-writing callable.
-        sidecar: The open emit's sidecar.
-        notice_sink: Receiver for slice-only-column-omitted notices.
-    """
-    units = _proposed_units(sidecar)
-    if not units:
-        return
-    w("  tables:")
-    seen: set[str] = set()
-    for unit in units:
-        commented = unit.name in seen
-        seen.add(unit.name)
-        if isinstance(unit, _StateUnit):
-            _slice_only_notices_for_kind(sidecar, unit.kind, notice_sink)
-            _write_state_unit(w, unit, commented, sidecar)
-        else:
-            _write_junction_unit(w, unit, commented, sidecar)
-
-
-# ---------------------------------------------------------------------------
-# `source.events` proposal
-# ---------------------------------------------------------------------------
-
-
-def _write_events_block(
-    w: Callable[[str], None], sidecar: "Sidecar", known_kinds: tuple[str, ...]
-) -> None:
-    """Write the `source.events` stub, named `versions`.
-
-    An active source per tracked-property kind; membership sources and
-    lifecycle-only kinds (no tracked property) appended commented-out. When
-    no kind carries a tracked property, the whole block — name included — is
-    commented out under a note that the emit's history is lifecycle-only.
-
-    Args:
-        w: Line-writing callable.
-        sidecar: The open emit's sidecar.
-        known_kinds: Every kind with a declared records table, sidecar order.
+    Returns:
+        True iff some `prop__` column declares `temporal_class: tracked`.
 
     Raises:
         TemporalClassUnavailableError: A consulted column's temporal pair is
             unavailable (non-conformant emit).
     """
-    tracked = [k for k in known_kinds if _kind_has_tracked_property(sidecar, k)]
-    lifecycle_only = [k for k in known_kinds if k not in tracked]
-    memberships = [
-        unit for unit in _proposed_units(sidecar) if isinstance(unit, _JunctionUnit)
-    ]
-
-    if not tracked:
-        w(
-            "  # events:  # this emit's declared history is lifecycle-only"
-            " (create/deactivation"
-        )
-        w(
-            "  #          # spine events only) -- no kind carries a tracked"
-            " property; uncomment to opt in"
-        )
-        w("  #   name: versions")
-        w("  #   sources:")
-        for kind in lifecycle_only:
-            w(f"  #     - kind: {kind}")
-        for unit in memberships:
-            w(
-                f"  #     - membership: {{kind: {unit.owner_kind},"
-                f" property: {unit.property}}}"
-            )
-        return
-
-    w("  events:")
-    w("    name: versions")
-    w("    sources:")
-    for kind in tracked:
-        w(f"      - kind: {kind}")
-    for kind in lifecycle_only:
-        w(f"      # - kind: {kind}  # lifecycle-only: no tracked property")
-    for unit in memberships:
-        w(
-            f"      # - membership: {{kind: {unit.owner_kind},"
-            f" property: {unit.property}}}"
-        )
+    table_name = f"{RECORDS_TABLE_PREFIX}{kind}"
+    return any(
+        col.name.startswith(PROP_PREFIX)
+        and sidecar.temporal_class(table_name, col.name) == "tracked"
+        for col in sidecar.columns(table_name)
+    )
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
-
-
-def _build_candidate_yaml(emit: "Emit", notice_sink: "NoticeSink") -> str:
-    """Build a commented candidate `mode: source` YAML config from the sidecar.
+def _type_stub(sidecar: Sidecar, entry: TypeEntry) -> list[str]:
+    """One type's active `state` stub, named for the type.
 
     Args:
-        emit: The open emit. Its sidecar must carry per-column
-            `history_tracked` flags (checked by `generate_source_init_config`
-            before this is called).
-        notice_sink: Receiver for slice-only-column-omitted notices.
+        sidecar: The open emit's sidecar.
+        entry: The type's registry entry.
 
     Returns:
-        A YAML string with candidate config and inline comments.
+        The stub's lines: its comments, then `- name: <T>` / `kind: <T>`.
     """
-    sidecar = emit.sidecar
-    known_kinds = sidecar.record_kinds()
-    proposal = propose_key_election(sidecar)
-
-    buf = io.StringIO()
-
-    def w(line: str = "") -> None:
-        buf.write(line + "\n")
-
-    scenario_lines = scenario_comment_lines(sidecar)
-    if scenario_lines:
-        for line in scenario_lines:
-            w(line)
-        w("")
-    w("# Candidate source export config — generated by `fabulexa-forge init`")
-    w("# This is a starting point. Review every table / junction / events proposal.")
-    w(
-        "# Table, junction, and events declarations are AUTHOR-AUTHORITATIVE —"
-        " confirm, split, or rename each."
-    )
-    w("")
-    w("mode: source")
-    w("")
-    for line in render_keys_block(proposal):
-        w(line)
-    w("source:")
-    _write_tables_block(w, sidecar, notice_sink)
-    _write_events_block(w, sidecar, known_kinds)
-
-    return buf.getvalue()
+    lines: list[str] = []
+    if entry.description is not None:
+        lines.append(f"{_ENTRY_INDENT}# {entry.description}")
+    if len(entry.origins) > 1:
+        lines.append(f"{_ENTRY_INDENT}# {origin_comment(entry.origins)}")
+        lines.append(
+            f"{_ENTRY_INDENT}# `columns` and `where` can read `origin`"
+            " (e.g. to split this table by origin)"
+        )
+    if sidecar.table(f"{RECORDS_TABLE_PREFIX}{entry.name}").rows == 0:
+        lines.append(f"{_ENTRY_INDENT}# {entry.name} has no rows in this emit")
+    lines.append(f"{_ENTRY_INDENT}- name: {entry.name}")
+    lines.append(f"{_ENTRY_INDENT}  kind: {entry.name}")
+    return lines
 
 
-def generate_source_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
-    """Generate a commented candidate `mode: source` export config from an emit.
+def _engine_kind_stub(kind: str, description: str) -> list[str]:
+    """One engine kind's commented `state` stub, its name left for the author.
 
-    A pure function of `(emit, code version)`: consumes kinds, membership
-    tables, per-column temporal classes, and the
-    `presentation_keys` registry — never the role registries. Proposal order
-    follows the sidecar's table declaration order; two auto-derived names
-    that collide emit the later proposal commented, with a collision note —
-    the emitted config always parses and plans clean (design doc § `init
-    --mode source` inference contract).
+    Args:
+        kind: The engine kind name.
+        description: The kind's registry description.
 
-    Also annotates the output through the emit's documentation view
-    (`Sidecar.documentation()`, shared with the other two `init` engines via
-    `exporters.init_annotations`): a scenario comment block at the top when
-    `scenario_description` is declared, each `state`/`junction` stub's source
-    table's `tables[].description` — inside commented alternatives too.
-    Comments only; undocumented items get no comment.
+    Returns:
+        The stub's lines, every one commented out.
+    """
+    return [
+        f"{_ENTRY_INDENT}# - name: <name this {kind} table>  # {description}",
+        f"{_ENTRY_INDENT}#   kind: {kind}",
+    ]
+
+
+def _collections(sidecar: Sidecar) -> list[tuple[str, str]]:
+    """Every collection as `(owner, property)`, in junction-proposal order.
+
+    Owners are the types then the engine kinds, each in name order; each
+    owner's collections in registry order.
+
+    Args:
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        The `(owner, property)` pairs.
+    """
+    owners = [
+        *((name, entry.collections) for name, entry in sidecar.types().items()),
+        *((name, entry.collections) for name, entry in sidecar.engine_kinds().items()),
+    ]
+    return [(owner, prop) for owner, props in owners for prop in props]
+
+
+def _junction_stub(sidecar: Sidecar, owner: str, prop: str) -> list[str]:
+    """One collection's commented `junction` stub, its name left for the author.
+
+    The membership table is located through `Sidecar.membership_table`; its
+    entry's description is written beside the name.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        owner: The collection's owning kind.
+        prop: The collection property.
+
+    Returns:
+        The stub's lines, every one commented out.
+    """
+    description = sidecar.membership_table(owner, prop).description
+    suffix = "" if description is None else f"  # {description}"
+    return [
+        f"{_ENTRY_INDENT}# - name: <name this {owner}.{prop} junction>{suffix}",
+        f"{_ENTRY_INDENT}#   membership: {{kind: {owner}, property: {prop}}}",
+    ]
+
+
+def _tables_block(sidecar: Sidecar) -> list[str]:
+    """The `source.tables` proposal: type stubs, engine-kind stubs, junctions.
+
+    Args:
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        The block's lines; `[]` when the emit declares no type, engine kind
+        or collection.
+    """
+    body = [
+        *(
+            line
+            for entry in sidecar.types().values()
+            for line in _type_stub(sidecar, entry)
+        ),
+        *(
+            line
+            for name, entry in sidecar.engine_kinds().items()
+            for line in _engine_kind_stub(name, entry.description)
+        ),
+        *(
+            line
+            for owner, prop in _collections(sidecar)
+            for line in _junction_stub(sidecar, owner, prop)
+        ),
+    ]
+    return ["  tables:", *body] if body else []
+
+
+def _events_block(sidecar: Sidecar) -> list[str]:
+    """The `source.events` stub, named `versions`.
+
+    One active source per type with a tracked property (name order); types
+    without one, engine kinds and every collection's membership source as
+    commented entries. The whole stub is commented when no type has a tracked
+    property, or when a type named `versions` already holds the name (with
+    the collision note).
+
+    Args:
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        The stub's lines.
+
+    Raises:
+        TemporalClassUnavailableError: A consulted column's temporal pair is
+            unavailable (non-conformant emit).
+    """
+    types = sidecar.types()
+    tracked = [name for name in types if _has_tracked_property(sidecar, name)]
+    alternatives = [
+        *(
+            f"- kind: {name}  # lifecycle-only: no tracked property"
+            for name in types
+            if name not in tracked
+        ),
+        *(f"- kind: {name}  # engine kind" for name in sidecar.engine_kinds()),
+        *(
+            f"- membership: {{kind: {owner}, property: {prop}}}"
+            for owner, prop in _collections(sidecar)
+        ),
+    ]
+    if tracked and _EVENTS_NAME not in types:
+        return [
+            "  events:",
+            f"    name: {_EVENTS_NAME}",
+            "    sources:",
+            *(f"      - kind: {name}" for name in tracked),
+            *(f"      # {line}" for line in alternatives),
+        ]
+    if tracked:
+        note = [
+            f"  # NOTE: name '{_EVENTS_NAME}' collides with an earlier proposal"
+            " above; rename one before uncommenting"
+        ]
+    else:
+        note = [
+            "  # this emit's declared history is lifecycle-only (create/deactivation"
+            " spine events only)",
+            "  # -- no type carries a tracked property; uncomment to opt in",
+        ]
+    return [
+        *note,
+        "  # events:",
+        f"  #   name: {_EVENTS_NAME}",
+        "  #   sources:",
+        *(f"  #     - kind: {name}" for name in tracked),
+        *(f"  #     {line}" for line in alternatives),
+    ]
+
+
+def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
+    """A commented candidate `mode: source` config, a pure function of
+    (emit, code version), proposed from the registries (doc § `init --mode
+    source`, Decision 20).
+
+    In order: the scenario comment block when declared; header comments;
+    `mode: source`; the cross-mode `keys` block (unchanged); `source:
+    tables:` holding
+    1. one active state stub per type (`Sidecar.types()`), name order,
+       `name: <type>`, `kind: <type>`; comments: `TypeEntry.description` when
+       present; on a type with more than one origin entry
+       `origin_comment(...)` plus a note that `columns` and `where` can read
+       `origin`; on a type whose records table has zero rows a note saying so;
+    2. one commented state stub per engine kind (`Sidecar.engine_kinds()`),
+       name order, `name` left for the author, `EngineKindEntry.description`
+       beside it;
+    3. one commented junction stub per collection: owners in the order of 1
+       then 2, each owner's collections in registry order
+       (`TypeEntry.collections` / `EngineKindEntry.collections`), each located
+       through `Sidecar.membership_table(owner, property)` (its
+       `description` beside it), `name` left for the author;
+    then the `versions` events stub: one active `- kind: <type>` per type
+    with a `tracked` `prop__` column (name order); types without one, engine
+    kinds, and every collection's membership source as commented entries;
+    the whole stub commented when no type has a tracked column. Never
+    proposes `where` or `columns`. One `slice-only-column-omitted` notice per
+    `slice_only` `prop__` column of every kind that gets a stub, types then
+    engine kinds. A proposed active name equal to an earlier active one is
+    written commented with the collision note — the only reachable case is
+    the `versions` events stub beside a type named `versions` (decision 8).
+    Never composes a membership table name.
 
     Args:
         emit: The open emit.
-        notice_sink: Receiver for proposal notices.
+        notice_sink: Receiver for `slice-only-column-omitted` notices.
 
     Returns:
-        A YAML string: a commented candidate `mode: source` config, with a
-        proposed `keys:` block, one `state` table stub per records kind /
-        one `junction` stub per membership table, and a `versions` events
-        stub (fully commented when no kind
-        carries a tracked property).
+        The YAML text.
 
     Raises:
-        PresentationKeysInvalidError: The sidecar's `presentation_keys` block
-            is present and incoherent.
+        PresentationKeysInvalidError: The presentation_keys block is incoherent.
         TemporalClassUnavailableError: A consulted column's temporal pair is
             unavailable (non-conformant emit).
     """
-    return _build_candidate_yaml(emit, notice_sink)
+    sidecar = emit.sidecar
+    proposal = propose_key_election(sidecar)
+    for kind in (*sidecar.types(), *sidecar.engine_kinds()):
+        _slice_only_notices(sidecar, kind, notice_sink)
+
+    scenario_lines = scenario_comment_lines(sidecar)
+    lines = [
+        *([*scenario_lines, ""] if scenario_lines else []),
+        "# Candidate source export config — generated by `fabulexa-forge init`",
+        "# This is a starting point. Review every table / junction / events proposal.",
+        "# Table, junction, and events declarations are AUTHOR-AUTHORITATIVE —"
+        " confirm, split, or rename each.",
+        "",
+        "mode: source",
+        "",
+        *render_keys_block(proposal),
+        "source:",
+        *_tables_block(sidecar),
+        *_events_block(sidecar),
+    ]
+    return "".join(f"{line}\n" for line in lines)

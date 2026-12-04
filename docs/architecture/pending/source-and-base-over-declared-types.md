@@ -746,8 +746,9 @@ different things (a kind, and a sidecar table a declared table sources).
 | a name equal to an earlier active proposal's | the later one commented with a collision note (unchanged rule); active table names are distinct type names, so the reachable case is the `versions` events stub beside a type named `versions` |
 | `slice_only` columns | never proposed; one notice each (unchanged) |
 
-No active table name carries the base layer's machinery vocabulary: every active name
-is a type the scenario named. `init` proposes no `where` and no `columns`. The active
+No active table name carries the base layer's machinery vocabulary: every active
+`tables` entry is named for a type the scenario named, and the active `versions` events
+stub keeps its mode-definitional name. `init` proposes no `where` and no `columns`. The active
 part, unedited, plans and exports clean on a conformant emit.
 
 **Decision 20: `init` mirrors dimensional's registry proposal.** Engine kinds and
@@ -849,8 +850,9 @@ illustrative).
 It must show:
 
 1. `fabulexa-forge validate` passes every check on the emit.
-2. `init --mode source`'s proposal exports unedited to DuckDB; every active table is
-   named for a type.
+2. `init --mode source`'s proposal exports unedited to DuckDB; every active `tables`
+   entry is named for a type (the `versions` event log keeps its mode-definitional
+   name).
 3. `source.yaml` — domain-named state tables, `host` split by `origin` into two tables
    with two disjoint events sources, the decision kind as an event table carrying the
    `subject` / `subject` kind pair, the `bindings` junction with `join_index` — and

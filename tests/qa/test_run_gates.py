@@ -1,7 +1,7 @@
 """The five QA gates (`tools/qa/run_gates.sh`: scd2, refs, trace, zero,
 determinism) on DuckDB exports, decided by exit code and matrix.
 
-Three runs, one test:
+Five runs, one test:
 - `spanning`: the spanning fixture exported with
   `spanning_dimensional_config_text()` (filtered dimensions, FKs into them,
   the any-kind edge, `record_index` elections; no type-2 table).
@@ -18,10 +18,19 @@ Three runs, one test:
 - `base`: the spanning fixture exported with `mode: base`, gated with an
   expected-empty allowlist naming `engine__pairing` under `base:` (the
   spanning fixture holds no pairing record, so its table is empty).
+- `source_init`: `generate_source_init_config`'s output over the spanning
+  fixture, written unedited (one table per type plus the `versions` log).
+- `source_split`: the spanning fixture under `keys: {customer:
+  record_index}`, `customer` split by `origin` into `listed` /
+  `arrives:signup` tables; `orders`; `decisions` over `engine__decision`
+  with its `subject` / `subject_kind` pair; the `capacity__holders`
+  junction; and a log of two disjoint `customer` sources split by `origin`
+  plus `order`.
 
 Order: the bundle, then the config, then the DuckDB export, so no input is
 newer than the dataset. The dimensional runs populate every table, so they
-pass no `--expected-empty` allowlist.
+and both source runs populate every table, so they pass no `--expected-empty`
+allowlist.
 """
 
 from __future__ import annotations
@@ -47,6 +56,7 @@ from _support.spanning import constant_property
 
 from exporters.dimensional._spanning import spanning_dimensional_config_text
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
+from fabulexa_forge.exporters.source.init import generate_source_init_config
 from fabulexa_forge.reader import open_emit
 from qa._gate_runs import (
     export_to_duckdb,
@@ -263,6 +273,12 @@ def _init_proposal(bundle: Path) -> str:
         return generate_init_config(emit, lambda _notice: None)
 
 
+def _source_init_proposal(bundle: Path) -> str:
+    """`generate_source_init_config`'s output over `bundle`, unedited."""
+    with open_emit(bundle) as emit:
+        return generate_source_init_config(emit, lambda _notice: None)
+
+
 def _assert_type2_versions(dataset: Path) -> None:
     """Some `scd: type2` table holds more than one version of some record."""
     with duckdb.connect(str(dataset), read_only=True) as con:
@@ -279,6 +295,35 @@ def _assert_type2_versions(dataset: Path) -> None:
 
 
 _BASE_CONFIG = "mode: base\n"
+
+_SOURCE_SPLIT_CONFIG = """
+mode: source
+keys:
+  customer: record_index
+source:
+  tables:
+    - name: listed_customers
+      kind: customer
+      where: {origin: listed}
+    - name: signup_customers
+      kind: customer
+      where: {origin: "arrives:signup"}
+    - name: orders
+      kind: order
+    - name: decisions
+      kind: engine__decision
+      columns: [prop__subject, ref_kind__subject]
+    - name: holders
+      membership: {kind: courier, property: capacity__holders}
+  events:
+    name: log
+    sources:
+      - kind: customer
+        where: {origin: listed}
+      - kind: customer
+        where: {origin: "arrives:signup"}
+      - kind: order
+"""
 
 _BASE_EXPECTED_EMPTY = """
 base:
@@ -313,10 +358,24 @@ def _base_run(root: Path) -> _Run:
     return bundle, config, dataset, allowlist
 
 
+def _source_init_run(root: Path) -> _Run:
+    """Run (d)."""
+    bundle = write_spanning_bundle(root / "bundle")
+    config, dataset = export_to_duckdb(bundle, _source_init_proposal(bundle), root)
+    return bundle, config, dataset, None
+
+
+def _source_split_run(root: Path) -> _Run:
+    """Run (e)."""
+    bundle = write_spanning_bundle(root / "bundle")
+    config, dataset = export_to_duckdb(bundle, _SOURCE_SPLIT_CONFIG, root)
+    return bundle, config, dataset, None
+
+
 @pytest.mark.parametrize(
     "build",
-    [_spanning_run, _init_proposal_run, _base_run],
-    ids=["spanning", "init_proposal", "base"],
+    [_spanning_run, _init_proposal_run, _base_run, _source_init_run, _source_split_run],
+    ids=["spanning", "init_proposal", "base", "source_init", "source_split"],
 )
 def test_five_gates_pass(tmp_path: Path, build: Callable[[Path], _Run]) -> None:
     """`run_gates.sh` exits 0 with PASS in all five cells."""

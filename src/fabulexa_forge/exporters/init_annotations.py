@@ -18,8 +18,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from fabulexa_forge.reader.documentation import ColumnDoc
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from fabulexa_forge.reader.sidecar import OriginEntry, Sidecar
 
 
 def scenario_comment_lines(sidecar: "Sidecar") -> list[str]:
@@ -59,6 +61,24 @@ def table_description(sidecar: "Sidecar", table_name: str) -> str | None:
         TableNotFoundError: table_name is not declared by the sidecar.
     """
     return sidecar.documentation().table_description(table_name)
+
+
+def origin_comment(origins: "Mapping[str, OriginEntry]") -> str:
+    """The comment listing a type's origin entries, in declared position order.
+
+    Args:
+        origins: The type's origin registry (`TypeEntry.origins`).
+
+    Returns:
+        `origin ids: <id> (form <form>[, name <name>]); ...`.
+    """
+    rendered = [
+        f"{entry.origin_id} (form {entry.form})"
+        if entry.name is None
+        else f"{entry.origin_id} (form {entry.form}, name {entry.name})"
+        for entry in sorted(origins.values(), key=lambda e: e.position)
+    ]
+    return "origin ids: " + "; ".join(rendered)
 
 
 def _render_column_doc(doc: "ColumnDoc") -> str:

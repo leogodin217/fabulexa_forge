@@ -1,21 +1,5 @@
 # The port ledger: tests expected to fail until their area is ported.
 # See docs/architecture/README.md § The port ledger.
-source:
-  - "tests/exporters/source/test_init.py::test_documented_proposal_plans_clean"
-  - "tests/exporters/source/test_init.py::test_events_stub_active_per_tracked_kind_rest_commented"
-  - "tests/exporters/source/test_init.py::test_incoherent_presentation_keys_raises"
-  - "tests/exporters/source/test_init.py::test_junction_named_owner_kind_property"
-  - "tests/exporters/source/test_init.py::test_name_collision_comments_out_later_proposal"
-  - "tests/exporters/source/test_init.py::test_no_tracked_property_fully_comments_events_stub"
-  - "tests/exporters/source/test_init.py::test_no_where_ever_proposed"
-  - "tests/exporters/source/test_init.py::test_output_deterministic_across_two_runs"
-  - "tests/exporters/source/test_init.py::test_proposal_order_follows_sidecar_declaration_order"
-  - "tests/exporters/source/test_init.py::test_round_trip_flat_and_subtyped_kinds_plan_clean"
-  - "tests/exporters/source/test_init.py::test_scenario_comment_absent_when_not_declared"
-  - "tests/exporters/source/test_init.py::test_scenario_comment_present_when_declared"
-  - "tests/exporters/source/test_init.py::test_slice_only_column_never_proposed_one_notice"
-  - "tests/exporters/source/test_init.py::test_state_table_one_per_flat_kind_verbatim_name"
-  - "tests/exporters/source/test_init.py::test_undeclared_registry_proposes_record_index"
 streaming:
   - "tests/exporters/streaming/test_change_scope.py::TestChangeScopeSliceOnly::test_ignore_entry_slice_only_raises_before_next"
   - "tests/exporters/streaming/test_change_scope.py::TestChangeScopeSliceOnly::test_only_entry_slice_only_raises_before_next"

@@ -228,8 +228,14 @@ def _build_ref_index_join(
     the row's kind expression naming target_kind, so of the column's
     per-kind joins at most the one the row names matches.
 
-    The spine read is schema-qualified (`main."records__<target_kind>"`)
-    and binds physical, self- and cross-kind targets alike — see
+    The spine is read one row per record_id (GROUP BY record_id), carrying
+    the record's least record_index (MIN): a row-duplicated target record
+    never fans out the referencing row, and a conflicting key renders the
+    least one — the precedent the recorded trail follows.
+
+    The spine subquery's read is schema-qualified
+    (`main."records__<target_kind>"`) and binds physical, self- and
+    cross-kind targets alike — see
     build_truncated_history_sql for the self-read case; an *unqualified*
     cross-kind read would bind the sibling CTE under the base_relations
     shadow wrap, and a kind-reference cycle (contract-legal) would then
@@ -254,10 +260,11 @@ def _build_ref_index_join(
         "" if kind_expr is None else f" AND {kind_expr} = {_sql_literal(target_kind)}"
     )
     return (
-        f' LEFT JOIN main."records__{target_kind}" AS "{alias}"'
+        ' LEFT JOIN (SELECT "record_id", MIN("record_index") AS "record_index"'
+        f' FROM main."records__{target_kind}"'
+        f' WHERE "fork_path" = {fp_lit} AND "created_sim_time" <= {at_sim_time}'
+        f' GROUP BY "record_id") AS "{alias}"'
         f' ON "{alias}"."record_id" = {value_expr}{kind_predicate}'
-        f' AND "{alias}"."fork_path" = {fp_lit}'
-        f' AND "{alias}"."created_sim_time" <= {at_sim_time}'
     )
 
 
@@ -356,12 +363,15 @@ def build_truncated_records_sql(
     among its `references_kinds` (a typed NULL when that list is empty):
     NULL beside a NULL reference, and NULL beside a non-NULL reference that
     resolves to no truncated spine row (dangling, mispointed, or naming a
-    record created after T). Every base-table read is schema-qualified and
-    binds physical — the `main."records__<kind>"` self-read (see
-    build_truncated_history_sql for why), and every cross-kind spine and
-    history read too (see _build_ref_index_join: an unqualified cross-read
-    would bind a sibling CTE under the base_relations shadow wrap, and a
-    kind-reference cycle would become a circular CTE graph).
+    record created after T). The spine is read one row per record_id with
+    the record's least record_index, so a row-duplicated target never
+    repeats a referencing row and a conflicting key resolves to the least.
+    Every base-table read is schema-qualified and binds physical — the
+    `main."records__<kind>"` self-read (see build_truncated_history_sql for
+    why), and every cross-kind spine and history read too (see
+    _build_ref_index_join: an unqualified cross-read would bind a sibling
+    CTE under the base_relations shadow wrap, and a kind-reference cycle
+    would become a circular CTE graph).
 
     Args:
         sidecar: The open emit's sidecar.

@@ -23,7 +23,11 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
-from _support.spanning import DUPLICATED_K01_ROW, write_spanning
+from _support.spanning import (
+    CONFLICTING_K01_ROW,
+    DUPLICATED_K01_ROW,
+    write_spanning,
+)
 
 from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.cli import cmd_export
@@ -59,6 +63,8 @@ from ._spanning_helpers import (
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
+
+    from _support.sidecar_builder import Defect
 
     from fabulexa_forge.config.models import ExportConfig, KeySurface
     from fabulexa_forge.exporters.notices import NoticeSink
@@ -464,6 +470,36 @@ def test_duplicated_records_row_carried_as_many_times(tmp_path: Path) -> None:
     write_spanning(tmp_path, DUPLICATED_K01_ROW)
     customers = export_tables(tmp_path, source_config(_CUSTOMERS))["customers"]
     assert sorted(str(r["id"]) for r in customers.rows) == ["k01", "k01", "k02"]
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [DUPLICATED_K01_ROW, CONFLICTING_K01_ROW],
+    ids=["duplicated", "conflicting"],
+)
+def test_windowed_export_repeats_no_row_over_a_duplicated_target(
+    tmp_path: Path, defect: Defect
+) -> None:
+    """Over a duplicated or conflicting-key customer k01, the final-window
+    compile of `orders` and an `order` log gives the full export's row counts
+    (orders 3, log 7) — the spine read is one row per record, so a referencing
+    row never fans out — and two windowed runs are identical."""
+    write_spanning(tmp_path, defect)
+    config = source_config(
+        SourceTableDecl(name="orders", kind="order"),
+        keys=_RECORD_INDEX_CUSTOMERS,
+        events=SourceEventsDecl(
+            name="log", sources=(SourceEventSourceDecl(kind="order"),)
+        ),
+    )
+    full = export_tables(tmp_path, config)
+    with open_emit(tmp_path) as emit:
+        window = final_window(emit)
+    first, second = (window_tables(tmp_path, config, window) for _ in range(2))
+    counts = {name: len(table.rows) for name, table in first.items()}
+    assert counts == {name: len(table.rows) for name, table in full.items()}
+    assert counts == {"orders": 3, "log": 7}
+    assert first == second
 
 
 # ---------------------------------------------------------------------------
