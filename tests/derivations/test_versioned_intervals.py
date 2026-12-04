@@ -114,11 +114,11 @@ def _run(
     emit_dir: Path,
     kind: str,
     tracked: frozenset[str],
-    discriminator_filter: dict[str, str] | None = None,
+    records_filter: dict[str, str | list[str]] | None = None,
 ) -> list[tuple[Any, ...]]:
     with open_emit(emit_dir) as emit:
         sql = build_versioned_intervals_sql(
-            emit.sidecar, "trunk", kind, tracked, discriminator_filter or {}
+            emit.sidecar, "trunk", kind, tracked, records_filter or {}
         )
         return emit.query(sql, ())
 
@@ -396,34 +396,42 @@ class TestErrors:
 
 
 # ---------------------------------------------------------------------------
-# ASOF-join shape (regression: the correlated per-row subquery OOM'd)
+# Carry shape (the as-of rule's one window, no ASOF JOIN)
 # ---------------------------------------------------------------------------
 
 
+def _sql_for(tmp_path: Path, tracked: frozenset[str]) -> str:
+    emit_dir = _build_emit(
+        tmp_path,
+        history_rows=[
+            ("trunk", "item", "r1", "status", 10, "a"),
+            ("trunk", "item", "r1", "score", 10, None),
+        ],
+        record_rows=[("trunk", "r1", 10, True, None, 10, "a", None)],
+    )
+    with open_emit(emit_dir) as emit:
+        return build_versioned_intervals_sql(emit.sidecar, "trunk", "item", tracked, {})
+
+
 class TestAsofShape:
-    """The as-of lookback compiles to ASOF JOINs, not correlated subqueries."""
+    """The as-of read is the shared window carry: no ASOF JOIN, one window."""
 
-    def test_sql_uses_asof_join_not_correlated_subquery(self, tmp_path: Path) -> None:
-        """One ASOF LEFT JOIN per tracked property; no per-row lookback subquery.
+    @pytest.mark.parametrize(
+        "tracked", [frozenset({"status"}), frozenset({"status", "score"})]
+    )
+    def test_sql_is_one_window_pass_without_asof(
+        self, tmp_path: Path, tracked: frozenset[str]
+    ) -> None:
+        """No ASOF in the SQL; one window clause however many tracked properties.
 
-        Regression for the O(events x history) correlated-subquery pattern that
-        OOM'd row_state_events (~13 GB on one record with ~9.7k history rows).
+        Each tracked property is carried under that one window — one sort, not
+        a join per property (a per-property join or per-row lookback scaled
+        O(versions x history) on one record's long history).
         """
-        emit_dir = _build_emit(
-            tmp_path,
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "a"),
-                ("trunk", "item", "r1", "score", 10, None),
-            ],
-            record_rows=[("trunk", "r1", 10, True, None, 10, "a", None)],
-        )
-        with open_emit(emit_dir) as emit:
-            sql = build_versioned_intervals_sql(
-                emit.sidecar, "trunk", "item", frozenset({"status", "score"}), {}
-            )
-        assert sql.count("ASOF LEFT JOIN") == 2
-        # The old correlated shape ended each prop expression with this suffix.
-        assert 'ORDER BY "sim_time" DESC LIMIT 1' not in sql
+        sql = _sql_for(tmp_path, tracked)
+        assert "ASOF" not in sql
+        assert sql.count("WINDOW ") == 1
+        assert sql.count('OVER "_w"') == len(tracked)
 
     def test_asof_values_match_correlated_semantics(self, tmp_path: Path) -> None:
         """ASOF lookback is inclusive at the boundary and NULL before first row."""
@@ -449,7 +457,7 @@ class TestAsofShape:
 
 
 # ---------------------------------------------------------------------------
-# Discriminator filter (regression: SCD-2 dropped source.filter)
+# Records filter (regression: SCD-2 dropped source.filter)
 # ---------------------------------------------------------------------------
 
 _TYPED_RECORD_COLS: list[dict[str, object]] = _RECORD_COLS + [
@@ -478,8 +486,8 @@ def _build_typed_emit(tmp_path: Path) -> Path:
     )
 
 
-class TestDiscriminatorFilter:
-    """discriminator_filter restricts intervals to the matching records."""
+class TestRecordsFilter:
+    """records_filter restricts intervals to the matching records."""
 
     def test_filter_selects_only_matching_subtype(self, tmp_path: Path) -> None:
         """Only the filtered sub-type's records contribute interval rows."""
@@ -509,3 +517,108 @@ class TestDiscriminatorFilter:
             {"prop__item_type": "gizmo"},
         )
         assert rows == []
+
+
+# ---------------------------------------------------------------------------
+# Duplicated rows add no version row
+# ---------------------------------------------------------------------------
+
+_DUP_HISTORY: list[tuple[Any, ...]] = [
+    ("trunk", "item", "r1", "status", 10, "a"),
+    ("trunk", "item", "r1", "score", 10, None),
+    ("trunk", "item", "r1", "status", 20, "b"),
+    ("trunk", "item", "r2", "status", 15, "x"),
+    ("trunk", "item", "r2", "score", 15, None),
+]
+_DUP_RECORDS: list[tuple[Any, ...]] = [
+    ("trunk", "r1", 10, True, None, 20, "b", None),
+    ("trunk", "r2", 15, True, None, 15, "x", None),
+]
+
+
+def _version_keys(rows: list[tuple[Any, ...]]) -> list[tuple[Any, Any]]:
+    return [(r[_REC_ID], r[_VS]) for r in rows]
+
+
+def _subdir(tmp_path: Path, name: str) -> Path:
+    path = tmp_path / name
+    path.mkdir()
+    return path
+
+
+class TestDuplicateRows:
+    """An exact duplicate history or records row adds no version row."""
+
+    @pytest.mark.parametrize(
+        "records_filter", [{}, {"prop__status": ["b", "x"]}], ids=["all", "filtered"]
+    )
+    def test_duplicate_history_row_adds_no_version(
+        self, tmp_path: Path, records_filter: dict[str, str | list[str]]
+    ) -> None:
+        """A doubled history row gives the twin's rows, one per version key.
+
+        The doubled row is a write defect no C1–C20 check catches (validate
+        passes the emit), so it is written unchecked through
+        `_write_item_emit`.
+        """
+        twin = _run(
+            _build_emit(
+                _subdir(tmp_path, "twin"), _DUP_HISTORY, record_rows=_DUP_RECORDS
+            ),
+            "item",
+            frozenset({"status", "score"}),
+            records_filter,
+        )
+        dup = _write_item_emit(
+            _subdir(tmp_path, "dup"),
+            [*_DUP_HISTORY, _DUP_HISTORY[2]],
+            record_rows=_DUP_RECORDS,
+        )
+        rows = _run(dup, "item", frozenset({"status", "score"}), records_filter)
+        assert rows == twin
+        assert len(set(_version_keys(rows))) == len(rows)
+
+    @pytest.mark.parametrize(
+        "records_filter", [{}, {"prop__status": ["b", "x"]}], ids=["all", "filtered"]
+    )
+    def test_duplicate_records_row_adds_no_version(
+        self, tmp_path: Path, records_filter: dict[str, str | list[str]]
+    ) -> None:
+        """A doubled records row gives the twin's rows, one per version key.
+
+        The doubled row (record_index included) is a write defect no C1–C20
+        check catches (validate passes the emit), so it is written unchecked
+        through `write_emit`.
+        """
+        twin = _run(
+            _build_emit(
+                _subdir(tmp_path, "twin"), _DUP_HISTORY, record_rows=_DUP_RECORDS
+            ),
+            "item",
+            frozenset({"status", "score"}),
+            records_filter,
+        )
+        indexed = [
+            (*row[:6], record_index, *row[6:])
+            for record_index, row in enumerate(_DUP_RECORDS)
+        ]
+        dup = _subdir(tmp_path, "dup")
+        write_emit(
+            dup,
+            types=[listed_type("item", _RECORD_COLS)],
+            rows={
+                "records__item": listed_rows(_RECORD_COLS, [*indexed, indexed[0]]),
+                "history": history_dicts(_DUP_HISTORY),
+            },
+            branches=[
+                {
+                    "fork_path": "trunk",
+                    "parent": None,
+                    "slice_at": 1000,
+                    "replication": "",
+                }
+            ],
+        )
+        rows = _run(dup, "item", frozenset({"status", "score"}), records_filter)
+        assert rows == twin
+        assert len(set(_version_keys(rows))) == len(rows)

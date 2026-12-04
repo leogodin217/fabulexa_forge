@@ -3,8 +3,8 @@
 Canonical relation: one row per (record_id, version) interval for a kind, over a
 set of history-tracked properties. Version boundaries are the union of the tracked
 properties' change points in history, set-deduplicated on (record_id, sim_time).
-Each prop__<p> is the as-of last-known history.value at or before version_start
-(codec VARCHAR). Ordered (record_id, version_start).
+Each prop__<p> is the property's value at version_start by the as-of rule
+(the shared window carry; codec VARCHAR). Ordered (record_id, version_start).
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
 and stdlib. Never imports exporters.* or config.
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge.derivations.properties import build_tracked_carry_sql
 from fabulexa_forge.reader.relations import build_records_relation_sql
 
 #: The fixed canonical columns; one prop__<p> column per tracked property follows,
@@ -90,51 +91,6 @@ def _build_versioned_cte(boundaries_alias: str) -> str:
     )
 
 
-def _build_prop_asof_join(
-    fork_path: str,
-    kind: str,
-    prop: str,
-    versioned_alias: str,
-) -> tuple[str, str]:
-    """Build the ASOF LEFT JOIN that resolves one tracked property's as-of value.
-
-    DuckDB's ASOF JOIN resolves the as-of lookback in a single sort-merge pass —
-    for each version row it matches the one history row with the greatest
-    sim_time at or before version_start. This mirrors
-    row_state_events._build_prop_asof_join and replaces the former per-row
-    correlated subquery, which the optimizer did not collapse and which scanned
-    a record's whole history once per version row — O(versions x history) per
-    record, quadratic when a single record concentrates many history rows (the
-    exact shape that OOM'd the row-state-events fold at ~13 GB). LEFT keeps
-    version rows with no prior history for the property (the prop reads NULL
-    there); the single inequality (sim_time <= version_start) is inclusive,
-    preserving the boundary-row-includes-its-own-change semantics the
-    correlated subquery had.
-
-    Args:
-        fork_path: The sole branch fork_path.
-        kind: The record kind.
-        prop: The tracked property name (without the prop__ prefix).
-        versioned_alias: The alias of the _versioned CTE.
-
-    Returns:
-        A 2-tuple (join_sql, value_expr): the ASOF LEFT JOIN clause (leading
-        space, bound to a per-property alias) and the SELECT expression for the
-        prop__<p> column.
-    """
-    alias = f"_h_{prop}"
-    join_sql = (
-        f' ASOF LEFT JOIN "history" AS "{alias}"'
-        f' ON "{alias}"."fork_path" = {_sql_literal(fork_path)}'
-        f' AND "{alias}"."kind" = {_sql_literal(kind)}'
-        f' AND "{alias}"."property" = {_sql_literal(prop)}'
-        f' AND "{alias}"."record_id" = "{versioned_alias}"."record_id"'
-        f' AND "{alias}"."sim_time" <= "{versioned_alias}"."version_start"'
-    )
-    value_expr = f'"{alias}"."value" AS "prop__{prop}"'
-    return join_sql, value_expr
-
-
 def _ordered_tracked_properties(
     sidecar: "Sidecar",
     kind: str,
@@ -177,30 +133,27 @@ def build_versioned_intervals_sql(
     fork_path: str,
     kind: str,
     tracked_properties: frozenset[str],
-    discriminator_filter: Mapping[str, str | list[str]],
+    records_filter: Mapping[str, str | list[str]],
 ) -> str:
     """Build the canonical versioned-intervals SELECT for a kind over history.
 
-    One row per (record_id, version) interval. Version boundaries are the union of the
-    tracked properties' change points in history, set-deduplicated on (record_id,
-    sim_time) — two tracked properties changing at the same sim_time for a record yield
-    one boundary, not two (matching today's SCD-2 SELECT DISTINCT kind, record_id,
-    sim_time). Each interval's
-    version_start / version_end are raw ns (version_end NULL on a record's last
-    version, via LEAD). For each tracked property, the as-of value at version_start
-    is projected as prop__<p>, codec VARCHAR — the most-recent history.value at or
-    before version_start (one ASOF LEFT JOIN per property, resolved in a single
-    sort-merge pass; NULL when no row precedes the boundary). When
-    discriminator_filter is non-empty, the relation is restricted to the records
-    matching the filter (semi-join on the reader records relation) — a
-    filtered source yields only the matching records' intervals.
-    Reads history (filtered to the kind and the tracked properties),
-    records__<kind> (only when a filter restricts the record set), and the
-    sidecar (to order the prop columns). Static columns and per-source-type CAST are
-    the mode's representation, not this relation: the mode composes the reader records
-    relation (build_records_relation_sql) and LEFT JOINs it on record_id for them (see
-    the versioned-intervals derivation design). Single-property → the history-interval
-    grain; many → SCD-2 wide.
+    One row per (record_id, version_start). Version boundaries are the union
+    of the tracked properties' change points, set-deduplicated on (record_id,
+    sim_time) and, when records_filter is non-empty, restricted to the
+    record_ids it selects (a semi-join on the reader records relation).
+    version_end is the next boundary (NULL on a record's last version). Each
+    tracked property's value at version_start is read by the as-of rule
+    through build_tracked_carry_sql (probes: the versioned rows, probe time
+    version_start): the latest row at or before version_start, NULL carried
+    as NULL, same-instant ties to the least value. No ASOF JOIN remains.
+    Projected as prop__<p>, codec VARCHAR, in sidecar column order. A
+    duplicated history or records row adds no version row. Ordered by
+    (record_id, version_start).
+
+    Static columns and per-source-type CAST are the mode's representation,
+    not this relation: the mode composes the reader records relation
+    (build_records_relation_sql) and LEFT JOINs it on record_id for them.
+    Single-property → the history-interval grain; many → SCD-2 wide.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -208,66 +161,54 @@ def build_versioned_intervals_sql(
         kind: The record kind whose history is reconstructed.
         tracked_properties: The history-tracked properties forming version
             boundaries; non-empty, pre-validated by the mode.
-        discriminator_filter: Column -> required value or list of alternatives
-            restricting the record set (the source's source.filter); an empty
-            mapping applies no restriction. Callers pass it explicitly — there
-            is no default.
+        records_filter: Column -> required value or list of alternatives
+            restricting the record set (the dimensional source.filter); an
+            empty mapping applies no restriction. Passed explicitly; no default.
 
     Returns:
-        A complete, deterministic SELECT producing VERSIONED_INTERVAL_COLUMNS
-        followed by one prop__<p> per tracked property, ordered by
-        (record_id, version_start).
+        A complete SELECT: record_id, version_start, version_end, then
+        prop__<p> per tracked property.
 
     Raises:
-        TableNotFoundError: records__<kind> is not in the sidecar (its column list
-            orders the prop columns). The fold's primary read, history, raises
-            nothing for absence: it is a contract-guaranteed fixed-category table
-            (base-format C3), always present in an emit.
-        ExportError: a predicate column's sidecar type is not one the shared
-            typed-literal renderer recognizes — propagated from the composed
-            reader records builder (§ Consolidating the literal renderers).
+        TableNotFoundError: records__<kind> is not in the sidecar.
+        ExportError: A records_filter column's sidecar type is not one the
+            shared typed-literal renderer recognizes (from the reader records
+            relation).
     """
     ordered_props = _ordered_tracked_properties(sidecar, kind, tracked_properties)
 
     records_filter_sql: str | None = None
-    if discriminator_filter:
+    if records_filter:
         records_filter_sql = build_records_relation_sql(
             sidecar=sidecar,
             fork_path=fork_path,
             kind=kind,
-            discriminator_filter=discriminator_filter,
+            records_filter=records_filter,
         )
 
     boundaries_sql = _build_boundaries_cte(
         fork_path, kind, tracked_properties, records_filter_sql
     )
     versioned_sql = _build_versioned_cte("_boundaries")
-
-    asof_joins: list[str] = []
-    prop_exprs: list[str] = []
-    for prop in ordered_props:
-        join_sql, value_expr = _build_prop_asof_join(
-            fork_path, kind, prop, "_versioned"
-        )
-        asof_joins.append(join_sql)
-        prop_exprs.append(value_expr)
-
-    select_cols = (
-        '"_versioned"."record_id",'
-        ' "_versioned"."version_start",'
-        ' "_versioned"."version_end"'
+    carry_sql = build_tracked_carry_sql(
+        fork_path,
+        kind,
+        ordered_props,
+        "_versioned",
+        "version_start",
+        VERSIONED_INTERVAL_COLUMNS,
     )
-    if prop_exprs:
-        select_cols += ", " + ", ".join(prop_exprs)
 
-    asof_clause = "".join(asof_joins)
+    select_cols = ", ".join(
+        [f'"{col}"' for col in VERSIONED_INTERVAL_COLUMNS]
+        + [f'"_v{index}" AS "prop__{prop}"' for index, prop in enumerate(ordered_props)]
+    )
 
     return (
         f"WITH"
         f' "_boundaries" AS ({boundaries_sql}),'
         f' "_versioned" AS ({versioned_sql})'
         f" SELECT {select_cols}"
-        f' FROM "_versioned"'
-        f"{asof_clause}"
-        f' ORDER BY "_versioned"."record_id", "_versioned"."version_start"'
+        f" FROM ({carry_sql})"
+        f' ORDER BY "record_id", "version_start"'
     )

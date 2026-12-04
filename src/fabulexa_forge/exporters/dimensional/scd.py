@@ -390,9 +390,9 @@ def build_scd2_sql(
 
     tracked_props = projected_tracked_props(table_decl, sidecar, source_table_name)
 
-    # discriminator_filter from source.filter — a filtered scd: type2 dim must
+    # records_filter from source.filter — a filtered scd: type2 dim must
     # contain only the filtered records' rows.
-    discriminator_filter: dict[str, str | list[str]] = (
+    records_filter: dict[str, str | list[str]] = (
         dict(source.filter) if source.filter else {}
     )
 
@@ -402,7 +402,7 @@ def build_scd2_sql(
         fork_path=fork_path,
         kind=kind,
         tracked_properties=tracked_props,
-        discriminator_filter=discriminator_filter,
+        records_filter=records_filter,
     )
     if any(
         sidecar.column(source_table_name, f"prop__{prop}").references_kind_column
@@ -418,7 +418,7 @@ def build_scd2_sql(
         sidecar=sidecar,
         fork_path=fork_path,
         kind=kind,
-        discriminator_filter=discriminator_filter,
+        records_filter=records_filter,
     )
 
     col_exprs: list[str] = []

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 from fabulexa_forge._sql import _sql_literal
 from fabulexa_forge.derivations.properties import (
     _validate_selected_properties,
+    build_tracked_carry_sql,
     fold_property_column_names,
     fold_property_exprs,
     has_presentation_id,
@@ -139,16 +140,9 @@ def _build_fold_cte(
 ) -> str:
     """Build the _fold CTE: the event rows, each carrying its tracked after-image.
 
-    One window pass: the kind's history rows for `tracked_props` are interleaved
-    with the _events rows per record_id, ordered by time with a history row
-    sorting before an event row at the same instant (the inclusive bound), and
-    each property's latest value is carried forward under that single window —
-    one sort, however many tracked properties. Each value is carried wrapped in
-    a one-element list so a NULL history value is a non-NULL carry (IGNORE
-    NULLS skips only the rows of other properties and the event rows): the
-    latest row's value is read, NULL included. History rows tied on one
-    instant sort by value descending, NULLs first, so the last — the carried
-    one — is the least non-NULL value, or NULL when every tied row is NULL.
+    The as-of rule's window carry (build_tracked_carry_sql) over the _events
+    rows as probes, read at event_sim_time: one sort, however many tracked
+    properties; NULL carried as NULL; same-instant ties to the least value.
 
     Args:
         fork_path: The sole branch fork_path.
@@ -160,35 +154,13 @@ def _build_fold_cte(
         SQL for the _fold CTE body: record_id, event_sim_time, event_class,
         then one VARCHAR column "_v<i>" per tracked_props[i].
     """
-    event_cols = '"record_id", "event_sim_time", "event_class"'
-    if not tracked_props:
-        return f'SELECT {event_cols} FROM "_events"'
-
-    prop_list = ", ".join(_sql_literal(p) for p in sorted(tracked_props))
-    stream_sql = (
-        f'SELECT "record_id", "event_sim_time", "event_class",'
-        f' NULL AS "property", CAST(NULL AS VARCHAR) AS "value"'
-        f' FROM "_events"'
-        f' UNION ALL SELECT "record_id", "sim_time", NULL,'
-        f' "property", CAST("value" AS VARCHAR)'
-        f' FROM "history"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
-        f' AND "kind" = {_sql_literal(kind)}'
-        f' AND "property" IN ({prop_list})'
-    )
-    carried = ", ".join(
-        f'LAST_VALUE(CASE WHEN "property" = {_sql_literal(prop)}'
-        f' THEN ["value"] END IGNORE NULLS) OVER "_w"[1] AS "_v{index}"'
-        for index, prop in enumerate(tracked_props)
-    )
-    return (
-        f"SELECT {event_cols}, {carried}"
-        f" FROM ({stream_sql})"
-        f' WINDOW "_w" AS (PARTITION BY "record_id"'
-        f' ORDER BY "event_sim_time", "event_class" IS NOT NULL,'
-        f' "value" DESC NULLS FIRST'
-        f" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"
-        f' QUALIFY "event_class" IS NOT NULL'
+    return build_tracked_carry_sql(
+        fork_path,
+        kind,
+        tracked_props,
+        "_events",
+        "event_sim_time",
+        ("record_id", "event_sim_time", "event_class"),
     )
 
 

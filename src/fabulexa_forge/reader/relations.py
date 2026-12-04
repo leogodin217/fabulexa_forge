@@ -37,7 +37,7 @@ def build_records_relation_sql(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
-    discriminator_filter: Mapping[str, str | list[str]],
+    records_filter: Mapping[str, str | list[str]],
 ) -> str:
     """Build a faithful SELECT over records__<kind>.
 
@@ -50,7 +50,7 @@ def build_records_relation_sql(
         sidecar: The open emit's sidecar (schema and column-type source).
         fork_path: The sole branch, from require_single_branch.
         kind: The record kind; resolves to the records__<kind> table.
-        discriminator_filter: Column -> required value or list of
+        records_filter: Column -> required value or list of
             alternatives; an empty mapping selects all rows.
 
     Returns:
@@ -74,7 +74,7 @@ def build_records_relation_sql(
     conditions: list[str] = [
         f'"fork_path" = {_sql_literal(fork_path)}',
     ]
-    for col_name, value in discriminator_filter.items():
+    for col_name, value in records_filter.items():
         sql_type = col_types.get(col_name, "VARCHAR")
         conditions.append(render_predicate_condition(col_name, value, sql_type, None))
 

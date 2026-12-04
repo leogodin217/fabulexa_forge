@@ -139,16 +139,16 @@ def build_records_sql(
     select_list = ", ".join(col_exprs)
 
     # Compose the reader relation: the format authors no base-table SQL.
-    # discriminator_filter from source.filter; the reader relation handles
+    # records_filter from source.filter; the reader relation handles
     # the fork_path predicate internally.
-    discriminator_filter: dict[str, str | list[str]] = (
+    records_filter: dict[str, str | list[str]] = (
         dict(source.filter) if source.filter else {}
     )
     reader_sql = build_records_relation_sql(
         sidecar=sidecar,
         fork_path=fork_path,
         kind=source.kind,
-        discriminator_filter=discriminator_filter,
+        records_filter=records_filter,
     )
     from_clause = f'FROM ({reader_sql}) AS "_grain"'
     join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
@@ -319,14 +319,14 @@ def build_history_interval_sql(
     )
 
     # Build the versioned-intervals derivation for the single tracked property.
-    # No discriminator filter: source.filter is records-grain-only (the config
+    # No records filter: source.filter is records-grain-only (the config
     # model rejects it on history_interval), so the whole kind is selected.
     derivation_sql = build_versioned_intervals_sql(
         sidecar=sidecar,
         fork_path=fork_path,
         kind=kind,
         tracked_properties=frozenset({property_name}),
-        discriminator_filter={},
+        records_filter={},
     )
 
     prop_col = f"prop__{property_name}"

@@ -124,8 +124,8 @@ def test_records_relation_filtered_to_fork_path() -> None:
     assert "\"fork_path\" = 'trunk'" in sql
 
 
-def test_records_relation_discriminator_filter_varchar() -> None:
-    """Discriminator filter for VARCHAR column renders as a quoted literal."""
+def test_records_relation_records_filter_varchar() -> None:
+    """A records_filter for VARCHAR column renders as a quoted literal."""
     sidecar = _make_sidecar(
         [
             {
@@ -148,8 +148,8 @@ def test_records_relation_discriminator_filter_varchar() -> None:
     assert "\"prop__entity_type\" = 'consultant'" in sql
 
 
-def test_records_relation_discriminator_filter_integer() -> None:
-    """Discriminator filter for BIGINT column renders as a CAST literal."""
+def test_records_relation_records_filter_integer() -> None:
+    """A records_filter for BIGINT column renders as a CAST literal."""
     sidecar = _make_sidecar(
         [
             {
@@ -172,8 +172,8 @@ def test_records_relation_discriminator_filter_integer() -> None:
     assert "\"prop__priority\" = CAST('42' AS BIGINT)" in sql
 
 
-def test_records_relation_discriminator_filter_list_renders_in() -> None:
-    """A list-valued discriminator filter renders `IN`, typed per sidecar column."""
+def test_records_relation_records_filter_list_renders_in() -> None:
+    """A list-valued records_filter renders `IN`, typed per sidecar column."""
     sidecar = _make_sidecar(
         [
             {
@@ -223,7 +223,7 @@ def test_records_relation_unrecognized_column_type_raises() -> None:
 
 
 def test_records_relation_empty_filter_selects_all() -> None:
-    """Empty discriminator_filter produces no extra predicates beyond fork_path."""
+    """Empty records_filter produces no extra predicates beyond fork_path."""
     sidecar = _make_sidecar(
         [
             {

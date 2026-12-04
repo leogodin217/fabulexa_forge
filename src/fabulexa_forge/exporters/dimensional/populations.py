@@ -141,7 +141,7 @@ def fk_destination_population_sql(
             sidecar=sidecar,
             fork_path=fork_path,
             kind=source.kind,
-            discriminator_filter=dict(source.filter),
+            records_filter=dict(source.filter),
         )
     else:
         property_name = source.property
