@@ -5,46 +5,43 @@
 # via: reference.
 #
 # A membership table (membership__<owner>__<property>) records that an owner
-# record was bound to one or more member records over an interval. A
-# via: membership FK starts from the owner row, hops into that membership
-# table, and resolves the member identity — denormalizing "who was linked"
-# onto the owner's dimension row.
+# record was bound to member records over intervals. A via: membership FK
+# starts from the owner's dimension row, hops into that membership table,
+# and resolves the member identity — denormalizing "who was bound" onto
+# the owner's row.
 #
 # The fk clause (via: membership):
 #   to:           the OUTPUT dimension table the member resolves to
 #   via:          membership
-#   property:     the collection-struct property naming the membership table
+#   property:     the collection naming the membership table
 #                 (inferable when the owner kind owns exactly one)
 #   member_field: the member__<field>__id column to resolve
 #                 (inferable when the table has exactly one)
 #
+# Cardinality rule: the edge resolves EVERY binding the owner ever had.
+# A bed held by several patients over time fans its dim row out (one row
+# per binding) unless a `where` narrows the bindings. An owner with no
+# binding keeps one row with a NULL fk.
+#
+# The column is named for a STAY, not an occupant: the edge does not
+# answer who holds a bed now (b001 is empty at the tape's end).
+#
 # Fixture world (recipe emit):
-#   membership__patient__visits — one row: p001 bound to doctor d001
-#                                 (p002 has no visit binding)
+#   records__bed                       — b001 (ward north), b002 (ward south)
+#   records__patient                   — p001 Alice, p002 Bob
+#   membership__bed__capacity__holders — one row: b001 held by p001
+#                                        (b002 was never held)
 #
 # Output:
-#   dim_doctor  — 1 row (d001 / Dr. Carter)
-#   dim_patient — 2 rows; attending_doctor_fk = d001 for p001, NULL for p002
-#                 (no membership row → no member to resolve)
+#   dim_patient — 2 rows (p001, p002)
+#   dim_bed     — 2 rows; stay_patient_fk = p001 on b001, NULL on b002
+#                 (one binding → no fan-out; none → NULL)
 
 mode: dimensional
 
 dimensional:
   tables:
     # FK target must be a declared dimension; declare it first for clarity.
-    - name: dim_doctor
-      role: dim
-      scd: type1
-      source:
-        grain: records
-        kind: doctor
-      key: [doctor_id]
-      columns:
-        - name: doctor_id
-          from: record_id
-        - name: name
-          from: prop__name
-
     - name: dim_patient
       role: dim
       scd: type1
@@ -57,10 +54,23 @@ dimensional:
           from: record_id
         - name: patient_name
           from: prop__name
-        # Resolve the doctor linked via the patient's visits membership.
-        - name: attending_doctor_fk
+
+    - name: dim_bed
+      role: dim
+      scd: type1
+      source:
+        grain: records
+        kind: bed
+      key: [bed_id]
+      columns:
+        - name: bed_id
+          from: record_id
+        - name: ward
+          from: prop__ward
+        # Resolve the patient bound through the bed's holders membership.
+        - name: stay_patient_fk
           fk:
-            to: dim_doctor
+            to: dim_patient
             via: membership
-            property: visits      # membership__patient__visits (inferable)
-            member_field: doctor  # member__doctor__id (inferable)
+            property: capacity__holders  # inferable: bed owns one collection
+            member_field: subject        # inferable: one reference field

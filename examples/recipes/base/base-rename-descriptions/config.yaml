@@ -6,7 +6,7 @@
 # table-addressing surface, and documentation rides it like `name` /
 # `columns` do. `table` is SIDECAR identity (`records__<kind>`); the
 # `descriptions:` map is keyed like `columns` (base column names, e.g.
-# `prop__name`), never derived output names.
+# `prop__serves`), never derived output names.
 #
 # A description-only entry is legal: `description` counts toward the
 # entry's at-least-one-field rule, so an entry may re-describe a table
@@ -18,20 +18,20 @@
 # expect.yaml is identical to base-rename-table's.
 #
 # Output: identical to base-rename-table — every table as in
-# base-current-state, with `queue` renamed to `triage_desk`.
+# base-current-state, with `engine__queue` renamed to `queues`.
 
 mode: base
 
 base:
   rename:
-    - table: records__queue
-      name: triage_desk
+    - table: records__engine__queue
+      name: queues
       # Table-level override: replaces the forwarded source-table
       # (`tables[].description`) prose in the README/manifest.
-      description: "The triage desk queue, at its current composition."
+      description: "The ward's request queues, one per kind of resource they serve."
       # Column overrides, keyed by base column identity.
       descriptions:
-        prop__name: "The desk's display name on the ward board."
+        prop__serves: "The resource this queue hands out: beds or team slots."
     # Description-only entry — legal; re-describes the table, renames
     # nothing.
     - table: records__patient

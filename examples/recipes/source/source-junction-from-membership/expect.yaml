@@ -1,22 +1,36 @@
 tables:
-  # The render under test: junction, from membership__queue__waiters.
-  queue_waiters:
-    columns: [queue_id, joined_at, left_at, priority, patient_kind, patient_id]
+  # The render under test: junction, from membership__engine__queue__waiters,
+  # its owner column and member pair renamed to domain names.
+  bed_waits:
+    columns: [queue_id, joined_at, left_at, join_index, patient_kind, patient_id, priority]
     row_count: 2
     contains_rows:
-      # p001 — closed interval: joined then left, left_at is set
-      - queue_id: q001
-        priority: "2"
+      # p001 — closed interval: joined then left for bed b001, left_at is set
+      - queue_id: q002
+        join_index: 0
         patient_kind: patient
         patient_id: p001
+        priority: "2"
+        left_at: "2024-01-03 00:00:00"
       # p002 — open interval: still waiting, left_at is null
-      - queue_id: q001
-        priority: "1"
+      - queue_id: q002
+        join_index: 1
         patient_kind: patient
         patient_id: p002
+        priority: "1"
         left_at: null
-  # The junction's owner — declared alongside the junction because
-  # expect.yaml's table-set check is exact.
-  queue:
-    columns: [id, created_at, active, deactivated_at, updated_at, name]
-    row_count: 1
+  # The junction's two ends.
+  bed_queues:
+    columns: [id, created_at, active, deactivated_at, updated_at, serves]
+    row_count: 2
+    contains_rows:
+      - id: q001
+        serves: team
+      - id: q002
+        serves: bed
+  patients:
+    columns: [id, created_at, active, deactivated_at, updated_at, status, name, dob, doctor_id, primary_staff_id, backup_staff_id]
+    row_count: 2
+    contains_rows:
+      - id: p001
+      - id: p002

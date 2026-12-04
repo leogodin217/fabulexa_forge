@@ -2,28 +2,32 @@
 # ============================================================
 # `tables` defaults to empty — a `source:` section that declares only
 # `events` (no `tables` key at all) is a legal, complete config: a
-# log-only app-database export (design doc § Config Models,
-# `SourceConfig.tables` docstring). The only requirement is that at least
-# one of `tables` / `events` is declared; `source: {}` on its own is
-# refused.
+# log-only app-database export (`SourceConfig.tables` docstring). The only
+# requirement is that at least one of `tables` / `events` is declared;
+# `source: {}` on its own is refused.
 #
 # This recipe also exercises the event log's MEMBERSHIP source shape (the
 # other source shape `source-event-log` doesn't cover): a `membership:`
 # address audits a junction's element/member fields instead of a kind's
-# properties. `item_type` becomes `<K>.<property>`; `item_id` is the
-# OWNER's elected identity (the queue, not the waiting patient); a member
-# reference field (`patient`) expands in the `changes` object into its
-# `<f>_kind` / `<f>_id` entry pair.
+# properties. `item_id` is the OWNER's elected identity (the queue, not
+# the waiting patient); the member reference field (`subject`) expands in
+# the `changes` object into its `subject_kind` / `subject_id` entry pair.
+#
+# The default item-type of a membership source is `<K>.<property>` — here
+# `engine__queue.waiters`, engine vocabulary. The per-source `item_type`
+# override names the audited item for the domain instead: `bed_wait`.
 #
 # Fixture world (recipe emit):
-#   membership__queue__waiters — 2 waiter intervals on owner q001:
-#     p001 priority 2: joined@1d, left@2d   (closed — join then leave)
-#     p002 priority 1: joined@2d, left NULL (open — join only)
+#   membership__engine__queue__waiters — 2 waiter intervals on owner q002
+#   (the queue serving `bed`):
+#     p001 priority 2: joined@1d, left@2d (closed — join then leave)
+#     p002 priority 1: joined@2d, open    (open — join only)
 #
-# Output (3 rows, item_type "queue.waiters", item_id q001 throughout):
-#   create  (p001 joins)  changes has priority/patient_kind/patient_id [null, v]
-#   create  (p002 joins)  changes has priority/patient_kind/patient_id [null, v]
-#   destroy (p001 leaves) changes has priority/patient_kind/patient_id [v, null]
+# Output (3 rows, item_type "bed_wait", item_id q002 throughout):
+#   create  (p001 joins @1d)  changes [null, v] for each audited field
+#   create  (p002 joins @2d)  changes [null, v] for each audited field
+#   destroy (p001 leaves @2d) changes [v, null] for each audited field
+# (at 2d the join orders before the leave)
 
 mode: source
 
@@ -32,5 +36,6 @@ source:
     name: waiter_log
     sources:
       - membership:
-          kind: queue
+          kind: engine__queue
           property: waiters
+        item_type: bed_wait

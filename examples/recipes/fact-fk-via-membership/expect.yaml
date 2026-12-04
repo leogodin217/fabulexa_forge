@@ -1,20 +1,22 @@
 tables:
-  dim_doctor:
-    columns: [doctor_id, name]
-    row_count: 1
-    contains_rows:
-      - doctor_id: d001
-        name: Dr. Carter
-
   dim_patient:
-    columns: [patient_id, patient_name, attending_doctor_fk]
+    columns: [patient_id, patient_name]
     row_count: 2
     contains_rows:
-      # p001 was bound to d001 via membership__patient__visits
       - patient_id: p001
         patient_name: Alice
-        attending_doctor_fk: d001
-      # p002 had no visit binding → FK resolves to NULL
       - patient_id: p002
         patient_name: Bob
-        attending_doctor_fk: null
+
+  dim_bed:
+    columns: [bed_id, ward, stay_patient_fk]
+    row_count: 2
+    contains_rows:
+      # b001 was held by p001 via membership__bed__capacity__holders
+      - bed_id: b001
+        ward: north
+        stay_patient_fk: p001
+      # b002 was never held → FK resolves to NULL
+      - bed_id: b002
+        ward: south
+        stay_patient_fk: null

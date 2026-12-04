@@ -1,27 +1,24 @@
 tables:
-  # The junction's owner — declared alongside the junction because
-  # expect.yaml's table-set check is exact.
-  queue:
-    columns: [id, created_at, active, deactivated_at, updated_at, name]
-    row_count: 1
-
-  # The junction render: member__patient__kind cells labeled "person".
-  queue_waiters:
-    columns: [queue_id, joined_at, left_at, priority, patient_kind, patient_id]
+  # The junction render: owner column renamed queue_id, member__subject__kind
+  # cells labeled "person".
+  bed_waits:
+    columns: [queue_id, joined_at, left_at, join_index, subject_kind, subject_id, priority]
     row_count: 2
     contains_rows:
-      - queue_id: q001
+      - queue_id: q002
+        join_index: 0
+        subject_kind: person
+        subject_id: p001
         priority: "2"
-        patient_kind: person
-        patient_id: p001
-      - queue_id: q001
+      - queue_id: q002
+        join_index: 1
+        subject_kind: person
+        subject_id: p002
         priority: "1"
-        patient_kind: person
-        patient_id: p002
         left_at: null
 
   # The event log: item_type override + rename (admission), item_type
-  # label default + labeled *_kind changes entries (queue.waiters).
+  # label default + labeled subject_kind changes entries (queue waiters).
   versions:
     columns: [id, item_type, item_id, event, occurred_at, changes]
     row_count: 6
@@ -41,17 +38,17 @@ tables:
         item_id: a002
         event: update
         changes: '{"active":["true","false"],"deactivated_at":[null,"2024-01-03 00:00:00"]}'
-      # queue.waiters membership source — item_type labeled "station.waiters",
-      # patient_kind changes entries labeled "person"
-      - item_type: station.waiters
-        item_id: q001
+      # engine__queue.waiters membership source — item_type labeled
+      # "bed_queue.waiters", subject_kind changes entries labeled "person"
+      - item_type: bed_queue.waiters
+        item_id: q002
         event: create
-        changes: '{"priority":[null,"2"],"patient_kind":[null,"person"],"patient_id":[null,"p001"]}'
-      - item_type: station.waiters
-        item_id: q001
+        changes: '{"subject_kind":[null,"person"],"subject_id":[null,"p001"],"priority":[null,"2"]}'
+      - item_type: bed_queue.waiters
+        item_id: q002
         event: destroy
-        changes: '{"priority":["2",null],"patient_kind":["person",null],"patient_id":["p001",null]}'
-      - item_type: station.waiters
-        item_id: q001
+        changes: '{"subject_kind":["person",null],"subject_id":["p001",null],"priority":["2",null]}'
+      - item_type: bed_queue.waiters
+        item_id: q002
         event: create
-        changes: '{"priority":[null,"1"],"patient_kind":[null,"person"],"patient_id":[null,"p002"]}'
+        changes: '{"subject_kind":[null,"person"],"subject_id":[null,"p002"],"priority":[null,"1"]}'

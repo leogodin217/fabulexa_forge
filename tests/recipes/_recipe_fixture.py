@@ -1,4 +1,4 @@
-"""Shared fixture builder for recipe integration tests: a declared-type emit.
+"""Shared fixture builder for recipe integration tests: the bed world.
 
 Builds a rich-but-tiny deterministic emit (run.duckdb + base.json) into a
 caller-supplied directory, through `_support.sidecar_builder.write_emit` only.
@@ -7,7 +7,17 @@ no clock calls. Every kind but `engine__queue` is a listed-origin type with no
 lifecycle; every records row carries `origin` (`listed`, `engine` on
 `engine__queue`) and `origin_number` (NULL).
 
-The fixture world:
+The world is a ward's beds: the unit-capacity type `bed` carries both of a
+unit-capacity type's engine-written collections -- its holders (service) and
+the waiters of the queue that serves it (queueing) -- so the two tell one
+story about the patients p001 and p002.
+
+  - records__bed       : dimension with a constant ``prop__ward`` (b001
+                         "north", b002 "south"), both created at 50. Unit
+                         capacity (one unit each, served by queue q002);
+                         ``capacity__allocated`` and ``capacity__retiring`` are
+                         both ``slice_only`` -- 0 and False on both beds (the
+                         count at ``slice_at``, after b001's release).
   - records__patient   : history-tracked ``prop__status`` (type-2 capable)
                          + non-tracked ``prop__name`` (type-1)
                          + non-tracked ``prop__dob`` (type-1, an ISO date
@@ -15,13 +25,12 @@ The fixture world:
                            source: p001 "1990-05-14", p002 "1985-11-02")
                          + ``prop__doctor_id`` (references doctor)
                          + ``prop__primary_staff_id`` / ``prop__backup_staff_id``
-                           (both reference staff — two edges to one kind, so a
-                           patient→staff pathfind is ambiguous without a hint)
-                         Unit capacity (one unit each, queue q002) — it owns
-                         the holders that replace the old ``visits``.
+                           (both reference staff -- two edges to one kind, so a
+                           patient->staff pathfind is ambiguous without a hint)
+                         No capacity: a patient is a member, never an owner.
   - records__doctor    : type-1 dimension (no history tracking)
   - records__staff     : type-1 dimension with a non-tracked ``prop__staff_type``
-                         (s001 nurse, s002 physician) — a plain column a
+                         (s001 nurse, s002 physician) -- a plain column a
                          ``source.filter`` can split the kind on
   - records__admission : fact type with one type-1 ``prop__ward``, no history
                          and no lifecycle (the recipes read only its record
@@ -29,7 +38,32 @@ The fixture world:
                          deactivated at 2*DAY (create then delete). Exercises
                          the streaming lifecycle (c / d) and the after-only
                          delete tombstone.
-  - history            : 18 rows — point-grain property changes:
+  - records__team      : dimension with a non-tracked ``prop__team_type`` (t001
+                         surgical, t002 nursing) carrying TWO history-tracked
+                         properties -- ``prop__status`` and ``prop__shift`` -- so
+                         a stream's change scope (``only`` / ``ignore``) has
+                         more than one audited property to narrow. Unit
+                         capacity (one unit each, queue q001). Two records:
+                         t001 "Alpha", t002 "Bravo".
+  - records__engine__queue : the engine kind; q001 (record_index 0, serves
+                         team) and q002 (record_index 1, serves bed), both
+                         created at 50.
+  - membership__bed__capacity__holders : one stay -- b001 held by patient
+                         p001, claim "inpatient", joined@2*DAY, left@3*DAY,
+                         join_index 0. b002 is never held.
+  - membership__engine__queue__waiters : two waiter intervals on owner q002 --
+                         p001 priority "2" closed (joined@1*DAY, left@2*DAY,
+                         join_index 0), p002 priority "1" open (joined@2*DAY,
+                         left NULL, join_index 1). A closed interval yields a
+                         join then a leave, an open one a join only, and the
+                         coincident join (p002) / leave (p001) at 2*DAY
+                         exercises the join-before-leave order.
+  - membership__team__capacity__holders : one interval per team -- t001 holds
+                         s002 with claim "lead" (open), t002 holds s001 with
+                         claim "float" (closed @3*DAY). The owner kind has two
+                         records, so a membership stream's owner ``where``
+                         selects a proper subset.
+  - history            : 18 rows -- point-grain property changes:
                          p001 status: pending@1*DAY, active@2*DAY, discharged@3*DAY
                          p002 status: pending@2*DAY
                          t001 status: forming@1*DAY, active@2*DAY
@@ -38,8 +72,7 @@ The fixture world:
                          t002 shift:  day@2*DAY
                          plus the creation seeds of the always-tracked
                          ``capacity__units`` ("1") and ``capacity__queue`` of
-                         p001@1*DAY, p002@2*DAY (q002), t001@1*DAY, t002@2*DAY
-                         (q001).
+                         b001@50, b002@50 (q002), t001@1*DAY, t002@2*DAY (q001).
                          Records carry the current (latest) value of each tracked
                          property: p001.prop__status='discharged' (latest at 3*DAY),
                          p002.prop__status='pending' (latest at 2*DAY),
@@ -47,64 +80,32 @@ The fixture world:
                          / shift='day'. The two team properties change at
                          *different* timestamps, so narrowing a stream's change
                          scope to one of them drops a visible subset of `u` events.
-  - membership__patient__capacity__holders : one holder interval on patient
-                         p001 — doctor d001, claim "morning", joined@2*DAY,
-                         open (left_sim_time NULL).
-  - records__team      : dimension with a non-tracked ``prop__team_type`` (t001
-                         surgical, t002 nursing) carrying TWO history-tracked
-                         properties — ``prop__status`` and ``prop__shift`` — so a
-                         stream's change scope (``only`` / ``ignore``) has more
-                         than one audited property to narrow. Unit capacity (one
-                         unit each, queue q001). Two records: t001 "Alpha",
-                         t002 "Bravo".
-  - membership__team__capacity__holders : one interval per team — t001 holds
-                         s002 with claim "lead" (open), t002 holds s001 with
-                         claim "float" (closed @3*DAY). The owner kind has two
-                         records, so a membership stream's owner ``where``
-                         selects a proper subset.
-  - records__engine__queue : the engine kind; q001 (record_index 0, serves
-                         team) and q002 (record_index 1, serves patient), both
-                         created at 50.
-  - membership__engine__queue__waiters : two waiter intervals on owner q001 —
-                         p001 priority "2" closed (joined@1*DAY, left@2*DAY),
-                         p002 priority "1" open (joined@2*DAY, left NULL).
-                         Drives the streaming membership-events unpivot: a closed
-                         interval yields a join then a leave, an open interval a
-                         join only, and the coincident join (p002) / leave (p001)
-                         at 2*DAY exercises the join-before-leave order.
   - pinned_ids         : {patient: {alice: p001}}
   - enum_domains       : {patient: {status: [active, discharged, pending]},
                           team: {status: [active, forming],
                                  shift: [day, night]},
-                          engine__queue: {serves: [patient, team]}}
+                          engine__queue: {serves: [bed, team]}}
   - runtime            : timezone=UTC, start_datetime=2024-01-01T00:00:00+00:00
 
-Where the base-format contract forces a difference from the format-13 world:
+The p001 timeline is coherent across tables: ``pending`` while it waits on
+q002, ``active`` from 2*DAY when it leaves the queue and takes b001,
+``discharged`` at 3*DAY when it releases the bed.
 
-- Author-declared membership collections no longer exist, so each maps to
-  the nearest engine-written one: ``team.members`` becomes the unit-capacity
-  ``team``'s ``capacity__holders`` (member field ``holder``; the old
-  ``elem__role`` value rides ``elem__claim``); ``patient.visits`` becomes the
-  unit-capacity ``patient``'s ``capacity__holders`` (holder ``doctor``; the old
-  ``elem__slot`` value rides ``elem__claim``); ``queue.waiters`` becomes the
-  engine kind ``engine__queue``'s ``waiters`` (member field ``waiter``, the old
-  ``elem__priority`` kept as an element column). The author ``queue`` kind is
-  gone: q001 lives in ``records__engine__queue`` and its ``prop__name``
-  ("Triage") is dropped for the contract's ``prop__serves``.
-- A unit-capacity type carries the capacity block. ``capacity__units`` and
-  ``capacity__queue`` are always tracked, so each owner gains their creation
-  seeds; ``capacity__allocated`` is declared ``slice_only`` (its open-holder
-  count, never written to history), ``capacity__retiring`` is False.
-- Each ``ref_index__<p>`` holds the referenced record's ``record_index``.
-- The trunk is sliced at 3*DAY (the tape's end), where the old fixture's
-  ``slice_at`` was 1000: C9 holds the pinned p001 to ``created_sim_time <=
-  slice_at``.
+Every collection's member pair is ``member__subject__kind`` /
+``member__subject__id`` -- the engine's own element field name -- with
+``elem__claim`` on the holders and ``elem__priority`` on the waiters, so a
+recipe's ``member_field: subject`` works unchanged on a real emit. Only the
+element fields the recipes read are declared. Both ``slice_only`` capacity
+columns write no history, so the fixture carries no occupancy series the
+holders table already holds. Each ``ref_index__<p>`` holds the referenced
+record's ``record_index``. The trunk is sliced at 3*DAY (the tape's end); C9
+holds the pinned p001 to ``created_sim_time <= slice_at``.
 
 Time constants (nanosecond offsets from the runtime anchor 2024-01-01T00:00:00Z):
-  DAY = 86_400_000_000_000  ns  → one whole day
-  1*DAY = 86400000000000    → 2024-01-02
-  2*DAY = 172800000000000   → 2024-01-03
-  3*DAY = 259200000000000   → 2024-01-04
+  DAY = 86_400_000_000_000  ns  -> one whole day
+  1*DAY = 86400000000000    -> 2024-01-02
+  2*DAY = 172800000000000   -> 2024-01-03
+  3*DAY = 259200000000000   -> 2024-01-04
 """
 
 from __future__ import annotations
@@ -164,14 +165,16 @@ def _holders(kind: str) -> dict[str, tuple[dict[str, object], ...]]:
     """The `capacity__holders` element columns, holding records of `kind`."""
     return {
         "capacity__holders": (
-            *member_columns("holder", (kind,)),
+            *member_columns("subject", (kind,)),
             {"name": "elem__claim", "type": "VARCHAR"},
         )
     }
 
 
 def _types() -> tuple[TypeDecl, ...]:
-    """The declared types: admission, doctor, patient, staff, team."""
+    """The declared types: admission, bed, doctor, patient, staff, team."""
+    # `capacity__retiring` is `slice_only` by default; `capacity__allocated`
+    # is moved to `slice_only` so neither writes an occupancy series.
     allocated_slice_only = {"capacity__allocated": (False, "slice_only")}
     return (
         TypeDecl(
@@ -179,6 +182,16 @@ def _types() -> tuple[TypeDecl, ...]:
             role="fact",
             origins=(_LISTED,),
             properties=(_constant("ward", "VARCHAR"),),
+        ),
+        TypeDecl(
+            name="bed",
+            role="dimension",
+            origins=(_LISTED,),
+            properties=(_constant("ward", "VARCHAR"),),
+            capacity="units",
+            queue=_QUEUE_POLICY,
+            element_columns=_holders("patient"),
+            temporal_overrides=allocated_slice_only,
         ),
         TypeDecl(
             name="doctor",
@@ -201,10 +214,6 @@ def _types() -> tuple[TypeDecl, ...]:
                 *_fixed_reference("primary_staff_id", "staff"),
                 *_fixed_reference("backup_staff_id", "staff"),
             ),
-            capacity="units",
-            queue=_QUEUE_POLICY,
-            element_columns=_holders("doctor"),
-            temporal_overrides=allocated_slice_only,
         ),
         TypeDecl(
             name="staff",
@@ -242,7 +251,7 @@ _ENGINE_QUEUE = EngineKindDecl(
     columns=(_constant("serves", "VARCHAR"),),
     element_columns={
         "waiters": (
-            *member_columns("waiter", ("patient",)),
+            *member_columns("subject", ("patient",)),
             {"name": "elem__priority", "type": "VARCHAR"},
         )
     },
@@ -281,13 +290,16 @@ def _records() -> dict[str, list[dict[str, object]]]:
     a002 = _record("a002", 1, DAY, 2 * DAY, prop__ward="south")
     a002.update(active=False, deactivated_at=2 * DAY)
     return {
+        "records__bed": [
+            _record("b001", 0, 50, 50, **_capacity(0, "q002", 1), prop__ward="north"),
+            _record("b002", 1, 50, 50, **_capacity(0, "q002", 1), prop__ward="south"),
+        ],
         "records__patient": [
             _record(
                 "p001",
                 0,
                 DAY,
                 3 * DAY,
-                **_capacity(1, "q002", 1),
                 prop__status="discharged",
                 prop__name="Alice",
                 prop__dob="1990-05-14",
@@ -303,7 +315,6 @@ def _records() -> dict[str, list[dict[str, object]]]:
                 1,
                 2 * DAY,
                 2 * DAY,
-                **_capacity(0, "q002", 1),
                 prop__status="pending",
                 prop__name="Bob",
                 prop__dob="1985-11-02",
@@ -359,46 +370,50 @@ def _records() -> dict[str, list[dict[str, object]]]:
             },
             {
                 **structural_row("q002", 1, 50, 50, "engine", None),
-                "prop__serves": "patient",
+                "prop__serves": "bed",
             },
         ],
     }
 
 
+def _subject(kind: str, record_id: str, **elements: object) -> dict[str, object]:
+    """A membership row's `subject` member pair plus its element values."""
+    return {
+        "member__subject__kind": kind,
+        "member__subject__id": record_id,
+        **{f"elem__{name}": value for name, value in elements.items()},
+    }
+
+
 def _memberships() -> dict[str, list[dict[str, object]]]:
     """Every membership table's rows (see the module docstring)."""
-
-    def holder(kind: str, record_id: str, claim: str) -> dict[str, object]:
-        return {
-            "member__holder__kind": kind,
-            "member__holder__id": record_id,
-            "elem__claim": claim,
-        }
-
-    def waiter(record_id: str, priority: str) -> dict[str, object]:
-        return {
-            "member__waiter__kind": "patient",
-            "member__waiter__id": record_id,
-            "elem__priority": priority,
-        }
-
     return {
-        "membership__patient__capacity__holders": [
+        "membership__bed__capacity__holders": [
             membership_row(
-                "p001", 2 * DAY, None, 0, holder("doctor", "d001", "morning")
+                "b001",
+                2 * DAY,
+                3 * DAY,
+                0,
+                _subject("patient", "p001", claim="inpatient"),
             ),
         ],
         "membership__team__capacity__holders": [
-            membership_row("t001", DAY, None, 0, holder("staff", "s002", "lead")),
             membership_row(
-                "t002", 2 * DAY, 3 * DAY, 0, holder("staff", "s001", "float")
+                "t001", DAY, None, 0, _subject("staff", "s002", claim="lead")
+            ),
+            membership_row(
+                "t002", 2 * DAY, 3 * DAY, 0, _subject("staff", "s001", claim="float")
             ),
         ],
-        # The leave of p001 and the join of p002 coincide at 2*DAY, so the
-        # canonical order places the join before the leave.
+        # p001 leaves the queue for b001 at 2*DAY, the instant p002 joins, so
+        # the canonical order places the join before the leave.
         "membership__engine__queue__waiters": [
-            membership_row("q001", DAY, 2 * DAY, 0, waiter("p001", "2")),
-            membership_row("q001", 2 * DAY, None, 1, waiter("p002", "1")),
+            membership_row(
+                "q002", DAY, 2 * DAY, 0, _subject("patient", "p001", priority="2")
+            ),
+            membership_row(
+                "q002", 2 * DAY, None, 1, _subject("patient", "p002", priority="1")
+            ),
         ],
     }
 
@@ -410,8 +425,8 @@ def _history() -> list[dict[str, object]]:
     capacity_seeds = [
         history_row(kind, record_id, prop, created, value)
         for kind, record_id, created, queue in (
-            ("patient", "p001", DAY, "q002"),
-            ("patient", "p002", 2 * DAY, "q002"),
+            ("bed", "b001", 50, "q002"),
+            ("bed", "b002", 50, "q002"),
             ("team", "t001", DAY, "q001"),
             ("team", "t002", 2 * DAY, "q001"),
         )
@@ -433,7 +448,7 @@ def _history() -> list[dict[str, object]]:
 
 
 def build_recipe_emit(dest: Path) -> None:
-    """Build the recipe fixture emit into dest.
+    """Build the recipe fixture emit (the bed world) into dest.
 
     Writes run.duckdb + base.json. Fully deterministic (no randomness, no
     clock calls). Valid against the vendored contract: ``open_emit(dest)``
@@ -470,7 +485,7 @@ def build_recipe_emit(dest: Path) -> None:
                     "status": enum_options("active", "forming"),
                     "shift": enum_options("day", "night"),
                 },
-                "engine__queue": {"serves": enum_options("patient", "team")},
+                "engine__queue": {"serves": enum_options("bed", "team")},
             },
         },
     )

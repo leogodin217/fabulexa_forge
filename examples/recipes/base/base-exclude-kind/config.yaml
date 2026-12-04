@@ -6,13 +6,22 @@
 # tables at all — it reads records__* + history only — so excluding a kind
 # here is simpler: the one flat table for that kind disappears, full stop.
 #
-# Excluding `queue` drops the `queue` output table. Every other kind's table
-# (patient, doctor, staff, admission, team) survives untouched.
+# Excluding `engine__queue` (the engine kind; base names it by its kind,
+# exactly as the sidecar does) drops the `engine__queue` output table. Every
+# other kind's table (patient, doctor, staff, admission, bed, team) survives
+# untouched.
 #
-# Output: five tables — patient, doctor, staff, admission, team — `queue` is
-# entirely absent.
+# An excluded target keeps its key (base's rule): `bed` and `team` both
+# reference the excluded kind through their capacity block's
+# `capacity__queue` (b001/b002 -> q002, t001/t002 -> q001). Those columns —
+# `prop__capacity__queue` and its `capacity__queue_key` — stay populated on
+# every row; base does not null a reference because its target table was
+# left out.
+#
+# Output: six tables — admission, bed, doctor, patient, staff, team —
+# `engine__queue` is entirely absent.
 
 mode: base
 
 base:
-  exclude: [queue]
+  exclude: [engine__queue]
