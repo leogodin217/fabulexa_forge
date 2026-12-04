@@ -22,7 +22,9 @@ from exporters.companion._fixtures import (
     write_documented_emit,
     write_minimal_emit,
 )
+from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.anchor import EffectiveAnchor
+from fabulexa_forge.exporters.companion import dictionary as dictionary_module
 from fabulexa_forge.exporters.companion import readme as readme_module
 from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
 from fabulexa_forge.exporters.companion.readme import render_readme
@@ -33,6 +35,7 @@ from fabulexa_forge.exporters.query_spec import (
     TableReport,
 )
 from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.sidecar import Sidecar
 
 # ---------------------------------------------------------------------------
 # Fakes -- mirrors tests/reader/test_schema_loader.py's convention
@@ -497,6 +500,41 @@ def test_membership_record_id_rewrite_applies_to_engine_owned_junction_column(
         "- `queue_id` (VARCHAR): Id of the record that owns the collection."
     )
     assert "record_kind" not in section
+
+
+def test_fixed_table_other_than_history_answers_no_structural_family() -> None:
+    """A fixed-category sidecar entry not named `history` answers under no
+    pinned-block family: only `history` claims the fixed family, so no
+    structural rewrite can apply to a column carried from any other fixed
+    table."""
+    fixed_columns = [{"name": "fork_path", "type": "VARCHAR"}]
+    sidecar = Sidecar.from_raw(
+        {
+            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
+            "tables": [
+                {
+                    "name": "history",
+                    "category": "fixed",
+                    "columns": fixed_columns,
+                    "rows": 0,
+                },
+                {
+                    "name": "audit",
+                    "category": "fixed",
+                    "columns": fixed_columns,
+                    "rows": 0,
+                },
+            ],
+            "types": {},
+            "lifecycles": {},
+            "engine_kinds": {},
+        }
+    )
+    doc = sidecar.documentation()
+
+    assert dictionary_module._structural_family(doc, "history") == "history"
+    assert dictionary_module._structural_family(doc, "audit") is None
 
 
 def test_structural_string_without_rewrite_stays_contract_verbatim(

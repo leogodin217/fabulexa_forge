@@ -433,8 +433,14 @@ class TestAsofShape:
         assert sql.count("WINDOW ") == 1
         assert sql.count('OVER "_w"') == len(tracked)
 
-    def test_asof_values_match_correlated_semantics(self, tmp_path: Path) -> None:
-        """ASOF lookback is inclusive at the boundary and NULL before first row."""
+    def test_tracked_carry_is_inclusive_and_null_before_first_value(
+        self, tmp_path: Path
+    ) -> None:
+        """A carried value applies from its own timestamp on; NULL before it lands.
+
+        A version at a property's change timestamp already shows the new value,
+        and a property with no history row yet reads NULL in earlier versions.
+        """
         emit_dir = _build_emit(
             tmp_path,
             history_rows=[
