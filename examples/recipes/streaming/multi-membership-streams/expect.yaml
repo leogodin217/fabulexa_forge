@@ -1,28 +1,38 @@
 streams:
-  # streams[].name is author-chosen; here "{owner_kind}.{property}" per relation
-  queue.waiters:
+  # One global seq spans both topics: merged by seq, they read as p001's
+  # journey -- wait (1), take the bed (2), leave the line (4), free the bed (5)
+  bed_waits:
     event_count: 3
     contains_events:
       - seq: 1
         op: join
-        kind: queue
-        record_id: q001
-        after.patient_id: p001
+        kind: engine__queue
+        record_id: q002
+        after.subject_id: p001
+        after.priority: "2"
       - seq: 3
         op: join
-        record_id: q001
-        after.patient_id: p002
+        kind: engine__queue
+        record_id: q002
+        after.subject_id: p002
+        after.priority: "1"
       - seq: 4
         op: leave
-        record_id: q001
-        after.patient_id: p001
-  patient.visits:
-    event_count: 1
+        kind: engine__queue
+        record_id: q002
+        after.subject_id: p001
+  bed_stays:
+    event_count: 2
     contains_events:
-      # the visits join takes seq 2 — global seq spans both relations
       - seq: 2
         op: join
-        kind: patient
-        record_id: p001
-        after.doctor_id: d001
-        after.slot: morning
+        kind: bed
+        record_id: b001
+        after.subject_kind: patient
+        after.subject_id: p001
+        after.claim: inpatient
+      - seq: 5
+        op: leave
+        kind: bed
+        record_id: b001
+        after.subject_id: p001

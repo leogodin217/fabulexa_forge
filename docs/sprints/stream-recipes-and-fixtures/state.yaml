@@ -2,7 +2,7 @@ sprint: stream-recipes-and-fixtures
 parent_branch: base-format-15
 baseline_sha: 40ed487c8a99cd2bf175c121562f78aace34432d
 started: 2026-12-05
-current_phase: 2
+current_phase: 3
 capabilities:
   - streaming: [stream recipes over the bed world (Decision 20), Claim 36 corpus guard, streams_with_events behind --consumer's gating set (F4)]
   - derivations-tests: [row-state-events emits conformant (Decision 22)]
@@ -24,7 +24,7 @@ phases:
     demo: "docs/sprints/stream-recipes-and-fixtures/demos/phase_1_stream_existence.py"
     gate: "uv run pytest tests/exporters/streaming tests/playback tests/test_cli_mixer.py tests/test_cli_stream.py tests/recipes/test_stream_recipes.py -q  # ~1.4 min; run test_nonempty_mixer_topics_reads_no_event_rows against 40ed487's code first and record its failure"
   2:
-    status: pending
+    status: complete
     name: "The seven stream recipes over the bed world"
     demo: "docs/sprints/stream-recipes-and-fixtures/demos/phase_2_bed_world_recipes.py"
     gate: "uv run pytest tests/recipes -q  # ~0.2 min"

@@ -1,25 +1,31 @@
 streams:
-  # The declared stream name matches the leaf route_table <owner>__<property>.
-  queue__waiters:
+  # A domain topic name; the engine's kind stays on the envelope `kind`.
+  bed_waits:
     event_count: 3
     contains_events:
-      # closed interval p001 -> a join then a leave, both carrying the full payload
+      # p001's closed wait -> a join then a leave; the member is the
+      # subject_kind / subject_id pair
       - seq: 1
         op: join
-        kind: queue
-        record_id: q001           # the owner (queue) is the message key
-        after.patient_id: p001
+        kind: engine__queue
+        record_id: q002           # the owner (the bed queue) is the message key
+        after.subject_kind: patient
+        after.subject_id: p001
         after.priority: "2"
-      # open interval p002 -> a join only (no synthetic leave); ranks before the
-      # coincident leave at the same instant (join event_class 0 < leave 1)
+      # p002's open wait -> a join only (no fabricated leave); it ranks before
+      # p001's coincident leave at day 2 (join before leave at one instant)
       - seq: 2
         op: join
-        record_id: q001
-        after.patient_id: p002
+        kind: engine__queue
+        record_id: q002
+        after.subject_kind: patient
+        after.subject_id: p002
         after.priority: "1"
-      # the leave carries what left — not a key-only tombstone
+      # the leave carries who left -- not a key-only tombstone
       - seq: 3
         op: leave
-        record_id: q001
-        after.patient_id: p001
+        kind: engine__queue
+        record_id: q002
+        after.subject_kind: patient
+        after.subject_id: p001
         after.priority: "2"

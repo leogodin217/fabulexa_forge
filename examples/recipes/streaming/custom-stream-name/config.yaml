@@ -1,28 +1,31 @@
 # Recipe: streaming / custom-stream-name
 # ============================================================
-# A stream's `name` is fully author-chosen — the topic-name rule
-# (`^[A-Za-z0-9._-]+$`, not `.` or `..`) is the only constraint, so a stream
-# never has to carry its kind's or sub-type's bare name.
+# A topic is the author's `name`, verbatim. The topic-name rule
+# (`^[A-Za-z0-9._-]+$`, not `.` or `..`) is the only constraint: a stream never
+# has to carry its kind's name, and the literal `cdc.` prefix below is just part
+# of the string -- no templating is involved.
 #
-# Here both staff sub-types get their own stream, each renamed under a
-# literal `cdc.` prefix — `cdc.nurse` and `cdc.physician` — with no templating
-# mechanism involved: the prefix is just the `name` string, verbatim.
+# One kind can feed several named streams, each split off by `where`. Here the
+# ward's `staff` kind is split on its constant `prop__staff_type` column into a
+# nurses' topic and a physicians' topic. A record either satisfies a stream's
+# `where` or it does not, so each staff member lands whole in exactly one topic.
 #
-# Fixture world (recipe emit):
-#   records__staff — s001 (nurse), s002 (physician); one `c` each.
+# Bed world (recipe emit):
+#   records__staff -- s001 Nora Vega (nurse), s002 Owen Reed (physician);
+#   neither changes nor leaves, so each carries one `c`.
 #
-# Output — custom-named topics, global seq across the run:
-#   cdc.nurse.jsonl       c s001  after {name: Nora Vega}
-#   cdc.physician.jsonl   c s002  after {name: Owen Reed}
+# Output -- two custom-named topics, one global seq across the run:
+#   cdc.nurse.jsonl       seq 1  c s001  after {name: Nora Vega}
+#   cdc.physician.jsonl   seq 2  c s002  after {name: Owen Reed}
 
 content: state-changes
 
 streams:
   - name: cdc.nurse
     kind: staff
-    sub_types: [nurse]
+    where: {prop__staff_type: nurse}
     properties: [name]
   - name: cdc.physician
     kind: staff
-    sub_types: [physician]
+    where: {prop__staff_type: physician}
     properties: [name]

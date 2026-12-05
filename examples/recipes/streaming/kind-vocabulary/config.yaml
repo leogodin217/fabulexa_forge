@@ -1,47 +1,43 @@
-# Recipe: kind-vocabulary
+# Recipe: streaming / kind-vocabulary
 # ============================================================
-# `kind_labels` renames engine kind names wherever a kind name renders as a
-# *value* on the wire — the envelope `kind` field, and the member-kind cell an
-# expanded reference field contributes to a membership payload. Nothing else:
-# identity values (`record_id`, `member__<f>__id`) keep the engine's ids, the
-# topic / stream name keeps the author's `name` verbatim, and sub-type
-# discriminator values are untouched.
+# An engine kind need never reach the wire.
 #
-#   kind_labels: {queue: station, patient: person}
+# `kind_labels` renames kind names wherever a kind name renders as a *value*:
+# the envelope `kind`, and the member-kind cell a reference field contributes
+# to a membership payload (`subject_kind`). Nothing else: identity values
+# (`record_id`, `subject_id`) keep the emit's ids, and a topic keeps the
+# author's `name` verbatim.
 #
-# A per-stream `kind_label` overrides the map for that stream's envelope kind
-# only (first match wins: `kind_label` > `kind_labels[subject_kind]` >
-# the kind name verbatim). Here the one stream declares
-# `kind_label: triage_desk`, so the config-level `queue: station` entry is
-# shadowed for this stream's envelope — its reach is the envelope slot alone,
-# and the `patient: person` entry still lands in the payload's member-kind
-# cell.
+#   kind_labels: {engine__queue: bed_queue, patient: inpatient}
 #
-# Fixture world (recipe emit):
-#   membership__queue__waiters on owner q001 ("Triage") —
-#     p001 priority 2: joined@1d, left@2d   (closed interval -> join + leave)
-#     p002 priority 1: joined@2d, left NULL (open interval   -> join only)
-#   `patient` is a reference field: it expands on the wire to a
-#   member-kind / member-id pair, so it is the site the `patient` label reaches.
+# A per-stream `kind_label` overrides the map for that stream's envelope `kind`
+# only (first match wins: `kind_label` > `kind_labels[kind]` > the kind name).
+# Here both topics read the same waiting line: `bed_waits` takes the map's
+# `bed_queue`, while `admissions_desk` declares `kind_label: admissions`. The
+# override reaches the envelope alone -- `patient: inpatient` still lands in
+# both topics' `subject_kind` cell.
 #
-# Output (one queue__waiters.jsonl stream — topic name NOT labeled):
-#   seq 1  kind triage_desk  join  q001  after {patient_kind: person,
-#                                               patient_id: p001, priority: 2}
-#   seq 2  kind triage_desk  join  q001  after {patient_kind: person,
-#                                               patient_id: p002, priority: 1}
-#   seq 3  kind triage_desk  leave q001  after {patient_kind: person,
-#                                               patient_id: p001, priority: 2}
-#   The key and the payload's own `record_id` entry stay q001, and patient_id
-#   stays p001/p002 — labels never touch identity values.
+# Bed world (recipe emit) -- queue q002 serves the beds:
+#   p001 priority 2: joined day 1, left day 2 (to take bed b001) -> join + leave
+#   p002 priority 1: joined day 2, still waiting                 -> join only
+#
+# Output -- two topics, one global seq; each waiter event appears in both, and
+# at each instant `admissions_desk` comes first:
+#   admissions_desk.jsonl  seq 1, 3, 5  kind admissions
+#   bed_waits.jsonl        seq 2, 4, 6  kind bed_queue
+#   every after-image: {subject_kind: inpatient, subject_id: p001 | p002, ...}
 
 content: membership-events
 
 kind_labels:
-  queue: station
-  patient: person
+  engine__queue: bed_queue
+  patient: inpatient
 
 streams:
-  - name: queue__waiters
-    membership: {kind: queue, property: waiters}
-    fields: [priority, patient]
-    kind_label: triage_desk   # beats kind_labels[queue] ("station") — envelope only
+  - name: bed_waits
+    membership: {kind: engine__queue, property: waiters}
+    fields: [subject, priority]
+  - name: admissions_desk
+    membership: {kind: engine__queue, property: waiters}
+    fields: [subject, priority]
+    kind_label: admissions        # beats kind_labels[engine__queue] -- envelope only

@@ -322,14 +322,6 @@ recipes:
   - "tests/recipes/test_demo_presets.py::test_demo_joins_resolve_against_topic_set[ride-sharing-marketplace]"
   - "tests/recipes/test_demo_presets.py::test_demo_joins_resolve_against_topic_set[ride-sharing]"
   - "tests/recipes/test_demo_presets.py::test_entity_not_in_marketplace_topic_set"
-  - "tests/recipes/test_stream_recipes.py::test_stream_recipe_config_loads[custom-stream-name]"
-  - "tests/recipes/test_stream_recipes.py::test_stream_recipe_run_and_assert[custom-stream-name]"
-  - "tests/recipes/test_stream_recipes.py::test_stream_recipe_run_and_assert[debezium-membership-events]"
-  - "tests/recipes/test_stream_recipes.py::test_stream_recipe_run_and_assert[kind-vocabulary]"
-  - "tests/recipes/test_stream_recipes.py::test_stream_recipe_run_and_assert[membership-events]"
-  - "tests/recipes/test_stream_recipes.py::test_stream_recipe_run_and_assert[membership-identity-only]"
-  - "tests/recipes/test_stream_recipes.py::test_stream_recipe_run_and_assert[membership-owner-where]"
-  - "tests/recipes/test_stream_recipes.py::test_stream_recipe_run_and_assert[multi-membership-streams]"
 datasets:
   - "tests/datasets/test_manifest_hygiene.py::test_shipped_manifest_version_agreement"
 integration:
