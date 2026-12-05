@@ -77,6 +77,7 @@ def _four_operation_config(seed: int = 42) -> CorruptConfig:
 
 def _spanning_emit(tmp_path: Path) -> Path:
     dest = tmp_path / "spanning"
+    dest.mkdir()
     build_spanning(dest)
     return dest
 

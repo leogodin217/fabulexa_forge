@@ -4,19 +4,16 @@
 spanning positive emit through `_support.sidecar_builder.write_emit` only;
 `build_spanning_variant` writes it with one `SpanningVariant`'s defect applied
 and `build_all_fixtures` builds the spanning emit plus every variant.
-`build_history_series` and `build_membership_intervals` still carry their
-literal column lists (the corrupters port rebuilds them over the builder) and
-stay out of `build_all_fixtures`.
+`build_history_series` and `build_membership_intervals` write the corrupter
+fixtures through the same builder and stay out of `build_all_fixtures`.
 
 All builder functions are module-level so they can be tested independently.
 """
 
 from __future__ import annotations
 
-import copy
 from typing import TYPE_CHECKING
 
-import duckdb
 from _support.emit_rows import (
     history_row,
     member_columns,
@@ -32,7 +29,6 @@ from _support.sidecar_builder import (
     TypeDecl,
     any_kind_reference_columns,
     enum_options,
-    identity_column,
     key_space,
     partition_key,
     prop_column,
@@ -48,517 +44,6 @@ if TYPE_CHECKING:
     from _support.sidecar_builder import Defect
 
     from ._spanning_variants import SpanningVariant
-
-# ---------------------------------------------------------------------------
-# Column lists — match base-format.md exactly (sanitised: no firings, no provenance)
-# ---------------------------------------------------------------------------
-
-# history: 6 required base columns only (no written_by_* provenance)
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
-# records__actor columns: fixed prefix + record_index + prop__/ref_index__ block
-# (no provenance). prop__doctor_id is reference-annotated, so its
-# ref_index__doctor_id sibling immediately follows it (§ Dense record index).
-_RECORDS_ACTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__name", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-    # closed-domain status property (in enum_domains); mutable but not
-    # history-tracked in this fixture's spanning shape (build_history_series
-    # flips it to tracked) -- the fixture's sole slice_only column
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=False, temporal_class="slice_only"
-    ),
-    # references-annotated FK to doctor kind, paired with its ref_index__ sibling
-    prop_column(
-        "prop__doctor_id",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-        references="doctor",
-    ),
-    identity_column("ref_index__doctor_id", "BIGINT"),
-    # actor type -- fixed at creation, never changes
-    prop_column(
-        "prop__actor_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
-]
-
-# records__doctor columns: fixed prefix + record_index + prop__ block (no provenance)
-_RECORDS_DOCTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
-
-# membership__actor__appointments columns (no ref_index analog: membership
-# reference pairs stay member__<name>__kind/member__<name>__id)
-_MEMBERSHIP_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    # scalar element field
-    {"name": "elem__slot", "type": "VARCHAR"},
-    # reference element field (two cols)
-    {"name": "member__doctor__kind", "type": "VARCHAR"},
-    {"name": "member__doctor__id", "type": "VARCHAR"},
-]
-
-# membership__actor__oncall columns -- build_membership_intervals' new,
-# interval-rich membership table (family E's sibling of family C's history)
-_ONCALL_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    # nullable scalar element field
-    {"name": "elem__note", "type": "VARCHAR"},
-    # reference element field (two cols)
-    {"name": "member__doctor__kind", "type": "VARCHAR"},
-    {"name": "member__doctor__id", "type": "VARCHAR"},
-]
-
-
-# ---------------------------------------------------------------------------
-# DDL helpers
-# ---------------------------------------------------------------------------
-
-
-def _col_ddl(col: dict[str, object]) -> str:
-    """Build a single column DDL fragment from a column spec dict."""
-    name = col["name"]
-    ctype = col["type"]
-    return f'"{name}" {ctype}'
-
-
-def _create_table_ddl(table_name: str, columns: list[dict[str, object]]) -> str:
-    """Build a CREATE TABLE DDL statement for the given columns."""
-    col_fragments = ", ".join(_col_ddl(c) for c in columns)
-    return f"CREATE TABLE {table_name} ({col_fragments})"
-
-
-# ---------------------------------------------------------------------------
-# Sidecar builders
-# ---------------------------------------------------------------------------
-
-
-def _table_spec(
-    name: str,
-    category: str,
-    columns: list[dict[str, object]],
-    rows: int,
-    record_kind: str | None = None,
-    property_name: str | None = None,
-) -> dict[str, object]:
-    """Build a table spec dict for a sidecar tables entry."""
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": columns,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    if property_name is not None:
-        spec["property"] = property_name
-    return spec
-
-
-_SPANNING_BRANCHES: list[dict[str, object]] = [
-    {"fork_path": "trunk", "parent": None, "slice_at": 100}
-]
-
-
-def _base_extra() -> dict[str, object]:
-    """Build the extra top-level sidecar blocks shared by spanning-shaped fixtures.
-
-    Returns:
-        A dict suitable for write_emit's `extra` argument.
-    """
-    return {
-        "runtime": {
-            "timezone": "UTC",
-            "start_datetime": "2024-01-01T00:00:00+00:00",
-        },
-        "pinned_ids": {
-            "actor": {"alice": "a001"},
-        },
-        "enum_domains": {
-            "actor": {"status": enum_options("active", "discharged", "pending")},
-        },
-    }
-
-
-def _spanning_tables(
-    history_rows: int,
-    records_actor_rows: int,
-    records_doctor_rows: int,
-    membership_rows: int,
-    *,
-    actor_columns: list[dict[str, object]] | None = None,
-    doctor_columns: list[dict[str, object]] | None = None,
-) -> list[dict[str, object]]:
-    """Build the spanning fixture table spec list.
-
-    Args:
-        actor_columns: records__actor's column list; defaults to
-            `_RECORDS_ACTOR_COLUMNS` (build_spanning's shape).
-            `build_history_series` overrides it to additionally mark
-            `prop__status` history_tracked and append
-            `prop__wait_minutes` / `prop__temperature_c`.
-        doctor_columns: records__doctor's column list; defaults to
-            `_RECORDS_DOCTOR_COLUMNS` (build_spanning's shape).
-            `build_history_series` overrides it to append
-            `prop__license_number` / `prop__notes`.
-    """
-    return [
-        _table_spec("history", "fixed", _HISTORY_COLUMNS, history_rows),
-        _table_spec(
-            "records__actor",
-            "records",
-            actor_columns if actor_columns is not None else _RECORDS_ACTOR_COLUMNS,
-            records_actor_rows,
-            record_kind="actor",
-        ),
-        _table_spec(
-            "records__doctor",
-            "records",
-            doctor_columns if doctor_columns is not None else _RECORDS_DOCTOR_COLUMNS,
-            records_doctor_rows,
-            record_kind="doctor",
-        ),
-        _table_spec(
-            "membership__actor__appointments",
-            "membership",
-            _MEMBERSHIP_COLUMNS,
-            membership_rows,
-            record_kind="actor",
-            property_name="appointments",
-        ),
-    ]
-
-
-# ---------------------------------------------------------------------------
-# DuckDB population helpers
-# ---------------------------------------------------------------------------
-
-
-def _history_series_actor_columns() -> list[dict[str, object]]:
-    """records__actor columns for build_history_series.
-
-    A deep copy of `_RECORDS_ACTOR_COLUMNS` with `prop__status` additionally
-    marked `history_tracked` + `temporal_class="tracked"` (its spanning-shape
-    class is `slice_only`), plus two appended numeric tracked columns:
-    `prop__wait_minutes` (BIGINT) and `prop__temperature_c` (DOUBLE). a001
-    carries four tracked series (name, status, wait_minutes,
-    temperature_c) — `wait_minutes` gives corrupt-recipe scenarios
-    (`duplicate_rows` with `jitter`) a `prop__*` column that is
-    jitter-eligible (`is_jitter_eligible` requires a non-`*_sim_time`
-    `prop__`/`elem__` column typed BIGINT or DOUBLE — no base column
-    qualifies); `temperature_c` gives `mutate_cells @ precision_drop` its
-    only eligible column (that mutation's type gate is DOUBLE-only — no
-    other fixture column, base or appended, is typed DOUBLE). Appending
-    rather than editing `_RECORDS_ACTOR_COLUMNS` keeps `build_spanning`'s
-    ten-column shape untouched.
-    """
-    columns = copy.deepcopy(_RECORDS_ACTOR_COLUMNS)
-    for col in columns:
-        if col["name"] == "prop__status":
-            col["history_tracked"] = True
-            col["temporal_class"] = "tracked"
-    columns.append(
-        prop_column(
-            "prop__wait_minutes",
-            "BIGINT",
-            history_tracked=True,
-            temporal_class="tracked",
-        )
-    )
-    columns.append(
-        prop_column(
-            "prop__temperature_c",
-            "DOUBLE",
-            history_tracked=True,
-            temporal_class="tracked",
-        )
-    )
-    return columns
-
-
-def _history_series_doctor_columns() -> list[dict[str, object]]:
-    """records__doctor columns for build_history_series and
-    build_membership_intervals.
-
-    A deep copy of `_RECORDS_DOCTOR_COLUMNS` with three appended columns:
-    `prop__license_number` ("48213", an optional-minus all-digit string of
-    >= 4 digits — the only fixture value shaped to actually change under
-    `mutate_cells @ format_dirt`; every other VARCHAR value in the fixture is
-    short or non-numeric and would hit that mutation's no-mutation rule),
-    `prop__notes` ("café", the only fixture value carrying a non-ASCII byte,
-    so it is the only target `mutate_cells @ mojibake` can actually mutate —
-    every other VARCHAR value is pure ASCII and mojibake's no-mutation rule
-    is identity on ASCII), and `prop__specialty` (history-tracked — doctor's
-    only tracked series, backed by a genesis-only, non-NULL history row per
-    doctor in `_populate_history_series`; gives `hard-deleted-parents`'
-    `hard_delete_referenced_doctor` a tracked series to orphan, so that
-    defect's `impact` carries C6 alongside C10). `license_number` is a
-    once-granted identifier (class `constant`); `notes` is an editable
-    free-text field (class `slice_only`); neither is history_tracked.
-    Appending rather than editing `_RECORDS_DOCTOR_COLUMNS` keeps
-    `build_spanning`'s seven-column shape untouched.
-    """
-    columns = copy.deepcopy(_RECORDS_DOCTOR_COLUMNS)
-    columns.append(
-        prop_column(
-            "prop__license_number",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-        )
-    )
-    columns.append(
-        prop_column(
-            "prop__notes", "VARCHAR", history_tracked=False, temporal_class="slice_only"
-        )
-    )
-    columns.append(
-        prop_column(
-            "prop__specialty", "VARCHAR", history_tracked=True, temporal_class="tracked"
-        )
-    )
-    return columns
-
-
-def _populate_records_actor_history_series(conn: duckdb.DuckDBPyConnection) -> int:
-    """Insert records__actor's row for build_history_series; return row count.
-
-    The same a001 row `_populate_records_actor` writes, plus
-    `prop__wait_minutes = 12` and `prop__temperature_c = 37.256` — each
-    series' latest pre-slice value (see `_populate_history_series`), so the
-    row round-trips (C6-conformant) like every other tracked property here.
-    `37.256` carries three decimal digits so a `precision_drop` to any
-    smaller digit count is a genuine, non-tie change (never a
-    round-half-to-even ambiguity).
-    """
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            "trunk",  # fork_path
-            "a001",  # record_id
-            10,  # created_sim_time
-            True,  # active
-            # deactivated_at = NULL
-            10,  # last_mutation_sim_time
-            0,  # record_index
-            "Alice",  # prop__name
-            "active",  # prop__status
-            "d001",  # prop__doctor_id
-            0,  # ref_index__doctor_id -- d001's record_index
-            "patient",  # prop__actor_type
-            12,  # prop__wait_minutes
-            37.256,  # prop__temperature_c
-        ],
-    )
-    return 1
-
-
-def _populate_history_series(conn: duckdb.DuckDBPyConnection) -> int:
-    """Insert a multi-event history table; return row count.
-
-    Four series on a001: `name` (5 events — 4 pre-slice ticks plus one
-    post-slice tick past slice_at=100, exercising the C6 pre-slice gate),
-    `status` (2 events, both pre-slice, the first coincident with
-    created_sim_time=10 -- its own genesis row), `wait_minutes` (3 events,
-    all pre-slice: an unconditional NULL-valued genesis row at
-    created_sim_time=10 -- `prop__wait_minutes` has no value until its
-    first post-creation tick -- plus the same two ticks as before), and
-    `temperature_c` (3 events, all pre-slice: a NULL-valued genesis row at
-    created_sim_time=10 plus the same two ticks as before) — the two
-    numeric series backing `prop__wait_minutes` / `prop__temperature_c`,
-    the jitter-eligible and precision_drop-eligible columns respectively.
-    Every series' latest pre-slice value equals its records__actor prop__
-    cell, so the emit round-trips (C6-conformant); the added genesis rows
-    are earlier than every existing tick and never become the latest
-    pre-slice value.
-
-    Also one genesis-only `specialty` series per doctor (d001/d002/d003),
-    each a single non-NULL row at its own created_sim_time equal to that
-    doctor's records__doctor `prop__specialty` cell -- a specialty is fixed
-    at creation, so the genesis row is the whole series (C6-conformant, no
-    later tick needed). d001's is the series `hard-deleted-parents`'
-    `hard_delete_referenced_doctor` orphans.
-    """
-    rows: list[tuple[str, str, str, str, int, str | None]] = [
-        ("trunk", "actor", "a001", "name", 10, "Alice-v0"),
-        ("trunk", "actor", "a001", "name", 30, "Alice-v1"),
-        ("trunk", "actor", "a001", "name", 60, "Alice-v2"),
-        ("trunk", "actor", "a001", "name", 90, "Alice"),
-        ("trunk", "actor", "a001", "name", 150, "Alice-future"),
-        ("trunk", "actor", "a001", "status", 10, "pending"),
-        ("trunk", "actor", "a001", "status", 40, "active"),
-        ("trunk", "actor", "a001", "wait_minutes", 10, None),  # genesis, no value yet
-        ("trunk", "actor", "a001", "wait_minutes", 20, "5"),
-        ("trunk", "actor", "a001", "wait_minutes", 50, "12"),
-        ("trunk", "actor", "a001", "temperature_c", 10, None),  # genesis, no value yet
-        ("trunk", "actor", "a001", "temperature_c", 25, "36.5"),
-        ("trunk", "actor", "a001", "temperature_c", 55, "37.256"),
-        ("trunk", "doctor", "d001", "specialty", 5, "cardiology"),  # genesis
-        ("trunk", "doctor", "d002", "specialty", 6, "radiology"),  # genesis
-        ("trunk", "doctor", "d003", "specialty", 50, "surgery"),  # genesis
-    ]
-    for row in rows:
-        conn.execute("INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)", list(row))
-    return len(rows)
-
-
-def _populate_records_doctor_history_series(conn: duckdb.DuckDBPyConnection) -> int:
-    """Insert records__doctor's rows for build_history_series; return row count.
-
-    The same d001 row `_populate_records_doctor` writes, plus
-    `prop__license_number = "48213"`, `prop__notes = "café"` (both untracked,
-    so no history series backs them — see `_history_series_doctor_columns`),
-    and `prop__specialty` — history-tracked, backed by a genesis-only,
-    non-NULL history row per doctor in `_populate_history_series` (each
-    doctor's specialty is fixed at creation, so its single tracked event IS
-    its genesis row; the emit stays C6-conformant) — plus two donor rows
-    `mispoint_reference` needs a non-empty donor pool for every fixture
-    reference cell (`membership__actor__appointments.member__doctor__id`,
-    `records__actor.prop__doctor_id`, both currently d001):
-
-    - d002, an ordinary donor (created_sim_time=6, same shape as d001).
-    - d003, created strictly after every write anchor a fixture reference
-      cell can produce (`joined_sim_time=10` on the membership row,
-      `last_mutation_sim_time=10` on the untracked `prop__doctor_id`) yet
-      <= slice_at=100 (created_sim_time=50) — so Phase 2's
-      `created_after_reference`-constrained donor pool is non-empty too.
-
-    license_number/notes are untracked like before -- no series backs them
-    for any doctor row.
-    """
-    conn.execute(
-        "INSERT INTO records__doctor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
-        [
-            "trunk",  # fork_path
-            "d001",  # record_id
-            5,  # created_sim_time
-            True,  # active
-            # deactivated_at = NULL
-            5,  # last_mutation_sim_time
-            0,  # record_index
-            "Dr. Smith",  # prop__name
-            "48213",  # prop__license_number
-            "café",  # prop__notes
-            "cardiology",  # prop__specialty
-        ],
-    )
-    conn.execute(
-        "INSERT INTO records__doctor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
-        [
-            "trunk",  # fork_path
-            "d002",  # record_id -- ordinary donor
-            6,  # created_sim_time
-            True,  # active
-            # deactivated_at = NULL
-            6,  # last_mutation_sim_time
-            1,  # record_index
-            "Dr. Jones",  # prop__name
-            "77104",  # prop__license_number
-            "clinic",  # prop__notes
-            "radiology",  # prop__specialty
-        ],
-    )
-    conn.execute(
-        "INSERT INTO records__doctor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
-        [
-            "trunk",  # fork_path
-            "d003",  # record_id -- late-created donor
-            50,  # created_sim_time -- after every write anchor, <= slice_at
-            True,  # active
-            # deactivated_at = NULL
-            50,  # last_mutation_sim_time
-            2,  # record_index
-            "Dr. Patel",  # prop__name
-            "90210",  # prop__license_number
-            "annex",  # prop__notes
-            "surgery",  # prop__specialty
-        ],
-    )
-    return 3
-
-
-def _populate_membership(conn: duckdb.DuckDBPyConnection) -> int:
-    """Insert rows into membership__actor__appointments; return row count."""
-    conn.execute(
-        "INSERT INTO membership__actor__appointments VALUES (?, ?, ?, NULL, ?, ?, ?)",
-        ["trunk", "a001", 10, "morning", "doctor", "d001"],
-    )
-    return 1
-
-
-def _populate_oncall(conn: duckdb.DuckDBPyConnection) -> int:
-    """Insert rows into membership__actor__oncall; return row count.
-
-    Covers every family-E population case (see `build_membership_intervals`):
-    a002's two adjacent closed intervals (a re-joining member, identical
-    element values; A has duration 0 -- only its non-NULL left_sim_time
-    matters to `overlap`'s A test; B has duration 10 >= 2 -- an `overlap`
-    pair with a closed B, and B independently qualifies for `gap` /
-    `left_before_join` too, since a closed interval whose duration clears
-    the `overlap` B-boundary threshold necessarily clears those thresholds
-    as well); a003's closed (duration 0) then open pair (B's boundary reads
-    as slice_at=100, 100 - 15 = 85 >= 2); a004's single closed interval,
-    duration 5 (also in the `gap` and `left_before_join` populations); a005's
-    single closed interval, left == joined (duration 0 -- filtered from
-    every population); a007's lone open interval (in no population); and
-    a008's two single-row timelines, identical but for a NULL vs non-NULL
-    elem__note (distinct timelines -- NULL groups with NULL, not across;
-    left == joined so neither row enters the `gap` / `left_before_join`
-    populations -- their sole purpose is timeline distinctness). The `gap`
-    and `left_before_join` populations both resolve to exactly
-    {a002's B row, a004's row}.
-    """
-    rows: list[tuple[str, str, int, int | None, str | None, str, str]] = [
-        ("trunk", "a002", 10, 10, "day", "doctor", "d001"),
-        ("trunk", "a002", 15, 25, "day", "doctor", "d001"),
-        ("trunk", "a003", 10, 10, "night", "doctor", "d001"),
-        ("trunk", "a003", 15, None, "night", "doctor", "d001"),
-        ("trunk", "a004", 10, 15, "single", "doctor", "d001"),
-        ("trunk", "a005", 10, 10, "zero", "doctor", "d001"),
-        ("trunk", "a007", 50, None, "lone", "doctor", "d001"),
-        ("trunk", "a008", 40, 40, None, "doctor", "d001"),
-        ("trunk", "a008", 40, 40, "present", "doctor", "d001"),
-    ]
-    for row in rows:
-        conn.execute(
-            "INSERT INTO membership__actor__oncall VALUES (?, ?, ?, ?, ?, ?, ?)",
-            list(row),
-        )
-    return len(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -999,156 +484,359 @@ def _write_spanning(dest: Path, defect: Defect | None) -> None:
 # ---------------------------------------------------------------------------
 
 
-def build_history_series(dest: Path) -> None:
-    """Build a spanning-shaped emit whose history carries multi-event series.
+# ---------------------------------------------------------------------------
+# The corrupter fixtures: history_series and membership_intervals
+# ---------------------------------------------------------------------------
+#
+# Two pre-format-15 scenarios, rewritten onto declarations with the Doc 4/5
+# triage mapping rules (docs/sprints/doc4-triage.md decision 1,
+# docs/sprints/doc5-triage.md decision 2). Every id, time and value is the old
+# scenario's; what the contract forced is:
+#
+# - `actor` and `doctor` are declared types with one `listed` origin (role
+#   dimension); each row carries `origin` `listed`, `origin_number` NULL.
+# - Authors can no longer declare collections. The author collection
+#   `actor.appointments` becomes `actor`'s `capacity__holders` on a
+#   unit-capacity `actor` (one unit, none allocated, not retiring, a declared
+#   fifo queue the schema requires but no queue row: `capacity__queue` NULL);
+#   its element columns (`elem__slot`, the `member__doctor__*` pair) carry
+#   over verbatim. `capacity__queue` references `engine__queue`, so a zero-row
+#   `engine__queue` is declared.
+# - The capacity block's three tracked columns get a creation-seed history row
+#   on a001 at its `created_sim_time` (10): the corrupter refuses a
+#   non-conformant source, so these emits must pass C11 and C13.
+# - `actor.oncall` cannot be a second collection on `actor` (a type's
+#   collections are the engine's, and `capacity__holders` is taken). Its
+#   owners (a002-a008) never had a records row, so its intervals move whole to
+#   the zero-record unit-capacity type `oncall`, collection
+#   `capacity__holders`, element columns verbatim.
+# - `join_index` is dense per owner by `joined_sim_time`, ties in the order
+#   written (contract § Join order).
 
-    Identical table set, membership rows, branches (slice_at=100), pins,
-    and enum_domains to build_spanning, with richer records
-    rows and a richer history table:
+_ACTOR_TYPES = ("nurse", "patient")
+"""`enum_domains["actor"]["actor_type"]`: the values records__actor carries."""
 
-    - records__actor gains two appended numeric tracked columns,
-      `prop__wait_minutes` (BIGINT) and `prop__temperature_c` (DOUBLE — the
-      fixture's only DOUBLE column, and so the only `mutate_cells @
-      precision_drop`-eligible target).
-    - records__doctor gains two appended untracked VARCHAR columns,
-      `prop__license_number` (an all-digit string shaped for `mutate_cells
-      @ format_dirt`) and `prop__notes` (a non-ASCII string shaped for
-      `mutate_cells @ mojibake`), plus one appended tracked VARCHAR column,
-      `prop__specialty` (doctor's sole tracked, genesis-only series) — see
-      `_history_series_doctor_columns` for why every other fixture VARCHAR
-      value is the wrong shape for either untracked mutation.
-    - history carries: at least two distinct series with >= 2 events each,
-      one series with >= 4 events (so a random freeze cut has a real
-      range), distinct sim_time ticks within each series, at least one
-      event with sim_time > slice_at (exercising the C6 pre-slice gate),
-      two numeric tracked series (`wait_minutes`, `temperature_c`) backing
-      the two numeric prop__ columns above, one genesis-only series per
-      doctor backing `prop__specialty`, and every records prop__ cell
-      equal to its series' latest pre-slice value (the emit is
-      conformant — the corrupter's source precondition).
+_FIFO = {"discipline": "fifo", "on_full": "queue"}
+"""The queue the schema requires of a unit-capacity type (as the Doc 5 adapter)."""
 
-    `enum_domains["actor"]` additionally declares `actor_type` (values
-    `nurse`/`patient`, the values records__actor carries) -- gives
-    corrupt-recipe scenarios (`mutate_cells @ out_of_domain`) an
-    enum-domained column to target, so an out-of-domain mutation there
-    deterministically trips C16.
+_NO_QUEUE_UNIT: dict[str, object] = {
+    "prop__capacity__units": 1,
+    "prop__capacity__allocated": 0,
+    "prop__capacity__retiring": False,
+    "prop__capacity__queue": None,
+    "ref_index__capacity__queue": None,
+}
+"""The capacity block of a remapped owner: one unit, none allocated, no queue."""
 
-    `build_spanning` is not modified — its six consuming suites keep their
-    exact fixture.
+
+def _doctor_member(slot_column: str) -> tuple[dict[str, object], ...]:
+    """A remapped holder set's element columns: one scalar, then the doctor pair."""
+    return (
+        {"name": slot_column, "type": "VARCHAR"},
+        *member_columns("doctor", ("doctor",)),
+    )
+
+
+def _series_actor() -> TypeDecl:
+    """`actor`: four tracked series (name, status, wait_minutes, temperature_c).
+
+    `prop__status` is tracked here (closed domain `active`/`discharged`/
+    `pending`). `prop__wait_minutes` (BIGINT) is the fixture's only
+    jitter-eligible `prop__` column (`duplicate_rows` with `jitter`);
+    `prop__temperature_c` (DOUBLE) is its only `mutate_cells @
+    precision_drop`-eligible one. `prop__actor_type` is a constant,
+    enum-domained `prop__<kind>_type` column: the shape
+    `corrupters/validate.py::_is_enum_discriminator` excludes from
+    `schema_drift` (a forward constraint of the corrupters port).
     """
+    return TypeDecl(
+        name="actor",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(
+            prop_column(
+                "prop__name", "VARCHAR", history_tracked=True, temporal_class="tracked"
+            ),
+            prop_column(
+                "prop__status",
+                "VARCHAR",
+                history_tracked=True,
+                temporal_class="tracked",
+            ),
+            *reference_columns(
+                "doctor_id", "doctor", history_tracked=False, temporal_class="constant"
+            ),
+            prop_column(
+                "prop__actor_type",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+            prop_column(
+                "prop__wait_minutes",
+                "BIGINT",
+                history_tracked=True,
+                temporal_class="tracked",
+            ),
+            prop_column(
+                "prop__temperature_c",
+                "DOUBLE",
+                history_tracked=True,
+                temporal_class="tracked",
+            ),
+        ),
+        capacity="units",
+        queue=_FIFO,
+        element_columns={"capacity__holders": _doctor_member("elem__slot")},
+    )
+
+
+def _series_doctor() -> TypeDecl:
+    """`doctor`: `prop__specialty` is its one tracked, genesis-only series.
+
+    `prop__license_number` (constant) holds an all-digit string, the one value
+    `mutate_cells @ format_dirt` changes; `prop__notes` (slice_only) holds the
+    one non-ASCII value, the one `mutate_cells @ mojibake` changes.
+    """
+    return TypeDecl(
+        name="doctor",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(
+            prop_column(
+                "prop__name",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+            prop_column(
+                "prop__license_number",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+            prop_column(
+                "prop__notes",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="slice_only",
+            ),
+            prop_column(
+                "prop__specialty",
+                "VARCHAR",
+                history_tracked=True,
+                temporal_class="tracked",
+            ),
+        ),
+    )
+
+
+def _series_oncall() -> TypeDecl:
+    """`oncall`: the zero-record owner of the old `actor.oncall` intervals."""
+    return TypeDecl(
+        name="oncall",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        capacity="units",
+        queue=_FIFO,
+        element_columns={"capacity__holders": _doctor_member("elem__note")},
+    )
+
+
+_SERIES_QUEUE = EngineKindDecl(
+    name="engine__queue",
+    role="dimension",
+    description="A wait line; declared because capacity__queue references it.",
+    columns=(),
+    element_columns={"waiters": ()},
+)
+
+
+def _series_history() -> list[dict[str, object]]:
+    """The multi-event history, with a001's capacity seeds.
+
+    a001: `name` (5 events, the last at 150, past slice_at=100), `status`
+    (2), `wait_minutes` and `temperature_c` (3 each, a NULL genesis row then
+    two ticks), and the capacity block's three seeds. One genesis-only
+    `specialty` row per doctor; d001's is the series `hard-deleted-parents`
+    orphans. Every series' latest pre-slice value equals its records cell.
+    """
+    return [
+        history_row("actor", "a001", "name", 10, "Alice-v0"),
+        history_row("actor", "a001", "name", 30, "Alice-v1"),
+        history_row("actor", "a001", "name", 60, "Alice-v2"),
+        history_row("actor", "a001", "name", 90, "Alice"),
+        history_row("actor", "a001", "name", 150, "Alice-future"),
+        history_row("actor", "a001", "status", 10, "pending"),
+        history_row("actor", "a001", "status", 40, "active"),
+        history_row("actor", "a001", "wait_minutes", 10, None),
+        history_row("actor", "a001", "wait_minutes", 20, "5"),
+        history_row("actor", "a001", "wait_minutes", 50, "12"),
+        history_row("actor", "a001", "temperature_c", 10, None),
+        history_row("actor", "a001", "temperature_c", 25, "36.5"),
+        history_row("actor", "a001", "temperature_c", 55, "37.256"),
+        history_row("actor", "a001", "capacity__units", 10, "1"),
+        history_row("actor", "a001", "capacity__allocated", 10, "0"),
+        history_row("actor", "a001", "capacity__queue", 10, None),
+        history_row("doctor", "d001", "specialty", 5, "cardiology"),
+        history_row("doctor", "d002", "specialty", 6, "radiology"),
+        history_row("doctor", "d003", "specialty", 50, "surgery"),
+    ]
+
+
+def _doctor_row(
+    record_id: str, record_index: int, created: int, values: tuple[str, str, str, str]
+) -> dict[str, object]:
+    """One listed doctor row; `values` is (name, license_number, notes, specialty)."""
+    name, license_number, notes, specialty = values
+    return {
+        **structural_row(record_id, record_index, created, created, "listed", None),
+        "prop__name": name,
+        "prop__license_number": license_number,
+        "prop__notes": notes,
+        "prop__specialty": specialty,
+    }
+
+
+def _series_records() -> dict[str, list[dict[str, object]]]:
+    """a001, and three doctors: d001 (referenced), d002 (an ordinary donor) and
+    d003 (created at 50, after every reference's write anchor and before
+    slice_at, so `mispoint_reference`'s `created_after_reference` pool is
+    non-empty)."""
+    return {
+        "records__actor": [
+            {
+                **structural_row("a001", 0, 10, 10, "listed", None),
+                **_NO_QUEUE_UNIT,
+                "prop__name": "Alice",
+                "prop__status": "active",
+                "prop__doctor_id": "d001",
+                "ref_index__doctor_id": 0,
+                "prop__actor_type": "patient",
+                "prop__wait_minutes": 12,
+                "prop__temperature_c": 37.256,
+            }
+        ],
+        "records__doctor": [
+            _doctor_row("d001", 0, 5, ("Dr. Smith", "48213", "café", "cardiology")),
+            _doctor_row("d002", 1, 6, ("Dr. Jones", "77104", "clinic", "radiology")),
+            _doctor_row("d003", 2, 50, ("Dr. Patel", "90210", "annex", "surgery")),
+        ],
+    }
+
+
+def _doctor_interval(
+    record_id: str,
+    joined: int,
+    left: int | None,
+    join_index: int,
+    slot: tuple[str, str | None],
+) -> dict[str, object]:
+    """One interval holding d001; `slot` is (element column, its value)."""
+    column, value = slot
+    return membership_row(
+        record_id,
+        joined,
+        left,
+        join_index,
+        {column: value, "member__doctor__kind": "doctor", "member__doctor__id": "d001"},
+    )
+
+
+def _oncall_intervals() -> list[dict[str, object]]:
+    """Every family-E population case, one owner each.
+
+    a002: two adjacent closed intervals with identical elements (an `overlap`
+    pair with a closed B of duration 10). a003: a closed then an open interval
+    (B's boundary reads as slice_at). a004: one closed interval of duration 5.
+    a005: one closed interval with left == joined (in no population). a007: a
+    lone open interval (in no population). a008: two rows at one instant
+    differing only in a NULL vs non-NULL `elem__note` (distinct timelines).
+    The `gap` and `left_before_join` populations are {a002's B, a004}.
+    """
+    return [
+        _doctor_interval("a002", 10, 10, 0, ("elem__note", "day")),
+        _doctor_interval("a002", 15, 25, 1, ("elem__note", "day")),
+        _doctor_interval("a003", 10, 10, 0, ("elem__note", "night")),
+        _doctor_interval("a003", 15, None, 1, ("elem__note", "night")),
+        _doctor_interval("a004", 10, 15, 0, ("elem__note", "single")),
+        _doctor_interval("a005", 10, 10, 0, ("elem__note", "zero")),
+        _doctor_interval("a007", 50, None, 0, ("elem__note", "lone")),
+        _doctor_interval("a008", 40, 40, 0, ("elem__note", None)),
+        _doctor_interval("a008", 40, 40, 1, ("elem__note", "present")),
+    ]
+
+
+def _series_extra() -> dict[str, object]:
+    """runtime, the `alice` pin on a001 and actor's two closed domains."""
+    return {
+        "runtime": {
+            "timezone": "UTC",
+            "start_datetime": "2024-01-01T00:00:00+00:00",
+        },
+        "pinned_ids": {"actor": {"alice": "a001"}},
+        "enum_domains": {
+            "actor": {
+                "status": enum_options("active", "discharged", "pending"),
+                "actor_type": enum_options(*_ACTOR_TYPES),
+            },
+        },
+    }
+
+
+def _write_series(dest: Path, *, with_oncall: bool) -> None:
+    """Write the history_series emit, with the oncall intervals when asked."""
     dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    actor_columns = _history_series_actor_columns()
-    doctor_columns = _history_series_doctor_columns()
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", actor_columns))
-    conn.execute(_create_table_ddl("records__doctor", doctor_columns))
-    conn.execute(
-        _create_table_ddl("membership__actor__appointments", _MEMBERSHIP_COLUMNS)
+    types = [_series_actor(), _series_doctor()]
+    rows: dict[str, list[dict[str, object]]] = {
+        "history": _series_history(),
+        **_series_records(),
+        "membership__actor__capacity__holders": [
+            _doctor_interval("a001", 10, None, 0, ("elem__slot", "morning"))
+        ],
+    }
+    if with_oncall:
+        types.append(_series_oncall())
+        rows["membership__oncall__capacity__holders"] = _oncall_intervals()
+    write_emit(
+        dest,
+        types=types,
+        engine_kinds=(_SERIES_QUEUE,),
+        rows=rows,
+        branches=_SPANNING_TRUNK,
+        extra=_series_extra(),
     )
 
-    history_rows = _populate_history_series(conn)
-    actor_rows = _populate_records_actor_history_series(conn)
-    doctor_rows = _populate_records_doctor_history_series(conn)
-    membership_rows = _populate_membership(conn)
-    conn.close()
 
-    tables = _spanning_tables(
-        history_rows,
-        actor_rows,
-        doctor_rows,
-        membership_rows,
-        actor_columns=actor_columns,
-        doctor_columns=doctor_columns,
-    )
-    extra = _base_extra()
-    enum_domains = extra["enum_domains"]
-    assert isinstance(enum_domains, dict)
-    actor_domains = enum_domains["actor"]
-    assert isinstance(actor_domains, dict)
-    actor_domains["actor_type"] = enum_options("nurse", "patient")
-    write_emit(dest, tables=tables, branches=_SPANNING_BRANCHES, extra=extra)
+def build_history_series(dest: Path) -> None:
+    """Build the conformant emit whose history carries multi-event series.
+
+    At least two series with >= 2 events, one with >= 4 (a real freeze-cut
+    range), distinct ticks within each series, one event past slice_at=100
+    (the C6 pre-slice gate), two numeric tracked series, one genesis-only
+    series per doctor, and every tracked records cell equal to its series'
+    latest pre-slice value. The mapping from the pre-format-15 scenario is
+    the section comment above.
+
+    Args:
+        dest: The emit directory; created when absent.
+    """
+    _write_series(dest, with_oncall=False)
 
 
 def build_membership_intervals(dest: Path) -> None:
-    """Build a spanning-shaped emit whose membership carries
-    interval-rich member timelines.
+    """Build build_history_series' emit plus the interval-rich oncall holders.
 
-    Identical history, records__actor, records__doctor,
-    membership__actor__appointments rows, branches (slice_at=100), pins,
-    and enum_domains to build_history_series, plus one new
-    membership-category table `membership__actor__oncall` (owner kind
-    actor; a `member__doctor__kind` / `member__doctor__id` reference pair
-    into records__doctor; at least one nullable elem__ VARCHAR column)
-    whose rows cover every family-E population case:
+    `membership__oncall__capacity__holders` (owner type `oncall`, no records
+    rows, as before) carries a `member__doctor__*` pair into records__doctor
+    and a nullable `elem__note`; its rows cover every family-E population
+    case (`_oncall_intervals`). Every timing value <= slice_at, and the emit
+    is conformant.
 
-    - one member timeline with two adjacent closed intervals (a re-joining
-      member, identical element values) whose successor's duration >= 2 --
-      an `overlap` pair with a closed B;
-    - one member timeline with a closed interval then an open interval --
-      an `overlap` pair whose B boundary reads as slice_at;
-    - one single-interval timeline, closed, duration >= 2 -- in the `gap`
-      and `left_before_join` populations;
-    - one single-interval timeline, closed, left == joined -- filtered from
-      every mode's population (duration < 2, no strict inversion source);
-    - one lone open interval -- in no mode's population;
-    - two single-row timelines identical except a NULL vs non-NULL elem
-      value -- distinct timelines (NULL groups with NULL, not across);
-
-    every non-NULL timing value <= slice_at, and the emit is
-    conformant (the corrupter's source precondition).
-
-    `build_history_series` is not modified -- its consuming suites keep
-    their exact fixture.
+    Args:
+        dest: The emit directory; created when absent.
     """
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    actor_columns = _history_series_actor_columns()
-    doctor_columns = _history_series_doctor_columns()
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", actor_columns))
-    conn.execute(_create_table_ddl("records__doctor", doctor_columns))
-    conn.execute(
-        _create_table_ddl("membership__actor__appointments", _MEMBERSHIP_COLUMNS)
-    )
-    conn.execute(_create_table_ddl("membership__actor__oncall", _ONCALL_COLUMNS))
-
-    history_rows = _populate_history_series(conn)
-    actor_rows = _populate_records_actor_history_series(conn)
-    doctor_rows = _populate_records_doctor_history_series(conn)
-    membership_rows = _populate_membership(conn)
-    oncall_rows = _populate_oncall(conn)
-    conn.close()
-
-    tables = _spanning_tables(
-        history_rows,
-        actor_rows,
-        doctor_rows,
-        membership_rows,
-        actor_columns=actor_columns,
-        doctor_columns=doctor_columns,
-    )
-    tables.append(
-        _table_spec(
-            "membership__actor__oncall",
-            "membership",
-            _ONCALL_COLUMNS,
-            oncall_rows,
-            record_kind="actor",
-            property_name="oncall",
-        )
-    )
-    extra = _base_extra()
-    enum_domains = extra["enum_domains"]
-    assert isinstance(enum_domains, dict)
-    actor_domains = enum_domains["actor"]
-    assert isinstance(actor_domains, dict)
-    actor_domains["actor_type"] = enum_options("nurse", "patient")
-    write_emit(dest, tables=tables, branches=_SPANNING_BRANCHES, extra=extra)
+    _write_series(dest, with_oncall=True)
 
 
 def build_all_fixtures(root: Path) -> dict[str, Path]:

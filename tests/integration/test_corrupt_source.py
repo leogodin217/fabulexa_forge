@@ -59,6 +59,7 @@ def test_corrupt_then_source_export_surfaces_declared_defect(tmp_path: Path) -> 
     """A source export over a corrupted emit succeeds; the declared defect (a
     nulled `records__doctor.prop__name` cell) is observable in the dump."""
     source_dir = tmp_path / "source"
+    source_dir.mkdir()
     build_spanning(source_dir)
 
     corrupt_dir = tmp_path / "corrupted"

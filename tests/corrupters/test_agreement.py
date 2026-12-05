@@ -333,6 +333,7 @@ def _run_and_agreement_sets(
         operation can declare it (see `failing_checks_in_manifest_vocabulary`).
     """
     emit_dir = tmp_path / "source"
+    emit_dir.mkdir()
     build_fixture(emit_dir)
     out_dir = tmp_path / "out"
 
