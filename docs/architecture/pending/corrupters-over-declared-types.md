@@ -344,8 +344,11 @@ composition the corrupter tests already exercise, plus three composed configs (t
 canonical-order, healing and cross-operation composition cases the corrupter tests
 exercise), it
 captures `run.duckdb`'s content in canonical order, `base.json` and `defects.json`. A
-config whose test is ledgered as failing today has no pre-change output to capture; it
-gains its expectation when its operation's phase moves it (Decision 20). After
+config whose target today's locator refuses (a membership table or an engine kind) is
+captured at the apply level instead: the tables the operation replaced and its outcome,
+before the manifest; sprint 2 turns those into run-level goldens. A config whose test is
+ledgered as failing for another reason gains its expectation when its operation's phase
+moves it (Decision 20). After
 the change, all three are byte-identical. The vocabulary change (Decision 7) lands in a
 later sprint, which updates the goldens only where it names the difference.
 
@@ -1414,6 +1417,15 @@ and stays with it.
 | 4 | `structural-breaks-downstream` | the writer's `forge_corruption` entry and the reader's `Sidecar.forge_corruption`; dimensional, source, streaming and base resolving a column a marked bundle lacks per Decision 25 with the notice, the per-column-map row and the omitted-output cascade included; tests on the spanning fixture's four drifts and an author-column drift (each mode's clean-world config and its own `init` proposal), an incremental drip equal to its one-shot, and the same configs on the unmarked copies raising as today | full `make check` (it changes the reader and three exporters) |
 | 5 | `fold-bed-world-recipes` | the fold (Decision 19, the repeated-rows ordinal) and source's ordinal-partitioned event log (Decision 27), identical-output tests on conformant emits first; the bed world's extensions with the named expectation changes; the 27 recipes and their expectations; the skill; the real-emit kit, self-tested on synthetic emits | full `make check` (the fold and the bed world are shared surfaces) |
 
+The cut (`docs/sprints/corrupters-over-declared-types-cut.md`) keeps this order and
+moves four things, each a cut decision: the `cli` and `integration` entries clear in
+sprint 1 (they pass on today's code once re-pointed); sprint 2 moves all twelve
+operations to drafts, since one return protocol cannot be half-moved without an
+adapter, so sprint 3 keeps only the reference, timeline and interval semantics; `row_census`
+moves to sprint 4 with the writer's marker; sprint 1 measures its own operations on
+security-logs once. The cut's claim and ledger tables supersede this table's and the
+claims-by-sprint table's allocation.
+
 Sprint 1 has no dependency on the vocabulary, so it can start as soon as the doc is
 accepted. Sprint 4 depends only on sprint 2 (C12 is declarable there). It could run
 before sprint 3.
@@ -2338,7 +2350,10 @@ Every rule above that a test or the real-emit check can decide.
     no notice.
 
 **Claims by sprint.** Claims needing real data are decided by the real-emit check items
-named; every other claim by a synthetic-fixture test in its sprint.
+named; every other claim by a synthetic-fixture test in its sprint. The cut's claim
+table supersedes this one (Decision 23): claims 9, 13 and 14 move to sprint 2 and 36 to
+sprint 4, and claim 5 in sprint 1 covers the C6, C11 and C13 mirrors (the C16 predicate
+is a sidecar lookup that issues no statement).
 
 | Sprint | Claims | Real-emit items |
 |---|---|---|

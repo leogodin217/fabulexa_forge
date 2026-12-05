@@ -1,0 +1,104 @@
+sprint: corrupt-at-scale
+parent_branch: base-format-15
+baseline_sha: 0ccbc8f6f2615871c47f0a80bb16ff2c60c0906d
+started: 2026-12-05
+current_phase: 1
+capabilities:
+  - reader: [connect_configured (any DuckDB database under the emit connection's settings, own spill subdirectory)]
+  - corrupters: [one working connection per run, positional pooled units, set-based C6/C11/C13 and presence mirrors, writer output under the reader's settings]
+gates:
+  # Tiered (RULES v2 § Gates). This list is the common per-phase floor (the corrupter
+  # suites, shuffled). Each phase's own gate (phases.<N>.gate) adds to it. Phase 2
+  # changes a shared surface (the reader) and takes the full make check through the
+  # gate script. The sprint-end ledger check is the full make check once on the final
+  # committed tree (spec § Sprint end).
+  tests:
+    - "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py -q"
+phases:
+  1:
+    status: pending
+    name: "Goldens, the ratio test and the rebuilt engine-path tests"
+    demo: "docs/sprints/corrupt-at-scale/demos/phase_1_goldens.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py -q  # ~3 min"
+    steps:
+      - kind: author
+        summary: "Golden cases on history_series, the bed world and both spanning fixtures: run level (run.duckdb canonical content, base.json, defects.json) where the locator accepts the tables, apply level (replaced tables + OperationOutcome) on membership and engine-kind targets; captured from today's code under tests/corrupters/golden/ and compared with assert_matches_golden_dir"
+        files:
+          - "tests/corrupters/_golden_cases.py"
+          - "tests/corrupters/test_golden_output.py"
+      - kind: author
+        summary: "The ratio test (claim 2): 50,000-row history, drop_events count 10 vs 1000, each arm in a subprocess, the large arm under a timeout of 4x the small; add its id to tests/port_ledger.yaml under corrupters"
+        files:
+          - "tests/corrupters/test_scale.py"
+      - kind: migrate
+        tactic: fan-out
+        change: "Triage causes 2-3: re-point the ledgered tests to build_history_series (engine 7, cli 2, integration 1) and rename the 4 refuses_non_conformant_source variants to today's (c4_history_column_type, a c5_ variant, c7_fixed_pair_partial, c2_phantom_column or another schema-mismatch variant). Leave the 11 engine tests that stop at the locator. Do not edit tests/port_ledger.yaml; verify with --runxfail."
+        files:
+          - "tests/corrupters/test_engine.py"
+          - "tests/test_cli_corrupt.py"
+          - "tests/integration/test_corrupt_source.py"
+      - kind: author
+        summary: "Remove the 14 now-passing entries (corrupters 11, cli 2, integration 1) from the port ledger and confirm each passes without --runxfail"
+        files:
+          - "tests/port_ledger.yaml"
+  2:
+    status: pending
+    name: "The configured connection and the working connection"
+    demo: "docs/sprints/corrupt-at-scale/demos/phase_2_working_connection.py"
+    gate: "~/.claude/handoffs/control2/gate make check  # shared surface: the reader; ~11 min"
+    steps:
+      - kind: source
+        summary: "Shared settings builder + connect_configured (per-connection spill subdirectory removed at exit) in reader/emit.py, exported; CorruptState opens its working connection in __post_init__, register_relation, close; corrupt_emit closes it; selection, _impact populations, _mutations and schema_drift casts, the writer's sort on the working connection; write_base_emit opens run.duckdb with connect_configured; for-fold note"
+      - kind: source
+        summary: "Thread the state into derive_row_weights, series_timeline and sentinel_cast_cache at every operation call site (11 operation files); no other edit"
+      - kind: author
+        summary: "connect_configured tests; claim 3 (every connection a corrupt run opens reports the reader's settings, THREADS=2 reaches working and output connections, no duckdb.connect under corrupters, relation names never collide)"
+        files:
+          - "tests/reader/test_connect_configured.py"
+          - "tests/corrupters/test_working_connection.py"
+  3:
+    status: pending
+    name: "Pooled units by position"
+    demo: "docs/sprints/corrupt-at-scale/demos/phase_3_positional_units.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py -q  # ~3.5 min"
+    steps:
+      - kind: source
+        summary: "Arrow physical indices, PooledCells/PooledRows/PooledSeries, current_value over population + this pass's writes, weighted draw's bounded heap; cell operations null_cells, mutate_cells, dangle_reference, mispoint_reference"
+      - kind: source
+        summary: "Positional units in duplicate_rows, delete_rows, insert_rows, drop_events, freeze_series, shift_sim_time, distort_intervals, schema_drift"
+      - kind: author
+        summary: "Claim 4 tracemalloc ratio (each operation but schema_drift, count 1, 20k vs 200k, under 1.5x; confirm it fails on the phase-2 commit); pool equivalence and weighted-draw results against the old forms"
+        files:
+          - "tests/corrupters/test_scale.py"
+          - "tests/corrupters/operations/test_pools.py"
+  4:
+    status: pending
+    name: "Set-based mirrors for the history operations"
+    demo: "docs/sprints/corrupt-at-scale/demos/phase_4_history_mirrors.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py -q  # ~3.5 min"
+    steps:
+      - kind: source
+        summary: "corrupters/mirrors.py (series_anchors, round_trip_failures, series_present, genesis_missing, properties_missing_genesis, c11_converse_broken, series_timelines); drop_events, delete_rows, freeze_series, shift_sim_time call each once per operation, rule tables unchanged"
+      - kind: author
+        summary: "test_mirrors.py: decision cases per mirror, each equal to the old per-defect function on the same keys; claim 5 statement counts 1 vs 1000 keys via a recording proxy; remove the ratio test's ledger entry"
+        files:
+          - "tests/corrupters/test_mirrors.py"
+          - "tests/port_ledger.yaml"
+  5:
+    status: pending
+    name: "Mirrors for the cell and row operations; the per-defect scanners deleted"
+    demo: "docs/sprints/corrupt-at-scale/demos/phase_5_cell_row_mirrors.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py -q  # ~3.5 min"
+    steps:
+      - kind: source
+        summary: "null_cells, mutate_cells, duplicate_rows, dangle_reference, mispoint_reference, insert_rows, schema_drift on the mirrors; delete the per-defect scanners from _impact.py"
+      - kind: author
+        summary: "test_impact.py's scanner tests moved to test_mirrors.py against the replacing mirrors (same keys, same verdicts); per-operation statement count equal at count 1 and rate 1.0"
+        files:
+          - "tests/corrupters/operations/test_impact.py"
+          - "tests/corrupters/test_mirrors.py"
+  6:
+    status: pending
+    name: "Measured on security-logs"
+    demo: "docs/sprints/corrupt-at-scale/demos/phase_6_real_emit.py"
+    gate: "kit selftest (3 mutants killed) -> drop_1pct, count50, every_op_1pct once each via ~/.claude/handoffs/control2/gate --exclusive -> compare count50 with ~/.cache/forge-control/doc6-triage/seclogs/corrupted  # no src change"
