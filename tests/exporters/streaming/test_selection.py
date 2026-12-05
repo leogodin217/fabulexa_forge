@@ -2,15 +2,19 @@
 mode-neutral selection spine (`exporters.selection_spine`,
 `exporters.streaming.selection`).
 
-Materialized against one shared `engine__gizmo` emit, owning an
-`assignment` membership table, exercised through `iter_stream_events` /
-`stream_export`. Covers the gate matrix (`StreamWhere*`), kind-stream and
-membership-stream selection behavior, the declared-but-empty topic, and the
-out-of-domain-value notice.
+Each `where` key is a base column name of the subject kind's records table
+(the owner kind's on a membership stream): `prop__<p>`, `origin`,
+`origin_number` or `ref_kind__<p>` (the doc, Decision 13). The gate matrix,
+kind- and membership-stream behaviour, the declared-but-empty topic and the
+out-of-domain notice wording run on one shared `engine__gizmo` emit owning an
+`assignment` membership table; claims 24-26 (the key forms, their refusals
+and their notices) run on the spanning fixture (`_support.spanning`). Every
+emit is written through `write_emit`.
 """
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -24,6 +28,7 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
+from _support.spanning import write_spanning
 
 from fabulexa_forge.config.models import KindStream, MembershipStream, StreamConfig
 from fabulexa_forge.errors import (
@@ -32,12 +37,15 @@ from fabulexa_forge.errors import (
     StreamWhereValueUncastable,
 )
 from fabulexa_forge.exporters.streaming.driver import stream_export
-from fabulexa_forge.exporters.streaming.engine import iter_stream_events
-from fabulexa_forge.exporters.streaming.types import StreamEvent
 from fabulexa_forge.reader.emit import open_emit
+
+from ._helpers import collect_events
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from fabulexa_forge.config.models import PredicateValue
+    from fabulexa_forge.exporters.streaming.types import StreamEvent
 
 #: The selection subject: an engine kind, so it can own the `assignment`
 #: membership collection with its own element fields.
@@ -165,7 +173,7 @@ def _assignment_row(
 
 
 # Every elem__region is a deliberate "SHADOW*" value distinct from its owner's
-# prop__region, so a `where: {region: ...}` on the membership stream can only
+# prop__region, so a `where: {prop__region: ...}` on the membership stream can only
 # be satisfied by resolving the key against the owner property, never the
 # element field.
 _ASSIGNMENT_ROWS: list[dict[str, object]] = [
@@ -226,7 +234,7 @@ def _build_default_gizmo_emit(tmp_path: Path) -> Path:
 def _kind_stream(
     name: str,
     properties: list[str],
-    where: dict[str, object] | None = None,
+    where: dict[str, PredicateValue] | None = None,
 ) -> KindStream:
     """Build one KindStream over kind 'gizmo'."""
     return KindStream(name=name, kind=_GIZMO, properties=properties, where=where)
@@ -239,7 +247,7 @@ def _state_changes_config(streams: list[KindStream]) -> StreamConfig:
 def _membership_stream(
     name: str,
     fields: list[str],
-    where: dict[str, object] | None = None,
+    where: dict[str, PredicateValue] | None = None,
 ) -> MembershipStream:
     """Build one MembershipStream over gizmo's 'assignment' membership table."""
     return MembershipStream(
@@ -260,8 +268,28 @@ def _record_ids(events: list[StreamEvent]) -> frozenset[str]:
 
 
 def _iter_events(emit_dir: Path, config: StreamConfig) -> list[StreamEvent]:
-    with open_emit(emit_dir) as emit:
-        return list(iter_stream_events(emit, config, None, discard_notice_sink))
+    return collect_events(emit_dir, config, discard_notice_sink)
+
+
+def _unresolved_message(stream: str, key: str, kind: str) -> str:
+    """The doc's `StreamWhereColumnUnresolved` message, as a regex."""
+    return re.escape(
+        f"stream '{stream}': where key '{key}' is not a records column of kind"
+        f" '{kind}' that row selection can read"
+    )
+
+
+def _not_constant_message(stream: str, key: str, temporal_class: str) -> str:
+    """The doc's `StreamWhereNotConstant` message, as a regex."""
+    return re.escape(
+        f"stream '{stream}': where key '{key}' is not creation-constant"
+        f" ({temporal_class})"
+    )
+
+
+def _first_containing(messages: list[str], *fragments: str) -> str:
+    """The first message carrying every fragment."""
+    return next(m for m in messages if all(fragment in m for fragment in fragments))
 
 
 # ---------------------------------------------------------------------------
@@ -270,79 +298,114 @@ def _iter_events(emit_dir: Path, config: StreamConfig) -> list[StreamEvent]:
 
 
 class TestGateMatrix:
-    """The `where` constant-column gate (design doc § Row selection table),
-    each refusal message leading with `stream '{name}'`."""
+    """The `where` key gate (the doc's § Validation Rules), each refusal
+    message leading with `stream '{name}'`."""
 
-    def test_constant_class_key_accepted(self, tmp_path: Path) -> None:
-        """A constant-class payload property resolves without error."""
+    def test_constant_prop_column_key_accepted(self, tmp_path: Path) -> None:
+        """A constant-class `prop__<p>` key resolves without error."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
-            [_kind_stream("region_stream", ["region"], where={"region": "emea"})]
+            [_kind_stream("region_stream", ["region"], where={"prop__region": "emea"})]
         )
         events = _iter_events(emit_dir, config)
         assert _record_ids(events) == {"r1", "r4"}
 
-    def test_tracked_property_refused(self, tmp_path: Path) -> None:
-        """A tracked-class `where` key raises StreamWhereNotConstant."""
+    def test_bare_property_name_refused(self, tmp_path: Path) -> None:
+        """Decision 13 inverts the bare-key grammar: `region` (the property
+        name, not its column) raises StreamWhereColumnUnresolved."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
-            [_kind_stream("tracked_stream", [], where={"status": "a"})]
+            [_kind_stream("bare_stream", [], where={"region": "emea"})]
         )
-        with pytest.raises(StreamWhereNotConstant, match="stream 'tracked_stream'"):
+        with pytest.raises(
+            StreamWhereColumnUnresolved,
+            match=_unresolved_message("bare_stream", "region", _GIZMO),
+        ):
+            _iter_events(emit_dir, config)
+
+    def test_tracked_property_refused(self, tmp_path: Path) -> None:
+        """A tracked-class `prop__<p>` key raises StreamWhereNotConstant."""
+        emit_dir = _build_default_gizmo_emit(tmp_path)
+        config = _state_changes_config(
+            [_kind_stream("tracked_stream", [], where={"prop__status": "a"})]
+        )
+        with pytest.raises(
+            StreamWhereNotConstant,
+            match=_not_constant_message("tracked_stream", "prop__status", "tracked"),
+        ):
             _iter_events(emit_dir, config)
 
     def test_slice_only_property_refused(self, tmp_path: Path) -> None:
-        """A slice_only `where` key raises StreamWhereNotConstant."""
+        """A slice_only `prop__<p>` key raises StreamWhereNotConstant."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
-            [_kind_stream("legacy_stream", [], where={"legacy": "x"})]
+            [_kind_stream("legacy_stream", [], where={"prop__legacy": "x"})]
         )
-        with pytest.raises(StreamWhereNotConstant, match="stream 'legacy_stream'"):
+        with pytest.raises(
+            StreamWhereNotConstant,
+            match=_not_constant_message("legacy_stream", "prop__legacy", "slice_only"),
+        ):
             _iter_events(emit_dir, config)
 
-    def test_structural_column_unresolvable(self, tmp_path: Path) -> None:
-        """A structural (non-prop__) column name raises
+    @pytest.mark.parametrize(
+        "key", ["created_sim_time", "record_index", "ref_index__depot_id", "active"]
+    )
+    def test_structural_column_unresolvable(self, tmp_path: Path, key: str) -> None:
+        """A structural or identity column of the records table is not a key:
         StreamWhereColumnUnresolved."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
-            [_kind_stream("structural_stream", [], where={"created_sim_time": "0"})]
+            [_kind_stream("structural_stream", [], where={key: "0"})]
         )
-        with pytest.raises(StreamWhereColumnUnresolved):
+        with pytest.raises(
+            StreamWhereColumnUnresolved,
+            match=_unresolved_message("structural_stream", key, _GIZMO),
+        ):
             _iter_events(emit_dir, config)
 
     def test_unknown_name_unresolvable(self, tmp_path: Path) -> None:
-        """An unknown column name raises StreamWhereColumnUnresolved."""
+        """A `prop__` name the records table does not carry raises
+        StreamWhereColumnUnresolved."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
-            [_kind_stream("bogus_stream", [], where={"bogus": "x"})]
+            [_kind_stream("bogus_stream", [], where={"prop__bogus": "x"})]
         )
-        with pytest.raises(StreamWhereColumnUnresolved):
+        with pytest.raises(
+            StreamWhereColumnUnresolved,
+            match=_unresolved_message("bogus_stream", "prop__bogus", _GIZMO),
+        ):
             _iter_events(emit_dir, config)
 
-    def test_membership_element_field_unresolvable(self, tmp_path: Path) -> None:
-        """A `where` key naming a membership element field (not an owner
-        property) raises StreamWhereColumnUnresolved."""
+    @pytest.mark.parametrize("key", ["shift", "elem__shift"])
+    def test_membership_element_field_unresolvable(
+        self, tmp_path: Path, key: str
+    ) -> None:
+        """A `where` key naming a membership element field, bare or as its
+        `elem__` column (not an owner records column), raises
+        StreamWhereColumnUnresolved naming the owner kind."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _membership_events_config(
-            [_membership_stream("shift_stream", ["shift"], where={"shift": "morning"})]
+            [_membership_stream("shift_stream", ["shift"], where={key: "morning"})]
         )
-        with pytest.raises(StreamWhereColumnUnresolved, match="stream 'shift_stream'"):
+        with pytest.raises(
+            StreamWhereColumnUnresolved,
+            match=_unresolved_message("shift_stream", key, _GIZMO),
+        ):
             _iter_events(emit_dir, config)
 
     def test_uncastable_value_refused_before_any_fold(self, tmp_path: Path) -> None:
         """An uncastable `where` value raises StreamWhereValueUncastable,
-        before any fold materializes (a discarding notice sink still
+        before any fold materializes (a recording notice sink still
         receives nothing)."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
-            [_kind_stream("priority_stream", [], where={"priority": "abc"})]
+            [_kind_stream("priority_stream", [], where={"prop__priority": "abc"})]
         )
         sink = RecordingNoticeSink()
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(
-                StreamWhereValueUncastable, match="stream 'priority_stream'"
-            ):
-                list(iter_stream_events(emit, config, None, sink))
+        with pytest.raises(
+            StreamWhereValueUncastable, match="stream 'priority_stream'"
+        ):
+            collect_events(emit_dir, config, sink)
         assert sink.notices == []
 
 
@@ -359,23 +422,23 @@ class TestKindStreamWhere:
         self, tmp_path: Path
     ) -> None:
         """r4 (region=emea) has a 'c', a 'u' and a 'd'; excluding it via
-        `where: {region: apac}` drops all three, and seq stays 1-based and
-        gap-free over the survivors."""
+        `where: {prop__region: apac}` drops all three, and seq stays 1-based
+        and gap-free over the survivors."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
-            [_kind_stream("apac_stream", ["status"], where={"region": "apac"})]
+            [_kind_stream("apac_stream", ["status"], where={"prop__region": "apac"})]
         )
         events = _iter_events(emit_dir, config)
         assert _record_ids(events) == {"r2", "r3"}
         assert [e.seq for e in events] == list(range(1, len(events) + 1))
 
     def test_predicated_property_need_not_be_projected(self, tmp_path: Path) -> None:
-        """`where` reads the subject relation, not the projection — `region`
-        selects rows even when only `status` is projected, and the
-        after-image never carries `region`."""
+        """`where` reads the subject relation, not the projection —
+        `prop__region` selects rows even when only `status` is projected, and
+        the after-image never carries `region`."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
-            [_kind_stream("status_only", ["status"], where={"region": "emea"})]
+            [_kind_stream("status_only", ["status"], where={"prop__region": "emea"})]
         )
         events = _iter_events(emit_dir, config)
         assert _record_ids(events) == {"r1", "r4"}
@@ -390,22 +453,26 @@ class TestKindStreamWhere:
         over base-layer record ids (r1 and r3 both carry depot_id='dep-1')."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
-            [_kind_stream("depot_stream", [], where={"depot_id": "dep-1"})]
+            [_kind_stream("depot_stream", [], where={"prop__depot_id": "dep-1"})]
         )
         events = _iter_events(emit_dir, config)
         assert _record_ids(events) == {"r1", "r3"}
 
     def test_null_never_satisfies(self, tmp_path: Path) -> None:
         """r5's region is NULL; it is selected by neither branch of a
-        `where` on `region`."""
+        `where` on `prop__region`."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         emea_events = _iter_events(
             emit_dir,
-            _state_changes_config([_kind_stream("emea", [], where={"region": "emea"})]),
+            _state_changes_config(
+                [_kind_stream("emea", [], where={"prop__region": "emea"})]
+            ),
         )
         apac_events = _iter_events(
             emit_dir,
-            _state_changes_config([_kind_stream("apac", [], where={"region": "apac"})]),
+            _state_changes_config(
+                [_kind_stream("apac", [], where={"prop__region": "apac"})]
+            ),
         )
         assert "r5" not in _record_ids(emea_events)
         assert "r5" not in _record_ids(apac_events)
@@ -416,8 +483,8 @@ class TestKindStreamWhere:
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
             [
-                _kind_stream("emea_feed", [], where={"region": "emea"}),
-                _kind_stream("apac_feed", [], where={"region": "apac"}),
+                _kind_stream("emea_feed", [], where={"prop__region": "emea"}),
+                _kind_stream("apac_feed", [], where={"prop__region": "apac"}),
             ]
         )
         events = _iter_events(emit_dir, config)
@@ -441,7 +508,7 @@ class TestMembershipStreamWhere:
     def test_where_alone(self, tmp_path: Path) -> None:
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _membership_events_config(
-            [_membership_stream("emea_ward", [], where={"region": "emea"})]
+            [_membership_stream("emea_ward", [], where={"prop__region": "emea"})]
         )
         events = _iter_events(emit_dir, config)
         assert _record_ids(events) == {"r1"}
@@ -453,23 +520,27 @@ class TestMembershipStreamWhere:
         drops both events, not just one."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _membership_events_config(
-            [_membership_stream("emea_ward", [], where={"region": "emea"})]
+            [_membership_stream("emea_ward", [], where={"prop__region": "emea"})]
         )
         events = _iter_events(emit_dir, config)
         assert "r3" not in _record_ids(events)
         assert [e.op for e in events if e.record_id == "r1"] == ["join"]
 
-    def test_owner_property_shadowing_element_field_resolves_to_owner(
+    def test_owner_column_selects_while_element_field_projects(
         self, tmp_path: Path
     ) -> None:
-        """`where: {region: emea}` selects by the OWNER's prop__region
+        """`where: {prop__region: emea}` selects by the OWNER's prop__region
         (r1's real region is 'emea'); the after-image's projected `region`
         field is r1's elem__region value ('SHADOW1'), distinct from the
-        selecting value — proving selection reads the owner, projection
-        reads the element."""
+        selecting value — selection reads the owner, projection reads the
+        element."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _membership_events_config(
-            [_membership_stream("shadow_ward", ["region"], where={"region": "emea"})]
+            [
+                _membership_stream(
+                    "shadow_ward", ["region"], where={"prop__region": "emea"}
+                )
+            ]
         )
         events = _iter_events(emit_dir, config)
         assert _record_ids(events) == {"r1"}
@@ -490,7 +561,7 @@ class TestZeroMatchSelection:
     def test_declared_but_empty_topic_at_exit_zero(self, tmp_path: Path) -> None:
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
-            [_kind_stream("no_site", [], where={"site": "nowhere"})]
+            [_kind_stream("no_site", [], where={"prop__site": "nowhere"})]
         )
         out_dir = tmp_path / "out"
         out_dir.mkdir()
@@ -517,24 +588,23 @@ class TestOutOfDomainNotices:
         config = _state_changes_config(
             [
                 _kind_stream(
-                    "wholly", [], where={"region": "namer"}
+                    "wholly", [], where={"prop__region": "namer"}
                 ),  # every element outside the domain
                 _kind_stream(
-                    "partial", [], where={"region": ["emea", "namer"]}
+                    "partial", [], where={"prop__region": ["emea", "namer"]}
                 ),  # 'emea' inside the domain, 'namer' outside
             ]
         )
         sink = RecordingNoticeSink()
-        with open_emit(emit_dir) as emit:
-            events = list(iter_stream_events(emit, config, None, sink))
+        events = collect_events(emit_dir, config, sink)
 
         assert all(n.code == "predicate-value-outside-domain" for n in sink.notices)
         assert all("outside the declared domain" in n.message for n in sink.notices)
-        wholly_msg = next(
-            n.message for n in sink.notices if "stream 'wholly'" in n.message
+        wholly_msg = _first_containing(
+            [n.message for n in sink.notices], "stream 'wholly'"
         )
-        partial_msg = next(
-            n.message for n in sink.notices if "stream 'partial'" in n.message
+        partial_msg = _first_containing(
+            [n.message for n in sink.notices], "stream 'partial'"
         )
         assert "the topic will be empty" in wholly_msg
         assert "it contributes no events" in partial_msg
@@ -553,31 +623,27 @@ class TestOutOfDomainNotices:
                 _kind_stream(
                     "s_first",
                     [],
-                    where={"region": ["namer_a", "namer_b"], "priority": ["999"]},
+                    where={
+                        "prop__region": ["namer_a", "namer_b"],
+                        "prop__priority": ["999"],
+                    },
                 ),
-                _kind_stream("s_second", [], where={"region": ["emea", "namer_c"]}),
+                _kind_stream(
+                    "s_second", [], where={"prop__region": ["emea", "namer_c"]}
+                ),
             ]
         )
         sink = RecordingNoticeSink()
-        with open_emit(emit_dir) as emit:
-            list(iter_stream_events(emit, config, None, sink))
+        collect_events(emit_dir, config, sink)
 
-        elements_in_order = [n.message for n in sink.notices]
-
-        def _contains(*fragments: str) -> str:
-            return next(
-                m
-                for m in elements_in_order
-                if all(fragment in m for fragment in fragments)
-            )
-
+        messages = [n.message for n in sink.notices]
         expected_order = [
-            _contains("s_first", "region", "namer_a"),
-            _contains("s_first", "region", "namer_b"),
-            _contains("s_first", "priority", "999"),
-            _contains("s_second", "region", "namer_c"),
+            _first_containing(messages, "s_first", "prop__region", "namer_a"),
+            _first_containing(messages, "s_first", "prop__region", "namer_b"),
+            _first_containing(messages, "s_first", "prop__priority", "999"),
+            _first_containing(messages, "s_second", "prop__region", "namer_c"),
         ]
-        assert elements_in_order == expected_order
+        assert messages == expected_order
 
 
 # ---------------------------------------------------------------------------
@@ -623,12 +689,207 @@ class TestWhereWithoutEnumDomains:
                     name="emea_widgets",
                     kind="widget",
                     properties=[],
-                    where={"region": "emea"},
+                    where={"prop__region": "emea"},
                 )
             ],
         )
         sink = RecordingNoticeSink()
-        with open_emit(emit_dir) as emit:
-            events = list(iter_stream_events(emit, config, None, sink))
+        events = collect_events(emit_dir, config, sink)
         assert _record_ids(events) == {"w1"}
         assert sink.notices == []
+
+
+# ---------------------------------------------------------------------------
+# Claims 24-26 on the spanning fixture
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def spanning(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The positive spanning fixture, written once for the module."""
+    dest = tmp_path_factory.mktemp("spanning")
+    write_spanning(dest, None)
+    return dest
+
+
+def _spanning_kind_config(kind: str, where: dict[str, PredicateValue]) -> StreamConfig:
+    """One state-changes stream named `selected` over `kind`, filtered by
+    `where`."""
+    return StreamConfig(
+        content="state-changes",
+        streams=[KindStream(name="selected", kind=kind, properties=[], where=where)],
+    )
+
+
+def _holders_config(where: dict[str, PredicateValue]) -> StreamConfig:
+    """One membership-events stream named `selected` over
+    `courier.capacity__holders`, filtered on its owner by `where`."""
+    return StreamConfig(
+        content="membership-events",
+        streams=[
+            MembershipStream(
+                name="selected",
+                membership={"kind": "courier", "property": "capacity__holders"},
+                fields=["holder"],
+                where=where,
+            )
+        ],
+    )
+
+
+class TestSpanningKeyForms:
+    """Claim 24: each base-column key form selects exactly the satisfying
+    records' events, on a kind stream and on a membership stream's owner."""
+
+    @pytest.mark.parametrize(
+        ("kind", "where", "selected"),
+        [
+            ("customer", {"prop__segment": "retail"}, {"k01"}),
+            ("customer", {"prop__segment": "business"}, {"k02"}),
+            ("order", {"origin": "arrives:web"}, {"o01", "o03"}),
+            ("order", {"origin": "arrives:phone"}, {"o02"}),
+            ("order", {"origin_number": "0"}, {"o01", "o02"}),
+            ("order", {"origin_number": ["1"]}, {"o03"}),
+            ("engine__decision", {"ref_kind__subject": "order"}, {"x02"}),
+            ("engine__decision", {"ref_kind__subject": "customer"}, {"x01"}),
+        ],
+    )
+    def test_kind_stream_selects_exactly_the_satisfying_records(
+        self,
+        spanning: Path,
+        kind: str,
+        where: dict[str, PredicateValue],
+        selected: set[str],
+    ) -> None:
+        """Claim 24 (kind stream): `prop__<p>`, `origin`, `origin_number` and
+        `ref_kind__<p>` each select exactly the records satisfying them."""
+        events = collect_events(
+            spanning, _spanning_kind_config(kind, where), discard_notice_sink
+        )
+        assert _record_ids(events) == selected
+
+    @pytest.mark.parametrize(
+        ("where", "selected"),
+        [
+            ({"prop__name": "Ada"}, {"r01"}),
+            ({"prop__name": "Bo"}, set()),
+            ({"origin": "listed"}, {"r01"}),
+            ({"origin": "arrives:agency"}, set()),
+        ],
+    )
+    def test_membership_stream_selects_on_its_owner(
+        self,
+        spanning: Path,
+        where: dict[str, PredicateValue],
+        selected: set[str],
+    ) -> None:
+        """Claim 24 (membership stream): a constant `prop__<p>` and `origin`
+        of the owner `courier` select its holders' events (r01 `Ada`,
+        `listed`, holds two orders; r02 `Bo`, `arrives:agency`, holds none)."""
+        events = collect_events(spanning, _holders_config(where), discard_notice_sink)
+        assert _record_ids(events) == selected
+        assert [e.op for e in events] == (["join", "join", "leave"] if selected else [])
+
+
+class TestSpanningKeyRefusals:
+    """Claim 25: Decision 13's refusals, with the doc's messages."""
+
+    @pytest.mark.parametrize(
+        ("kind", "key"),
+        [
+            ("customer", "segment"),
+            ("engine__decision", "subject"),
+            ("engine__decision", "subject_kind"),
+            ("customer", "record_id"),
+        ],
+    )
+    def test_non_column_or_identity_key_unresolved_on_kind_stream(
+        self, spanning: Path, kind: str, key: str
+    ) -> None:
+        """Claim 25: a bare property name, a `<p>_kind` key and `record_id`
+        each raise StreamWhereColumnUnresolved with the doc's message."""
+        with pytest.raises(
+            StreamWhereColumnUnresolved,
+            match=_unresolved_message("selected", key, kind),
+        ):
+            collect_events(
+                spanning,
+                _spanning_kind_config(kind, {key: "x"}),
+                discard_notice_sink,
+            )
+
+    @pytest.mark.parametrize("key", ["claim", "elem__claim", "holder"])
+    def test_element_field_key_unresolved_on_membership_stream(
+        self, spanning: Path, key: str
+    ) -> None:
+        """Claim 25: an element-field key of `capacity__holders` is not a
+        records column of the owner `courier`."""
+        with pytest.raises(
+            StreamWhereColumnUnresolved,
+            match=_unresolved_message("selected", key, "courier"),
+        ):
+            collect_events(
+                spanning, _holders_config({key: "route:west"}), discard_notice_sink
+            )
+
+    @pytest.mark.parametrize(
+        ("kind", "key", "temporal_class"),
+        [
+            ("engine__queue", "ref_kind__head", "tracked"),
+            ("customer", "prop__state__loyalty", "tracked"),
+            ("customer", "prop__entered__loyalty", "slice_only"),
+        ],
+    )
+    def test_non_constant_gating_column_refused(
+        self, spanning: Path, kind: str, key: str, temporal_class: str
+    ) -> None:
+        """Claim 25: `ref_kind__head` (gated by its tracked sibling
+        `prop__head`), a tracked `prop__<p>` and the slice_only
+        `prop__entered__loyalty` raise StreamWhereNotConstant."""
+        with pytest.raises(
+            StreamWhereNotConstant,
+            match=_not_constant_message("selected", key, temporal_class),
+        ):
+            collect_events(
+                spanning,
+                _spanning_kind_config(kind, {key: "x"}),
+                discard_notice_sink,
+            )
+
+
+class TestSpanningDomainNotices:
+    """Claim 26: values outside a key's declared domain draw one notice and no
+    error; a value the column's type cannot hold is refused."""
+
+    @pytest.mark.parametrize(
+        ("kind", "key", "value"),
+        [
+            ("order", "origin", "arrives:fax"),
+            ("engine__decision", "ref_kind__subject", "patient"),
+        ],
+    )
+    def test_out_of_domain_value_draws_one_notice(
+        self, spanning: Path, kind: str, key: str, value: str
+    ) -> None:
+        """Claim 26: an `origin` outside the type's origin ids and a
+        `ref_kind__subject` outside its `references_kinds` each draw exactly
+        one `predicate-value-outside-domain` notice; the topic is empty."""
+        sink = RecordingNoticeSink()
+        events = collect_events(
+            spanning, _spanning_kind_config(kind, {key: value}), sink
+        )
+        assert events == []
+        (notice,) = sink.notices
+        assert notice.code == "predicate-value-outside-domain"
+        assert f"'{value}'" in notice.message
+        assert key in notice.message
+
+    def test_uncastable_origin_number_refused(self, spanning: Path) -> None:
+        """Claim 26: `origin_number: "x"` does not cast to the column's BIGINT
+        and raises StreamWhereValueUncastable."""
+        with pytest.raises(StreamWhereValueUncastable, match="stream 'selected'"):
+            collect_events(
+                spanning,
+                _spanning_kind_config("order", {"origin_number": "x"}),
+                discard_notice_sink,
+            )

@@ -309,7 +309,11 @@ class TestSnapshotScoping:
     def test_where_scope_excludes_out_of_scope_rows(self, tmp_path: "Path") -> None:
         emit_dir = self._build_vehicle_scenario(tmp_path)
         config = state_changes_config(
-            [kind_stream("east_only", "vehicle", ["region"], where={"region": "east"})]
+            [
+                kind_stream(
+                    "east_only", "vehicle", ["region"], where={"prop__region": "east"}
+                )
+            ]
         )
         with open_emit(emit_dir) as emit:
             head = open_stream_playback(emit, config, None, discard_notice_sink)

@@ -81,26 +81,3 @@ def kind_reference_targets(
         if target is not None and target in known_kinds:
             targets[prop] = target
     return targets
-
-
-def membership_reference_fields(
-    sidecar: "Sidecar", owner_kind: str, property_name: str, fields: Sequence[str]
-) -> frozenset[str]:
-    """Selected membership fields backed by a `member__<f>__kind`/`__id` pair.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        owner_kind: The membership table's owner kind.
-        property_name: The membership property name.
-        fields: The stream's selected bare field names.
-
-    Returns:
-        The subset of `fields` that are reference-valued.
-    """
-    table_name = f"membership__{owner_kind}__{property_name}"
-    col_names = {c.name for c in sidecar.columns(table_name)}
-    return frozenset(
-        field
-        for field in fields
-        if f"member__{field}__kind" in col_names and f"member__{field}__id" in col_names
-    )

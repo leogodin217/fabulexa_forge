@@ -156,7 +156,7 @@ def _write_where_stream_config(config_path: Path) -> None:
                 "name": "actor",
                 "kind": "actor",
                 "properties": ["status"],
-                "where": {"status": "missing"},
+                "where": {"prop__status": "missing"},
             }
         ],
         "kafka": {"bootstrap_servers": "localhost:9092"},

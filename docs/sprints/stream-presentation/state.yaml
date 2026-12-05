@@ -2,7 +2,7 @@ sprint: stream-presentation
 parent_branch: base-format-15
 baseline_sha: 2ffe5aab196b0cdc8df46bc41bbe0858a7368c71
 started: 2026-12-04
-current_phase: 2
+current_phase: 3
 capabilities:
   - streaming: [any-kind pair <p>/<p>_kind (Decision 15), engine-written columns as payload (Decision 12), where on base column names (Decision 13), membership tables through the reader's locator (Decision 16)]
   - init: [streaming proposal per Decisions 17-19, commented Debezium source skeleton (sprint Decision 5)]
@@ -42,7 +42,7 @@ phases:
         files:
           - "tests/port_ledger.yaml"
   2:
-    status: pending
+    status: complete
     name: "where on base column names and the membership locator"
     demo: "docs/sprints/stream-presentation/demos/phase_2_where_and_locator.py"
     gate: "~/.claude/handoffs/control2/gate make check  # Decision 3: selection_spine + source; ~10 min, after the ungated area suites tests/exporters/streaming tests/exporters/source tests/playback tests/recipes/test_stream_recipes.py (~2 min)"

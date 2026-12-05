@@ -103,7 +103,6 @@ from fabulexa_forge.exporters.streaming.presentation import (
 )
 from fabulexa_forge.exporters.streaming.routing import (
     kind_reference_targets,
-    membership_reference_fields,
     membership_route_attributes,
     route_attributes,
 )
@@ -111,6 +110,7 @@ from fabulexa_forge.exporters.streaming.selection import resolve_stream_selectio
 from fabulexa_forge.exporters.streaming.types import StreamEvent
 from fabulexa_forge.reader.emit import pin_session_timezone
 from fabulexa_forge.reader.errors import TableNotFoundError
+from fabulexa_forge.reader.sidecar import membership_reference_fields
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -503,13 +503,12 @@ def _validate_membership_stream(sidecar: "Sidecar", stream: "MembershipStream") 
     """
     kind = stream.membership.kind
     property_name = stream.membership.property
-    table_name = f"membership__{kind}__{property_name}"
     try:
-        cols = sidecar.columns(table_name)
+        cols = sidecar.membership_table(kind, property_name).columns
     except TableNotFoundError:
         raise ExportError(
             f"stream '{stream.name}': membership '{kind}.{property_name}'"
-            f" has no {table_name} table"
+            " has no membership table in this emit"
         ) from None
 
     col_names = {c.name for c in cols}
@@ -1770,9 +1769,11 @@ def _iter_membership_streams_inner(
         col_names_by_stream[stream.name] = col_names
         owner_kind_by_stream[stream.name] = owner_kind
         property_by_stream[stream.name] = property_name
-        reference_fields_by_stream[stream.name] = membership_reference_fields(
-            sidecar, owner_kind, property_name, stream.fields
-        )
+        reference_fields_by_stream[stream.name] = frozenset(
+            membership_reference_fields(
+                sidecar.membership_table(owner_kind, property_name)
+            )
+        ) & set(stream.fields)
         owner_identity = resolution.identity_by_stream[stream.name]
         output_columns_by_stream[stream.name] = resolve_membership_output_columns(
             sidecar,

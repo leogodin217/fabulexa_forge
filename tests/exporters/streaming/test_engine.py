@@ -1720,7 +1720,7 @@ class TestMembershipResolvable:
             with pytest.raises(
                 ExportError,
                 match="stream 'waiters_feed': membership 'engine__queue.waiters'"
-                " has no membership__engine__queue__waiters table",
+                " has no membership table in this emit",
             ):
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
 

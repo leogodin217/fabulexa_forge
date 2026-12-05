@@ -2405,9 +2405,11 @@ class KindStream(StrictBaseModel):
     Absent = default rendering."""
 
     where: dict[str, PredicateValue] | None = None
-    """Row predicate over the declared kind, keyed by bare constant-class
-    payload-property name; entries AND-joined (gated at validation time).
-    Absent = every row of the kind."""
+    """Row predicate over the declared kind, keyed by a base column of its
+    records table: `prop__<p>` (constant-class `<p>`), `origin`,
+    `origin_number`, or `ref_kind__<p>`; any other key (bare property name,
+    `record_id`, ...) is refused. Literals typed by the sidecar; entries
+    AND-joined. Recipe: streaming/stream-where. Absent = every row."""
     only: list[str] | None = None
     """Change-scope subset by bare property name; mutually exclusive with
     `ignore`. Governs u-event membership only — projection is `properties`.
@@ -2486,9 +2488,11 @@ class MembershipStream(StrictBaseModel):
     default rendering."""
 
     where: dict[str, PredicateValue] | None = None
-    """Row predicate over the OWNER kind, keyed by bare constant-class
-    owner-property name; entries AND-joined. Element fields are not
-    predicate-addressable. Absent = every owner's intervals."""
+    """Row predicate over the OWNER kind, keyed by a base column of its
+    records table: `prop__<p>` (constant-class `<p>`), `origin`,
+    `origin_number`, or `ref_kind__<p>`; any other key (bare property name,
+    element field, `record_id`, ...) is refused. Literals typed by the
+    sidecar; entries AND-joined. Absent = every owner's intervals."""
     rename: dict[str, str] | None = None
     """Selected bare element-field name -> after-image output key; additionally,
     a published owner identity surface's contract column name -> that surface's

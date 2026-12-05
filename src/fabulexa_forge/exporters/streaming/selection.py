@@ -2,10 +2,10 @@
 mode-neutral selection spine
 (`exporters.selection_spine`). Streaming never imports `exporters.source` —
 its own `_resolve_stream_where` gate walk mirrors source's
-`_resolve_where_selection` semantics deliberately, not as a parametrized
-reuse: source's resolver entangles `key_form` / label / error selection in a
-way that would make sharing a worse abstraction than repeating this ~50-line
-walk (design doc § Row selection).
+`_resolve_where_selection` over the one shared key rule (`is_where_key`,
+`where_gate_column`, in `exporters.selection_spine`) deliberately, not as a
+parametrized reuse: each mode keeps its own error classes and wording, and
+sharing the walk would entangle them.
 
 A membership stream's `where` resolves through the spine's owner-kind
 parent lookup. Resolution reads the sidecar only: it returns the spine's
@@ -16,7 +16,8 @@ only), config.models (`MembershipStream` at runtime for the shape
 `isinstance` dispatch; `KindStream` / `PredicateValue` TYPE_CHECKING only),
 `fabulexa_forge._sql` (`cast_predicate_element`), the mode-neutral
 `exporters.selection_spine` (`WhereEntry`, `build_selection_spine_sql`,
-`check_where_values_declared`, `where_predicate_elements`), `errors`, and
+`check_where_values_declared`, `is_where_key`, `where_gate_column`,
+`where_predicate_elements`), `errors`, and
 `exporters.notices` (TYPE_CHECKING only). Never imports `exporters.source.*`.
 """
 
@@ -42,13 +43,10 @@ from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
     build_selection_spine_sql,
     check_where_values_declared,
+    is_where_key,
+    where_gate_column,
     where_predicate_elements,
 )
-
-#: Prefix marking a records-table scalar-property column (mirrors
-#: `exporters.selection_spine._PROP_PREFIX`; streaming keeps its own copy
-#: rather than importing a private module constant).
-_PROP_PREFIX = "prop__"
 
 
 def _resolve_stream_where(
@@ -58,9 +56,10 @@ def _resolve_stream_where(
     stream_name: str,
 ) -> tuple[WhereEntry, ...]:
     """The streaming-local constant-column gate walk over the shared
-    row-selection primitives (mirrors source's `_resolve_where_selection`
-    semantics, this design's `stream '{name}'` messages and `StreamWhere*`
-    classes).
+    where-key rule (`is_where_key`, `where_gate_column`): each key is a base
+    column name of the subject kind's records table, its gating column
+    constant; this design's `stream '{name}'` messages and `StreamWhere*`
+    classes.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -74,38 +73,34 @@ def _resolve_stream_where(
         The resolved entries, `where` declaration order.
 
     Raises:
-        StreamWhereColumnUnresolved: A key resolves to no payload property
-            of the subject kind.
-        StreamWhereNotConstant: A resolved column's `temporal_class` is not
-            `constant`.
+        StreamWhereColumnUnresolved: A key is not a records column of the
+            subject kind, or `is_where_key` refuses it.
+        StreamWhereNotConstant: The key's gating column is tracked or
+            slice_only.
         StreamWhereValueUncastable: An element fails its column's
             sidecar-declared cast.
     """
     label = f"stream '{stream_name}'"
     table_name = f"records__{subject_kind}"
-    cols = sidecar.columns(table_name)
-    bare_names = {
-        c.name[len(_PROP_PREFIX) :] for c in cols if c.name.startswith(_PROP_PREFIX)
-    }
-    col_types = {c.name: c.type for c in cols}
+    col_types = {c.name: c.type for c in sidecar.columns(table_name)}
 
     entries: list[WhereEntry] = []
     for key, value in where.items():
-        if key not in bare_names:
+        if key not in col_types or not is_where_key(key):
             raise StreamWhereColumnUnresolved(
-                f"{label}: where key '{key}' is not a payload property"
-                f" of kind '{subject_kind}'"
+                f"{label}: where key '{key}' is not a records column of kind"
+                f" '{subject_kind}' that row selection can read"
             )
-        source_column = f"{_PROP_PREFIX}{key}"
+        gate_column = where_gate_column(key)
+        if gate_column is not None:
+            temporal_class = sidecar.temporal_class(table_name, gate_column)
+            if temporal_class != "constant":
+                raise StreamWhereNotConstant(
+                    f"{label}: where key '{key}' is not creation-constant"
+                    f" ({temporal_class})"
+                )
 
-        temporal_class = sidecar.temporal_class(table_name, source_column)
-        if temporal_class != "constant":
-            raise StreamWhereNotConstant(
-                f"{label}: where key '{key}' is not a constant-class property"
-                f" of kind '{subject_kind}'"
-            )
-
-        sql_type = col_types[source_column]
+        sql_type = col_types[key]
         elements = where_predicate_elements(value)
         typed_values: list[object] = []
         for element in elements:
@@ -120,7 +115,7 @@ def _resolve_stream_where(
         entries.append(
             WhereEntry(
                 key=key,
-                source_column=source_column,
+                source_column=key,
                 sql_type=sql_type,
                 value=value,
                 typed_values=tuple(typed_values),
@@ -168,15 +163,17 @@ def resolve_stream_selection(
 ) -> str | None:
     """Resolve one stream's `where` to its selection-spine SQL.
 
-    Each `where` key is a bare property name of the subject kind, class
-    constant. The constant-column gate and the plan-time value casts run first; then the
-    per-element `predicate-value-outside-domain` notice fires for each
-    `where` element outside its column's declared `enum_domains` entry. The
-    predicate compiles through the shared rendering authority against the
-    subject kind's records spine (the owner kind's, through the shared
-    selection-spine parent lookup, for a membership stream). Reads the
-    sidecar only: the engine composes the spine into the stream's query as
-    a `record_id IN (spine)` semi-join (Decision 6).
+    Each key is a base column name of the subject kind (the owner kind on a
+    membership stream) that `is_where_key` admits and that the subject kind's
+    records table carries: `prop__<p>` of class constant, `origin`,
+    `origin_number`, or `ref_kind__<p>` beside a constant any-kind `<p>`. The
+    entry's `source_column` is the key itself. Each element is cast to the
+    column's sidecar type at resolution time (`origin` and `ref_kind__<p>`
+    VARCHAR, `origin_number` BIGINT). An element outside the column's
+    declared domain (`declared_domain`: a type's origin ids, `("engine",)`
+    for an engine kind, `references_kinds`, `enum_domains`) draws one
+    `predicate-value-outside-domain` notice, keys in config order, elements in
+    declared order; never an error. Reads the sidecar only.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -189,11 +186,17 @@ def resolve_stream_selection(
         no `where`.
 
     Raises:
-        StreamWhereNotConstant: A `where` key names a tracked or
-            slice_only property.
-        StreamWhereColumnUnresolved: A `where` key resolves to no payload
-            property of the subject kind.
-        StreamWhereValueUncastable: A value fails its column's cast.
+        StreamWhereColumnUnresolved: A key is not a column of the subject
+            kind's records table, or `is_where_key` refuses it (a bare property
+            name, `<p>_kind`, `record_id`, an element field, any other
+            structural column). Message: "stream '{name}': where key '{key}'
+            is not a records column of kind '{kind}' that row selection can
+            read".
+        StreamWhereNotConstant: The gating column's class is tracked or
+            slice_only. Message: "stream '{name}': where key '{key}' is not
+            creation-constant ({class})".
+        StreamWhereValueUncastable: An element does not cast to the column's
+            sidecar type.
     """
     if not stream.where:
         return None

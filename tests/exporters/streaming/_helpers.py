@@ -52,10 +52,16 @@ from _support.sidecar_builder import (
 )
 
 from fabulexa_forge.anchor import EffectiveAnchor
+from fabulexa_forge.exporters.streaming.engine import iter_stream_events
+from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
+
+    from fabulexa_forge.config.models import StreamConfig
+    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.exporters.streaming.types import StreamEvent
 
 _UTC = timezone.utc
 
@@ -97,6 +103,15 @@ def make_anchor(
         start_instant=start_instant,
         timezone=ZoneInfo("UTC"),
     )
+
+
+def collect_events(
+    emit_dir: Path, config: StreamConfig, notice_sink: NoticeSink
+) -> list[StreamEvent]:
+    """Every event `iter_stream_events` yields for `config` over the emit at
+    `emit_dir`, whole-run (no window)."""
+    with open_emit(emit_dir) as emit:
+        return list(iter_stream_events(emit, config, None, notice_sink))
 
 
 def collection_of(owner_kind: str) -> tuple[str, str]:

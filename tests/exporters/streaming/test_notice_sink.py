@@ -76,7 +76,7 @@ def _where_config() -> StreamConfig:
                 name="widgets",
                 kind="widget",
                 properties=["status"],
-                where={"status": "missing"},
+                where={"prop__status": "missing"},
             )
         ],
     )

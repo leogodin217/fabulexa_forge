@@ -113,6 +113,8 @@ from fabulexa_forge.exporters.reserved_names import (
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
     check_where_values_declared,
+    is_where_key,
+    where_gate_column,
     where_predicate_elements,
 )
 from fabulexa_forge.exporters.slice_only import (
@@ -1498,25 +1500,6 @@ def _where_not_constant_message(
     )
 
 
-def _is_where_key(key: str) -> bool:
-    """Whether a records column is one row selection can read, by name alone:
-    `origin`, `origin_number`, a `ref_kind__<p>` column or a `prop__<p>`
-    payload column. Identity, presentation, lifecycle and mechanism columns
-    are not row-selection keys.
-
-    Args:
-        key: A column name of the subject kind's records table.
-
-    Returns:
-        True iff the column may key a `where` entry (before its class gate).
-    """
-    return (
-        key in _OPT_IN_IDENTITY_COLUMNS
-        or key.startswith(REF_KIND_PREFIX)
-        or records_column_role(key) == "payload"
-    )
-
-
 def _gate_where_key(
     sidecar: "Sidecar",
     subject_kind: str,
@@ -1526,9 +1509,9 @@ def _gate_where_key(
 ) -> str:
     """The constant-column gate over one `where` key (doc § Source: row
     selection): the key names a records column of the subject kind that row
-    selection can read (`_is_where_key`), and a `prop__<p>` key — or a
-    `ref_kind__<p>` key's sibling — is `constant`; `origin` /
-    `origin_number` are set once at creation and pass ungated.
+    selection can read (`is_where_key`), and its gating column
+    (`where_gate_column`: a `prop__<p>` key itself, a `ref_kind__<p>` key's
+    sibling) is `constant`; `origin` / `origin_number` are ungated.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -1548,13 +1531,13 @@ def _gate_where_key(
         TemporalClassUnavailableError: The gating column's class is
             unavailable (C13, reader-owned).
     """
-    if key not in col_types or not _is_where_key(key):
+    if key not in col_types or not is_where_key(key):
         raise SourceWhereColumnUnresolved(
             f"{label}: where key '{key}' is not a records column of kind"
             f" '{subject_kind}' that row selection can read"
         )
-    if key not in _OPT_IN_IDENTITY_COLUMNS:
-        gate_column = ref_sibling_property(key) or key
+    gate_column = where_gate_column(key)
+    if gate_column is not None:
         temporal_class = sidecar.temporal_class(
             f"{RECORDS_TABLE_PREFIX}{subject_kind}", gate_column
         )

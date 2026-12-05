@@ -134,7 +134,7 @@ streams:
   - name: staff
     kind: staff
     properties: [name]
-    where: {staff_type: nurse}
+    where: {prop__staff_type: nurse}
 """
 
 _TEAM_HOLDERS = """
@@ -151,7 +151,7 @@ streams:
   - name: team.holders
     membership: {kind: team, property: capacity__holders}
     fields: [subject, claim]
-    where: {name: Alpha}
+    where: {prop__name: Alpha}
 """
 
 _ITEMS = """
@@ -173,7 +173,7 @@ _OPEN_GATES: dict[str, tuple[str, type[ExportError]]] = {
         """
 content: state-changes
 streams:
-  - {name: sensors, kind: sensor, properties: [status], where: {nope: x}}
+  - {name: sensors, kind: sensor, properties: [status], where: {prop__nope: x}}
 """,
         StreamWhereColumnUnresolved,
     ),
@@ -181,7 +181,7 @@ streams:
         """
 content: state-changes
 streams:
-  - {name: sensors, kind: sensor, properties: [status], where: {status: idle}}
+  - {name: sensors, kind: sensor, properties: [status], where: {prop__status: idle}}
 """,
         StreamWhereNotConstant,
     ),
@@ -189,7 +189,7 @@ streams:
         """
 content: state-changes
 streams:
-  - {name: sensors, kind: sensor, properties: [status], where: {installed_at: soon}}
+  - {name: sensors, kind: sensor, properties: [status], where: {prop__installed_at: soon}}
 """,
         StreamWhereValueUncastable,
     ),
@@ -202,7 +202,7 @@ streams:
   - name: queue.waiters
     membership: {kind: engine__queue, property: waiters}
     fields: [priority]
-    where: {serves: dock}
+    where: {prop__serves: dock}
 """
 """A `where` value outside `engine__queue.serves`' declared domain (bay)."""
 
@@ -444,7 +444,7 @@ def test_repeated_rows_stream_deterministically_in_image_order(
 def test_kind_where_is_a_semi_join_over_a_repeating_spine(
     staff_repeat_emit: Path,
 ) -> None:
-    """`where: {staff_type: nurse}`, whose spine repeats s001, gives exactly
+    """`where: {prop__staff_type: nurse}`, whose spine repeats s001, gives exactly
     the unselected stream's s001 events, each once (Claim 8)."""
     selected = _whole_tape(staff_repeat_emit, _config(_NURSES))
     unselected = _whole_tape(staff_repeat_emit, _config(_STAFF))
@@ -457,7 +457,7 @@ def test_kind_where_is_a_semi_join_over_a_repeating_spine(
 def test_membership_where_counts_membership_rows_not_owner_rows(
     team_repeat_emit: Path,
 ) -> None:
-    """With team t001 repeated, an owner `where: {name: Alpha}` gives t001's
+    """With team t001 repeated, an owner `where: {prop__name: Alpha}` gives t001's
     one holder interval once (Claim 8)."""
     selected = _whole_tape(team_repeat_emit, _config(_ALPHA_HOLDERS))
     unselected = _whole_tape(team_repeat_emit, _config(_TEAM_HOLDERS))

@@ -414,11 +414,11 @@ streams:
   - name: sensors.north
     kind: sensor
     properties: [status]
-    where: {site: north}
+    where: {prop__site: north}
   - name: sensors.west
     kind: sensor
     properties: [status]
-    where: {site: west}
+    where: {prop__site: west}
 """,
     "render": """
 content: state-changes
@@ -457,7 +457,7 @@ streams:
   - name: bay.holders.north
     membership: {kind: bay, property: capacity__holders}
     fields: [subject, claim]
-    where: {zone: north}
+    where: {prop__zone: north}
 """,
 }
 """Scenario name -> its StreamConfig YAML (the Debezium block is appended).

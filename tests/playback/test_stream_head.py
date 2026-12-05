@@ -229,7 +229,7 @@ class TestOpenTimeBehavior:
     ) -> None:
         emit_dir = _enum_where_scenario(tmp_path)
         config = state_changes_config(
-            [kind_stream("items", "item", [], where={"status": "archived"})]
+            [kind_stream("items", "item", [], where={"prop__status": "archived"})]
         )
         sink = RecordingNoticeSink()
         with open_emit(emit_dir) as emit:

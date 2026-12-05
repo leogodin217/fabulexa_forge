@@ -37,11 +37,16 @@ from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
     RECORDS_TABLE_PREFIX,
     REF_KIND_PREFIX,
+    records_column_role,
+    ref_sibling_property,
 )
 from fabulexa_forge.reader.relations import build_records_relation_sql
 
 #: The contract's records column naming the origin entry that made the row.
 _ORIGIN_COLUMN = "origin"
+#: The contract's records columns set once at creation from the origin entry:
+#: `where`-addressable and ungated by a temporal class.
+_CREATION_SET_COLUMNS = frozenset({_ORIGIN_COLUMN, "origin_number"})
 #: The `origin` value of every engine-kind row (the contract's fixed origin id).
 _ENGINE_ORIGIN = "engine"
 
@@ -54,7 +59,8 @@ class WhereEntry:
     """One resolved `where` entry: gate-passed and plan-time-typed."""
 
     key: str
-    """The key as written (source-column or bare form)."""
+    """The key as written (a records column name in source and streaming;
+    dimensional's forms are its own)."""
     source_column: str
     """Any records column of the subject kind the gate admits (`prop__<p>`,
     `origin`, `origin_number`, `ref_kind__<p>`)."""
@@ -65,6 +71,49 @@ class WhereEntry:
     typed_values: tuple[object, ...]
     """Per-element `cast_predicate_element` results, config element order —
     the disjointness gate's comparison set (doc § Event-source disjointness)."""
+
+
+def is_where_key(key: str) -> bool:
+    """Whether a records column may key a `where` entry, by name alone.
+
+    `origin`, `origin_number`, a `ref_kind__<p>` column, or a payload
+    `prop__<p>` column (engine-written lifecycle, capacity, booking and
+    parent-link `prop__` columns included). Identity (`record_id`,
+    `record_index`, `ref_index__<p>`), presentation, lifecycle-mechanism and
+    structural columns are not keys. The one rule source and streaming share:
+    source's `_gate_where_key` and streaming's `where` resolution both call it
+    (the doc, Decision 13). Moved from `exporters/source/plan.py`
+    (`_is_where_key`), unchanged in behaviour.
+
+    Args:
+        key: A column name of the subject kind's records table.
+
+    Returns:
+        True iff the column may key a `where` entry, before its class gate.
+    """
+    return (
+        key in _CREATION_SET_COLUMNS
+        or key.startswith(REF_KIND_PREFIX)
+        or records_column_role(key) == "payload"
+    )
+
+
+def where_gate_column(key: str) -> str | None:
+    """The column whose temporal class gates a `where` key.
+
+    `prop__<p>` gates itself; `ref_kind__<p>` is gated by its sibling
+    `prop__<p>` (`reader.records_columns.ref_sibling_property`); `origin` and
+    `origin_number` are set once at creation and are ungated.
+
+    Args:
+        key: A key `is_where_key` admits.
+
+    Returns:
+        The gating column's name, or None for `origin` / `origin_number`.
+    """
+    if key in _CREATION_SET_COLUMNS:
+        return None
+    return ref_sibling_property(key) or key
 
 
 def build_selection_spine_sql(
