@@ -2,7 +2,7 @@ sprint: stream-recipes-and-fixtures
 parent_branch: base-format-15
 baseline_sha: 40ed487c8a99cd2bf175c121562f78aace34432d
 started: 2026-12-05
-current_phase: 3
+current_phase: 4
 capabilities:
   - streaming: [stream recipes over the bed world (Decision 20), Claim 36 corpus guard, streams_with_events behind --consumer's gating set (F4)]
   - derivations-tests: [row-state-events emits conformant (Decision 22)]
@@ -29,7 +29,7 @@ phases:
     demo: "docs/sprints/stream-recipes-and-fixtures/demos/phase_2_bed_world_recipes.py"
     gate: "uv run pytest tests/recipes -q  # ~0.2 min"
   3:
-    status: pending
+    status: complete
     name: "Conformant row-state-events emits"
     demo: "docs/sprints/stream-recipes-and-fixtures/demos/phase_3_conformant_row_state_events.py"
     gate: "uv run pytest tests/derivations -q  # ~0.7 min"
