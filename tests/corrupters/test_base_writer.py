@@ -868,11 +868,13 @@ def test_mid_write_failure_removes_partial_run_duckdb_and_retry_succeeds(
     real_canonical_rows = base_writer_module._canonical_rows
     calls: list[int] = []
 
-    def flaky_canonical_rows(working: WorkingTable) -> pa.Table:
+    def flaky_canonical_rows(
+        corrupt_state: CorruptState, working: WorkingTable
+    ) -> pa.Table:
         calls.append(1)
         if len(calls) == 2:
             raise RuntimeError("disk full")
-        return real_canonical_rows(working)
+        return real_canonical_rows(corrupt_state, working)
 
     monkeypatch.setattr(base_writer_module, "_canonical_rows", flaky_canonical_rows)
 

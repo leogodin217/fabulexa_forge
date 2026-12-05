@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.corrupters.selection import build_canonical_order_clause
 from fabulexa_forge.errors import ExportRuntimeError
+from fabulexa_forge.reader import connect_configured
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -37,10 +38,12 @@ class _WrittenTable:
     """The row count actually written."""
 
 
-def _canonical_rows(working_table: "WorkingTable") -> "pyarrow.Table":
+def _canonical_rows(
+    state: "CorruptState", working_table: "WorkingTable"
+) -> "pyarrow.Table":
     """Project + order a working table's content for writing.
 
-    Registers the working Arrow as an ephemeral DuckDB relation and selects
+    Registers the working Arrow on the run's working connection and selects
     its columns in `WorkingTable.spec` order (source order minus any dropped
     columns), ordered by the selector's own canonical content order --
     reusing `build_canonical_order_clause`, so the written row order is the
@@ -48,24 +51,19 @@ def _canonical_rows(working_table: "WorkingTable") -> "pyarrow.Table":
     `duplicate_rows` copy lands adjacent to its original).
 
     Args:
+        state: The run's working set, whose connection runs the sort.
         working_table: The table's final in-flight state.
 
     Returns:
         The table's content, columns and rows in writing order.
     """
-    import duckdb
-
     columns_sql = ", ".join(
         quote_identifier(col.name) for col in working_table.spec.columns
     )
     order_clause = build_canonical_order_clause(working_table)
-    conn = duckdb.connect(":memory:")
-    try:
-        conn.register("working", working_table.data)
-        sql = f"SELECT {columns_sql} FROM working {order_clause}"
-        return conn.execute(sql).fetch_arrow_table()
-    finally:
-        conn.close()
+    with state.register_relation(working_table.data) as relation:
+        sql = f"SELECT {columns_sql} FROM {relation} {order_clause}"
+        return state.connection.execute(sql).fetch_arrow_table()
 
 
 def _remove_partial_output(out_dir: "Path") -> None:
@@ -96,7 +94,9 @@ def _write_run_duckdb(
     materialization order, itself source-table order -- preserved by dict
     insertion order), each in working-schema column order and canonical
     content row order (`_canonical_rows`). The read-only source is never
-    touched; this always opens a fresh output file. On any mid-write failure
+    touched; this always opens a fresh output file, through the reader's
+    `connect_configured` (its thread cap, memory limit and spill directory).
+    On any mid-write failure
     the partial `run.duckdb` is removed (best-effort) before the error
     propagates, so a retry into the same `out_dir` is not blocked by the
     engine's refuses-to-overwrite guard on a file no valid emit produced.
@@ -112,23 +112,23 @@ def _write_run_duckdb(
     Raises:
         ExportRuntimeError: Opening or writing the output DuckDB fails -- the
             writer failure domain, never the reader's `RunDatabaseError`.
+        RuntimeEnvironmentError: A FABULEXA_FORGE_DUCKDB_* variable carries a
+            value the reader refuses.
+        duckdb.OutOfMemoryException: A statement runs out of memory; propagated
+            unwrapped so `corrupt_emit` attaches the reader's sentence naming
+            FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
     """
     import duckdb
 
     db_path = out_dir / "run.duckdb"
-    try:
-        conn = duckdb.connect(str(db_path))
-    except Exception as exc:
-        raise ExportRuntimeError(
-            f"failed to open output DuckDB at {db_path}: {exc}"
-        ) from exc
+    conn = connect_configured(str(db_path))
 
     written: dict[str, _WrittenTable] = {}
     try:
         try:
             for table_name, working_table in state.tables.items():
                 try:
-                    canonical = _canonical_rows(working_table)
+                    canonical = _canonical_rows(state, working_table)
                     conn.register("_arrow_src", canonical)
                     conn.execute(
                         f"CREATE TABLE {quote_identifier(table_name)}"
@@ -138,6 +138,8 @@ def _write_run_duckdb(
                     described = conn.execute(
                         f"DESCRIBE {quote_identifier(table_name)}"
                     ).fetchall()
+                except duckdb.OutOfMemoryException:
+                    raise
                 except Exception as exc:
                     raise ExportRuntimeError(
                         f"failed to write table '{table_name}' to {db_path}: {exc}"
@@ -279,6 +281,8 @@ def write_base_emit(
         ExportRuntimeError: Opening or writing the output run.duckdb / base.json fails
             (the writer failure domain, as with write_duckdb -- not the reader's
             RunDatabaseError).
+        duckdb.OutOfMemoryException: Writing run.duckdb runs out of memory
+            (`_write_run_duckdb`; `corrupt_emit` attaches the reader's sentence).
     """
     try:
         out_dir.mkdir(parents=True, exist_ok=True)

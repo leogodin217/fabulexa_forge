@@ -28,6 +28,7 @@ from fabulexa_forge.corrupters.state import CorruptReport, CorruptState, Working
 from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.errors import CorruptValidationError
+from fabulexa_forge.reader import run_database_error
 from fabulexa_forge.reader.conformance import validate as run_conformance
 
 if TYPE_CHECKING:
@@ -179,7 +180,8 @@ def corrupt_emit(
     the agreement invariant's precondition), runs the emit-dependent business rules,
     materializes every source table into a CorruptState, threads the operations in
     list order (each with its own seeded RNG sub-stream and resolved `rule` label),
-    hands the result to write_base_emit, then collects every operation's declared
+    hands the result to write_base_emit, closes the working set's connection
+    (on failure too), then collects every operation's declared
     DefectRecords, computes the manifest provenance (source sidecar SHA-256 +
     base_format_version, the config fingerprint via fingerprint_config, and the code
     version), calls build_defect_manifest, and writes defects.json beside run.duckdb
@@ -211,11 +213,18 @@ def corrupt_emit(
             working set is left with zero rows across every table after the
             last operation (the total-erasure guard).
         RunDatabaseError: Reading a source table via Emit.query_arrow fails (the
-            reader failure domain).
+            reader failure domain), or a DuckDB statement of the operations or
+            the base-emit write runs out of memory (carrying the reader's
+            sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT).
+        RuntimeEnvironmentError: A FABULEXA_FORGE_DUCKDB_* variable carries a
+            value the reader refuses (the working and output connections open
+            under the reader's settings).
         ExportRuntimeError: Writing the output run.duckdb / base.json /
             defects.json fails (the writer failure domain -- never the reader's
             RunDatabaseError).
     """
+    import duckdb
+
     fork_path = require_single_branch(emit.sidecar)
     _check_source_conformant(emit)
     validate_corrupt_config(config, emit.sidecar)
@@ -225,16 +234,23 @@ def corrupt_emit(
 
     outcomes: list[OperationOutcome] = []
     records: list[DefectRecord] = []
-    for index, operation in enumerate(config.operations):
-        rule = _resolve_rule(operation, index)
-        rng = _operation_rng(config.seed, index)
-        handler = CORRUPTER_REGISTRY[operation.kind]
-        outcome = handler.apply(state, operation, rule, rng, fork_path, emit.sidecar)
-        outcomes.append(outcome)
-        records.extend(outcome.defects)
+    try:
+        for index, operation in enumerate(config.operations):
+            rule = _resolve_rule(operation, index)
+            rng = _operation_rng(config.seed, index)
+            handler = CORRUPTER_REGISTRY[operation.kind]
+            outcome = handler.apply(
+                state, operation, rule, rng, fork_path, emit.sidecar
+            )
+            outcomes.append(outcome)
+            records.extend(outcome.defects)
 
-    _check_not_totally_erased(state)
-    write_base_emit(state, emit.sidecar.raw, out_dir)
+        _check_not_totally_erased(state)
+        write_base_emit(state, emit.sidecar.raw, out_dir)
+    except duckdb.OutOfMemoryException as exc:
+        raise run_database_error("corrupt failed", exc) from exc
+    finally:
+        state.close()
 
     source = DefectSource(
         sidecar_sha256=_sidecar_sha256(emit),

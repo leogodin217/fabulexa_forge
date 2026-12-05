@@ -210,6 +210,7 @@ def _duplicate_domain_for_column(
 
 
 def _duplicate_seed_inputs(
+    state: "CorruptState",
     mutation: "MutationSpec",
     population: "TablePopulation",
     column: str,
@@ -226,6 +227,7 @@ def _duplicate_seed_inputs(
     `history.value`.
 
     Args:
+        state: The run's working set, whose connection runs its statements.
         mutation: The operation's mutation spec.
         population: The row's resolved table population.
         column: The matched column.
@@ -249,7 +251,7 @@ def _duplicate_seed_inputs(
     if isinstance(mutation, MutationResample):
         if key not in donor_cache:
             donor_cache[key] = resample_donor_pool(
-                population.working_table, fork_path, column, None
+                state, population.working_table, fork_path, column, None
             )
         return None, donor_cache[key]
     return None, None
@@ -310,7 +312,7 @@ class DuplicateRowsCorrupter:
         row_units = enumerate_row_units(populations, table_included)
         if operation.placement is not None:
             row_weights = derive_row_weights(
-                operation.placement, placement_populations(populations), rng
+                state, operation.placement, placement_populations(populations), rng
             )
             weights = unit_row_weights(row_units, row_weights)
             drawn = draw_weighted_sample(weights, operation.amount, rng)
@@ -321,7 +323,7 @@ class DuplicateRowsCorrupter:
         sentinel_cache: dict[tuple[str, str], object] = {}
         if isinstance(mutation, MutationSentinel):
             sentinel_cache = sentinel_cast_cache(
-                mutation, populations, per_table_columns, rule, "duplicate_rows"
+                state, mutation, populations, per_table_columns, rule, "duplicate_rows"
             )
         is_seeded = isinstance(
             mutation, MutationTypo | MutationResample | MutationOutOfDomain
@@ -373,6 +375,7 @@ class DuplicateRowsCorrupter:
                     if value is None:
                         continue
                     domain, donor_pool = _duplicate_seed_inputs(
+                        state,
                         mutation,
                         population,
                         column,

@@ -303,6 +303,7 @@ def test_cast_column_guards_unrecognized_type_before_sql_splice() -> None:
     data = state.tables["records__patient"].data
     with pytest.raises(CorruptValidationError):
         _cast_column(
+            state,
             data,
             "prop__notes",
             "INTEGER); ATTACH '/tmp/x.db' AS x; --",
@@ -318,6 +319,7 @@ def test_cast_column_guards_parameterized_prefix_payload() -> None:
     data = state.tables["records__patient"].data
     with pytest.raises(CorruptValidationError):
         _cast_column(
+            state,
             data,
             "prop__notes",
             "VARCHAR(10)) AS x FROM read_csv('/etc/hostname') --",

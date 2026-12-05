@@ -75,7 +75,7 @@ class DropEventsCorrupter:
         row_units = enumerate_row_units(populations, [True for _ in populations])
         if operation.placement is not None:
             row_weights = derive_row_weights(
-                operation.placement, placement_populations(populations), rng
+                state, operation.placement, placement_populations(populations), rng
             )
             weights = unit_row_weights(row_units, row_weights)
             drawn = draw_weighted_sample(weights, operation.amount, rng)

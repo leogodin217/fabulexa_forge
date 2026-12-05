@@ -9,7 +9,13 @@ from fabulexa_forge.reader.conformance import (
     validate,
 )
 from fabulexa_forge.reader.documentation import ColumnDoc, Documentation, EnumOption
-from fabulexa_forge.reader.emit import Emit, open_emit, pin_session_timezone
+from fabulexa_forge.reader.emit import (
+    Emit,
+    connect_configured,
+    open_emit,
+    pin_session_timezone,
+    run_database_error,
+)
 from fabulexa_forge.reader.errors import (
     ColumnNotFoundError,
     EmitNotFoundError,
@@ -110,12 +116,14 @@ __all__ = [
     "build_history_relation_sql",
     "build_membership_relation_sql",
     "build_records_relation_sql",
+    "connect_configured",
     "open_emit",
     "pin_session_timezone",
     "records_column_role",
     "records_structural_column_is_mutable",
     "ref_index_sibling",
     "run_check",
+    "run_database_error",
     "structural_instant_columns",
     "validate",
 ]

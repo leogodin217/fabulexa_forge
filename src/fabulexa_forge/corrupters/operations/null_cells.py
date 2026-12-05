@@ -132,7 +132,7 @@ class NullCellsCorrupter:
         pooled_units = enumerate_cell_units(populations, per_table_columns)
         if operation.placement is not None:
             row_weights = derive_row_weights(
-                operation.placement, placement_populations(populations), rng
+                state, operation.placement, placement_populations(populations), rng
             )
             weights = unit_row_weights(pooled_units, row_weights)
             drawn = draw_weighted_sample(weights, operation.amount, rng)

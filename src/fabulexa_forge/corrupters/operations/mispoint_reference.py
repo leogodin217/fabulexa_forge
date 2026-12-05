@@ -456,7 +456,7 @@ class MispointReferenceCorrupter:
 
         if operation.placement is not None:
             row_weights = derive_row_weights(
-                operation.placement, placement_populations(populations), rng
+                state, operation.placement, placement_populations(populations), rng
             )
             weights = unit_row_weights(eligible_units, row_weights)
             drawn = sorted(draw_weighted_sample(weights, operation.amount, rng))

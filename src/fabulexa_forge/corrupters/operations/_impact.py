@@ -31,7 +31,6 @@ from fabulexa_forge.corrupters.manifest import (
 from fabulexa_forge.corrupters.selection import (
     build_canonical_order_clause,
     build_predicate_clause,
-    working_connection,
 )
 from fabulexa_forge.corrupters.state import WorkingTable
 from fabulexa_forge.errors import CorruptError
@@ -146,6 +145,7 @@ def row_category_for_table(spec: "TableSpec") -> "RowCategory":
 
 
 def resolve_population_with_indices(
+    state: "CorruptState",
     working_table: "WorkingTable",
     fork_path: str,
     where: "Mapping[str, str] | None",
@@ -154,13 +154,14 @@ def resolve_population_with_indices(
     paired with each row's physical index into `working_table.data`.
 
     Registers the working table's *current* Arrow (tagged with a synthetic
-    row-id column) as an ephemeral DuckDB relation and evaluates the
+    row-id column) on the run's working connection and evaluates the
     fork_path + `where` predicate and the canonical ORDER BY there, exactly as
     `selection.resolve_population` does — but also returns the physical row
     index of each population row, so a handler can mutate the exact working
     row it selected rather than a byte-identical tie.
 
     Args:
+        state: The run's working set, whose connection runs the statement.
         working_table: The table to select over, as currently mutated.
         fork_path: The sole branch's fork_path from the single-branch guard.
         where: The equality row filter, or None for all rows on fork_path.
@@ -176,15 +177,16 @@ def resolve_population_with_indices(
     )
     predicate_clause = build_predicate_clause(working_table, fork_path, where)
     order_clause = build_canonical_order_clause(working_table)
-    with working_connection(tagged) as conn:
-        sql = f"SELECT * FROM working {predicate_clause} {order_clause}"
-        result = conn.execute(sql).fetch_arrow_table()
+    with state.register_relation(tagged) as relation:
+        sql = f"SELECT * FROM {relation} {predicate_clause} {order_clause}"
+        result = state.connection.execute(sql).fetch_arrow_table()
     indices: list[int] = result.column(_ROW_ID_COLUMN).to_pylist()
     content = result.drop_columns([_ROW_ID_COLUMN])
     return content, indices
 
 
 def series_timeline(
+    state: "CorruptState",
     history_table: "WorkingTable",
     fork_path: str,
     kind: str,
@@ -198,6 +200,7 @@ def series_timeline(
     impact rule). Shared by `freeze_series` and `shift_sim_time`.
 
     Args:
+        state: The run's working set, whose connection runs the statement.
         history_table: The working `history` table, as of the operation's
             start.
         fork_path: The sole branch's fork_path.
@@ -210,7 +213,7 @@ def series_timeline(
         `history_table.data`, both in timeline order.
     """
     where = {"kind": kind, "record_id": record_id, "property": property_name}
-    return resolve_population_with_indices(history_table, fork_path, where)
+    return resolve_population_with_indices(state, history_table, fork_path, where)
 
 
 @dataclass(frozen=True)
@@ -264,7 +267,7 @@ def resolve_pooled_populations(
             physical_indices: list[int] = []
         else:
             content, physical_indices = resolve_population_with_indices(
-                working_table, fork_path, where
+                state, working_table, fork_path, where
             )
         populations.append(
             TablePopulation(name, working_table, content, physical_indices)

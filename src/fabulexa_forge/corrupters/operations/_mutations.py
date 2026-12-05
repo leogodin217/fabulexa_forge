@@ -28,7 +28,6 @@ from fabulexa_forge.config.models import (
     MutationTypo,
     MutationWhitespace,
 )
-from fabulexa_forge.corrupters.selection import working_connection
 from fabulexa_forge.errors import CorruptValidationError
 
 if TYPE_CHECKING:
@@ -36,7 +35,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import MutationSpec
     from fabulexa_forge.corrupters.operations._impact import TablePopulation
-    from fabulexa_forge.corrupters.state import WorkingTable
+    from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 
 INT64_MIN = -(2**63)
 INT64_MAX = 2**63 - 1
@@ -46,6 +45,7 @@ FORMAT_DIRT_SHAPE = re.compile(r"-?\d{4,}")
 
 
 def cast_sentinel(
+    state: "CorruptState",
     value: str | int | float | bool,
     target_type: str,
     table_name: str,
@@ -57,6 +57,7 @@ def cast_sentinel(
     apply-time cast oracle (the `schema_drift`-retype cast-oracle stance).
 
     Args:
+        state: The run's working set, whose connection runs the cast.
         value: The author's sentinel literal.
         target_type: The column's current DuckDB type.
         table_name: The resolved table, for the error message.
@@ -73,24 +74,21 @@ def cast_sentinel(
     """
     import duckdb
 
-    conn = duckdb.connect(":memory:")
     try:
-        try:
-            result = conn.execute(
-                f"SELECT CAST(? AS {target_type})", [value]
-            ).fetchone()
-        except duckdb.Error as exc:
-            raise CorruptValidationError(
-                f"{operation_label} ({rule}): sentinel value {value!r} does not"
-                f" cast into {table_name}.{column} ({target_type}): {exc}"
-            ) from exc
-    finally:
-        conn.close()
+        result = state.connection.execute(
+            f"SELECT CAST(? AS {target_type})", [value]
+        ).fetchone()
+    except duckdb.Error as exc:
+        raise CorruptValidationError(
+            f"{operation_label} ({rule}): sentinel value {value!r} does not"
+            f" cast into {table_name}.{column} ({target_type}): {exc}"
+        ) from exc
     assert result is not None
     return result[0]
 
 
 def sentinel_cast_cache(
+    state: "CorruptState",
     mutation: MutationSentinel,
     populations: "Sequence[TablePopulation]",
     per_table_columns: "Sequence[Sequence[str]]",
@@ -101,6 +99,7 @@ def sentinel_cast_cache(
     current type, once per pair, before any write (data-independent).
 
     Args:
+        state: The run's working set, whose connection runs the casts.
         mutation: The operation's sentinel mutation spec.
         populations: The operation's resolved-table populations.
         per_table_columns: Each population's matched columns, parallel order.
@@ -121,6 +120,7 @@ def sentinel_cast_cache(
         for column in columns:
             target_type = columns_by_name[column].type
             cache[(population.table_name, column)] = cast_sentinel(
+                state,
                 mutation.value,
                 target_type,
                 population.table_name,
@@ -269,6 +269,7 @@ def apply_out_of_domain(value: str, seed: float, domain: "frozenset[str]") -> st
 
 
 def resample_donor_pool(
+    state: "CorruptState",
     working_table: "WorkingTable",
     fork_path: str,
     column: str,
@@ -283,6 +284,7 @@ def resample_donor_pool(
     name is never drawn into a weight series.
 
     Args:
+        state: The run's working set, whose connection runs the statement.
         working_table: The resolved table's working state as of this
             operation's start.
         fork_path: The sole branch's fork_path.
@@ -302,13 +304,13 @@ def resample_donor_pool(
         kind_literal = render_typed_literal(kind, column_types["kind"])
         property_literal = render_typed_literal(property_name, column_types["property"])
         predicate += f' AND "kind" = {kind_literal} AND "property" = {property_literal}'
-    with working_connection(working_table.data) as conn:
+    with state.register_relation(working_table.data) as relation:
         sql = (
-            f'SELECT DISTINCT "{column}" AS v FROM working'
+            f'SELECT DISTINCT "{column}" AS v FROM {relation}'
             f" WHERE {predicate}"
             " ORDER BY v ASC"
         )
-        rows = conn.execute(sql).fetchall()
+        rows = state.connection.execute(sql).fetchall()
     return [row[0] for row in rows]
 
 

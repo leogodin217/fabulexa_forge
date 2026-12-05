@@ -129,6 +129,7 @@ def _domain_for_column(
 
 
 def _seed_inputs(
+    state: "CorruptState",
     mutation: "MutationSpec",
     population: "TablePopulation",
     column: str,
@@ -144,6 +145,7 @@ def _seed_inputs(
     in `domain_cache` / `donor_cache`.
 
     Args:
+        state: The run's working set, whose connection runs its statements.
         mutation: The operation's mutation spec.
         population: The cell's resolved table population.
         column: The cell's resolved column.
@@ -175,7 +177,7 @@ def _seed_inputs(
         key_donor = (table_idx, column, kind, property_name)
         if key_donor not in donor_cache:
             donor_cache[key_donor] = resample_donor_pool(
-                population.working_table, fork_path, column, series
+                state, population.working_table, fork_path, column, series
             )
         return None, donor_cache[key_donor]
     return None, None
@@ -316,13 +318,18 @@ class MutateCellsCorrupter:
         sentinel_cache: dict[tuple[str, str], object] = {}
         if isinstance(operation.mutation, MutationSentinel):
             sentinel_cache = sentinel_cast_cache(
-                operation.mutation, populations, per_table_columns, rule, "mutate_cells"
+                state,
+                operation.mutation,
+                populations,
+                per_table_columns,
+                rule,
+                "mutate_cells",
             )
 
         pooled_units = enumerate_cell_units(populations, per_table_columns)
         if operation.placement is not None:
             row_weights = derive_row_weights(
-                operation.placement, placement_populations(populations), rng
+                state, operation.placement, placement_populations(populations), rng
             )
             weights = unit_row_weights(pooled_units, row_weights)
             drawn = draw_weighted_sample(weights, operation.amount, rng)
@@ -350,6 +357,7 @@ class MutateCellsCorrupter:
                 continue  # NULL-invariance: never mutated
 
             domain, donor_pool = _seed_inputs(
+                state,
                 operation.mutation,
                 population,
                 column,

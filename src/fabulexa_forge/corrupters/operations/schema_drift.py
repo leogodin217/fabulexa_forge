@@ -68,7 +68,11 @@ def _check_no_name_collisions(evolved_spec: "TableSpec", table_name: str) -> Non
 
 
 def _cast_column(
-    data: "pa.Table", column: str, target_type: str, table_name: str
+    state: "CorruptState",
+    data: "pa.Table",
+    column: str,
+    target_type: str,
+    table_name: str,
 ) -> "pa.Array":
     """Cast `column`'s every value to `target_type` via DuckDB `CAST`.
 
@@ -77,6 +81,7 @@ def _cast_column(
     than being silently coerced (a `TRY_CAST`-to-NULL would fabricate data).
 
     Args:
+        state: The run's working set, whose connection runs the cast.
         data: The working table's current Arrow content.
         column: The column to retype.
         target_type: The DuckDB type literal to cast to.
@@ -97,20 +102,16 @@ def _cast_column(
             f" {target_type!r}: not a recognized DuckDB type"
         )
 
-    conn = duckdb.connect(":memory:")
-    try:
-        conn.register("working", data)
-        cq = quote_identifier(column)
-        sql = f"SELECT CAST({cq} AS {target_type}) AS {cq} FROM working"
+    cq = quote_identifier(column)
+    with state.register_relation(data) as relation:
+        sql = f"SELECT CAST({cq} AS {target_type}) AS {cq} FROM {relation}"
         try:
-            result = conn.execute(sql).fetch_arrow_table()
+            result = state.connection.execute(sql).fetch_arrow_table()
         except duckdb.Error as exc:
             raise CorruptValidationError(
                 f"schema_drift on {table_name!r}: cannot retype {column!r} to"
                 f" {target_type!r}: {exc}"
             ) from exc
-    finally:
-        conn.close()
     return result.column(column)
 
 
@@ -255,7 +256,7 @@ class SchemaDriftCorrupter:
 
         for column in sorted(retype_to):
             target_type = retype_to[column]
-            cast_array = _cast_column(new_data, column, target_type, table_name)
+            cast_array = _cast_column(state, new_data, column, target_type, table_name)
             fires_c6 = _retype_trips_c6(
                 column,
                 columns_by_name[column],

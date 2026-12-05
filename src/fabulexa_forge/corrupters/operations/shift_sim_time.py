@@ -69,6 +69,7 @@ class _Mutation(NamedTuple):
 
 
 def _cached_timeline(
+    state: "CorruptState",
     cache: dict[SeriesKey, tuple[pa.Table, list[int]]],
     history_table: "WorkingTable",
     fork_path: str,
@@ -78,7 +79,7 @@ def _cached_timeline(
     if key not in cache:
         kind, property_name, record_id = key
         cache[key] = series_timeline(
-            history_table, fork_path, kind, record_id, property_name
+            state, history_table, fork_path, kind, record_id, property_name
         )
     return cache[key]
 
@@ -92,6 +93,7 @@ def _predecessor_tick(timeline_sim_times: list[int], sim_time: int) -> int | Non
 
 
 def _has_predecessor(
+    state: "CorruptState",
     history_table: "WorkingTable",
     fork_path: str,
     row: dict[str, object],
@@ -100,7 +102,7 @@ def _has_predecessor(
     """Whether `row`'s series carries a strict predecessor tick -- the
     `collide` / `swap` population exclusion (§ Populations and units)."""
     timeline, _indices = _cached_timeline(
-        cache, history_table, fork_path, series_key(row)
+        state, cache, history_table, fork_path, series_key(row)
     )
     sim_time = row["sim_time"]
     assert isinstance(sim_time, int)
@@ -109,6 +111,7 @@ def _has_predecessor(
 
 
 def _filter_predecessor_population(
+    state: "CorruptState",
     history_table: "WorkingTable",
     fork_path: str,
     population: TablePopulation,
@@ -120,7 +123,11 @@ def _filter_predecessor_population(
         row_pos
         for row_pos in range(population.content.num_rows)
         if _has_predecessor(
-            history_table, fork_path, row_dict(population.content, row_pos), cache
+            state,
+            history_table,
+            fork_path,
+            row_dict(population.content, row_pos),
+            cache,
         )
     ]
     content = population.content.take(pa.array(keep_positions, type=pa.int64()))
@@ -160,6 +167,7 @@ def _resolve_offset(
 
 
 def _resolve_collide(
+    state: "CorruptState",
     history_table: "WorkingTable",
     fork_path: str,
     selected_rows: list[tuple[int, dict[str, object]]],
@@ -171,7 +179,9 @@ def _resolve_collide(
     mutations: list[_Mutation] = []
     for physical_row, row in selected_rows:
         key = series_key(row)
-        timeline, _indices = _cached_timeline(cache, history_table, fork_path, key)
+        timeline, _indices = _cached_timeline(
+            state, cache, history_table, fork_path, key
+        )
         sim_time = row["sim_time"]
         assert isinstance(sim_time, int)
         sim_times = timeline.column("sim_time").to_pylist()
@@ -184,6 +194,7 @@ def _resolve_collide(
 
 
 def _resolve_swap(
+    state: "CorruptState",
     history_table: "WorkingTable",
     fork_path: str,
     selected_rows: list[tuple[int, dict[str, object]]],
@@ -198,7 +209,9 @@ def _resolve_swap(
     used_physical_rows: set[int] = set()
     for physical_row, row in selected_rows:
         key = series_key(row)
-        timeline, indices = _cached_timeline(cache, history_table, fork_path, key)
+        timeline, indices = _cached_timeline(
+            state, cache, history_table, fork_path, key
+        )
         sim_time = row["sim_time"]
         assert isinstance(sim_time, int)
         sim_times = timeline.column("sim_time").to_pylist()
@@ -302,13 +315,16 @@ class ShiftSimTimeCorrupter:
             unit_population = history_population
         else:
             unit_population = _filter_predecessor_population(
-                history_table, fork_path, history_population, timeline_cache
+                state, history_table, fork_path, history_population, timeline_cache
             )
 
         row_units = enumerate_row_units([unit_population], [True])
         if operation.placement is not None:
             row_weights = derive_row_weights(
-                operation.placement, placement_populations([unit_population]), rng
+                state,
+                operation.placement,
+                placement_populations([unit_population]),
+                rng,
             )
             weights = unit_row_weights(row_units, row_weights)
             drawn = draw_weighted_sample(weights, operation.amount, rng)
@@ -336,12 +352,12 @@ class ShiftSimTimeCorrupter:
             mutations = _resolve_offset(shift, selected_rows, rng)
         elif isinstance(shift, ShiftCollide):
             mutations = _resolve_collide(
-                history_table, fork_path, selected_rows, timeline_cache
+                state, history_table, fork_path, selected_rows, timeline_cache
             )
         else:
             assert isinstance(shift, ShiftSwap)
             mutations = _resolve_swap(
-                history_table, fork_path, selected_rows, timeline_cache
+                state, history_table, fork_path, selected_rows, timeline_cache
             )
 
         if not mutations:

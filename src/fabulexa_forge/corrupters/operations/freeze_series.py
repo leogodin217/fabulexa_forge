@@ -61,7 +61,10 @@ def _series_key(unit: _SeriesUnit) -> SeriesKey:
 
 
 def _series_terminal_rows(
-    history_table: "WorkingTable", fork_path: str, units: tuple[_SeriesUnit, ...]
+    state: "CorruptState",
+    history_table: "WorkingTable",
+    fork_path: str,
+    units: tuple[_SeriesUnit, ...],
 ) -> pa.Table:
     """Each series' terminal row, one per `units`, in `units`' order -- the
     population a placement weight derivation runs over (§ Placement over the
@@ -70,6 +73,7 @@ def _series_terminal_rows(
     at the maximal `sim_time`.
 
     Args:
+        state: The run's working set, whose connection runs its statements.
         history_table: The working `history` table, as of the operation's
             start.
         fork_path: The sole branch's fork_path.
@@ -82,7 +86,7 @@ def _series_terminal_rows(
     for unit in units:
         kind, record_id, property_name = unit
         timeline, _indices = series_timeline(
-            history_table, fork_path, kind, record_id, property_name
+            state, history_table, fork_path, kind, record_id, property_name
         )
         rows.append(row_dict(timeline, timeline.num_rows - 1))
     return pa.Table.from_pylist(rows, schema=history_table.data.schema)
@@ -114,10 +118,10 @@ class FreezeSeriesCorrupter:
         )
         if operation.placement is not None:
             terminal_rows = _series_terminal_rows(
-                history_table, fork_path, series_units
+                state, history_table, fork_path, series_units
             )
             weights_by_table = derive_row_weights(
-                operation.placement, [(history_table, terminal_rows)], rng
+                state, operation.placement, [(history_table, terminal_rows)], rng
             )
             drawn = draw_weighted_sample(weights_by_table[0], operation.amount, rng)
         else:
@@ -144,7 +148,7 @@ class FreezeSeriesCorrupter:
                 history_table.data, fork_path, slice_at, *key
             )
             timelines[key] = series_timeline(
-                history_table, fork_path, kind, record_id, property_name
+                state, history_table, fork_path, kind, record_id, property_name
             )
 
         removed: list[tuple[int, dict[str, object]]] = []

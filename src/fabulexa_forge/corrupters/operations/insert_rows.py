@@ -161,7 +161,7 @@ class InsertRowsCorrupter:
         row_units = enumerate_row_units(populations, [True for _ in populations])
         if operation.placement is not None:
             row_weights = derive_row_weights(
-                operation.placement, placement_populations(populations), rng
+                state, operation.placement, placement_populations(populations), rng
             )
             weights = unit_row_weights(row_units, row_weights)
             drawn = draw_weighted_sample(weights, operation.amount, rng)
@@ -213,7 +213,7 @@ class InsertRowsCorrupter:
                 cache_key = (table_idx, column)
                 if cache_key not in donor_pool_cache:
                     donor_pool_cache[cache_key] = resample_donor_pool(
-                        population.working_table, fork_path, column, None
+                        state, population.working_table, fork_path, column, None
                     )
                 phantom[column] = apply_resample(
                     current, seed, donor_pool_cache[cache_key]

@@ -26,7 +26,7 @@ from fabulexa_forge.corrupters.selection import (
     resolve_population,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.state import WorkingTable
+from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 from fabulexa_forge.corrupters.validate import (
     _is_drift_eligible,
     insert_eligible_columns,
@@ -40,6 +40,8 @@ from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 from ._helpers import column_spec, sidecar, table_spec, working_table
 
 _FORK_PATH = "trunk"
+_STATE = CorruptState(tables={})
+"""A working set whose connection runs the selection statements under test."""
 
 
 def _patient_spec() -> TableSpec:
@@ -83,7 +85,7 @@ def test_canonical_order_orders_every_column_ascending_nulls_first() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p1", "age": 10},
         ],
     )
-    population = resolve_population(wt, _FORK_PATH, None)
+    population = resolve_population(_STATE, wt, _FORK_PATH, None)
     assert population.column("age").to_pylist() == [None, 10, 40]
 
 
@@ -101,8 +103,8 @@ def test_canonical_order_independent_of_arrow_input_order() -> None:
     ]
     wt_a = working_table(spec, rows)
     wt_b = working_table(spec, list(reversed(rows)))
-    pop_a = resolve_population(wt_a, _FORK_PATH, None)
-    pop_b = resolve_population(wt_b, _FORK_PATH, None)
+    pop_a = resolve_population(_STATE, wt_a, _FORK_PATH, None)
+    pop_b = resolve_population(_STATE, wt_b, _FORK_PATH, None)
     assert (
         pop_a.column("record_id").to_pylist() == pop_b.column("record_id").to_pylist()
     )
@@ -118,7 +120,7 @@ def test_canonical_order_byte_identical_rows_tie_as_multiset() -> None:
         "name": "dup",
     }
     wt = working_table(spec, [row, row, row])
-    population = resolve_population(wt, _FORK_PATH, None)
+    population = resolve_population(_STATE, wt, _FORK_PATH, None)
     assert population.num_rows == 3
     assert set(population.column("record_id").to_pylist()) == {"p1"}
 
@@ -164,35 +166,37 @@ def _mixed_type_wt() -> WorkingTable:
 
 def test_where_matches_bigint_column_with_string_literal() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(wt, _FORK_PATH, {"age": "40"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"age": "40"})
     assert population.column("record_id").to_pylist() == ["p1"]
 
 
 def test_where_matches_boolean_column() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(wt, _FORK_PATH, {"active": "false"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"active": "false"})
     assert population.column("record_id").to_pylist() == ["p2"]
 
 
 def test_where_matches_varchar_column_needing_quoting() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(wt, _FORK_PATH, {"name": "a"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"name": "a"})
     assert population.column("record_id").to_pylist() == ["p1"]
 
 
 def test_where_conjunction_of_two_keys() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(wt, _FORK_PATH, {"age": "40", "active": "true"})
+    population = resolve_population(
+        _STATE, wt, _FORK_PATH, {"age": "40", "active": "true"}
+    )
     assert population.column("record_id").to_pylist() == ["p1"]
     population_none = resolve_population(
-        wt, _FORK_PATH, {"age": "40", "active": "false"}
+        _STATE, wt, _FORK_PATH, {"age": "40", "active": "false"}
     )
     assert population_none.num_rows == 0
 
 
 def test_where_zero_matches_yields_empty_population() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(wt, _FORK_PATH, {"age": "999"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"age": "999"})
     assert population.num_rows == 0
 
 
@@ -219,8 +223,8 @@ def test_where_composes_with_prior_mutations() -> None:
     )
     mutated_wt = WorkingTable(spec=wt.spec, data=mutated_data)
 
-    matches_old = resolve_population(mutated_wt, _FORK_PATH, {"age": "40"})
-    matches_new = resolve_population(mutated_wt, _FORK_PATH, {"age": "99"})
+    matches_old = resolve_population(_STATE, mutated_wt, _FORK_PATH, {"age": "40"})
+    matches_new = resolve_population(_STATE, mutated_wt, _FORK_PATH, {"age": "99"})
     assert matches_old.num_rows == 0
     assert matches_new.num_rows == 1
 
@@ -573,11 +577,13 @@ def test_derive_row_weights_entity_scoped_subset_via_one_rng_sample() -> None:
             {"fork_path": _FORK_PATH, "record_id": "x3"},
         ],
     )
-    content_a = resolve_population(wt_a, _FORK_PATH, None)
-    content_b = resolve_population(wt_b, _FORK_PATH, None)
+    content_a = resolve_population(_STATE, wt_a, _FORK_PATH, None)
+    content_b = resolve_population(_STATE, wt_b, _FORK_PATH, None)
     placement = EntityScoped(kind="entity_scoped", entities=Amount(count=1))
     rng = _StubSample(["x2"])
-    weights = derive_row_weights(placement, [(wt_a, content_a), (wt_b, content_b)], rng)
+    weights = derive_row_weights(
+        _STATE, placement, [(wt_a, content_a), (wt_b, content_b)], rng
+    )
     assert rng.calls == [(["x1", "x2", "x3"], 1)]
     assert weights[0] == [0.0, 1.0]
     assert weights[1] == [1.0, 0.0]
@@ -596,12 +602,12 @@ def test_derive_row_weights_clustered_temporal_window_membership() -> None:
             {"fork_path": _FORK_PATH, "record_id": "r4", "ts": None},
         ],
     )
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     placement = ClusteredTemporal(
         kind="clustered_temporal", column="ts", clusters=1, width=5
     )
     rng = _StubSample([10])
-    weights = derive_row_weights(placement, [(wt, content)], rng)
+    weights = derive_row_weights(_STATE, placement, [(wt, content)], rng)
     assert rng.calls == [([10, 12, 50], 1)]
     ts_by_position = content.column("ts").to_pylist()
     expected = [
@@ -622,14 +628,14 @@ def test_derive_row_weights_clustered_temporal_table_lacking_column_all_zero() -
     wt_without = working_table(
         spec_without, [{"fork_path": _FORK_PATH, "record_id": "r2"}]
     )
-    content_with = resolve_population(wt_with, _FORK_PATH, None)
-    content_without = resolve_population(wt_without, _FORK_PATH, None)
+    content_with = resolve_population(_STATE, wt_with, _FORK_PATH, None)
+    content_without = resolve_population(_STATE, wt_without, _FORK_PATH, None)
     placement = ClusteredTemporal(
         kind="clustered_temporal", column="ts", clusters=1, width=5
     )
     rng = _StubSample([10])
     weights = derive_row_weights(
-        placement, [(wt_with, content_with), (wt_without, content_without)], rng
+        _STATE, placement, [(wt_with, content_with), (wt_without, content_without)], rng
     )
     assert weights[1] == [0.0]
 
@@ -646,11 +652,11 @@ def test_derive_row_weights_correlated_match_and_nonmatch_and_null() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p3", "status": None},
         ],
     )
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
-    weights = derive_row_weights(placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
     status_by_position = content.column("status").to_pylist()
     expected = [5.0 if s == "active" else 1.0 for s in status_by_position]
     assert weights[0] == expected
@@ -667,20 +673,20 @@ def test_derive_row_weights_correlated_typed_equality_string_against_bigint() ->
             {"fork_path": _FORK_PATH, "record_id": "a2", "age": 10},
         ],
     )
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     placement = Correlated(kind="correlated", column="age", value="40", weight=2.0)
-    weights = derive_row_weights(placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
     assert weights[0] == [2.0, 1.0]
 
 
 def test_derive_row_weights_correlated_table_lacking_column_all_one() -> None:
     spec = _spec_with_record_id("records__other", "other")
     wt = working_table(spec, [{"fork_path": _FORK_PATH, "record_id": "o1"}])
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
-    weights = derive_row_weights(placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
     assert weights[0] == [1.0]
 
 
@@ -691,13 +697,13 @@ def test_derive_row_weights_correlated_consumes_no_rng() -> None:
     wt = working_table(
         spec, [{"fork_path": _FORK_PATH, "record_id": "p1", "status": "active"}]
     )
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
     rng = random.Random(0)
     state_before = rng.getstate()
-    derive_row_weights(placement, [(wt, content)], rng)
+    derive_row_weights(_STATE, placement, [(wt, content)], rng)
     assert rng.getstate() == state_before
 
 
@@ -715,12 +721,12 @@ def test_derive_row_weights_alignment_matches_canonical_row_order() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p1", "status": "discharged"},
         ],
     )
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     assert content.column("record_id").to_pylist() == ["p1", "p9"]
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=9.0
     )
-    weights = derive_row_weights(placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
     assert weights[0] == [1.0, 9.0]
 
 

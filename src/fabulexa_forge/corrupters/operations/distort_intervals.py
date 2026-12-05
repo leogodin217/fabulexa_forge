@@ -517,6 +517,7 @@ class DistortIntervalsCorrupter:
                 for population, units in zip(populations, units_per_table)
             ]
             weights_by_table = derive_row_weights(
+                state,
                 operation.placement,
                 [
                     (population.working_table, rows)
