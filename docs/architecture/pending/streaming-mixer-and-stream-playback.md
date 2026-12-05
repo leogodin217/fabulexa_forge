@@ -867,10 +867,20 @@ real-emit check's configs.
 **Decision 22: the row-state-events emits become conformant; the streaming adapter writes
 no seeds.**
 
-- The two seedless emits the row-state-events tests build are rebuilt as conformant
-  emits. Each tracked property's creation seed is
-  written as scenario data, and each builder asserts `assert_conformant`, following the
-  versioned-intervals tests. This retires the forward constraint (triage design item 6).
+- The emits `tests/derivations/test_row_state_events.py` builds are rebuilt as
+  conformant emits. At `base-format-15-20` 30 of its 53 emits fail conformance: 17 lack
+  a creation seed (C11, C13; one of them also C6), 4 hold a records cell that is not
+  the series' latest value (C6), 6 have no rows, so no `fork_path` (C8), and 1
+  declares a `prop__` column with neither temporal attribute (C13's pairing clause, a
+  shape the contract forbids on every records `prop__` column; its test goes). The
+  other 2 are the same-instant-tie emits, non-conformant on purpose. Each tracked property's
+  creation seed, a NULL one included, is written as scenario data, and each conformant
+  emit asserts `assert_conformant`, following the versioned-intervals tests. Each tie
+  emit pins `failing_checks` to the checks it breaks, as `_support/conformant.py`
+  prescribes for a deliberately non-conformant emit. The shared `write_fold_emit` stays
+  seedless: the point-in-time tests that also build on it are Doc 7's (`playback.md`
+  § Forward constraints). This retires the row-state-events forward constraint (triage
+  design item 6).
 - The streaming tests' emit adapter stays seedless. Owner decision 2 says
   the builder derives shape, never values, and a seed is a value. The streaming engine
   tests test presentation, merge and selection over the rows they declare.
@@ -1794,8 +1804,9 @@ tables through the reader)**
     file, with the counts Decision 20's table states.
 36. No stream recipe names an engine kind as a stream `name`, and every streaming
     recipe's `where` uses base column names.
-37. Each row-state-events test emit passes `assert_conformant`, and every
-    row-state-events test passes on it.
+37. Each row-state-events test emit passes `assert_conformant`, except the
+    same-instant-tie emits, which pin `failing_checks` to the checks they break, and
+    every row-state-events test passes on its emit.
 38. The port ledger has no `streaming` area and no in-scope `cli`, `recipes` (stream
     recipes) or stream-playback entry; the four `test_demo_presets` entries remain;
     `make check` reports no unexpected pass and no failure.
