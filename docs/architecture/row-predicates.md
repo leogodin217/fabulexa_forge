@@ -106,9 +106,9 @@ renders `=` or `IN` over a config predicate itself,
 and there is no second implementation of the scalar/list rule to drift.
 
 The invariant is scoped to *config* predicates. Engine-internal scoping conditions
-(`fork_path`, `kind`, `property`) keep their own raw-literal rendering; sub-type
-population filters and semi-join `IN (SELECT …)` constructs are not config row
-predicates and are outside it.
+(`fork_path`, `kind`, `property`) keep their own raw-literal rendering;
+semi-join `IN (SELECT …)` constructs are not config row predicates and are
+outside it.
 
 ### The unknowable-past gate
 
@@ -118,7 +118,7 @@ derived-elapsed `other_where` keys fall inside its population; membership elemen
 predicates and the history-point `value` are outside it by construction, because
 `elem__` and `history` columns carry no `temporal_class`. Since the check reads a
 column's class and never its value, the predicate value's form is irrelevant to
-it, and the sub-typed discriminator's carve-out applies in both forms.
+it.
 
 The source and streaming surfaces are inside the population and are refused by a
 stricter rule that subsumes it: a `where` key must name a `constant`-class
@@ -187,13 +187,11 @@ fields are forbidden on a reference foreign key
 part in it.
 
 The business rules that read predicates belong to the modes and are stated there:
-dimensional's `slice_only` refusal, unobserved-discriminator notice, and dim
-source population set's declared-domain refusal
-([`dimensional.md`](dimensional.md)); source's constant-class, discriminator,
-castability, and selection-aware disjointness gates plus its reuse of the
-per-element unobserved-value notice ([`source.md`](source.md) § Validation
-Rules); and streaming's constant-class, discriminator, resolvability, and
-castability gates over the same shared notice
+dimensional's `slice_only` refusal and per-element outside-domain notice
+([`dimensional.md`](dimensional.md)); source's constant-class, castability, and
+selection-aware disjointness gates plus its reuse of the per-element
+outside-domain notice ([`source.md`](source.md) § Validation Rules); and
+streaming's constant-class, resolvability, and castability gates over the same shared notice
 ([`streaming.md`](streaming.md) § Validation Rules). The rules that evaluate per
 element are the notices and the source and streaming
 castability checks; the rules that validate predicate *columns*
@@ -210,19 +208,6 @@ source's key resolution) are indifferent to the value's form.
   instead of leaving each site able to drift, and it is why a mode adding a
   predicate surface adds a *gate* on which columns are addressable, never a
   second value grammar.
-- **Sub-type selection is a separate surface with a separate guarantee.** Source's
-  and streaming's `sub_types` are multi-valued fields of their own, and
-  they sit outside this grammar. The sub-typed discriminator is exempt from the
-  rule that no exported row's membership may derive from a column whose past is
-  unknowable, because it is a structural tag saying what a row *is* rather than a
-  value with a history — that exemption is mechanical and surface-total, and it is
-  what lets sub-type selection work unconditionally on an emit that marks the
-  discriminator `slice_only`. A general predicate cannot inherit the exemption
-  without leaking it to columns that must not have it. Dimensional has no dedicated
-  field: its sub-type selection lives *inside* `filter` as a discriminator
-  conjunct already carrying a mechanical, column-scoped exemption, so it takes the
-  general rule, with the population-set semantics in
-  [`dimensional.md`](dimensional.md) § Foreign keys.
 - **Equality and set membership only.** No range, negation, or null-test predicate
   has a case in hand, and adding one would be scaffolding (Principle #8). Should
   negation arrive, `not_in` is the name — it matches the producer's own deferred
@@ -266,11 +251,10 @@ source's key resolution) are indifferent to the value's form.
   parse time and points the author at `source.where` — the surface that narrows a
   membership grain's rows. The point-in-time form (`as_of`) correlates its own
   membership subquery and keeps `where`.
-- **`init` proposes scalars, and no predicate at all in source.** Sub-type splits
-  are genuine one-value splits, deterministic from a declared discriminator
-  domain. A de facto discriminator is not mechanically distinguishable from any
-  other constant enum property, so proposing a `where` from observed values would
-  be invention ([`source.md`](source.md) § `init --mode source` inference
+- **`init` proposes no predicate value.** A property that would split a kind's
+  rows is not mechanically distinguishable from any other constant enum
+  property, so proposing a `filter` or `where` from observed values would be
+  invention ([`source.md`](source.md) § `init --mode source` inference
   contract).
 - **The writers and the mixer read none of these fields.** A predicate is resolved
   and compiled before either sees a row. Tier-2
@@ -282,12 +266,12 @@ source's key resolution) are indifferent to the value's form.
 
 | Document | Why |
 |---|---|
-| [`dimensional.md`](dimensional.md) | The five dimensional surfaces' grain semantics, the business rules that read predicates, and the dim source population set |
+| [`dimensional.md`](dimensional.md) | The five dimensional surfaces' grain semantics, and the business rules that read predicates |
 | [`source.md`](source.md) | The two source surfaces — the constant-column gate, the parent lookup, and the selection-aware event-source disjointness rule |
 | [`streaming.md`](streaming.md) | The two streaming surfaces — the same constant-column gate over a stream's subject kind, and the satisfying-record-set row scoping it feeds |
 | [`selection-spine.md`](selection-spine.md) | The mode-neutral relation source and streaming compile these conditions against |
 | [`reader.md`](reader.md) | The faithful-read builders that resolve each predicate column's type and compose the authority |
 | [`derivations.md`](derivations.md) | The membership edge and versioned-intervals relations on the predicate's path |
 | [`slice-only.md`](slice-only.md) | The per-column unknowable-past refusal over predicate keys |
-| [`notices.md`](notices.md) | The channel the per-element unobserved-value notice flows through |
+| [`notices.md`](notices.md) | The channel the per-element outside-domain notice flows through |
 | [`config-docstrings.md`](config-docstrings.md) | The docstring convention `PredicateValue` and the predicate-bearing models follow |

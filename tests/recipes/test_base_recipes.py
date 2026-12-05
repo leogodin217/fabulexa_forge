@@ -6,7 +6,8 @@ with ``mode: base``) plus an ``expect.yaml`` (a RecipeExpectation over the
 DuckDB output — the same expectation schema test_recipes.py uses, since
 ``export_base`` also writes a DuckDB file of named tables).
 
-Three gates:
+Three gates, plus one cross-recipe check (base-rename-descriptions exports a
+dataset equal to base-rename-table's):
 1. config-load   : load_export_config succeeds for every base recipe.
 2. run-and-assert: open emit -> load config -> resolve anchor -> export_base
                    -> assert_recipe_output. Base never requires an anchor
@@ -24,6 +25,7 @@ import pytest
 from _support.notices import discard_notice_sink
 
 from fabulexa_forge.anchor import resolve_effective_anchor
+from fabulexa_forge.compare.engine import compare_datasets
 from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.exporters.base.engine import export_base
 from fabulexa_forge.reader.emit import open_emit
@@ -41,6 +43,33 @@ _BASE_RECIPES_ROOT = (
 
 # Collect once at module import so parametrize IDs are stable.
 _ALL_BASE_RECIPES: list[RecipeFolder] = discover_recipes(_BASE_RECIPES_ROOT)
+
+
+def _export_recipe(recipe: RecipeFolder, emit_dir: Path, out_dir: Path) -> Path:
+    """Export one base recipe over the emit to a DuckDB file; return its path.
+
+    Base never requires a resolved anchor -- every recipe runs the uniform
+    full-export path.
+    """
+    config = load_export_config(recipe.config_path)
+    out_path = out_dir / f"{recipe.name}.duckdb"
+    with open_emit(emit_dir) as emit:
+        anchor = resolve_effective_anchor(
+            emit.sidecar.runtime(),
+            config.rebase,
+            None,
+            None,
+        )
+        export_base(
+            emit,
+            config,
+            out_path,
+            "duckdb",
+            anchor,
+            notice_sink=discard_notice_sink,
+            overlay=None,
+        )
+    return out_path
 
 
 # ---------------------------------------------------------------------------
@@ -64,31 +93,24 @@ def test_base_recipe_run_and_assert(
     recipe: RecipeFolder, recipe_emit_dir: Path, tmp_path: Path
 ) -> None:
     """Full round-trip: export the recipe through export_base and assert
-    against expect.yaml. Base never requires a resolved anchor -- every
-    recipe runs the uniform full-export path."""
-    config = load_export_config(recipe.config_path)
+    against expect.yaml."""
     expectation = load_expectation(recipe.expect_path)
-
-    out_path = tmp_path / f"{recipe.name}.duckdb"
-
-    with open_emit(recipe_emit_dir) as emit:
-        anchor = resolve_effective_anchor(
-            emit.sidecar.runtime(),
-            config.rebase,
-            None,
-            None,
-        )
-        export_base(
-            emit,
-            config,
-            out_path,
-            "duckdb",
-            anchor,
-            notice_sink=discard_notice_sink,
-            overlay=None,
-        )
-
+    out_path = _export_recipe(recipe, recipe_emit_dir, tmp_path)
     assert_recipe_output(expectation, out_path)
+
+
+def test_base_rename_descriptions_dataset_equals_rename_table(
+    recipe_emit_dir: Path, tmp_path: Path
+) -> None:
+    """Description overrides are documentation-inert: base-rename-descriptions
+    exports a dataset compare_datasets finds equal to base-rename-table's."""
+    by_name = {recipe.name: recipe for recipe in _ALL_BASE_RECIPES}
+    expected = _export_recipe(by_name["base-rename-table"], recipe_emit_dir, tmp_path)
+    actual = _export_recipe(
+        by_name["base-rename-descriptions"], recipe_emit_dir, tmp_path
+    )
+
+    assert compare_datasets(expected, actual).equal
 
 
 # ---------------------------------------------------------------------------

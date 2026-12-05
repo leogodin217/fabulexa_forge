@@ -1,8 +1,7 @@
 """`schema_drift`: atomic set-semantics column rename / retype / drop.
 
-See `docs/architecture/pending/corrupter-engine-and-manifest.md` § What each
-operation breaks, § `schema_drift` transforms the working table's catalog,
-§ Retype and the round-trip (normative) for the impact rule and the DuckDB
+See `docs/architecture/corrupters.md` § What each operation breaks, and the
+impact it declares (its retype-and-round-trip rule) for the impact rule and the DuckDB
 `CAST` retype-validity oracle this handler implements.
 """
 

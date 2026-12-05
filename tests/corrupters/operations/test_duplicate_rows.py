@@ -28,7 +28,7 @@ from fabulexa_forge.corrupters.operations.duplicate_rows import DuplicateRowsCor
 from fabulexa_forge.corrupters.operations.null_cells import NullCellsCorrupter
 from fabulexa_forge.corrupters.state import CorruptState
 from fabulexa_forge.errors import CorruptValidationError
-from fabulexa_forge.reader.sidecar import BranchEntry, RecordRoles, Sidecar
+from fabulexa_forge.reader.sidecar import BranchEntry, Sidecar
 
 from .._helpers import (
     FixedSampleRandom,
@@ -657,7 +657,6 @@ def _conflict_sidecar(
     tables: tuple[object, ...],
     *,
     pinned_ids: dict[str, dict[str, str]] | None = None,
-    record_roles: RecordRoles | None = None,
     enum_domains: dict[str, dict[str, tuple[str, ...]]] | None = None,
 ) -> Sidecar:
     return Sidecar(
@@ -668,8 +667,9 @@ def _conflict_sidecar(
         runtime=None,
         pinned_ids=pinned_ids or {},
         enum_domains=enum_domains or {},
-        record_roles=record_roles,
-        sub_type_columns=None,
+        types={},
+        lifecycles={},
+        engine_kinds={},
         presentation_keys_raw=None,
         row_census=None,
     )
@@ -834,48 +834,6 @@ def test_mutation_c6_skipped_for_non_round_trippable_tracked_column() -> None:
     assert dobs[2] == "1990-01-01"  # the only donor once p1's own value excluded
     assert dobs[2] != dobs[0]
     assert outcome.defects[0].impact == ("beyond-c1-c12",)
-
-
-def test_mutation_c12_actor_subtype_undeclared() -> None:
-    state = CorruptState(
-        tables={
-            "records__actor": working_table(
-                _conflict_actor_spec(), [_conflict_actor_row("a1", "doctor")]
-            )
-        }
-    )
-    roles = RecordRoles(_registry={"actor": {"doctor": "dimension", "nurse": "fact"}})
-    sc = _conflict_sidecar((_conflict_actor_spec(),), record_roles=roles)
-    op = _mutation_op(
-        "records__actor",
-        ["prop__actor_type"],
-        MutationSentinel(kind="sentinel", value="ghost"),
-    )
-    outcome = _apply_conflict(state, op, sc, seed=1)
-    assert outcome.defects[0].impact == ("C12",)
-
-
-def test_mutation_c12_and_c6_union() -> None:
-    state = CorruptState(
-        tables={
-            "records__actor": working_table(
-                _conflict_actor_spec(), [_conflict_actor_row("a1", "doctor")]
-            ),
-            "history": working_table(
-                _conflict_history_spec(),
-                [_conflict_history_row("a1", "actor_type", "doctor", kind="actor")],
-            ),
-        }
-    )
-    roles = RecordRoles(_registry={"actor": {"doctor": "dimension", "nurse": "fact"}})
-    sc = _conflict_sidecar((_conflict_actor_spec(),), record_roles=roles)
-    op = _mutation_op(
-        "records__actor",
-        ["prop__actor_type"],
-        MutationSentinel(kind="sentinel", value="ghost"),
-    )
-    outcome = _apply_conflict(state, op, sc, seed=1)
-    assert set(outcome.defects[0].impact) == {"C6", "C12"}
 
 
 _ACTOR_TYPE_DOMAIN = {"actor": {"actor_type": ("doctor", "nurse")}}

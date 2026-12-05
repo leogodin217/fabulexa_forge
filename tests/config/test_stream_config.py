@@ -34,6 +34,14 @@ _TEMPORAL_RENDER_FORMS: list[object] = [
     {"date_parse": "%Y-%m-%d"},
 ]
 
+
+def _write_config(tmp_path: Path, yaml_text: str) -> Path:
+    """Write a stream config YAML document under tmp_path; return its path."""
+    cfg_path = tmp_path / "stream.yaml"
+    cfg_path.write_text(yaml_text, encoding="utf-8")
+    return cfg_path
+
+
 # ---------------------------------------------------------------------------
 # KindStream
 # ---------------------------------------------------------------------------
@@ -55,7 +63,6 @@ def test_kind_stream_valid() -> None:
     assert ks.name == "patients"
     assert ks.kind == "patient"
     assert ks.properties == ["name", "status"]
-    assert ks.sub_types is None
 
 
 def test_kind_stream_properties_empty_accepted() -> None:
@@ -84,36 +91,28 @@ def test_kind_stream_properties_duplicate_raises() -> None:
         KindStream.model_validate(_make_kind_stream(properties=["name", "name"]))
 
 
-def test_kind_stream_sub_types_absent_is_none() -> None:
-    """Absent `sub_types` -> None (full discriminator domain)."""
-    ks = KindStream.model_validate(_make_kind_stream())
-    assert ks.sub_types is None
-
-
-def test_kind_stream_sub_types_valid() -> None:
-    """A non-empty, duplicate-free sub_types list parses correctly."""
-    ks = KindStream.model_validate(
-        _make_kind_stream(kind="actor", sub_types=["doctor", "nurse"], properties=[])
-    )
-    assert ks.sub_types == ["doctor", "nurse"]
-
-
-def test_kind_stream_sub_types_empty_raises() -> None:
-    """`sub_types: []` raises ValueError (omit the field instead)."""
-    with pytest.raises(ValidationError, match="non-empty"):
-        KindStream.model_validate(_make_kind_stream(sub_types=[]))
-
-
-def test_kind_stream_sub_types_duplicate_raises() -> None:
-    """A repeated sub_types value raises ValueError."""
-    with pytest.raises(ValidationError, match="duplicate names"):
-        KindStream.model_validate(_make_kind_stream(sub_types=["doctor", "doctor"]))
-
-
 def test_kind_stream_unknown_field_raises() -> None:
     """An unknown field on KindStream raises (extra='forbid')."""
     with pytest.raises(ValidationError):
         KindStream.model_validate(_make_kind_stream(extra="bad"))
+
+
+def test_kind_stream_sub_types_refused_at_load(tmp_path: Path) -> None:
+    """`KindStream.sub_types` is removed: a stream carrying it fails at load
+    as an unknown key."""
+    yaml_text = textwrap.dedent("""\
+        content: state-changes
+        streams:
+          - name: staff
+            kind: actor
+            sub_types: [doctor, nurse]
+            properties: []
+    """)
+    with pytest.raises(
+        ConfigError,
+        match=r"streams\.0\.kind\.sub_types\s+Extra inputs are not permitted",
+    ):
+        load_stream_config(_write_config(tmp_path, yaml_text))
 
 
 # ---------------------------------------------------------------------------
@@ -437,40 +436,36 @@ def test_membership_stream_render_temporal_form_rejected(temporal_form: object) 
 
 
 # ---------------------------------------------------------------------------
-# MembershipStream — sub_types / where / rename / kind_label
+# MembershipStream — where / rename / kind_label
 # ---------------------------------------------------------------------------
 
 
 def test_membership_stream_new_fields_absent_are_none() -> None:
     """Each new field defaults to None when absent."""
     ms = MembershipStream.model_validate(_make_membership_stream())
-    assert ms.sub_types is None
     assert ms.where is None
     assert ms.rename is None
     assert ms.kind_label is None
 
 
-def test_membership_stream_sub_types_parses() -> None:
-    """`sub_types` (owner sub-type subset) parses a non-empty, duplicate-free
-    list."""
-    ms = MembershipStream.model_validate(
-        _make_membership_stream(sub_types=["icu", "general"])
-    )
-    assert ms.sub_types == ["icu", "general"]
-
-
-def test_membership_stream_sub_types_empty_raises() -> None:
-    """`sub_types: []` raises."""
-    with pytest.raises(ValidationError, match="non-empty"):
-        MembershipStream.model_validate(_make_membership_stream(sub_types=[]))
-
-
-def test_membership_stream_sub_types_duplicate_raises() -> None:
-    """A repeated `sub_types` entry raises."""
-    with pytest.raises(ValidationError, match="distinct"):
-        MembershipStream.model_validate(
-            _make_membership_stream(sub_types=["icu", "icu"])
-        )
+def test_membership_stream_sub_types_refused_at_load(tmp_path: Path) -> None:
+    """`MembershipStream.sub_types` is removed: a stream carrying it fails at
+    load as an unknown key."""
+    yaml_text = textwrap.dedent("""\
+        content: membership-events
+        streams:
+          - name: ward-patients
+            membership:
+              kind: ward
+              property: patients
+            sub_types: [icu]
+            fields: []
+    """)
+    with pytest.raises(
+        ConfigError,
+        match=r"streams\.0\.membership\.sub_types\s+Extra inputs are not permitted",
+    ):
+        load_stream_config(_write_config(tmp_path, yaml_text))
 
 
 # ---------------------------------------------------------------------------
@@ -1199,31 +1194,30 @@ def test_stream_config_keys_scalar_election_parses_for_each_surface(
     assert cfg.keys == {"patient": surface}
 
 
-def test_stream_config_keys_per_sub_type_map_parses() -> None:
-    """A per-sub-type map elects independently per sub-type."""
-    cfg = StreamConfig.model_validate(
-        _make_stream_config(
-            keys={"patient": {"alpha": "presentation_id", "beta": "record_index"}}
-        )
-    )
-    assert cfg.keys == {"patient": {"alpha": "presentation_id", "beta": "record_index"}}
-
-
-def test_stream_config_keys_empty_per_kind_map_raises() -> None:
-    """`keys: {patient: {}}` (empty per-kind map) is rejected."""
-    with pytest.raises(ValidationError, match="per-sub-type map must not be empty"):
-        StreamConfig.model_validate(_make_stream_config(keys={"patient": {}}))
-
-
 def test_stream_config_keys_non_surface_value_raises() -> None:
     """An election value outside the KeySurface literal is refused."""
     with pytest.raises(ValidationError):
         StreamConfig.model_validate(_make_stream_config(keys={"patient": "uuid"}))
 
 
+def test_stream_config_keys_mapping_value_refused_at_load(tmp_path: Path) -> None:
+    """A mapping `keys` value is refused at load, the error naming the kind."""
+    yaml_text = textwrap.dedent("""\
+        content: state-changes
+        streams:
+          - name: staff
+            kind: staff
+            properties: []
+        keys:
+          staff: {doctor: record_index, nurse: presentation_id}
+    """)
+    with pytest.raises(ConfigError, match=r"keys\.staff\s+Input should be"):
+        load_stream_config(_write_config(tmp_path, yaml_text))
+
+
 def test_stream_config_keys_kind_existence_not_checked_at_parse_time() -> None:
-    """`keys` accepts a kind name Pydantic can't check against any emit — kind/
-    sub-type existence is a streaming-time gate (resolve_election), not a
+    """`keys` accepts a kind name Pydantic can't check against any emit — kind
+    existence is a streaming-time gate (resolve_election), not a
     parse-time error (mirrors ExportConfig.keys)."""
     cfg = StreamConfig.model_validate(
         _make_stream_config(keys={"no_such_kind": "presentation_id"})

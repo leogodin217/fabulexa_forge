@@ -190,8 +190,9 @@ def sidecar(
         runtime=None,
         pinned_ids=pinned_ids or {},
         enum_domains=enum_domains or {},
-        record_roles=None,
-        sub_type_columns=None,
+        types={},
+        lifecycles={},
+        engine_kinds={},
         presentation_keys_raw=None,
         row_census=None,
     )

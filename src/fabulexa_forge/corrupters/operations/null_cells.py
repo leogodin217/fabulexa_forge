@@ -1,7 +1,7 @@
 """`null_cells`: missing-value injection over a sampled set of value cells.
 
-See `docs/architecture/pending/corrupter-engine-and-manifest.md` § What each
-operation breaks, § C7 groups are structural (normative) for the impact rule
+See `docs/architecture/corrupters.md` § What each operation breaks, and the
+impact it declares (its C7-groups-are-structural rule) for the impact rule
 this handler implements.
 """
 

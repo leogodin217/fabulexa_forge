@@ -15,6 +15,9 @@ def _make_sidecar(branches: list[dict[str, object]]) -> Sidecar:
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "branches": branches,
         "tables": [],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     return Sidecar.from_raw(raw)
 
@@ -59,8 +62,9 @@ def test_zero_branch_sidecar_raises_export_error() -> None:
         runtime=None,
         pinned_ids={},
         enum_domains={},
-        record_roles=None,
-        sub_type_columns=None,
+        types={},
+        lifecycles={},
+        engine_kinds={},
         presentation_keys_raw=None,
         row_census=None,
     )

@@ -4,13 +4,29 @@ EnumOption resolution, and the one-authority-per-column rule (design doc
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
-from _support.sidecar_builder import enum_options, identity_column, prop_column
+from _support.sidecar_builder import (
+    LifecycleDecl,
+    OriginDecl,
+    StateDecl,
+    TypeDecl,
+    any_kind_reference_columns,
+    enum_options,
+    identity_column,
+    prop_column,
+    write_emit,
+)
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
+from fabulexa_forge.reader import open_emit
 from fabulexa_forge.reader.documentation import ColumnDoc, EnumOption
 from fabulexa_forge.reader.errors import ColumnNotFoundError, TableNotFoundError
 from fabulexa_forge.reader.sidecar import Sidecar
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -78,6 +94,7 @@ def _membership_table(record_kind: str, property_name: str) -> dict[str, object]
             identity_column("record_id", "VARCHAR"),
             {"name": "joined_sim_time", "type": "BIGINT"},
             {"name": "left_sim_time", "type": "BIGINT"},
+            identity_column("join_index", "BIGINT"),
         ],
         "rows": 0,
     }
@@ -90,6 +107,9 @@ def _build_sidecar(tables: list[dict[str, object]], **extra: object) -> Sidecar:
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "branches": [_TRUNK_BRANCH],
         "tables": tables,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     raw.update(extra)
     return Sidecar.from_raw(raw)
@@ -156,14 +176,88 @@ def test_ref_index_column_name_placeholder_bound() -> None:
     )
 
 
-def test_membership_structural_column_kind_placeholder_bound() -> None:
-    """A membership structural column binds <K> from the table's record_kind."""
+def test_membership_record_id_pinned_string_verbatim() -> None:
+    """A membership structural column answers the contract's pinned string;
+    record_id's names the table entry's record_kind and binds no placeholder."""
     sidecar = _build_sidecar([_membership_table("ticket", "tags")])
     doc = sidecar.documentation().column_doc("membership__ticket__tags", "record_id")
     assert doc == ColumnDoc(
         description=(
             "Id of the record that owns the collection; its kind is the "
-            "table name's ticket segment."
+            "table entry's record_kind."
+        ),
+        unit=None,
+        origin="contract",
+    )
+
+
+def test_join_index_pinned_string() -> None:
+    """A membership table's join_index answers the contract's pinned string,
+    with no unit (it carries no instant)."""
+    sidecar = _build_sidecar([_membership_table("ticket", "tags")])
+    doc = sidecar.documentation().column_doc("membership__ticket__tags", "join_index")
+    assert doc == ColumnDoc(
+        description=(
+            "Dense 0-based position of this row among the rows of its owning "
+            "record's collection on this branch, in join order: by join "
+            "instant, then by position in the collection the engine left at "
+            "that instant. The same at every slice of the branch."
+        ),
+        unit=None,
+        origin="contract",
+    )
+
+
+def test_origin_pinned_string_kind_placeholder_bound() -> None:
+    """A records table's origin column answers the contract's pinned string,
+    <kind> bound from the table's record_kind."""
+    extra = [identity_column("origin", "VARCHAR")]
+    sidecar = _build_sidecar([_records_table("ticket", extra)])
+    doc = sidecar.documentation().column_doc("records__ticket", "origin")
+    assert doc == ColumnDoc(
+        description=(
+            "Id of the origin entry that made the row: a key of "
+            "types[ticket].origins, or engine on an engine kind's row. "
+            "Opaque; constant for the row."
+        ),
+        unit=None,
+        origin="contract",
+    )
+
+
+def test_origin_number_pinned_string() -> None:
+    """A records table's origin_number column answers the contract's pinned
+    string verbatim."""
+    extra = [identity_column("origin_number", "BIGINT")]
+    sidecar = _build_sidecar([_records_table("ticket", extra)])
+    doc = sidecar.documentation().column_doc("records__ticket", "origin_number")
+    assert doc == ColumnDoc(
+        description=(
+            "The row's number within its cause, from 0, not dense; NULL for a "
+            "listed row or a record the engine declared by name. Constant for "
+            "the row."
+        ),
+        unit=None,
+        origin="contract",
+    )
+
+
+def test_ref_kind_column_name_placeholder_bound() -> None:
+    """ref_kind__<name> resolves with <name> bound to the referenced
+    property's own name, exactly as ref_index__<name> does."""
+    extra = list(
+        any_kind_reference_columns(
+            "holder", ["ticket"], history_tracked=True, temporal_class="tracked"
+        )
+    )
+    sidecar = _build_sidecar([_records_table("engine__waiter", extra)])
+    doc = sidecar.documentation().column_doc(
+        "records__engine__waiter", "ref_kind__holder"
+    )
+    assert doc == ColumnDoc(
+        description=(
+            "Kind of the record referenced by the sibling prop__holder column, "
+            "one of its references_kinds; NULL together with it."
         ),
         unit=None,
         origin="contract",
@@ -326,6 +420,62 @@ def test_table_description_unknown_table_raises_table_not_found() -> None:
 
 
 # ---------------------------------------------------------------------------
+# table_entry
+# ---------------------------------------------------------------------------
+
+
+def _entry_sidecar() -> Sidecar:
+    """A sidecar declaring one table per family: an engine-kind records
+    table, an engine-kind membership table (both names split on `__` more
+    than once) and the fixed `history` table."""
+    return _build_sidecar(
+        [
+            _records_table("engine__queue", []),
+            _membership_table("engine__queue", "waiters"),
+            _HISTORY_TABLE,
+        ]
+    )
+
+
+def test_table_entry_records_table_is_the_declared_entry() -> None:
+    """A records table's entry is the sidecar's, carrying category "records"
+    and the record_kind the dictionary reads the kind from."""
+    sidecar = _entry_sidecar()
+    entry = sidecar.documentation().table_entry("records__engine__queue")
+    assert entry == sidecar.table("records__engine__queue")
+    assert (entry.category, entry.record_kind) == ("records", "engine__queue")
+
+
+def test_table_entry_membership_table_is_the_declared_entry() -> None:
+    """A membership table's entry is the sidecar's, carrying category
+    "membership" with its owner kind and property as declared."""
+    sidecar = _entry_sidecar()
+    entry = sidecar.documentation().table_entry("membership__engine__queue__waiters")
+    assert entry == sidecar.table("membership__engine__queue__waiters")
+    assert (entry.category, entry.record_kind, entry.property) == (
+        "membership",
+        "engine__queue",
+        "waiters",
+    )
+
+
+def test_table_entry_history_table_is_the_declared_entry() -> None:
+    """The history table's entry is the sidecar's, category "fixed"."""
+    sidecar = _entry_sidecar()
+    entry = sidecar.documentation().table_entry("history")
+    assert entry == sidecar.table("history")
+    assert entry.category == "fixed"
+
+
+def test_table_entry_undeclared_table_raises_table_not_found() -> None:
+    """table_entry raises TableNotFoundError for a name the sidecar does not
+    declare."""
+    sidecar = _entry_sidecar()
+    with pytest.raises(TableNotFoundError):
+        sidecar.documentation().table_entry("records__phantom")
+
+
+# ---------------------------------------------------------------------------
 # enum_options
 # ---------------------------------------------------------------------------
 
@@ -429,6 +579,46 @@ def test_enum_options_discriminator_via_kind_type() -> None:
     )
     options = sidecar.documentation().enum_options("actor", "actor_type")
     assert tuple(o.value for o in options) == ("staff", "trip")
+
+
+def test_lifecycle_state_gloss_is_the_state_column_enum_options(
+    tmp_path: Path,
+) -> None:
+    """A lifecycle state's gloss is enum_options(type, "state__<L>"): the
+    state column is an ordinary closed-domain column, its options the states
+    in declared order, each glossed by the state's description."""
+    write_emit(
+        tmp_path,
+        types=(
+            TypeDecl(
+                name="visit",
+                role="fact",
+                origins=(OriginDecl("listed", "listed"),),
+                lifecycles=("stay",),
+                element_columns={
+                    name: ({"name": "elem__value", "type": "VARCHAR"},)
+                    for name in ("roles__bound", "roles__output")
+                },
+            ),
+        ),
+        lifecycles=(
+            LifecycleDecl(
+                name="stay",
+                initial_state="waiting",
+                states=(
+                    StateDecl("waiting", description="Not yet seen."),
+                    StateDecl("discharged", terminal=True, deactivates_record=True),
+                ),
+            ),
+        ),
+        rows={},
+    )
+    with open_emit(tmp_path) as emit:
+        options = emit.sidecar.documentation().enum_options("visit", "state__stay")
+    assert options == (
+        EnumOption(value="waiting", description="Not yet seen."),
+        EnumOption(value="discharged", description=None),
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -10,12 +10,9 @@ lookup (whether a records `prop__` has a tracked series in the working
 pairs, `deactivated_at`), pinned-id membership, and the C6-mirror oracle
 (anchor resolution, round-trip evaluation, series-unit enumeration) family C's
 three handlers share. See
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § What each
-operation breaks, § `RowRef`: the structural identity prefix,
-`docs/architecture/pending/corrupter-grammar-v2.md` § The pooled population
-and unit enumeration, and
-`docs/architecture/pending/corrupter-history-sequence-operations.md` § The
-impact rule -- mirroring C6 (normative).
+`docs/architecture/corrupters.md` § What each operation breaks, and the impact it
+declares, § Locators, `RowRef`, and `impact`, § The pooled population and unit
+enumeration, and § Family-C's impact rule: mirroring C6.
 """
 
 from __future__ import annotations
@@ -1172,42 +1169,6 @@ def enumerate_series_units(
         triple for triple in population_triples if timeline_counts.get(triple, 0) >= 2
     )
     return tuple(qualifying)
-
-
-def actor_subtype_undeclared(
-    sidecar: "Sidecar", table_name: str, column: str, post_value: str
-) -> bool:
-    """The C12 predicate for one mutated records cell.
-
-    Mirrors `_check_c12`'s actor sub-type coverage clause: True iff
-    `table_name` is `records__actor`, `column` is `prop__actor_type`, the
-    sidecar carries a subtyped `record_roles["actor"]`, and `post_value` is
-    not one of its declared sub-types. False whenever `record_roles` is
-    absent or `"actor"` is unregistered/non-subtyped there (C12 skips there --
-    a declaration would be an empty-registry over-declaration).
-
-    Args:
-        sidecar: The source emit's sidecar.
-        table_name: The mutated cell's table.
-        column: The mutated cell's column.
-        post_value: The cell's post-mutation stored value.
-
-    Returns:
-        True iff C12, run on an emit written from this state, would report
-        this sub-type as undeclared.
-    """
-    if table_name != "records__actor" or column != "prop__actor_type":
-        return False
-    record_roles = sidecar.record_roles()
-    if record_roles is None or "actor" not in record_roles.kinds():
-        return False
-    if not record_roles.is_subtyped("actor"):
-        return False
-    try:
-        record_roles.role_of("actor", post_value)
-    except KeyError:
-        return True
-    return False
 
 
 def enum_value_undeclared(

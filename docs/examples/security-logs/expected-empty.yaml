@@ -1,0 +1,20 @@
+# Zero-row allowlist for the security-logs exports (tools/qa/zero_rows.py):
+# mode -> {table: reason}. A table named here may export empty; every other
+# empty table fails the zero-row gate.
+#
+# dimensional: none. Every table dimensional.yaml declares carries rows on the
+# composite d03cd379 emit. The one empty population in that emit,
+# engine__pairing (the world declares no match), is not exported, so it needs
+# no entry.
+#
+# source: none. source.yaml declares no table over engine__pairing or the
+# empty host roles__output collection.
+#
+# base: engine__pairing. base.yaml excludes no kind, and base ships a flat
+# table for every kind, so the empty pairing kind lands as an empty table.
+dimensional: {}
+source: {}
+base:
+  engine__pairing: >-
+    The world declares no match, so no pairing record is ever created; base
+    ships every kind's table, empty ones included.

@@ -31,8 +31,11 @@ def _make_table_decl(
 ) -> TableDecl:
     cols = [
         ColumnDecl(name="id", **{"from": "record_id"}),
+        ColumnDecl.model_validate(
+            {"name": "valid_from", "derived": {"scd_window": "valid_from"}}
+        ),
     ]
-    key = ["id"]
+    key = ["id", "valid_from"]
     src_kwargs: dict[str, object] = {"grain": grain, "kind": kind}
     if grain in ("history_point", "history_interval"):
         src_kwargs["property"] = "state"

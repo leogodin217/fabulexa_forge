@@ -96,6 +96,23 @@ applies only to contract-answered docs, and never touches sidecar prose or
 units. The reader's `Documentation` view itself is contract-verbatim —
 the rewrite is a companion-rendering concern, not a reader one.
 
+**A source table's family and kind come from its entry.** The dictionary asks two
+things of a provenance source table: its family, which keys the rewrite lookup, and,
+for a records table, its kind, which keys the enum-options lookup. Both answer from
+the table's sidecar entry through `Documentation.table_entry`
+([`reader.md`](reader.md) § The documentation view), never from the table's name:
+
+| Entry `category` | Family |
+|---|---|
+| `records` | `records` (kind: the entry's `record_kind`) |
+| `membership` | `membership` |
+| `fixed`, table `history` | `history` |
+| any other `fixed` table | none — no rewrite |
+
+Any entry other than a records one has no enum options. Every provenance source table
+is a declared table (provenance is stamped from the plan's sidecar sources), and the
+lookup runs only after the column's doc has resolved, so the entry always exists.
+
 **Re-derived keys are computed, not carried.** A key surface produced by
 re-derivation rather than projection — base's `<kind>_key` self key and
 `<p>_key` reference keys, a `record_index` or `ref_index` surface
@@ -166,8 +183,8 @@ non-whitespace — the column-override string rule) are the models
 ([`config/models.py`](../../src/fabulexa_forge/config/models.py)). No
 plan-time key gate exists or is needed: each field rides a declaration whose
 table addressing is already gated — dimensional and source by the
-declaration itself, base by the rename entry's existing `table` / `sub_type`
-resolution errors.
+declaration itself, base by the rename entry's existing `table` resolution
+errors.
 
 For one output table, the rendered description resolves first-present-wins:
 
@@ -333,7 +350,6 @@ annotate through the shared helpers in
 |---|---|---|
 | Top of the generated config (all three engines) | `# Scenario:` comment block — `scenario_name` on the heading line, `scenario_description` indented beneath; either alone still renders | nothing |
 | State / junction / dim / fact / stream stub for kind `K` or membership `(K, p)` | comment carrying the source table's `tables[].description` (a dim or fact stub: its source kind's) | nothing |
-| A `sub_types: [<v>]` stub | comment carrying `<v>`'s discriminator gloss | nothing |
 | A proposed property / column entry | comment carrying the property's `description` (and `unit`, appended) | nothing |
 | The `keys` block | none (§ Boundaries) | — |
 
@@ -428,10 +444,10 @@ uncommenting keeps the documentation.
   beside a column writes better prose.
 - **The event log's kind-value gloss is kind-level.** A label's gloss is
   the source kind's `tables[].description` — absent for an author-declared
-  kind unless the author supplied a `kind_descriptions` entry. Sub-type meaning renders where the
-  discriminator column itself renders (the state table's closed-domain gloss
-  list, the `init` `sub_types` comments) and is not duplicated onto the
-  event log. An author table-level override on a *declared* table does not
+  kind unless the author supplied a `kind_descriptions` entry. A
+  closed-domain column's value glosses render where the column itself renders
+  (the state table's closed-domain gloss list) and are not duplicated onto
+  the event log. An author table-level override on a *declared* table does not
   feed glosses: glosses are sidecar-sourced by design — they describe the
   bundle's kinds, not the export's tables.
 - **The event log's documentation is forge-pinned because its columns are
@@ -449,6 +465,11 @@ uncommenting keeps the documentation.
   They ride `ColumnSpec` because the corrupter's round-trip fidelity requires
   them; rendering them in the dictionary is a separable decision with its own
   presentation questions.
+- **A table's family is its entry's, not its name's.** The contract composes table
+  names and identifies a table by its sidecar entry; a property name may itself
+  contain `__`, so a prefix match is a second authority for a fact the entry already
+  states. One reader method serves both the family and the kind lookup, the shape
+  `table_description` already has.
 
 ## Boundaries
 
@@ -473,7 +494,7 @@ uncommenting keeps the documentation.
 - **The `keys` proposal block carries no annotations.** Identity election is
   not domain meaning; its guidance is the election menu's own commented
   alternatives ([`key-election.md`](key-election.md)).
-- **Conformance is untouched.** No C1–C15 check ranges over documentation;
+- **Conformance is untouched.** No conformance check ranges over documentation;
   the channel adds no checks and changes none.
 - **The incremental fingerprint excludes documentation.** The canonical
   config dump excludes the description-override surfaces at both

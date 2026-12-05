@@ -23,6 +23,7 @@ import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 
 from exporters.dimensional.test_selection import (
+    _OUTSIDE_DOMAIN,
     _build_selection_emit,
     _duplicate_key_config,
     _selection_config,
@@ -303,8 +304,9 @@ def test_projection_invariance_source_state(tmp_path: "Path") -> None:
 
 # ---------------------------------------------------------------------------
 # Horizon economy: a snapshot-only selection opens one horizon (each notice
-# once); a selection that forces the start horizon open (dimensional: an
-# 'append' sibling; source: the event log) delivers it twice. `open()` runs
+# once); a dimensional selection that forces the start horizon open (an
+# 'append' sibling) delivers it twice; a source selection opens the end horizon
+# only, the event log included, so it delivers it once. `open()` runs
 # its own full-config validation against the same sink (§ open_shaped_playback,
 # every declared table, unconditional on the ask's selection), so each case
 # counts the delta the window() call itself adds, not the sink's raw total.
@@ -321,7 +323,7 @@ def test_horizon_economy_dimensional_snapshot_only_delivers_notice_once(
         head = open_shaped_playback(emit, config, None, sink, supplements=())
         before = len(sink.notices)
         head.window(0, 100, tables={"dim_gadget"})
-    assert len(sink.notices) - before == 1
+    assert [n.code for n in sink.notices[before:]] == [_OUTSIDE_DOMAIN]
 
 
 def test_horizon_economy_dimensional_append_sibling_delivers_notice_twice(
@@ -334,7 +336,7 @@ def test_horizon_economy_dimensional_append_sibling_delivers_notice_twice(
         head = open_shaped_playback(emit, config, None, sink, supplements=())
         before = len(sink.notices)
         head.window(0, 100, tables={"dim_gadget", "fact_append"})
-    assert len(sink.notices) - before == 2
+    assert [n.code for n in sink.notices[before:]] == [_OUTSIDE_DOMAIN] * 2
 
 
 def test_horizon_economy_source_snapshot_only_delivers_notice_once(
@@ -351,7 +353,7 @@ def test_horizon_economy_source_snapshot_only_delivers_notice_once(
     assert len(sink.notices) - before == 1
 
 
-def test_horizon_economy_source_event_log_included_delivers_notice_twice(
+def test_horizon_economy_source_event_log_included_delivers_notice_once(
     tmp_path: "Path",
 ) -> None:
     emit_dir = _write_sensor_emit(tmp_path)
@@ -362,7 +364,7 @@ def test_horizon_economy_source_event_log_included_delivers_notice_twice(
         head = open_shaped_playback(emit, config, anchor, sink, supplements=())
         before = len(sink.notices)
         head.window(0, 100, tables={"sensor_state", _SENSOR_EVENTS_UNIT})
-    assert len(sink.notices) - before == 2
+    assert len(sink.notices) - before == 1
 
 
 # ---------------------------------------------------------------------------

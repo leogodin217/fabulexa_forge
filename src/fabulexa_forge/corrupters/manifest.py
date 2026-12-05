@@ -4,8 +4,8 @@ The manifest side of the corrupter engine's one seam: an operation emits
 `DefectRecord`s; `manifest_build.build_defect_manifest` canonicalises and
 id-assigns them into a `DefectManifest`. This module owns the frozen,
 extra-forbidding models and their parse-time validators — see
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Manifest Value
-Types / Manifest Model Types (normative).
+`docs/architecture/corrupters.md` § Locators, `RowRef`, and `impact` and § Location and
+schema ownership of the manifest.
 """
 
 from __future__ import annotations
@@ -36,8 +36,8 @@ ImpactCode = Literal[
 """A semantic conformance check id, or the sentinel for defects outside those codes.
 
 Only the semantic checks a corrupter can break appear (C6, C7, C9-C13, C16); a
-corrupter preserves structural conformance (C1-C5, C8) and the sidecar-only
-sub-type check (C14) by construction, so the vocabulary excludes them. C13's
+corrupter preserves structural conformance (C1-C5, C8) by construction, so
+the vocabulary excludes them. C13's
 genesis clause is breakable -- `insert_rows` (a phantom carries no history),
 `schema_drift` (a renamed tracked column strands its history under the old
 property name), and `shift_sim_time` / `drop_events` (moving or dropping a

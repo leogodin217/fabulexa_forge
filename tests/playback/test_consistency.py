@@ -72,7 +72,6 @@ def _apply_record_event(records: dict[str, _RecordRow], event: PlaybackEvent) ->
         row["created_sim_time"] = event.event_sim_time
         row["active"] = True
         row["deactivated_at"] = None
-        row["sub_type"] = event.atom.sub_type
         records[event.record_id] = row
     elif event.op == "u":
         assert event.after is not None
@@ -89,7 +88,6 @@ def _apply_membership_event(rows: list[_MembershipRow], event: PlaybackEvent) ->
         assert event.after is not None
         row: _MembershipRow = dict(event.after)
         row["joined_sim_time"] = event.event_sim_time
-        row["owner_sub_type"] = event.atom.owner_sub_type
         rows.append(row)
         return
 

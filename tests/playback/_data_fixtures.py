@@ -2,66 +2,27 @@
 
 `_fixtures.py` is sidecar-only (resolve_selection needs no data); the event
 stream reads real rows, so this module builds an in-process emit with actual
-`records__<kind>` / `membership__<owner>__<property>` / `history` tables —
-generic over an arbitrary set of record kinds and membership tables so one
-builder serves the whole Phase 6 test matrix.
+records, membership and `history` tables -- generic over an arbitrary set of
+record kinds and membership tables so one builder serves the whole Phase 6
+test matrix.
+
+Every emit is written through `exporters.streaming._helpers.write_positional_emit`,
+whose docstring lists what the base-format contract forces: each kind a
+listed-origin declared type, a `queue`-owned collection the engine kind
+`engine__queue`'s `waiters`, any other collection its owner's
+`capacity__holders`, and `join_index` derived from the rows.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import duckdb
-from _support.sidecar_builder import write_emit
+from exporters.streaming._helpers import write_positional_emit
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 FORK_PATH = "trunk"
-
-
-def _ddl(table: str, cols: list[dict[str, object]]) -> str:
-    """Return a CREATE TABLE DDL statement for the given table and columns."""
-    parts = ", ".join(f'"{c["name"]}" {c["type"]}' for c in cols)
-    return f'CREATE TABLE "{table}" ({parts})'
-
-
-def _record_table_spec(
-    kind: str, cols: list[dict[str, object]], rows: list[tuple[Any, ...]]
-) -> dict[str, object]:
-    """Build a records-category table spec for the sidecar."""
-    return {
-        "name": f"records__{kind}",
-        "category": "records",
-        "columns": cols,
-        "rows": len(rows),
-        "record_kind": kind,
-    }
-
-
-def _membership_table_spec(
-    owner_kind: str,
-    property_name: str,
-    cols: list[dict[str, object]],
-    rows: list[tuple[Any, ...]],
-) -> dict[str, object]:
-    """Build a membership-category table spec for the sidecar."""
-    return {
-        "name": f"membership__{owner_kind}__{property_name}",
-        "category": "membership",
-        "columns": cols,
-        "rows": len(rows),
-        "record_kind": owner_kind,
-        "property": property_name,
-    }
-
-
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
 
 
 class RecordSpec:
@@ -113,51 +74,17 @@ def build_data_emit(
     Returns:
         tmp_path, ready for open_emit.
     """
-    memberships = memberships or []
-    history_rows = history_rows or []
-
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_ddl("history", _HISTORY_COLS))
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-
-    for record in records:
-        table_name = f"records__{record.kind}"
-        conn.execute(_ddl(table_name, record.cols))
-        placeholders = ", ".join("?" for _ in record.cols)
-        for row in record.rows:
-            conn.execute(
-                f'INSERT INTO "{table_name}" VALUES ({placeholders})', list(row)
-            )
-
-    for membership in memberships:
-        table_name = f"membership__{membership.owner_kind}__{membership.property_name}"
-        conn.execute(_ddl(table_name, membership.cols))
-        placeholders = ", ".join("?" for _ in membership.cols)
-        for row in membership.rows:
-            conn.execute(
-                f'INSERT INTO "{table_name}" VALUES ({placeholders})', list(row)
-            )
-
-    conn.close()
-
-    tables: list[dict[str, object]] = [
-        {"name": "history", "category": "fixed", "columns": _HISTORY_COLS, "rows": 0}
-    ]
-    tables.extend(_record_table_spec(r.kind, r.cols, r.rows) for r in records)
-    tables.extend(
-        _membership_table_spec(m.owner_kind, m.property_name, m.cols, m.rows)
-        for m in memberships
-    )
-
-    write_emit(
+    return write_positional_emit(
         tmp_path,
-        tables=tables,
-        branches=branches
-        if branches is not None
-        else [{"fork_path": FORK_PATH, "parent": None, "slice_at": 9999}],
+        records={record.kind: (record.cols, record.rows) for record in records},
+        memberships={
+            (membership.owner_kind, membership.property_name): (
+                membership.cols,
+                membership.rows,
+            )
+            for membership in memberships or []
+        },
+        history=history_rows or [],
+        branches=branches,
         extra=extra,
     )
-    return tmp_path

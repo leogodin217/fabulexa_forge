@@ -1,31 +1,22 @@
-"""Tests for `build_source_plan`: declared-table resolution over populations.
+"""Tests for `build_source_plan`: declared-table resolution over kinds.
 
-Every fixture is a real (DuckDB-backed) emit built via `_source_fixtures.py`'s
-`build_*` helpers, or — for the handful of purely structural cases those
-helpers cannot express (an unclassified column, a pre-history_tracked emit, a
-multi-branch emit, a partial `presentation_keys` claim) — a small bespoke
-fixture built the same way (`_support.sidecar_builder.write_emit` + a bare
-DuckDB file). `build_source_plan` now takes the open `Emit`, so every test
-resolves an `EffectiveAnchor` and an `Election` first, mirroring the engine's
-own resolve-then-plan sequencing (`exporters/source/engine.py`).
+Every fixture is a declared-type emit built via `_source_emits.py`'s `build_*`
+helpers, or — for the two purely structural cases those helpers cannot
+express (an unclassified column, a multi-branch emit) — a small bespoke
+fixture written through `_support.sidecar_builder.write_emit` with one named
+`Defect`. `build_source_plan` takes the open `Emit`, so every test resolves
+an `EffectiveAnchor` and an `Election` first, mirroring the engine's own
+resolve-then-plan sequencing (`exporters/source/engine.py`).
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
-from _support.sidecar_builder import (
-    enum_options,
-    identity_column,
-    key_space,
-    partition_key,
-    prop_column,
-    write_emit,
-)
+from _support.sidecar_builder import Defect, write_emit
+from _support.spanning import write_spanning
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
@@ -44,16 +35,15 @@ from fabulexa_forge.errors import (
     SourceColumnNotAddressable,
     SourceColumnUnresolved,
     SourceEventSourceOverlap,
-    SourceHistoryTrackedRequired,
     SourceItemTypeCollision,
     SourceKindLabelCollision,
     SourceKindLabelUnknown,
     SourceNameCollision,
     SourceSliceOnlyRead,
+    SourceTableMembershipUnknown,
     SourceUnclassifiedColumn,
 )
 from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.populations import Population
 from fabulexa_forge.exporters.query_spec import TableKeys
 from fabulexa_forge.exporters.source.plan import (
     SourceJunctionTablePlan,
@@ -62,15 +52,25 @@ from fabulexa_forge.exporters.source.plan import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._source_fixtures import (
+from ._source_emits import (
+    HOP_KIND,
+    MEMBERS_PROPERTY,
+    REBOOKING_KIND,
     build_empty_source_emit,
+    build_kind_change_emit,
+    build_slice_only_kind_column_emit,
     build_slice_only_source_emit,
-    build_source_election_emit,
     build_source_keys_emit,
     build_source_test_emit,
+    listed_type,
+    prop,
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    import duckdb
+
     from fabulexa_forge.config.models import KeySurface
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.source.plan import SourcePlan
@@ -84,7 +84,7 @@ def _config(
     tables: tuple[SourceTableDecl, ...] = (),
     events: SourceEventsDecl | None = None,
     declare_keys: bool = False,
-    keys: "dict[str, KeySurface | dict[str, KeySurface]] | None" = None,
+    keys: "dict[str, KeySurface] | None" = None,
     kind_labels: "dict[str, str] | None" = None,
 ) -> ExportConfig:
     """Build a `mode: source` ExportConfig from a declared table/events set."""
@@ -118,7 +118,7 @@ def _open_plan(
 
 
 # ---------------------------------------------------------------------------
-# Bespoke structural fixtures (no _source_fixtures.py builder expresses these)
+# Bespoke structural fixtures (no _source_emits.py builder expresses these)
 # ---------------------------------------------------------------------------
 
 _RUNTIME_EXTRA: dict[str, object] = {
@@ -126,161 +126,66 @@ _RUNTIME_EXTRA: dict[str, object] = {
 }
 
 
-def _write_bare_emit(
-    tmp_path: Path,
-    table: dict[str, object],
-    *,
-    branches: list[dict[str, object]] | None = None,
-    extra: dict[str, object] | None = None,
-    records_shape_valid: bool = True,
-    schema_valid: bool = True,
-) -> Path:
-    """Write a minimal single-table emit: an empty run.duckdb (never queried
-    by these fixtures' plan builds — default election, no declare_keys data
-    reads) plus a base.json carrying exactly `table`."""
-    db_path = tmp_path / "run.duckdb"
-    duckdb.connect(str(db_path)).close()
-    merged_extra = dict(_RUNTIME_EXTRA)
-    if extra is not None:
-        merged_extra.update(extra)
-    write_emit(
-        tmp_path,
-        tables=[table],
-        branches=branches,
-        extra=merged_extra,
-        records_shape_valid=records_shape_valid,
-        schema_valid=schema_valid,
-    )
-    return tmp_path
+def _add_mystery_column(sidecar: dict[str, object]) -> dict[str, object]:
+    """Append `mystery` (no taxonomy role) to `records__gizmo`'s columns."""
+    tables = sidecar["tables"]
+    assert isinstance(tables, list)
+    for table in tables:
+        if table["name"] == "records__gizmo":
+            table["columns"].append({"name": "mystery", "type": "VARCHAR"})
+    return sidecar
 
 
-_LIFECYCLE_COLUMNS: list[dict[str, object]] = [
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-]
+def _add_mystery_db_column(conn: duckdb.DuckDBPyConnection) -> None:
+    """Add the catalog column `_add_mystery_column` declares."""
+    conn.execute('ALTER TABLE "records__gizmo" ADD COLUMN "mystery" VARCHAR')
 
 
 def build_unclassified_column_emit(tmp_path: Path) -> Path:
     """A records kind carrying one column matching no taxonomy role,
-    alongside one conformant tracked column (history_tracked_available must
-    read True for the unclassified-column check to be reached)."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+    alongside one conformant tracked column."""
+    gizmo = listed_type("gizmo", (prop("status", "VARCHAR", "tracked"),))
+    write_emit(
+        tmp_path,
+        types=(gizmo,),
+        rows={},
+        extra=_RUNTIME_EXTRA,
+        defect=Defect(
+            "unclassified_column",
+            sidecar=_add_mystery_column,
+            database=_add_mystery_db_column,
         ),
-        {"name": "mystery", "type": "VARCHAR"},
-    ]
-    table = {
-        "name": "records__gizmo",
-        "category": "records",
-        "record_kind": "gizmo",
-        "columns": columns,
-        "rows": 0,
-    }
-    return _write_bare_emit(tmp_path, table, records_shape_valid=False)
+    )
+    return tmp_path
 
 
-def build_no_history_tracked_emit(tmp_path: Path) -> Path:
-    """A records kind whose columns carry no history_tracked flag at all —
-    predates the flag (SourceHistoryTrackedRequired's unconditional fixture)."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-        {"name": "prop__name", "type": "VARCHAR"},
-    ]
-    table = {
-        "name": "records__thing",
-        "category": "records",
-        "record_kind": "thing",
-        "columns": columns,
-        "rows": 0,
-    }
-    return _write_bare_emit(tmp_path, table)
+def _add_second_branch(sidecar: dict[str, object]) -> dict[str, object]:
+    """Append a forked branch, so the emit trips the single-branch rule."""
+    branches = sidecar["branches"]
+    assert isinstance(branches, list)
+    branches.append(
+        {"fork_path": "feature", "parent": "trunk", "slice_at": 0, "replication": ""}
+    )
+    return sidecar
 
 
 def build_multi_branch_emit(tmp_path: Path) -> Path:
     """A sidecar declaring two branches — the single-branch guard's fixture."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
-        ),
-    ]
-    table = {
-        "name": "records__thing",
-        "category": "records",
-        "record_kind": "thing",
-        "columns": columns,
-        "rows": 0,
-    }
-    branches = [
-        {"fork_path": "trunk", "parent": None, "slice_at": 0},
-        {"fork_path": "feature", "parent": "trunk", "slice_at": 0},
-    ]
+    thing = listed_type("thing", (prop("name", "VARCHAR", "constant"),))
     # The vendored schema pins branches to exactly one entry, so the
     # multi-branch defect is schema-level as well as guard-level.
-    return _write_bare_emit(tmp_path, table, branches=branches, schema_valid=False)
-
-
-def build_partial_presentation_claim_emit(tmp_path: Path) -> Path:
-    """A 3-sub-type kind (a/b/c) whose `presentation_keys` registry covers
-    only a and b, pairwise-safe counter partitions — c is the uncovered
-    'collider' the proper-subset-excluding-collider declare_keys case must
-    exclude to still be claimed."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "presentation_id", "type": "VARCHAR"},
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__gizmo_type",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-        ),
-    ]
-    table = {
-        "name": "records__gizmo",
-        "category": "records",
-        "record_kind": "gizmo",
-        "columns": columns,
-        "rows": 0,
-    }
-
-    def _counter_partition(prefix: str) -> dict[str, object]:
-        return partition_key(key_space("counter", prefix=prefix, width=3, start=1))
-
-    extra = {
-        "enum_domains": {"gizmo": {"gizmo_type": enum_options("a", "b", "c")}},
-        "presentation_keys": {
-            "gizmo": {
-                "sub_types": {
-                    "a": _counter_partition("A_"),
-                    "b": _counter_partition("B_"),
-                },
-                "unique_within": "emit",
-                "branch_stable": False,
-                "slice_stable": False,
-            },
-        },
-    }
-    return _write_bare_emit(tmp_path, table, extra=extra)
+    write_emit(
+        tmp_path,
+        types=(thing,),
+        rows={},
+        extra=_RUNTIME_EXTRA,
+        defect=Defect("two_branches", sidecar=_add_second_branch, schema_valid=False),
+    )
+    return tmp_path
 
 
 # ---------------------------------------------------------------------------
-# Ordering, population resolution, omission-as-exclusion, sharing, collisions
+# Ordering, kind resolution, omission-as-exclusion, sharing, collisions
 # ---------------------------------------------------------------------------
 
 
@@ -295,7 +200,7 @@ def test_one_unit_per_declaration_in_order(tmp_path: Path) -> None:
                 SourceTableDecl(name="ords", kind="order"),
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 ),
             ),
             events=SourceEventsDecl(
@@ -311,8 +216,8 @@ def test_one_unit_per_declaration_in_order(tmp_path: Path) -> None:
 
 
 def test_zero_row_population_still_yields_its_table(tmp_path: Path) -> None:
-    """A declared population materializing zero rows still resolves — plan
-    resolution is population-set metadata, not row-count-dependent."""
+    """A declared kind materializing zero rows still resolves — plan
+    resolution is kind metadata, not row-count-dependent."""
     plan = _open_plan(
         build_empty_source_emit(tmp_path),
         _config(tables=(SourceTableDecl(name="locs", kind="location"),)),
@@ -320,13 +225,14 @@ def test_zero_row_population_still_yields_its_table(tmp_path: Path) -> None:
     assert len(plan.tables) == 1
     table = plan.tables[0]
     assert isinstance(table, SourceStateTablePlan)
-    assert table.populations == (Population(kind="location", sub_type=None),)
+    assert table.kind == "location"
 
 
 def test_undeclared_kind_stays_a_legal_reference_target(tmp_path: Path) -> None:
     """`location` is never declared as a `tables[]` output, but `order`'s
     `prop__location_id` edge still resolves it — omission excludes it from
-    export, not from being a legal reference target."""
+    export, not from being a legal reference target. A fixed reference joins
+    on no per-row kind column."""
     plan = _open_plan(
         build_source_test_emit(tmp_path),
         _config(tables=(SourceTableDecl(name="ords", kind="order"),)),
@@ -337,11 +243,12 @@ def test_undeclared_kind_stays_a_legal_reference_target(tmp_path: Path) -> None:
     assert len(table.edge_surfaces) == 1
     edge = table.edge_surfaces[0]
     assert edge.source_column == "prop__location_id"
-    assert edge.target_kinds == ("location",)
+    assert [kind for kind, _surface in edge.per_kind_surfaces] == ["location"]
+    assert edge.kind_column is None
 
 
 def test_two_tables_sharing_a_population_both_render_it(tmp_path: Path) -> None:
-    """Two `tables[]` entries addressing the same population resolve
+    """Two `tables[]` entries addressing the same kind resolve
     independently — no dedup, no error."""
     plan = _open_plan(
         build_source_test_emit(tmp_path),
@@ -355,7 +262,7 @@ def test_two_tables_sharing_a_population_both_render_it(tmp_path: Path) -> None:
     assert [t.name for t in plan.tables] == ["loc_a", "loc_b"]
     for table in plan.tables:
         assert isinstance(table, SourceStateTablePlan)
-        assert table.populations == (Population(kind="location", sub_type=None),)
+        assert table.kind == "location"
 
 
 def test_table_name_colliding_with_events_name_raises(tmp_path: Path) -> None:
@@ -632,65 +539,12 @@ def test_slice_only_column_auto_projection_omits_with_notice(tmp_path: Path) -> 
 
 
 # ---------------------------------------------------------------------------
-# Discriminator: retained at >= 2 populations, dropped at 1 unless listed
-# ---------------------------------------------------------------------------
-
-
-def test_discriminator_retained_at_two_or_more_populations(tmp_path: Path) -> None:
-    """`shift` (domain day/night) with no `sub_types` narrowing addresses
-    both populations — the discriminator column is retained by default."""
-    plan = _open_plan(
-        build_source_test_emit(tmp_path),
-        _config(tables=(SourceTableDecl(name="shifts", kind="shift"),)),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert any(src == "prop__shift_type" for src, _ in table.columns)
-
-
-def test_discriminator_dropped_at_one_population_by_default(tmp_path: Path) -> None:
-    """A single-sub_type-narrowed table drops the discriminator by default."""
-    plan = _open_plan(
-        build_source_test_emit(tmp_path),
-        _config(
-            tables=(SourceTableDecl(name="shifts", kind="shift", sub_types=("day",)),),
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert all(src != "prop__shift_type" for src, _ in table.columns)
-
-
-def test_discriminator_retained_at_one_population_when_listed(
-    tmp_path: Path,
-) -> None:
-    """`columns` naming the discriminator explicitly overrides the default
-    single-population drop rule."""
-    plan = _open_plan(
-        build_source_test_emit(tmp_path),
-        _config(
-            tables=(
-                SourceTableDecl(
-                    name="shifts",
-                    kind="shift",
-                    sub_types=("day",),
-                    columns=("prop__shift_type",),
-                ),
-            ),
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert any(src == "prop__shift_type" for src, _ in table.columns)
-
-
-# ---------------------------------------------------------------------------
 # `events`: source overlap
 # ---------------------------------------------------------------------------
 
 
 def test_events_sources_overlap_raises(tmp_path: Path) -> None:
-    """Two `events.sources` entries addressing the same population raise
+    """Two `events.sources` entries addressing the same kind raise
     SourceEventSourceOverlap."""
     with pytest.raises(SourceEventSourceOverlap):
         _open_plan(
@@ -753,7 +607,9 @@ def test_audited_set_membership_element_fields(tmp_path: Path) -> None:
                 name="versions",
                 sources=(
                     SourceEventSourceDecl(
-                        membership=MembershipRef(kind="visit", property="team")
+                        membership=MembershipRef(
+                            kind="visit", property=MEMBERS_PROPERTY
+                        )
                     ),
                 ),
             ),
@@ -763,172 +619,6 @@ def test_audited_set_membership_element_fields(tmp_path: Path) -> None:
     assert plan.events.sources[0].audited_properties == (
         ("role_name", "role_name"),
         ("actor", "actor"),
-    )
-
-
-# ---------------------------------------------------------------------------
-# `events`: audited-set partition narrowing (sub_type_columns)
-# ---------------------------------------------------------------------------
-
-
-def build_partitioned_audit_emit(
-    tmp_path: Path, *, with_partition: bool = True
-) -> Path:
-    """A sub-typed kind (a/b/c) carrying a `sub_type_columns` partition:
-    `name` structural (every sub-type's list), `alpha` / `beta` / `gamma`
-    declared by one sub-type each, the discriminator in no list (contract
-    carve-out). The audited-set partition-narrowing fixture;
-    `with_partition=False` writes the same kind without the block
-    (union-schema fallback)."""
-    columns = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        *_LIFECYCLE_COLUMNS,
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__gizmo_type",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-        ),
-        prop_column(
-            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
-        ),
-        prop_column(
-            "prop__alpha", "VARCHAR", history_tracked=False, temporal_class="constant"
-        ),
-        prop_column(
-            "prop__beta", "VARCHAR", history_tracked=False, temporal_class="constant"
-        ),
-        prop_column(
-            "prop__gamma", "VARCHAR", history_tracked=False, temporal_class="constant"
-        ),
-    ]
-    table = {
-        "name": "records__gizmo",
-        "category": "records",
-        "record_kind": "gizmo",
-        "columns": columns,
-        "rows": 0,
-    }
-    extra: dict[str, object] = {
-        "enum_domains": {"gizmo": {"gizmo_type": enum_options("a", "b", "c")}},
-    }
-    if with_partition:
-        extra["sub_type_columns"] = {
-            "gizmo": {
-                "a": ["prop__name", "prop__alpha"],
-                "b": ["prop__name", "prop__beta"],
-                "c": ["prop__name", "prop__gamma"],
-            }
-        }
-    return _write_bare_emit(tmp_path, table, extra=extra)
-
-
-def _gizmo_events_plan(
-    tmp_path: Path,
-    sources: tuple[SourceEventSourceDecl, ...],
-    *,
-    with_partition: bool = True,
-) -> "SourcePlan":
-    """Build an events-only plan over the partitioned-audit fixture."""
-    return _open_plan(
-        build_partitioned_audit_emit(tmp_path, with_partition=with_partition),
-        _config(events=SourceEventsDecl(name="audit_log", sources=sources)),
-    )
-
-
-def test_audited_set_narrows_to_addressed_sub_types_attribution(
-    tmp_path: Path,
-) -> None:
-    """A sub-type-narrowed source audits only the columns the partition
-    attributes to its addressed sub-types — structural `name`, its own
-    `alpha`, and the kind-wide discriminator (kept despite the carve-out) —
-    never another sub-type's structurally inapplicable fields."""
-    plan = _gizmo_events_plan(
-        tmp_path, (SourceEventSourceDecl(kind="gizmo", sub_types=("a",)),)
-    )
-    assert plan.events is not None
-    assert plan.events.sources[0].audited_properties == (
-        ("gizmo_type", "gizmo_type"),
-        ("name", "name"),
-        ("alpha", "alpha"),
-    )
-
-
-def test_audited_set_cross_sub_type_fields_never_bleed(tmp_path: Path) -> None:
-    """Two sources over disjoint sub-types each carry their own changeset
-    dictionary; a sub-type nobody addresses contributes its column (`gamma`)
-    to neither — the phantom-key shape."""
-    plan = _gizmo_events_plan(
-        tmp_path,
-        (
-            SourceEventSourceDecl(kind="gizmo", sub_types=("a",)),
-            SourceEventSourceDecl(kind="gizmo", sub_types=("b",)),
-        ),
-    )
-    assert plan.events is not None
-    audited_a = [bare for bare, _out in plan.events.sources[0].audited_properties]
-    audited_b = [bare for bare, _out in plan.events.sources[1].audited_properties]
-    assert "beta" not in audited_a and "gamma" not in audited_a
-    assert "alpha" not in audited_b and "gamma" not in audited_b
-
-
-def test_audited_set_full_domain_address_is_the_union(tmp_path: Path) -> None:
-    """A source addressing the whole sub-typed kind audits the union of
-    every sub-type's attribution — the partition narrows nothing."""
-    plan = _gizmo_events_plan(tmp_path, (SourceEventSourceDecl(kind="gizmo"),))
-    assert plan.events is not None
-    assert plan.events.sources[0].audited_properties == (
-        ("gizmo_type", "gizmo_type"),
-        ("name", "name"),
-        ("alpha", "alpha"),
-        ("beta", "beta"),
-        ("gamma", "gamma"),
-    )
-
-
-def test_audited_set_partition_absent_falls_back_to_union(tmp_path: Path) -> None:
-    """Without a `sub_type_columns` block, a sub-type-narrowed source keeps
-    the union-schema behaviour (an older emit)."""
-    plan = _gizmo_events_plan(
-        tmp_path,
-        (SourceEventSourceDecl(kind="gizmo", sub_types=("a",)),),
-        with_partition=False,
-    )
-    assert plan.events is not None
-    assert plan.events.sources[0].audited_properties == (
-        ("gizmo_type", "gizmo_type"),
-        ("name", "name"),
-        ("alpha", "alpha"),
-        ("beta", "beta"),
-        ("gamma", "gamma"),
-    )
-
-
-def test_audited_set_only_overrides_partition_narrowing(tmp_path: Path) -> None:
-    """An `only` entry is the author's explicit audited set: a named
-    property outside the addressed sub-types' attribution stays audited."""
-    plan = _gizmo_events_plan(
-        tmp_path,
-        (SourceEventSourceDecl(kind="gizmo", sub_types=("a",), only=("beta",)),),
-    )
-    assert plan.events is not None
-    assert plan.events.sources[0].audited_properties == (("beta", "beta"),)
-
-
-def test_audited_set_ignore_composes_with_partition_narrowing(
-    tmp_path: Path,
-) -> None:
-    """`ignore` subtracts from the partition-narrowed set."""
-    plan = _gizmo_events_plan(
-        tmp_path,
-        (SourceEventSourceDecl(kind="gizmo", sub_types=("a",), ignore=("alpha",)),),
-    )
-    assert plan.events is not None
-    assert plan.events.sources[0].audited_properties == (
-        ("gizmo_type", "gizmo_type"),
-        ("name", "name"),
     )
 
 
@@ -945,11 +635,6 @@ def test_unclassified_records_column_raises(tmp_path: Path) -> None:
             build_unclassified_column_emit(tmp_path),
             _config(tables=(SourceTableDecl(name="gizmos", kind="gizmo"),)),
         )
-
-
-# ---------------------------------------------------------------------------
-# Windowed plan: `last_mutation_sim_time` refused
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -982,21 +667,6 @@ def test_reserved_log_name_refused(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# SourceHistoryTrackedRequired: unconditional
-# ---------------------------------------------------------------------------
-
-
-def test_history_tracked_required_unconditional(tmp_path: Path) -> None:
-    """An emit predating per-column history_tracked flags is refused
-    regardless of any other declared config."""
-    with pytest.raises(SourceHistoryTrackedRequired):
-        _open_plan(
-            build_no_history_tracked_emit(tmp_path),
-            _config(tables=(SourceTableDecl(name="things", kind="thing"),)),
-        )
-
-
-# ---------------------------------------------------------------------------
 # Single-branch guard
 # ---------------------------------------------------------------------------
 
@@ -1011,12 +681,12 @@ def test_single_branch_guard(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# declare_keys: PK always; UNIQUE(presentation_id) follows combined_claim
+# declare_keys: PK always; UNIQUE(presentation_id) follows the kind's claim
 # ---------------------------------------------------------------------------
 
 
 def test_declared_keys_flat_kind_whole_table_claim(tmp_path: Path) -> None:
-    """A flat kind reads the whole-table `key` claim: primary key on the
+    """A kind reads its `key` claim: primary key on the
     identity output name, unique on presentation_id when claimed."""
     plan = _open_plan(
         build_source_keys_emit(tmp_path),
@@ -1031,101 +701,6 @@ def test_declared_keys_flat_kind_whole_table_claim(tmp_path: Path) -> None:
     assert table.keys.unique == (("presentation_id",),)
 
 
-def test_declared_keys_single_population_presence_is_the_claim(
-    tmp_path: Path,
-) -> None:
-    """A single-sub_type-narrowed table reads its sub-type's own partition
-    entry — presence is the claim."""
-    plan = _open_plan(
-        build_source_keys_emit(tmp_path),
-        _config(
-            tables=(
-                SourceTableDecl(
-                    name="consultants", kind="actor", sub_types=("consultant",)
-                ),
-            ),
-            declare_keys=True,
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert table.keys is not None
-    assert table.keys.unique == (("presentation_id",),)
-
-
-def test_declared_keys_addressed_population_without_entry_declares_nothing(
-    tmp_path: Path,
-) -> None:
-    """A sub-type with no partition entry in the registry declares identity
-    keys only."""
-    plan = _open_plan(
-        build_source_keys_emit(tmp_path),
-        _config(
-            tables=(
-                SourceTableDecl(name="nurses", kind="actor", sub_types=("nurse",)),
-            ),
-            declare_keys=True,
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert table.keys is not None
-    assert table.keys.unique == ()
-
-
-def test_declared_keys_full_domain_combined_claim(tmp_path: Path) -> None:
-    """A table addressing a sub-typed kind's full domain reads the combined
-    claim over every sub-type's partition entry (pairwise-safe counter
-    classes with distinct prefixes)."""
-    plan = _open_plan(
-        build_source_election_emit(tmp_path),
-        _config(
-            tables=(SourceTableDecl(name="devices", kind="device"),), declare_keys=True
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert table.keys is not None
-    assert table.keys.unique == (("presentation_id",),)
-
-
-def test_declared_keys_proper_subset_excluding_collider(tmp_path: Path) -> None:
-    """A table addressing a proper subset of a sub-typed kind's domain that
-    excludes the one sub-type without a registry entry (the 'collider') is
-    still claimed over its own (pairwise-safe) subset."""
-    plan = _open_plan(
-        build_partial_presentation_claim_emit(tmp_path),
-        _config(
-            tables=(
-                SourceTableDecl(name="gizmos", kind="gizmo", sub_types=("a", "b")),
-            ),
-            declare_keys=True,
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert table.keys is not None
-    assert table.keys.unique == (("presentation_id",),)
-
-
-def test_declared_keys_full_domain_including_collider_declares_nothing(
-    tmp_path: Path,
-) -> None:
-    """Addressing the full 3-sub-type domain (including the uncovered
-    collider) drops the claim entirely — an uncovered population declares
-    nothing."""
-    plan = _open_plan(
-        build_partial_presentation_claim_emit(tmp_path),
-        _config(
-            tables=(SourceTableDecl(name="gizmos", kind="gizmo"),), declare_keys=True
-        ),
-    )
-    table = plan.tables[0]
-    assert isinstance(table, SourceStateTablePlan)
-    assert table.keys is not None
-    assert table.keys.unique == ()
-
-
 def test_declared_keys_junction_declares_nothing(tmp_path: Path) -> None:
     """A junction table's plan unit carries no `keys` field at all."""
     plan = _open_plan(
@@ -1134,7 +709,7 @@ def test_declared_keys_junction_declares_nothing(tmp_path: Path) -> None:
             tables=(
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 ),
             ),
             declare_keys=True,
@@ -1177,8 +752,7 @@ def test_declared_keys_off_event_log_carries_no_keys(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# kind_labels: resolution + validation (Phase 2 — junction rendering only;
-# labels do not yet reach the event log, Phase 3)
+# kind_labels: resolution + validation
 # ---------------------------------------------------------------------------
 
 
@@ -1193,7 +767,7 @@ def test_kind_labels_absent_resolves_empty_on_every_junction_unit(
             tables=(
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 ),
             ),
         ),
@@ -1213,7 +787,7 @@ def test_kind_labels_resolve_onto_every_junction_unit_in_declaration_order(
             tables=(
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 ),
             ),
             kind_labels={"actor": "clinician", "visit": "encounter"},
@@ -1312,13 +886,13 @@ def test_item_type_membership_owner_labeled(tmp_path: Path) -> None:
         tmp_path,
         (
             SourceEventSourceDecl(
-                membership=MembershipRef(kind="visit", property="team")
+                membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY)
             ),
         ),
         kind_labels={"visit": "encounter"},
     )
     assert plan.events is not None
-    assert plan.events.sources[0].item_type == "encounter.team"
+    assert plan.events.sources[0].item_type == f"encounter.{MEMBERS_PROPERTY}"
 
 
 def test_item_type_membership_owner_verbatim(tmp_path: Path) -> None:
@@ -1328,12 +902,12 @@ def test_item_type_membership_owner_verbatim(tmp_path: Path) -> None:
         tmp_path,
         (
             SourceEventSourceDecl(
-                membership=MembershipRef(kind="visit", property="team")
+                membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY)
             ),
         ),
     )
     assert plan.events is not None
-    assert plan.events.sources[0].item_type == "visit.team"
+    assert plan.events.sources[0].item_type == f"visit.{MEMBERS_PROPERTY}"
 
 
 # ---------------------------------------------------------------------------
@@ -1346,13 +920,14 @@ def test_item_type_two_records_sources_one_kind_sharing_is_legal(
     tmp_path: Path,
 ) -> None:
     """Two records sources of one kind resolving one item-type is legal —
-    the joint union-safety-gate group, today's shape for a kind split across
-    sources."""
+    the shape of a kind split across sources by `where`."""
     plan = _events_plan(
         tmp_path,
         (
-            SourceEventSourceDecl(kind="actor", sub_types=("consultant",)),
-            SourceEventSourceDecl(kind="actor", sub_types=("nurse",)),
+            SourceEventSourceDecl(
+                kind="actor", where={"prop__actor_type": "consultant"}
+            ),
+            SourceEventSourceDecl(kind="actor", where={"prop__actor_type": "nurse"}),
         ),
     )
     assert plan.events is not None
@@ -1390,7 +965,7 @@ def test_item_type_membership_sharing_any_source_refused(tmp_path: Path) -> None
             (
                 SourceEventSourceDecl(kind="visit"),
                 SourceEventSourceDecl(
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     item_type="visit",
                 ),
             ),
@@ -1401,15 +976,16 @@ def test_item_type_two_records_sources_one_kind_differing_is_legal(
     tmp_path: Path,
 ) -> None:
     """Two records sources of one kind resolving *different* item-types is
-    legal — the union-safety gate re-partitions and runs per resolved
-    item-type separately."""
+    legal."""
     plan = _events_plan(
         tmp_path,
         (
             SourceEventSourceDecl(
-                kind="actor", sub_types=("consultant",), item_type="clinician"
+                kind="actor",
+                where={"prop__actor_type": "consultant"},
+                item_type="clinician",
             ),
-            SourceEventSourceDecl(kind="actor", sub_types=("nurse",)),
+            SourceEventSourceDecl(kind="actor", where={"prop__actor_type": "nurse"}),
         ),
     )
     assert plan.events is not None
@@ -1445,7 +1021,7 @@ def test_item_type_membership_equals_any_kinds_rendered_name_refused(
             tmp_path,
             (
                 SourceEventSourceDecl(
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     item_type="visit",
                 ),
             ),
@@ -1489,7 +1065,7 @@ def test_membership_reference_field_rename_addresses_bare_name(
         tmp_path,
         (
             SourceEventSourceDecl(
-                membership=MembershipRef(kind="visit", property="team"),
+                membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 only=("role_name", "actor"),
                 rename={"actor": "member"},
             ),
@@ -1529,6 +1105,29 @@ def test_rename_value_colliding_with_deactivation_changeset_key_refused(
         )
 
 
+def test_rename_value_colliding_with_any_kind_kind_key_refused(
+    tmp_path: Path,
+) -> None:
+    """An any-kind property's expanded `<output>_kind` joins a records
+    source's `changes` key surface (doc § Source: the event log): a `rename`
+    value landing on `at_kind` collides with `at`'s kind half and raises
+    SourceNameCollision."""
+    with pytest.raises(SourceNameCollision, match="changes key collision"):
+        _open_plan(
+            build_kind_change_emit(tmp_path),
+            _config(
+                events=SourceEventsDecl(
+                    name="versions",
+                    sources=(
+                        SourceEventSourceDecl(
+                            kind=HOP_KIND, rename={"note": "at_kind"}
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+
 def test_membership_field_named_like_deactivation_key_is_legal(
     tmp_path: Path,
 ) -> None:
@@ -1539,7 +1138,7 @@ def test_membership_field_named_like_deactivation_key_is_legal(
         tmp_path,
         (
             SourceEventSourceDecl(
-                membership=MembershipRef(kind="visit", property="team"),
+                membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                 rename={"role_name": "active"},
             ),
         ),
@@ -1558,7 +1157,7 @@ def test_rename_value_colliding_with_membership_pair_expansion_refused(
             tmp_path,
             (
                 SourceEventSourceDecl(
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     rename={"role_name": "actor_kind"},
                 ),
             ),
@@ -1622,7 +1221,7 @@ def test_kind_labels_thread_onto_every_event_source_plan(tmp_path: Path) -> None
         (
             SourceEventSourceDecl(kind="visit"),
             SourceEventSourceDecl(
-                membership=MembershipRef(kind="visit", property="team")
+                membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY)
             ),
         ),
         kind_labels={"actor": "clinician", "visit": "encounter"},
@@ -1691,7 +1290,7 @@ def test_render_junction_table_elects_types_on_interval_columns(
             tables=(
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     render={"joined_sim_time": "date", "left_sim_time": "date"},
                 ),
             ),
@@ -1729,7 +1328,9 @@ def test_render_key_on_junction_non_interval_column_refused(tmp_path: Path) -> N
                 tables=(
                     SourceTableDecl(
                         name="visit_team",
-                        membership=MembershipRef(kind="visit", property="team"),
+                        membership=MembershipRef(
+                            kind="visit", property=MEMBERS_PROPERTY
+                        ),
                         render={"elem__role_name": "date"},
                     ),
                 ),
@@ -1815,7 +1416,7 @@ def test_date_parse_resolves_on_junction_elem_field(tmp_path: Path) -> None:
             tables=(
                 SourceTableDecl(
                     name="visit_team",
-                    membership=MembershipRef(kind="visit", property="team"),
+                    membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     render={
                         "elem__role_name": DateParseElection(date_parse="%Y-%m-%d")
                     },
@@ -1940,5 +1541,144 @@ def test_events_render_key_other_than_event_sim_time_refused(tmp_path: Path) -> 
                     sources=(SourceEventSourceDecl(kind="visit"),),
                     render={"occurred_at": "date"},
                 ),
+            ),
+        )
+
+
+# ---------------------------------------------------------------------------
+# The membership locator (claim 69, source half) — over the spanning fixture
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def spanning(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The spanning fixture, written once for the module."""
+    dest = tmp_path_factory.mktemp("spanning")
+    write_spanning(dest, None)
+    return dest
+
+
+def test_junction_resolves_a_double_underscore_property_through_the_locator(
+    spanning: Path,
+) -> None:
+    """A junction over (courier, capacity__holders) plans over its entry."""
+    plan = _open_plan(
+        spanning,
+        _config(
+            tables=(
+                SourceTableDecl(
+                    name="holders",
+                    membership=MembershipRef(
+                        kind="courier", property="capacity__holders"
+                    ),
+                ),
+            )
+        ),
+    )
+    unit = plan.tables[0]
+    assert isinstance(unit, SourceJunctionTablePlan)
+    assert unit.source_table == "membership__courier__capacity__holders"
+
+
+def test_junction_over_an_absent_membership_pair_raises(spanning: Path) -> None:
+    """A junction naming a pair with no membership entry is refused."""
+    with pytest.raises(
+        SourceTableMembershipUnknown,
+        match=r"table 'holders': no membership table for \(courier, nope\)",
+    ):
+        _open_plan(
+            spanning,
+            _config(
+                tables=(
+                    SourceTableDecl(
+                        name="holders",
+                        membership=MembershipRef(kind="courier", property="nope"),
+                    ),
+                )
+            ),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Contract-added columns: kind columns, mechanism columns, `join_index`
+# ---------------------------------------------------------------------------
+
+
+def test_columns_naming_a_tracked_siblings_kind_column_projects_it(
+    spanning: Path,
+) -> None:
+    """`columns` naming `ref_kind__head` (its `head` sibling tracked) projects
+    it as `head_kind` (claim 17)."""
+    plan = _open_plan(
+        spanning,
+        _config(
+            tables=(
+                SourceTableDecl(
+                    name="queues", kind="engine__queue", columns=("ref_kind__head",)
+                ),
+            )
+        ),
+    )
+    table = plan.tables[0]
+    assert isinstance(table, SourceStateTablePlan)
+    assert ("ref_kind__head", "head_kind") in table.columns
+
+
+def test_columns_naming_a_slice_only_siblings_kind_column_refused(
+    tmp_path: Path,
+) -> None:
+    """`columns` naming `ref_kind__rebooked_to` beside its slice_only
+    `prop__rebooked_to` raises SourceSliceOnlyRead naming both (claim 17)."""
+    with pytest.raises(
+        SourceSliceOnlyRead,
+        match=r"'ref_kind__rebooked_to'.*\.prop__rebooked_to'",
+    ):
+        _open_plan(
+            build_slice_only_kind_column_emit(tmp_path),
+            _config(
+                tables=(
+                    SourceTableDecl(
+                        name="bookings",
+                        kind=REBOOKING_KIND,
+                        columns=("ref_kind__rebooked_to",),
+                    ),
+                )
+            ),
+        )
+
+
+@pytest.mark.parametrize("column", ["fork_path", "ref_index__courier", "record_index"])
+def test_columns_naming_a_mechanism_column_not_addressable(
+    spanning: Path, column: str
+) -> None:
+    """`columns` naming `fork_path`, `ref_index__courier` or the unelected
+    `record_index` raises SourceColumnNotAddressable (claim 18)."""
+    with pytest.raises(SourceColumnNotAddressable, match=f"'{column}'"):
+        _open_plan(
+            spanning,
+            _config(
+                tables=(
+                    SourceTableDecl(name="orders", kind="order", columns=(column,)),
+                )
+            ),
+        )
+
+
+def test_render_key_on_a_projected_join_index_refused(spanning: Path) -> None:
+    """A `render` key on the junction's projected `join_index` raises
+    RenderKeyResolves (claim 20)."""
+    with pytest.raises(RenderKeyResolves, match="'join_index'"):
+        _open_plan(
+            spanning,
+            _config(
+                tables=(
+                    SourceTableDecl(
+                        name="holders",
+                        membership=MembershipRef(
+                            kind="courier", property="capacity__holders"
+                        ),
+                        render={"join_index": "date"},
+                    ),
+                )
             ),
         )

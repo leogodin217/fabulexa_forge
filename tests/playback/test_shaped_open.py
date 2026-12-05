@@ -20,7 +20,6 @@ from fabulexa_forge.config.models import (
     TableDecl,
 )
 from fabulexa_forge.errors import ExportError
-from fabulexa_forge.exporters.populations import Population
 from fabulexa_forge.exporters.source.engine import source_window_delivery
 from fabulexa_forge.exporters.source.events import SourceEventLogPlan
 from fabulexa_forge.exporters.source.plan import (
@@ -75,7 +74,6 @@ def _make_state_unit() -> SourceStateTablePlan:
     return SourceStateTablePlan(
         name="t",
         kind="k",
-        populations=(Population(kind="k", sub_type=None),),
         columns=(),
         identity_surface="record_id",
         edge_surfaces=(),

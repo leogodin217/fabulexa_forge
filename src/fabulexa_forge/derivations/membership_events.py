@@ -67,7 +67,9 @@ def resolve_membership_columns(
 ) -> tuple[str, ...]:
     """Resolve a membership payload's column order.
 
-    Single producer of after-image order.
+    Single producer of after-image order. The table is the entry
+    Sidecar.membership_table(owner_kind, property_name) returns; its name and
+    columns are read from the entry, never composed.
 
     record_id first, then each selected element-schema field's column(s) in
     element-schema declaration order — a scalar field f -> ('elem__<f>',); a
@@ -79,10 +81,12 @@ def resolve_membership_columns(
     Raises:
         ExportError: A field resolves to neither an elem__<f> column nor a
             member__<f>__id / member__<f>__kind pair on the table.
-        TableNotFoundError: membership__<owner_kind>__<property_name> is absent.
+        TableNotFoundError: No membership entry for (owner_kind,
+            property_name), raised by Sidecar.membership_table.
     """
-    table_name = f"membership__{owner_kind}__{property_name}"
-    cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
+    table = sidecar.membership_table(owner_kind, property_name)
+    table_name = table.name
+    cols = table.columns
 
     col_names = {c.name for c in cols}
     fields_set = set(fields)
@@ -146,7 +150,8 @@ def fold_row_column_names(
         element-schema declaration order.
 
     Raises:
-        TableNotFoundError: membership__<owner_kind>__<property_name> is absent.
+        TableNotFoundError: No membership entry for (owner_kind,
+            property_name).
         ExportError: A selected field resolves to no elem__/member__ column.
     """
     payload_cols = resolve_membership_columns(
@@ -162,28 +167,48 @@ def build_membership_events_sql(
     owner_kind: str,
     property_name: str,
     fields: Sequence[str],
+    *,
+    ordered: bool,
 ) -> str:
     """Build the membership join/leave event stream for one membership table.
 
-    Reads membership__<owner_kind>__<property_name> (filtered to fork_path only;
+    Reads the membership table Sidecar.membership_table(owner_kind,
+    property_name) locates (filtered to fork_path only;
     no sim_time window) and unpivots each interval into a join at joined_sim_time
     and, when left_sim_time is non-null, a leave at left_sim_time (UNION ALL of
     the join projection and the left_sim_time-non-null leave projection). Output
     columns are MEMBERSHIP_EVENT_COLUMNS plus the resolve_membership_columns tail;
     the owner record_id and every element-field column are wrapped in
     CAST(<col> AS VARCHAR) (VARCHAR-or-NULL); event_sim_time and event_class are
-    projected as raw integers. ORDER BY (event_sim_time, event_class, record_id,
-    then the selected-field columns in resolve_membership_columns order); each
-    field column ordered NULLS FIRST (explicit — DuckDB ASC default is NULLS LAST),
-    a reference field by member__<f>__kind then member__<f>__id. Reads only the
-    membership table and the sidecar.
+    projected as raw integers. Under `ordered`, ORDER BY (event_sim_time,
+    event_class, record_id, then the selected-field columns in
+    resolve_membership_columns order); each field column ordered NULLS FIRST
+    (explicit — DuckDB ASC default is NULLS LAST), a reference field by
+    member__<f>__kind then member__<f>__id. Reads only the membership table and
+    the sidecar.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch, from require_single_branch.
+        owner_kind: The membership table's owner kind.
+        property_name: The owner's membership property.
+        fields: The selected element fields.
+        ordered: True returns the statement with its declared `ORDER BY`,
+            byte-identical to the builder's text before this option existed;
+            False returns the same statement without its trailing `ORDER BY`,
+            for a caller that states the order at its own outermost `SELECT`.
+            Required: every caller states it.
+
+    Returns:
+        The membership event SELECT.
 
     Raises:
-        TableNotFoundError: membership__<owner_kind>__<property_name> is absent.
+        TableNotFoundError: No membership entry for (owner_kind,
+            property_name).
         ExportError: A selected field does not resolve to elem__/member__ columns.
     """
-    table_name = f"membership__{owner_kind}__{property_name}"
-    # raises TableNotFoundError if absent; also validates fields
+    table_name = sidecar.membership_table(owner_kind, property_name).name
+    # validates fields
     payload_cols = resolve_membership_columns(
         sidecar, owner_kind, property_name, fields
     )
@@ -229,11 +254,10 @@ def build_membership_events_sql(
 
     order_by = ", ".join(order_parts)
 
-    return (
-        f"SELECT * FROM ({join_select} UNION ALL {leave_select})"
-        f" AS _mem_events"
-        f" ORDER BY {order_by}"
-    )
+    statement = f"SELECT * FROM ({join_select} UNION ALL {leave_select}) AS _mem_events"
+    if not ordered:
+        return statement
+    return f"{statement} ORDER BY {order_by}"
 
 
 def _build_field_col_exprs(field_cols: tuple[str, ...]) -> list[str]:

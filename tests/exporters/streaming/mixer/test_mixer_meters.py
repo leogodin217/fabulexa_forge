@@ -9,6 +9,7 @@ from fabulexa_forge.exporters.streaming.mixer.run_state import MixerRunState
 from fabulexa_forge.exporters.streaming.mixer.scheduler import (
     ControlState,
     FrontierState,
+    MixerFeed,
     TopicDials,
     Transport,
 )
@@ -88,6 +89,7 @@ def _make_state(
         anchor=anchor,
         monotonic=lambda: monotonic_val,
         play_origin_monotonic=play_origin_monotonic,
+        feed=MixerFeed(events=(e for e in ()), head=None),
     )
 
 

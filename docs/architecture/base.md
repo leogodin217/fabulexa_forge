@@ -22,8 +22,9 @@ reconstruction of one records kind, materialized as a table. Where source hands 
 consumer an app-database schema (thing tables plus an audit log) and dimensional
 hands over a reconstructed star, base hands over the already-merged answer: the flat
 current-truth table an incremental-ETL author is building. It reads the same emit as the other
-modes and composes two derivations-layer residents as its whole engine — state-at for
-every value, the record-index resident for every identity key — and introduces no
+modes and composes three relations as its whole engine — the state-at resident for every
+reconstructed value, the record-index resident for every identity key, and the origin
+relation for the creation-constant labels `origin` / `origin_number` — and introduces no
 point-in-time reconstruction of its own.
 
 Each table presents both encodings of every identity the base layer carries: the
@@ -38,9 +39,12 @@ history          ─┼─▶  state-at resident  ─▶  values  ─┐
                  │      horizon T+1   (slice_at: T → as-of-T)     ├─▶ flat <kind> table
                  │      window end_ns (incremental → per-window)  │   (one row/record)
                  └─────────────────────────────────────────────   │
+records__<kind>  ───▶  origin relation ─▶ origin, origin_number ─┤
+                       (LEFT JOIN on record_id, horizon-free)    │
 records__<kind>  ─┐                                               │
 records__<target>─┴─▶  record-index resident ─▶ self + edge keys ─┘
-                       (LEFT JOIN, same horizon as the values)
+                       (LEFT JOIN, same horizon as the values;
+                        an any-kind edge per row's named kind)
 ```
 
 ---
@@ -49,13 +53,13 @@ records__<target>─┴─▶  record-index resident ─▶ self + edge keys ─
 
 | Module | Owns |
 |---|---|
-| [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `ExportConfig.mode: Literal["dimensional", "source", "base"]`, `ExportConfig.base: BaseConfig \| None`; `BaseConfig` (`exclude`, `rename`, `slice_at`) and its parse-time validators; the `mode_section_matches` `base` arm and the `base_slice_at_excludes_incremental` cross-field rule |
-| [`exporters/base/plan.py`](../../src/fabulexa_forge/exporters/base/plan.py) | `BaseTableSpec`, `BasePlan`, `ReferenceKey`, `NOTICE_REFERENCE_KEY_TARGET_ABSENT`; `build_base_plan` — records-kind enumeration (no classification), `exclude`, operational presentation defaults, `rename` resolution, the `slice_only` omission with its notices, reference-edge resolution to target kinds with its absent-target notice, and the collision and reserved-name checks over the key identities as well as the state-at ones |
-| [`exporters/base/renders.py`](../../src/fabulexa_forge/exporters/base/renders.py) | `build_base_render_sql` — composes the state-at derivation at a horizon and the record-index resident at the same horizon, wraps them with base's presentation (lifecycle wallclock-or-raw-ns, cast-back to sidecar types, rename projection, key-column emission order), carrying the state-at resident's total `ORDER BY` |
+| [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `ExportConfig.mode: Literal["dimensional", "source", "base"]`, `ExportConfig.base: BaseConfig \| None`; `BaseConfig` (`exclude` — one list of kind names — `rename`, `render`, `slice_at`, `declare_keys`) and its parse-time validators; the `mode_section_matches` `base` arm and the `base_slice_at_excludes_incremental` cross-field rule |
+| [`exporters/base/plan.py`](../../src/fabulexa_forge/exporters/base/plan.py) | `BaseTableSpec`, `BasePlan`, `ReferenceKey`; `build_base_plan` — kind enumeration from the registries (no classification), `exclude`, operational presentation defaults, `rename` resolution, the `slice_only` omission with its notices, each reference edge resolved over its declared targets, and the collision and reserved-name checks over the key identities as well as the state-at ones |
+| [`exporters/base/renders.py`](../../src/fabulexa_forge/exporters/base/renders.py) | `build_base_render_sql` — composes the state-at derivation at a horizon, the origin relation, and the record-index resident at the same horizon, wraps them with base's presentation (lifecycle wallclock-or-raw-ns, cast-back to sidecar types, rename projection, key-column emission order), carrying the state-at resident's total `ORDER BY` |
 | [`exporters/base/engine.py`](../../src/fabulexa_forge/exporters/base/engine.py) | `export_base`, `build_base_query_specs` — plan → per-kind render at one resolved horizon → dispatch to the shared writer. `build_base_query_specs` is the pure compile surface the full-export leaf and the incremental driver's `base` branch both call |
 | [`derivations/state_at.py`](../../src/fabulexa_forge/derivations/state_at.py) | `build_state_at_sql`, `build_state_at_end_sql`, `STATE_AT_COLUMNS` — the point-in-time reconstruction supplying every base value; owned by [`derivations.md`](derivations.md) § The state-at derivation |
 | [`derivations/record_index.py`](../../src/fabulexa_forge/derivations/record_index.py) | `build_record_index_at_sql`, `build_record_index_at_end_sql`, `RECORD_INDEX_COLUMNS` — the `record_id` → `record_index` join relation supplying every base key column; owned by [`derivations.md`](derivations.md) § The record-index derivation |
-| [`exporters/slice_only.py`](../../src/fabulexa_forge/exporters/slice_only.py) | `is_non_exempt_slice_only` — the cross-mode omission predicate base's plan scans per column; owned by [`slice-only.md`](slice-only.md) |
+| [`exporters/slice_only.py`](../../src/fabulexa_forge/exporters/slice_only.py) | `is_slice_only` — the cross-mode omission predicate base's plan scans per column; owned by [`slice-only.md`](slice-only.md) |
 | [`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py) · [`exporters/reserved_names.py`](../../src/fabulexa_forge/exporters/reserved_names.py) | The mode-neutral compiled-table shape + full-export write dispatch, and the cross-mode bookkeeping-name check base's reserved-name enforcement calls |
 | [`errors.py`](../../src/fabulexa_forge/errors.py) | The `Base*` error hierarchy (`ExportError` subclasses) |
 | [`cli.py`](../../src/fabulexa_forge/cli.py) · [`incremental/driver.py`](../../src/fabulexa_forge/incremental/driver.py) | `cmd_export` dispatches `mode: base` to `export_base`; the driver dispatches a windowed `mode: base` compile to `build_base_query_specs` |
@@ -83,18 +87,38 @@ records__<target>─┴─▶  record-index resident ─▶ self + edge keys ─
 
 Base declares nothing and reshapes nothing: every records-category kind in the
 sidecar maps to exactly one flat output table, in sidecar table-declaration order.
-There is no declared-table grammar, no sub-type split, and no membership, junction,
-event-log, or fact table. A kind's table opens with its self key, then carries the
-`STATE_AT_COLUMNS` prefix
+There is no declared-table grammar and no membership, junction, event-log, or fact
+table; a kind is a key of the sidecar's `types` or `engine_kinds` registry. A kind's
+table opens with its self key, then carries the `STATE_AT_COLUMNS` prefix
 (`record_id`, `created_sim_time`, `active`, `deactivated_at`), then `presentation_id`
-when the kind carries it, then one `prop__<p>` per surviving property in sidecar
-column-declaration order — each reference property immediately followed by its edge
-key (§ Record-index key columns). Each non-key output value is a state-at reconstruction at the
-chosen horizon: a tracked property carries its most-recent `history.value` at-or-before
-the horizon (`NULL` when no history precedes it), a constant property carries its
-current records value (the declared temporal-honesty exception every state-at consumer
-shares), and a sub-typed discriminator `prop__<K>_type` is carried as a classification
-value, never as an as-of value.
+when the kind carries it, then `origin` and `origin_number`, then one `prop__<p>` per
+surviving property in sidecar column-declaration order — a fixed reference followed by
+its edge key `<p>_key`, an any-kind reference by `ref_kind__<p>` then `<p>_key`
+(§ Record-index key columns). Each value column other than `origin` /
+`origin_number` is a state-at reconstruction at the chosen horizon: a tracked property
+carries its most-recent `history.value` at-or-before the horizon (`NULL` when no
+history precedes it), a constant property carries its current records value (the
+declared temporal-honesty exception every state-at consumer shares). An any-kind
+reference's pair is state-at's: a tracked one's `<kind>:<id>` history value split at
+its first colon, an untracked one's records pair verbatim
+([`derivations.md`](derivations.md) § The state-at derivation). Engine-written
+columns (`state__<L>`, `run__<L>`, `entered__<L>`, capacity, booking, parent links)
+are properties like any other.
+
+**`origin` and `origin_number`** come from the **origin relation** — the distinct
+`(record_id, origin, origin_number)` of the kind's records rows on the branch,
+`LEFT JOIN`ed on `record_id`, one row per record — not from state-at. They are
+creation-constant, so they need no horizon: identical at every horizon at which the
+row exists. They ship verbatim and renameable (rename keys `origin`, `origin_number`),
+and like every carried column — `ref_kind__<p>` included — each carries the provenance
+`(records__<kind>, <column>)` under its output name; the computed key columns carry
+none.
+
+**Edge cases.** A lifecycle never started on a record reconstructs `prop__state__<L>`
+`NULL` and `prop__run__<L>` `0` at every horizon before its start — the contract's
+value, never filtered. A kind with zero rows still ships its flat table, empty: the
+table set is fixed by the scenario in every emit and slice, so an output's shape never
+depends on rows.
 
 ### Three horizons (tape's end · `slice_at: T` · window end)
 
@@ -131,11 +155,16 @@ delivery makes, and `STATE_AT_COLUMNS` already excludes it.
 Every emitted table carries exactly one **self key** — the record's own
 `record_index` — and one **edge key** per surviving reference property — the
 referenced record's `record_index`. A *surviving reference property* is a
-`prop__<p>` column of the kind that carries a sidecar `references` target and is not
+`prop__<p>` column of the kind that carries a sidecar `references` target (a **fixed**
+reference) or a `references_kinds` list (an **any-kind** reference), and is not
 omitted by the `slice_only` policy. Both families resolve through one mechanism: a
 `LEFT JOIN` onto some kind's record-index relation ([`derivations.md`](derivations.md)
-§ The record-index derivation), the kind being the table's own for the self key and
-the property's `references` target for an edge key. One uniform rule produces both.
+§ The record-index derivation), the kind being the table's own for the self key and,
+for an edge key, the kind the reference names among its **declared targets** — the
+`references` kind of a fixed reference, or, for an any-kind reference, the kind the
+row's `ref_kind__<p>` names over the property's `references_kinds`. One uniform rule
+produces both. Every declared target has a records table (contract § Required
+tables), so the join always has a relation to read.
 
 **Edge keys are re-derived, never carried.** An edge key resolves from the
 horizon-reconstructed `prop__<p>` against the target kind's record-index relation at
@@ -160,7 +189,16 @@ layer carries, which faithful reshaping forbids (Principle #3).
 | Reference names a record created before the horizon | the id | that record's `record_index` |
 | Reference names a record created at-or-after the horizon | the id | NULL |
 | Reference names no record at all (a dangled sentinel) | the id | NULL |
-| Target kind has no records table in this emit | the id | column not emitted |
+| Any-kind reference whose kind column names a kind outside the declared targets (a corrupted cell) | the id verbatim under a `VARCHAR` value column; `NULL` when the value column's plan-fixed type cannot hold it | NULL |
+| Any-kind reference with an empty `references_kinds` | the id verbatim (`NULL` on a conformant emit) | a typed `NULL` `BIGINT` |
+
+An any-kind edge resolves exactly like a fixed one — creation-time filtering only,
+one-to-one per spine row — and carries three columns, `prop__<p>`, `ref_kind__<p>`,
+`<p>_key`, in that order. The kind column is what makes the key readable, so it
+always ships with the key; its value is state-at's and renames under the key
+`ref_kind__<p>`. The id-space value column's type follows the rendered-type rule over
+the declared targets' elected surfaces ([`key-election.md`](key-election.md)
+§ Referencing columns over declared targets).
 
 A target record **deactivated** before the horizon still resolves: the record-index
 relation filters on creation time only, so a deactivated record remains a legal
@@ -217,33 +255,19 @@ keeps its position. Both families are `BIGINT`, projected verbatim from
 while an edge key is nullable — its nullability comes from the outer join, not from
 the source column.
 
-**An omitted property omits its key.** A non-exempt `slice_only` reference property
+**An omitted property omits its key.** A `slice_only` reference property
 is dropped from base output (§ The `slice_only` omission) and its edge key goes with
 it. This is required, not incidental: the export-wide policy forbids any output value
 from deriving from a `slice_only` column's value, and an edge key derived from an
 omitted property's reconstructed value would be exactly that. The disappearance is
 covered by that property's existing per-column omission notice, not separately
-announced. The mechanical sub-typed-discriminator carve-out never interacts with the
-rule — a discriminator is a closed-domain enum, never a reference-annotated property
-— but the rule is stated over the property's `references` annotation rather than over
-the carve-out, so the two are independent.
-
-**An absent target kind omits the key with a notice.** An emit legally omits
-`records__<K>` when kind *K* has no records in the slice, so a reference property
-pointing at such a kind is contract-legal with no target table present. Base emits no
-edge key for it and one `reference-key-target-absent` notice per kind × property
-([`notices.md`](notices.md)); the id-space column is unaffected. Omission is the
-right failure mode rather than raising: the emit is valid, and nothing base emits
-otherwise is lost. The resolution is made at plan time, before any data is written,
-so the notice precedes output and the table's column set is known before the render
-runs. The record-index resident itself is stricter — asked for a kind with no records
-table it raises `TableNotFoundError`, by the derivations layer's cause-based error
-taxonomy. The permissive behavior is base's policy, applied by not asking.
+announced.
 
 **An excluded target kind keeps its key.** If a reference property's target kind is
 `exclude`d from the export, the edge key is still emitted, matching the id-space
 column's behavior exactly: base emits `prop__<p>` pointing at a kind the author
-excluded. Suppressing one encoding but not the other would make the pair disagree
+excluded. An any-kind key joins every declared target's record-index relation whether
+or not `exclude` drops that target's table. Suppressing one encoding but not the other would make the pair disagree
 about what the export contains, and the author who excluded the kind is the one who
 chose the dangling edge.
 
@@ -256,10 +280,16 @@ config `keys` election, a table's own `presentation_id` election renders the
 elected value in the id-space slot (rename key `presentation_id`, the
 standalone payload column absorbed), a `record_index` election drops the
 id-space self column (`<kind>_key` *is* the election), and each edge's
-`prop__<p>` value column follows its *target* populations' elections beside the
-always-on `<p>_key` — the two axes independent. Base's plan step runs the
-election's identity gates over each kind's full declared domain (base never
-splits — one table, one identity surface) and edge gates per reference edge.
+`prop__<p>` value column follows its *target* kind's election beside the
+always-on `<p>_key` — the two axes independent. An any-kind value column renders each
+row in the surface of the kind that row names, and is dropped only when its
+`references_kinds` is non-empty and every declared target elects `record_index`: the
+value would repeat `<p>_key`, and `ref_kind__<p>` with `<p>_key` still ship. The election's gates
+(`ElectionKindUnknown`, `ElectionPresentationUndeclared`) run once when the
+invocation resolves its `keys` block; before any write, each table electing a
+non-`record_id` surface has its self identity guarded as a bijection on
+`record_id` over the whole kind (`ElectedKeyDuplicate`) — one table, one
+identity surface.
 Absent the `keys` block, every table carries the `<kind>_key` / `id` /
 `prop__<p>` / `<p>_key` shape this doc states.
 
@@ -267,14 +297,12 @@ Absent the `keys` block, every table carries the `<kind>_key` / `id` /
 
 Base auto-projects a kind's full property set — a flat projection has no author-named
 column reads — so it enforces the export-wide `slice_only` invariant by **omission with
-a notice**, the source-style shape. A non-exempt `temporal_class: slice_only`
+a notice**, the source-style shape. A `temporal_class: slice_only`
 `prop__<p>` column is dropped from the flat table, emitting one `slice-only-column-omitted`
 notice per surviving kind × column, in kind order then sidecar column order, before any
-data is written. The mechanical sub-typed-discriminator carve-out
-(`name == prop__<K>_type ∧ subtype_values(K) ≠ ∅`) is honored: the discriminator is
-carried and renameable. Omission is column-projection-only — a kind whose every property
-is non-exempt `slice_only` still renders its identity, lifecycle, and any exempt
-discriminator columns; omission never suppresses a table. A `rename` naming an omitted
+data is written. Omission is column-projection-only — a kind whose every property
+is `slice_only` still renders its identity and lifecycle columns; omission never
+suppresses a table. A `rename` naming an omitted
 column is a config error (`BaseRenameSliceOnly`), the rename being unsatisfiable rather
 than silently ignored. Base decides *how* it enforces the policy, never *whether*
 ([`slice-only.md`](slice-only.md)).
@@ -305,6 +333,17 @@ carries no `last_mutation_sim_time`, so that member of the set has nothing to ma
 here (§ Lifecycle and mutation columns at a horizon). Ordering is
 the state-at resident's `(created_sim_time, record_id)` over raw ns keys, never rendered
 timestamps.
+
+**Determinism and memory.** CSV output is byte-identical across runs; DuckDB output is
+content-identical — the same tables, column names, types, and rows in the same order —
+not file-byte-identical. Peak resident memory scales with the DuckDB threads the emit
+connection runs, capped at 4 by default, and DuckDB's own share is bounded by the
+reader's memory limit, 3 GiB by default, past which it spills —
+`FABULEXA_FORGE_DUCKDB_THREADS` and `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` are the
+levers on a memory-constrained host ([`reader.md`](reader.md) § DuckDB resources).
+Measured at the defaults (THP `madvise`), a base export peaks at 1.03 GiB on the
+security-logs emit and 0.67 GiB on nhs, and each window of a drip near its one-shot
+(at most 1.13 GiB and 0.86 GiB).
 
 **Render elections.** A per-table entry in `base.render` — `{table, render}`,
 keyed on `table`, disjoint across entries, the same posture the mode's
@@ -349,24 +388,28 @@ it out of the join's right side; deletion and insertion never reuse or collide a
 or an index, and the gaps they leave surface verbatim (§ Record-index key columns).
 The one shape that could fan a key join out — two rows of one kind sharing a
 `record_id` with differing `record_index` — is not producible: identity columns sit
-outside every corrupter cell operation's eligible population.
+outside every corrupter cell operation's eligible population. The origin relation
+rests on the same fact: it is `DISTINCT` over `(record_id, origin, origin_number)`,
+so a duplicated row's copies agree and collapse, and the join is one row per
+`record_id` ([`corrupters.md`](corrupters.md) § Forward constraints).
 
 ## Invariants
 
 1. **Records-only flat grain.** Base emits exactly one flat table per surviving records
    kind and nothing else — no membership, junction, fact, or CDC table.
-2. **Two residents are the whole engine.** Every base table value is a state-at
-   reconstruction at some horizon (tape's end, `T + 1`, or a window end), and every key
-   column is a record-index projection at that same horizon; base writes no independent
-   point-in-time path.
+2. **Three relations are the whole engine.** Every reconstructed base value is a
+   state-at reconstruction at some horizon (tape's end, `T + 1`, or a window end),
+   every key column is a record-index projection at that same horizon, and the
+   creation-constant labels `origin` / `origin_number` come from the origin relation;
+   base writes no independent point-in-time path.
 3. **One inclusive horizon per full export.** `slice_at: T` reflects every event with
    `sim_time ≤ T` and nothing after; the exclusive state-at horizon is `T + 1`.
    Current-state uses the structural end-of-tape entry point, never a horizon cleared
    against `history` alone.
-4. **`slice_only` enforcement is omit-with-notice, carve-out honored.** Base inherits the
-   export-wide invariant and chooses omission; the discriminator carve-out is honored;
-   omission is column-projection-only and never suppresses a table. No output column —
-   key columns included — derives from a non-exempt `slice_only` column's value.
+4. **`slice_only` enforcement is omit-with-notice.** Base inherits the export-wide
+   invariant and chooses omission; omission is column-projection-only and never
+   suppresses a table. No output column — key columns included — derives from a
+   `slice_only` column's value.
 5. **Faithful reshaping.** Every value traces to a base-layer value or a deterministic
    recoding (a cast, a horizon mask, a wallclock render); base fabricates nothing, and a
    corrupted emit surfaces its declared defects unchanged.
@@ -382,11 +425,10 @@ outside every corrupter cell operation's eligible population.
    is `last_mutation_sim_time` — checked
    at plan build over every export (full included), so a full export and a later
    `--next` on the same target agree.
-10. **Both encodings or neither, when resolvable.** A surviving reference property whose
-    target kind's records table is present emits its id-space and index-space columns
-    together; neither ships without the other. An absent target kind is the one stated
-    exception: the key column is omitted with a notice and the id-space column stands
-    alone.
+10. **Every surviving reference ships its key.** A surviving reference property emits
+    its index-space key beside its id-space column, and an any-kind one its kind column
+    between them. The id-space value column is dropped only when it would repeat the
+    key — every declared target electing `record_index`.
 11. **Edge keys are re-derived.** No base output value is read from a physical
     `ref_index__` column.
 12. **One horizon per table.** The value relation and every key relation composed into
@@ -398,11 +440,14 @@ outside every corrupter cell operation's eligible population.
     emit's perforated or repeated indexes surface verbatim.
 14. **Creation-time filtering only.** Key resolution filters targets on creation time and
     never on `active`.
-15. **Key resolution preserves row count.** Composing the key relations neither adds nor
-    drops output rows — base's row set is the state-at spine's, exactly. The key relation
-    is distinct over `(record_id, record_index)` and a duplicated `record_id` always
-    carries an identical `record_index`, so every key join is at most one-to-one per
-    spine row.
+15. **Joins preserve row count.** Composing the key relations and the origin relation
+    neither adds nor drops output rows — base's row set is the state-at spine's, exactly.
+    Each joined relation is distinct over `record_id` and its identity columns, and a
+    duplicated `record_id` always carries identical identity columns, so every join is
+    at most one-to-one per spine row.
+16. **Referencing columns resolve over declared targets.** The kinds an edge can name
+    come from the sidecar's `references` / `references_kinds`, never from which tables
+    exist or from data.
 
 ## Validation Rules
 
@@ -418,7 +463,7 @@ below state *what* is rejected and *when*.
 |---|---|
 | `at_least_one_field` (`BaseConfig`) | A present `base:` block setting no field (`model_fields_set` empty) — a bare `base: {}` is rejected; omit the section for a bare current-state dump |
 | `slice_at_non_negative` (`BaseConfig`) | A negative `slice_at` |
-| `rename_no_sub_type` (`BaseConfig`) | A `rename` entry setting `sub_type` — base never splits a kind, so a split-unit selector is meaningless |
+| `exclude_shape` (`BaseConfig`) | A present `exclude` that is empty, holds an empty string, or repeats a name |
 | `entries_disjoint` (`BaseConfig`) | Two `rename` **or** `render` entries targeting the same `table` — base has one output table per kind, so `table` alone is the key, checked across both lists |
 | `mode_section_matches` (`ExportConfig`, `base` arm) | A `dimensional` or `source` section present under `mode: base`; the `base` section itself is optional (a bare `mode: base` is a valid full dump) |
 | `base_slice_at_excludes_incremental` (`ExportConfig`) | A config setting both `base.slice_at` and an `incremental` block — a pinned instant and a window sequence are contradictory temporal selectors |
@@ -429,12 +474,11 @@ each raises an `ExportError` subclass surfaced through the CLI's existing error 
 
 | Rule / Error | Checks |
 |---|---|
-| `BaseExcludeUnresolved` | Every `exclude.kinds` and `exclude.tables` entry resolves — both check the pre-`rename` prefix-stripped kind names (base's only presentation default at this stage), so the two resolve against the same known set |
-| `BaseRenameUnresolved` | Every `rename` entry's `table` resolves to a surviving `records__<kind>`, and every `columns` key names an identity the kind actually emits in this emit — a state-at column identity, `record_index`, or a `ref_index__<p>` whose edge yields a key column. A `ref_index__<p>` for a non-reference property, or for one whose target kind has no records table here, is not in that set, so the rule falls out of the same check |
-| `BaseRenameSliceOnly` | No `rename` `columns` key names a non-exempt `slice_only` column or its `ref_index__` shadow — the column is policy-omitted, so the rename is unsatisfiable |
+| `BaseExcludeUnresolved` | Every `exclude` entry is a kind of the emit — kinds and output tables are one-to-one, so the one list of kind names is the whole exclusion grammar (`"exclude names {name!r}, which base does not emit"`) |
+| `BaseRenameUnresolved` | Every `rename` entry's `table` resolves to a surviving kind's table, and every `columns` key names an identity the kind actually emits in this emit — a state-at column identity, `origin`, `origin_number`, an any-kind reference's `ref_kind__<p>`, `record_index`, or the `ref_index__<p>` of a surviving reference. A `ref_index__<p>` for a non-reference property is not in that set, so the rule falls out of the same check |
+| `BaseRenameSliceOnly` | No `rename` `columns` key names a `slice_only` column or its `ref_kind__` / `ref_index__` shadow — the column is policy-omitted, so the rename is unsatisfiable |
 | `BaseNameCollision` | All output table names are unique, and within each table all output column names are unique, after presentation defaults and `rename` — the key identities participating in the same domain as the state-at ones |
 | Reserved-name check (`ExportError`) | No resolved output table name is `_export_meta` / `_export_windows`, and no output column name — key columns included — is `last_mutation_sim_time` — enforced always-on via `exporters/reserved_names.py` |
-| Reference target resolvable | Each surviving reference property's target kind has a records table in the sidecar. Present: the edge key is emitted. Absent: the edge key is omitted and one `reference-key-target-absent` notice is emitted — a notice, not an error |
 | `RenderKeyResolves` | Every `render`-map key resolves in its value form's domain: a bare-shorthand key names an instant-carrying structural column of the `records` category the render emits (reader-sourced, never a private list; `last_mutation_sim_time` outside the domain, the mode's existing `rename` exclusion); a typed-form key names a `prop__<p>` payload column ([`temporal-elections.md`](temporal-elections.md); [`value-rendering-elections.md`](value-rendering-elections.md)) |
 | `DateParseSourceColumn` | Every `{date_parse: …}` key names a declared VARCHAR `prop__<p>` column, read from the sidecar type directly, and not `slice_only` ([`temporal-elections.md`](temporal-elections.md)) |
 | `DecimalSourceIsDouble` / `InstantSourceIsBigint` / `JsonPrecisionSourceIsVarchar` | Each typed value election's source column carries its admitted declared type ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) |
@@ -487,6 +531,26 @@ gating are owned by [`declared-keys.md`](declared-keys.md).
   "no reference" from "dangling reference" — both are NULL. The id-space column beside it
   makes the distinction visible, and dropping it would discard information the base layer
   carries (Principle #3). The pair is the deliverable, not a transition state.
+- **`origin` and `origin_number` ship, by a join.** Base is the faithful flat landing of
+  what a record carries: `origin` is its declared cause and the one per-row provenance
+  the format adds, and with `origin_number` it forms the contract's natural key for
+  non-listed rows. They are read by a join onto the origin relation rather than by
+  widening state-at, whose tuple other consumers read; a creation-constant column needs
+  no horizon.
+- **Every joined relation is one row per `record_id`.** The record-index relation and
+  the origin relation are `DISTINCT` over identity columns so that a row-duplicated
+  corrupted emit (the `duplicate_rows` corrupter) cannot fan a join out; without it a
+  record duplicated once would land four times, contradicting the row-count invariant.
+- **The any-kind value column drops only when every target elects `record_index`.** A
+  fixed reference drops `prop__<p>` when its target elects `record_index` because the
+  value would repeat `<p>_key`; an any-kind reference applies the same test across its
+  declared targets, and the kind column always ships because it is what makes the key
+  readable.
+- **Declared targets, not present tables.** Every kind a reference can name has a
+  records table by contract, so edges resolve over the sidecar's declaration and no
+  absent-target outcome exists. `exclude` is one list of kind names because kinds and
+  output tables are one-to-one; dimensional's `exclude` keeps two lists because there
+  they name different things (a kind, and a sidecar table a declared table sources).
 
 ## Boundaries
 
@@ -506,7 +570,7 @@ gating are owned by [`declared-keys.md`](declared-keys.md).
   cannot drop it. The distinction that carries this is base's alone: every table
   always ships a complete, election-independent join surface — the `<kind>_key`
   self key and per-edge `<p>_key`, re-derived from `record_index`, one shared
-  dense space per kind, union-safe by construction (§ Record-index key columns) —
+  dense space per kind (§ Record-index key columns) —
   so the surrogate sits beside a correct key as payload, where a stream's would
   sit beside the message key looking equally key-like. Base's identity *slot* is
   election-gated already; the known limit is that an author who finds the

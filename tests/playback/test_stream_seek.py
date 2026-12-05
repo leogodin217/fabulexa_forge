@@ -4,24 +4,44 @@ stream composition.
 
 Materialized against minimal in-process emits built via _data_fixtures.
 Covers compaction semantics, coincident-instant folding, change-scope
-non-narrowing, sub_types/where scoping, phase ordering, membership-events
+non-narrowing, where scoping, phase ordering, membership-events
 short-circuiting, the bounded live phase (end = T + 1 is the snapshot
-alone), and the seek-state upsert-log equivalence to a full play.
+alone), and the seek-state upsert-log equivalence to a full play. The
+snapshot phase in SQL (Decision 8) is checked on the recipe world (the `r`
+image's render, Claim 23's render half), on Claim 7's emit (repeats in image
+order) and on the streaming goldens' plant world (one sort per snapshot
+query, batched reads, the `seq` count's cursors released first; Claims 5 and
+51, snapshot halves).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Iterable
+from typing import TYPE_CHECKING, Iterable, cast
 
+import pytest
+import yaml
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import enum_options, identity_column, prop_column
+from _support.sidecar_builder import identity_column, prop_column
+from recipes._recipe_fixture import build_recipe_emit
 
-from fabulexa_forge.anchor import render_ts
+from exporters.streaming._engine_spies import (
+    CountingEmit,
+    plan_operators,
+    repeat_defect,
+)
+from exporters.streaming._golden_scenarios import (
+    SCENARIOS,
+    SEEK_AT,
+    build_golden_emit,
+    scenario_config,
+)
+from fabulexa_forge.anchor import render_ts, resolve_effective_anchor
+from fabulexa_forge.config.models import StreamConfig
 from fabulexa_forge.exporters.streaming.engine import (
     iter_resolved_stream_events,
     resolve_streams,
 )
-from fabulexa_forge.playback.stream import open_stream_playback
+from fabulexa_forge.playback.stream import StreamPlayback, open_stream_playback
 from fabulexa_forge.reader.emit import open_emit
 
 from ._data_fixtures import MembershipSpec, RecordSpec, build_data_emit
@@ -37,6 +57,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fabulexa_forge.exporters.streaming.types import StreamEvent
+    from fabulexa_forge.reader.emit import Emit
 
 _LIFECYCLE_COLS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
@@ -262,7 +283,7 @@ class TestChangeScopeDoesNotNarrowSnapshot:
 
 
 # ---------------------------------------------------------------------------
-# sub_types / where scoping
+# where scoping
 # ---------------------------------------------------------------------------
 
 
@@ -270,46 +291,29 @@ class TestSnapshotScoping:
     _VEHICLE_COLS: list[dict[str, object]] = [
         *_LIFECYCLE_COLS,
         prop_column(
-            "prop__vehicle_type",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-        ),
-        prop_column(
             "prop__region", "VARCHAR", history_tracked=False, temporal_class="constant"
         ),
     ]
 
     def _build_vehicle_scenario(self, tmp_path: "Path") -> "Path":
         record_rows = [
-            ("trunk", "veh1", 1, True, None, 1, 0, "car", "east"),
-            ("trunk", "veh2", 1, True, None, 1, 1, "truck", "east"),
-            ("trunk", "veh3", 1, True, None, 1, 2, "car", "west"),
+            ("trunk", "veh1", 1, True, None, 1, 0, "east"),
+            ("trunk", "veh2", 1, True, None, 1, 1, "east"),
+            ("trunk", "veh3", 1, True, None, 1, 2, "west"),
         ]
         return build_data_emit(
             tmp_path,
             records=[RecordSpec("vehicle", self._VEHICLE_COLS, record_rows)],
-            extra={
-                "enum_domains": {
-                    "vehicle": {"vehicle_type": enum_options("car", "truck")}
-                }
-            },
         )
-
-    def test_sub_types_scope_excludes_out_of_scope_rows(self, tmp_path: "Path") -> None:
-        emit_dir = self._build_vehicle_scenario(tmp_path)
-        config = state_changes_config(
-            [kind_stream("cars_only", "vehicle", ["region"], sub_types=["car"])]
-        )
-        with open_emit(emit_dir) as emit:
-            head = open_stream_playback(emit, config, None, discard_notice_sink)
-            r_events = _r_events(head.seek(5))
-        assert {e.record_id for e in r_events} == {"veh1", "veh3"}
 
     def test_where_scope_excludes_out_of_scope_rows(self, tmp_path: "Path") -> None:
         emit_dir = self._build_vehicle_scenario(tmp_path)
         config = state_changes_config(
-            [kind_stream("east_only", "vehicle", ["region"], where={"region": "east"})]
+            [
+                kind_stream(
+                    "east_only", "vehicle", ["region"], where={"prop__region": "east"}
+                )
+            ]
         )
         with open_emit(emit_dir) as emit:
             head = open_stream_playback(emit, config, None, discard_notice_sink)
@@ -371,7 +375,7 @@ class TestMembershipEventsSnapshotIsEmpty:
             ],
         )
         config = membership_events_config(
-            [membership_stream("team_feed", "crew", "team", [])]
+            [membership_stream("team_feed", "crew", "capacity__holders", [])]
         )
         with open_emit(emit_dir) as emit:
             head = open_stream_playback(emit, config, None, discard_notice_sink)
@@ -394,7 +398,7 @@ class TestMembershipEventsSnapshotIsEmpty:
             ],
         )
         config = membership_events_config(
-            [membership_stream("team_feed", "crew", "team", [])]
+            [membership_stream("team_feed", "crew", "capacity__holders", [])]
         )
         with open_emit(emit_dir) as emit:
             head = open_stream_playback(emit, config, None, discard_notice_sink)
@@ -480,3 +484,151 @@ class TestBoundedSeek:
                 assert seek_state == prefix_state, (
                     f"seek({at_sim_time}, {end}) must fold to events(None, {end})"
                 )
+
+
+# ---------------------------------------------------------------------------
+# The snapshot phase in SQL (Decision 8)
+# ---------------------------------------------------------------------------
+
+_TEAM_RENDER = """
+content: state-changes
+streams:
+  - name: teams
+    kind: team
+    properties: [name, capacity__units]
+    render: {capacity__units: {instant: timestamptz}}
+"""
+"""The recipe world's `team` with its `capacity__units` rendered as an instant."""
+
+_STAFF_AND_PATIENTS = """
+content: state-changes
+streams:
+  - {name: staff, kind: staff, properties: [name]}
+  - {name: patients, kind: patient, properties: [name]}
+"""
+"""Claim 7's config: the repeating `staff` beside the non-repeating `patient`."""
+
+_REPEATED_STAFF = "s001"
+_STAFF_CREATED_AT = 50
+"""s001's creation instant in the recipe world, the Claim 7 seek's T."""
+
+_REPEAT_CHECK = 'SELECT count(*) - count(DISTINCT "record_id")'
+"""The leading text of the engine's repeat check, its one `query` read."""
+
+_STATE_CHANGE_SCENARIOS = [
+    name
+    for name in SCENARIOS
+    if scenario_config(name).content == "state-changes"
+    and scenario_config(name).keys is None
+]
+"""The plant world's state-changes scenarios reading no identity index."""
+
+
+@pytest.fixture(scope="module")
+def plant_emit(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The streaming goldens' plant world."""
+    return build_golden_emit(tmp_path_factory.mktemp("plant"))
+
+
+def _yaml_config(text: str) -> StreamConfig:
+    """A StreamConfig from its YAML."""
+    return StreamConfig.model_validate(yaml.safe_load(text))
+
+
+def _runtime_head(emit: Emit, config: StreamConfig) -> StreamPlayback:
+    """A stream head over `emit` under the sidecar's runtime anchor."""
+    anchor = resolve_effective_anchor(emit.sidecar.runtime(), config.rebase, None, None)
+    return open_stream_playback(emit, config, anchor, discard_notice_sink)
+
+
+def _snapshot_queries(
+    emit_dir: Path, config: StreamConfig
+) -> tuple[CountingEmit, list[str], list[str]]:
+    """Run `seek(SEEK_AT, SEEK_AT + 1)` (the snapshot phase alone) over a
+    counting emit; return it, the `seq` count's batched queries (the first
+    one per stream; the live phase reruns their text) and the snapshot's own
+    batched queries (every other one)."""
+    with open_emit(emit_dir) as emit:
+        counting = CountingEmit(emit)
+        list(_runtime_head(cast("Emit", counting), config).seek(SEEK_AT, SEEK_AT + 1))
+    batched = counting.sql_of("query_batches")
+    count_queries = batched[: len(config.streams)]
+    return counting, count_queries, [sql for sql in batched if sql not in count_queries]
+
+
+def test_seek_r_image_renders_as_the_c_image(tmp_path: Path) -> None:
+    """Under a `render` map, t001's seek `r` image at its creation instant
+    equals its `c` image (Claims 11 and 23, render half)."""
+    build_recipe_emit(tmp_path)
+    with open_emit(tmp_path) as emit:
+        head = _runtime_head(emit, _yaml_config(_TEAM_RENDER))
+        created = next(e for e in head.events(None, None) if e.record_id == "t001")
+        at = created.event_sim_time
+        (snapshot,) = [e for e in head.seek(at, at + 1) if e.record_id == "t001"]
+    assert (created.op, snapshot.op) == ("c", "r")
+    assert snapshot.after == created.after
+
+
+def test_repeated_record_snapshots_in_image_order(tmp_path: Path) -> None:
+    """On Claim 7's emit, a seek at s001's creation orders its repeated `r`
+    events with the upper-cased image first, run after run (Claim 7, seek
+    half)."""
+    build_recipe_emit(
+        tmp_path,
+        repeat_defect(
+            "records__staff",
+            _REPEATED_STAFF,
+            'REPLACE (upper("prop__name") AS "prop__name")',
+        ),
+    )
+    config = _yaml_config(_STAFF_AND_PATIENTS)
+    with open_emit(tmp_path) as emit:
+        head = _runtime_head(emit, config)
+        first = _r_events(head.seek(_STAFF_CREATED_AT))
+        assert _r_events(head.seek(_STAFF_CREATED_AT)) == first
+    names = [
+        cast("dict[str, object]", e.after)["name"]
+        for e in first
+        if e.record_id == _REPEATED_STAFF
+    ]
+    assert names == ["NORA VEGA", "Nora Vega"]
+
+
+@pytest.mark.parametrize("scenario", _STATE_CHANGE_SCENARIOS)
+def test_every_snapshot_query_sorts_once(plant_emit: Path, scenario: str) -> None:
+    """Each covering stream's snapshot query is one statement whose EXPLAIN
+    has exactly one ORDER_BY operator (Claim 51, snapshot half)."""
+    config = scenario_config(scenario)
+    _counting, _count_queries, queries = _snapshot_queries(plant_emit, config)
+    assert len(queries) == len(config.streams)
+    with open_emit(plant_emit) as emit:
+        for sql in queries:
+            assert plan_operators(emit, sql).count("ORDER_BY") == 1, sql
+
+
+@pytest.mark.parametrize("scenario", _STATE_CHANGE_SCENARIOS)
+def test_snapshot_reads_through_query_batches_after_the_count_closes(
+    plant_emit: Path, scenario: str
+) -> None:
+    """The snapshot reads its rows only through `query_batches` (its `query`
+    reads are the repeat checks), and every cursor of the `seq` count is
+    closed before the first snapshot batch is pulled (Claim 5, snapshot
+    half)."""
+    config = scenario_config(scenario)
+    counting, count_queries, snapshot_queries = _snapshot_queries(plant_emit, config)
+
+    assert counting.sql_of("query_arrow") == []
+    assert all(sql.startswith(_REPEAT_CHECK) for sql in counting.sql_of("query"))
+    first_snapshot_batch = next(
+        i
+        for i, (event, sql) in enumerate(counting.events)
+        if event == "batch" and sql in snapshot_queries
+    )
+    count_closes = [
+        i
+        for i, (event, sql) in enumerate(counting.events)
+        if event == "closed" and sql in count_queries
+    ]
+    assert len(snapshot_queries) == len(config.streams)
+    assert len(count_closes) >= len(count_queries)
+    assert count_closes[len(count_queries) - 1] < first_snapshot_batch

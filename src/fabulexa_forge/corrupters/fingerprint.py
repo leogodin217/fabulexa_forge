@@ -1,7 +1,7 @@
 """Deterministic config fingerprinting for corrupter runs.
 
-See `docs/architecture/pending/corrupter-engine-and-manifest.md` § Config
-canonicalization and the fingerprint (normative) for the full rationale.
+See `docs/architecture/corrupters.md` § Determinism, canonical ordering, and the
+config fingerprint for the full rationale.
 """
 
 from __future__ import annotations

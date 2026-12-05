@@ -3,10 +3,11 @@ reference cells -- rewrite each selected cell's id to a wrong-but-real donor
 drawn from the same target table, so the cell keeps resolving (green RI) while
 pointing at the wrong row.
 
-See `docs/architecture/pending/corrupter-mispoint-reference.md` § The
-population: four filters, § The donor pool, § The draw and the rewrite, § The
-impact rule (normative) for the population filters, donor-pool resolution,
-RNG discipline, and impact rule this handler implements. Structurally a
+See `docs/architecture/corrupters.md` § What each operation breaks, and the
+impact it declares (`mispoint_reference`: its four filters, donor pool, draw and
+impact), § Reference pairs: one edge, two encodings for the population
+filters, donor-pool resolution, RNG discipline, and impact rule this handler
+implements. Structurally a
 `dangle_reference` sibling (filters 1-3 verbatim); the membership-id-column
 test the two share lives in `_impact.py` as `is_membership_id_column`.
 `_resolve_target_kind_and_id` below is this module's own -- it pairs the

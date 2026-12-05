@@ -3,7 +3,7 @@
 Reads a conformant base-layer emit and writes a structurally-conformant,
 semantically-broken base emit plus `defects.json` — the deterministic,
 label-grade ground-truth manifest of every injected defect. See
-`docs/architecture/pending/corrupter-engine-and-manifest.md` (normative).
+`docs/architecture/corrupters.md`.
 """
 
 from __future__ import annotations

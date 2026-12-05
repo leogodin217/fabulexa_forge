@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
@@ -41,6 +42,9 @@ from fabulexa_forge._sql import (
     render_predicate_condition,
 )
 from fabulexa_forge.errors import ExportError
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Scalar rendering — byte-identical to a manual render_typed_literal composition
@@ -927,3 +931,25 @@ def test_register_render_functions_makes_scalar_callable() -> None:
         conn.close()
     assert row is not None
     assert row[0] == '{"amount": 1.01}'
+
+
+def test_register_render_functions_twice_on_one_database(tmp_path: Path) -> None:
+    """A second connection to a database whose catalog already holds the
+    function registers without error and evaluates it alike (DuckDB shares
+    one function catalog across a database's connections)."""
+    database = str(tmp_path / "shared.duckdb")
+    duckdb.connect(database).close()
+    first = duckdb.connect(database, read_only=True)
+    second = duckdb.connect(database, read_only=True)
+    sql = (
+        "SELECT forge_json_precision('{\"amount\": 1.005}',"
+        " '{\"amount\": 2}', 'amount', 't')"
+    )
+    try:
+        register_render_functions(first)
+        register_render_functions(second)
+        rows = (first.execute(sql).fetchall(), second.execute(sql).fetchall())
+    finally:
+        second.close()
+        first.close()
+    assert rows == ([('{"amount": 1.01}',)], [('{"amount": 1.01}',)])

@@ -1,26 +1,20 @@
 """The mode-neutral `slice_only` export-policy predicates.
 
 Mode-neutral sibling of `reserved_names.py` / `query_spec.py`: re-exports the
-reader-layer discriminator carve-out (`is_exempt_discriminator`) and
-policy-population predicate (`is_non_exempt_slice_only`) — one shared
-implementation, since the derivations truncated-tape surface needs the same
-predicates but cannot import exporters.* under the layer-direction invariant
-— and adds the export-message renderer `slice_only_refusal_message`. Every
-policing surface (dimensional refusal, source omission, streaming refusal,
-`init`'s proposal skip) imports from here — see docs/architecture/pending/
-slice-only-policy.md § The discriminator carve-out / § Invariant 5.
+reader-layer predicate `is_slice_only` — one shared implementation, since the
+derivations truncated-tape surface needs the same predicate but cannot import
+exporters.* under the layer-direction invariant — and adds the export-message
+renderer `slice_only_refusal_message`. Every policing surface (dimensional
+refusal, source omission, streaming refusal, `init`'s proposal skip) imports
+from here — see docs/architecture/slice-only.md.
 """
 
 from __future__ import annotations
 
-from fabulexa_forge.reader.slice_only import (
-    is_exempt_discriminator,
-    is_non_exempt_slice_only,
-)
+from fabulexa_forge.reader.slice_only import is_slice_only
 
 __all__ = [
-    "is_exempt_discriminator",
-    "is_non_exempt_slice_only",
+    "is_slice_only",
     "slice_only_refusal_message",
 ]
 

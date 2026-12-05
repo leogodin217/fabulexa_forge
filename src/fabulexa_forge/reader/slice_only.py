@@ -1,14 +1,12 @@
-"""The mode-neutral `slice_only` sidecar predicates.
+"""The mode-neutral `slice_only` sidecar predicate.
 
-The discriminator carve-out (`is_exempt_discriminator`) and the policy-
-population predicate (`is_non_exempt_slice_only`), read from the sidecar
-alone. Reader-layer home so both the exporters' policing surfaces
-(dimensional refusal, source omission, streaming refusal, `init`'s proposal
-skip — re-exported from `fabulexa_forge.exporters.slice_only`) and the
-derivations truncated-tape surface (which cannot import exporters.* under the
-layer-direction invariant) share one implementation; the exemption never
-drifts between them. See docs/architecture/pending/slice-only-policy.md
-§ The discriminator carve-out / § Invariant 5.
+`is_slice_only` reads a records column's declared class from the sidecar
+alone; no column is exempt. Reader-layer home so both the exporters' policing
+surfaces (dimensional refusal, source omission, streaming refusal, `init`'s
+proposal skip — re-exported from `fabulexa_forge.exporters.slice_only`) and
+the derivations truncated-tape surface (which cannot import exporters.* under
+the layer-direction invariant) share one implementation. See
+docs/architecture/slice-only.md.
 
 Layer-direction invariant: imports only reader submodules and stdlib. Never
 imports exporters.*, derivations.*, or config.
@@ -22,39 +20,17 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 #: Prefix marking a records-category column as belonging to the policy
-#: population (identity/lifecycle/membership/history columns are outside it).
+#: population (identity/membership/history columns are outside it).
 _PROP_PREFIX = "prop__"
 
 
-def is_exempt_discriminator(sidecar: "Sidecar", kind: str, column_name: str) -> bool:
-    """The discriminator carve-out, applied identically on every surface.
-
-    Args:
-        sidecar: The open emit's sidecar (subtype_values is the oracle).
-        kind: The records-category kind owning the column.
-        column_name: Column name as declared (prop__ prefix included).
-
-    Returns:
-        True iff column_name == f"prop__{kind}_type" and
-        sidecar.subtype_values(kind) is non-empty. Mechanical; the column's
-        class is never consulted (exempt at any class).
-
-    Raises:
-        Nothing (subtype_values is total).
-    """
-    return column_name == f"{_PROP_PREFIX}{kind}_type" and bool(
-        sidecar.subtype_values(kind)
-    )
-
-
-def is_non_exempt_slice_only(sidecar: "Sidecar", kind: str, column_name: str) -> bool:
-    """The policy-population predicate every policing surface consults.
+def is_slice_only(sidecar: "Sidecar", kind: str, column_name: str) -> bool:
+    """Whether a records column's declared class is slice_only.
 
     Returns False without a class read when column_name lacks the prop__
-    prefix (outside the population: identity/lifecycle/membership/history
-    columns) or when is_exempt_discriminator is True — exemption
-    short-circuits, so an exempt discriminator never triggers a class read.
-    Otherwise reads sidecar.temporal_class(f"records__{kind}", column_name).
+    prefix (outside the policy population). Otherwise reads
+    sidecar.temporal_class(f"records__{kind}", column_name); no column is
+    exempt.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -62,8 +38,8 @@ def is_non_exempt_slice_only(sidecar: "Sidecar", kind: str, column_name: str) ->
         column_name: Column name as declared.
 
     Returns:
-        True iff the column's temporal_class is 'slice_only' and it is not
-        the exempt discriminator.
+        True iff the column is a prop__ column whose temporal_class is
+        'slice_only'.
 
     Raises:
         TemporalClassUnavailableError: Propagated from the reader —
@@ -72,7 +48,5 @@ def is_non_exempt_slice_only(sidecar: "Sidecar", kind: str, column_name: str) ->
             column is absent (callers establish existence first).
     """
     if not column_name.startswith(_PROP_PREFIX):
-        return False
-    if is_exempt_discriminator(sidecar, kind, column_name):
         return False
     return sidecar.temporal_class(f"records__{kind}", column_name) == "slice_only"

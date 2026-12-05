@@ -1,7 +1,7 @@
 """Tests for derivations.state_at.build_state_at_sql.
 
-Materialized against minimal in-process emits via the reader. Tests cover all
-conditions from the Phase 2 spec.
+Materialized through the reader against minimal emits built by `_fold_emits`
+(one declared type, written through `write_emit` only).
 """
 
 from __future__ import annotations
@@ -10,16 +10,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _support.emit_rows import history_row
 
 from fabulexa_forge.derivations.state_at import STATE_AT_COLUMNS, build_state_at_sql
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TableNotFoundError
 
-from ._fixtures import (
-    _RECORD_COLS_INTERLEAVED,
-    _RECORD_COLS_WITH_PID,
-    _build_emit,
+from ._fold_emits import (
+    INTERLEAVED,
+    NAME,
+    STATUS_SCORE,
+    fold_type,
+    record_row,
+    write_fold_emit,
 )
 
 
@@ -31,7 +35,9 @@ def _run(
 ) -> list[tuple[Any, ...]]:
     """Open the emit and materialize the state-at SQL at horizon_ns."""
     with open_emit(emit_dir) as emit:
-        sql = build_state_at_sql(emit.sidecar, "trunk", kind, properties, horizon_ns)
+        sql = build_state_at_sql(
+            emit.sidecar, "trunk", kind, properties, horizon_ns, ordered=True
+        )
         return emit.query(sql, ())
 
 
@@ -56,10 +62,19 @@ class TestMembership:
 
     def test_record_created_before_horizon_present(self, tmp_path: Path) -> None:
         """A record created before the horizon is present."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=10,
+                    last_mutation=10,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=20)
         assert len(rows) == 1
@@ -67,20 +82,38 @@ class TestMembership:
 
     def test_record_created_at_horizon_absent(self, tmp_path: Path) -> None:
         """A record created exactly at the horizon is absent (horizon is exclusive)."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 20, True, None, 20, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=20,
+                    last_mutation=20,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=20)
         assert rows == []
 
     def test_record_created_after_horizon_absent(self, tmp_path: Path) -> None:
         """A record created after the horizon is absent."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 30, True, None, 30, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=30,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=20)
         assert rows == []
@@ -96,12 +129,21 @@ class TestHorizonExclusivity:
 
     def test_event_exactly_at_horizon_not_reflected(self, tmp_path: Path) -> None:
         """A history event at exactly horizon_ns is not reflected in the as-of value."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 5, True, None, 30, 0, "c", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 5, "a"),
-                ("trunk", "item", "r1", "status", 30, "b"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=5,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"status": "c", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 5, "a"),
+                history_row("item", "r1", "status", 30, "b"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}), horizon_ns=30)
@@ -111,13 +153,22 @@ class TestHorizonExclusivity:
 
     def test_state_at_window_end_equals_composed_windows(self, tmp_path: Path) -> None:
         """State at the end of window k equals the state at horizon = window k's end."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, True, None, 40, 0, "c", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 0, "a"),
-                ("trunk", "item", "r1", "status", 20, "b"),
-                ("trunk", "item", "r1", "status", 40, "c"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=40,
+                    record_index=0,
+                    props={"status": "c", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 0, "a"),
+                history_row("item", "r1", "status", 20, "b"),
+                history_row("item", "r1", "status", 40, "c"),
             ],
         )
         # Two windows [0,20) and [20,40); state at each end reflects only strictly
@@ -140,13 +191,22 @@ class TestPropertyReconstruction:
         self, tmp_path: Path
     ) -> None:
         """Tracked prop carries the most-recent history value strictly before horizon."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, True, None, 30, 0, "c", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 0, "alpha"),
-                ("trunk", "item", "r1", "status", 10, "beta"),
-                ("trunk", "item", "r1", "status", 30, "gamma"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"status": "c", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 0, "alpha"),
+                history_row("item", "r1", "status", 10, "beta"),
+                history_row("item", "r1", "status", 30, "gamma"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}), horizon_ns=25)
@@ -156,11 +216,20 @@ class TestPropertyReconstruction:
         self, tmp_path: Path
     ) -> None:
         """Tracked prop is NULL when the kind has no history at or before the horizon."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, True, None, 30, 0, "c", "5")],
-            history_rows=[
-                ("trunk", "item", "r1", "status", 10, "beta"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"status": "c", "score": "5"},
+                ),
+            ],
+            [
+                history_row("item", "r1", "status", 10, "beta"),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}), horizon_ns=5)
@@ -170,10 +239,19 @@ class TestPropertyReconstruction:
         self, tmp_path: Path
     ) -> None:
         """Untracked (current-value) prop is the record's current value at every horizon."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, True, None, 30, 0, "c", "99")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"status": "c", "score": "99"},
+                ),
+            ],
+            [],
         )
         rows_early = _run(emit_dir, "item", frozenset({"score"}), horizon_ns=5)
         rows_late = _run(emit_dir, "item", frozenset({"score"}), horizon_ns=1000)
@@ -182,10 +260,19 @@ class TestPropertyReconstruction:
 
     def test_empty_properties_identity_and_lifecycle_only(self, tmp_path: Path) -> None:
         """Empty properties yields identity + lifecycle columns only (no prop__ cols)."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, True, None, 0, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=0,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         assert all(len(r) == _N_PREFIX for r in rows)
@@ -201,10 +288,21 @@ class TestLifecycleHorizonRender:
 
     def test_deactivated_after_horizon_shows_active(self, tmp_path: Path) -> None:
         """A record deactivated after the horizon shows active=true, deactivated_at=NULL."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, False, 50, 50, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=50,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                    active=False,
+                    deactivated_at=50,
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=20)
         assert rows[0][_ACTIVE] is True
@@ -212,10 +310,21 @@ class TestLifecycleHorizonRender:
 
     def test_deactivated_before_horizon_shows_inactive(self, tmp_path: Path) -> None:
         """A record deactivated before the horizon shows active=false, deactivated_at set."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, False, 50, 50, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=50,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                    active=False,
+                    deactivated_at=50,
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=100)
         assert rows[0][_ACTIVE] is False
@@ -223,10 +332,21 @@ class TestLifecycleHorizonRender:
 
     def test_deactivated_exactly_at_horizon_shows_active(self, tmp_path: Path) -> None:
         """A delete event exactly at the horizon is not reflected (horizon is exclusive)."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, False, 50, 50, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=50,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                    active=False,
+                    deactivated_at=50,
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=50)
         assert rows[0][_ACTIVE] is True
@@ -236,10 +356,21 @@ class TestLifecycleHorizonRender:
         self, tmp_path: Path
     ) -> None:
         """A record deactivated between two horizons flips from active to inactive."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, False, 30, 30, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=30,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                    active=False,
+                    deactivated_at=30,
+                ),
+            ],
+            [],
         )
         rows_early = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         rows_late = _run(emit_dir, "item", frozenset(), horizon_ns=50)
@@ -250,10 +381,19 @@ class TestLifecycleHorizonRender:
 
     def test_active_record_no_deactivated_at(self, tmp_path: Path) -> None:
         """An active record (deactivated_at NULL) is always active."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, True, None, 0, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=0,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=1000)
         assert rows[0][_ACTIVE] is True
@@ -279,11 +419,20 @@ class TestColumnOrder:
 
     def test_presentation_id_appended_when_carried(self, tmp_path: Path) -> None:
         """presentation_id follows STATE_AT_COLUMNS when the kind carries it."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 99, 0, True, None, 0, 0, "a")],
-            history_rows=[],
-            record_cols=_RECORD_COLS_WITH_PID,
+            fold_type("item", NAME, presentation_id_type="BIGINT"),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=0,
+                    record_index=0,
+                    props={"name": "a"},
+                    presentation_id=99,
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         assert len(rows[0]) == _N_PREFIX + 1
@@ -291,25 +440,41 @@ class TestColumnOrder:
 
     def test_presentation_id_absent_when_not_carried(self, tmp_path: Path) -> None:
         """No presentation_id column when the kind does not carry a surrogate."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, True, None, 0, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=0,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         assert all(len(r) == _N_PREFIX for r in rows)
 
     def test_props_in_sidecar_declaration_order(self, tmp_path: Path) -> None:
         """prop__ columns follow sidecar column-declaration order regardless of class."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, True, None, 0, 0, "a1", "b1", "g1")],
-            history_rows=[
-                ("trunk", "widget", "r1", "alpha", 0, "a1"),
-                ("trunk", "widget", "r1", "gamma", 0, "g1"),
+            fold_type("widget", INTERLEAVED),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=0,
+                    record_index=0,
+                    props={"alpha": "a1", "beta": "b1", "gamma": "g1"},
+                ),
             ],
-            kind="widget",
-            record_cols=_RECORD_COLS_INTERLEAVED,
+            [
+                history_row("widget", "r1", "alpha", 0, "a1"),
+                history_row("widget", "r1", "gamma", 0, "g1"),
+            ],
         )
         rows = _run(
             emit_dir,
@@ -332,14 +497,33 @@ class TestOrdering:
 
     def test_ordered_by_created_sim_time_then_record_id(self, tmp_path: Path) -> None:
         """Rows are in (created_sim_time, record_id) order."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[
-                ("trunk", "r2", 5, True, None, 5, 0, "b", "2"),
-                ("trunk", "r1", 5, True, None, 5, 1, "a", "1"),
-                ("trunk", "r0", 0, True, None, 0, 2, "z", "0"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r2",
+                    created=5,
+                    last_mutation=5,
+                    record_index=0,
+                    props={"status": "b", "score": "2"},
+                ),
+                record_row(
+                    "r1",
+                    created=5,
+                    last_mutation=5,
+                    record_index=1,
+                    props={"status": "a", "score": "1"},
+                ),
+                record_row(
+                    "r0",
+                    created=0,
+                    last_mutation=0,
+                    record_index=2,
+                    props={"status": "z", "score": "0"},
+                ),
             ],
-            history_rows=[],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         assert [r[_REC_ID] for r in rows] == ["r0", "r1", "r2"]
@@ -355,28 +539,48 @@ class TestErrors:
 
     def test_unknown_kind_raises_table_not_found_error(self, tmp_path: Path) -> None:
         """records__<kind> not in sidecar raises TableNotFoundError."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [],
+            [],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(TableNotFoundError):
                 build_state_at_sql(
-                    emit.sidecar, "trunk", "nonexistent_kind", frozenset(), 10
+                    emit.sidecar,
+                    "trunk",
+                    "nonexistent_kind",
+                    frozenset(),
+                    10,
+                    ordered=True,
                 )
 
     def test_unknown_property_raises_export_error(self, tmp_path: Path) -> None:
         """A selected property missing from the kind raises ExportError."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, True, None, 0, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=0,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError, match="has no prop__bogus column"):
                 build_state_at_sql(
-                    emit.sidecar, "trunk", "item", frozenset({"bogus"}), 10
+                    emit.sidecar,
+                    "trunk",
+                    "item",
+                    frozenset({"bogus"}),
+                    10,
+                    ordered=True,
                 )
 
 
@@ -390,29 +594,52 @@ class TestDeterminism:
 
     def test_identical_sql_for_same_arguments(self, tmp_path: Path) -> None:
         """Two builds with identical arguments produce identical SQL."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[("trunk", "r1", 0, True, None, 0, 0, "a", "5")],
-            history_rows=[],
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=0,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            [],
         )
         with open_emit(emit_dir) as emit:
             sql1 = build_state_at_sql(
-                emit.sidecar, "trunk", "item", frozenset({"status"}), 10
+                emit.sidecar, "trunk", "item", frozenset({"status"}), 10, ordered=True
             )
             sql2 = build_state_at_sql(
-                emit.sidecar, "trunk", "item", frozenset({"status"}), 10
+                emit.sidecar, "trunk", "item", frozenset({"status"}), 10, ordered=True
             )
         assert sql1 == sql2
 
     def test_filtered_to_fork_path(self, tmp_path: Path) -> None:
         """Records on another branch's fork_path are excluded."""
-        emit_dir = _build_emit(
+        emit_dir = write_fold_emit(
             tmp_path,
-            record_rows=[
-                ("trunk", "r1", 0, True, None, 0, 0, "a", "5"),
-                ("other/branch", "r2", 0, True, None, 0, 1, "b", "6"),
+            fold_type("item", STATUS_SCORE),
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=0,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+                record_row(
+                    "r2",
+                    created=0,
+                    last_mutation=0,
+                    record_index=1,
+                    props={"status": "b", "score": "6"},
+                    fork_path="other/branch",
+                ),
             ],
-            history_rows=[],
+            [],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         assert [r[_REC_ID] for r in rows] == ["r1"]

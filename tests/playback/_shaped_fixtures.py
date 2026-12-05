@@ -218,7 +218,6 @@ def build_shaped_test_emit(tmp_path: "Path") -> "Path":
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
             },
-            "record_roles": {"gadget": "dimension", "shipment": "fact"},
         },
     )
     return tmp_path
@@ -632,7 +631,6 @@ def build_state_test_emit(tmp_path: "Path") -> "Path":
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
             },
-            "record_roles": {"gadget": "dimension", "shipment": "fact"},
         },
     )
     return tmp_path

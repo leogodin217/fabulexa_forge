@@ -13,11 +13,8 @@ Resolves the election once (`exporters.election.resolve_election`) and
 threads it to `validate_table` and `build_grain_sql`. Immediately after
 composing each table's SQL, guards every FK column whose resolved surface is
 non-`record_id` (§ `_guard_fk_columns`), recomputing the same resolved
-surface + destination population set `validate_table` already gated
-(`resolve_dim_source_populations` / `resolve_fk_surface` are pure, so the two
-computations cannot disagree); after every table is compiled, guards the
-dim-side leg — each dim whose declared key projects a surface some inbound
-edge resolved (§ `_guard_dim_side_legs`) — before any writer runs.
+surface `validate_table` already gated (`resolve_fk_surface` is pure, so the
+two computations cannot disagree), before any writer runs.
 """
 
 from __future__ import annotations
@@ -32,7 +29,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import ExportConfig, TableDecl
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
-    from fabulexa_forge.exporters.dimensional.populations import DimSourcePopulations
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.query_spec import ExportReport
@@ -41,9 +37,13 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
+from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.config.models import DimensionalConfig
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
-from fabulexa_forge.exporters.base_relations import apply_base_relations
+from fabulexa_forge.exporters.base_relations import (
+    apply_base_relations,
+    shadow_base_relations,
+)
 from fabulexa_forge.exporters.companion import (
     companion_artifact_paths,
     validate_overlay_tables,
@@ -58,9 +58,6 @@ from fabulexa_forge.exporters.dimensional.fk import check_fk_target_is_dim
 from fabulexa_forge.exporters.dimensional.grains import build_grain_sql
 from fabulexa_forge.exporters.dimensional.populations import (
     dim_identity_relation_at_end_sql,
-    dim_key_projects_surface,
-    dim_population_sub_types,
-    resolve_dim_source_populations,
     resolve_fk_surface,
 )
 from fabulexa_forge.exporters.dimensional.validation import validate_table
@@ -69,7 +66,6 @@ from fabulexa_forge.exporters.dimensional.windowing import (
     window_delivery_class,
 )
 from fabulexa_forge.exporters.election import (
-    build_population_spine_sql,
     check_elected_key_unique,
     resolve_election,
 )
@@ -83,53 +79,6 @@ from fabulexa_forge.writers.csv import csv_output_paths
 
 __all__ = ["QuerySpec", "build_query_specs", "export_dimensional"]
 
-#: The two non-record_id surfaces the guard covers, in a fixed order so a
-#: mixed dim-side leg's guard calls are deterministic across runs.
-_GUARD_SURFACES: tuple[Literal["record_index", "presentation_id"], ...] = (
-    "record_index",
-    "presentation_id",
-)
-
-
-def _guard_fk_relation(
-    emit: "Emit",
-    sidecar: "Sidecar",
-    fork_path: str,
-    dim_populations: "DimSourcePopulations",
-    resolved_surface: "Literal['record_index', 'presentation_id']",
-    context_label: str,
-) -> None:
-    """Guard one composed identity relation over a destination population set.
-
-    Args:
-        emit: The open emit.
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch, from `require_single_branch`.
-        dim_populations: The destination dim's source population set.
-        resolved_surface: The non-`record_id` surface to guard.
-        context_label: The guard's error-message identity.
-
-    Raises:
-        ElectedKeyDuplicate: The elected surface is not a bijection on
-            record_id over the consumed population set.
-    """
-    relation_sql = dim_identity_relation_at_end_sql(
-        sidecar, fork_path, dim_populations.kind, resolved_surface
-    )
-    spine_sql = (
-        build_population_spine_sql(
-            sidecar,
-            fork_path,
-            dim_populations.kind,
-            dim_population_sub_types(dim_populations),
-        )
-        if dim_populations.proper_subset
-        else None
-    )
-    check_elected_key_unique(
-        emit, relation_sql, resolved_surface, spine_sql, context_label
-    )
-
 
 def _guard_fk_columns(
     emit: "Emit",
@@ -138,19 +87,14 @@ def _guard_fk_columns(
     table_decl: "TableDecl",
     config: DimensionalConfig,
     election: "Election",
-    dim_decls: "dict[str, TableDecl]",
-    dim_surfaces: "dict[str, set[Literal['record_index', 'presentation_id']]]",
 ) -> None:
     """Guard every non-`record_id` fk column's composed relation on one table.
 
-    Recomputes the same `(resolved_surface, dim_populations)` pair
-    `validate_table` already gated for this table (`resolve_dim_source_populations`
-    / `resolve_fk_surface` are pure, so the two computations agree by
-    construction — sprint contracts § 5's recompute-not-thread posture).
-    Records, for each destination dim whose declared key also projects the
-    resolved surface, an entry into `dim_decls` / `dim_surfaces` for the
-    dim-side leg (§ `_guard_dim_side_legs`) to guard once after every table
-    compiles.
+    Recomputes the same resolved surface `validate_table` already gated for
+    this table (`resolve_fk_surface` is pure, so the two computations agree
+    by construction — sprint contracts § 5's recompute-not-thread posture)
+    and guards the destination kind's identity relation — the relation the
+    FK render joins, which is also the destination dim's own key relation.
 
     Args:
         emit: The open emit.
@@ -159,79 +103,30 @@ def _guard_fk_columns(
         table_decl: The output table declaration whose fk columns to guard.
         config: The dimensional config.
         election: The resolved election.
-        dim_decls: Accumulator: dim table name -> its TableDecl.
-        dim_surfaces: Accumulator: dim table name -> the surfaces ≥ 1 inbound
-            edge resolved that the dim's declared key also projects.
 
     Raises:
         ElectedKeyDuplicate: A guarded fk relation is not a bijection on
-            record_id over its destination population set.
+            record_id.
     """
     for col_decl in table_decl.columns:
         if col_decl.fk is None:
             continue
         target_table_decl = check_fk_target_is_dim(col_decl, table_decl, config)
         target_kind = target_table_decl.source.kind
-        edge_name = f"{table_decl.name}.{col_decl.name}"
-        dim_populations = resolve_dim_source_populations(
-            sidecar, target_kind, target_table_decl.source.filter
-        )
         resolved_surface = resolve_fk_surface(
-            election, dim_populations, col_decl.fk.target_key, edge_name
+            election, target_kind, col_decl.fk.target_key
         )
         if resolved_surface == "record_id":
             continue
-        _guard_fk_relation(
+        relation_sql = dim_identity_relation_at_end_sql(
+            sidecar, fork_path, target_kind, resolved_surface
+        )
+        check_elected_key_unique(
             emit,
-            sidecar,
-            fork_path,
-            dim_populations,
+            relation_sql,
             resolved_surface,
-            edge_name,
+            f"{table_decl.name}.{col_decl.name}",
         )
-        if dim_key_projects_surface(target_table_decl, resolved_surface):
-            dim_decls[target_table_decl.name] = target_table_decl
-            dim_surfaces.setdefault(target_table_decl.name, set()).add(resolved_surface)
-
-
-def _guard_dim_side_legs(
-    emit: "Emit",
-    sidecar: "Sidecar",
-    fork_path: str,
-    dim_decls: "dict[str, TableDecl]",
-    dim_surfaces: "dict[str, set[Literal['record_index', 'presentation_id']]]",
-) -> None:
-    """Guard the dim-side leg: each dim whose key an inbound edge's surface projects.
-
-    Doc § The elected-key uniqueness guard, dimensional (b): for each dim
-    that is the destination of ≥ 1 edge whose resolved non-`record_id`
-    surface the dim's declared `key` also projects, guards that surface's
-    relation for the dim's own source kind — the join's other side, over the
-    dim's own population set.
-
-    Args:
-        emit: The open emit.
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch, from `require_single_branch`.
-        dim_decls: dim table name -> its TableDecl, from `_guard_fk_columns`.
-        dim_surfaces: dim table name -> the surfaces to guard.
-
-    Raises:
-        ElectedKeyDuplicate: A guarded dim relation is not a bijection on
-            record_id over the dim's own source population set.
-    """
-    for dim_name, surfaces in dim_surfaces.items():
-        dim_table_decl = dim_decls[dim_name]
-        dim_populations = resolve_dim_source_populations(
-            sidecar, dim_table_decl.source.kind, dim_table_decl.source.filter
-        )
-        label = f"{dim_name} (dim-side leg)"
-        for surface in _GUARD_SURFACES:
-            if surface not in surfaces:
-                continue
-            _guard_fk_relation(
-                emit, sidecar, fork_path, dim_populations, surface, label
-            )
 
 
 def _table_author_descriptions(table_decl: "TableDecl") -> "Mapping[str, str]":
@@ -365,8 +260,7 @@ def build_query_specs(
     window — the tape supplies the mapping.
 
     `tables` narrows the compile to the named declarations: per-table
-    compile, WindowKeyDuplicate, the fk-edge guard, and the dim-side leg
-    guard (over the dims the selected tables' edges reach) run for selected
+    compile, WindowKeyDuplicate and the fk-edge guard run for selected
     tables only; every declaration remains visible to resolution. None
     compiles every declared table — the full-export and incremental-driver
     contract. No parameter default: every caller states its selection (the
@@ -374,15 +268,15 @@ def build_query_specs(
 
     New behavior: SliceOnlyColumnRefused runs always-on over every
     config-referenced source-column resolution; LookupColumnSafety keys on
-    temporal_class: constant (exempt discriminator excepted, any class);
-    DiscriminatorValueObserved emits a 'discriminator-value-unobserved'
-    Notice through notice_sink instead of warnings.warn. Resolves the
+    temporal_class: constant;
+    PredicateValueDeclared emits a 'predicate-value-outside-domain'
+    Notice through notice_sink per predicate value outside its column's
+    declared domain (`check_predicate_values_declared`). Resolves the
     election once (`resolve_election(sidecar, config.keys)` by
     `ExportConfig.keys`-holding callers, or the all-default election when
     `election=None`), threads it to `validate_table` and `build_grain_sql`
     for every table, then guards every non-`record_id` fk relation
-    (§ `_guard_fk_columns`) and the dim-side leg (§ `_guard_dim_side_legs`)
-    before returning.
+    (§ `_guard_fk_columns`) before returning.
 
     Args:
         emit: The open emit (trunk-only; sole branch).
@@ -398,7 +292,7 @@ def build_query_specs(
             fall back to the physical table. None compiles byte-identically to
             the pre-parameter surface. Must be None under a window.
         election: The resolved election, or None to resolve the all-default
-            election internally (every population elects record_id — the
+            election internally (every kind elects record_id — the
             caller has no `keys` block to thread, or is an election-free
             internal/test caller). Callers that hold `ExportConfig.keys`
             (`export_dimensional`, the incremental driver, tier-2 shaped
@@ -427,15 +321,10 @@ def build_query_specs(
             (`windowing.py`). No other windowed-only refusal exists.
         ValueError: window is set and base_relations is not None.
         ElectedKeyDuplicate: A corrupted elected key fails the uniqueness
-            guard on some fk relation or the dim-side leg.
-        ElectionInheritanceAmbiguous: An fk column's `target_key` is absent
-            and its destination dim's source population set carries more
-            than one distinct election.
-        ElectionUnionUnsafe: An fk column's admitted target populations'
-            resolved key spaces contain a pairwise-unsafe pair.
+            guard on some fk relation.
         ElectionPresentationUndeclared: An fk column resolves
-            presentation_id over a source population set with an uncovered
-            population.
+            presentation_id on a destination kind with no presentation_keys
+            claim.
         ElectionDimKeyDisagrees: An fk column inherits a non-default
             surface the destination dim's declared key does not project.
         TemporalClassUnavailableError: A consulted column's temporal pair is
@@ -459,8 +348,6 @@ def build_query_specs(
         )
 
     specs: list[QuerySpec] = []
-    dim_decls: "dict[str, TableDecl]" = {}
-    dim_surfaces: "dict[str, set[Literal['record_index', 'presentation_id']]]" = {}
 
     for table_decl in _selected_table_decls(config, tables):
         source_table_name = validate_table(
@@ -488,8 +375,6 @@ def build_query_specs(
             table_decl,
             config,
             resolved_election,
-            dim_decls,
-            dim_surfaces,
         )
         specs.append(
             QuerySpec(
@@ -504,9 +389,102 @@ def build_query_specs(
             )
         )
 
-    _guard_dim_side_legs(emit, sidecar, fork_path, dim_decls, dim_surfaces)
-
     return specs
+
+
+def _wrap_horizon_sql(
+    sql: str,
+    base_relations: "Mapping[str, str]",
+    presenters: "Collection[str]",
+) -> str:
+    """Wrap one horizon's compiled query with the tape's replacing relations.
+
+    A records presenter (`build_truncated_records_sql`: one as-of rank over
+    history per tracked property) the query reads at more than one site is
+    bound ``AS MATERIALIZED`` — derived once per query instead of once per
+    read, as DuckDB derives an inlined CTE at each reference; every other
+    replacing relation keeps the inlined binding, so a single read still
+    takes the predicates pushed into it and an unread one is never derived.
+    The two bindings are two `shadow_base_relations` wraps, the materialized
+    one outermost; each name is bound in exactly one, and every replacing
+    relation's own reads bind physical (`main.<table>`), so the query reads
+    the same relations as under one inlined wrap — the same rows. A read
+    site is an occurrence of the relation's quoted name in `sql`; a
+    miscount moves only memory, never a row.
+
+    Args:
+        sql: One compiled query over the tape (unwrapped).
+        base_relations: The tape's physical base-table name -> replacing
+            relation SELECT.
+        presenters: The records-category names among `base_relations`.
+
+    Returns:
+        The wrapped SELECT.
+    """
+    shared = {
+        name: base_relations[name]
+        for name in presenters
+        if sql.count(quote_identifier(name)) > 1
+    }
+    inlined = {
+        name: relation
+        for name, relation in base_relations.items()
+        if name not in shared
+    }
+    wrapped = shadow_base_relations(sql, inlined)
+    if not shared:
+        return wrapped
+    return shadow_base_relations(wrapped, shared, materialized=True)
+
+
+def _compile_horizon(
+    emit: "Emit",
+    config: DimensionalConfig,
+    anchor: "EffectiveAnchor | None",
+    at_sim_time: int,
+    notice_sink: "NoticeSink",
+    election: "Election",
+    tables: "Collection[str] | None",
+) -> list[QuerySpec]:
+    """The full-export compile over the truncated tape at one horizon.
+
+    Opens the tape at `at_sim_time`, runs `build_query_specs` (window None,
+    no `base_relations`) over its sidecar view, and wraps each compiled
+    query with the tape's relations (`_wrap_horizon_sql`) — the query
+    `build_query_specs(..., tape.base_relations, ...)` compiles, with the
+    records presenters it reads more than once bound materialized.
+
+    Args:
+        emit: The open physical emit.
+        config: The validated dimensional config.
+        anchor: The resolved EffectiveAnchor, or None.
+        at_sim_time: The inclusive truncation position (ns).
+        notice_sink: Receiver for plan notices.
+        election: The resolved election.
+        tables: The declared names to compile, or None for every table.
+
+    Returns:
+        One wrapped QuerySpec per compiled table, declaration order.
+    """
+    sidecar = emit.sidecar
+    tape = open_truncated_tape(sidecar, require_single_branch(sidecar), at_sim_time)
+    presenters = [
+        table.name for table in sidecar.tables() if table.category == "records"
+    ]
+    specs = build_query_specs(
+        emit.with_sidecar(tape.sidecar),
+        config,
+        anchor,
+        None,
+        notice_sink,
+        None,
+        election=election,
+        tables=tables,
+    )
+    return [
+        replace(spec, sql=_wrap_horizon_sql(spec.sql, tape.base_relations, presenters))
+        for spec in specs
+    ]
 
 
 def _build_windowed_query_specs(
@@ -522,13 +500,13 @@ def _build_windowed_query_specs(
 
     Classifies the compiled tables only (`window_delivery_class` over the
     declarations `tables` selects, declaration order). Opens the end horizon
-    (`window.end_ns - 1`) always, through `build_query_specs(..., None, ...,
-    tables=tables)` over the truncated tape; opens the start horizon
-    (`window.start_ns - 1`) only when some compiled table's class is 'upsert'
-    or 'append'. Pairs end (and start) specs with the compiled declarations
-    positionally. No static rule runs here: `check_key_columns_stable` and
-    `check_reserved_table_name` are `validate_table`'s, run by every
-    horizon's full-export compile.
+    (`window.end_ns - 1`) always, through `_compile_horizon` (the full-export
+    compile over the truncated tape, each query wrapped by
+    `_wrap_horizon_sql`); opens the start horizon (`window.start_ns - 1`)
+    only when some compiled table's class is 'upsert' or 'append'. Pairs end
+    (and start) specs with the compiled declarations positionally. No static
+    rule runs here: `check_key_columns_stable` and `check_reserved_table_name`
+    are `validate_table`'s, run by every horizon's full-export compile.
 
     Args:
         emit: The open physical emit.
@@ -551,7 +529,6 @@ def _build_windowed_query_specs(
             refusal the horizon compiles raise.
     """
     sidecar = emit.sidecar
-    fork_path = require_single_branch(sidecar)
     compiled_decls = _selected_table_decls(config, tables)
     classes = [
         window_delivery_class(table_decl, config, sidecar)
@@ -559,21 +536,16 @@ def _build_windowed_query_specs(
     ]
     delta_bearing = any(delivery in ("upsert", "append") for delivery in classes)
 
-    def compile_at(at_sim_time: int) -> list[QuerySpec]:
-        tape = open_truncated_tape(sidecar, fork_path, at_sim_time)
-        return build_query_specs(
-            emit.with_sidecar(tape.sidecar),
-            config,
-            anchor,
-            None,
-            notice_sink,
-            tape.base_relations,
-            election=election,
-            tables=tables,
+    end_specs = _compile_horizon(
+        emit, config, anchor, window.end_ns - 1, notice_sink, election, tables
+    )
+    start_specs = (
+        _compile_horizon(
+            emit, config, anchor, window.start_ns - 1, notice_sink, election, tables
         )
-
-    end_specs = compile_at(window.end_ns - 1)
-    start_specs = compile_at(window.start_ns - 1) if delta_bearing else None
+        if delta_bearing
+        else None
+    )
 
     specs: list[QuerySpec] = []
     for index, (table_decl, delivery, end_spec) in enumerate(

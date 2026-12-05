@@ -15,9 +15,8 @@ change after creation. Both are pure and emit-independent — contract facts,
 not presentation — and loud on anything outside their closed domains (design
 doc § The structural-temporal surface).
 
-Also owns the `records__<kind>` table-name convention (`RECORDS_TABLE_PREFIX`,
-`records_kind_from_table`): the prefix a records-category table name carries,
-and recovering the kind name from it.
+Also owns the `records__<kind>` table-name prefix (`RECORDS_TABLE_PREFIX`) a
+records-category table name carries.
 """
 
 from __future__ import annotations
@@ -32,13 +31,20 @@ RECORDS_TABLE_PREFIX: Final[str] = "records__"
 #: Prefix marking a records-table reference-identity sibling column.
 REF_INDEX_PREFIX: Final[str] = "ref_index__"
 
-#: Prefix marking a records-table scalar-property (payload) column.
-_PROP_PREFIX: Final[str] = "prop__"
+#: Prefix marking a records-table any-kind reference's per-row kind column.
+REF_KIND_PREFIX: Final[str] = "ref_kind__"
 
-#: Bare identity column names (`ref_index__<name>` is matched by prefix, not
-#: enumerated here).
+#: The sibling-identity prefixes: each `<prefix><name>` column follows its
+#: `prop__<name>` and classes as identity.
+_REF_SIBLING_PREFIXES: Final[tuple[str, ...]] = (REF_INDEX_PREFIX, REF_KIND_PREFIX)
+
+#: Prefix marking a records-table scalar-property (payload) column.
+PROP_PREFIX: Final[str] = "prop__"
+
+#: Bare identity column names (`ref_index__<name>` and `ref_kind__<name>` are
+#: matched by prefix, not enumerated here).
 _IDENTITY_NAMES: Final[frozenset[str]] = frozenset(
-    {"fork_path", "record_id", "record_index"}
+    {"fork_path", "record_id", "record_index", "origin", "origin_number"}
 )
 
 #: The sole presentation column name.
@@ -48,23 +54,6 @@ _PRESENTATION_NAMES: Final[frozenset[str]] = frozenset({"presentation_id"})
 _LIFECYCLE_NAMES: Final[frozenset[str]] = frozenset(
     {"created_sim_time", "active", "deactivated_at", "last_mutation_sim_time"}
 )
-
-
-def records_kind_from_table(table_name: str) -> str | None:
-    """
-    The kind name for a `records__<kind>` sidecar table, else None.
-
-    Args:
-        table_name: A sidecar table name, as carried on a `ColumnProvenance`
-            or returned by `Sidecar.tables()`.
-
-    Returns:
-        The kind name, or None for a table outside the `records__` family
-        (membership, fixed).
-    """
-    if not table_name.startswith(RECORDS_TABLE_PREFIX):
-        return None
-    return table_name[len(RECORDS_TABLE_PREFIX) :]
 
 
 def records_column_role(name: str) -> RecordsColumnRole | None:
@@ -91,9 +80,12 @@ def records_column_role(name: str) -> RecordsColumnRole | None:
         return "presentation"
     if name in _LIFECYCLE_NAMES:
         return "lifecycle"
-    if name.startswith(REF_INDEX_PREFIX) and len(name) > len(REF_INDEX_PREFIX):
+    if any(
+        name.startswith(prefix) and len(name) > len(prefix)
+        for prefix in _REF_SIBLING_PREFIXES
+    ):
         return "identity"
-    if name.startswith(_PROP_PREFIX) and len(name) > len(_PROP_PREFIX):
+    if name.startswith(PROP_PREFIX) and len(name) > len(PROP_PREFIX):
         return "payload"
     return None
 
@@ -115,12 +107,32 @@ def ref_index_sibling(prop_column_name: str) -> str:
     Raises:
         ValueError: `prop_column_name` is not `prop__`-prefixed.
     """
-    if not prop_column_name.startswith(_PROP_PREFIX):
+    if not prop_column_name.startswith(PROP_PREFIX):
         raise ValueError(
             f"'{prop_column_name}' is not prop__-prefixed; ref_index_sibling"
             " requires a records payload column name"
         )
-    return REF_INDEX_PREFIX + prop_column_name[len(_PROP_PREFIX) :]
+    return REF_INDEX_PREFIX + prop_column_name[len(PROP_PREFIX) :]
+
+
+def ref_sibling_property(column_name: str) -> str | None:
+    """
+    The `prop__<name>` an identity sibling column follows.
+
+    Pure name rule, the inverse of `ref_index_sibling` for both sibling
+    prefixes.
+
+    Args:
+        column_name: A records-category column name.
+
+    Returns:
+        `prop__<name>` for `ref_index__<name>` or `ref_kind__<name>`; None for
+        any other name.
+    """
+    for prefix in _REF_SIBLING_PREFIXES:
+        if column_name.startswith(prefix) and len(column_name) > len(prefix):
+            return PROP_PREFIX + column_name[len(prefix) :]
+    return None
 
 
 StructuralInstant = Literal[
@@ -162,7 +174,15 @@ _MUTABLE_RECORDS_STRUCTURAL_NAMES: Final[frozenset[str]] = frozenset(
 
 #: Records structural columns the contract pins as set once at creation.
 _SET_ONCE_RECORDS_STRUCTURAL_NAMES: Final[frozenset[str]] = frozenset(
-    {"created_sim_time", "fork_path", "record_id", "record_index", "presentation_id"}
+    {
+        "created_sim_time",
+        "fork_path",
+        "record_id",
+        "record_index",
+        "presentation_id",
+        "origin",
+        "origin_number",
+    }
 )
 
 
@@ -203,17 +223,17 @@ def records_structural_column_is_mutable(name: str) -> bool:
     Answers the structural half of temporal mutability only, over a closed
     domain: the contract's pinned records structural columns. A
     `prop__<name>` column's mutability is declared per-emit by its sidecar
-    temporal pair and is not answered here; a `ref_index__<name>` column
-    tracks its sibling `prop__<name>` and follows the sibling's answer. A
-    caller needing both halves classifies through the records-column
-    taxonomy first — routing by family plus the taxonomy's ref-index
-    prefix rule, since `ref_index__<name>` classifies as `identity` — and
-    asks each half in turn.
+    temporal pair and is not answered here; a `ref_index__<name>` or
+    `ref_kind__<name>` column tracks its sibling `prop__<name>` and follows
+    the sibling's answer. A caller needing both halves classifies through
+    the records-column taxonomy first — routing by family plus the
+    taxonomy's sibling-prefix rule, since both sibling columns classify as
+    `identity` — and asks each half in turn.
 
     Args:
         name: A records structural column name — one the records-column
-            taxonomy classifies as `identity` (excluding the ref-index
-            prefix), `presentation`, or `lifecycle`.
+            taxonomy classifies as `identity` (excluding the `ref_index__`
+            and `ref_kind__` prefixes), `presentation`, or `lifecycle`.
 
     Returns:
         True when the column is one whose value the producer may change
@@ -221,12 +241,12 @@ def records_structural_column_is_mutable(name: str) -> bool:
 
     Raises:
         ValueError: `name` is not a records structural column — a
-            `prop__<name>`, a `ref_index__<name>`, or a name the contract
-            does not pin. The structural set is closed; mutability of the
-            open remainder is either the sidecar's question (`prop__`,
-            `ref_index__`) or nowhere guaranteed (a producer-added column),
-            so a silent False would state a fact the contract does not
-            hold.
+            `prop__<name>`, a `ref_index__<name>`, a `ref_kind__<name>`, or a
+            name the contract does not pin. The structural set is closed;
+            mutability of the open remainder is either the sidecar's question
+            (`prop__`, `ref_index__`, `ref_kind__`) or nowhere guaranteed
+            (a producer-added column), so a silent False would state a fact
+            the contract does not hold.
     """
     if name in _MUTABLE_RECORDS_STRUCTURAL_NAMES:
         return True

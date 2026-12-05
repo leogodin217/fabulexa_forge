@@ -32,7 +32,7 @@ from exporters.dimensional.test_fk import (
     _from_col,
     build_reference_chain_emit,
 )
-from exporters.source._source_fixtures import build_source_test_emit
+from exporters.source._source_emits import build_source_test_emit
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
     DimensionalConfig,
@@ -169,6 +169,20 @@ def test_shadow_wraps_a_query_that_already_opens_with_with() -> None:
     assert rows == [(1,)]
 
 
+def test_shadow_materialized_declares_every_cte_materialized() -> None:
+    """`materialized=True` declares each replacing relation AS MATERIALIZED and
+    returns the rows the inlined wrap returns."""
+    con = duckdb.connect(":memory:")
+    sql = 'SELECT h.sim_time FROM "history" AS h, "history" AS g ORDER BY 1'
+    mapping = {"history": "SELECT * FROM range(3) AS r(sim_time)"}
+    wrapped = shadow_base_relations(sql, mapping, materialized=True)
+    assert wrapped.startswith(
+        'WITH "history" AS MATERIALIZED (SELECT * FROM range(3) AS r(sim_time))'
+    )
+    inlined = shadow_base_relations(sql, mapping)
+    assert con.execute(wrapped).fetchall() == con.execute(inlined).fetchall()
+
+
 def test_apply_base_relations_none_is_identity() -> None:
     """apply_base_relations(sql, None) returns sql unchanged."""
     sql = 'SELECT * FROM "history"'
@@ -273,26 +287,26 @@ def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         config = DimensionalConfig(
             tables=[
-                _dim("dim_actor", "actor", [_from_col("record_id", "record_id")]),
+                _dim("dim_customer", "customer", [_from_col("record_id", "record_id")]),
                 _fact(
-                    "fact_journey",
+                    "fact_order",
                     "records",
-                    "journey_instance",
+                    "order",
                     [
                         _from_col("record_id", "record_id"),
-                        _fk_col("actor_id", "dim_actor", "reference"),
+                        _fk_col("customer_id", "dim_customer", "reference"),
                     ],
                 ),
             ]
         )
-        # records__actor mapped (excludes a002); records__journey_instance left
-        # unmapped — its own rows (j001, j002) must still surface physically.
+        # records__customer mapped (excludes c002); records__order left
+        # unmapped — its own rows (o001, o002) must still surface physically.
         # The replacing relation schema-qualifies its self-read (main.<table>)
         # to reach the physical table under DuckDB's binder (see
         # test_replacing_relations_self_read_binds_physical).
         base_relations = {
-            "records__actor": (
-                "SELECT * FROM main.records__actor WHERE record_id <> 'a002'"
+            "records__customer": (
+                "SELECT * FROM main.records__customer WHERE record_id <> 'c002'"
             )
         }
         specs = build_query_specs(
@@ -304,17 +318,17 @@ def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
             base_relations=base_relations,
             tables=None,
         )
-        fact_spec = next(s for s in specs if s.table_name == "fact_journey")
+        fact_spec = next(s for s in specs if s.table_name == "fact_order")
         rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
 
-    actor_by_journey = dict(zip(rows["record_id"], rows["actor_id"]))
-    # Both journeys still present (records__journey_instance unmapped, physical).
-    assert set(actor_by_journey) == {"j001", "j002"}
-    # j001 -> a001 still resolves (a001 survives the replacing relation).
-    assert actor_by_journey["j001"] == "a001"
-    # j002 -> a002 resolves NULL: the FK hop's join read of records__actor
-    # went through the mapping, which excludes a002 — no physical leak.
-    assert actor_by_journey["j002"] is None
+    customer_by_order = dict(zip(rows["record_id"], rows["customer_id"]))
+    # Both orders still present (records__order unmapped, physical).
+    assert set(customer_by_order) == {"o001", "o002"}
+    # o001 -> c001 still resolves (c001 survives the replacing relation).
+    assert customer_by_order["o001"] == "c001"
+    # o002 -> c002 resolves NULL: the FK hop's join read of records__customer
+    # went through the mapping, which excludes c002 — no physical leak.
+    assert customer_by_order["o002"] is None
 
 
 # ---------------------------------------------------------------------------

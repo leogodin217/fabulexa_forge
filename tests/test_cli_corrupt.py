@@ -57,6 +57,7 @@ def test_cmd_corrupt_success(
 ) -> None:
     """cmd_corrupt with a valid emit + config writes the corrupted emit + manifest."""
     emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
     build_spanning(emit_dir)
     config_path = tmp_path / "config.yaml"
     _write_config(config_path, _null_name_config())
@@ -80,6 +81,7 @@ def test_main_corrupt_dispatches(
 ) -> None:
     """main(['corrupt', ...]) dispatches to cmd_corrupt correctly."""
     emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
     build_spanning(emit_dir)
     config_path = tmp_path / "config.yaml"
     _write_config(config_path, _null_name_config())
@@ -126,6 +128,7 @@ def test_cmd_corrupt_bad_config_exit_1(
 ) -> None:
     """An invalid corrupter config surfaces a ConfigError, exit 1, no traceback."""
     emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
     build_spanning(emit_dir)
     config_path = tmp_path / "config.yaml"
     config_path.write_text("seed: 1\noperations: []\n", encoding="utf-8")
@@ -144,6 +147,7 @@ def test_cmd_corrupt_business_rule_failure_exit_1(
 ) -> None:
     """A business-rule failure (structural target column) surfaces, exit 1."""
     emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
     build_spanning(emit_dir)
     config_path = tmp_path / "config.yaml"
     bad_config = CorruptConfig(
@@ -172,6 +176,7 @@ def test_cmd_corrupt_populated_out_dir_exit_1(
 ) -> None:
     """An out_dir that already holds a run.duckdb refuses to overwrite, exit 1."""
     emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
     build_spanning(emit_dir)
     config_path = tmp_path / "config.yaml"
     _write_config(config_path, _null_name_config())
@@ -199,6 +204,7 @@ def test_no_manifest_suppress_flag_in_parser_surface(
     unrecognized `--no-manifest` / `--quiet-manifest` flag is a usage error
     (non-zero exit), and the manifest is never written on that failed run."""
     emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
     build_spanning(emit_dir)
     config_path = tmp_path / "config.yaml"
     _write_config(config_path, _null_name_config())

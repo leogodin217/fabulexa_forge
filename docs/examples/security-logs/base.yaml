@@ -1,77 +1,99 @@
 # ExportConfig — security-logs bundle, base mode (flat current-state dump)
 # ============================================================
-# `fabulexa-forge export docs/examples/security-logs/bundle docs/examples/security-logs/base.yaml <out> --fmt duckdb`
+# `fabulexa-forge export <emit_dir> docs/examples/security-logs/base.yaml <out> --fmt duckdb`
 #
-# Base mode reconstructs one flat table per records kind at the tape's end:
-# every tracked property carries its LATEST history value. No sub-type split,
-# no FK joins, no row filtering — the faithful landing shape.
+# Base format 15. Written for the real-emit check against a fresh published
+# emit of composite d03cd379 (world security-logs); every count below was
+# queried on that emit, and holds on the re-pinned emit of composite 5f64ab82.
+#
+# Base mode reconstructs one flat table per kind at the tape's end: every
+# tracked property carries its LATEST history value. No row filtering, no
+# splits, no joins — the faithful landing shape.
 #
 # THIS IS THE GROUND-TRUTH DATASET. The dimensional and source exports are
-# SIEM-realistic on purpose — they hide every column that labels the attack
-# (host.role='external', breadth, session_type='approach_*', the binding role
-# names). Base mode hides nothing: host carries role / breadth /
-# auth_reliability / stale_service / failed_attempts, session carries
-# session_type and current_state. This is the instructor's answer key beside
-# the students' logs — hand it out accordingly.
+# SIEM-realistic on purpose and hide the columns that label the attack
+# (host_role = 'external', breadth, the approach_* lifecycles). Base hides
+# nothing: host carries host_role, every generator internal, and each
+# lifecycle's final state and run count. This is the instructor's answer key
+# beside the students' logs — hand it out accordingly.
 #
 # Author decisions:
 #
-#   RENAME   engine-ontology names to the domain's, tables AND columns:
-#              actor            -> host
-#              entity           -> asset
-#              journey_instance -> session
-#              tick_decision    -> security_event
-#            `entity` stays ONE table (base mode never splits a kind) but is
-#            renamed `asset` — the SIEM's polymorphic inventory of servers,
-#            accounts, and firewall rules, told apart by `asset_type`; the
-#            per-sub-type split into servers / accounts / firewall_rules is
-#            the source and dimensional configs' job. NOT `server`: the
-#            atlas partitions entity into server / account / fw_rule, so a
-#            server-only name would mislabel two thirds of the rows.
-#            Columns: the engine prefixes and key names go too — prop__ is
-#            stripped, created_sim_time -> created_at, each table's opaque
-#            id -> <table>_id, each compact self key -> <table>_key, and the
-#            reference pairs follow their targets (session.host_id/host_key,
-#            security_event.session_id/session_key, and the account's owner
-#            reference -> asset.owner_host_id/owner_host_key, with
-#            owner_hostname kept beside them as a readable label).
-#            journey_type -> session_type; the sub-type discriminators ->
-#            host_type / asset_type.
-#   EXCLUDE  nothing. All four kinds are domain data; the bundle declares no
-#            queue / resource mechanism kinds.
-#   RENDER   nothing. No prop__ column holds a date string or a raw
-#            sim-instant (the pending_* / port / octet BIGINTs are ports and
-#            address parts, not times); the lifecycle instants render as
-#            wallclock TIMESTAMP through the sidecar anchor by default.
-#   DESCRIBE the structural columns (keys, ids, lifecycle) in learner voice —
-#            the inherited contract prose speaks engine vocabulary. Domain
-#            prop__ descriptions come from the bundle and are kept. Table
-#            descriptions, declared-value glosses, and the Emit Identity
-#            footer have no config override surface; the engine terms that
-#            survive in the readme live only there.
+#   KEYS     every kind elects record_index. Each table's identity is then its
+#            compact <table>_key alone (base ships no separate id column under
+#            a record_index election), and a reference whose every declared
+#            target elects record_index drops its id column in favour of the
+#            key: account.owner_key, and security_event's subject_kind +
+#            subject_key (the any-kind `subject` reference; every value names
+#            a host, so subject_key joins host.host_key).
+#   RENAME   the engine kind names to the domain's: engine__decision ->
+#            security_event, fw_rule -> firewall_rule. Columns lose the prop__
+#            prefix; created_sim_time -> created_at; each lifecycle's
+#            engine-written state and run columns become <lifecycle>_state /
+#            <lifecycle>_run.
+#   KEEP     origin / origin_number on every table: host and account each
+#            have two origins (listed: hand-authored; generated: the
+#            bulk-provisioned fleet and its accounts), and origin_number is
+#            the fleet's provisioning ordinal. Decisions carry origin 'engine'.
+#   EXCLUDE  nothing. engine__pairing ships empty (the world declares no match;
+#            0 rows) under its contract name: it has no domain meaning to name,
+#            and expected-empty.yaml allowlists it. Its any-kind requester /
+#            counterpart references declare no targets, so their id columns
+#            ship verbatim and their keys are typed NULL.
+#   RENDER   nothing. No prop__ column holds a date string or a raw sim
+#            instant; the lifecycle instants render as wallclock TIMESTAMP
+#            through the sidecar anchor by default.
 #
-# Columns dropped, but not by us: a non-exempt `temporal_class: slice_only`
-# column is ALWAYS auto-omitted with a notice, in every mode — here
-# session's state_entry_time / complete. Watch the export's `notice:` lines.
+# Columns dropped, but not by us: a `temporal_class: slice_only` column is
+# always omitted with a notice — here host's eleven entered__<lifecycle>
+# instants. Watch the export's `notice:` lines.
 #
 # Timestamps: no `rebase:` block — the anchor is the sidecar runtime
-# (2026-01-05T08:00:00 UTC).
+# (2026-01-05T08:00:00 UTC); the tape runs 90 days to 2026-04-05.
 
 mode: base
 
+keys:
+  account: record_index
+  engine__decision: record_index
+  engine__pairing: record_index
+  fw_rule: record_index
+  host: record_index
+  server: record_index
+
 base:
   rename:
-    - table: records__actor
+    - table: records__host
       name: host
       description: >-
-        One connection-originating machine — internal workstation, kiosk, or
-        service box, or one of the four external approach hosts.
+        One connection-originating machine: an internal workstation, kiosk,
+        or service box, or one of the four external approach hosts.
       columns:
-        record_index: host_key
-        record_id: host_id
         created_sim_time: created_at
+        prop__state__dispatch: dispatch_state
+        prop__run__dispatch: dispatch_run
+        prop__state__session_developer: session_developer_state
+        prop__run__session_developer: session_developer_run
+        prop__state__session_finance: session_finance_state
+        prop__run__session_finance: session_finance_run
+        prop__state__session_kiosk: session_kiosk_state
+        prop__run__session_kiosk: session_kiosk_run
+        prop__state__weekend_developer: weekend_developer_state
+        prop__run__weekend_developer: weekend_developer_run
+        prop__state__weekend_finance: weekend_finance_state
+        prop__run__weekend_finance: weekend_finance_run
+        prop__state__weekend_kiosk: weekend_kiosk_state
+        prop__run__weekend_kiosk: weekend_kiosk_run
+        prop__state__session_service_account: session_service_account_state
+        prop__run__session_service_account: session_service_account_run
+        prop__state__approach_anytime: approach_anytime_state
+        prop__run__approach_anytime: approach_anytime_run
+        prop__state__approach_burst: approach_burst_state
+        prop__run__approach_burst: approach_burst_run
+        prop__state__approach_business_hours: approach_business_hours_state
+        prop__run__approach_business_hours: approach_business_hours_run
         prop__name: hostname
-        prop__role: role
+        prop__host_role: host_role
         prop__home_service: home_service
         prop__stale_service: stale_service
         prop__breadth: breadth
@@ -82,138 +104,109 @@ base:
         prop__failed_attempts: failed_attempts
         prop__pending_dst_zone: pending_dst_zone
         prop__pending_dst_port: pending_dst_port
-        prop__actor_type: host_type
         prop__last_octet: last_octet
         prop__ip_address: ip_address
       descriptions:
         record_index: >-
-          Compact integer key for this host; join target of session.host_key.
-        record_id: Opaque unique id of this host; join target of
-          session.host_id.
+          Compact integer key for this host; join target of
+          account.owner_key and security_event.subject_key.
         created_sim_time: Time the row was created.
-        active: FALSE if the row was soft-deleted from inventory.
-        deactivated_at: Time the row was retired from inventory; NULL while
-          active.
-        prop__actor_type: Row category; always 'host' in this table.
+        origin: >-
+          How the host entered the inventory: listed (hand-authored) or
+          generated (the bulk-provisioned workstation fleet).
+        origin_number: >-
+          The generated workstation's provisioning ordinal, from 0; NULL on a
+          listed host.
+        prop__host_role: >-
+          The host's role; 'external' marks the four intrusion hosts. Ground
+          truth the other exports deliberately hide.
 
-    - table: records__entity
-      name: asset
-      description: >-
-        One item of the SIEM's polymorphic inventory — a server, an account,
-        or a firewall rule, told apart by asset_type.
+    - table: records__account
+      name: account
+      description: One credential principal owned by one host.
       columns:
-        record_index: asset_key
-        record_id: asset_id
+        created_sim_time: created_at
+        prop__account_name: account_name
+        prop__account_type: account_type
+        prop__owner_host: owner_hostname
+        ref_index__owner: owner_key
+        prop__owner_first: owner_first
+        prop__owner_last: owner_last
+      descriptions:
+        record_index: Compact integer key for this account.
+        created_sim_time: Time the row was created.
+        ref_index__owner: >-
+          Compact integer key of the host this account belongs to; join to
+          host.host_key.
+        prop__owner_host: >-
+          Hostname of the owning host, kept as a readable label; join on
+          owner_key.
+
+    - table: records__server
+      name: server
+      description: >-
+        One destination in the service estate a host can connect to.
+      columns:
         created_sim_time: created_at
         prop__hostname: hostname
         prop__zone: zone
         prop__port: port
         prop__service: service
-        prop__account_name: account_name
-        prop__account_type: account_type
-        prop__owner: owner_host_id
-        ref_index__owner: owner_host_key
-        prop__owner_host: owner_hostname
+        prop__ip_address: ip_address
+      descriptions:
+        record_index: Compact integer key for this server.
+        created_sim_time: Time the row was created.
+
+    - table: records__fw_rule
+      name: firewall_rule
+      description: >-
+        One entry in the authored firewall ruleset, matching a route to a
+        disposition.
+      columns:
+        record_index: firewall_rule_key
+        created_sim_time: created_at
         prop__rule_name: rule_name
         prop__src_zone: src_zone
         prop__dst_zone: dst_zone
         prop__dst_port: dst_port
         prop__action: action
-        prop__entity_type: asset_type
-        prop__ip_address: ip_address
-        prop__owner_first: owner_first
-        prop__owner_last: owner_last
       descriptions:
-        record_index: >-
-          Compact integer key for this asset (server, account, or firewall
-          rule).
-        record_id: Opaque unique id of this asset.
+        record_index: Compact integer key for this firewall rule.
         created_sim_time: Time the row was created.
-        active: FALSE if the row was soft-deleted from inventory.
-        deactivated_at: Time the row was retired from inventory; NULL while
-          active.
-        prop__entity_type: >-
-          Row category — server, account, or fw_rule; says which of this
-          table's sparse columns apply to the row.
-        prop__owner: >-
-          Id of the host this account belongs to; join to host.host_id.
-          NULL on servers and firewall rules.
-        ref_index__owner: >-
-          Compact integer key of the host this account belongs to; join to
-          host.host_key. NULL on servers and firewall rules.
-        prop__owner_host: >-
-          Hostname of the owning host, kept as a readable label; join on
-          owner_host_id / owner_host_key. NULL on servers and firewall rules.
 
-    - table: records__journey_instance
-      name: session
-      description: >-
-        One session a host runs, from open to close — the correlation row
-        every security_event in it shares by session_id.
-      columns:
-        record_index: session_key
-        record_id: session_id
-        created_sim_time: created_at
-        prop__actor: host_id
-        ref_index__actor: host_key
-        prop__journey_type: session_type
-        prop__current_state: current_state
-      descriptions:
-        record_index: >-
-          Compact integer key for this session; join target of
-          security_event.session_key.
-        record_id: >-
-          Correlation id shared by every event in this session; join target
-          of security_event.session_id.
-        created_sim_time: Time the row was created (the session's start).
-        active: FALSE if the row was soft-deleted.
-        deactivated_at: Time the row was retired; NULL while active.
-        prop__actor: Id of the host that ran this session; join to
-          host.host_id.
-        ref_index__actor: >-
-          Compact integer key of the host that ran this session; join to
-          host.host_key.
-        prop__journey_type: >-
-          Behavior profile this session ran — role cadence for internal
-          hosts; approach_* marks the intrusion sequences. Ground truth the
-          other exports deliberately hide.
-        prop__current_state: >-
-          State the session last reached — the ground-truth narration
-          (probing, staging, moving, ...) no real log records.
-
-    - table: records__tick_decision
+    - table: records__engine__decision
       name: security_event
       description: >-
-        One event the collector logged for a session — a connection attempt,
-        firewall evaluation, authentication attempt or rejection, or session
-        opening.
+        One event the collector logged: a connection attempt, firewall
+        evaluation, authentication attempt or rejection, or session opening.
       columns:
         record_index: event_key
-        record_id: event_id
         created_sim_time: created_at
-        prop__journey_instance: session_id
-        ref_index__journey_instance: session_key
+        ref_kind__subject: subject_kind
+        prop__lifecycle: session_type
+        prop__run: session_number
         prop__decision_type: event_type
         prop__context: context
       descriptions:
         record_index: Compact integer key for this event.
-        record_id: Opaque unique id of this event; one row per logged event.
         created_sim_time: Time the event was logged.
-        active: FALSE if the row was soft-deleted; log rows never are.
-        deactivated_at: Time the row was retired; always NULL — log rows are
-          immutable.
-        prop__journey_instance: >-
-          Correlation id shared by every event in one session; join to
-          session.session_id.
-        ref_index__journey_instance: >-
-          Compact integer key of this event's session; join to
-          session.session_key.
+        ref_kind__subject: >-
+          The kind of record that originated the event; always 'host'.
+        ref_index__subject: >-
+          Compact integer key of the host that originated the event; join to
+          host.host_key.
+        prop__lifecycle: >-
+          The session type the event belongs to; approach_* marks the
+          intrusion sequences. Ground truth the source export hides.
+        prop__run: >-
+          The host's run count of that session type; with subject_key and
+          session_type it identifies one session.
         prop__decision_type: >-
           Event category, in the collector's raw vocabulary:
-          destination_chosen (a connection attempt), firewall_evaluated (an
-          allow/deny firewall decision), account_presented (an authentication
-          attempt), auth_rejected (a failed authentication), session_opened
-          (a session established).
+          destination_chosen, firewall_evaluated, account_presented,
+          auth_rejected, session_opened.
         prop__context: >-
-          Raw JSON detail; carries bytes_transferred on session_opened
-          events, '{}' otherwise.
+          Raw JSON detail; carries stage and bytes_transferred on
+          session_opened events, stage on auth_rejected events, '{}'
+          otherwise. stage is the recording lifecycle state: attempt_rejected,
+          staging and moving occur only on the approach_* lifecycles.

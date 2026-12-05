@@ -1,0 +1,881 @@
+"""Tests for the dimensional `init` engine (`exporters/dimensional/init.py`,
+`generate_init_config`): the proposal it reads from the registries.
+
+Claims 52-65 of the sprint. Over the spanning fixture (`_spanning.py`, witness
+rows in its module docstring) unless a test names the local emit: a
+dimension type `region` with only a constant column, a fact type `ticket`
+with two lifecycles (`triage`, then `billing`), a fact type `ticket_triage`
+whose `fact_ticket_triage` collides with `ticket`'s first journey fact, and a
+fact-role engine kind `engine__slot` with no tracked column owning a `slots`
+collection whose reference field `occupant` lists the dimension-role `region`
+and the fact-role `ticket`. Every emit is built through
+`_support.sidecar_builder.write_emit`.
+"""
+
+from __future__ import annotations
+
+import re
+import textwrap
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
+
+import duckdb
+import pytest
+import yaml
+from _support.emit_rows import member_columns, role_elements
+from _support.notices import RecordingNoticeSink, discard_notice_sink
+from _support.sidecar_builder import (
+    Defect,
+    EngineKindDecl,
+    LifecycleDecl,
+    OriginDecl,
+    StateDecl,
+    TypeDecl,
+    write_emit,
+)
+from _support.spanning import constant_property
+
+from fabulexa_forge.config.loader import load_export_config
+from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.init import generate_init_config
+from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.errors import RegistryValueError
+from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from fabulexa_forge.exporters.notices import NoticeSink
+
+_SECTION_HEADER = "    # --- "
+"""The comment line opening every stub of the `tables:` list."""
+
+_CANDIDATE_TAIL = "  # candidate: "
+"""The comment that closes every candidate line."""
+
+_NOTICE_SUBJECT = re.compile(r"kind '([^']+)': column '([^']+)'")
+"""The (kind, column) a `slice-only-column-omitted` notice names."""
+
+_LIFECYCLE_ENGINE_WRITTEN = {"lifecycle_state", "lifecycle_run", "lifecycle_entered"}
+"""The contract's `engine_written` values of a type's lifecycle columns."""
+
+
+@dataclass(frozen=True)
+class Stub:
+    """One proposed table: its parsed body (uncommented when commented out),
+    whether it is active, and its raw lines."""
+
+    table: dict[str, object]
+    active: bool
+    lines: tuple[str, ...]
+
+
+# ---------------------------------------------------------------------------
+# Emits and proposal readers
+# ---------------------------------------------------------------------------
+
+
+def _ticket_lifecycle(name: str) -> LifecycleDecl:
+    """A two-state lifecycle of the local emit's `ticket`."""
+    return LifecycleDecl(
+        name=name,
+        initial_state="open",
+        states=(
+            StateDecl("open"),
+            StateDecl("closed", terminal=True, deactivates_record=False),
+        ),
+    )
+
+
+def write_local_emit(dest: Path, defect: Defect | None = None) -> None:
+    """The local emit (see the module docstring), with no rows."""
+    listed = (OriginDecl("listed", "listed"),)
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="ticket",
+                role="fact",
+                origins=listed,
+                lifecycles=("triage", "billing"),
+                element_columns={
+                    "roles__bound": role_elements(),
+                    "roles__output": role_elements(),
+                },
+            ),
+            TypeDecl(
+                name="region",
+                role="dimension",
+                origins=listed,
+                properties=(constant_property("label", "VARCHAR"),),
+            ),
+            TypeDecl(name="ticket_triage", role="fact", origins=listed),
+        ),
+        lifecycles=(_ticket_lifecycle("triage"), _ticket_lifecycle("billing")),
+        engine_kinds=(
+            EngineKindDecl(
+                name="engine__slot",
+                role="fact",
+                description="A slot holding occupants",
+                columns=(),
+                element_columns={
+                    "slots": (
+                        *member_columns("occupant", ("region", "ticket")),
+                        {"name": "elem__note", "type": "VARCHAR"},
+                    ),
+                },
+            ),
+        ),
+        rows={},
+        defect=defect,
+    )
+
+
+def propose(emit_dir: Path, notice_sink: NoticeSink = discard_notice_sink) -> str:
+    """`init`'s proposal text over the emit."""
+    with open_emit(emit_dir) as emit:
+        return generate_init_config(emit, notice_sink)
+
+
+def active_tables(text: str) -> list[dict[str, object]]:
+    """The tables the proposal's YAML yields, in order."""
+    tables = yaml.safe_load(text)["dimensional"]["tables"]
+    assert isinstance(tables, list)
+    return tables
+
+
+def is_commented(line: str) -> bool:
+    """Whether a non-blank line is a comment."""
+    return line.lstrip().startswith("#")
+
+
+def uncomment(line: str) -> str:
+    """The line with its first `# ` (after the indent) removed."""
+    indent = len(line) - len(line.lstrip())
+    return line[:indent] + line[indent:].removeprefix("#").removeprefix(" ")
+
+
+def parse_stub(lines: list[str]) -> Stub:
+    """One section's stub: from its `- name:` line on, uncommented when the
+    whole stub is commented out."""
+    start = next(i for i, line in enumerate(lines) if "- name:" in line)
+    body = [line for line in lines[start:] if line.strip()]
+    active = not all(is_commented(line) for line in body)
+    yaml_lines = body if active else [uncomment(line) for line in body]
+    (table,) = yaml.safe_load(textwrap.dedent("\n".join(yaml_lines)))
+    return Stub(table=table, active=active, lines=tuple(lines))
+
+
+def stubs(text: str) -> list[Stub]:
+    """Every stub under `dimensional: tables:`, in output order."""
+    lines = text.splitlines()
+    tail = lines[lines.index("dimensional:") :]
+    starts = [i for i, line in enumerate(tail) if line.startswith(_SECTION_HEADER)]
+    bounds = zip(starts, [*starts[1:], len(tail)], strict=True)
+    return [parse_stub(tail[start:end]) for start, end in bounds]
+
+
+def stub_named(text: str, name: str) -> Stub:
+    """The first stub proposing `name`."""
+    return next(stub for stub in stubs(text) if stub.table["name"] == name)
+
+
+def stub_of_kind(text: str, kind: str) -> Stub:
+    """The records stub of `kind` (the first stub sourcing it)."""
+    return next(stub for stub in stubs(text) if source_of(stub.table)["kind"] == kind)
+
+
+def source_of(table: dict[str, object]) -> dict[str, object]:
+    """A table's `source` block."""
+    source = table["source"]
+    assert isinstance(source, dict)
+    return source
+
+
+def columns_of(table: dict[str, object]) -> list[dict[str, object]]:
+    """A table's column entries."""
+    columns = table["columns"]
+    assert isinstance(columns, list)
+    return columns
+
+
+def column_names(table: dict[str, object]) -> list[str]:
+    """A table's column names, in order."""
+    return [column["name"] for column in columns_of(table)]
+
+
+def parse_candidate(line: str) -> dict[str, object]:
+    """One candidate line, uncommented (however deeply) and parsed as YAML."""
+    entry = line.split(_CANDIDATE_TAIL)[0].lstrip(" #")
+    assert entry.startswith("- {"), line
+    (candidate,) = yaml.safe_load(entry)
+    assert isinstance(candidate, dict)
+    return candidate
+
+
+def candidates(lines: tuple[str, ...] | list[str]) -> list[dict[str, object]]:
+    """Every candidate the lines carry, in order."""
+    return [parse_candidate(line) for line in lines if _CANDIDATE_TAIL in line]
+
+
+def notice_subjects(sink: RecordingNoticeSink) -> list[tuple[str, str]]:
+    """(kind, column) of every `slice-only-column-omitted` notice, in order."""
+    subjects = []
+    for notice in sink.notices:
+        assert notice.code == "slice-only-column-omitted"
+        match = _NOTICE_SUBJECT.search(notice.message)
+        assert match is not None, notice.message
+        subjects.append((match[1], match[2]))
+    return subjects
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def spanning_text(spanning_dir: Path) -> str:
+    """`init`'s proposal over the spanning fixture."""
+    return propose(spanning_dir)
+
+
+@pytest.fixture(scope="module")
+def local_text(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """`init`'s proposal over the local emit."""
+    dest = tmp_path_factory.mktemp("local")
+    write_local_emit(dest)
+    return propose(dest)
+
+
+# ---------------------------------------------------------------------------
+# Claim 52: order
+# ---------------------------------------------------------------------------
+
+
+def test_types_then_engine_kinds_each_type_followed_by_its_journey_facts(
+    spanning_text: str,
+) -> None:
+    """Claim 52: one stub per type in name order, each followed by its journey
+    facts, then the commented engine-kind stubs in name order; `keys:` precedes
+    `dimensional:`."""
+    proposed = [
+        (stub.table["name"], source_of(stub.table)["kind"], stub.active)
+        for stub in stubs(spanning_text)
+    ]
+    assert proposed == [
+        ("dim_courier", "courier", True),
+        ("dim_customer", "customer", True),
+        ("fact_customer_loyalty", "customer", True),
+        ("dim_depot", "depot", True),
+        ("fact_order", "order", True),
+        ("fact_order_fulfilment", "order", True),
+        ("fact_parcel", "parcel", True),
+        ("<name this engine__decision table>", "engine__decision", False),
+        ("<name this engine__pairing table>", "engine__pairing", False),
+        ("<name this engine__queue table>", "engine__queue", False),
+    ]
+    assert spanning_text.index("\nkeys:\n") < spanning_text.index("\ndimensional:\n")
+
+
+def test_journey_facts_follow_the_types_lifecycle_order(local_text: str) -> None:
+    """Claim 52: `ticket` lists `triage` before `billing`, and its journey
+    facts follow that order, not name order."""
+    names = [
+        stub.table["name"]
+        for stub in stubs(local_text)
+        if source_of(stub.table)["kind"] == "ticket"
+    ]
+    assert names == ["fact_ticket", "fact_ticket_triage", "fact_ticket_billing"]
+
+
+# ---------------------------------------------------------------------------
+# Claim 53: role and scd
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["dim_courier", "dim_depot"])
+def test_dimension_with_a_tracked_column_is_type2(
+    spanning_text: str, name: str
+) -> None:
+    """Claim 53 as amended: a dimension one of whose proposed columns is
+    tracked (a capacity / booking column of `courier`, `depot`) is a type-2 dim
+    keyed on `[id, valid_from]`, with its window columns."""
+    table = stub_named(spanning_text, name).table
+    assert (table["role"], table["scd"], table["key"]) == (
+        "dim",
+        "type2",
+        ["id", "valid_from"],
+    )
+    assert columns_of(table)[0] == {"name": "id", "from": "record_index"}
+    assert columns_of(table)[-2:] == [
+        {"name": "valid_from", "derived": {"scd_window": "valid_from"}},
+        {"name": "valid_to", "derived": {"scd_window": "valid_to"}},
+    ]
+
+
+def test_dimension_tracked_only_through_a_lifecycle_is_type1(
+    spanning_text: str,
+) -> None:
+    """Claim 53 as amended: `customer`, tracked only through its lifecycle
+    `loyalty`, is a type-1 dim keyed on `[id]`, with no window columns."""
+    table = stub_named(spanning_text, "dim_customer").table
+    assert (table["role"], table["scd"], table["key"]) == ("dim", "type1", ["id"])
+    assert column_names(table) == ["id", "origin", "segment"]
+
+
+def test_dimension_tracked_only_through_a_reference_is_type1_with_candidates(
+    spanning_text: str,
+) -> None:
+    """Claim 53 as amended: the commented `engine__queue` stub, tracked only
+    through its any-kind reference `head`, is type-1 and carries its
+    candidates: the `courier` fk, `head`'s fk, correlation and kind, and the
+    `waiters` membership fk."""
+    stub = stub_of_kind(spanning_text, "engine__queue")
+    assert (stub.table["scd"], stub.table["key"]) == ("type1", ["id"])
+    assert candidates(stub.lines) == [
+        {
+            "name": "courier_id",
+            "fk": {"to": "dim_courier", "via": "reference", "path": ["prop__courier"]},
+        },
+        {
+            "name": "head_customer_id",
+            "fk": {
+                "to": "dim_customer",
+                "via": "reference",
+                "path": [{"column": "prop__head", "kind": "customer"}],
+            },
+        },
+        {"name": "head_id", "correlation": "prop__head"},
+        {"name": "head_kind", "from": "ref_kind__head"},
+        {
+            "name": "waiter_customer_id",
+            "fk": {
+                "to": "dim_customer",
+                "via": "membership",
+                "property": "waiters",
+                "member_field": "waiter",
+            },
+        },
+    ]
+
+
+def test_dimension_with_only_constant_columns_is_type1(local_text: str) -> None:
+    """Claim 53: `region`, with only a constant column, is a type-1 dim keyed
+    on `[id]`."""
+    table = stub_named(local_text, "dim_region").table
+    assert (table["role"], table["scd"], table["key"]) == ("dim", "type1", ["id"])
+    assert column_names(table) == ["id", "label"]
+
+
+@pytest.mark.parametrize("kind", ["order", "parcel"])
+def test_fact_type_proposes_a_fact_stub(spanning_text: str, kind: str) -> None:
+    """Claim 53: a fact-role type is `fact_<T>`, `role: fact`, keyed on `[id]`
+    from `record_id`, with no `scd`."""
+    table = stub_of_kind(spanning_text, kind).table
+    assert table["name"] == f"fact_{kind}"
+    assert (table["role"], table["key"], "scd" in table) == ("fact", ["id"], False)
+    assert columns_of(table)[0] == {"name": "id", "from": "record_id"}
+
+
+# ---------------------------------------------------------------------------
+# Claim 54: journey facts
+# ---------------------------------------------------------------------------
+
+
+def _journey_tail() -> list[dict[str, object]]:
+    """The columns every journey fact carries after its record column."""
+    return [
+        {"name": "state", "from": "value"},
+        {"name": "entered_sim_time", "from": "sim_time"},
+        {"name": "entered_at", "derived": {"timestamp": {"source": "sim_time"}}},
+        {"name": "left_at", "derived": {"timestamp": {"source": "lead_sim_time"}}},
+    ]
+
+
+def test_journey_fact_of_a_dimension_type_keys_an_fk_to_its_dim(
+    spanning_text: str,
+) -> None:
+    """Claim 54: `fact_customer_loyalty` is active, a `history_interval` over
+    `state__loyalty` keyed on `[customer_id, entered_sim_time]`, with
+    `customer_id` an `fk` to `dim_customer` via `reference`."""
+    stub = stub_named(spanning_text, "fact_customer_loyalty")
+    assert stub.active
+    assert stub.table == {
+        "name": "fact_customer_loyalty",
+        "role": "fact",
+        "source": {
+            "grain": "history_interval",
+            "kind": "customer",
+            "property": "state__loyalty",
+        },
+        "key": ["customer_id", "entered_sim_time"],
+        "columns": [
+            {
+                "name": "customer_id",
+                "fk": {"to": "dim_customer", "via": "reference"},
+            },
+            *_journey_tail(),
+        ],
+    }
+
+
+def test_journey_fact_of_a_fact_type_carries_its_record_id(
+    spanning_text: str,
+) -> None:
+    """Claim 54: `fact_order_fulfilment`'s `order_id` is `from: record_id`
+    (`order` is fact-role), followed by the journey columns."""
+    stub = stub_named(spanning_text, "fact_order_fulfilment")
+    assert stub.active
+    assert source_of(stub.table) == {
+        "grain": "history_interval",
+        "kind": "order",
+        "property": "state__fulfilment",
+    }
+    assert stub.table["key"] == ["order_id", "entered_sim_time"]
+    assert columns_of(stub.table) == [
+        {"name": "order_id", "from": "record_id"},
+        *_journey_tail(),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Claims 55-56: engine kinds stay commented, active names stay clean
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "description"),
+    [
+        ("engine__decision", "A decision made on a record's lifecycle run"),
+        ("engine__queue", "A courier's request queue"),
+    ],
+)
+def test_engine_kind_stub_is_wholly_commented_with_its_description(
+    spanning_text: str, kind: str, description: str
+) -> None:
+    """Claim 55: an engine kind's stub yields no table when the YAML is
+    parsed, carries no active `name`, and its description is a comment within
+    the stub."""
+    assert kind not in [source_of(t)["kind"] for t in active_tables(spanning_text)]
+    stub = stub_of_kind(spanning_text, kind)
+    assert not stub.active
+    assert all(is_commented(line) for line in stub.lines if line.strip())
+    assert any(is_commented(line) and description in line for line in stub.lines)
+
+
+def test_no_active_table_name_carries_a_double_underscore(
+    spanning_text: str,
+) -> None:
+    """Claim 56: no active table name contains `engine__` or `__`."""
+    names = [table["name"] for table in active_tables(spanning_text)]
+    assert names
+    assert [name for name in names if "__" in str(name)] == []
+
+
+# ---------------------------------------------------------------------------
+# Claim 57: proposed columns and notices
+# ---------------------------------------------------------------------------
+
+
+def test_customer_dim_proposes_payload_columns_less_slice_only(
+    spanning_text: str,
+) -> None:
+    """Claim 57 as amended: `dim_customer` proposes `segment` from its `prop__`
+    column and none of its lifecycle columns `state__loyalty`, `run__loyalty`,
+    `entered__loyalty`, by name or by `from`."""
+    table = stub_named(spanning_text, "dim_customer").table
+    proposed = {c["name"]: c.get("from") for c in columns_of(table)}
+    assert proposed["segment"] == "prop__segment"
+    for name in ("state__loyalty", "run__loyalty", "entered__loyalty"):
+        assert name not in proposed
+        assert f"prop__{name}" not in proposed.values()
+
+
+def test_no_dim_stub_reads_a_lifecycle_column(
+    spanning_dir: Path, spanning_text: str
+) -> None:
+    """Claim 57 as amended: no active `dim_` stub's column reads a column the
+    sidecar marks `engine_written` `lifecycle_state`, `lifecycle_run` or
+    `lifecycle_entered`."""
+    dims = [t for t in active_tables(spanning_text) if t["role"] == "dim"]
+    assert [t["name"] for t in dims] == ["dim_courier", "dim_customer", "dim_depot"]
+    with open_emit(spanning_dir) as emit:
+        sidecar = emit.sidecar
+        read = [
+            sidecar.column(
+                f"{RECORDS_TABLE_PREFIX}{source_of(t)['kind']}", str(c["from"])
+            )
+            for t in dims
+            for c in columns_of(t)
+            if str(c.get("from", "")).startswith("prop__")
+        ]
+    assert read
+    assert [c.name for c in read if c.engine_written in _LIFECYCLE_ENGINE_WRITTEN] == []
+
+
+@pytest.mark.parametrize(
+    ("text_fixture", "name", "lifecycles"),
+    [
+        ("spanning_text", "fact_order", ["fulfilment"]),
+        ("local_text", "fact_ticket", ["triage", "billing"]),
+    ],
+)
+def test_fact_stub_keeps_its_lifecycle_columns(
+    request: pytest.FixtureRequest,
+    text_fixture: str,
+    name: str,
+    lifecycles: list[str],
+) -> None:
+    """Claim 57 as amended: a fact type's stub still proposes `state__<L>` and
+    `run__<L>` for each lifecycle it runs, each from its `prop__` column."""
+    text: str = request.getfixturevalue(text_fixture)
+    table = stub_named(text, name).table
+    proposed = {c["name"]: c.get("from") for c in columns_of(table)}
+    for lifecycle in lifecycles:
+        for name_ in (f"state__{lifecycle}", f"run__{lifecycle}"):
+            assert proposed[name_] == f"prop__{name_}"
+
+
+def test_reference_columns_are_not_proposed(spanning_text: str) -> None:
+    """Claim 57: `fact_order` proposes no `customer` / `courier` column and
+    `dim_courier` no `capacity__queue` (reference columns), nor
+    `capacity__retiring` (slice-only)."""
+    order = stub_named(spanning_text, "fact_order").table
+    courier = stub_named(spanning_text, "dim_courier").table
+    order_sources = {c.get("from") for c in columns_of(order)}
+    courier_sources = {c.get("from") for c in columns_of(courier)}
+    assert {"prop__customer", "prop__courier"}.isdisjoint(order_sources)
+    assert {"prop__capacity__queue", "prop__capacity__retiring"}.isdisjoint(
+        courier_sources
+    )
+    assert {"customer", "courier"}.isdisjoint(column_names(order))
+    assert {"capacity__queue", "capacity__retiring"}.isdisjoint(column_names(courier))
+
+
+def test_no_active_column_projects_a_ref_or_origin_number(
+    spanning_text: str,
+) -> None:
+    """Claim 57: no active column projects a `ref_kind__`, `ref_index__` or
+    `origin_number` column."""
+    sources = [
+        str(column.get("from"))
+        for table in active_tables(spanning_text)
+        for column in columns_of(table)
+    ]
+    assert sources
+    assert [
+        s
+        for s in sources
+        if s.startswith(("ref_kind__", "ref_index__", "origin_number"))
+    ] == []
+
+
+def test_slice_only_columns_each_notice_once_in_sidecar_order(
+    spanning_dir: Path,
+) -> None:
+    """Claim 57: every omitted slice-only column gives one notice naming its
+    kind and column, in kind order and then the records table's column order
+    (`depot`'s booking block is contract order, not name order)."""
+    sink = RecordingNoticeSink()
+    propose(spanning_dir, sink)
+    assert notice_subjects(sink) == [
+        ("courier", "prop__capacity__retiring"),
+        ("customer", "prop__entered__loyalty"),
+        ("depot", "prop__booking__slot_interval"),
+        ("depot", "prop__booking__horizon"),
+        ("depot", "prop__booking__min_lead"),
+        ("depot", "prop__booking__discipline"),
+        ("depot", "prop__booking__window"),
+        ("depot", "prop__booking__retiring"),
+        ("order", "prop__entered__fulfilment"),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Claim 58: origin
+# ---------------------------------------------------------------------------
+
+
+def _origin_line(stub: Stub) -> str:
+    """The stub's `origin` column line."""
+    (line,) = (line for line in stub.lines if "{name: origin, from: origin}" in line)
+    return line
+
+
+@pytest.mark.parametrize(
+    ("name", "origins"),
+    [
+        (
+            "dim_customer",
+            ["listed (form listed)", "arrives:signup (form arrives, name signup)"],
+        ),
+        (
+            "dim_courier",
+            ["listed (form listed)", "arrives:agency (form arrives, name agency)"],
+        ),
+    ],
+)
+def test_type_with_two_origins_proposes_origin_listing_each(
+    spanning_text: str, name: str, origins: list[str]
+) -> None:
+    """Claim 58: a type with two origin entries carries
+    `{name: origin, from: origin}`, whose comment lists each origin id with
+    its form and name."""
+    stub = stub_named(spanning_text, name)
+    assert {"name": "origin", "from": "origin"} in columns_of(stub.table)
+    comment = _origin_line(stub).split("#", 1)[1]
+    for origin in origins:
+        assert origin in comment
+
+
+def test_type_with_one_origin_proposes_no_origin_column(spanning_text: str) -> None:
+    """Claim 58: `dim_depot` (one origin) has no `origin` column."""
+    table = stub_named(spanning_text, "dim_depot").table
+    assert "origin" not in column_names(table)
+    assert "origin" not in {c.get("from") for c in columns_of(table)}
+
+
+# ---------------------------------------------------------------------------
+# Claims 59-62: edge candidates
+# ---------------------------------------------------------------------------
+
+
+def test_fixed_reference_to_a_dimension_offers_an_fk_candidate(
+    spanning_text: str,
+) -> None:
+    """Claim 59: `fact_order`'s fixed references to the dimension-role
+    `customer` and `courier` are `fk` candidates naming their hop."""
+    assert candidates(stub_named(spanning_text, "fact_order").lines) == [
+        {
+            "name": "customer_id",
+            "fk": {
+                "to": "dim_customer",
+                "via": "reference",
+                "path": ["prop__customer"],
+            },
+        },
+        {
+            "name": "courier_id",
+            "fk": {"to": "dim_courier", "via": "reference", "path": ["prop__courier"]},
+        },
+    ]
+
+
+def test_fixed_reference_to_a_fact_offers_a_correlation_candidate(
+    spanning_text: str,
+) -> None:
+    """Claim 59: `fact_parcel`'s `shipment` names the fact-role `order`, so it
+    is a `correlation` candidate."""
+    assert candidates(stub_named(spanning_text, "fact_parcel").lines) == [
+        {"name": "shipment_id", "correlation": "prop__shipment"},
+    ]
+
+
+def test_any_kind_reference_offers_per_dimension_fk_then_correlation(
+    spanning_text: str,
+) -> None:
+    """Claim 60: `engine__decision`'s any-kind `subject` offers an `fk` to
+    `dim_customer` with a `PathHop`, then, `order` being fact-role,
+    `subject_id` (correlation) and `subject_kind`; no `subject_order_id`."""
+    stub = stub_of_kind(spanning_text, "engine__decision")
+    assert candidates(stub.lines) == [
+        {
+            "name": "subject_customer_id",
+            "fk": {
+                "to": "dim_customer",
+                "via": "reference",
+                "path": [{"column": "prop__subject", "kind": "customer"}],
+            },
+        },
+        {"name": "subject_id", "correlation": "prop__subject"},
+        {"name": "subject_kind", "from": "ref_kind__subject"},
+    ]
+
+
+def test_membership_reference_field_offers_one_fk_per_dimension_kind(
+    local_text: str,
+) -> None:
+    """Claim 61: `engine__slot` (not type-2) owns `slots`, whose `occupant`
+    lists the dimension-role `region` and the fact-role `ticket`: exactly one
+    `via: membership` candidate, into `dim_region`; `elem__note` gets none."""
+    stub = stub_of_kind(local_text, "engine__slot")
+    assert candidates(stub.lines) == [
+        {
+            "name": "occupant_region_id",
+            "fk": {
+                "to": "dim_region",
+                "via": "membership",
+                "property": "slots",
+                "member_field": "occupant",
+            },
+        },
+    ]
+
+
+def test_candidate_into_an_engine_kind_names_its_table_by_placeholder(
+    tmp_path: Path,
+) -> None:
+    """Claim 61: a candidate into a dimension-role engine kind (`engine__zone`)
+    names its target by the placeholder `<name of the engine__zone table>`,
+    the engine kind's stub name being the author's."""
+    write_emit(
+        tmp_path,
+        types=(),
+        engine_kinds=(
+            EngineKindDecl(
+                name="engine__slot",
+                role="fact",
+                description="A slot holding occupants",
+                columns=(),
+                element_columns={
+                    "slots": member_columns("occupant", ("engine__zone",))
+                },
+            ),
+            EngineKindDecl(
+                name="engine__zone",
+                role="dimension",
+                description="A zone",
+                columns=(),
+            ),
+        ),
+        rows={},
+    )
+    stub = stub_of_kind(propose(tmp_path), "engine__slot")
+    assert candidates(stub.lines) == [
+        {
+            "name": "occupant_engine__zone_id",
+            "fk": {
+                "to": "<name of the engine__zone table>",
+                "via": "membership",
+                "property": "slots",
+                "member_field": "occupant",
+            },
+        },
+    ]
+
+
+@pytest.mark.parametrize("kind", ["courier", "depot"])
+def test_type2_stub_carries_no_edge_candidate(spanning_text: str, kind: str) -> None:
+    """Claim 62: a type-2 stub carries no candidate, though `courier` has the
+    `capacity__queue` reference and `capacity__holders` collection."""
+    stub = stub_of_kind(spanning_text, kind)
+    assert stub.table["scd"] == "type2"
+    assert candidates(stub.lines) == []
+
+
+@pytest.mark.parametrize("text_fixture", ["spanning_text", "local_text"])
+def test_every_candidate_parses_and_carries_no_target_key(
+    request: pytest.FixtureRequest, text_fixture: str
+) -> None:
+    """Every candidate line parses as YAML once uncommented and carries no
+    `target_key`."""
+    text: str = request.getfixturevalue(text_fixture)
+    lines = text.splitlines()
+    found = candidates(lines)
+    tail_count = sum(_CANDIDATE_TAIL in line for line in lines)
+    assert len(found) == tail_count
+    assert tail_count > 0
+    assert all("target_key" not in str(candidate) for candidate in found)
+
+
+# ---------------------------------------------------------------------------
+# Claim 63: collisions
+# ---------------------------------------------------------------------------
+
+
+def test_colliding_stub_is_commented_with_a_note(local_text: str) -> None:
+    """Claim 63: `ticket_triage`'s `fact_ticket_triage` equals `ticket`'s
+    earlier journey fact: the later stub is commented out with a note naming
+    the collision, the journey fact stays active."""
+    colliding = [
+        stub for stub in stubs(local_text) if stub.table["name"] == "fact_ticket_triage"
+    ]
+    assert [(source_of(s.table)["kind"], s.active) for s in colliding] == [
+        ("ticket", True),
+        ("ticket_triage", False),
+    ]
+    assert any(
+        is_commented(line) and "'fact_ticket_triage' collides" in line
+        for line in colliding[1].lines
+    )
+    (active,) = (
+        t for t in active_tables(local_text) if t["name"] == "fact_ticket_triage"
+    )
+    assert source_of(active)["grain"] == "history_interval"
+
+
+# ---------------------------------------------------------------------------
+# Claims 64-65: the proposal exports, deterministically
+# ---------------------------------------------------------------------------
+
+
+def _exported_tables(out: Path, fmt: Literal["csv", "duckdb"]) -> list[str]:
+    """The table names the export wrote, sorted."""
+    if fmt == "csv":
+        return sorted(path.stem for path in out.glob("*.csv"))
+    with duckdb.connect(str(out), read_only=True) as conn:
+        return sorted(row[0] for row in conn.execute("SHOW TABLES").fetchall())
+
+
+@pytest.mark.parametrize("fmt", ["duckdb", "csv"])
+def test_unedited_proposal_loads_and_exports(
+    spanning_dir: Path,
+    spanning_text: str,
+    tmp_path: Path,
+    fmt: Literal["csv", "duckdb"],
+) -> None:
+    """Claim 64: the proposal, loaded unedited, exports the spanning fixture
+    without error, every active table present."""
+    config_path = tmp_path / "dimensional.yaml"
+    config_path.write_text(spanning_text, encoding="utf-8")
+    config = load_export_config(config_path)
+    out = tmp_path / ("out.duckdb" if fmt == "duckdb" else "csv")
+    if fmt == "csv":
+        out.mkdir()
+    with open_emit(spanning_dir) as emit:
+        export_dimensional(
+            emit, config, out, fmt, None, discard_notice_sink, None, supplements=()
+        )
+    assert _exported_tables(out, fmt) == sorted(
+        str(table["name"]) for table in active_tables(spanning_text)
+    )
+
+
+def test_proposal_is_deterministic(spanning_dir: Path) -> None:
+    """Claim 65: two calls on one emit return equal text."""
+    with open_emit(spanning_dir) as emit:
+        first = generate_init_config(emit, discard_notice_sink)
+        second = generate_init_config(emit, discard_notice_sink)
+    assert first == second
+
+
+# ---------------------------------------------------------------------------
+# Registry value errors
+# ---------------------------------------------------------------------------
+
+
+def _out_of_enum_ticket_role(raw: dict[str, object]) -> dict[str, object]:
+    """Set the `ticket` type's declared role outside the contract's enum."""
+    types = raw["types"]
+    assert isinstance(types, dict)
+    types["ticket"]["role"] = "warehouse"
+    return raw
+
+
+def test_init_out_of_enum_role_raises_registry_value_error(tmp_path: Path) -> None:
+    """An out-of-enum declared role propagates `RegistryValueError` from
+    `Sidecar.role_of`, naming the kind and the value."""
+    write_local_emit(
+        tmp_path,
+        Defect(
+            name="out_of_enum_role",
+            sidecar=_out_of_enum_ticket_role,
+            schema_valid=False,
+        ),
+    )
+    with pytest.raises(RegistryValueError) as excinfo:
+        propose(tmp_path)
+    message = str(excinfo.value)
+    assert "'ticket'" in message
+    assert "warehouse" in message

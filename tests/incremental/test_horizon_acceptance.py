@@ -12,6 +12,9 @@ against the recipe emit with a day cadence:
 
 Neither test knows how a window is computed. They are the definition of done
 for horizon windowing and stay as the regression gate afterwards.
+
+A recipe whose config sets `base.slice_at` generates no case: a fixed slice and
+an incremental cadence are mutually exclusive, so there is nothing to drip.
 """
 
 from __future__ import annotations
@@ -42,11 +45,20 @@ if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
 
 _RECIPES_ROOT = Path(__file__).parent.parent.parent / "examples" / "recipes"
-_RECIPES: list[RecipeFolder] = (
+_CORPUS: list[RecipeFolder] = (
     discover_recipes(_RECIPES_ROOT)
     + discover_recipes(_RECIPES_ROOT / "source")
     + discover_recipes(_RECIPES_ROOT / "base")
 )
+
+
+def sets_base_slice_at(recipe: RecipeFolder) -> bool:
+    """Whether the recipe's config fixes a base-mode slice (`base.slice_at`)."""
+    config = load_export_config(recipe.config_path)
+    return config.base is not None and config.base.slice_at is not None
+
+
+_RECIPES: list[RecipeFolder] = [r for r in _CORPUS if not sets_base_slice_at(r)]
 _EXPORTERS = {
     "dimensional": partial(export_dimensional, supplements=()),
     "source": export_source,
@@ -64,8 +76,6 @@ def _dripping_config(
 ) -> ExportConfig:
     """The recipe's config with a one-day cadence in the regime its anchor selects."""
     config = load_export_config(recipe.config_path)
-    if config.base is not None and config.base.slice_at is not None:
-        pytest.skip("base.slice_at and an incremental cadence are mutually exclusive")
     cadence = (
         IncrementalConfig(period="day")
         if anchor is not None
@@ -183,3 +193,15 @@ def test_window_is_honest_at_its_cutoff(
 
     result = compare_datasets(expected, warehouse, tables=_author_tables(expected))
     assert result.equal, render_comparison_text(result)
+
+
+def test_case_list_excludes_every_base_slice_at_recipe() -> None:
+    """Every corpus recipe whose config sets `base.slice_at` is absent from the
+    case list, every other recipe is present, and the corpus holds at least one
+    such recipe (so the exclusion is exercised, not vacuous)."""
+    fixed = {r.name for r in _CORPUS if sets_base_slice_at(r)}
+    cases = {r.name for r in _RECIPES}
+
+    assert fixed
+    assert cases.isdisjoint(fixed)
+    assert cases | fixed == {r.name for r in _CORPUS}

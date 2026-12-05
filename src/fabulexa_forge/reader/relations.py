@@ -14,7 +14,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Mapping
 
 if TYPE_CHECKING:
-    from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import _sql_literal, render_predicate_condition
@@ -38,7 +37,7 @@ def build_records_relation_sql(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
-    discriminator_filter: Mapping[str, str | list[str]],
+    records_filter: Mapping[str, str | list[str]],
 ) -> str:
     """Build a faithful SELECT over records__<kind>.
 
@@ -51,7 +50,7 @@ def build_records_relation_sql(
         sidecar: The open emit's sidecar (schema and column-type source).
         fork_path: The sole branch, from require_single_branch.
         kind: The record kind; resolves to the records__<kind> table.
-        discriminator_filter: Column -> required value or list of
+        records_filter: Column -> required value or list of
             alternatives; an empty mapping selects all rows.
 
     Returns:
@@ -75,7 +74,7 @@ def build_records_relation_sql(
     conditions: list[str] = [
         f'"fork_path" = {_sql_literal(fork_path)}',
     ]
-    for col_name, value in discriminator_filter.items():
+    for col_name, value in records_filter.items():
         sql_type = col_types.get(col_name, "VARCHAR")
         conditions.append(render_predicate_condition(col_name, value, sql_type, None))
 
@@ -156,8 +155,10 @@ def build_membership_relation_sql(
 ) -> str:
     """Build a faithful SELECT over the membership table for (owner_kind, property).
 
-    Resolves membership__<owner_kind>__<property_name> from the sidecar, filtered
-    to fork_path and to the predicate over elem__ columns, each entry rendered by
+    The table is the entry Sidecar.membership_table(owner_kind,
+    property_name) returns; its name and columns are read from the entry,
+    never composed. Filtered to fork_path and to the predicate over elem__
+    columns, each entry rendered by
     `render_predicate_condition` against the column's sidecar type. Columns are
     the membership table's full sidecar column list; no ORDER BY.
 
@@ -174,13 +175,15 @@ def build_membership_relation_sql(
         declared order.
 
     Raises:
-        TableNotFoundError: the membership table is not in the sidecar.
+        TableNotFoundError: No membership entry for (owner_kind,
+            property_name), with the locator's message.
         ExportError: a predicate column's sidecar type is not one the shared
             typed-literal renderer recognizes (§ Consolidating the literal
             renderers).
     """
-    table_name = f"membership__{owner_kind}__{property_name}"
-    cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
+    table = sidecar.membership_table(owner_kind, property_name)
+    table_name = table.name
+    cols = table.columns
 
     col_list = ", ".join(f'"{c.name}"' for c in cols)
     col_types: dict[str, str] = {c.name: c.type for c in cols}
@@ -194,49 +197,3 @@ def build_membership_relation_sql(
 
     where = " AND ".join(conditions)
     return f'SELECT {col_list} FROM "{table_name}" WHERE {where}'
-
-
-def distinct_prop_values(
-    emit: "Emit",
-    kind: str,
-    property_name: str,
-) -> list[str]:
-    """Return the distinct prop__<property_name> values observed in records__<kind>.
-
-    The faithful SELECT DISTINCT that init's discriminator fan-out uses — the sole
-    base-table SELECT DISTINCT the format authors today. No business rule needs it:
-    DiscriminatorValueObserved reads the sidecar's enum_domains, not the emit.
-    Executed against the emit's read-only connection. Takes no fork_path and does not
-    filter to a branch — matching the existing helper; trunk-only, records__<kind>
-    holds the sole branch's records, so the unfiltered read and a branch-filtered one
-    coincide. Excludes NULL and emits `ORDER BY 1`, so values return sorted by the
-    source column's native DuckDB type — not a Python string sort — byte-identical to
-    the existing `SELECT DISTINCT <col> WHERE <col> IS NOT NULL ORDER BY 1`.
-
-    Args:
-        emit: The open emit.
-        kind: The record kind; resolves to records__<kind>.
-        property_name: The property whose distinct values are read; resolves to
-            prop__<property_name>. (init's discriminator fan-out passes <kind>_type,
-            the one call site this records-kind / prop__ shape must cover.)
-
-    Returns:
-        The observed distinct non-NULL values as strings, in the source column's
-        native-type `ORDER BY 1` order (deterministic). Callers must not re-sort: a
-        Python string sort would reorder numeric discriminators.
-
-    Raises:
-        TableNotFoundError: records__<kind> is not in the sidecar.
-    """
-    table_name = f"records__{kind}"
-    col_name = f"prop__{property_name}"
-
-    # Validate that the table is in the sidecar before querying
-    emit.sidecar.columns(table_name)  # raises TableNotFoundError if absent
-
-    sql = (
-        f'SELECT DISTINCT "{col_name}" FROM "{table_name}"'
-        f' WHERE "{col_name}" IS NOT NULL ORDER BY 1'
-    )
-    rows = emit.query(sql, ())
-    return [str(row[0]) for row in rows]

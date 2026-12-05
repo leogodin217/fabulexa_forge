@@ -50,28 +50,22 @@ KeySurface = Literal["record_id", "record_index", "presentation_id"]
 """The three identity surfaces a population or FK edge may elect."""
 
 
-def _check_keys_well_formed(
-    keys: "dict[str, KeySurface | dict[str, KeySurface]] | None",
-) -> None:
+def _check_keys_well_formed(keys: "dict[str, KeySurface] | None") -> None:
     """Shared `keys` block shape check for ExportConfig and StreamConfig.
 
-    `keys` (when present) is non-empty; every per-kind map is non-empty.
-    Emit-dependent checks (kind/sub-type existence, registry declaration,
-    union safety) are deliberately not here — the config is emit-independent.
+    `keys` (when present) is non-empty. A mapping value is refused by the
+    `KeySurface` literal itself. Emit-dependent checks (kind existence,
+    registry declaration) are deliberately not here — the config is
+    emit-independent.
 
     Args:
         keys: The config `keys` block, verbatim.
 
     Raises:
-        ValueError: `keys` is an empty map, or a per-kind map value is empty.
+        ValueError: `keys` is an empty map.
     """
-    if keys is None:
-        return
-    if not keys:
+    if keys is not None and not keys:
         raise ValueError("keys: must not be empty (omit the field instead)")
-    for kind, election in keys.items():
-        if isinstance(election, dict) and not election:
-            raise ValueError(f"keys.{kind}: per-sub-type map must not be empty")
 
 
 def _require_sql_identifier(value: str, context: str) -> None:
@@ -324,6 +318,20 @@ offending field's path rather than at model level, and a future predicate field
 on any mode's config inherits the rule without wiring."""
 
 
+class PathHop(StrictBaseModel):
+    """One hop of a reference path along an any-kind reference, naming its target."""
+
+    column: Annotated[str, Field(min_length=1)]
+    """The any-kind reference column (`prop__<name>`) on the hop's current kind.
+    A fixed reference column is written as a bare string instead; only an
+    any-kind column takes this form, because its target kind varies per row and
+    a path must say which declared target the hop follows. Non-empty."""
+
+    kind: Annotated[str, Field(min_length=1)]
+    """The kind the hop lands on; one of the column's declared `references_kinds`.
+    Non-empty."""
+
+
 class FkClause(StrictBaseModel):
     """A dimension foreign key resolved by a labeled-edge pathfind."""
 
@@ -337,17 +345,17 @@ class FkClause(StrictBaseModel):
     """Membership-table column holding the member identity to resolve."""
     property: str | None = None
     """The membership property name to join against."""
-    path: list[str] | None = None
+    path: list[str | PathHop] | None = None
     """Reference-edge hop chain from the grain kind to the target kind."""
     target_key: KeySurface | None = None
     """Which identity surface to write into the FK column. Absent: inherit
-    the destination dim's source population set's election (record_id when
-    it carries none). Present: per-edge override, gated identically over the
-    same population set."""
+    the destination dim's source kind's election (record_id when it carries
+    none). Present: per-edge override, gated identically over the same
+    kind."""
     as_of: str | None = None
     """For a point-in-time membership FK, the grain column holding the
     firing time T at which membership is resolved."""
-    member_path: list[str] | None = None
+    member_path: list[str | PathHop] | None = None
     """The reference-hop chain from the grain kind to the member identity,
     resolved as of T."""
 
@@ -751,7 +759,7 @@ class LookupClause(StrictBaseModel):
     terminal kind)."""
     to: str | None = None
     """The terminal kind to reach via reference-edge pathfind; omit for a self-join."""
-    path: list[str] | None = None
+    path: list[str | PathHop] | None = None
     """Reference-edge hop chain from the grain kind to the terminal kind."""
 
     @model_validator(mode="after")
@@ -1026,10 +1034,6 @@ class RenameEntry(StrictBaseModel):
     table: str
     """The sidecar base-table name this entry targets (records__<kind> or
     membership__<K>__<p>)."""
-    sub_type: str | None = None
-    """The split unit this entry targets, for an untracked kind whose role registry
-    entry is an object (a kind that splits); exactly the declared discriminator value.
-    Absent for a tracked kind — tracked kinds never split."""
     name: str | None = None
     """The output table name replacing the derived default."""
     columns: dict[str, str] | None = None
@@ -1056,15 +1060,15 @@ class RenameEntry(StrictBaseModel):
         columns (when present) is non-empty with non-empty keys/values and
         distinct values; descriptions (when present) is non-empty with
         non-empty keys and non-empty, non-whitespace values; description
-        (when present) is non-empty and non-whitespace; name/table/sub_type
-        (when set) are non-empty strings.
+        (when present) is non-empty and non-whitespace; name/table (when set)
+        are non-empty strings.
 
         Raises:
             ValueError: None of name/columns/descriptions/description is
                 set; columns is empty or has an empty key/value; two columns
                 entries share an output name; descriptions is empty or has
                 an empty key or a blank value; description is empty or
-                whitespace-only; or name/table/sub_type is an empty string.
+                whitespace-only; or name/table is an empty string.
         """
         if (
             self.name is None
@@ -1078,8 +1082,6 @@ class RenameEntry(StrictBaseModel):
             )
         if not self.table:
             raise ValueError("RenameEntry.table must be a non-empty string")
-        if self.sub_type is not None and not self.sub_type:
-            raise ValueError("RenameEntry.sub_type must be a non-empty string")
         if self.name is not None and not self.name:
             raise ValueError("RenameEntry.name must be a non-empty string")
         if self.columns is not None:
@@ -1160,7 +1162,7 @@ def _require_distinct_nonempty(value: "Sequence[str] | None", field_name: str) -
     """A list/tuple field: when present, non-empty, with distinct entries.
 
     Shared by every declared-table / events-source / stream list-valued field
-    (`sub_types`, `columns`, `only`, `ignore`) — the parse-time rule applies
+    (`columns`, `only`, `ignore`, `identity`) — the parse-time rule applies
     identically to all of them.
 
     Args:
@@ -1328,11 +1330,6 @@ class SourceTableDecl(StrictBaseModel):
     """Author-verbatim output table name."""
     kind: str | None = None
     """A records kind, exclusive with `membership` (`table_shape`)."""
-    sub_types: tuple[str, ...] | None = None
-    """Explicit population subset (with `kind`) or owner sub-type subset
-    (with `membership` — the junction renders intervals of owners in these
-    sub-types, resolved through the parent lookup). Absent = every declared
-    sub-type."""
     membership: MembershipRef | None = None
     """A membership-table address, exclusive with `kind`."""
     columns: tuple[str, ...] | None = None
@@ -1340,10 +1337,11 @@ class SourceTableDecl(StrictBaseModel):
     rename: dict[str, str] | None = None
     """Source column name -> output name overrides."""
     where: dict[str, PredicateValue] | None = None
-    """Row predicate; entries AND-joined. Keys name `constant`-class payload
-    properties of the subject kind (gated at plan time): source column names
-    (`prop__<p>`) with `kind`, bare owner-property names with `membership`.
-    Absent = every row of the selected populations."""
+    """Row predicate; entries AND-joined. Keys are source column names of the
+    subject kind's records table (the declared kind, or the owner kind with
+    `membership`): a `constant` `prop__<p>`, `origin`, `origin_number`, or a
+    `ref_kind__<p>` beside a `constant` sibling (gated at plan time). Absent
+    = every row of the selected population."""
     render: "dict[str, RenderElection] | None" = None
     """Per-column rendering election, keyed by source identity (e.g.
     `created_sim_time`, `prop__error_rate`). A bare temporal literal elects a
@@ -1368,7 +1366,7 @@ class SourceTableDecl(StrictBaseModel):
 
         Raises:
             ValueError: `name` is empty; not exactly one of `kind` /
-                `membership` is set; `sub_types` / `columns` is
+                `membership` is set; `columns` is
                 present-but-empty or carries a duplicate entry; `rename` is
                 present-but-empty or two keys share a target value; `where` is
                 present-but-empty or has an empty key; `render` is
@@ -1382,7 +1380,6 @@ class SourceTableDecl(StrictBaseModel):
         _require_nonempty_str(self.name, "SourceTableDecl.name")
         label = f"table {self.name!r}"
         _require_exactly_one_population_source(self.kind, self.membership, label)
-        _require_distinct_nonempty(self.sub_types, "SourceTableDecl.sub_types")
         _require_distinct_nonempty(self.columns, "SourceTableDecl.columns")
         _require_rename_map_valid(self.rename, "SourceTableDecl.rename")
         _require_where_map_valid(self.where, "SourceTableDecl.where")
@@ -1399,11 +1396,6 @@ class SourceEventSourceDecl(StrictBaseModel):
 
     kind: str | None = None
     """A records kind, exclusive with `membership` (`source_shape`)."""
-    sub_types: tuple[str, ...] | None = None
-    """Explicit population subset (with `kind`) or owner sub-type subset
-    (with `membership` — the source's join/leave stream narrows to owners
-    in these sub-types, resolved through the parent lookup). Absent =
-    every declared sub-type."""
     membership: MembershipRef | None = None
     """A membership-table address, exclusive with `kind`."""
     only: tuple[str, ...] | None = None
@@ -1423,11 +1415,11 @@ class SourceEventSourceDecl(StrictBaseModel):
     renames its expanded `<f>_kind` / `<f>_id` pair in place."""
     where: dict[str, PredicateValue] | None = None
     """Record predicate over the subject kind (the declared kind, or the
-    owner kind for a membership source), keyed by bare property name;
-    entries AND-joined; keys must name `constant`-class payload properties
-    (gated at plan time). Selects which records' (owners') events feed this
-    source's audit stream — orthogonal to `only` / `ignore`, which select
-    the audited property set."""
+    owner kind for a membership source), keyed by source column name: a
+    `constant` `prop__<p>`, `origin`, `origin_number`, or a `ref_kind__<p>`
+    beside a `constant` sibling (gated at plan time); entries AND-joined.
+    Selects whose events feed this source, orthogonal to `only` /
+    `ignore`."""
 
     @model_validator(mode="after")
     def source_shape(self) -> Self:
@@ -1435,7 +1427,7 @@ class SourceEventSourceDecl(StrictBaseModel):
 
         Raises:
             ValueError: Not exactly one of `kind` / `membership` is set;
-                `sub_types` / `only` / `ignore` is present-but-empty or
+                `only` / `ignore` is present-but-empty or
                 carries a duplicate entry; both `only` and `ignore` are set;
                 `item_type` is empty; `rename` is present-but-empty, has an
                 empty key or value, or two keys share a target value;
@@ -1443,7 +1435,6 @@ class SourceEventSourceDecl(StrictBaseModel):
         """
         label = "events source"
         _require_exactly_one_population_source(self.kind, self.membership, label)
-        _require_distinct_nonempty(self.sub_types, "SourceEventSourceDecl.sub_types")
         _require_distinct_nonempty(self.only, "SourceEventSourceDecl.only")
         _require_distinct_nonempty(self.ignore, "SourceEventSourceDecl.ignore")
         if self.only is not None and self.ignore is not None:
@@ -1499,10 +1490,11 @@ class SourceConfig(StrictBaseModel):
     the design doc's own contract default, not an invented value. Ignored
     under CSV: a keys-not-declarable-csv notice is emitted instead."""
     kind_labels: dict[str, str] | None = None
-    """Engine kind name -> domain label, applied wherever a kind name
-    renders as a value: item-type defaults, `<f>_kind` entries inside
-    `changes`, and junction `member__<f>__kind` values. Never applied to
-    identity values, table names, or sub-type discriminator values. Absent =
+    """Kind name (a type or an engine kind) -> domain label, applied wherever
+    a kind name renders as a value: item-type defaults, `<p>_kind` /
+    `<f>_kind` entries inside `changes`, state-table `<p>_kind` values, and
+    junction `member__<f>__kind` values. Never applied to
+    identity values or table names. Absent =
     verbatim kind names."""
 
     @model_validator(mode="after")
@@ -1611,14 +1603,14 @@ class BaseRenderDecl(StrictBaseModel):
 class BaseConfig(StrictBaseModel):
     """The base-mode section: presentation escape hatches plus an optional point-in-time slice."""  # noqa: E501
 
-    exclude: ExcludeDecl | None = None
-    """Kinds/output tables dropped before export. `kinds` names records kinds;
-    `tables` names base output table names."""
+    exclude: list[str] | None = None
+    """Kind names whose flat tables are not exported. Absent -> every kind."""
     rename: list[RenameEntry] | None = None
     """Per-table (`name`) / per-column (`columns`) overrides, keyed on the sidecar
-    `records__<kind>` name. `columns` keys are state-at column identities
-    (`record_id`, `presentation_id`, `created_sim_time`, `active`,
-    `deactivated_at`, `prop__<p>`). `sub_type` rejected; `table` targets disjoint."""
+    `records__<kind>` name. `columns` keys are contract column names
+    (`record_id`, `presentation_id`, lifecycle, `origin`, `origin_number`,
+    `prop__<p>`, `ref_kind__<p>`) and key identities (`record_index`,
+    `ref_index__<p>`). `table` targets disjoint."""
     render: list[BaseRenderDecl] | None = None
     """Per-table rendering elections; entries' `table` targets disjoint."""
     slice_at: int | None = None
@@ -1659,21 +1651,24 @@ class BaseConfig(StrictBaseModel):
         return self
 
     @model_validator(mode="after")
-    def rename_no_sub_type(self) -> Self:
-        """No rename entry sets `sub_type` — base never splits a kind.
+    def exclude_shape(self) -> Self:
+        """A present `exclude` is a non-empty list of distinct, non-empty kind names.
 
         Raises:
-            ValueError: A rename entry sets `sub_type`.
+            ValueError: `exclude` is empty, holds an empty string, or repeats a
+                name.
         """
-        if self.rename is not None:
-            offenders = [
-                entry.table for entry in self.rename if entry.sub_type is not None
-            ]
-            if offenders:
-                raise ValueError(
-                    "base.rename entries must not set 'sub_type'"
-                    f" (base never splits a kind): {offenders}"
-                )
+        if self.exclude is None:
+            return self
+        if not self.exclude:
+            raise ValueError("base.exclude must not be empty when present")
+        if "" in self.exclude:
+            raise ValueError("base.exclude must not hold an empty kind name")
+        seen: set[str] = set()
+        for name in self.exclude:
+            if name in seen:
+                raise ValueError(f"base.exclude names {name!r} more than once")
+            seen.add(name)
         return self
 
     @model_validator(mode="after")
@@ -2121,13 +2116,12 @@ class ExportConfig(StrictBaseModel):
     base: BaseConfig | None = None
     """The escape-hatch + slice declaration for the base mode; absent means a bare
     current-state dump with no exclude/rename/slice_at."""
-    keys: dict[str, KeySurface | dict[str, KeySurface]] | None = None
-    """Per-kind key election. A scalar elects the surface for the whole kind
-    (every population, for a sub-typed kind); a map elects per sub-type.
-    Absent: no election — every mode keys and renders record identity as
-    today. Kind/sub-type existence, registry declaration, and union safety
-    are export-time gates against the sidecar, not parse-time checks (the
-    config is emit-independent)."""
+    keys: dict[str, KeySurface] | None = None
+    """Per-kind key election: each kind names the one surface it elects; a
+    mapping value is refused by the `KeySurface` literal. Absent: no
+    election — every mode keys and renders record identity as today. Kind
+    existence and registry declaration are export-time gates against the
+    sidecar, not parse-time checks (the config is emit-independent)."""
     readme_overlay: str | None = None
     """Path to the author's README overlay markdown, resolved against the
     config file's directory by whoever loaded the config — the model never
@@ -2152,13 +2146,13 @@ class ExportConfig(StrictBaseModel):
 
     @model_validator(mode="after")
     def keys_well_formed(self) -> Self:
-        """`keys` (when present) is non-empty; every per-kind map is non-empty.
+        """`keys` (when present) is non-empty.
 
-        Emit-dependent checks (kind/sub-type existence, registry declaration,
-        union safety) are deliberately not here — the config is emit-independent.
+        Emit-dependent checks (kind existence, registry declaration) are
+        deliberately not here — the config is emit-independent.
 
         Raises:
-            ValueError: `keys` is an empty map, or a per-kind map value is empty.
+            ValueError: `keys` is an empty map.
         """
         _check_keys_well_formed(self.keys)
         return self
@@ -2367,8 +2361,7 @@ def _reject_prefixed_names(
 def _reject_duplicate_names(values: list[str], label: str) -> None:
     """Raise if any of `values` repeats.
 
-    Shared by KindStream.properties, KindStream.sub_types, and
-    MembershipStream.fields.
+    Shared by KindStream.properties and MembershipStream.fields.
 
     Raises:
         ValueError: naming the duplicated values, prefixed with `label`.
@@ -2384,7 +2377,7 @@ def _reject_duplicate_names(values: list[str], label: str) -> None:
 
 
 class KindStream(StrictBaseModel):
-    """A kind-shaped declared stream: an author-named topic fed by one kind's populations (content: state-changes)."""  # noqa: E501
+    """A kind-shaped declared stream: an author-named topic fed by one kind (content: state-changes)."""  # noqa: E501
 
     name: str
     """The topic — author-verbatim, matching the topic-name rule
@@ -2394,21 +2387,17 @@ class KindStream(StrictBaseModel):
     kind: str
     """The records kind; resolves to records__<kind>."""
 
-    sub_types: list[str] | None = None
-    """Population scope for a sub-typed kind: declared `<kind>_type` values,
-    non-empty and duplicate-free when present. Omitted on a sub-typed kind =
-    the full discriminator domain. A flat kind refuses it (business pass)."""
-
     identity: list[KeySurface] | None = None
     """The identity surfaces this topic publishes; must contain the stream's
     elected surface (business pass). Non-empty and duplicate-free when
     present. Absent: the elected surface alone."""
 
     properties: list[str]
-    """Bare property names projected into the after-image — required, no
-    default: `[]` must be written to declare a notification feed (identity-only
-    payload; the event set is payload-independent). Never `prop__`-prefixed;
-    duplicate-free."""
+    """Bare property names projected into the after-image — required; `[]`
+    declares a notification feed (identity-only payload). Never
+    `prop__`-prefixed; duplicate-free. An any-kind reference `<p>` publishes
+    `<p>` then `<p>_kind`, adjacent: the id in the elected surface of the
+    kind its row names, then that kind (through `kind_labels`)."""
     render: "dict[str, StreamRenderElection] | None" = None
     """Per-property value rendering election, keyed by bare property name
     (a member of `properties`). `decimal` / `json_precision` / `instant` —
@@ -2417,9 +2406,11 @@ class KindStream(StrictBaseModel):
     Absent = default rendering."""
 
     where: dict[str, PredicateValue] | None = None
-    """Row predicate over the declared kind, keyed by bare constant-class
-    payload-property name; entries AND-joined (gated at validation time).
-    Absent = every row of the scoped populations."""
+    """Row predicate over the declared kind, keyed by a base column of its
+    records table: `prop__<p>` (constant-class `<p>`), `origin`,
+    `origin_number`, or `ref_kind__<p>`; any other key (bare property name,
+    `record_id`, ...) is refused. Literals typed by the sidecar; entries
+    AND-joined. Recipe: streaming/stream-where. Absent = every row."""
     only: list[str] | None = None
     """Change-scope subset by bare property name; mutually exclusive with
     `ignore`. Governs u-event membership only — projection is `properties`.
@@ -2428,10 +2419,10 @@ class KindStream(StrictBaseModel):
     """Change-scope exclusion by bare property name; mutually exclusive with
     `only`."""
     rename: dict[str, str] | None = None
-    """Selected bare property name -> after-image output key; additionally, a
-    published identity surface's contract column name -> that surface's wire
-    name (legality against the published set is a business rule). Keys are
-    source identities, never output keys."""
+    """Selected bare property name -> after-image output key; also a published
+    identity surface's contract column name -> its wire name. Keys are source
+    names, never output keys: renaming any-kind `<p>` to `<r>` yields `<r>` /
+    `<r>_kind`, and a key `<p>_kind` is refused."""
     kind_label: str | None = None
     """This stream's envelope `kind` value, verbatim, overriding the
     kind_labels / kind-name default. Non-empty when present. Feed
@@ -2441,8 +2432,7 @@ class KindStream(StrictBaseModel):
     @model_validator(mode="after")
     def kind_stream_well_formed(self) -> Self:
         """name matches the topic-name rule; properties never prop__-prefixed
-        and duplicate-free; sub_types non-empty and duplicate-free when
-        present; identity non-empty and duplicate-free when present (whether
+        and duplicate-free; identity non-empty and duplicate-free when present (whether
         it contains the elected surface, and whether the kind can source
         each member, are business rules); render present-but-empty or
         empty-keyed rejected; where present-but-empty or empty-keyed
@@ -2457,13 +2447,6 @@ class KindStream(StrictBaseModel):
         label = f"stream {self.name!r}: properties"
         _reject_prefixed_names(self.properties, ("prop__",), label)
         _reject_duplicate_names(self.properties, label)
-        if self.sub_types is not None:
-            if not self.sub_types:
-                raise ValueError(
-                    f"stream {self.name!r}: sub_types must be non-empty when"
-                    " present (omit the field for the full discriminator domain)"
-                )
-            _reject_duplicate_names(self.sub_types, f"stream {self.name!r}: sub_types")
         _require_distinct_nonempty(self.identity, f"stream {self.name!r}: identity")
         _require_render_map_valid(self.render, f"stream {self.name!r}: render")
         _require_where_map_valid(self.where, f"stream {self.name!r}: where")
@@ -2505,15 +2488,12 @@ class MembershipStream(StrictBaseModel):
     the domain (reference identity is key election's surface). Absent =
     default rendering."""
 
-    sub_types: list[str] | None = None
-    """Owner sub-type subset — the stream's addressed owner population set,
-    resolved per row through the parent lookup. Non-empty and duplicate-free
-    when present; absent = every declared owner sub-type. The owner kind
-    must be sub-typed (business pass)."""
     where: dict[str, PredicateValue] | None = None
-    """Row predicate over the OWNER kind, keyed by bare constant-class
-    owner-property name; entries AND-joined. Element fields are not
-    predicate-addressable. Absent = every owner's intervals."""
+    """Row predicate over the OWNER kind, keyed by a base column of its
+    records table: `prop__<p>` (constant-class `<p>`), `origin`,
+    `origin_number`, or `ref_kind__<p>`; any other key (bare property name,
+    element field, `record_id`, ...) is refused. Literals typed by the
+    sidecar; entries AND-joined. Absent = every owner's intervals."""
     rename: dict[str, str] | None = None
     """Selected bare element-field name -> after-image output key; additionally,
     a published owner identity surface's contract column name -> that surface's
@@ -2530,8 +2510,7 @@ class MembershipStream(StrictBaseModel):
         prefixed and duplicate-free; identity non-empty and duplicate-free
         when present (whether it contains the owner's elected surface, and
         whether the owner kind can source each member, are business rules);
-        render present-but-empty or empty-keyed rejected; sub_types
-        non-empty and duplicate-free when present; where present-but-empty
+        render present-but-empty or empty-keyed rejected; where present-but-empty
         or empty-keyed rejected; rename present-but-empty, empty-keyed/valued,
         or colliding-target rejected; kind_label non-empty when present.
 
@@ -2544,7 +2523,6 @@ class MembershipStream(StrictBaseModel):
         _reject_duplicate_names(self.fields, label)
         _require_distinct_nonempty(self.identity, f"stream {self.name!r}: identity")
         _require_render_map_valid(self.render, f"stream {self.name!r}: render")
-        _require_distinct_nonempty(self.sub_types, f"stream {self.name!r}: sub_types")
         _require_where_map_valid(self.where, f"stream {self.name!r}: where")
         _require_rename_map_valid(self.rename, f"stream {self.name!r}: rename")
         _require_dict_entries_nonempty(self.rename, f"stream {self.name!r}: rename")
@@ -2732,7 +2710,7 @@ class StreamConfig(StrictBaseModel):
     """The declared streams — required, non-empty, names unique. Replaces
     `kinds`, `memberships`, and `routing`. Every entry's shape must match
     `content`."""
-    keys: dict[str, KeySurface | dict[str, KeySurface]] | None = None
+    keys: dict[str, KeySurface] | None = None
     """Per-kind key election — the ExportConfig.keys grammar and
     keys_well_formed validator, verbatim. Absent: record_id throughout (every
     identity render site renders byte-identically to today)."""
@@ -2753,11 +2731,11 @@ class StreamConfig(StrictBaseModel):
     or FABEXPORT_KAFKA_BOOTSTRAP. The optional-block `= None` exception, mirroring
     rebase / debezium / clock. Inert unless --sink kafka."""
     kind_labels: dict[str, str] | None = None
-    """Engine kind -> domain label, applied at every kind-name-as-value
-    site: the envelope `kind` default and membership member-kind payload
-    values. Non-empty when present; keys/values non-empty; no two keys share
-    a label (parse time). Kind existence and masquerade-refusal are gated at
-    validation time. Absent: identity fall-through, verbatim kind names."""
+    """Kind -> domain label, applied at every kind-name-as-value site: the
+    envelope `kind` default, membership `<f>_kind` values, and an any-kind
+    property's `<p>_kind` value. No two keys share a label (parse time);
+    kind existence and masquerade-refusal are gated at validation time.
+    Absent: verbatim kind names."""
 
     @model_validator(mode="after")
     def kind_labels_well_formed(self) -> Self:
@@ -2816,13 +2794,13 @@ class StreamConfig(StrictBaseModel):
 
     @model_validator(mode="after")
     def keys_well_formed(self) -> Self:
-        """`keys` (when present) is non-empty; every per-kind map is non-empty.
+        """`keys` (when present) is non-empty.
 
-        Emit-dependent checks (kind/sub-type existence, registry declaration,
-        union safety) are deliberately not here — the config is emit-independent.
+        Emit-dependent checks (kind existence, registry declaration) are
+        deliberately not here — the config is emit-independent.
 
         Raises:
-            ValueError: `keys` is an empty map, or a per-kind map value is empty.
+            ValueError: `keys` is an empty map.
         """
         _check_keys_well_formed(self.keys)
         return self

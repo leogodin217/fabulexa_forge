@@ -1,12 +1,16 @@
 """Tests for the sidecar core: Sidecar.from_raw, descriptors, error hierarchy,
-and RecordRoles accessor."""
+and the row census."""
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 from _support.sidecar_builder import enum_options, identity_column
+from _support.spanning import write_spanning
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
+from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import (
     SidecarStructureError,
     TableNotFoundError,
@@ -15,11 +19,13 @@ from fabulexa_forge.reader.errors import (
 from fabulexa_forge.reader.sidecar import (
     BranchEntry,
     ColumnSpec,
-    RecordRoles,
     RuntimeAnchor,
     Sidecar,
-    SubTypeColumns,
+    membership_reference_fields,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -45,6 +51,9 @@ def _minimal_raw(**overrides: object) -> dict[str, object]:
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "branches": [_TRUNK_BRANCH],
         "tables": [_HISTORY_TABLE],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     base.update(overrides)
     return base
@@ -103,22 +112,10 @@ def _full_raw() -> dict[str, object]:
         "enum_domains": {
             "patient": {"status": enum_options("active", "discharged", "deceased")},
         },
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
-
-
-def _record_roles_raw() -> dict[str, object]:
-    """A record_roles block with an actor (object-valued) and bare-string kinds."""
-    return {
-        "actor": {"trip": "fact", "visit": "fact", "staff": "dimension"},
-        "entity": "dimension",
-        "asset": "fact",
-    }
-
-
-def _sidecar_with_record_roles() -> Sidecar:
-    """Build a Sidecar with a record_roles block."""
-    raw = _minimal_raw(record_roles=_record_roles_raw())
-    return Sidecar.from_raw(raw)
 
 
 # ---------------------------------------------------------------------------
@@ -757,414 +754,6 @@ def test_succeeds_with_missing_property_on_membership_table() -> None:
 
 
 # ---------------------------------------------------------------------------
-# record_roles() accessor — present and absent
-# ---------------------------------------------------------------------------
-
-
-def test_record_roles_absent_returns_none() -> None:
-    """record_roles() returns None when the sidecar has no record_roles block."""
-    sidecar = Sidecar.from_raw(_minimal_raw())
-    assert sidecar.record_roles() is None
-
-
-def test_record_roles_present_returns_record_roles_instance() -> None:
-    """record_roles() returns a RecordRoles instance when the block is present."""
-    sidecar = _sidecar_with_record_roles()
-    result = sidecar.record_roles()
-    assert isinstance(result, RecordRoles)
-
-
-# ---------------------------------------------------------------------------
-# RecordRoles.kinds()
-# ---------------------------------------------------------------------------
-
-
-def test_record_roles_kinds_returns_all_registered_keys() -> None:
-    """kinds() returns all registered kind names."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert set(rr.kinds()) == {"actor", "entity", "asset"}
-
-
-def test_record_roles_kinds_preserves_sidecar_order() -> None:
-    """kinds() preserves the order from the sidecar dict."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert rr.kinds() == ("actor", "entity", "asset")
-
-
-def test_record_roles_kinds_returns_tuple() -> None:
-    """kinds() returns a tuple, not a list."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert isinstance(rr.kinds(), tuple)
-
-
-# ---------------------------------------------------------------------------
-# RecordRoles.is_subtyped()
-# ---------------------------------------------------------------------------
-
-
-def test_is_subtyped_true_for_object_valued_kind() -> None:
-    """is_subtyped('actor') is True when actor is object-valued."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert rr.is_subtyped("actor") is True
-
-
-def test_is_subtyped_false_for_bare_string_kind() -> None:
-    """is_subtyped('entity') is False when entity is a bare string."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert rr.is_subtyped("entity") is False
-
-
-def test_is_subtyped_false_for_another_bare_string_kind() -> None:
-    """is_subtyped('asset') is False when asset is a bare string."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert rr.is_subtyped("asset") is False
-
-
-def test_is_subtyped_raises_key_error_for_unregistered_kind() -> None:
-    """is_subtyped raises KeyError for a kind not in the registry."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    with pytest.raises(KeyError):
-        rr.is_subtyped("no_such_kind")
-
-
-# ---------------------------------------------------------------------------
-# RecordRoles.role_of() — bare-string kinds
-# ---------------------------------------------------------------------------
-
-
-def test_role_of_bare_string_kind_with_none_sub_type() -> None:
-    """role_of('entity', None) returns 'dimension' for a bare-string kind."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert rr.role_of("entity", None) == "dimension"
-
-
-def test_role_of_bare_string_kind_ignores_sub_type() -> None:
-    """role_of on a bare-string kind ignores sub_type — any value returns the role."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert rr.role_of("entity", "anything") == "dimension"
-
-
-def test_role_of_bare_string_kind_fact() -> None:
-    """role_of('asset', None) returns 'fact' for a bare-string fact kind."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert rr.role_of("asset", None) == "fact"
-
-
-# ---------------------------------------------------------------------------
-# RecordRoles.role_of() — object-valued kinds
-# ---------------------------------------------------------------------------
-
-
-def test_role_of_object_kind_with_declared_sub_type() -> None:
-    """role_of('actor', 'trip') returns 'fact' for a declared sub-type."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert rr.role_of("actor", "trip") == "fact"
-
-
-def test_role_of_object_kind_dimension_sub_type() -> None:
-    """role_of('actor', 'staff') returns 'dimension' for a dimension sub-type."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert rr.role_of("actor", "staff") == "dimension"
-
-
-def test_role_of_object_kind_with_none_sub_type_raises_value_error() -> None:
-    """role_of on an object-valued kind with sub_type=None raises ValueError."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    with pytest.raises(ValueError, match="sub_type"):
-        rr.role_of("actor", None)
-
-
-def test_role_of_object_kind_with_undeclared_sub_type_raises_key_error() -> None:
-    """role_of on an object-valued kind with an undeclared sub_type raises KeyError."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    with pytest.raises(KeyError):
-        rr.role_of("actor", "no_such_sub_type")
-
-
-# ---------------------------------------------------------------------------
-# RecordRoles.role_of() / is_subtyped() — unregistered kind
-# ---------------------------------------------------------------------------
-
-
-def test_role_of_unregistered_kind_raises_key_error() -> None:
-    """role_of raises KeyError when the kind is not in the registry."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    with pytest.raises(KeyError):
-        rr.role_of("phantom", None)
-
-
-# ---------------------------------------------------------------------------
-# RecordRoles — extra sub-types declared beyond data coverage
-# ---------------------------------------------------------------------------
-
-
-def test_role_of_resolves_for_every_declared_sub_type() -> None:
-    """An actor object with more sub-types than appear in data still resolves for all."""
-    raw = _minimal_raw(
-        record_roles={
-            "actor": {
-                "trip": "fact",
-                "visit": "fact",
-                "staff": "dimension",
-                "extra_subtype": "dimension",
-            }
-        }
-    )
-    sidecar = Sidecar.from_raw(raw)
-    rr = sidecar.record_roles()
-    assert rr is not None
-    assert rr.role_of("actor", "extra_subtype") == "dimension"
-
-
-# ---------------------------------------------------------------------------
-# RecordRoles.sub_types()
-# ---------------------------------------------------------------------------
-
-
-def test_sub_types_returns_declared_sub_types_in_order() -> None:
-    """sub_types('actor') returns declared sub-type names in declaration order."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert rr.sub_types("actor") == ("trip", "visit", "staff")
-
-
-def test_sub_types_returns_tuple() -> None:
-    """sub_types returns a tuple, not a list."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    assert isinstance(rr.sub_types("actor"), tuple)
-
-
-def test_sub_types_raises_key_error_for_unknown_kind() -> None:
-    """sub_types raises KeyError for a kind not in the registry."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    with pytest.raises(KeyError):
-        rr.sub_types("no_such_kind")
-
-
-def test_sub_types_raises_value_error_for_bare_string_kind() -> None:
-    """sub_types raises ValueError for a bare-string (non-subtyped) kind."""
-    rr = _sidecar_with_record_roles().record_roles()
-    assert rr is not None
-    with pytest.raises(ValueError):
-        rr.sub_types("entity")
-
-
-# ---------------------------------------------------------------------------
-# RecordRoles — malformed/absent record_roles block parses cleanly
-# ---------------------------------------------------------------------------
-
-
-def test_record_roles_absent_key_parses_cleanly() -> None:
-    """A sidecar without record_roles parses without error; accessor returns None."""
-    sidecar = Sidecar.from_raw(_minimal_raw())
-    assert sidecar.record_roles() is None
-
-
-def test_record_roles_non_dict_value_parses_cleanly() -> None:
-    """A sidecar with record_roles as a non-dict parses cleanly; accessor returns None."""
-    raw = _minimal_raw(record_roles="not-a-dict")
-    sidecar = Sidecar.from_raw(raw)
-    assert sidecar.record_roles() is None
-
-
-# ---------------------------------------------------------------------------
-# Sidecar.subtype_values() — the discriminator oracle
-# ---------------------------------------------------------------------------
-
-
-def _sidecar_with_enum_domains() -> Sidecar:
-    """Build a Sidecar with a populated enum_domains block.
-
-    Contains:
-    - actor: has actor_type (sub-typed, object-valued role)
-    - entity: has entity_type (sub-typed, bare-string role)
-    - resource: has only a 'status' domain (no resource_type — not sub-typed)
-    """
-    raw = _minimal_raw(
-        enum_domains={
-            "actor": {
-                "actor_type": enum_options("trip", "visit", "staff"),
-                "actor_status": enum_options("active", "inactive"),
-            },
-            "entity": {
-                "entity_type": enum_options("dimension_a", "dimension_b"),
-            },
-            "resource": {
-                "status": enum_options("available", "in_use"),
-            },
-        },
-        record_roles={
-            "actor": {"trip": "fact", "visit": "fact", "staff": "dimension"},
-            "entity": "dimension",
-            "resource": "fact",
-        },
-    )
-    return Sidecar.from_raw(raw)
-
-
-def test_subtype_values_returns_declared_values_for_subtyped_kind() -> None:
-    """subtype_values returns declared actor_type values for actor."""
-    sidecar = _sidecar_with_enum_domains()
-    assert sidecar.subtype_values("actor") == ("trip", "visit", "staff")
-
-
-def test_subtype_values_returns_values_in_declaration_order() -> None:
-    """subtype_values preserves enum_domains declaration order, not lexicographic."""
-    sidecar = _sidecar_with_enum_domains()
-    result = sidecar.subtype_values("actor")
-    assert result != tuple(sorted(result))
-
-
-def test_subtype_values_bare_role_kind_with_type_domain_returns_values() -> None:
-    """A bare-string-role kind (entity) with entity_type domain returns its values."""
-    sidecar = _sidecar_with_enum_domains()
-    assert sidecar.subtype_values("entity") == ("dimension_a", "dimension_b")
-
-
-def test_subtype_values_kind_with_no_type_key_returns_empty() -> None:
-    """A kind in enum_domains but without a <kind>_type key returns ()."""
-    sidecar = _sidecar_with_enum_domains()
-    assert sidecar.subtype_values("resource") == ()
-
-
-def test_subtype_values_unknown_kind_returns_empty() -> None:
-    """An unknown kind (absent from enum_domains) returns () without raising."""
-    sidecar = _sidecar_with_enum_domains()
-    assert sidecar.subtype_values("no_such_kind") == ()
-
-
-@pytest.mark.parametrize(
-    "kind",
-    [
-        pytest.param("actor", id="known-kind"),
-        pytest.param("phantom", id="unknown-kind"),
-    ],
-)
-def test_subtype_values_absent_enum_domains_returns_empty(kind: str) -> None:
-    """A sidecar with no enum_domains block returns () for any kind."""
-    sidecar = Sidecar.from_raw(_minimal_raw())
-    assert sidecar.subtype_values(kind) == ()
-
-
-# ---------------------------------------------------------------------------
-# Sidecar.sub_type_columns() accessor + SubTypeColumns view
-# ---------------------------------------------------------------------------
-
-
-def _sub_type_columns_raw() -> dict[str, object]:
-    """A sub_type_columns block: one sub-typed kind (actor), three sub-types.
-
-    'staff' owns two value columns (one of them a reference, so its
-    ref_index sibling is listed too); 'trip' owns one; 'visit' owns none
-    (all-collection-struct sub-type -> empty list, key retained).
-    """
-    return {
-        "actor": {
-            "staff": ["prop__doctor", "ref_index__doctor", "prop__salary"],
-            "trip": ["prop__distance"],
-            "visit": [],
-        },
-    }
-
-
-def _sidecar_with_sub_type_columns() -> Sidecar:
-    """Build a Sidecar carrying a sub_type_columns block."""
-    return Sidecar.from_raw(_minimal_raw(sub_type_columns=_sub_type_columns_raw()))
-
-
-def test_sub_type_columns_absent_returns_none() -> None:
-    """sub_type_columns() is None when the sidecar omits the block."""
-    sidecar = Sidecar.from_raw(_minimal_raw())
-    assert sidecar.sub_type_columns() is None
-
-
-def test_sub_type_columns_non_dict_value_returns_none() -> None:
-    """A non-dict sub_type_columns parses cleanly; accessor returns None."""
-    sidecar = Sidecar.from_raw(_minimal_raw(sub_type_columns="not-a-dict"))
-    assert sidecar.sub_type_columns() is None
-
-
-def test_sub_type_columns_present_returns_instance() -> None:
-    """sub_type_columns() returns a SubTypeColumns view when the block is present."""
-    assert isinstance(
-        _sidecar_with_sub_type_columns().sub_type_columns(), SubTypeColumns
-    )
-
-
-def test_sub_type_columns_kinds_returns_partitioned_kinds() -> None:
-    """kinds() returns the sub-typed kinds carried by the partition, as a tuple."""
-    stc = _sidecar_with_sub_type_columns().sub_type_columns()
-    assert stc is not None
-    assert stc.kinds() == ("actor",)
-
-
-def test_sub_type_columns_sub_types_returns_declared_sub_types() -> None:
-    """sub_types(kind) returns every declared sub-type, empty-list ones included."""
-    stc = _sidecar_with_sub_type_columns().sub_type_columns()
-    assert stc is not None
-    assert stc.sub_types("actor") == ("staff", "trip", "visit")
-
-
-def test_sub_type_columns_columns_for_returns_owned_columns() -> None:
-    """columns_for returns a sub-type's owned columns in declared order."""
-    stc = _sidecar_with_sub_type_columns().sub_type_columns()
-    assert stc is not None
-    assert stc.columns_for("actor", "staff") == (
-        "prop__doctor",
-        "ref_index__doctor",
-        "prop__salary",
-    )
-
-
-def test_sub_type_columns_columns_for_empty_list_is_preserved() -> None:
-    """An all-collection-struct sub-type keeps its key with an empty tuple."""
-    stc = _sidecar_with_sub_type_columns().sub_type_columns()
-    assert stc is not None
-    assert stc.columns_for("actor", "visit") == ()
-
-
-def test_sub_type_columns_unknown_kind_raises_keyerror() -> None:
-    """columns_for on an unregistered kind raises KeyError."""
-    stc = _sidecar_with_sub_type_columns().sub_type_columns()
-    assert stc is not None
-    with pytest.raises(KeyError):
-        stc.columns_for("no_such_kind", "staff")
-
-
-def test_sub_type_columns_unknown_sub_type_raises_keyerror() -> None:
-    """columns_for on an undeclared sub-type raises KeyError."""
-    stc = _sidecar_with_sub_type_columns().sub_type_columns()
-    assert stc is not None
-    with pytest.raises(KeyError):
-        stc.columns_for("actor", "no_such_sub_type")
-
-
-def test_sub_type_columns_present_but_empty_partition_is_not_none() -> None:
-    """A present-but-empty block yields a view (not None), so absence stays distinct."""
-    sidecar = Sidecar.from_raw(_minimal_raw(sub_type_columns={}))
-    stc = sidecar.sub_type_columns()
-    assert isinstance(stc, SubTypeColumns)
-    assert stc.kinds() == ()
-
-
-# ---------------------------------------------------------------------------
 # row_census
 # ---------------------------------------------------------------------------
 
@@ -1172,7 +761,6 @@ _CENSUS: dict[str, object] = {
     "trunk": {
         "table_rows": {"history": 5678, "records__patient": 100},
         "history_series": {"patient": {"status": {"rows": 412, "records": 50}}},
-        "sub_type_rows": {"patient": {"inpatient": 31, "outpatient": 19}},
     }
 }
 
@@ -1182,12 +770,12 @@ def test_row_census_absent_is_none() -> None:
     assert Sidecar.from_raw(_minimal_raw()).row_census is None
 
 
-def test_row_census_parses_all_three_sub_blocks() -> None:
-    """Present census exposes table_rows, history_series and sub_type_rows."""
+def test_row_census_parses_both_sub_blocks() -> None:
+    """A census without sub_type_rows parses, exposing table_rows and
+    history_series."""
     census = Sidecar.from_raw(_minimal_raw(row_census=_CENSUS)).row_census
     assert census is not None
     assert census.table_rows == {"history": 5678, "records__patient": 100}
-    assert census.sub_type_rows == {"patient": {"inpatient": 31, "outpatient": 19}}
     series = census.history_series["patient"]["status"]
     assert (series.rows, series.records) == (412, 50)
 
@@ -1213,14 +801,12 @@ def test_row_census_drops_malformed_counts() -> None:
                     "ward": {"rows": 7, "records": 3},
                 }
             },
-            "sub_type_rows": {"patient": "not-a-split"},
         }
     }
     census = Sidecar.from_raw(_minimal_raw(row_census=malformed)).row_census
     assert census is not None
     assert census.table_rows == {"records__patient": 100}
     assert sorted(census.history_series["patient"]) == ["ward"]
-    assert census.sub_type_rows == {}
 
 
 # ---------------------------------------------------------------------------
@@ -1337,3 +923,72 @@ def test_table_description_parses_verbatim() -> None:
 def test_table_description_absent_is_none() -> None:
     """tables[].description parses as None when absent."""
     assert Sidecar.from_raw(_minimal_raw()).table("history").description is None
+
+
+# ---------------------------------------------------------------------------
+# Membership locator (claim 68) — over the spanning fixture
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def spanning_sidecar(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
+    """The spanning fixture's sidecar, written once for the module."""
+    dest: Path = tmp_path_factory.mktemp("spanning")
+    write_spanning(dest, None)
+    with open_emit(dest) as emit:
+        return emit.sidecar
+
+
+def test_membership_table_finds_a_property_containing_double_underscore(
+    spanning_sidecar: Sidecar,
+) -> None:
+    """membership_table selects courier's holders entry by its entry fields."""
+    table = spanning_sidecar.membership_table("courier", "capacity__holders")
+    assert table.name == "membership__courier__capacity__holders"
+    assert table.category == "membership"
+    assert table.record_kind == "courier"
+    assert table.property == "capacity__holders"
+
+
+def test_membership_table_absent_pair_raises(spanning_sidecar: Sidecar) -> None:
+    """An owner/property pair with no entry raises TableNotFoundError."""
+    with pytest.raises(TableNotFoundError, match=r"\(courier, nope\)"):
+        spanning_sidecar.membership_table("courier", "nope")
+
+
+def test_membership_tables_lists_a_kinds_collections_in_sidecar_order(
+    spanning_sidecar: Sidecar,
+) -> None:
+    """customer's collections are its two roles__* entries, sidecar order."""
+    tables = spanning_sidecar.membership_tables("customer")
+    expected = tuple(
+        t
+        for t in spanning_sidecar.tables()
+        if t.name
+        in {"membership__customer__roles__bound", "membership__customer__roles__output"}
+    )
+    assert tables == expected
+    assert [t.property for t in tables] == ["roles__bound", "roles__output"]
+
+
+def test_membership_tables_empty_for_a_kind_owning_no_collection(
+    spanning_sidecar: Sidecar,
+) -> None:
+    """engine__decision owns no collection."""
+    assert spanning_sidecar.membership_tables("engine__decision") == ()
+
+
+def test_membership_reference_fields_of_the_holders_table(
+    spanning_sidecar: Sidecar,
+) -> None:
+    """The holders table's one reference field is `holder`."""
+    table = spanning_sidecar.membership_table("courier", "capacity__holders")
+    assert membership_reference_fields(table) == ("holder",)
+
+
+def test_membership_reference_fields_of_a_roles_table_is_empty(
+    spanning_sidecar: Sidecar,
+) -> None:
+    """A roles__* table carries no reference field."""
+    table = spanning_sidecar.membership_table("customer", "roles__bound")
+    assert membership_reference_fields(table) == ()

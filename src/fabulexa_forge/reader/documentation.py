@@ -5,7 +5,8 @@ declared-value glosses.
 Permissive verbatim carry: nothing is validated, nothing is inferred, absence
 is silence. One authority answers each declared column — the vendored
 contract's pinned structural-column strings for structural columns (identity /
-presentation / lifecycle names, `ref_index__<name>`, the fixed `history`
+presentation / lifecycle names, `ref_index__<name>` and `ref_kind__<name>`,
+the fixed `history`
 table's columns, the membership family's structural names), the sidecar
 verbatim for every other declared column — never both, never a fallback
 (design doc § The documentation view).
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Mapping
 
 from fabulexa_forge.reader._enum_domains import parse_enum_domains_glossed
-from fabulexa_forge.reader.records_columns import REF_INDEX_PREFIX
+from fabulexa_forge.reader.records_columns import REF_INDEX_PREFIX, REF_KIND_PREFIX
 
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
@@ -56,8 +57,9 @@ class EnumOption:
 #: verbatim (contract/base-format.md), keyed by table family then column
 #: name — the same hardcoding class as the pinned column lists and the
 #: table-category enum in sidecar.py; re-synced on contract re-vendor. Each
-#: entry is (description, unit-or-None). The `ref_index__<name>` entry is a
-#: template key, matched by column-name prefix, not by equality.
+#: entry is (description, unit-or-None). The `ref_index__<name>` and
+#: `ref_kind__<name>` entries are template keys, matched by column-name
+#: prefix, not by equality.
 _STRUCTURAL_COLUMN_DOCS: Mapping[str, Mapping[str, tuple[str, str | None]]] = {
     "history": {
         "fork_path": (
@@ -123,6 +125,23 @@ _STRUCTURAL_COLUMN_DOCS: Mapping[str, Mapping[str, tuple[str, str | None]]] = {
             "direct positional key for creation order.",
             None,
         ),
+        "origin": (
+            "Id of the origin entry that made the row: a key of "
+            "types[<kind>].origins, or engine on an engine kind's row. "
+            "Opaque; constant for the row.",
+            None,
+        ),
+        "origin_number": (
+            "The row's number within its cause, from 0, not dense; NULL for a "
+            "listed row or a record the engine declared by name. Constant for "
+            "the row.",
+            None,
+        ),
+        "ref_kind__<name>": (
+            "Kind of the record referenced by the sibling prop__<name> column, "
+            "one of its references_kinds; NULL together with it.",
+            None,
+        ),
         "ref_index__<name>": (
             "Creation-order index of the record referenced by the sibling "
             "prop__<name> column, resolved at the emitted slice; NULL "
@@ -137,7 +156,7 @@ _STRUCTURAL_COLUMN_DOCS: Mapping[str, Mapping[str, tuple[str, str | None]]] = {
         ),
         "record_id": (
             "Id of the record that owns the collection; its kind is the "
-            "table name's <K> segment.",
+            "table entry's record_kind.",
             None,
         ),
         "joined_sim_time": (
@@ -148,6 +167,13 @@ _STRUCTURAL_COLUMN_DOCS: Mapping[str, Mapping[str, tuple[str, str | None]]] = {
             "Simulation time the element left the collection; NULL while "
             "still present at the slice boundary.",
             "ns",
+        ),
+        "join_index": (
+            "Dense 0-based position of this row among the rows of its owning "
+            "record's collection on this branch, in join order: by join "
+            "instant, then by position in the collection the engine left at "
+            "that instant. The same at every slice of the branch.",
+            None,
         ),
     },
 }
@@ -173,8 +199,9 @@ def _pinned_family_for_category(category: str) -> str | None:
 def _structural_lookup_key(family: str, column_name: str) -> tuple[str, str | None]:
     """The pinned block's lookup key for a column, and its `<name>` binding.
 
-    A `ref_index__<name>` records column keys on the template literal
-    `ref_index__<name>` and binds `<name>` from its own name suffix; every
+    A `ref_index__<name>` or `ref_kind__<name>` records column keys on its
+    template literal (`ref_index__<name>` / `ref_kind__<name>`) and binds
+    `<name>` from its own name suffix; every
     other column keys and binds by its own name (a no-op bind when the
     pinned string carries no `<name>`).
 
@@ -186,8 +213,10 @@ def _structural_lookup_key(family: str, column_name: str) -> tuple[str, str | No
     Returns:
         (lookup_key, name_binding).
     """
-    if family == "records" and column_name.startswith(REF_INDEX_PREFIX):
-        return "ref_index__<name>", column_name[len(REF_INDEX_PREFIX) :]
+    if family == "records":
+        for prefix in (REF_INDEX_PREFIX, REF_KIND_PREFIX):
+            if column_name.startswith(prefix):
+                return f"{prefix}<name>", column_name[len(prefix) :]
     return column_name, None
 
 
@@ -288,6 +317,26 @@ class Documentation:
         """
         return self._sidecar.table(table_name).description
 
+    def table_entry(self, table_name: str) -> TableSpec:
+        """One declared table's sidecar entry, verbatim.
+
+        The companion reads a table's family from `category` ("records",
+        "membership" or "fixed"; under the supported base format version
+        the one fixed table is `history`) and a records table's kind from
+        `record_kind`. Read from the sidecar entry, never from the table
+        name.
+
+        Args:
+            table_name: A table the sidecar declares.
+
+        Returns:
+            The entry, as `Sidecar.table(table_name)` returns it.
+
+        Raises:
+            TableNotFoundError: table_name is not declared by the sidecar.
+        """
+        return self._sidecar.table(table_name)
+
     def column_doc(self, table_name: str, column_name: str) -> ColumnDoc | None:
         """Resolve one declared column's documentation.
 
@@ -324,7 +373,8 @@ class Documentation:
         Membership and order equal the typed values-only enum_domains
         surface — one parse floor shared by both views (a malformed value
         object drops whole from both; a mis-shaped gloss parses as
-        gloss-absent). A sub-typed kind's discriminator is `<kind>_type`.
+        gloss-absent). A lifecycle state's gloss is `enum_options(type, "state__<L>")` —
+        the state column is an ordinary closed-domain column.
 
         Args:
             kind: A kind with an enum_domains entry.

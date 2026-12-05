@@ -36,14 +36,12 @@ def sidecar(tmp_path: Path) -> "Sidecar":
 
 def _record(
     kind: str = "patient",
-    sub_types: tuple[str, ...] = (),
     properties: tuple[str, ...] | None = (),
     record_ids: frozenset[str] | None = None,
     identity: tuple[str, ...] | None = None,
 ) -> RecordAtomSelection:
     return RecordAtomSelection(
         kind=kind,
-        sub_types=sub_types,
         properties=properties,
         record_ids=record_ids,
         identity=identity,
@@ -52,14 +50,12 @@ def _record(
 
 def _membership(
     owner_kind: str = "patient",
-    owner_sub_types: tuple[str, ...] = (),
     property_name: str = "team",
     fields: tuple[str, ...] | None = (),
     owner_record_ids: frozenset[str] | None = None,
 ) -> MembershipAtomSelection:
     return MembershipAtomSelection(
         owner_kind=owner_kind,
-        owner_sub_types=owner_sub_types,
         property_name=property_name,
         fields=fields,
         owner_record_ids=owner_record_ids,
@@ -99,54 +95,6 @@ def test_record_kind_resolvable_negative(sidecar: "Sidecar") -> None:
 
 
 # ---------------------------------------------------------------------------
-# SubTypesDeclared (record side) — all three message variants
-# ---------------------------------------------------------------------------
-
-
-def test_sub_types_declared_positive(sidecar: "Sidecar") -> None:
-    resolve_selection(
-        sidecar,
-        PlaybackSelection(
-            records=(_record("patient", sub_types=("doctor",)),), memberships=()
-        ),
-    )
-
-
-def test_sub_types_declared_unknown_value(sidecar: "Sidecar") -> None:
-    with pytest.raises(
-        PlaybackError, match="kind 'patient' declares no sub-type 'orderly'"
-    ):
-        resolve_selection(
-            sidecar,
-            PlaybackSelection(
-                records=(_record("patient", sub_types=("orderly",)),), memberships=()
-            ),
-        )
-
-
-def test_sub_types_declared_not_sub_typed(sidecar: "Sidecar") -> None:
-    with pytest.raises(PlaybackError, match="kind 'widget' is not sub-typed"):
-        resolve_selection(
-            sidecar,
-            PlaybackSelection(
-                records=(_record("widget", sub_types=("x",)),), memberships=()
-            ),
-        )
-
-
-def test_sub_types_declared_undeclared_discriminator_column(sidecar: "Sidecar") -> None:
-    with pytest.raises(
-        PlaybackError, match="kind 'drifted_patient' lacks its discriminator"
-    ):
-        resolve_selection(
-            sidecar,
-            PlaybackSelection(
-                records=(_record("drifted_patient", sub_types=("a",)),), memberships=()
-            ),
-        )
-
-
-# ---------------------------------------------------------------------------
 # PropertiesResolvable
 # ---------------------------------------------------------------------------
 
@@ -171,19 +119,8 @@ def test_properties_resolvable_negative(sidecar: "Sidecar") -> None:
 
 
 # ---------------------------------------------------------------------------
-# PropertiesNotSliceOnly — the exempt discriminator remains selectable
+# PropertiesNotSliceOnly
 # ---------------------------------------------------------------------------
-
-
-def test_properties_not_slice_only_exempt_discriminator_selectable(
-    sidecar: "Sidecar",
-) -> None:
-    resolve_selection(
-        sidecar,
-        PlaybackSelection(
-            records=(_record("patient", properties=("patient_type",)),), memberships=()
-        ),
-    )
 
 
 def test_properties_not_slice_only_negative(sidecar: "Sidecar") -> None:
@@ -215,70 +152,6 @@ def test_membership_resolvable_negative(sidecar: "Sidecar") -> None:
             sidecar,
             PlaybackSelection(
                 records=(), memberships=(_membership(property_name="ghost"),)
-            ),
-        )
-
-
-# ---------------------------------------------------------------------------
-# OwnerSubTypesDeclared — all three message variants
-# ---------------------------------------------------------------------------
-
-
-def test_owner_sub_types_declared_positive(sidecar: "Sidecar") -> None:
-    resolve_selection(
-        sidecar,
-        PlaybackSelection(
-            records=(), memberships=(_membership(owner_sub_types=("doctor",)),)
-        ),
-    )
-
-
-def test_owner_sub_types_declared_unknown_value(sidecar: "Sidecar") -> None:
-    with pytest.raises(
-        PlaybackError, match="kind 'patient' declares no sub-type 'orderly'"
-    ):
-        resolve_selection(
-            sidecar,
-            PlaybackSelection(
-                records=(), memberships=(_membership(owner_sub_types=("orderly",)),)
-            ),
-        )
-
-
-def test_owner_sub_types_declared_not_sub_typed(sidecar: "Sidecar") -> None:
-    with pytest.raises(PlaybackError, match="kind 'widget' is not sub-typed"):
-        resolve_selection(
-            sidecar,
-            PlaybackSelection(
-                records=(),
-                memberships=(
-                    _membership(
-                        owner_kind="widget",
-                        property_name="tags",
-                        owner_sub_types=("x",),
-                    ),
-                ),
-            ),
-        )
-
-
-def test_owner_sub_types_declared_undeclared_discriminator_column(
-    sidecar: "Sidecar",
-) -> None:
-    with pytest.raises(
-        PlaybackError, match="kind 'drifted_patient' lacks its discriminator"
-    ):
-        resolve_selection(
-            sidecar,
-            PlaybackSelection(
-                records=(),
-                memberships=(
-                    _membership(
-                        owner_kind="drifted_patient",
-                        property_name="team",
-                        owner_sub_types=("a",),
-                    ),
-                ),
             ),
         )
 
@@ -558,7 +431,7 @@ def test_properties_none_resolves_full_selectable_set_in_declaration_order(
             records=(_record("patient", properties=None),), memberships=()
         ),
     )
-    assert resolved.records[0].properties == ("patient_type", "name", "status")
+    assert resolved.records[0].properties == ("name", "status")
     assert "notes" not in resolved.records[0].properties
 
 

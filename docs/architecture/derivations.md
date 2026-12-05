@@ -4,21 +4,21 @@
 [`derivations/`](../../src/fabulexa_forge/derivations/)
 (`versioned_intervals.py`, `reference_resolution.py`, `row_state_events.py`,
 `membership_events.py`, `state_at.py`, `membership_state_at.py`,
-`record_index.py`, `presentation_key.py`, `truncated_tape.py`, `guard.py`),
+`record_index.py`, `presentation_key.py`, `recorded_trail.py`, `truncated_tape.py`,
+`properties.py` — the as-of builders, `guard.py`),
 [`tests/derivations/`](../../tests/derivations/).
-Public API: `VERSIONED_INTERVAL_COLUMNS`,
-`build_versioned_intervals_sql`, `REFERENCE_RESOLUTION_COLUMNS`,
-`build_reference_path_sql`, `build_membership_edge_sql`, `ROW_STATE_EVENT_COLUMNS`,
-`build_row_state_events_sql`, `EVENT_CLASS_CREATE` / `EVENT_CLASS_UPDATE` /
-`EVENT_CLASS_DELETE`, `MEMBERSHIP_EVENT_COLUMNS`, `EVENT_CLASS_JOIN` /
-`EVENT_CLASS_LEAVE`, `resolve_membership_columns`, `build_membership_events_sql`,
-`STATE_AT_COLUMNS`, `build_state_at_sql`, `build_state_at_end_sql`,
+Public API (`derivations/__init__.py` `__all__`): `require_single_branch`,
+`VERSIONED_INTERVAL_COLUMNS`, `build_versioned_intervals_sql`,
+`REFERENCE_RESOLUTION_COLUMNS`, `build_reference_path_sql`,
+`build_membership_edge_sql`, `ROW_STATE_EVENT_COLUMNS`, `EVENT_CLASS_CREATE` /
+`EVENT_CLASS_UPDATE` / `EVENT_CLASS_DELETE`, `build_row_state_events_sql`,
+`MEMBERSHIP_EVENT_COLUMNS`, `EVENT_CLASS_JOIN` / `EVENT_CLASS_LEAVE`,
+`resolve_membership_columns`, `build_membership_events_sql`,
 `MEMBERSHIP_STATE_AT_COLUMNS`, `build_membership_state_at_sql`,
-`RECORD_INDEX_COLUMNS`, `build_record_index_at_sql`,
-`build_record_index_at_end_sql`, `PRESENTATION_KEY_COLUMNS`,
-`build_presentation_key_at_sql`, `build_presentation_key_at_end_sql`,
-`build_truncated_history_sql`, `build_truncated_membership_sql`,
-`build_truncated_records_sql`, `build_truncated_sidecar`, `require_single_branch`.
+`RECORDED_TRAIL_COLUMNS`, `build_recorded_trail_at_sql`,
+`build_recorded_trail_end_sql`, `TruncatedTape`, `open_truncated_tape`. The other residents' entry points — state-at, record-index,
+presentation-key, the reference graph and path functions, and the truncated-tape
+relation builders and sidecar view — are imported from their own modules.
 
 The interpretive layer between the base reader and the exporter modes. The reader
 is faithful — it makes no reshaping choices. A derivation makes the *shared*
@@ -27,7 +27,7 @@ reference resolution, point-in-time replay), so each mode composes a derivation
 rather than re-deriving the answer. Every derivation is a pure SQL fold whose
 output values each trace to reader-visible base values; the mode materializes the
 SQL through the reader's query surfaces, wraps it in a representation step, and
-dispatches to a writer. The layer holds eight residents: `history` →
+dispatches to a writer. The layer holds nine residents: `history` →
 versioned-intervals, the reference-resolution pair (reference-path and
 membership-edge), `history` → row-state-events (the per-record `c`/`u`/`d`
 change-event stream the streaming exporter replays and the source exporter's
@@ -41,7 +41,10 @@ join relation a mode `LEFT JOIN`s to resolve integer surrogate keys, with the sa
 horizoned / end-of-tape entry-point split), and `records__<kind>` →
 presentation-key (record-index's exact sibling — the `record_id` →
 `presentation_id` join relation the key-election surface resolves elected
-identities through, same entry-point split). Alongside the folds it carries the
+identities through, same entry-point split), and `history` + `records__<kind>` →
+recorded-trail (the `record_id` → last recorded content change join relation behind
+source's `updated_at` and the truncated records presenter's
+`last_mutation_sim_time`, same entry-point split). Alongside the folds it carries the
 **truncated-tape surface** —
 three relation presenters and a sidecar view that render the emit sliced at T
 for a mode to compile over. The playback seam composes state-at,
@@ -60,6 +63,7 @@ derivations   — interpretive shared folds (this layer)
   │              membership → membership-state-at (one row per interval containing a horizon)
   │              records → record-index            (record_id → record_index, for a mode to LEFT JOIN)
   │              records → presentation-key        (record_id → presentation_id, its exact sibling)
+  │              history + records → recorded-trail (record_id → last recorded content change)
   │              truncated-tape presenters        (base tables rendered sliced at T, for a mode to compile over)
   │   owns:      the temporal-honesty contract and the single-branch guard
   ▼
@@ -104,7 +108,13 @@ Every derivation — the resident and any future one — obeys six rules:
    order), or a `NULL` with exactly one declared meaning. Nothing is invented.
 5. **Determinism.** Same emit + same parameters + same code version → an identical
    relation. A fold — a relation read in its own right — declares its own `ORDER BY`
-   and is identical under it. A **join relation** — reference-resolution,
+   and is identical under it. The row-state-events, membership-events and state-at
+   builders take a required keyword `ordered`: `True` returns the statement with its
+   declared `ORDER BY`; `False` returns the same statement without its trailing
+   `ORDER BY`, for a caller that states the order at its own outermost `SELECT` — the
+   streaming engine's per-stream query and seek snapshot, so a stream is sorted once
+   ([`streaming.md`](streaming.md) § Bounded reading). Every other caller passes
+   `True`. The columns, rows and cardinality are the same either way. A **join relation** — reference-resolution,
    record-index — is deterministic as a set and declares no `ORDER BY`: a consumer
    `LEFT JOIN`s it rather than reading it ordered, and the reading mode's own order
    governs the result.
@@ -119,10 +129,65 @@ Every derivation — the resident and any future one — obeys six rules:
 Derivations are single-branch at this stage: each takes the sole branch's
 `fork_path` from `require_single_branch` and filters every base read to it.
 
+### The as-of rule
+
+Every reconstruction of a past records row — state-at (both entry points), the
+truncated records presenter, row-state-events' tracked after-image and the
+versioned-intervals derivation — reads a tracked property's value at an instant by one
+rule. For a record *r*, a tracked property *p* and an instant *T* (inclusive or
+exclusive per the reader's bound), the **as-of value** is the `value` of the latest
+`history` row for `(fork_path, kind, r, p)` at or before *T*:
+
+| Condition | As-of value |
+|---|---|
+| One latest row | its `value`, `NULL` included — `NULL` is carried as `NULL`, never replaced by an earlier row's value |
+| Several rows tied at the latest instant, at least one non-`NULL` | the least non-`NULL` value in `VARCHAR` order |
+| Several rows tied at the latest instant, all `NULL` | `NULL` |
+| No row at or before *T* | `NULL` (the record did not exist yet, or has no row for *p*) |
+
+The answer is a function of the `history` row multiset: row order in the emit never
+changes it. A conformant emit never ties (a series strictly increases in `sim_time`)
+and never writes `NULL` after creation, so there the rule reduces to "the latest row's
+value"; the tie and `NULL` cases are what keep every reconstruction total and in
+agreement on a corrupted emit — `duplicate_rows` or `null_cells` on `history`, the
+corrupt-then-export teaching path.
+
+Two builders in [`properties.py`](../../src/fabulexa_forge/derivations/properties.py)
+realize the rule, one per probe shape:
+
+- **One probe per record** — `build_history_asof_join`, behind both state-at entry
+  points and the truncated records presenter: a rank of the record's rows by
+  `sim_time` descending, then value ascending with `NULL` last, taking the first.
+- **One probe per row** — `build_tracked_carry_sql`, the window carry behind
+  row-state-events' tracked after-image and the versioned-intervals derivation: the
+  kind's `history` rows for the carried properties are interleaved with the probe rows
+  per `record_id` and ordered by time, a `history` row sorting before a probe at the
+  same instant (the inclusive bound) and tied `history` rows sorting so the carried
+  value is the least; each value is carried wrapped, so a `NULL` value is a real carry.
+  It emits exactly one row per probe row, and is one sort however many properties it
+  carries, so its memory grows with neither the probe count per record nor the
+  property count.
+
+**Bounds.** State-at's horizon is exclusive (strictly before *H*, the half-open window
+arithmetic); the truncated presenter, row-state-events and versioned-intervals read
+inclusively (at or before the instant). Sim time is integer nanoseconds, so state-at at
+*H* = *t* + 1 reads exactly the rows an inclusive reader reads at *t*. At that pairing,
+on any emit, for every record, tracked property and instant *t*:
+
+| Pair of readers | Agree on |
+|---|---|
+| state-at at horizon *t* + 1 and the truncated records presenter at *t* | the projected `prop__<p>` (and an any-kind pair's split) of every record both relations contain |
+| the version starting at *s* and the truncated presenter at *s* | `prop__<p>` for every projected tracked *p* |
+| a record's last version and state-at's end-of-tape entry point | `prop__<p>` for every projected tracked *p* |
+| row-state-events' after-image on a `c` or `u` event at *s* and the version starting at *s*, the stream's projection and change scope both the versioned properties | `prop__<p>` (a `d` event's after-image is `NULL` by definition and outside the pairing) |
+
+The agreement is exercised on a deliberately tied emit, built in both insertion orders,
+in [`tests/derivations/test_as_of_rule.py`](../../tests/derivations/test_as_of_rule.py).
+
 ### The versioned-intervals derivation
 
 `build_versioned_intervals_sql(sidecar, fork_path, kind, tracked_properties,
-discriminator_filter)` produces one row per `(record_id, version)` interval for a
+records_filter)` produces one row per `(record_id, version)` interval for a
 kind over a set of history-tracked properties, optionally restricted to the
 records the predicate selects. Canonical columns are `VERSIONED_INTERVAL_COLUMNS` —
 `record_id`, `version_start`, `version_end` (raw ns; `version_end` is `NULL` on a
@@ -135,19 +200,26 @@ Version boundaries are the union of the tracked properties' change points,
 **set-deduplicated on `(record_id, sim_time)`**: two tracked properties that change
 at the same `sim_time` for a record contribute one boundary, not two. `version_end`
 is `LEAD(sim_time) OVER (PARTITION BY record_id ORDER BY sim_time)`. Each `prop__<p>`
-is that property's **most-recent `history.value` at or before `version_start`** — a
-correlated as-of lookback (`sim_time <= version_start`, `ORDER BY sim_time DESC LIMIT
-1`), codec `VARCHAR`. A `prop__<p>` is `NULL` when no history row precedes the
-boundary (the property's first write postdates the version start); this is
-indistinguishable from a `history.value` that is itself `NULL` (codec passthrough),
-both rendering `NULL`.
+is that property's **as-of value at `version_start`**, inclusive (§ The as-of rule),
+read through the shared window carry with the version starts as probes; codec
+`VARCHAR`. A `prop__<p>` is `NULL` when no history row precedes the boundary (the
+property's first write postdates the version start); this is indistinguishable from a
+`history.value` that is itself `NULL` (carried as `NULL`), both rendering `NULL`.
+
+The relation is one row per `(record_id, version_start)` whatever the emit holds: a
+duplicated `history` row adds no boundary (the set-deduplication), a duplicated
+records row only feeds the restriction's semi-join, and the carry adds no row. A
+duplicated records row is not deduplicated downstream of the derivation: state-at, the
+truncated presenter and row-state-events' `c` event each repeat the record, and the
+dimensional type-2 table repeats each of its versions through its static-column join —
+the injected duplicate, carried.
 
 One fold serves two consumers:
 
-| Tracked-property count | Version boundaries | Consumer |
+| Consumer | Tracked properties passed | Version boundaries |
 |---|---|---|
-| Exactly one | that property's change points | the dimensional `history_interval` grain |
-| More than one | the deduplicated union of all tracked properties' change points | the dimensional SCD-2 wide reconstruction |
+| the dimensional `history_interval` grain | exactly one — the grain's property | that property's change points |
+| the dimensional SCD-2 wide reconstruction | the tracked properties the type-2 table projects — one or more, never the kind's whole tracked set ([`dimensional.md`](dimensional.md) § SCD-2 wide reconstruction) | the deduplicated union of those properties' change points |
 
 The two cases are one fold because `sim_time` strictly increases within a
 `(fork_path, kind, record_id, property)` series, so for a single property "every
@@ -167,8 +239,9 @@ columns — static values, per-source-type casts, and provenance enrichment are
 mode-side representation (see [`dimensional.md`](dimensional.md)). `tracked_properties`
 is non-empty; the empty set is not a valid call. A record with no history row for any
 tracked property contributes no boundary and is absent from the relation — no
-creation-time version is synthesized. The restriction is a semi-join on the reader's
-records relation, which owns the predicate rendering
+creation-time version is synthesized. The restriction, `records_filter` (the
+dimensional `source.filter`; an empty mapping restricts nothing), is a semi-join on
+the reader's records relation, which owns the predicate rendering
 ([`row-predicates.md`](row-predicates.md)); this fold passes the predicate through
 untouched and renders no condition of its own. Behavioral cases are exercised in
 [`tests/derivations/test_versioned_intervals.py`](../../tests/derivations/test_versioned_intervals.py).
@@ -193,7 +266,8 @@ selection (see [`streaming.md`](streaming.md) § Events are the facts). Canonica
 columns are `ROW_STATE_EVENT_COLUMNS` — `record_id`, `event_sim_time` (raw ns),
 `event_class`, `op` — followed by `presentation_id` when the kind carries it and one
 `prop__<p>` after-image column per projected property, in the kind's sidecar
-column-declaration order. Rows are ordered `(event_sim_time, event_class, record_id)`.
+column-declaration order — an any-kind reference's `prop__<p>` followed by its
+`ref_kind__<p>` (below). Rows are ordered `(event_sim_time, event_class, record_id)`.
 It reads `history` (filtered to the kind and each scope's history-tracked subset) and
 `records__<kind>` (lifecycle spine, current values, column order). It is distinct from
 versioned-intervals: it anchors a genesis event on `created_sim_time`, carries type-1
@@ -220,15 +294,33 @@ event's `sim_time = t`, every column cast to codec `VARCHAR` so the whole map is
 - **identity** — `record_id`, and `presentation_id` when the kind carries it (the
   base-format optional slot immediately after `record_id`), cast to codec `VARCHAR` (a
   `BIGINT` `presentation_id` is cast, not assumed already-string).
-- **selected type-2 property** — the most-recent `history.value` at or before `t`, an
-  **inclusive** `sim_time ≤ t` as-of lookback (codec `VARCHAR`; `NULL` when no row is at
-  or before), the same `<= version_start` rule as versioned-intervals.
+- **selected type-2 property** — its as-of value at `t`, inclusive (§ The as-of rule;
+  codec `VARCHAR`; `NULL` when no row is at or before), the same rule versioned-intervals
+  reads at `version_start`.
 - **selected type-1 property** — the record's **current** `records__<kind>.prop__<p>`
   value cast to codec `VARCHAR`, temporally constant — the declared temporal-honesty
   exception.
 
-On a `d` row every after-image column (`presentation_id` and each `prop__<p>`) projects
-`NULL`: a canonical after-only delete, the terminal state already delivered by the
+**Any-kind references.** A selected property whose sidecar entry carries
+`references_kind_column` is carried as two adjacent columns, `prop__<p>` then
+`ref_kind__<p>`. Beside an untracked sibling both are the records pair verbatim;
+beside a tracked one the as-of history value `<kind>:<id>` is split at its first
+colon — the id after it into `prop__<p>`, the kind before it into `ref_kind__<p>` —
+and a `NULL` value or one with no colon gives `NULL` in both (the split is total, as
+every tracked cast is). The kind column adds no event: the split reads the one value
+the property's lookback already selects. This is the truncated records presenter's
+rule (§ The truncated-tape surface), so every relation that reconstructs a records
+row agrees on it. A fixed reference is one column, the id.
+
+**The tracked after-image is one window pass.** Every tracked after-image column comes
+from the shared window carry (`build_tracked_carry_sql`, § The as-of rule) with the
+event rows as probes — one sort, however many tracked columns are selected, so the
+fold's memory does not grow with the after-image's width. The carry is total and
+write-order independent: `NULL` is carried as `NULL`, and same-instant ties resolve to
+the least value, a non-`NULL` value beating `NULL`.
+
+On a `d` row every after-image column (`presentation_id` and each `prop__<p>` and
+`ref_kind__<p>`) projects `NULL`: a canonical after-only delete, the terminal state already delivered by the
 preceding `c`/`u`. The after-image keys are the fold's output column names verbatim —
 `record_id`, `presentation_id`, and `prop__<name>` per selected property (the same
 `prop__` prefix the base table uses), so a property selected by its bare config name
@@ -265,7 +357,8 @@ cases are exercised in
 
 **One column-order producer.** The after-image column order — `record_id`, then
 `presentation_id` when the kind carries a surrogate, then each projected `prop__<p>` in
-sidecar column-declaration order — is produced by the single function
+sidecar column-declaration order, an any-kind one followed by its `ref_kind__<p>` — is
+produced by the single function
 `resolve_stream_columns(sidecar, kind, properties)`. It takes a sidecar, a bare kind,
 and a property set (the projection scope — `change_scope` plays no part in column
 order) and imports no config, so every consumer of that order calls it: the fold's
@@ -273,8 +366,10 @@ SELECT ordering, the streaming engine's after-image keying, and the Debezium
 value-schema builder — the latter two once per declared stream (see
 [`streaming.md`](streaming.md)). The fold — itself a derivation-layer module that
 imports no config — calls it directly; the engine and the schema builder destructure
-their stream declaration at the call site. One producer, three callers, pinned by a
-test: a single producer is what keeps the after-image key order and the fold's SELECT
+their stream declaration at the call site. Every consumer therefore receives the
+kind column in the fold relation, whether or not it presents it (streaming skips it —
+[`streaming.md`](streaming.md) § Output names and `rename`). One producer, three
+callers, pinned by a test: a single producer is what keeps the after-image key order and the fold's SELECT
 order identical by construction, so a kind whose sidecar interleaves history-tracked
 and current properties cannot mis-pair after-image keys with their values. The engine's
 fold-row column list is `ROW_STATE_EVENT_COLUMNS` plus this list past `record_id`.
@@ -291,8 +386,18 @@ selected element-schema field, in element-schema declaration order. Rows are ord
 `(event_sim_time, event_class, record_id, <selected-field columns>)`. It reads only the
 one membership table (filtered to `fork_path`) and the sidecar — never `history` or the
 records spine, the distinguishing source from row-state-events. The membership table is
-discovered through the sidecar (`category == "membership"`, owner kind, property), never
-hard-coded.
+the entry the reader's membership locator returns,
+`Sidecar.membership_table(owner_kind, property_name)` (selecting on the entry's
+`category`, `record_kind` and `property` — [`reader.md`](reader.md) § The sidecar
+drives all discovery); its name is never composed. An absent pair raises
+`TableNotFoundError` naming the `(owner, property)` pair. Membership-state-at, the
+truncated membership presenter and the reader's own membership relation locate their
+table the same way.
+
+The output carries no `join_index`. The fold's order is total over the projected
+values — two rows tied on every ordered column are identical in every projected column
+— so the relation is deterministic without it; the junction render and the dimensional
+membership grain present `join_index` where an author reads it.
 
 **Interval → events (the unpivot).** Each membership interval row contributes one or two
 events:
@@ -351,7 +456,7 @@ This `ORDER BY` *extends* the engine's
 `(event_sim_time, event_class, source_identity, owner_record_id)` merge-key prefix with the
 field-value tail, so the cross-source k-way merge — keyed only on the prefix — receives each
 fold's rows already in canonical order and never compares a field value across folds (see
-[`streaming.md`](streaming.md) § Cross-source merge and global `seq`). Behavioral cases are
+[`streaming.md`](streaming.md) § Cross-stream merge and global `seq`). Behavioral cases are
 exercised in
 [`tests/derivations/test_membership_events.py`](../../tests/derivations/test_membership_events.py).
 
@@ -381,11 +486,14 @@ table raises `TableNotFoundError`.
 Canonical columns are `STATE_AT_COLUMNS` — `record_id`, `presentation_id` when the
 kind carries it, `created_sim_time`, `active`, `deactivated_at` (both
 horizon-rendered, raw ns) — followed by one `prop__<p>` per selected property in
-sidecar column-declaration order: a history-tracked property as its most-recent
-`history.value` strictly before the horizon (codec `VARCHAR`; `NULL` when none),
+sidecar column-declaration order: a history-tracked property as its as-of value
+strictly before the horizon (§ The as-of rule; codec `VARCHAR`; `NULL` when none),
 an untracked property as its current records value (the declared
 temporally-constant exception every other derivation and mode representation
-shares). The `history_tracked` partition applies the `is True` convention. The
+shares). An any-kind reference is followed by its `ref_kind__<p>`, split from a
+tracked as-of value or read verbatim beside an untracked one, exactly as in
+row-state-events (§ The row-state-events derivation). The `history_tracked`
+partition applies the `is True` convention. The
 relation's event-time key is the constant horizon: every value derives from base
 state strictly earlier than it, so the fold is temporally honest by the same test
 as every other resident. Declared order: `(created_sim_time, record_id)`. Reads
@@ -400,7 +508,7 @@ kind, properties)` is the resident's second entry point: the same canonical
 `STATE_AT_COLUMNS` relation and declared ORDER BY as the horizoned builder,
 reconstructed with no horizon — no `created_sim_time` row filter (every record
 of the kind), `active` / `deactivated_at` from the spine verbatim, each tracked
-property at its latest recorded `history` value, constant properties at their
+property at its as-of value over every `history` row, constant properties at their
 current records value. "The tape's end" is **structural**: the SQL carries no
 horizon parameter and no horizon predicate, so composing this relation over
 truncated base relations bounds it at the truncation position with no horizon
@@ -413,6 +521,32 @@ horizon cleared against `history` alone is wrong, rendering a later-deactivated
 record active, because a deactivation is a spine fact, not a `history` row. The
 horizoned builder's signature is untouched; `build_state_at_end_sql` raises the
 same cause-based errors (`TableNotFoundError`, `ExportError`).
+
+### The recorded-trail derivation
+
+`build_recorded_trail_at_sql(fork_path, kind, at_sim_time)` answers, per record of the
+kind created at or before an inclusive position T, its **recorded trail**: the
+greatest of `created_sim_time`, its latest `history` instant at or before T over every
+tracked column of the kind, and `deactivated_at` when at or before T — the last
+*recorded* content change, computable at every T. Canonical columns are
+`RECORDED_TRAIL_COLUMNS` — `record_id`, `recorded_trail`. It is a join relation (no
+`ORDER BY`) and **one row per `record_id` on any emit**: each component is the greatest
+over the record's rows, so joining it onto a records-grain relation never multiplies
+rows even on a row-duplicated emit, and on a conformant emit it is the per-row value.
+Membership activity is not a component: a membership interval is its own fact on its
+own tables. `build_recorded_trail_end_sql(fork_path, kind)` is the structural
+end-of-tape entry point, grouped the same way.
+
+The two entry points bind their tables in opposite ways because they are composed in
+opposite places. The end-of-tape entry point reads `records__<kind>` and `history` by
+bare name, so composed under the truncated tape's shadow wrap it is the trail at the
+truncation — source's `updated_at` composes it for both the full export and every
+window ([`source.md`](source.md) § The `state` render). The horizoned entry point is the
+one the truncated records presenter composes *inside* its own `records__<kind>`
+relation, so it reads `main."records__<kind>"` and `main."history"` schema-qualified
+and bounds both by its own inclusive T; a bare-name read there would bind the
+presenter's own relation and form a cycle. Behavioral cases are exercised in
+[`tests/derivations/test_recorded_trail.py`](../../tests/derivations/test_recorded_trail.py).
 
 ### The membership-state-at derivation
 
@@ -444,19 +578,47 @@ exercised in
 
 ### The reference-resolution derivations
 
+**The reference graph.** References resolve over a graph of `ReferenceHop`s
+([`reference_resolution.py`](../../src/fabulexa_forge/derivations/reference_resolution.py)):
+a hop is a source kind, a `prop__<name>` column, the one target kind it lands on, and —
+for an any-kind reference — the row's kind column `ref_kind__<name>`, whose value must
+equal the target kind for the hop to resolve. `build_reference_graph(sidecar)` builds
+it from declared column attributes alone, never data: one hop per `references` column,
+one per kind in an any-kind column's `references_kinds` (none for an empty list), in
+sidecar column order and, within one any-kind column, `references_kinds` order.
+`find_reference_paths(from_kind, to_kind, graph)` returns every non-cyclic hop sequence
+(a kind visited at most once per path) in breadth-first order — the zero-hop path for
+equal kinds, none when no path exists. `resolve_path_hint` turns an author hint into
+hops, validating each entry against the sidecar; an object entry is typed by shape
+(`HopHint`, a `column` and a `kind`), since the layer never imports config — the
+config's `PathHop` satisfies it without conversion. The hint grammar is the
+dimensional mode's ([`dimensional.md`](dimensional.md) § Foreign keys).
+
+`column_target_kinds(sidecar, table_name, column_name)` answers the same declaration
+for any referencing column — its **declared targets**, in declared order: `(k,)` for a
+`prop__` with `references: k`, the `references_kinds` list (possibly empty) for an
+any-kind `prop__`, and for a membership `member__<f>__id` its `member__<f>__kind`
+sibling's `references_kinds`; `None` for a column that references nothing. It reads
+sidecar attributes alone, never which tables exist or data — every declared target has
+a records table by contract, so no "target absent" outcome exists. The source and base
+modes resolve every referencing column's rendered surface over this answer
+([`key-election.md`](key-election.md) § Referencing columns over declared targets).
+
 Two functions resolve an anchor record to a related value, each returning
 `REFERENCE_RESOLUTION_COLUMNS` — `(record_id, resolved)` — that a mode `LEFT JOIN`s
 on `record_id`:
 
 | Function | Resolves | `resolved` is |
 |---|---|---|
-| `build_reference_path_sql(sidecar, fork_path, anchor_kind, hop_columns, terminal_projection)` | an ordered chain of `references`-annotated `prop__` hop columns from an anchor kind to a terminal record | the terminal `record_id` (FK use) or a terminal `prop__<property>` (lookup use) |
-| `build_membership_edge_sql(sidecar, fork_path, owner_kind, property_name, member_field, member_kind, where_predicate)` | a membership table for an owner kind, narrowed by a `where` over `elem__` columns and by member kind | the bound `member__<field>__id` |
+| `build_reference_path_sql(fork_path, anchor_kind, hops, terminal_projection)` | an ordered chain of hops from an anchor kind to a terminal record; each hop a `LEFT JOIN` on the target's `record_id` and, for an any-kind hop, on the previous row's kind column equalling the hop's target kind | the terminal `record_id` (FK use) or a terminal `prop__<property>` (lookup use) |
+| `build_membership_edge_sql(fork_path, membership, member_field, member_kind, where_predicate)` | a located membership table entry (the mode locates it by `record_kind` and `property`, never by name), narrowed by a `where` over `elem__` columns and by member kind | the bound `member__<field>__id` |
 
-The two differ in cardinality. **reference-path is fan-out-free** — every hop is
-keyed on `record_id`, unique within a records table per branch, so there is at most
-one `resolved` per anchor `record_id`; the empty `hop_columns` is the zero-hop self
-case (terminal = anchor record). **membership-edge is not** — it yields one row per
+Each hop carries its column and kind column, so neither builder reads the sidecar. The
+two differ in cardinality. **reference-path is fan-out-free** — every hop is keyed on
+`record_id`, unique within a records table per branch, so there is at most one
+`resolved` per anchor `record_id`, and a row whose any-kind column names another kind
+than the hop's resolves `NULL`; the empty hop sequence is the zero-hop self case
+(terminal = anchor record). **membership-edge is not** — it yields one row per
 qualifying binding, so the author's `where` predicate is what narrows an owner to a
 single member; an ambiguous `where` leaves several rows for one `record_id` and fans
 the anchor out on join. A list-valued `where` sits between a scalar and an absent
@@ -486,9 +648,8 @@ even over the same table.
 **Error taxonomy is by cause.** A missing base table — the only failure the faithful
 reader builders and the introspection helper can hit — raises `TableNotFoundError`;
 an invalid interpretive resolution (a `terminal_projection` that is neither
-`record_id` nor a `prop__` column, a `member_field` naming no reference pair, an
-absent membership table on the edge) is a mode pre-validation gap and raises
-`ExportError`. The path-resolution logic is shared with validation's resolvability
+`record_id` nor a `prop__` column, a `member_field` whose `member__<f>__id` the located
+entry lacks, a path hint entry the sidecar does not admit) raises `ExportError`. The path-resolution logic is shared with validation's resolvability
 rules (`ReferencePathResolvable`, `MembershipEdgeResolvable`, `LookupColumnSafety` in
 [`dimensional.md`](dimensional.md)), so the "is this resolvable?" check and the
 executed resolution give one answer.
@@ -606,7 +767,8 @@ SELECT that *replaces* a base table inside a mode's full-export compile, so each
 carries the replaced table's column shape (with declared deviations) rather than
 a canonical ORDER BY — a replacing relation's order is imposed by the compile
 that reads it. They are pure, anti-weld, deterministic, and total over
-structurally-conformant input like the folds. No existing resident changes.
+structurally-conformant input like the folds. They compose the residents — the
+records presenter joins the recorded trail — and never alter one.
 
 - `build_truncated_history_sql(fork_path, at_sim_time)` — `history` rows with
   `sim_time <= at_sim_time`, filtered to `fork_path`; column shape verbatim.
@@ -615,26 +777,44 @@ structurally-conformant input like the folds. No existing resident changes.
   at_sim_time)` — intervals with `joined_sim_time <= at_sim_time`, filtered to
   `fork_path`, with `left_sim_time` masked `NULL` when `> at_sim_time` (an
   interval still open at T, exactly as a slice-at-T emit renders it); every
-  other column verbatim. A missing table raises `TableNotFoundError`.
+  other column verbatim. The table is located through
+  `Sidecar.membership_table`; an absent pair raises `TableNotFoundError`.
 - `build_truncated_records_sql(sidecar, fork_path, kind, at_sim_time)` — one row
-  per record with `created_sim_time <= at_sim_time`. Identity columns and
-  `record_index` verbatim (`record_index` is slice-stable by contract);
+  per record with `created_sim_time <= at_sim_time`. `fork_path`, `record_id`,
+  `record_index`, `origin` and `origin_number` verbatim (`record_index` is
+  slice-stable by contract; `origin` and `origin_number` are set once at
+  creation, so a kept row holds at T its value at the slice);
   `active` / `deactivated_at` horizon-rendered; `constant` properties verbatim;
-  `tracked` properties reconstructed as of T and `TRY_CAST` back to their
+  `tracked` properties at their as-of value at T (§ The as-of rule), `TRY_CAST` back to their
   sidecar-declared type (`NULL` where corrupted history text does not parse — a
   cast never errors); presentation-property columns by the same per-class rule;
   each `ref_index__<name>` re-derived from the reconstructed `prop__<name>` via
   the target kind's *truncated* spine (`NULL` beside an unresolvable reference;
-  a target kind whose records table is absent from the sidecar — contract-legal
-  for a kind with zero records in the slice — projects a typed `NULL` with no
-  join, the value the no-dangling-references guarantee already forces).
-  `slice_only` columns are absent — except a sub-typed kind's `slice_only`
-  discriminator `prop__<kind>_type`, carried verbatim as the classification
-  column (invariant 5's carve-out, [`slice-only.md`](slice-only.md)) — and
-  `last_mutation_sim_time` is presented as the recorded trail
-  `greatest(created_sim_time, the latest tracked history instant <= T,
-  deactivated_at when <= T)`, never the physical value ([`playback.md`](playback.md)
-  § The recorded trail). A missing table raises `TableNotFoundError`.
+  every kind a reference names has a records table at every slice, contract
+  § Required tables, so the re-derivation always joins). The target spine is read
+  **one row per `record_id`, carrying the record's least `record_index`**, so a
+  row-duplicated target never repeats a referencing row and a target whose copies
+  conflict on the index resolves to the least — on a conformant emit, the one
+  index the record carries. An **any-kind
+  reference** carries its three columns by its sibling's class:
+
+  | Sibling `prop__<name>` class | `prop__<name>` at T | `ref_kind__<name>` at T | `ref_index__<name>` at T |
+  |---|---|---|---|
+  | `constant` | verbatim | verbatim | re-derived from the verbatim pair |
+  | `slice_only` | absent, as any `slice_only` column | verbatim | re-derived from the verbatim pair |
+  | `tracked` | the as-of history value's text after its first colon, `TRY_CAST` to the column type | the as-of history value's text before its first colon | re-derived from the split pair |
+
+  A `NULL` as-of value gives `NULL` in all three, and so does a value with no
+  colon — the split is total, as the cast of a tracked value is. An any-kind
+  `ref_index__<name>` is re-derived against the truncated spine of the kind the
+  row's `ref_kind__<name>` names, ranging over the column's `references_kinds`:
+  `NULL` when no row of that kind holds the id or the kind value is `NULL`, a
+  typed `NULL` for an empty `references_kinds`.
+  `slice_only` columns are absent ([`slice-only.md`](slice-only.md)), and
+  `last_mutation_sim_time` is presented as the recorded trail, joined from the
+  recorded-trail resident's horizoned entry point (§ The recorded-trail derivation),
+  never the physical value ([`playback.md`](playback.md) § The recorded trail). A
+  missing table raises `TableNotFoundError`.
 
 **One consistent truncated world.** Wherever a builder's recipe reads a base
 table other than the one it presents — the records builder's tracked
@@ -659,19 +839,20 @@ over it (`Emit.with_sidecar`) and wraps each compiled query with the mapping
 (`exporters.base_relations.shadow_base_relations`). T at or beyond the branch's
 slice bound is the identity presentation in value (`last_mutation_sim_time`
 excepted where the producer's physical value exceeds the recorded trail); T
-below every data instant — a negative T included — is the empty tape. The
-records relation's recorded trail reads `history` only when the sidecar
-declares it; an emit with no `history` table has the trail
-`greatest(created_sim_time, deactivated_at when <= T)`.
+below every data instant — a negative T included — is the empty tape.
 
 `build_truncated_sidecar(sidecar)` is a pure `Sidecar` derivation identical to
 the physical sidecar except that each `records__<kind>` entry's column list
 drops exactly the columns its truncated relation lacks (every `slice_only`
-column bar the discriminator carve-out; `last_mutation_sim_time` remains declared
-— the relation presents it as the trail). It is T-independent — the dropped set
-is a function of the declared schema — and column-list agreement with the
-relation builders is a stated invariant of the surface. Every other sidecar
-field remains physical, the branch's slice bound included, which is why no compile
+column, one carrying an `enum_domains` entry included — the predicate has no
+exemption; `last_mutation_sim_time` and every tracked property remain declared — the
+relation presents the former as the trail), and every other entry passes through
+unchanged. It is T-independent — the dropped set is a function of the declared
+schema — and column-list agreement with the relation builders is a stated
+invariant of the surface for every records table. The `types` / `lifecycles` / `engine_kinds` registries
+pass through verbatim — they are fixed for the run, so truncation never changes
+them. Every other sidecar field remains physical, the branch's slice bound
+included, which is why no compile
 path under `state` may read a slice bound from the sidecar: the truncated world's
 end is defined by its data, never by metadata.
 
@@ -720,6 +901,13 @@ referential integrity; the layer consumes the guarantee and never re-verifies it
 5. **Inherited.** Version-gated input, no producer dependency, and sidecar-driven
    schema discovery (the derivation enumerates `records__*` tables and columns from
    the sidecar, never `SELECT *`, never a hard-coded list).
+6. **One as-of rule.** Every reconstruction of a past records row reads a tracked
+   property's value by § The as-of rule, so the readers agree at matching bounds on
+   any emit, tied or `NULL`-written `history` rows included, and each answer is a
+   function of the `history` row multiset.
+7. **Membership tables by entry.** A derivation locates a membership table through
+   `Sidecar.membership_table`, never composing its name, and reads no table's family,
+   kind or property from its name.
 
 ## Validation Rules
 
@@ -749,22 +937,50 @@ filter on; it raises `ExportError` on zero or more than one branch.
   than its own event time" per surface led to ad-hoc, per-mode window analysis. The
   layer states it as one contract every derivation declares an event-time key
   against, so a cadence driver can window any derivation without re-deriving it.
+- **One as-of rule, stated where it is read.** The contract's own point-in-time
+  lookup carries `NULL` as `NULL`, and a reconstruction that answered a tie by read
+  order would make output depend on DuckDB's scan, so the rule fixes both cases for
+  every reader rather than per reader. It matters most for the dimensional type-2
+  table, the export most likely to sit downstream of a corrupted `history`: an
+  injected `NULL` must surface there, not hide behind an older value.
+- **Two builders, one rule.** A rank is the natural shape for one probe per record,
+  and needs only the tie order. A probe per row (a version start, an event) needs a
+  carry: DuckDB's `ASOF` join replaces a `NULL` payload with an earlier row's value
+  and picks a tied row by read order, so it cannot realize the rule. The window carry
+  is shared between row-state-events and versioned-intervals so the two can never
+  drift, and it is one sort however many properties it carries — where an `ASOF` chain
+  grew about tenfold from 2 to 22 tracked columns, the window pass stayed flat, and a
+  source events-only export fell from 5.6 GB to 2.6 GB peak at 32 threads (measured
+  with THP `always`, before the reader's DuckDB memory limit —
+  [`reader.md`](reader.md) § DuckDB resources).
+- **The membership locator, not name composition.** The contract identifies a table by
+  its sidecar entry; names are composed by the producer and never parsed by a
+  consumer, since a kind or property may itself contain `__`. Reading the entry gives
+  every consumer one authority and one error — an absent pair names the
+  `(owner, property)` pair, not a composed name that never existed.
+- **`ordered` is required, not defaulted.** A fold sorted inside a caller's own
+  `ORDER BY` is sorted twice; the streaming engine, which states each stream's order
+  at its outermost `SELECT`, would otherwise carry two sort operators per stream, and
+  every live stream's sort is resident at once while its streams merge. Dropping the
+  inner order is a caller's statement, so every caller makes it: `ordered=True` is the
+  fold's declared text byte for byte, and nothing changes for a caller by default.
 
 ## Boundaries
 
-- **Seven residents plus the truncated-tape surface.** The residents are `history` →
+- **Nine residents plus the truncated-tape surface.** The residents are `history` →
   versioned-intervals, the reference-resolution pair (reference-path and
   membership-edge), `history` → row-state-events, `membership__<K>__<p>` →
   membership-events, `history` + `records__<kind>` → state-at,
-  `membership__<K>__<p>` → membership-state-at, and `records__<kind>` →
-  record-index; the truncated-tape surface adds
+  `membership__<K>__<p>` → membership-state-at, `records__<kind>` →
+  record-index and its sibling presentation-key, and `history` + `records__<kind>` →
+  recorded-trail; the truncated-tape surface adds
   three base-table presenters and a sidecar view. The dimensional exporter's
   interval reconstruction and its reference / membership FK and `lookup`
   resolution compose the first two residents; the streaming exporter composes
   row-state-events (for `state-changes`) and membership-events (for
   `membership-events`); the source exporter composes row-state-events and
-  membership-events (its event log) and, windowed, the truncated tape; the
-  base exporter
+  membership-events (its event log), recorded-trail (its `updated_at`) and,
+  windowed, the truncated tape; the base exporter
   composes state-at for its values and record-index for its identity columns; the
   playback seam
   composes state-at, membership-state-at, and the truncated-tape surface — rather
@@ -793,6 +1009,13 @@ filter on; it raises `ExportError` on zero or more than one branch.
   are invisible to any history-sourced derivation (versioned-intervals, row-state-events).
   The membership-events resident reaches them by reading the `membership__<K>__<p>`
   interval tables directly instead, never `history`.
+- **Interval bounds come from `joined_sim_time` / `left_sim_time` alone.** Element
+  fields are payload, carried verbatim; the truncated tape masks only
+  `left_sim_time`, since an element value is fixed when the element joins. No
+  derivation reads "in effect at T" from an element field. An element instant may lie
+  past the run's stop — an engine event's activation windows are its `pair_list`
+  collection, whose `elem__deactivation_time` can — so a surface that ever derives
+  effect from element fields must not assume an end at or before the stop.
 - **The folds do not lean on the genesis guarantee.** The unconditional creation seed
   makes an as-of lookup over `history` complete for a flagged property — an empty
   result means exactly `T < created_sim_time` — but state-at and row-state-events
@@ -817,9 +1040,12 @@ filter on; it raises `ExportError` on zero or more than one branch.
   Collapsing the presenter's inline re-derivation onto the resident is a legitimate
   simplification of two implementations of one idea; it is not required by either
   surface's contract, and each is independently tested. The folds themselves remain
-  narrower than both: no fold reads or emits identity columns beyond `record_id`,
-  and state-at's reconstructed column set is `STATE_AT_COLUMNS` plus selected
-  `prop__` columns only.
+  narrower than both: the only identity columns state-at or row-state-events emits
+  are `record_id`, `presentation_id`, and the `ref_kind__<p>` beside a selected
+  any-kind `prop__<p>`; no fold reads or emits `ref_index__`, `origin` or
+  `origin_number`. State-at's column set is `STATE_AT_COLUMNS`, `presentation_id`
+  when carried, then the selected `prop__` columns, each any-kind one followed by
+  its kind column.
 - **A `slice_only` column has no faithful point-in-time read.** State-at and the
   row-state-events after-image render a type-1 column's *current* `records__` value
   at every horizon — the declared temporal-honesty exception. For a `constant` column
@@ -840,7 +1066,7 @@ filter on; it raises `ExportError` on zero or more than one branch.
 | [`anchor.md`](anchor.md) | The wallclock rendering a mode applies on top of a derivation's raw `sim_time`. |
 | [`dimensional.md`](dimensional.md) | The mode that composes the versioned-intervals and reference-resolution residents; the consumer that shares the single-branch guard. |
 | [`streaming.md`](streaming.md) | The delivery driver that composes the row-state-events resident (`state-changes`) and the membership-events resident (`membership-events`) into ordered event streams. |
-| [`source.md`](source.md) | The mode that composes row-state-events and membership-events (its event log) and, windowed, the truncated tape |
+| [`source.md`](source.md) | The mode that composes row-state-events and membership-events (its event log), recorded-trail (its `updated_at`) and, windowed, the truncated tape |
 | [`base.md`](base.md) | The mode that composes state-at for its values and the record-index resident for its integer key columns. |
 | [`key-election.md`](key-election.md) | The cross-mode surface that composes the record-index and presentation-key relations to render elected identities and edges. |
 | [`row-predicates.md`](row-predicates.md) | The predicate grammar and rendering authority the membership edge narrows through and the versioned-intervals fold passes along. |

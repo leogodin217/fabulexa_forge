@@ -2,11 +2,12 @@
 
 Enforces all business rules at build_query_specs time:
 SourceTableExists, KeyColumnsDeclared, ProjectionColumnExists,
-OrdinalRefsSiblings, TimestampSourceAvailable, DiscriminatorValueObserved,
+OrdinalRefsSiblings, TimestampSourceAvailable, PredicateValueDeclared,
 ExcludedKindNotSourced, ExcludedTableNotSourced, FkTargetIsDim,
 ReferencePathResolvable, MembershipEdgeResolvable, Scd2NeedsHistory,
-Scd2ColumnModeSupported, SliceOnlyColumnRefused
-(filter keys, column reads, and fk hops), ReservedPresentationName
+Scd2ColumnModeSupported, Scd2TrackedSiblingRefused, SliceOnlyColumnRefused
+(filter keys, column reads — identity siblings through their `prop__` — and
+fk hops), ReservedPresentationName
 (last_mutation_sim_time — always-on, full export included),
 ReservedTableName (`_export_meta` / `_export_windows` — always-on, full
 export included), KeyColumnsStable (every `key` column a stable row
@@ -24,6 +25,7 @@ independently testable.
 from __future__ import annotations
 
 import logging
+from functools import partial
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -52,25 +54,29 @@ from fabulexa_forge.errors import (
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.dimensional.columns import resolve_date_ref_source
-from fabulexa_forge.exporters.dimensional.fk import check_fk_target_is_dim
-from fabulexa_forge.exporters.dimensional.populations import (
-    dim_key_projects_surface,
-    dim_population_sub_types,
-    resolve_dim_source_populations,
-    resolve_fk_surface,
+from fabulexa_forge.exporters.dimensional.fk import (
+    check_fk_target_is_dim,
+    find_membership_table,
 )
-from fabulexa_forge.exporters.election import check_edge_union_safety, resolve_election
-from fabulexa_forge.exporters.notices import Notice
+from fabulexa_forge.exporters.dimensional.populations import resolve_fk_surface
+from fabulexa_forge.exporters.dimensional.scd import projected_tracked_props
+from fabulexa_forge.exporters.election import check_surface_declared, resolve_election
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
     is_reserved_table_name,
 )
+from fabulexa_forge.exporters.selection_spine import (
+    declared_domain,
+    notice_values_outside_domain,
+)
 from fabulexa_forge.exporters.slice_only import (
-    is_non_exempt_slice_only,
+    is_slice_only,
     slice_only_refusal_message,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
+    PROP_PREFIX,
+    ref_sibling_property,
     structural_instant_columns,
 )
 
@@ -141,21 +147,20 @@ _TIMESTAMP_SOURCES_BY_GRAIN: dict[str, frozenset[str]] = {
 
 
 def _resolve_source_table_name(source: "SourceDecl") -> str:
-    """Return the expected sidecar table name for a source declaration.
+    """Return the sidecar table name a records or history source reads.
+
+    A membership grain's table is located by its sidecar entry instead
+    (`find_membership_table`, in `check_source_table_exists`).
 
     Args:
-        source: The grain source binding.
+        source: A records, history_point or history_interval grain source.
 
     Returns:
         The DuckDB table name this source maps to.
     """
-    grain = source.grain
-    if grain == "records":
+    if source.grain == "records":
         return f"records__{source.kind}"
-    if grain in ("history_point", "history_interval"):
-        return "history"
-    # membership
-    return f"membership__{source.kind}__{source.property}"
+    return "history"
 
 
 def _grain_projectable_surface(
@@ -203,21 +208,27 @@ def _grain_projectable_surface(
 
 
 def check_source_table_exists(
-    source: "SourceDecl",
+    table_decl: "TableDecl",
     sidecar: "Sidecar",
 ) -> str:
     """Enforce SourceTableExists: the grain's DuckDB table is in the sidecar.
 
     Args:
-        source: The grain source binding.
+        table_decl: The output table declaration (its grain source).
         sidecar: The open emit's sidecar.
 
     Returns:
         The resolved DuckDB table name.
 
     Raises:
-        ExportError: The expected source table is not in the sidecar.
+        ExportError: The expected source table is not in the sidecar
+            (MembershipEdgeResolvable for a membership grain).
     """
+    source = table_decl.source
+    if source.grain == "membership":
+        return find_membership_table(
+            sidecar, source.kind, source.property, table_decl.name
+        ).name
     table_name = _resolve_source_table_name(source)
     known = {t.name for t in sidecar.tables()}
     if table_name not in known:
@@ -655,99 +666,95 @@ def check_elapsed_columns_exist(
             )
 
 
-def _predicate_elements(value: str | list[str]) -> list[str]:
-    """Normalize a predicate value to its element list, in config order.
-
-    Args:
-        value: A scalar (treated as a one-element list) or a list.
-
-    Returns:
-        The value's elements, in order.
-    """
-    return [value] if isinstance(value, str) else list(value)
-
-
-def _unobserved_discriminator_notice_message(
-    kind: str, prop: str, element: str, wholly_unobserved: bool
+def _outside_domain_message(
+    table: str, column: str, kind: str, element: str, wholly_outside: bool
 ) -> str:
-    """Render one discriminator-value-unobserved notice's message.
+    """Render one dimensional predicate-value-outside-domain notice's message.
 
-    The table-will-be-empty wording holds for a scalar or a wholly-unobserved
-    list (the table really is empty); a partially-observed list's still-observed
-    elements keep the table non-empty, so its unobserved elements take the
-    weaker per-element wording (§ The unobserved-value notice matrix).
+    A scalar or wholly-outside list empties the table; a partly-outside list's
+    outside elements only contribute no rows.
 
     Args:
-        kind: The records kind the filter targets.
-        prop: The discriminator column name.
-        element: The unobserved filter value.
-        wholly_unobserved: Whether every element of the filter's value is
-            unobserved.
+        table: The output table name.
+        column: The predicate column as the config names it.
+        kind: The records kind whose domain the value falls outside.
+        element: The outside value.
+        wholly_outside: Whether no element of the value is in the domain.
 
     Returns:
         The notice message text.
     """
-    if wholly_unobserved:
-        return (
-            f"discriminator value '{element}' not observed for"
-            f" '{kind}.{prop}'; table will be empty"
-        )
+    consequence = (
+        "the table will be empty" if wholly_outside else "it contributes no rows"
+    )
     return (
-        f"discriminator value '{element}' not observed for"
-        f" '{kind}.{prop}'; it contributes no rows"
+        f"table '{table}': {column} value '{element}' is outside the declared"
+        f" domain of '{kind}'; {consequence}"
     )
 
 
-def check_discriminator_value_observed(
-    source: "SourceDecl",
+def _declared_predicates(
+    source: "SourceDecl", sidecar: "Sidecar"
+) -> list[tuple[str, "str | list[str]", tuple[str, ...]]]:
+    """Every checked predicate of a grain source with its declared domain, in
+    config order: each records `filter` key `declared_domain` answers for, or a
+    `history_point` `value` against `prop__<property>` on the source kind.
+
+    Args:
+        source: The table's grain source.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        (column, value, domain) per checked predicate.
+    """
+    if source.grain == "records" and source.filter:
+        candidates = list(source.filter.items())
+    elif source.grain == "history_point" and source.value is not None:
+        candidates = [(f"{PROP_PREFIX}{source.property}", source.value)]
+    else:
+        return []
+    checked = []
+    for column, value in candidates:
+        domain = declared_domain(sidecar, source.kind, column)
+        if domain is not None:
+            checked.append((column, value, domain))
+    return checked
+
+
+def check_predicate_values_declared(
+    table_decl: "TableDecl",
     sidecar: "Sidecar",
     notice_sink: "NoticeSink",
 ) -> None:
-    """Emit a 'discriminator-value-unobserved' Notice per unobserved element of
-    a records filter value.
+    """Notice each predicate value outside its column's declared domain.
 
-    The unobserved set is computed before any notice is emitted; notices follow
-    the filter's config element order. A scalar or wholly-unobserved list keeps
-    the `table will be empty` wording verbatim; a partially-observed list's
-    unobserved elements take the weaker per-element `it contributes no rows`
-    wording, since the table is not, in fact, empty (§ The unobserved-value
-    notice matrix).
+    Rule `PredicateValueDeclared`. Covers a records `filter` (every key
+    `declared_domain` answers for) and a `history_point` `value` (the domain
+    of `prop__<property>` on the source kind). One
+    `predicate-value-outside-domain` notice per outside element, in config
+    element order: "table '{table}': {column} value '{value}' is outside the
+    declared domain of '{kind}'; the table will be empty" when no element is
+    in the domain, "...; it contributes no rows" for an outside element of a
+    list that has one inside. A value inside the domain that no row holds
+    raises nothing.
 
     Args:
-        source: The grain source binding (must be records grain with a filter).
+        table_decl: The output table declaration (its name is in the message;
+            its source carries the predicates).
         sidecar: The open emit's sidecar.
-        notice_sink: Receiver for the notice.
+        notice_sink: Receiver for the notices.
 
     Raises:
-        Nothing. Never affects output data or exit code.
+        Nothing. Never affects output or exit code.
     """
-    if source.grain != "records" or not source.filter:
-        return
-
-    domains = sidecar.enum_domains()
-    kind_domains = domains.get(source.kind, {})
-
-    for prop, value in source.filter.items():
-        bare_prop = prop.removeprefix("prop__") if prop.startswith("prop__") else prop
-        observed_values = kind_domains.get(bare_prop, ()) or kind_domains.get(prop, ())
-        if not observed_values:
-            continue
-
-        elements = _predicate_elements(value)
-        unobserved = [e for e in elements if e not in observed_values]
-        if not unobserved:
-            continue
-
-        wholly_unobserved = len(unobserved) == len(elements)
-        for element in unobserved:
-            notice_sink(
-                Notice(
-                    code="discriminator-value-unobserved",
-                    message=_unobserved_discriminator_notice_message(
-                        source.kind, prop, element, wholly_unobserved
-                    ),
-                )
-            )
+    source = table_decl.source
+    for column, value, domain in _declared_predicates(source, sidecar):
+        notice_values_outside_domain(
+            value,
+            domain,
+            notice_sink,
+            partial(_outside_domain_message, table_decl.name, column, source.kind),
+        )
 
 
 def check_slice_only_filter_keys(
@@ -758,10 +765,10 @@ def check_slice_only_filter_keys(
 ) -> None:
     """Enforce SliceOnlyColumnRefused over records `filter` keys.
 
-    Row membership derives from the value, so a non-exempt slice_only filter
-    key is refused. No-op unless grain is records with a filter. The exempt
-    discriminator passes — filter on prop__<kind>_type is the classification
-    read (init's pre-fill relies on it).
+    Row membership derives from the value, so a slice_only filter
+    key is refused, as is a `ref_index__<p>` / `ref_kind__<p>` key whose
+    sibling `prop__<p>` is slice_only. No-op unless grain is records with a
+    filter.
 
     Args:
         source: The grain source binding.
@@ -771,18 +778,45 @@ def check_slice_only_filter_keys(
         sidecar: The open emit's sidecar.
 
     Raises:
-        ExportError: A filter key resolves to a non-exempt slice_only column.
+        ExportError: A filter key resolves to a slice_only column.
         TemporalClassUnavailableError: Propagated.
     """
     if source.grain != "records" or not source.filter:
         return
     for filter_key in source.filter:
-        if is_non_exempt_slice_only(sidecar, source.kind, filter_key):
+        reached = _slice_only_column_reached(sidecar, source.kind, filter_key)
+        if reached is not None:
             raise ExportError(
                 slice_only_refusal_message(
-                    table_decl.name, filter_key, "filter key", source.kind, filter_key
+                    table_decl.name, filter_key, "filter key", source.kind, reached
                 )
             )
+
+
+def _slice_only_column_reached(
+    sidecar: "Sidecar", kind: str, column_name: str
+) -> str | None:
+    """The slice_only column a read of `column_name` reaches, or None.
+
+    A `ref_index__<p>` / `ref_kind__<p>` identity sibling takes its sibling
+    `prop__<p>`'s class (it changes only with it), so the read reaches the
+    sibling; every other name reaches itself.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records-category kind owning the column.
+        column_name: The read's column name.
+
+    Returns:
+        The slice_only column name the read reaches, or None when it reaches
+        none.
+
+    Raises:
+        TemporalClassUnavailableError: Propagated from `is_slice_only`.
+    """
+    sibling = ref_sibling_property(column_name)
+    reached = sibling if sibling is not None else column_name
+    return reached if is_slice_only(sidecar, kind, reached) else None
 
 
 def _collect_value_read_sources(col_decl: "ColumnDecl") -> list[str]:
@@ -847,7 +881,8 @@ def check_slice_only_column_reads(
     Covers from, correlation, resolved value_map.from, derived: timestamp
     source, derived: elapsed correlate_on/start_source/end_source/other_where
     keys. Only prop__-named references on the kind's records table are in the
-    population (the predicate scopes); membership/history grain surface
+    population (the predicate scopes), a `ref_index__<p>` / `ref_kind__<p>`
+    read through its sibling `prop__<p>`; membership/history grain surface
     columns are classless and pass untouched. lookup is
     check_lookup_temporal_safety's; fk hops are check_fk_slice_only's.
     Always-on — runs in full and windowed exports alike.
@@ -861,18 +896,22 @@ def check_slice_only_column_reads(
         sidecar: The open emit's sidecar.
 
     Raises:
-        ExportError: A read resolves to a non-exempt slice_only column;
+        ExportError: A read resolves to a slice_only column;
             message names output table.column, base table.column, the
             class, and the slice-only contract fact.
         TemporalClassUnavailableError: Propagated.
     """
     for ref in _collect_value_read_sources(col_decl):
-        if is_non_exempt_slice_only(sidecar, source.kind, ref):
-            raise ExportError(
-                slice_only_refusal_message(
-                    table_decl.name, col_decl.name, "column", source.kind, ref
-                )
+        reached = _slice_only_column_reached(sidecar, source.kind, ref)
+        if reached is None:
+            continue
+        # An identity-sibling read names the identity column, then its sibling.
+        output_column = col_decl.name if reached == ref else ref
+        raise ExportError(
+            slice_only_refusal_message(
+                table_decl.name, output_column, "column", source.kind, reached
             )
+        )
 
 
 def check_excluded_kind_not_sourced(
@@ -924,12 +963,12 @@ def check_scd2_needs_history(
     source_table_name: str,
     sidecar: "Sidecar",
 ) -> None:
-    """Enforce Scd2NeedsHistory: scd: type2 table has valid_from and tracked columns.
+    """Enforce Scd2NeedsHistory: an scd: type2 table can be versioned.
 
-    A scd: type2 table must declare a valid_from scd_window column in its key,
-    and the emit must carry the history_tracked flag, and the kind must have at
-    least one tracked column (flag-authoritative). A flag-absent emit is refused
-    with a clear message — re-emit with history_tracked to use scd: type2.
+    Refuses, in this order: a flag-absent emit (re-emit with history_tracked to
+    use scd: type2); no `derived: scd_window` `valid_from` column in `key`; and a
+    table projecting no history-tracked column (`projected_tracked_props` empty),
+    whatever its kind declares — it has no version boundaries.
 
     Args:
         table_decl: The output table declaration (must be scd: type2).
@@ -937,8 +976,8 @@ def check_scd2_needs_history(
         sidecar: The open emit's sidecar.
 
     Raises:
-        ExportError: Missing valid_from scd_window key column, flag-absent emit,
-            or no tracked column.
+        ExportError: Any of the three refusals above; also when
+            source_table_name is not in the sidecar.
     """
     # Refuse flag-absent emits — the SCD-2 reconstruction is flag-only.
     if not sidecar.history_tracked_available():
@@ -948,38 +987,31 @@ def check_scd2_needs_history(
             " type2"
         )
 
-    # Check valid_from scd_window column in key.
     key_set = set(table_decl.key)
-    has_valid_from_key = False
-    for col_decl in table_decl.columns:
-        if (
-            col_decl.name in key_set
-            and col_decl.derived is not None
-            and scd_window_bound(col_decl.derived.scd_window) == "valid_from"
-        ):
-            has_valid_from_key = True
-            break
+    if not any(
+        col_decl.name in key_set
+        and col_decl.derived is not None
+        and scd_window_bound(col_decl.derived.scd_window) == "valid_from"
+        for col_decl in table_decl.columns
+    ):
+        raise ExportError(
+            f"scd type2 table '{table_decl.name}' needs a valid_from scd_window"
+            " column in its key"
+        )
 
-    # Flag-authoritative: any column with history_tracked=True qualifies,
-    # even if it has no history rows (flag is authoritative).
-    has_tracked = False
     try:
-        cols = sidecar.columns(source_table_name)
+        tracked = projected_tracked_props(table_decl, sidecar, source_table_name)
     except TableNotFoundError as exc:
         raise ExportError(
             f"Source table '{source_table_name}' not found while checking"
             f" history-tracked columns; check the source binding in your"
             f" scenario config."
         ) from exc
-    for col_spec in cols:
-        if col_spec.history_tracked is True and col_spec.name.startswith("prop__"):
-            has_tracked = True
-            break
-
-    if not has_valid_from_key or not has_tracked:
+    if not tracked:
         raise ExportError(
-            f"scd type2 table '{table_decl.name}' needs a valid_from scd_window"
-            " column and at least one tracked column"
+            f"scd type2 table '{table_decl.name}' projects no history-tracked"
+            " column, so it has no versions to keep; project a tracked column"
+            " here, or declare scd: type1"
         )
 
 
@@ -1029,6 +1061,55 @@ def check_scd2_column_mode_supported(
             " value renderings derived: timestamp, derived: date_parse,"
             " derived: value_map, derived: decimal, and derived: json_precision"
         )
+
+
+def check_scd2_tracked_sibling_refused(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+) -> None:
+    """Enforce Scd2TrackedSiblingRefused (dimensional.md § SCD-2 wide reconstruction).
+
+    No-op unless `table_decl.scd == "type2"`. For each value read of the
+    column that a type-2 table admits (`from`, the `derived` value renderings
+    value_map / timestamp / date_parse / decimal / json_precision, and
+    `date_ref`'s source), refuse a `ref_index__<p>` or `ref_kind__<p>` whose
+    sibling `prop__<p>` is `history_tracked: true`. Runs in `validate_table`'s
+    per-column loop right after `check_scd2_column_mode_supported` (which
+    refuses the reads a type-2 table does not admit first); reads only the
+    sidecar.
+
+    Args:
+        col_decl: The column declaration.
+        table_decl: The output table declaration (gate applies iff
+            scd: type2; also used for error messages).
+        source_table_name: The resolved records__<kind> DuckDB table name.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        ExportError: "column '{name}' on table '{table}': {source} is the
+            identity sibling of tracked property '{prop}' and has no
+            per-version value on an scd: type2 table; project '{prop}' here, or
+            read {source} on a type-1 dimension or a records fact".
+    """
+    if table_decl.scd != "type2":
+        return
+    tracked = {
+        col.name
+        for col in sidecar.columns(source_table_name)
+        if col.history_tracked is True
+    }
+    for ref in _collect_value_read_sources(col_decl):
+        sibling = ref_sibling_property(ref)
+        if sibling in tracked:
+            raise ExportError(
+                f"column '{col_decl.name}' on table '{table_decl.name}': {ref} is"
+                f" the identity sibling of tracked property '{sibling}' and has"
+                " no per-version value on an scd: type2 table; project"
+                f" '{sibling}' here, or read {ref} on a type-1 dimension or a"
+                " records fact"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -1121,13 +1202,12 @@ def check_dim_key_agreement(
     """
     if target_key is not None or resolved_surface == "record_id":
         return
-    if dim_key_projects_surface(dim_table_decl, resolved_surface):
+    key_columns = [
+        col for col in dim_table_decl.columns if col.name in set(dim_table_decl.key)
+    ]
+    if any(col.from_ == resolved_surface for col in key_columns):
         return
-    key_sources = ", ".join(
-        f"{col.name} (from: {col.from_!r})"
-        for col in dim_table_decl.columns
-        if col.name in set(dim_table_decl.key)
-    )
+    key_sources = ", ".join(f"{col.name} (from: {col.from_!r})" for col in key_columns)
     raise ElectionDimKeyDisagrees(
         f"{edge_name}: inherits elected surface '{resolved_surface}' from"
         f" dim '{dim_table_decl.name}', but its declared key ({key_sources})"
@@ -1160,7 +1240,7 @@ def validate_table(
     of TemporalRenderRequiresAnchor), TemporalRenderRequiresAnchor
     (reads a `date_ref` instant or bound shape's election), DateParseSourceColumn
     (reads a `date_ref` parse shape's `from_`), DecimalSourceIsDouble,
-    JsonPrecisionSourceIsVarchar, DiscriminatorValueObserved, FkTargetIsDim,
+    JsonPrecisionSourceIsVarchar, PredicateValueDeclared, FkTargetIsDim,
     ReferencePathResolvable, MembershipEdgeResolvable, Scd2NeedsHistory,
     Scd2ColumnModeSupported (admits date_ref), LookupColumnSafety,
     SliceOnlyColumnRefused (filter keys, column reads including
@@ -1170,13 +1250,11 @@ def validate_table(
     export included), ReservedTableName (run immediately after
     ReservedPresentationName), and KeyColumnsStable (run last, after the
     per-column loop, so every other rule refuses under its own identity
-    first). Per fk column: resolves the destination dim's source
-    population set (`resolve_dim_source_populations`), the edge's one
-    resolved surface (`resolve_fk_surface` — inherited or the explicit
-    `target_key`), `check_edge_union_safety` over that set with the
-    resolved surface as `surface_override`, then `check_dim_key_agreement`;
-    the probe `build_fk_expr` call passes the resolved surface + population
-    set.
+    first). Per fk column: resolves the edge's one resolved surface
+    (`resolve_fk_surface` — inherited or the explicit `target_key`), runs
+    `check_surface_declared` on the destination dim's source kind, then
+    `check_dim_key_agreement`; the probe `build_fk_expr` call passes the
+    resolved surface.
 
 
     Args:
@@ -1184,11 +1262,11 @@ def validate_table(
         config: The dimensional config.
         sidecar: The open emit's sidecar.
         notice_sink: Receiver for plan notices (threaded to
-            check_discriminator_value_observed).
+            check_predicate_values_declared).
         anchor: The resolved EffectiveAnchor, or None — threaded to
             TemporalRenderRequiresAnchor.
         election: The resolved election, or None to resolve the all-default
-            election internally (every population elects record_id — the
+            election internally (every kind elects record_id — the
             caller has no `keys` block to thread, or is an election-free
             internal/test caller).
 
@@ -1205,14 +1283,9 @@ def validate_table(
             column.
         JsonPrecisionSourceIsVarchar: A json_precision source is not a
             declared VARCHAR column.
-        ElectionInheritanceAmbiguous: An fk column's `target_key` is absent
-            and the destination dim's source population set carries more
-            than one distinct election.
-        ElectionUnionUnsafe: An fk column's admitted target populations'
-            resolved key spaces contain a pairwise-unsafe pair.
         ElectionPresentationUndeclared: An fk column resolves
-            presentation_id over a source population set with an uncovered
-            population.
+            presentation_id on a destination kind with no presentation_keys
+            claim.
         ElectionDimKeyDisagrees: An fk column inherits a non-default
             surface the destination dim's declared key does not project.
         TemporalClassUnavailableError: A consulted column's temporal pair is
@@ -1236,10 +1309,10 @@ def validate_table(
 
     # --- Table-level rules (always) ---
     check_excluded_kind_not_sourced(table_decl, config)
-    source_table_name = check_source_table_exists(source, sidecar)
+    source_table_name = check_source_table_exists(table_decl, sidecar)
     check_excluded_table_not_sourced(table_decl, source_table_name, config)
     check_key_columns_declared(table_decl)
-    check_discriminator_value_observed(source, sidecar, notice_sink)
+    check_predicate_values_declared(table_decl, sidecar, notice_sink)
     check_slice_only_filter_keys(source, table_decl, source_table_name, sidecar)
     check_reserved_presentation_name(table_decl)
     check_reserved_table_name(table_decl)
@@ -1251,6 +1324,9 @@ def validate_table(
 
     for col_decl in table_decl.columns:
         check_scd2_column_mode_supported(col_decl, table_decl)
+        check_scd2_tracked_sibling_refused(
+            col_decl, table_decl, source_table_name, sidecar
+        )
         check_projection_column_exists(col_decl, table_decl, surface)
         check_ordinal_refs_siblings(col_decl, table_decl)
         check_timestamp_source_available(col_decl, table_decl, source, surface)
@@ -1270,19 +1346,10 @@ def validate_table(
             target_table_decl = check_fk_target_is_dim(col_decl, table_decl, config)
             target_kind = target_table_decl.source.kind
             edge_name = f"{table_decl.name}.{col_decl.name}"
-            dim_populations = resolve_dim_source_populations(
-                sidecar, target_kind, target_table_decl.source.filter
-            )
             resolved_surface = resolve_fk_surface(
-                resolved_election, dim_populations, col_decl.fk.target_key, edge_name
+                resolved_election, target_kind, col_decl.fk.target_key
             )
-            check_edge_union_safety(
-                resolved_election,
-                target_kind,
-                dim_population_sub_types(dim_populations),
-                edge_name,
-                surface_override=resolved_surface,
-            )
+            check_surface_declared(sidecar, target_kind, resolved_surface, edge_name)
             check_dim_key_agreement(
                 target_table_decl, resolved_surface, col_decl.fk.target_key, edge_name
             )
@@ -1291,10 +1358,9 @@ def validate_table(
                 table_decl=table_decl,
                 source_grain=source.grain,
                 anchor_kind=source.kind,
-                target_kind=target_kind,
+                destination=target_table_decl,
                 sidecar=sidecar,
                 resolved_surface=resolved_surface,
-                dim_populations=dim_populations,
             )
             check_fk_slice_only(
                 col_decl=col_decl,

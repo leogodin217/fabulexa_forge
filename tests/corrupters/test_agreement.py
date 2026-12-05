@@ -5,8 +5,7 @@ heal (null both halves of a membership pair across two operations) -- validate's
 failing-check set is contained in the manifest's impact union. Set *equality* is
 asserted only on the curated corrupt recipes
 (tests/recipes/test_corrupt_recipes.py); containment holds universally, per
-docs/architecture/pending/corrupter-engine-and-manifest.md § Manifest / validate
-agreement invariant.
+docs/architecture/corrupters.md § Manifest / validate agreement invariant.
 """
 
 from __future__ import annotations
@@ -334,6 +333,7 @@ def _run_and_agreement_sets(
         operation can declare it (see `failing_checks_in_manifest_vocabulary`).
     """
     emit_dir = tmp_path / "source"
+    emit_dir.mkdir()
     build_fixture(emit_dir)
     out_dir = tmp_path / "out"
 
@@ -481,25 +481,9 @@ def _config_mutate_history_c6() -> CorruptConfig:
     )
 
 
-def _config_mutate_out_of_domain_c12() -> CorruptConfig:
-    """mutate_cells out_of_domain on the actor sub-type discriminator -- C12."""
-    return CorruptConfig(
-        seed=203,
-        operations=[
-            MutateCells(
-                kind="mutate_cells",
-                name="drift_actor_type",
-                target=Target(table="records__actor", columns=["prop__actor_type"]),
-                amount=Amount(rate=1.0),
-                mutation=MutationOutOfDomain(kind="out_of_domain"),
-            )
-        ],
-    )
-
-
 def _config_mutate_pure_beyond_c1_c12() -> CorruptConfig:
     """mutate_cells sentinel on an untracked records prop__ column -- pure
-    subconformance, no C6/C12 anywhere."""
+    subconformance, no C6 or C16 anywhere."""
     return CorruptConfig(
         seed=204,
         operations=[
@@ -515,7 +499,7 @@ def _config_mutate_pure_beyond_c1_c12() -> CorruptConfig:
 
 
 def _config_mutate_cells_with_every_family() -> CorruptConfig:
-    """mutate_cells (records C6, history C6, and C12) mixed with one
+    """mutate_cells (records C6, history C6, and out-of-domain C16) mixed with one
     operation from every other shipped family: null_cells (family A's other
     member), duplicate_rows, schema_drift, dangle_reference, and
     drop_events (family C)."""
@@ -589,7 +573,6 @@ def _config_mutate_cells_with_every_family() -> CorruptConfig:
 _MUTATE_CONFIG_FACTORIES: dict[str, "Callable[[], CorruptConfig]"] = {
     "mutate_records_c6": _config_mutate_records_c6,
     "mutate_history_c6": _config_mutate_history_c6,
-    "mutate_out_of_domain_c12": _config_mutate_out_of_domain_c12,
     "mutate_pure_beyond_c1_c12": _config_mutate_pure_beyond_c1_c12,
     "mutate_cells_with_every_family": _config_mutate_cells_with_every_family,
 }
@@ -625,16 +608,6 @@ def test_mutate_history_c6_exactly(tmp_path: Path) -> None:
     )
     assert impact_union == {"C6"}
     assert failing == {"C6"}
-
-
-def test_mutate_out_of_domain_c12_c16_exactly(tmp_path: Path) -> None:
-    """The out_of_domain mutate_cells discriminator declaration: the manifest
-    declares exactly C12 and C16, and validate fails exactly C12 and C16."""
-    failing, impact_union = _run_and_agreement_sets(
-        _config_mutate_out_of_domain_c12(), tmp_path, build_fixture=build_history_series
-    )
-    assert impact_union == {"C12", "C16"}
-    assert failing == {"C12", "C16"}
 
 
 def test_mutate_pure_beyond_c1_c12_validate_fully_passes(tmp_path: Path) -> None:
@@ -881,24 +854,6 @@ def _config_duplicate_mutation_c6_c9() -> CorruptConfig:
     )
 
 
-def _config_duplicate_mutation_c12() -> CorruptConfig:
-    """duplicate_rows `mutation: out_of_domain` on the actor sub-type
-    discriminator -- C9 (pinned id) + C12 (undeclared sub-type), a
-    duplicate_rows mutation arm."""
-    return CorruptConfig(
-        seed=406,
-        operations=[
-            DuplicateRows(
-                kind="duplicate_rows",
-                name="split_brain_actor_type",
-                target=Target(table="records__actor", columns=["prop__actor_type"]),
-                amount=Amount(count=1),
-                mutation=MutationOutOfDomain(kind="out_of_domain"),
-            )
-        ],
-    )
-
-
 def _config_heal_dangle_then_delete_membership() -> CorruptConfig:
     """A dangle_reference declares C10 on a membership reference; a later
     delete_rows removes that very membership row -- the row itself is gone,
@@ -955,7 +910,6 @@ _ROWSET_CONFIG_FACTORIES: dict[str, "Callable[[], CorruptConfig]"] = {
     "delete_membership_beyond": _config_delete_membership_beyond,
     "insert_rows_c13": _config_insert_rows_c13,
     "duplicate_mutation_c6_c9": _config_duplicate_mutation_c6_c9,
-    "duplicate_mutation_c12": _config_duplicate_mutation_c12,
     "heal_dangle_then_delete_membership": _config_heal_dangle_then_delete_membership,
     "heal_duplicate_then_delete_some_copies": (
         _config_heal_duplicate_then_delete_some_copies

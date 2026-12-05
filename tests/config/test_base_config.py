@@ -6,15 +6,20 @@ parses successfully — the invariants are tested, not the library.
 
 from __future__ import annotations
 
+import textwrap
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
+from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import (
     BaseConfig,
     BaseRenderDecl,
     DateParseElection,
     ExportConfig,
 )
+from fabulexa_forge.errors import ConfigError
 
 # ---------------------------------------------------------------------------
 # Bare mode: base parses
@@ -43,14 +48,13 @@ def test_mode_base_with_exclude_and_rename_parses() -> None:
         {
             "mode": "base",
             "base": {
-                "exclude": {"kinds": ["scheduler"]},
+                "exclude": ["scheduler"],
                 "rename": [{"table": "records__actor", "name": "actors"}],
             },
         }
     )
     assert config.base is not None
-    assert config.base.exclude is not None
-    assert config.base.exclude.kinds == ["scheduler"]
+    assert config.base.exclude == ["scheduler"]
     assert config.base.rename is not None
     assert config.base.rename[0].table == "records__actor"
 
@@ -73,6 +77,37 @@ def test_slice_at_zero_is_valid() -> None:
 
 
 # ---------------------------------------------------------------------------
+# exclude_shape (BaseConfig)
+# ---------------------------------------------------------------------------
+
+
+def test_exclude_list_parses() -> None:
+    """base: {exclude: [scheduler]} parses to a list of kind names."""
+    cfg = BaseConfig.model_validate({"exclude": ["scheduler"]})
+    assert cfg.exclude == ["scheduler"]
+
+
+def test_exclude_mapping_rejected() -> None:
+    """The retired `{kinds, tables}` mapping form no longer parses."""
+    with pytest.raises(ValidationError, match="exclude"):
+        BaseConfig.model_validate({"exclude": {"kinds": ["scheduler"]}})
+
+
+@pytest.mark.parametrize(
+    ("exclude", "message"),
+    [
+        ([], "must not be empty"),
+        ([""], "empty kind name"),
+        (["scheduler", "scheduler"], "'scheduler' more than once"),
+    ],
+)
+def test_exclude_shape_rejected(exclude: list[str], message: str) -> None:
+    """An empty list, an empty name and a repeated name are each rejected."""
+    with pytest.raises(ValidationError, match=message):
+        BaseConfig.model_validate({"exclude": exclude})
+
+
+# ---------------------------------------------------------------------------
 # slice_at_non_negative (BaseConfig)
 # ---------------------------------------------------------------------------
 
@@ -84,24 +119,30 @@ def test_slice_at_negative_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# rename_no_sub_type (BaseConfig)
+# RenameEntry.sub_type removed
 # ---------------------------------------------------------------------------
 
 
-def test_rename_with_sub_type_rejected() -> None:
-    """A base.rename entry setting sub_type is rejected by rename_no_sub_type."""
-    with pytest.raises(ValidationError, match="sub_type"):
-        BaseConfig.model_validate(
-            {
-                "rename": [
-                    {
-                        "table": "records__entity",
-                        "sub_type": "consultant",
-                        "name": "consultants",
-                    }
-                ]
-            }
-        )
+def test_rename_sub_type_refused_at_load(tmp_path: Path) -> None:
+    """`RenameEntry.sub_type` is removed: a base.rename entry carrying it
+    fails at load as an unknown key."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        textwrap.dedent("""\
+            mode: base
+            base:
+              rename:
+                - table: records__entity
+                  sub_type: consultant
+                  name: consultants
+        """),
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ConfigError,
+        match=r"base\.rename\.0\.sub_type\s+Extra inputs are not permitted",
+    ):
+        load_export_config(config_path)
 
 
 # ---------------------------------------------------------------------------
@@ -385,7 +426,7 @@ def test_incremental_with_exclude_and_rename_no_slice_at_loads() -> None:
         {
             "mode": "base",
             "base": {
-                "exclude": {"kinds": ["scheduler"]},
+                "exclude": ["scheduler"],
                 "rename": [{"table": "records__actor", "name": "actors"}],
             },
             "incremental": {"sim_period_ns": 1},

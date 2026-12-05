@@ -27,6 +27,9 @@ Public surface:
     build_membership_events_sql — membership join/leave event stream SQL builder
     MEMBERSHIP_STATE_AT_COLUMNS — canonical membership-state-at column prefix
     build_membership_state_at_sql — membership containment-at-horizon SQL builder
+    RECORDED_TRAIL_COLUMNS    — canonical recorded-trail column names
+    build_recorded_trail_at_sql — recorded trail at an inclusive position T
+    build_recorded_trail_end_sql — recorded trail at the tape's end
     TruncatedTape / open_truncated_tape — the emit presented as a producer slice at T
 """
 
@@ -41,6 +44,11 @@ from fabulexa_forge.derivations.membership_events import (
 from fabulexa_forge.derivations.membership_state_at import (
     MEMBERSHIP_STATE_AT_COLUMNS,
     build_membership_state_at_sql,
+)
+from fabulexa_forge.derivations.recorded_trail import (
+    RECORDED_TRAIL_COLUMNS,
+    build_recorded_trail_at_sql,
+    build_recorded_trail_end_sql,
 )
 from fabulexa_forge.derivations.reference_resolution import (
     REFERENCE_RESOLUTION_COLUMNS,
@@ -82,6 +90,9 @@ __all__ = [
     "build_membership_events_sql",
     "MEMBERSHIP_STATE_AT_COLUMNS",
     "build_membership_state_at_sql",
+    "RECORDED_TRAIL_COLUMNS",
+    "build_recorded_trail_at_sql",
+    "build_recorded_trail_end_sql",
     "TruncatedTape",
     "open_truncated_tape",
 ]

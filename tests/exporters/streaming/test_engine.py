@@ -2,9 +2,9 @@
 
 Materialized against minimal in-process emits built via the reader. Covers
 the declared-stream grammar (KindStream / MembershipStream / StreamConfig):
-per-stream folds, payload-independent event sets, combined-stream after-image
-NULLs, stream-name merge/interleave, overlapping-stream multiplicity, business
-rules (each message leading with the stream name), and Layer-A-only routing.
+per-stream folds, payload-independent event sets, stream-name
+merge/interleave, overlapping-stream multiplicity, business rules (each
+message leading with the stream name), and Layer-A-only routing.
 """
 
 from __future__ import annotations
@@ -14,16 +14,14 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import duckdb
 import pytest
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
-    enum_options,
+    Defect,
     identity_column,
     key_space,
     partition_key,
 )
-from _support.sidecar_builder import write_emit as _write_sidecar
 
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.config.models import KindStream, MembershipStream, StreamConfig
@@ -43,7 +41,6 @@ from fabulexa_forge.exporters.streaming.engine import (
     iter_resolved_stream_events,
     iter_stream_events,
     resolve_identity_projection,
-    resolve_stream_key_populations,
     resolve_streams,
 )
 from fabulexa_forge.exporters.streaming.presentation import (
@@ -54,7 +51,7 @@ from fabulexa_forge.exporters.streaming.presentation import (
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TemporalClassUnavailableError
 
-from ._helpers import _ddl, _membership_table_spec
+from ._helpers import write_positional_emit
 
 # ---------------------------------------------------------------------------
 # Column definitions
@@ -125,24 +122,6 @@ _RECORD_ID_IDENTITY = IdentityProjection(elected="record_id", published=("record
 # ---------------------------------------------------------------------------
 
 
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, object]],
-    rows: int,
-    record_kind: str | None = None,
-) -> dict[str, object]:
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    return spec
-
-
 def _build_single_kind_emit(
     tmp_path: Path,
     kind: str,
@@ -153,52 +132,23 @@ def _build_single_kind_emit(
     extra: dict[str, object] | None = None,
 ) -> Path:
     """Build a minimal emit with one kind and optional multi-branch support."""
-    if record_cols is None:
-        record_cols = _RECORD_COLS
-
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(f"records__{kind}", record_cols))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
-    placeholders = ", ".join("?" for _ in record_cols)
-    for row in record_rows:
-        conn.execute(
-            f'INSERT INTO "records__{kind}" VALUES ({placeholders})', list(row)
-        )
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    if n_branches == 1:
-        branches: list[dict[str, object]] = [
-            {"fork_path": "trunk", "parent": None, "slice_at": 9999}
-        ]
-    else:
-        branches = [
-            {"fork_path": "trunk", "parent": None, "slice_at": 9999},
-            {"fork_path": "trunk@alt", "parent": "trunk", "slice_at": 100},
-        ]
-
-    _write_sidecar(
+    branches: list[dict[str, object]] = [
+        {"fork_path": "trunk", "parent": None, "slice_at": 9999}
+    ]
+    if n_branches != 1:
+        branches.append({"fork_path": "trunk@alt", "parent": "trunk", "slice_at": 100})
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                f"records__{kind}",
-                "records",
-                record_cols,
-                len(record_rows),
-                record_kind=kind,
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLS, len(history_rows)),
-        ],
+        records={kind: (record_cols or _RECORD_COLS, record_rows)},
+        history=history_rows,
         branches=branches,
         extra=extra,
         # The vendored schema pins branches to exactly one entry; the
         # multi-branch guard fixture is schema-invalid by construction.
-        schema_valid=n_branches == 1,
+        defect=None
+        if n_branches == 1
+        else Defect(name="two-branches", schema_valid=False),
     )
-    return tmp_path
 
 
 def _build_two_kind_emit(
@@ -212,51 +162,14 @@ def _build_two_kind_emit(
     cols_b: list[dict[str, object]] | None = None,
 ) -> Path:
     """Build a minimal emit with two kinds."""
-    if cols_a is None:
-        cols_a = _RECORD_COLS
-    if cols_b is None:
-        cols_b = _RECORD_COLS
-
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(f"records__{kind_a}", cols_a))
-    conn.execute(_ddl(f"records__{kind_b}", cols_b))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
-    ph_a = ", ".join("?" for _ in cols_a)
-    for row in kind_a_rows:
-        conn.execute(f'INSERT INTO "records__{kind_a}" VALUES ({ph_a})', list(row))
-
-    ph_b = ", ".join("?" for _ in cols_b)
-    for row in kind_b_rows:
-        conn.execute(f'INSERT INTO "records__{kind_b}" VALUES ({ph_b})', list(row))
-
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                f"records__{kind_a}",
-                "records",
-                cols_a,
-                len(kind_a_rows),
-                record_kind=kind_a,
-            ),
-            _table_spec(
-                f"records__{kind_b}",
-                "records",
-                cols_b,
-                len(kind_b_rows),
-                record_kind=kind_b,
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLS, len(history_rows)),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={
+            kind_a: (cols_a or _RECORD_COLS, kind_a_rows),
+            kind_b: (cols_b or _RECORD_COLS, kind_b_rows),
+        },
+        history=history_rows,
     )
-    return tmp_path
 
 
 # ---------------------------------------------------------------------------
@@ -264,14 +177,9 @@ def _build_two_kind_emit(
 # ---------------------------------------------------------------------------
 
 
-def _kind_stream(
-    name: str,
-    kind: str,
-    properties: list[str],
-    sub_types: list[str] | None = None,
-) -> KindStream:
+def _kind_stream(name: str, kind: str, properties: list[str]) -> KindStream:
     """Build one KindStream declaration."""
-    return KindStream(name=name, kind=kind, properties=properties, sub_types=sub_types)
+    return KindStream(name=name, kind=kind, properties=properties)
 
 
 def _state_changes_config(streams: list[KindStream]) -> StreamConfig:
@@ -534,145 +442,7 @@ class TestPayloadIndependentEventSet:
             if e.after is not None:
                 assert list(e.after.keys()) == ["record_id"]
 
-    def test_subtyped_stream_update_set_spans_kind_tracked_columns(
-        self, tmp_path: Path
-    ) -> None:
-        """A sub_types-scoped stream's `u` set spans every tracked column of the
-        kind — not just the stream's own `properties` selection."""
-        cols = [
-            identity_column("fork_path", "VARCHAR"),
-            identity_column("record_id", "VARCHAR"),
-            {"name": "created_sim_time", "type": "BIGINT"},
-            {"name": "active", "type": "BOOLEAN"},
-            {"name": "deactivated_at", "type": "BIGINT"},
-            {"name": "last_mutation_sim_time", "type": "BIGINT"},
-            identity_column("record_index", "BIGINT"),
-            {
-                "name": "prop__actor_type",
-                "type": "VARCHAR",
-                "history_tracked": False,
-                "temporal_class": "constant",
-            },
-            {
-                "name": "prop__a",
-                "type": "VARCHAR",
-                "history_tracked": True,
-                "temporal_class": "tracked",
-            },
-            {
-                "name": "prop__b",
-                "type": "VARCHAR",
-                "history_tracked": True,
-                "temporal_class": "tracked",
-            },
-        ]
-        emit_dir = _build_single_kind_emit(
-            tmp_path,
-            "actor",
-            record_rows=[("trunk", "r1", 10, True, None, 20, 0, "car", "a0", "b0")],
-            history_rows=[("trunk", "actor", "r1", "b", 20, "b1")],
-            record_cols=cols,
-            extra={
-                "enum_domains": {"actor": {"actor_type": enum_options("car", "truck")}}
-            },
-        )
-        # Stream selects only 'a' (never 'b') but scopes sub_types=['car'].
-        config = _state_changes_config(
-            [_kind_stream("cars", "actor", ["a"], sub_types=["car"])]
-        )
-        with open_emit(emit_dir) as emit:
-            events = list(
-                iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
-            )
 
-        ops = [e.op for e in events]
-        # The 'b' history change still produces a 'u' event even though 'b' is
-        # never selected into the after-image.
-        assert ops == ["c", "u"]
-        update = events[1]
-        assert update.after is not None
-        assert "b" not in update.after
-        assert "a" in update.after
-
-
-# ---------------------------------------------------------------------------
-# Combined-stream after-image NULL tests
-# ---------------------------------------------------------------------------
-
-
-class TestCombinedStreamNulls:
-    """A combined stream over a kind's full domain uses one column list; a row
-    whose sub-type does not declare a selected property carries NULL for it."""
-
-    _COLS_VEHICLE: list[dict[str, object]] = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-        {
-            "name": "prop__vehicle_type",
-            "type": "VARCHAR",
-            "history_tracked": False,
-            "temporal_class": "constant",
-        },
-        {
-            "name": "prop__car_feature",
-            "type": "VARCHAR",
-            "history_tracked": False,
-            "temporal_class": "constant",
-        },
-        {
-            "name": "prop__truck_feature",
-            "type": "VARCHAR",
-            "history_tracked": False,
-            "temporal_class": "constant",
-        },
-    ]
-
-    def test_combined_stream_one_column_list_null_for_undeclared_subtype_prop(
-        self, tmp_path: Path
-    ) -> None:
-        """A single 'vehicles' stream selects both car_feature and truck_feature;
-        a car row's after-image carries NULL for truck_feature and vice versa."""
-        emit_dir = _build_single_kind_emit(
-            tmp_path,
-            "vehicle",
-            record_rows=[
-                ("trunk", "c1", 10, True, None, 10, 0, "car", "sedan", None),
-                ("trunk", "t1", 20, True, None, 20, 1, "truck", None, "flatbed"),
-            ],
-            history_rows=[],
-            record_cols=self._COLS_VEHICLE,
-            extra={
-                "enum_domains": {
-                    "vehicle": {"vehicle_type": enum_options("car", "truck")}
-                }
-            },
-        )
-        config = _state_changes_config(
-            [_kind_stream("vehicles", "vehicle", ["car_feature", "truck_feature"])]
-        )
-        with open_emit(emit_dir) as emit:
-            events = list(
-                iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
-            )
-
-        by_record = {e.record_id: e.after for e in events}
-        assert by_record["c1"] is not None
-        assert by_record["c1"]["car_feature"] == "sedan"
-        assert by_record["c1"]["truck_feature"] is None
-        assert by_record["t1"] is not None
-        assert by_record["t1"]["car_feature"] is None
-        assert by_record["t1"]["truck_feature"] == "flatbed"
-        # One column list — both events carry the same after-image key set.
-        assert set(by_record["c1"].keys()) == set(by_record["t1"].keys())
-
-
-# ---------------------------------------------------------------------------
-# Record identity tests
 # ---------------------------------------------------------------------------
 
 
@@ -880,12 +650,13 @@ class TestTimestampRendering:
 
 
 # ---------------------------------------------------------------------------
-# Layer-A-only routing: topic == stream name, route_table == the leaf
+# Layer-A-only routing: topic == stream name, route_table == the kind
 # ---------------------------------------------------------------------------
 
 
 class TestLayerAOnlyRouting:
-    """topic is always the declaring stream's name; route_table is the leaf."""
+    """topic is always the declaring stream's name; route_table is the leaf
+    (the kind for a kind stream)."""
 
     def test_kind_stream_topic_is_stream_name_route_table_is_kind(
         self, tmp_path: Path
@@ -921,7 +692,7 @@ class TestLayerAOnlyRouting:
             [("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("wait_events", "queue", "waiters", [])]
+            [_membership_stream("wait_events", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -930,7 +701,7 @@ class TestLayerAOnlyRouting:
 
         assert len(events) == 1
         assert events[0].topic == "wait_events"
-        assert events[0].route_table == "queue__waiters"
+        assert events[0].route_table == "engine__queue__waiters"
 
 
 # ---------------------------------------------------------------------------
@@ -1000,64 +771,6 @@ class TestStreamPropertyResolvable:
                     "stream 'items': property 'nonexistent'"
                     " has no prop__nonexistent column"
                 ),
-            ):
-                list(
-                    iter_stream_events(
-                        emit, config, None, notice_sink=discard_notice_sink
-                    )
-                )
-
-
-class TestStreamSubTypesRequireSubtyping:
-    """sub_types on a flat kind raises ExportError, naming the stream."""
-
-    def test_sub_types_on_flat_kind_raises(self, tmp_path: Path) -> None:
-        """A flat kind refuses sub_types (StreamSubTypesRequireSubtyping)."""
-        emit_dir = _build_single_kind_emit(
-            tmp_path,
-            "item",
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
-        )
-        config = _state_changes_config(
-            [_kind_stream("items", "item", [], sub_types=["a"])]
-        )
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(
-                ExportError,
-                match="stream 'items': kind 'item' is not sub-typed",
-            ):
-                list(
-                    iter_stream_events(
-                        emit, config, None, notice_sink=discard_notice_sink
-                    )
-                )
-
-
-class TestStreamSubTypesDeclared:
-    """An undeclared sub_types value raises ExportError, naming the stream."""
-
-    def test_undeclared_sub_type_value_raises(self, tmp_path: Path) -> None:
-        """A sub_types value outside the discriminator domain raises."""
-        emit_dir = _build_single_kind_emit(
-            tmp_path,
-            "widget",
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "alpha")],
-            history_rows=[],
-            record_cols=_RECORD_COLS_DISCRIMINATOR,
-            extra={
-                "enum_domains": {
-                    "widget": {"widget_type": enum_options("alpha", "beta")}
-                }
-            },
-        )
-        config = _state_changes_config(
-            [_kind_stream("widgets", "widget", ["widget_type"], sub_types=["gamma"])]
-        )
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(
-                ExportError,
-                match="stream 'widgets': sub_type 'gamma' is not declared",
             ):
                 list(
                     iter_stream_events(
@@ -1207,31 +920,13 @@ _RECORD_COLS_UNAVAILABLE_CLASS: list[dict[str, object]] = [
     {"name": "prop__ghost", "type": "VARCHAR", "history_tracked": True},
 ]
 
-_RECORD_COLS_DISCRIMINATOR: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    # Declared slice_only, yet exempt as the kind's discriminator — the class
-    # is never consulted for it.
-    {
-        "name": "prop__widget_type",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "slice_only",
-    },
-]
-
 
 class TestStreamPropertySliceOnly:
-    """StreamPropertySliceOnly: a non-exempt slice_only property is refused,
+    """StreamPropertySliceOnly: a slice_only property is refused,
     naming the stream."""
 
     def test_slice_only_property_raises_before_next(self, tmp_path: Path) -> None:
-        """A non-exempt slice_only property is refused at call time, naming the
+        """A slice_only property is refused at call time, naming the
         stream, the kind, the property, and the class."""
         emit_dir = _build_single_kind_emit(
             tmp_path,
@@ -1270,32 +965,6 @@ class TestStreamPropertySliceOnly:
             )
         assert len(events) == 1
 
-    def test_exempt_discriminator_streams_normally(self, tmp_path: Path) -> None:
-        """The <kind>_type discriminator column passes StreamPropertySliceOnly
-        at any declared class, and a sub_types selection streams normally."""
-        emit_dir = _build_single_kind_emit(
-            tmp_path,
-            "widget",
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "alpha")],
-            history_rows=[],
-            record_cols=_RECORD_COLS_DISCRIMINATOR,
-            extra={
-                "enum_domains": {
-                    "widget": {"widget_type": enum_options("alpha", "beta")}
-                }
-            },
-        )
-        config = _state_changes_config(
-            [_kind_stream("widgets", "widget", ["widget_type"], sub_types=["alpha"])]
-        )
-        with open_emit(emit_dir) as emit:
-            events = list(
-                iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
-            )
-        assert len(events) == 1
-        assert events[0].after is not None
-        assert events[0].after["widget_type"] == "alpha"
-
     def test_missing_temporal_pair_raises_unavailable(self, tmp_path: Path) -> None:
         """A selected property with history_tracked declared but no paired
         temporal_class raises TemporalClassUnavailableError, not ExportError."""
@@ -1321,7 +990,7 @@ class TestStreamPropertySliceOnly:
             mem_rows=[("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("team_events", "item", "team", [])]
+            [_membership_stream("team_events", "item", "capacity__holders", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1452,31 +1121,14 @@ _MEMBERSHIP_REF_COLS: list[dict[str, object]] = [
     identity_column("record_id", "VARCHAR"),
     {"name": "joined_sim_time", "type": "BIGINT"},
     {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "member__owner__kind", "type": "VARCHAR"},
-    {"name": "member__owner__id", "type": "VARCHAR"},
+    {"name": "member__subject__kind", "type": "VARCHAR"},
+    {"name": "member__subject__id", "type": "VARCHAR"},
 ]
 
 
 # ---------------------------------------------------------------------------
 # Membership emit builder helpers
 # ---------------------------------------------------------------------------
-
-
-def _owner_records_table_spec(
-    conn: duckdb.DuckDBPyConnection, kind: str
-) -> dict[str, object]:
-    """Create and spec a minimal zero-row flat records table for `kind`.
-
-    Election resolution (`resolve_stream_surfaces` / `Election.surface_for`)
-    requires every kind a membership stream can name — the owner kind, and
-    any membership reference field's per-row target kind — to carry a
-    declared `records__<kind>` table, even under the no-`keys` default. The
-    membership fixtures below carry no records data of their own, so this
-    builds the minimal conformant shell.
-    """
-    table_name = f"records__{kind}"
-    conn.execute(_ddl(table_name, _RECORD_COLS))
-    return _table_spec(table_name, "records", _RECORD_COLS, 0, record_kind=kind)
 
 
 def _build_single_membership_emit(
@@ -1490,33 +1142,19 @@ def _build_single_membership_emit(
 ) -> Path:
     """Build a minimal emit with one membership table.
 
-    Also declares a minimal records table for `owner_kind` and every kind in
-    `extra_kinds` (a membership reference field's target kind).
+    Also declares a zero-row records table for `owner_kind` and every kind in
+    `extra_kinds` (a membership reference field's target kind): election
+    resolution requires every kind a membership stream can name to carry one.
     """
-    table_name = f"membership__{owner_kind}__{property_name}"
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(table_name, mem_cols))
-    placeholders = ", ".join("?" for _ in mem_cols)
-    for row in mem_rows:
-        conn.execute(f'INSERT INTO "{table_name}" VALUES ({placeholders})', list(row))
-
-    tables = [
-        _membership_table_spec(
-            table_name, mem_cols, len(mem_rows), owner_kind, property_name
-        )
-    ]
-    for kind in dict.fromkeys((owner_kind, *extra_kinds)):
-        tables.append(_owner_records_table_spec(conn, kind))
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=tables,
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={
+            kind: (_RECORD_COLS, [])
+            for kind in dict.fromkeys((owner_kind, *extra_kinds))
+        },
+        memberships={(owner_kind, property_name): (mem_cols, mem_rows)},
         extra=extra,
     )
-    return tmp_path
 
 
 def _build_two_membership_emit(
@@ -1530,37 +1168,19 @@ def _build_two_membership_emit(
     cols_b: list[dict[str, object]],
     rows_b: list[tuple[Any, ...]],
 ) -> Path:
-    """Build a minimal emit with two membership tables and their owners' records
-    tables (see `_owner_records_table_spec`)."""
-    table_a = f"membership__{owner_kind_a}__{property_a}"
-    table_b = f"membership__{owner_kind_b}__{property_b}"
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_ddl(table_a, cols_a))
-    ph_a = ", ".join("?" for _ in cols_a)
-    for row in rows_a:
-        conn.execute(f'INSERT INTO "{table_a}" VALUES ({ph_a})', list(row))
-
-    conn.execute(_ddl(table_b, cols_b))
-    ph_b = ", ".join("?" for _ in cols_b)
-    for row in rows_b:
-        conn.execute(f'INSERT INTO "{table_b}" VALUES ({ph_b})', list(row))
-
-    tables = [
-        _membership_table_spec(table_a, cols_a, len(rows_a), owner_kind_a, property_a),
-        _membership_table_spec(table_b, cols_b, len(rows_b), owner_kind_b, property_b),
-    ]
-    for kind in dict.fromkeys((owner_kind_a, owner_kind_b)):
-        tables.append(_owner_records_table_spec(conn, kind))
-    conn.close()
-
-    _write_sidecar(
+    """Build a minimal emit with two membership tables and zero-row records
+    tables for their owners."""
+    return write_positional_emit(
         tmp_path,
-        tables=tables,
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={
+            kind: (_RECORD_COLS, [])
+            for kind in dict.fromkeys((owner_kind_a, owner_kind_b))
+        },
+        memberships={
+            (owner_kind_a, property_a): (cols_a, rows_a),
+            (owner_kind_b, property_b): (cols_b, rows_b),
+        },
     )
-    return tmp_path
 
 
 # ---------------------------------------------------------------------------
@@ -1586,8 +1206,8 @@ class TestMembershipCrossTableMerge:
         )
         config = _membership_events_config(
             [
-                _membership_stream("waiters_feed", "queue", "waiters", []),
-                _membership_stream("members_feed", "team", "members", []),
+                _membership_stream("waiters_feed", "engine__queue", "waiters", []),
+                _membership_stream("members_feed", "team", "capacity__holders", []),
             ]
         )
         with open_emit(emit_dir) as emit:
@@ -1613,8 +1233,8 @@ class TestMembershipCrossTableMerge:
         )
         config = _membership_events_config(
             [
-                _membership_stream("waiters_feed", "queue", "waiters", []),
-                _membership_stream("members_feed", "team", "members", []),
+                _membership_stream("waiters_feed", "engine__queue", "waiters", []),
+                _membership_stream("members_feed", "team", "capacity__holders", []),
             ]
         )
         with open_emit(emit_dir) as emit:
@@ -1636,7 +1256,7 @@ class TestMembershipCrossTableMerge:
             [("trunk", "r1", 100, 300)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1658,7 +1278,7 @@ class TestMembershipCrossTableMerge:
             [("trunk", "r1", 100, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1667,90 +1287,6 @@ class TestMembershipCrossTableMerge:
 
         assert len(events) == 1
         assert events[0].op == "join"
-
-
-# ---------------------------------------------------------------------------
-# Membership stream owner sub_types validation
-# ---------------------------------------------------------------------------
-
-
-class TestMembershipStreamSubTypesRequireSubtyping:
-    """A membership stream's owner `sub_types` on a non-sub-typed owner kind
-    raises ExportError, naming the stream."""
-
-    def test_sub_types_on_non_subtyped_owner_kind_raises(self, tmp_path: Path) -> None:
-        """The owner kind carries no `<kind>_type` discriminator domain."""
-        emit_dir = _build_single_membership_emit(
-            tmp_path,
-            "queue",
-            "waiters",
-            _MEMBERSHIP_BASIC_COLS,
-            [("trunk", "r1", 10, None)],
-        )
-        config = _membership_events_config(
-            [
-                MembershipStream(
-                    name="waiters_feed",
-                    membership={"kind": "queue", "property": "waiters"},
-                    fields=[],
-                    sub_types=["vip"],
-                )
-            ]
-        )
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(
-                ExportError,
-                match=("stream 'waiters_feed': owner kind 'queue' is not sub-typed"),
-            ):
-                list(
-                    iter_stream_events(
-                        emit, config, None, notice_sink=discard_notice_sink
-                    )
-                )
-
-
-class TestMembershipStreamSubTypesDeclared:
-    """A membership stream's owner `sub_types` value outside the owner
-    kind's declared discriminator domain raises ExportError, naming the
-    stream."""
-
-    def test_undeclared_owner_sub_type_value_raises(self, tmp_path: Path) -> None:
-        """The declared value is not in the owner kind's enum_domains entry."""
-        emit_dir = _build_single_membership_emit(
-            tmp_path,
-            "queue",
-            "waiters",
-            _MEMBERSHIP_BASIC_COLS,
-            [("trunk", "r1", 10, None)],
-            extra={
-                "enum_domains": {
-                    "queue": {"queue_type": enum_options("priority", "standard")}
-                }
-            },
-        )
-        config = _membership_events_config(
-            [
-                MembershipStream(
-                    name="waiters_feed",
-                    membership={"kind": "queue", "property": "waiters"},
-                    fields=[],
-                    sub_types=["vip"],
-                )
-            ]
-        )
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(
-                ExportError,
-                match=(
-                    "stream 'waiters_feed': sub_type 'vip' is not declared"
-                    " for owner kind 'queue'"
-                ),
-            ):
-                list(
-                    iter_stream_events(
-                        emit, config, None, notice_sink=discard_notice_sink
-                    )
-                )
 
 
 # ---------------------------------------------------------------------------
@@ -1771,7 +1307,7 @@ class TestMembershipStreamEventFields:
             [("trunk", "r1", 10, 50)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1790,7 +1326,7 @@ class TestMembershipStreamEventFields:
             [("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1798,7 +1334,7 @@ class TestMembershipStreamEventFields:
             )
 
         assert len(events) == 1
-        assert events[0].kind == "queue"
+        assert events[0].kind == "engine__queue"
 
     def test_membership_event_record_id_is_owner_record_id(
         self, tmp_path: Path
@@ -1812,7 +1348,7 @@ class TestMembershipStreamEventFields:
             [("trunk", "myrecord", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1834,7 +1370,7 @@ class TestMembershipStreamEventFields:
             [("trunk", "r1", 10, 50)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -1867,7 +1403,7 @@ class TestMembershipAfterImage:
             [("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             resolved = resolve_membership_output_columns(
@@ -1899,7 +1435,11 @@ class TestMembershipAfterImage:
             [("trunk", "r1", 10, None, "high")],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", ["priority"])]
+            [
+                _membership_stream(
+                    "waiters_feed", "engine__queue", "waiters", ["priority"]
+                )
+            ]
         )
         with open_emit(emit_dir) as emit:
             resolved = resolve_membership_output_columns(
@@ -1934,13 +1474,17 @@ class TestMembershipAfterImage:
             extra_kinds=("person",),
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", ["owner"])]
+            [
+                _membership_stream(
+                    "waiters_feed", "engine__queue", "waiters", ["subject"]
+                )
+            ]
         )
         with open_emit(emit_dir) as emit:
             resolved = resolve_membership_output_columns(
                 emit.sidecar,
                 config.streams[0].membership,
-                ["owner"],
+                ["subject"],
                 None,
                 _RECORD_ID_IDENTITY,
             )
@@ -1954,11 +1498,11 @@ class TestMembershipAfterImage:
         assert list(after.keys()) == [entry.output_key for entry in resolved]
         assert list(after.keys()) == [
             "record_id",
-            "owner_kind",
-            "owner_id",
+            "subject_kind",
+            "subject_id",
         ]
-        assert after["owner_kind"] == "person"
-        assert after["owner_id"] == "p1"
+        assert after["subject_kind"] == "person"
+        assert after["subject_id"] == "p1"
 
     def test_after_values_are_str_or_none(self, tmp_path: Path) -> None:
         """All after-image values are str or None (never int, bool, etc.)."""
@@ -1970,7 +1514,11 @@ class TestMembershipAfterImage:
             [("trunk", "r1", 10, None, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", ["priority"])]
+            [
+                _membership_stream(
+                    "waiters_feed", "engine__queue", "waiters", ["priority"]
+                )
+            ]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -2002,7 +1550,7 @@ class TestMembershipTsRebase:
             [("trunk", "r1", 42_000_000_000, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -2024,7 +1572,7 @@ class TestMembershipTsRebase:
             [("trunk", "r1", 3_600_000_000_000, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -2067,8 +1615,8 @@ class TestMembershipStreamNameTiebreak:
         )
         config = _membership_events_config(
             [
-                _membership_stream("a_feed", "beta", "members", []),
-                _membership_stream("z_feed", "alpha", "members", []),
+                _membership_stream("a_feed", "beta", "capacity__holders", []),
+                _membership_stream("z_feed", "alpha", "capacity__holders", []),
             ]
         )
         with open_emit(emit_dir) as emit:
@@ -2093,7 +1641,7 @@ class TestMembershipStreamNameTiebreak:
             ],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             events = list(
@@ -2145,8 +1693,8 @@ class TestBuildTopicSet:
         """Membership-content topic set is likewise the declared names, in order."""
         config = _membership_events_config(
             [
-                _membership_stream("waiters_feed", "queue", "waiters", []),
-                _membership_stream("members_feed", "team", "members", []),
+                _membership_stream("waiters_feed", "engine__queue", "waiters", []),
+                _membership_stream("members_feed", "team", "capacity__holders", []),
             ]
         )
         assert build_topic_set(config) == ("waiters_feed", "members_feed")
@@ -2162,23 +1710,17 @@ class TestMembershipResolvable:
     yield, naming the stream."""
 
     def test_missing_table_raises_export_error(self, tmp_path: Path) -> None:
-        """membership__queue__waiters absent -> ExportError at call time."""
-        db_path = tmp_path / "run.duckdb"
-        duckdb.connect(str(db_path)).close()
-        _write_sidecar(
-            tmp_path,
-            tables=[],
-            branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
-        )
+        """membership__engine__queue__waiters absent -> ExportError at call time."""
+        write_positional_emit(tmp_path)
 
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", [])]
+            [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
         )
         with open_emit(tmp_path) as emit:
             with pytest.raises(
                 ExportError,
-                match="stream 'waiters_feed': membership 'queue.waiters'"
-                " has no membership__queue__waiters table",
+                match="stream 'waiters_feed': membership 'engine__queue.waiters'"
+                " has no membership table in this emit",
             ):
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
 
@@ -2198,7 +1740,11 @@ class TestMembershipFieldResolvable:
             [("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("waiters_feed", "queue", "waiters", ["nonexistent"])]
+            [
+                _membership_stream(
+                    "waiters_feed", "engine__queue", "waiters", ["nonexistent"]
+                )
+            ]
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(
@@ -2248,24 +1794,8 @@ class TestStateChangesRegression:
 
 
 # ---------------------------------------------------------------------------
-# resolve_stream_key_populations / resolve_identity_projection (Phase 3)
+# resolve_identity_projection
 # ---------------------------------------------------------------------------
-
-
-class TestResolveStreamKeyPopulations:
-    """The population set a stream's identity draws from: {None} for a flat
-    kind, the declared domain (or a `sub_types` narrowing) otherwise."""
-
-    def test_flat_kind_is_singleton_none(self, tmp_path: Path) -> None:
-        emit_dir = _build_single_kind_emit(
-            tmp_path,
-            "item",
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
-        )
-        with open_emit(emit_dir) as emit:
-            populations = resolve_stream_key_populations(emit.sidecar, "item", None)
-        assert populations == frozenset({None})
 
 
 class TestResolveIdentityProjection:
@@ -2284,7 +1814,7 @@ class TestResolveIdentityProjection:
         with open_emit(emit_dir) as emit:
             election = resolve_election(emit.sidecar, None)
             projection = resolve_identity_projection(
-                emit.sidecar, "items", "item", None, election, frozenset({None})
+                emit.sidecar, "items", "item", None, election
             )
         assert projection.elected == "record_id"
         assert projection.published == ("record_id",)
@@ -2312,12 +1842,7 @@ class TestResolveIdentityProjection:
                 ),
             ):
                 resolve_identity_projection(
-                    emit.sidecar,
-                    "items",
-                    "item",
-                    ["presentation_id"],
-                    election,
-                    frozenset({None}),
+                    emit.sidecar, "items", "item", ["presentation_id"], election
                 )
 
     def test_publication_order_is_sidecar_order_regardless_of_declaration_order(
@@ -2342,7 +1867,6 @@ class TestResolveIdentityProjection:
                 "item",
                 ["record_index", "presentation_id"],
                 election,
-                frozenset({None}),
             )
             reverse = resolve_identity_projection(
                 emit.sidecar,
@@ -2350,7 +1874,6 @@ class TestResolveIdentityProjection:
                 "item",
                 ["presentation_id", "record_index"],
                 election,
-                frozenset({None}),
             )
         assert forward.published == ("presentation_id", "record_index")
         assert reverse.published == ("presentation_id", "record_index")
@@ -2378,14 +1901,13 @@ class TestResolveIdentityProjection:
                     "item",
                     ["record_id", "presentation_id"],
                     election,
-                    frozenset({None}),
                 )
 
     def test_published_non_elected_presentation_id_undeclared_raises(
         self, tmp_path: Path
     ) -> None:
         """The widened publication gate: presentation_id published (but not
-        elected) on a registry-undeclared population raises
+        elected) on a kind with no presentation_keys claim raises
         ElectionPresentationUndeclared — the default record_id election alone
         would need no registry at all, but publishing presentation_id
         requires the claim regardless of election."""
@@ -2405,7 +1927,6 @@ class TestResolveIdentityProjection:
                     "item",
                     ["record_id", "presentation_id"],
                     election,
-                    frozenset({None}),
                 )
 
 
@@ -2665,7 +2186,7 @@ class TestResolvedBoundedIteration:
             [("trunk", "r1", 10, None), ("trunk", "r2", 30, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("wait_events", "queue", "waiters", [])]
+            [_membership_stream("wait_events", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             whole_tape = list(
@@ -2693,7 +2214,7 @@ class TestResolvedBoundedIteration:
             [("trunk", "r1", 10, None), ("trunk", "r1", 10, None)],
         )
         config = _membership_events_config(
-            [_membership_stream("wait_events", "queue", "waiters", [])]
+            [_membership_stream("wait_events", "engine__queue", "waiters", [])]
         )
         with open_emit(emit_dir) as emit:
             whole_tape = list(

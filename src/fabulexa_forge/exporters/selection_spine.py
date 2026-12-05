@@ -4,40 +4,54 @@ owner/record parent lookup source's row selection composes, promoted here (the
 sets and membership owner scoping through the same device rather than growing
 a sibling (design doc § The selection-spine device). Moved verbatim from
 `exporters/source/renders.py` and `exporters/source/plan.py`, with renames:
-`SourceWhereEntry` -> `WhereEntry`, `_needs_population_filter` ->
-`needs_population_filter`, `_where_predicate_elements` ->
+`SourceWhereEntry` -> `WhereEntry`, `_where_predicate_elements` ->
 `where_predicate_elements`, `_check_where_values_observed` ->
-`check_where_values_observed` (its per-notice wording is now the caller's
+`check_where_values_declared` (its per-notice wording is now the caller's
 `message` callable — source and streaming render different nouns over the
-same two-case structure).
+same two-case structure). `notice_values_outside_domain` is the two-case
+`predicate-value-outside-domain` device itself, and `declared_domain` the one
+closed-domain resolver, both shared with the dimensional mode's
+`check_predicate_values_declared`.
 
 Layer-direction invariant: imports the reader (`build_records_relation_sql`,
-`Sidecar`), `fabulexa_forge._sql` (`_sql_literal`, `render_predicate_condition`),
-`fabulexa_forge.exporters.populations` (`Population`), and
-`fabulexa_forge.exporters.notices` (`Notice`, `NoticeSink`). Never imports
-`exporters.source.*` or `exporters.streaming.*` — both modes import this
-module, never each other through it.
+the records-column prefixes, `Sidecar`), `fabulexa_forge._sql`
+(`render_predicate_condition`), and `fabulexa_forge.exporters.notices`
+(`Notice`, `NoticeSink`). Never imports `exporters.source.*` or
+`exporters.streaming.*` — both modes import this module, never each other
+through it.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
     from fabulexa_forge.exporters.notices import NoticeSink
-    from fabulexa_forge.exporters.populations import Population
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal, render_predicate_condition
+from fabulexa_forge._sql import render_predicate_condition
 from fabulexa_forge.exporters.notices import Notice
+from fabulexa_forge.reader.records_columns import (
+    PROP_PREFIX,
+    RECORDS_TABLE_PREFIX,
+    REF_KIND_PREFIX,
+    records_column_role,
+    ref_sibling_property,
+)
 from fabulexa_forge.reader.relations import build_records_relation_sql
 
-#: Prefix marking a records-table scalar-property column — the spine's own
-#: addressing of the records-column taxonomy, mirrored from
-#: `exporters.source.columns._PROP_PREFIX` (not imported: this module is
-#: mode-neutral and must not depend on `exporters.source`).
-_PROP_PREFIX = "prop__"
+#: The contract's records column naming the origin entry that made the row.
+_ORIGIN_COLUMN = "origin"
+#: The contract's records columns set once at creation from the origin entry:
+#: `where`-addressable and ungated by a temporal class.
+CREATION_SET_COLUMNS = frozenset({_ORIGIN_COLUMN, "origin_number"})
+#: The `origin` value of every engine-kind row (the contract's fixed origin id).
+_ENGINE_ORIGIN = "engine"
+
+#: The notice code of a predicate value outside its column's declared domain.
+PREDICATE_VALUE_OUTSIDE_DOMAIN = "predicate-value-outside-domain"
 
 
 @dataclass(frozen=True)
@@ -45,10 +59,11 @@ class WhereEntry:
     """One resolved `where` entry: gate-passed and plan-time-typed."""
 
     key: str
-    """The key as written (source-column or bare form)."""
+    """The key as written (a records column name in source and streaming;
+    dimensional's forms are its own)."""
     source_column: str
-    """The base-table column identity (`prop__<p>`) on the subject kind's
-    records table."""
+    """Any records column of the subject kind the gate admits (`prop__<p>`,
+    `origin`, `origin_number`, `ref_kind__<p>`)."""
     sql_type: str
     """The column's sidecar-declared DuckDB type."""
     value: "str | list[str]"
@@ -58,81 +73,84 @@ class WhereEntry:
     the disjointness gate's comparison set (doc § Event-source disjointness)."""
 
 
-def needs_population_filter(
-    sidecar: "Sidecar", kind: str, populations: "tuple[Population, ...]"
-) -> bool:
-    """Whether an addressed population set needs a discriminator filter.
+def is_where_key(key: str) -> bool:
+    """Whether a records column may key a `where` entry, by name alone.
 
-    Shared by a `state` render's own population filter and
-    `build_selection_spine_sql`'s owner-narrowing (doc § The parent lookup):
-    false for a flat kind (single population, `sub_type=None` — no
-    discriminator column exists) or when `populations` addresses the kind's
-    full declared domain (the design doc's no-op-filter-not-composed rule).
+    `origin`, `origin_number`, a `ref_kind__<p>` column, or a payload
+    `prop__<p>` column (engine-written lifecycle, capacity, booking and
+    parent-link `prop__` columns included). Identity (`record_id`,
+    `record_index`, `ref_index__<p>`), presentation, lifecycle-mechanism and
+    structural columns are not keys. The one rule source and streaming share:
+    source's `_gate_where_key` and streaming's `where` resolution both call it
+    (streaming.md § Row selection). Moved from `exporters/source/plan.py`
+    (`_is_where_key`), unchanged in behaviour.
 
     Args:
-        sidecar: The open emit's sidecar.
-        kind: The addressed kind.
-        populations: The resolved population set.
+        key: A column name of the subject kind's records table.
 
     Returns:
-        True iff a discriminator IN-predicate must be composed.
+        True iff the column may key a `where` entry, before its class gate.
     """
-    if populations[0].sub_type is None:
-        return False
-    domain = set(sidecar.subtype_values(kind))
-    return {p.sub_type for p in populations} != domain
+    return (
+        key in CREATION_SET_COLUMNS
+        or key.startswith(REF_KIND_PREFIX)
+        or records_column_role(key) == "payload"
+    )
+
+
+def where_gate_column(key: str) -> str | None:
+    """The column whose temporal class gates a `where` key.
+
+    `prop__<p>` gates itself; `ref_kind__<p>` is gated by its sibling
+    `prop__<p>` (`reader.records_columns.ref_sibling_property`); `origin` and
+    `origin_number` are set once at creation and are ungated.
+
+    Args:
+        key: A key `is_where_key` admits.
+
+    Returns:
+        The gating column's name, or None for `origin` / `origin_number`.
+    """
+    if key in CREATION_SET_COLUMNS:
+        return None
+    return ref_sibling_property(key) or key
 
 
 def build_selection_spine_sql(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
-    populations: "tuple[Population, ...]",
     where: "tuple[WhereEntry, ...]",
 ) -> str | None:
     """The per-row selection spine: a `record_id`-producing SELECT over the
-    kind's records spine of the records satisfying the population set AND
-    the predicate conjunction (each entry via `render_predicate_condition`
-    on its `source_column` / `sql_type`), or None when neither restricts
-    (`populations` covers the declared domain or the kind is flat, and
-    `where` is empty). Fan-out-free (`record_id` is unique on the spine);
-    evaluates current spine values (doc § Invariants #1). One seam for both
-    directions: records-source narrowing, and the parent lookup when callers
-    pass the owner kind of a membership unit.
+    kind's records spine of the records satisfying the predicate conjunction
+    (each entry via `render_predicate_condition` on its `source_column` /
+    `sql_type`), or None when `where` is empty. Fan-out-free (`record_id` is
+    unique on the spine); evaluates current spine values (doc § Invariants
+    #1). One seam for both directions: records-source narrowing, and the
+    parent lookup when callers pass the owner kind of a membership unit.
 
     Args:
         sidecar: The open emit's sidecar.
         fork_path: The sole branch.
         kind: The subject kind (the owner kind for a membership caller).
-        populations: The unit's addressed populations.
         where: The unit's resolved predicate entries; empty = none.
 
     Returns:
         The spine SELECT for an `IN`-semi-join, or None when no restriction
         applies.
     """
-    needs_filter = needs_population_filter(sidecar, kind, populations)
-    if not needs_filter and not where:
+    if not where:
         return None
 
     relation_sql = build_records_relation_sql(sidecar, fork_path, kind, {})
-    conditions: list[str] = []
-    if needs_filter:
-        values = ", ".join(
-            _sql_literal(p.sub_type) for p in populations if p.sub_type is not None
-        )
-        conditions.append(f'"_spine"."{_PROP_PREFIX}{kind}_type" IN ({values})')
-    conditions.extend(
+    conditions = " AND ".join(
         render_predicate_condition(
             entry.source_column, entry.value, entry.sql_type, "_spine"
         )
         for entry in where
     )
-    return (
-        'SELECT "record_id" FROM ('
-        f"{relation_sql}"
-        f') AS "_spine" WHERE {" AND ".join(conditions)}'
-    )
+    return f'SELECT "record_id" FROM ({relation_sql}) AS "_spine" WHERE {conditions}'
 
 
 def where_predicate_elements(value: "str | list[str]") -> list[str]:
@@ -147,44 +165,142 @@ def where_predicate_elements(value: "str | list[str]") -> list[str]:
     return [value] if isinstance(value, str) else list(value)
 
 
-def check_where_values_observed(
+def notice_values_outside_domain(
+    value: "str | list[str]",
+    domain: tuple[str, ...],
+    notice_sink: "NoticeSink",
+    message: Callable[[str, bool], str],
+) -> None:
+    """Emit one `predicate-value-outside-domain` notice per element of `value`
+    outside `domain`, in config element order. The outside set is computed
+    before any notice is emitted, so each message knows whether the value is
+    wholly outside (a scalar or a list with no element inside) or only partly.
+    The one two-case notice device every mode's domain check shares.
+
+    Args:
+        value: The predicate value as configured (scalar or list).
+        domain: The column's declared domain; may be empty (every element is
+            then outside).
+        notice_sink: Receiver for the notices.
+        message: Renders one notice's text from `(element, wholly_outside)`.
+    """
+    elements = where_predicate_elements(value)
+    outside = [e for e in elements if e not in domain]
+    wholly_outside = len(outside) == len(elements)
+    for element in outside:
+        notice_sink(
+            Notice(
+                code=PREDICATE_VALUE_OUTSIDE_DOMAIN,
+                message=message(element, wholly_outside),
+            )
+        )
+
+
+def check_where_values_declared(
     sidecar: "Sidecar",
     entries: "tuple[WhereEntry, ...]",
     subject_kind: str,
     notice_sink: "NoticeSink",
     message: Callable[[str, str, bool], str],
 ) -> None:
-    """Emit the `discriminator-value-unobserved` notice per out-of-domain
-    `where` element (doc § The constant-column gate; dimensional's
-    `check_discriminator_value_observed`). A column with no `enum_domains`
-    entry is unchecked. Never an error.
+    """Emit `predicate-value-outside-domain` per `where` element outside its
+    column's declared domain (`declared_domain` over `entry.source_column`);
+    a column with none is unchecked. Never an error.
 
     Args:
         sidecar: The open emit's sidecar.
         entries: The unit's resolved `where` entries.
-        subject_kind: The `enum_domains` key.
+        subject_kind: The subject kind.
         notice_sink: Receiver for the notices.
         message: Renders one notice's text from `(key, element,
-            wholly_unobserved)` — the per-mode wording delta (source's
+            wholly_outside)` — the per-mode wording delta (source's
             unit-shaped wording, streaming's stream-shaped two-case wording).
     """
-    kind_domains = sidecar.enum_domains().get(subject_kind, {})
     for entry in entries:
-        bare_prop = entry.source_column[len(_PROP_PREFIX) :]
-        observed_values = kind_domains.get(bare_prop, ())
-        if not observed_values:
+        domain = declared_domain(sidecar, subject_kind, entry.source_column)
+        if domain is None:
             continue
+        notice_values_outside_domain(
+            entry.value, domain, notice_sink, partial(message, entry.key)
+        )
 
-        elements = where_predicate_elements(entry.value)
-        unobserved = [e for e in elements if e not in observed_values]
-        if not unobserved:
+
+def declared_domain(
+    sidecar: "Sidecar", kind: str, column: str
+) -> tuple[str, ...] | None:
+    """The declared closed domain of one column of `records__<kind>`.
+
+    `origin`: the type's origin ids in position order (`("engine",)` for an
+    engine kind). `ref_kind__<name>`: the sibling `prop__<name>`'s
+    `references_kinds` (an empty tuple when the list is empty). A property
+    column `prop__<p>`: `enum_domains[kind][p]`. Any other column, matched
+    verbatim: None. Reads the registries and sidecar only, never rows.
+    Dimensional, source and streaming share it.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+        column: The column as the config names it.
+
+    Returns:
+        The domain's values in declared order, or None when the column declares
+        none.
+
+    Raises:
+        Nothing.
+    """
+    if column == _ORIGIN_COLUMN:
+        return _origin_domain(sidecar, kind)
+    if column.startswith(REF_KIND_PREFIX):
+        return _ref_kind_domain(
+            sidecar, kind, PROP_PREFIX + column.removeprefix(REF_KIND_PREFIX)
+        )
+    if column.startswith(PROP_PREFIX):
+        return (
+            sidecar.enum_domains().get(kind, {}).get(column.removeprefix(PROP_PREFIX))
+        )
+    return None
+
+
+def _origin_domain(sidecar: "Sidecar", kind: str) -> tuple[str, ...] | None:
+    """The `origin` column's domain: a type's origin ids in position order,
+    `("engine",)` for an engine kind, None for a kind in neither registry.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+
+    Returns:
+        The origin ids, or None.
+    """
+    type_entry = sidecar.types().get(kind)
+    if type_entry is not None:
+        entries = sorted(type_entry.origins.values(), key=lambda o: o.position)
+        return tuple(o.origin_id for o in entries)
+    if kind in sidecar.engine_kinds():
+        return (_ENGINE_ORIGIN,)
+    return None
+
+
+def _ref_kind_domain(
+    sidecar: "Sidecar", kind: str, sibling: str
+) -> tuple[str, ...] | None:
+    """A `ref_kind__<name>` column's domain: its sibling id column's
+    `references_kinds`, or None when the sibling is absent or declares none.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+        sibling: The sibling `prop__<name>` column.
+
+    Returns:
+        The sibling's `references_kinds`, or None.
+    """
+    table_name = f"{RECORDS_TABLE_PREFIX}{kind}"
+    for table in sidecar.tables():
+        if table.name != table_name:
             continue
-
-        wholly_unobserved = len(unobserved) == len(elements)
-        for element in unobserved:
-            notice_sink(
-                Notice(
-                    code="discriminator-value-unobserved",
-                    message=message(entry.key, element, wholly_unobserved),
-                )
-            )
+        for col in table.columns:
+            if col.name == sibling:
+                return col.references_kinds
+    return None

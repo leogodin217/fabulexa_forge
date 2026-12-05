@@ -1,6 +1,6 @@
 tables:
-  # queue is ABSENT — declaring the exact remaining set is how this recipe
-  # proves it: assert_recipe_output's table check fails loudly if it
+  # engine__queue is ABSENT — declaring the exact remaining set is how this
+  # recipe proves it: assert_recipe_output's table check fails loudly if it
   # reappears.
   patient:
     columns:
@@ -10,6 +10,8 @@ tables:
         created_sim_time,
         active,
         deactivated_at,
+        origin,
+        origin_number,
         prop__status,
         prop__name,
         prop__dob,
@@ -21,8 +23,27 @@ tables:
         backup_staff_id_key,
       ]
     row_count: 2
+    contains_rows:
+      # p001's tracked status ends at 3*DAY: 'discharged' — the tape's end,
+      # not any of its earlier history values (pending, active).
+      - id: p001
+        active: true
+        deactivated_at: null
+        prop__status: discharged
+        prop__name: Alice
+        prop__dob: "1990-05-14"
   doctor:
-    columns: [doctor_key, id, created_sim_time, active, deactivated_at, prop__name]
+    columns:
+      [
+        doctor_key,
+        id,
+        created_sim_time,
+        active,
+        deactivated_at,
+        origin,
+        origin_number,
+        prop__name,
+      ]
     row_count: 1
   staff:
     columns:
@@ -32,13 +53,61 @@ tables:
         created_sim_time,
         active,
         deactivated_at,
+        origin,
+        origin_number,
         prop__name,
         prop__staff_type,
       ]
     row_count: 2
   admission:
-    columns: [admission_key, id, created_sim_time, active, deactivated_at, prop__ward]
+    columns:
+      [
+        admission_key,
+        id,
+        created_sim_time,
+        active,
+        deactivated_at,
+        origin,
+        origin_number,
+        prop__ward,
+      ]
     row_count: 2
+    contains_rows:
+      # a002 was deactivated@2*DAY (2024-01-03) — visible verbatim at the
+      # tape's end, rendered wallclock via the sidecar's runtime anchor
+      # (2024-01-01T00:00:00 UTC).
+      - id: a002
+        active: false
+        deactivated_at: 2024-01-03 00:00:00
+  # The excluded target keeps its key: every bed and team row still carries
+  # its capacity__queue reference into engine__queue, id and key both
+  # non-NULL (each table's row_count is 2 and both rows are named below).
+  bed:
+    columns:
+      [
+        bed_key,
+        id,
+        created_sim_time,
+        active,
+        deactivated_at,
+        origin,
+        origin_number,
+        prop__capacity__units,
+        prop__capacity__queue,
+        capacity__queue_key,
+        prop__ward,
+      ]
+    row_count: 2
+    contains_rows:
+      - id: b001
+        prop__ward: north
+        prop__capacity__units: 1
+        prop__capacity__queue: q002
+        capacity__queue_key: 1
+      - id: b002
+        prop__ward: south
+        prop__capacity__queue: q002
+        capacity__queue_key: 1
   team:
     columns:
       [
@@ -47,9 +116,21 @@ tables:
         created_sim_time,
         active,
         deactivated_at,
+        origin,
+        origin_number,
+        prop__capacity__units,
+        prop__capacity__queue,
+        capacity__queue_key,
         prop__name,
         prop__team_type,
         prop__status,
         prop__shift,
       ]
     row_count: 2
+    contains_rows:
+      - id: t001
+        prop__capacity__queue: q001
+        capacity__queue_key: 0
+      - id: t002
+        prop__capacity__queue: q001
+        capacity__queue_key: 0

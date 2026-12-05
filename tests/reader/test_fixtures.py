@@ -1,340 +1,274 @@
-"""Tests for the base-layer emit fixtures.
+"""Tests for the spanning positive fixture and the version gate.
 
-Dogfoods the reader (open_emit, Sidecar) against all built fixtures.
+Dogfoods the reader (open_emit, Sidecar) against emits built through the
+fixture builder. The registry read-back compares the written base.json to the
+reader's descriptors member by member (claim 14).
 """
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from _support.sidecar_builder import UNSUPPORTED_VERSION_SENTINEL, Defect, write_emit
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
-from fabulexa_forge.reader import (
-    UnsupportedBaseFormatVersionError,
-    conformance,
-    open_emit,
-)
+from fabulexa_forge.reader import UnsupportedBaseFormatVersionError, open_emit
+
+from ._emit_helpers import MINIMAL_TYPES
+from ._fixtures_build import build_spanning
 
 if TYPE_CHECKING:
-    from fabulexa_forge.reader import Emit
+    from pathlib import Path
+
+    from fabulexa_forge.reader import (
+        EngineKindEntry,
+        LifecycleEntry,
+        OriginEntry,
+        TypeEntry,
+    )
 
 
-def _records_table(emit: "Emit"):
-    """Return the first records-category table from the emit's sidecar."""
-    return next(t for t in emit.sidecar.tables() if t.category == "records")
+def _written_sidecar(emit_dir: Path) -> dict[str, Any]:
+    """The base.json the builder wrote, parsed."""
+    written: dict[str, Any] = json.loads(
+        (emit_dir / "base.json").read_text(encoding="utf-8")
+    )
+    return written
+
+
+def _assert_origin_read_back(
+    origin_id: str, raw: dict[str, Any], entry: OriginEntry
+) -> None:
+    """One written origin entry equals its OriginEntry, member by member."""
+    assert entry.origin_id == origin_id
+    assert entry.form == raw["form"]
+    assert entry.position == raw["position"]
+    assert entry.name == raw.get("name")
+    assert entry.parent == raw.get("parent")
+    assert entry.link == raw.get("link")
+    assert entry.step == raw.get("step")
+    assert dict(entry.copies) == raw.get("copies", {})
+
+
+def _assert_type_read_back(name: str, raw: dict[str, Any], entry: TypeEntry) -> None:
+    """One written `types` entry equals its TypeEntry, member by member."""
+    assert entry.name == name
+    assert entry.key == raw["key"]
+    assert entry.role == raw["role"]
+    assert entry.description == raw.get("description")
+    assert entry.lifecycles == tuple(raw["lifecycles"])
+    assert entry.collections == tuple(raw["collections"])
+    assert list(entry.origins) == list(raw["origins"])
+    for origin_id, origin in raw["origins"].items():
+        _assert_origin_read_back(origin_id, origin, entry.origins[origin_id])
+    if raw["capacity"] is None:
+        assert entry.capacity is None
+        return
+    assert entry.capacity is not None
+    assert entry.capacity.form == raw["capacity"]["form"]
+    queue = raw["capacity"].get("queue")
+    if queue is None:
+        assert entry.capacity.queue is None
+        return
+    assert entry.capacity.queue is not None
+    assert entry.capacity.queue.discipline == queue["discipline"]
+    assert entry.capacity.queue.on_full == queue["on_full"]
+    assert entry.capacity.queue.shared_by == queue.get("shared_by")
+
+
+def _assert_lifecycle_read_back(
+    name: str, raw: dict[str, Any], entry: LifecycleEntry
+) -> None:
+    """One written `lifecycles` entry equals its LifecycleEntry, member by member."""
+    assert entry.name == name
+    assert entry.key == raw["key"]
+    assert entry.subject == raw["subject"]
+    assert entry.initial_state == raw["initial_state"]
+    assert entry.description == raw.get("description")
+    assert len(entry.states) == len(raw["states"])
+    for state, raw_state in zip(entry.states, raw["states"], strict=True):
+        assert state.name == raw_state["name"]
+        assert state.terminal == raw_state["terminal"]
+        assert state.occupies == raw_state["occupies"]
+        assert state.deactivates_record == raw_state.get("deactivates_record")
+        assert state.description == raw_state.get("description")
+
+
+def _assert_engine_kind_read_back(
+    name: str, raw: dict[str, Any], entry: EngineKindEntry
+) -> None:
+    """One written `engine_kinds` entry equals its EngineKindEntry, member by member."""
+    assert entry.name == name
+    assert entry.role == raw["role"]
+    assert entry.machinery == raw["machinery"]
+    assert entry.collections == tuple(raw["collections"])
+    assert entry.description == raw["description"]
 
 
 class TestSpanning:
-    """spanning exercises every reader surface."""
+    """The spanning fixture exercises every reader surface."""
 
-    def test_opens_without_error(self, base_fixtures: dict[str, Path]) -> None:
+    def test_opens_without_error(self, spanning_emit: Path) -> None:
         """open_emit succeeds on the spanning fixture."""
-        with open_emit(base_fixtures["spanning"]) as emit:
+        with open_emit(spanning_emit) as emit:
             assert emit.sidecar is not None
 
-    def test_has_history_fixed_category(self, base_fixtures: dict[str, Path]) -> None:
+    def test_types_read_back_verbatim(self, spanning_emit: Path) -> None:
+        """Every written `types` entry reads back member by member (claim 14)."""
+        written = _written_sidecar(spanning_emit)["types"]
+        with open_emit(spanning_emit) as emit:
+            types = emit.sidecar.types()
+        assert list(types) == sorted(written)
+        for name, raw in written.items():
+            _assert_type_read_back(name, raw, types[name])
+
+    def test_lifecycles_read_back_verbatim(self, spanning_emit: Path) -> None:
+        """Every written `lifecycles` entry reads back member by member (claim 14)."""
+        written = _written_sidecar(spanning_emit)["lifecycles"]
+        with open_emit(spanning_emit) as emit:
+            lifecycles = emit.sidecar.lifecycles()
+        assert list(lifecycles) == sorted(written)
+        for name, raw in written.items():
+            _assert_lifecycle_read_back(name, raw, lifecycles[name])
+
+    def test_engine_kinds_read_back_verbatim(self, spanning_emit: Path) -> None:
+        """Every written `engine_kinds` entry reads back member by member (claim 14)."""
+        written = _written_sidecar(spanning_emit)["engine_kinds"]
+        with open_emit(spanning_emit) as emit:
+            engine_kinds = emit.sidecar.engine_kinds()
+        assert list(engine_kinds) == sorted(written)
+        for name, raw in written.items():
+            _assert_engine_kind_read_back(name, raw, engine_kinds[name])
+
+    def test_registries_are_non_trivial(self, spanning_emit: Path) -> None:
+        """The read-back covers a dimension and a fact type, a made_by origin with
+        copies, a unit-capacity queue, and a lifecycle with terminal, non-terminal
+        and occupying states."""
+        with open_emit(spanning_emit) as emit:
+            types = emit.sidecar.types()
+            lifecycles = emit.sidecar.lifecycles()
+        assert {entry.role for entry in types.values()} == {"dimension", "fact"}
+        forms = {o.form for entry in types.values() for o in entry.origins.values()}
+        assert forms == {"listed", "generated", "arrives", "made_by"}
+        made_by = next(
+            o
+            for entry in types.values()
+            for o in entry.origins.values()
+            if o.form == "made_by"
+        )
+        assert made_by.copies
+        capacities = [e.capacity for e in types.values() if e.capacity is not None]
+        assert [(c.form, c.queue is not None) for c in capacities] == [("units", True)]
+        states = [s for entry in lifecycles.values() for s in entry.states]
+        assert any(s.terminal for s in states)
+        assert any(not s.terminal for s in states)
+        assert any(s.occupies for s in states)
+
+    def test_has_history_fixed_category(self, spanning_emit: Path) -> None:
         """Sidecar declares history as a fixed-category table (no firings)."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            table_names = {t.name for t in emit.sidecar.tables()}
+        with open_emit(spanning_emit) as emit:
             categories = {t.name: t.category for t in emit.sidecar.tables()}
-        assert "history" in table_names
         assert categories["history"] == "fixed"
-        assert "firings" not in table_names
+        assert "firings" not in categories
 
-    def test_history_has_six_base_columns_no_provenance(
-        self, base_fixtures: dict[str, Path]
+    def test_one_records_table_per_type_and_engine_kind(
+        self, spanning_emit: Path
     ) -> None:
-        """history carries exactly 6 base columns; no written_by_* provenance."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            col_names = [c.name for c in emit.sidecar.columns("history")]
-        written_by_cols = [n for n in col_names if n.startswith("written_by_")]
-        assert len(col_names) == 6
-        assert len(written_by_cols) == 0
-
-    def test_has_two_records_tables(self, base_fixtures: dict[str, Path]) -> None:
-        """Sidecar declares exactly two records-category tables (records__actor, records__doctor)."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            records_tables = [
-                t for t in emit.sidecar.tables() if t.category == "records"
+        """The records tables are exactly one per type and engine kind."""
+        with open_emit(spanning_emit) as emit:
+            sidecar = emit.sidecar
+            record_kinds = [
+                t.record_kind for t in sidecar.tables() if t.category == "records"
             ]
-        assert len(records_tables) == 2
+            declared = {*sidecar.types(), *sidecar.engine_kinds()}
+        assert sorted(record_kinds) == sorted(declared)
 
-    def test_has_one_membership_table(self, base_fixtures: dict[str, Path]) -> None:
-        """Sidecar declares exactly one membership-category table (membership__actor__appointments)."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            membership_tables = [
-                t for t in emit.sidecar.tables() if t.category == "membership"
-            ]
-        assert len(membership_tables) == 1
-
-    def test_records_table_has_references_annotated_column(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """A records table has at least one references-annotated prop__ column."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            records_table = _records_table(emit)
-            ref_cols = [c for c in records_table.columns if c.references is not None]
-        assert len(ref_cols) == 1
-
-    def test_records_table_has_no_provenance_columns(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """Sanitised fixture: records table carries no created_by_* or deactivated_by_* columns."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            records_table = _records_table(emit)
-            col_names = [c.name for c in records_table.columns]
-        created_cols = [n for n in col_names if n.startswith("created_by_")]
-        deactivated_cols = [n for n in col_names if n.startswith("deactivated_by_")]
-        assert len(created_cols) == 0
-        assert len(deactivated_cols) == 0
-
-    def test_membership_table_has_elem_and_member_columns(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """A membership table has elem__* and member__*__kind/id columns."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            mem_table = next(
-                t for t in emit.sidecar.tables() if t.category == "membership"
+    def test_membership_rows_join_at_one_instant(self, spanning_emit: Path) -> None:
+        """The holders table carries two rows of one record joining at one
+        instant, numbered 0 and 1 in join order."""
+        with open_emit(spanning_emit) as emit:
+            rows = emit.query(
+                "SELECT record_id, joined_sim_time, join_index "
+                "FROM membership__ward__capacity__holders ORDER BY join_index",
+                (),
             )
-            col_names = [c.name for c in mem_table.columns]
-        elem_cols = [n for n in col_names if n.startswith("elem__")]
-        member_kind_cols = [n for n in col_names if n.endswith("__kind")]
-        member_id_cols = [
-            n for n in col_names if n.endswith("__id") and "member__" in n
-        ]
-        assert len(elem_cols) == 1
-        assert len(member_kind_cols) == 1
-        assert len(member_id_cols) == 1
+        assert rows == [("b01", 15, 0), ("b01", 15, 1)]
 
-    def test_pinned_ids_non_empty(self, base_fixtures: dict[str, Path]) -> None:
-        """pinned_ids() returns a non-empty mapping."""
-        with open_emit(base_fixtures["spanning"]) as emit:
+    def test_pinned_ids_hold_a_listed_id_with_no_row(self, spanning_emit: Path) -> None:
+        """Exactly one pinned id names no records row."""
+        with open_emit(spanning_emit) as emit:
             pinned = emit.sidecar.pinned_ids()
-        assert len(pinned) == 1
+            rowless = [
+                (kind, record_id)
+                for kind, labels in pinned.items()
+                for record_id in labels.values()
+                if not emit.query(
+                    f'SELECT 1 FROM "records__{kind}" WHERE record_id = ?',
+                    (record_id,),
+                )
+            ]
+        assert rowless == [("patient", "a0f")]
 
-    def test_runtime_present(self, base_fixtures: dict[str, Path]) -> None:
-        """runtime() returns a non-None RuntimeAnchor."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            rt = emit.sidecar.runtime()
-        assert rt is not None
-
-    def test_enum_domains_non_empty(self, base_fixtures: dict[str, Path]) -> None:
-        """enum_domains() returns a non-empty mapping."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            domains = emit.sidecar.enum_domains()
-        assert len(domains) == 1
-
-    def test_records_table_has_closed_domain_status_column(
-        self, base_fixtures: dict[str, Path]
+    def test_presentation_keys_claim_exactly_one_kind(
+        self, spanning_emit: Path
     ) -> None:
-        """records table has prop__status (the closed-domain column in enum_domains)."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            records_table = _records_table(emit)
-            col_names = [c.name for c in records_table.columns]
-        assert "prop__status" in col_names
-
-    def test_record_roles_is_present(self, base_fixtures: dict[str, Path]) -> None:
-        """record_roles() returns a non-None RecordRoles on the spanning fixture."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            roles = emit.sidecar.record_roles()
-        assert roles is not None
-        assert len(roles.kinds()) == 2
-
-    def test_records_table_has_record_index_column(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """A records table declares a BIGINT record_index identity column."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            records_table = _records_table(emit)
-            record_index = next(
-                c for c in records_table.columns if c.name == "record_index"
-            )
-        assert record_index.type == "BIGINT"
-
-    def test_reference_annotated_prop_has_ref_index_sibling(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """A reference-annotated prop__ column is immediately followed by its
-        BIGINT ref_index__ sibling, in declaration order."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            records_table = _records_table(emit)
-            columns = list(records_table.columns)
-        ref_col = next(c for c in columns if c.references is not None)
-        sibling_idx = columns.index(ref_col) + 1
-        sibling = columns[sibling_idx]
-        assert sibling.name == f"ref_index__{ref_col.name.removeprefix('prop__')}"
-        assert sibling.type == "BIGINT"
+        """presentation_keys carries a claim for exactly one kind."""
+        with open_emit(spanning_emit) as emit:
+            presentation_keys = emit.sidecar.presentation_keys()
+        assert presentation_keys is not None
+        assert presentation_keys.kinds() == ("ward",)
 
 
 class TestVersionGate:
     """The version gate accepts SUPPORTED_BASE_FORMAT_VERSION."""
 
-    def test_opens_spanning_fixture_without_raising(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """open_emit accepts an emit at the supported base_format_version
-        (mechanism untouched, literal moved -- the spanning fixture picks the
-        new value up through write_emit's default)."""
-        with open_emit(base_fixtures["spanning"]) as emit:
+    def test_opens_spanning_fixture_without_raising(self, spanning_emit: Path) -> None:
+        """open_emit accepts the spanning fixture, stamped with the supported
+        version by the builder's default."""
+        with open_emit(spanning_emit) as emit:
             assert emit.sidecar.base_format_version == SUPPORTED_BASE_FORMAT_VERSION
 
 
-class TestHistorySeries:
-    """history_series carries multi-event series and is C1-C12 conformant."""
-
-    def test_passes_all_conformance_checks(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """conformance.validate reports every check passing."""
-        with open_emit(base_fixtures["history_series"]) as emit:
-            report = conformance.validate(emit)
-        assert report.ok, [r for r in report.results if not r.passed]
-
-    def test_at_least_two_series_with_at_least_two_events(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """At least two distinct (kind, record_id, property) series each carry
-        >= 2 history rows."""
-        with open_emit(base_fixtures["history_series"]) as emit:
-            rows = emit.query(
-                "SELECT kind, record_id, property, COUNT(*) FROM history "
-                "GROUP BY kind, record_id, property",
-                (),
-            )
-        multi_event_series = [r for r in rows if r[3] >= 2]
-        assert len(multi_event_series) >= 2
-
-    def test_one_series_has_at_least_four_events(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """At least one series carries >= 4 history rows (a real freeze-cut range)."""
-        with open_emit(base_fixtures["history_series"]) as emit:
-            rows = emit.query(
-                "SELECT kind, record_id, property, COUNT(*) FROM history "
-                "GROUP BY kind, record_id, property",
-                (),
-            )
-        assert any(r[3] >= 4 for r in rows)
-
-    def test_at_least_one_event_past_slice_at(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """At least one history row's sim_time exceeds the branch's slice_at."""
-        with open_emit(base_fixtures["history_series"]) as emit:
-            slice_at = emit.sidecar.branches()[0].slice_at
-            rows = emit.query(
-                "SELECT sim_time FROM history WHERE sim_time > ?", (slice_at,)
-            )
-        assert len(rows) >= 1
-
-    def test_sidecar_rows_match_table_contents(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """Every sidecar `rows` count matches the table's actual row count."""
-        with open_emit(base_fixtures["history_series"]) as emit:
-            for table in emit.sidecar.tables():
-                actual = emit.query(f'SELECT COUNT(*) FROM "{table.name}"', ())[0][0]
-                assert actual == table.rows, table.name
-
-
 class TestWrongVersion:
-    """wrong_version fixture raises UnsupportedBaseFormatVersionError."""
+    """An emit stamped UNSUPPORTED_VERSION_SENTINEL is refused at open."""
 
-    def test_raises_unsupported_version(self, base_fixtures: dict[str, Path]) -> None:
-        """open_emit raises UnsupportedBaseFormatVersionError for wrong version."""
+    def test_raises_unsupported_version(self, tmp_path: Path) -> None:
+        """open_emit raises UnsupportedBaseFormatVersionError for the sentinel."""
+        write_emit(
+            tmp_path,
+            types=MINIMAL_TYPES,
+            rows={},
+            defect=Defect(name="unsupported_version", schema_valid=False),
+            base_format_version=UNSUPPORTED_VERSION_SENTINEL,
+        )
         with pytest.raises(UnsupportedBaseFormatVersionError):
-            open_emit(base_fixtures["wrong_version"])
-
-
-class TestNegativeFixturesOpen:
-    """All non-version fixtures open without raising (structural floor is met)."""
-
-    _NEGATIVE_NAMES = [
-        "c4_wrong_history_type",
-        "c5_prop_missing",
-        "c5_missing_record_index",
-        "c5_misplaced_record_index",
-        "c5_prop_without_ref_index",
-        "c5_ref_index_without_reference",
-        "c5_ref_index_wrong_type",
-        "c7_half_null_member",
-        "c12_missing_kind",
-        "c12_missing_subtype",
-        "c12_subtype_domain_mismatch",
-        "c13_broken_pairing",
-        "c13_out_of_enum_class",
-        "c13_missing_genesis",
-        "c11_emptied_series",
-        "wrong_version",
-        "schema_mismatch",
-        "history_duplicate_tick",
-        "refs_dangling",
-    ]
-
-    @pytest.mark.parametrize(
-        "name",
-        [n for n in _NEGATIVE_NAMES if n != "wrong_version"],
-    )
-    def test_fixture_opens(self, name: str, base_fixtures: dict[str, Path]) -> None:
-        """Each defective fixture opens successfully; validate (not open_emit) catches it."""
-        with open_emit(base_fixtures[name]) as emit:
-            assert emit.sidecar is not None
-
-    def test_schema_mismatch_sidecar_declares_phantom_column(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """schema_mismatch: sidecar declares prop__phantom_column absent in DuckDB."""
-        with open_emit(base_fixtures["schema_mismatch"]) as emit:
-            records_table = _records_table(emit)
-            col_names = [c.name for c in records_table.columns]
-        assert "prop__phantom_column" in col_names
-
-    def test_c5_prop_missing_sidecar_declares_prop_absent_in_db(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """c5_prop_missing: sidecar declares prop__name absent in DuckDB."""
-        with open_emit(base_fixtures["c5_prop_missing"]) as emit:
-            records_table = _records_table(emit)
-            sidecar_cols = [c.name for c in records_table.columns]
-            db_rows = emit.query(
-                "SELECT column_name FROM information_schema.columns "
-                "WHERE table_name = 'records__actor'",
-                (),
-            )
-        db_col_names = [r[0] for r in db_rows]
-        assert "prop__name" in sidecar_cols
-        assert "prop__name" not in db_col_names
+            open_emit(tmp_path)
 
 
 class TestBuilderDeterminism:
-    """Re-building fixtures into a second dir yields identical logical content."""
+    """Re-building the spanning fixture yields identical content."""
 
-    def test_spanning_sidecar_is_stable(self, tmp_path: Path) -> None:
-        """Building spanning twice produces identical sidecar JSON."""
-        from ._fixtures_build import build_spanning
-
+    def test_spanning_sidecar_is_byte_identical(self, tmp_path: Path) -> None:
+        """Building spanning twice writes byte-identical base.json."""
         dir_a = tmp_path / "a"
         dir_b = tmp_path / "b"
+        dir_a.mkdir()
+        dir_b.mkdir()
         build_spanning(dir_a)
         build_spanning(dir_b)
-
-        sidecar_a = json.loads((dir_a / "base.json").read_text(encoding="utf-8"))
-        sidecar_b = json.loads((dir_b / "base.json").read_text(encoding="utf-8"))
-        assert sidecar_a == sidecar_b
+        assert (dir_a / "base.json").read_bytes() == (dir_b / "base.json").read_bytes()
 
     def test_spanning_row_sets_are_stable(self, tmp_path: Path) -> None:
-        """Building spanning twice yields identical row sets via the reader."""
-        from ._fixtures_build import build_spanning
-
+        """Building spanning twice yields identical row sets in every table."""
         dir_a = tmp_path / "a"
         dir_b = tmp_path / "b"
+        dir_a.mkdir()
+        dir_b.mkdir()
         build_spanning(dir_a)
         build_spanning(dir_b)
-
         with open_emit(dir_a) as ea, open_emit(dir_b) as eb:
-            rows_a = ea.query("SELECT * FROM history ORDER BY sim_time", ())
-            rows_b = eb.query("SELECT * FROM history ORDER BY sim_time", ())
-        assert rows_a == rows_b
+            for table in ea.sidecar.tables():
+                sql = f'SELECT * FROM "{table.name}" ORDER BY ALL'
+                assert ea.query(sql, ()) == eb.query(sql, ()), table.name

@@ -1,6 +1,11 @@
 """Tests for derivations.versioned_intervals.build_versioned_intervals_sql.
 
-Each condition from the design doc's condition table gets a test.
+Each condition from the design doc's condition table gets a test. Every emit
+`_build_emit` writes passes C1–C20 (it asserts so): each record's
+`created_sim_time` is its first history instant, and each test's history
+rows carry a creation seed per tracked property there (the property's value
+then, NULL if absent). A test whose subject is a defect writes through
+`_write_item_emit` or `write_emit` and names the check it breaks.
 """
 
 from __future__ import annotations
@@ -8,10 +13,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pytest
-from _support.sidecar_builder import identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
+from _support.conformant import assert_conformant
+from _support.sidecar_builder import identity_column, prop_column, write_emit
 
 from fabulexa_forge.derivations.versioned_intervals import (
     VERSIONED_INTERVAL_COLUMNS,
@@ -19,6 +23,8 @@ from fabulexa_forge.derivations.versioned_intervals import (
 )
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TableNotFoundError
+
+from ._fixtures import history_dicts, listed_rows, listed_type
 
 # ---------------------------------------------------------------------------
 # Emit builders
@@ -32,44 +38,54 @@ _RECORD_COLS: list[dict[str, object]] = [
     {"name": "deactivated_at", "type": "BIGINT"},
     {"name": "last_mutation_sim_time", "type": "BIGINT"},
     identity_column("record_index", "BIGINT"),
-    {"name": "prop__status", "type": "VARCHAR"},
-    {"name": "prop__score", "type": "VARCHAR"},
-]
-
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
+    prop_column(
+        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+    ),
+    prop_column(
+        "prop__score", "VARCHAR", history_tracked=True, temporal_class="tracked"
+    ),
 ]
 
 
-def _ddl(table: str, cols: list[dict[str, object]]) -> str:
-    parts = ", ".join(f'"{c["name"]}" {c["type"]}' for c in cols)
-    return f'CREATE TABLE "{table}" ({parts})'
+def _write_item_emit(
+    tmp_path: Path,
+    history_rows: list[tuple[Any, ...]],
+    record_cols: list[dict[str, object]] | None = None,
+    record_rows: list[tuple[Any, ...]] | None = None,
+    kind: str = "item",
+) -> Path:
+    """Write a minimal emit for versioned-intervals tests, unchecked.
 
+    Writes records__<kind> and history through `write_emit`: `kind` is a
+    declared listed-origin dimension type whose properties are the
+    `prop__` columns of `record_cols` (default `_RECORD_COLS`); a sub-type
+    discriminator stays a plain constant `prop__` column. Every records row
+    carries `origin` (`listed`) and `origin_number` (NULL). The callers'
+    history rows are the scenario, creation seeds included.
 
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, object]],
-    rows: int,
-    record_kind: str | None = None,
-    property_name: str | None = None,
-) -> dict[str, object]:
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    if property_name is not None:
-        spec["property"] = property_name
-    return spec
+    Each `record_rows` tuple is (fork_path, record_id, created_sim_time,
+    active, deactivated_at, last_mutation_sim_time, *props) — `record_index`
+    is injected here as the row's 0-based position, matching the contract's
+    dense per-kind ordinal.
+    """
+    if record_cols is None:
+        record_cols = _RECORD_COLS
+    full_rows = [
+        (*row[:6], record_index, *row[6:])
+        for record_index, row in enumerate(record_rows or [])
+    ]
+    write_emit(
+        tmp_path,
+        types=[listed_type(kind, record_cols)],
+        rows={
+            f"records__{kind}": listed_rows(record_cols, full_rows),
+            "history": history_dicts(history_rows),
+        },
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
+        ],
+    )
+    return tmp_path
 
 
 def _build_emit(
@@ -79,64 +95,10 @@ def _build_emit(
     record_rows: list[tuple[Any, ...]] | None = None,
     kind: str = "item",
 ) -> Path:
-    """Build a minimal emit for versioned-intervals tests.
-
-    Creates records__<kind> and history tables. Inserts the supplied rows.
-
-    Each `record_rows` tuple is (fork_path, record_id, active, deactivated_at,
-    last_mutation_sim_time, *props) — the identity columns
-    (`created_sim_time`, `record_index`) are injected at their pinned slots
-    here so every call site can supply this shorter, derivation-relevant
-    tuple instead of repeating the full identity prefix per row.
-    `created_sim_time` is a fixed placeholder (unused by this derivation);
-    `record_index` is the row's 0-based position, matching the contract's
-    dense per-kind ordinal.
-    """
-    if record_cols is None:
-        record_cols = _RECORD_COLS
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(f"records__{kind}", record_cols))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
-    col_placeholders = ", ".join("?" for _ in record_cols)
-    for record_index, row in enumerate(record_rows or []):
-        fork_path, record_id, active, deactivated_at, last_mutation_sim_time, *props = (
-            row
-        )
-        full_row = (
-            fork_path,
-            record_id,
-            0,  # created_sim_time
-            active,
-            deactivated_at,
-            last_mutation_sim_time,
-            record_index,
-            *props,
-        )
-        conn.execute(
-            f'INSERT INTO "records__{kind}" VALUES ({col_placeholders})',
-            list(full_row),
-        )
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    _write_sidecar(
-        tmp_path,
-        tables=[
-            _table_spec(
-                f"records__{kind}",
-                "records",
-                record_cols,
-                len(record_rows or []),
-                record_kind=kind,
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLS, len(history_rows)),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
-    )
-    return tmp_path
+    """`_write_item_emit`, then assert the emit passes C1–C20."""
+    emit_dir = _write_item_emit(tmp_path, history_rows, record_cols, record_rows, kind)
+    assert_conformant(emit_dir)
+    return emit_dir
 
 
 # ---------------------------------------------------------------------------
@@ -152,11 +114,11 @@ def _run(
     emit_dir: Path,
     kind: str,
     tracked: frozenset[str],
-    discriminator_filter: dict[str, str] | None = None,
+    records_filter: dict[str, str | list[str]] | None = None,
 ) -> list[tuple[Any, ...]]:
     with open_emit(emit_dir) as emit:
         sql = build_versioned_intervals_sql(
-            emit.sidecar, "trunk", kind, tracked, discriminator_filter or {}
+            emit.sidecar, "trunk", kind, tracked, records_filter or {}
         )
         return emit.query(sql, ())
 
@@ -175,10 +137,11 @@ class TestSingleProperty:
             tmp_path,
             history_rows=[
                 ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r1", "score", 10, None),
                 ("trunk", "item", "r1", "status", 20, "b"),
                 ("trunk", "item", "r1", "status", 30, "c"),
             ],
-            record_rows=[("trunk", "r1", True, None, 30, "c", None)],
+            record_rows=[("trunk", "r1", 10, True, None, 30, "c", None)],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         r1_rows = [r for r in rows if r[_REC_ID] == "r1"]
@@ -190,9 +153,10 @@ class TestSingleProperty:
             tmp_path,
             history_rows=[
                 ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r1", "score", 10, None),
                 ("trunk", "item", "r1", "status", 20, "b"),
             ],
-            record_rows=[("trunk", "r1", True, None, 20, "b", None)],
+            record_rows=[("trunk", "r1", 10, True, None, 20, "b", None)],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         r1_rows = sorted([r for r in rows if r[_REC_ID] == "r1"], key=lambda r: r[_VS])
@@ -205,9 +169,10 @@ class TestSingleProperty:
             tmp_path,
             history_rows=[
                 ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r1", "score", 10, None),
                 ("trunk", "item", "r1", "status", 20, "b"),
             ],
-            record_rows=[("trunk", "r1", True, None, 20, "b", None)],
+            record_rows=[("trunk", "r1", 10, True, None, 20, "b", None)],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         r1_rows = sorted([r for r in rows if r[_REC_ID] == "r1"], key=lambda r: r[_VS])
@@ -220,9 +185,10 @@ class TestSingleProperty:
             tmp_path,
             history_rows=[
                 ("trunk", "item", "r1", "status", 10, "alpha"),
+                ("trunk", "item", "r1", "score", 10, None),
                 ("trunk", "item", "r1", "status", 20, "beta"),
             ],
-            record_rows=[("trunk", "r1", True, None, 20, "beta", None)],
+            record_rows=[("trunk", "r1", 10, True, None, 20, "beta", None)],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         r1_rows = sorted([r for r in rows if r[_REC_ID] == "r1"], key=lambda r: r[_VS])
@@ -236,8 +202,9 @@ class TestSingleProperty:
             tmp_path,
             history_rows=[
                 ("trunk", "item", "r1", "status", 10, None),
+                ("trunk", "item", "r1", "score", 10, None),
             ],
-            record_rows=[("trunk", "r1", True, None, 10, None, None)],
+            record_rows=[("trunk", "r1", 10, True, None, 10, None, None)],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         r1_rows = [r for r in rows if r[_REC_ID] == "r1"]
@@ -245,11 +212,17 @@ class TestSingleProperty:
         assert r1_rows[0][3] is None
 
     def test_no_history_record_absent(self, tmp_path: Path) -> None:
-        """A record with no tracked history rows is absent from the relation."""
-        emit_dir = _build_emit(
+        """A record with no tracked history rows is absent from the relation.
+
+        Deliberately non-conformant: a tracked property with no history row
+        breaks C11 (the converse: a tracked column with rows needs history)
+        and C13 (no genesis row at created_sim_time). The missing history is
+        the test's subject.
+        """
+        emit_dir = _write_item_emit(
             tmp_path,
             history_rows=[],
-            record_rows=[("trunk", "r1", True, None, 10, "x", None)],
+            record_rows=[("trunk", "r1", 10, True, None, 10, "x", None)],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         assert all(r[_REC_ID] != "r1" for r in rows)
@@ -271,7 +244,7 @@ class TestMultiProperty:
                 ("trunk", "item", "r1", "status", 10, "a"),
                 ("trunk", "item", "r1", "score", 10, "5"),
             ],
-            record_rows=[("trunk", "r1", True, None, 10, "a", "5")],
+            record_rows=[("trunk", "r1", 10, True, None, 10, "a", "5")],
         )
         rows = _run(emit_dir, "item", frozenset({"status", "score"}))
         r1_rows = [r for r in rows if r[_REC_ID] == "r1"]
@@ -285,9 +258,10 @@ class TestMultiProperty:
             tmp_path,
             history_rows=[
                 ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r1", "score", 10, None),
                 ("trunk", "item", "r1", "score", 20, "5"),
             ],
-            record_rows=[("trunk", "r1", True, None, 20, "a", "5")],
+            record_rows=[("trunk", "r1", 10, True, None, 20, "a", "5")],
         )
         rows = _run(emit_dir, "item", frozenset({"status", "score"}))
         r1_rows = sorted([r for r in rows if r[_REC_ID] == "r1"], key=lambda r: r[_VS])
@@ -301,14 +275,15 @@ class TestMultiProperty:
             tmp_path,
             history_rows=[
                 ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r1", "score", 10, None),
                 # score changes at 20 (after status)
                 ("trunk", "item", "r1", "score", 20, "99"),
             ],
-            record_rows=[("trunk", "r1", True, None, 20, "a", "99")],
+            record_rows=[("trunk", "r1", 10, True, None, 20, "a", "99")],
         )
         rows = _run(emit_dir, "item", frozenset({"status", "score"}))
         r1_rows = sorted([r for r in rows if r[_REC_ID] == "r1"], key=lambda r: r[_VS])
-        # At version_start=10 (status change): score has no prior row → NULL
+        # At version_start=10 (creation): score's creation seed is NULL
         # At version_start=20 (score change): status = 'a' (last known)
         assert len(r1_rows) == 2
         # Find prop__status and prop__score column indices
@@ -316,7 +291,7 @@ class TestMultiProperty:
         # The order is sidecar declaration order: prop__status before prop__score in _RECORD_COLS
         status_idx = 3  # prop__status comes before prop__score in _RECORD_COLS
         score_idx = 4
-        # At boundary 10 (status changes): score not yet present → NULL
+        # At boundary 10 (creation): score's seed carries NULL
         assert r1_rows[0][status_idx] == "a"
         assert r1_rows[0][score_idx] is None
         # At boundary 20 (score changes): status last known = 'a'
@@ -329,15 +304,17 @@ class TestMultiProperty:
             tmp_path,
             history_rows=[
                 ("trunk", "item", "r1", "status", 10, "first_status"),
+                ("trunk", "item", "r1", "score", 10, None),
                 ("trunk", "item", "r1", "score", 30, "first_score"),
             ],
             record_rows=[
-                ("trunk", "r1", True, None, 30, "first_status", "first_score")
+                ("trunk", "r1", 10, True, None, 30, "first_status", "first_score")
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status", "score"}))
         r1_rows = sorted([r for r in rows if r[_REC_ID] == "r1"], key=lambda r: r[_VS])
-        # At boundary 10 (status only): score has no row at or before 10 → NULL
+        # At boundary 10 (status only): score's only row at or before 10 is
+        # its NULL creation seed → NULL
         status_idx = 3  # prop__status before prop__score in sidecar
         score_idx = 4
         assert r1_rows[0][score_idx] is None
@@ -358,13 +335,15 @@ class TestOrdering:
             tmp_path,
             history_rows=[
                 ("trunk", "item", "r2", "status", 5, "x"),
+                ("trunk", "item", "r2", "score", 5, None),
                 ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r1", "score", 10, None),
                 ("trunk", "item", "r2", "status", 15, "y"),
                 ("trunk", "item", "r1", "status", 20, "b"),
             ],
             record_rows=[
-                ("trunk", "r1", True, None, 20, "b", None),
-                ("trunk", "r2", True, None, 15, "y", None),
+                ("trunk", "r1", 10, True, None, 20, "b", None),
+                ("trunk", "r2", 5, True, None, 15, "y", None),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
@@ -381,19 +360,24 @@ class TestErrors:
     """Error conditions."""
 
     def test_missing_records_table_raises_table_not_found(self, tmp_path: Path) -> None:
-        """TableNotFoundError when records__<kind> is absent from the sidecar."""
-        db_path = tmp_path / "run.duckdb"
-        conn = duckdb.connect(str(db_path))
-        conn.execute(_ddl("history", _HISTORY_COLS))
-        conn.close()
+        """TableNotFoundError when records__<kind> is absent from the sidecar.
 
-        _write_sidecar(
+        Deliberately non-conformant: with no table holding a trunk row, the
+        declared `trunk` branch is absent from the data, breaking C8. The
+        missing records table is the test's subject.
+        """
+        write_emit(
             tmp_path,
-            tables=[
-                _table_spec("history", "fixed", _HISTORY_COLS, 0),
-                # records__item intentionally absent
+            types=[],  # records__item intentionally absent
+            rows={},
+            branches=[
+                {
+                    "fork_path": "trunk",
+                    "parent": None,
+                    "slice_at": 100,
+                    "replication": "",
+                }
             ],
-            branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
         )
 
         with open_emit(tmp_path) as emit:
@@ -412,42 +396,60 @@ class TestErrors:
 
 
 # ---------------------------------------------------------------------------
-# ASOF-join shape (regression: the correlated per-row subquery OOM'd)
+# Carry shape (the as-of rule's one window, no ASOF JOIN)
 # ---------------------------------------------------------------------------
 
 
+def _sql_for(tmp_path: Path, tracked: frozenset[str]) -> str:
+    emit_dir = _build_emit(
+        tmp_path,
+        history_rows=[
+            ("trunk", "item", "r1", "status", 10, "a"),
+            ("trunk", "item", "r1", "score", 10, None),
+        ],
+        record_rows=[("trunk", "r1", 10, True, None, 10, "a", None)],
+    )
+    with open_emit(emit_dir) as emit:
+        return build_versioned_intervals_sql(emit.sidecar, "trunk", "item", tracked, {})
+
+
 class TestAsofShape:
-    """The as-of lookback compiles to ASOF JOINs, not correlated subqueries."""
+    """The as-of read is the shared window carry: no ASOF JOIN, one window."""
 
-    def test_sql_uses_asof_join_not_correlated_subquery(self, tmp_path: Path) -> None:
-        """One ASOF LEFT JOIN per tracked property; no per-row lookback subquery.
+    @pytest.mark.parametrize(
+        "tracked", [frozenset({"status"}), frozenset({"status", "score"})]
+    )
+    def test_sql_is_one_window_pass_without_asof(
+        self, tmp_path: Path, tracked: frozenset[str]
+    ) -> None:
+        """No ASOF in the SQL; one window clause however many tracked properties.
 
-        Regression for the O(events x history) correlated-subquery pattern that
-        OOM'd row_state_events (~13 GB on one record with ~9.7k history rows).
+        Each tracked property is carried under that one window — one sort, not
+        a join per property (a per-property join or per-row lookback scaled
+        O(versions x history) on one record's long history).
         """
-        emit_dir = _build_emit(
-            tmp_path,
-            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
-            record_rows=[("trunk", "r1", True, None, 10, "a", None)],
-        )
-        with open_emit(emit_dir) as emit:
-            sql = build_versioned_intervals_sql(
-                emit.sidecar, "trunk", "item", frozenset({"status", "score"}), {}
-            )
-        assert sql.count("ASOF LEFT JOIN") == 2
-        # The old correlated shape ended each prop expression with this suffix.
-        assert 'ORDER BY "sim_time" DESC LIMIT 1' not in sql
+        sql = _sql_for(tmp_path, tracked)
+        assert "ASOF" not in sql
+        assert sql.count("WINDOW ") == 1
+        assert sql.count('OVER "_w"') == len(tracked)
 
-    def test_asof_values_match_correlated_semantics(self, tmp_path: Path) -> None:
-        """ASOF lookback is inclusive at the boundary and NULL before first row."""
+    def test_tracked_carry_is_inclusive_and_null_before_first_value(
+        self, tmp_path: Path
+    ) -> None:
+        """A carried value applies from its own timestamp on; NULL before it lands.
+
+        A version at a property's change timestamp already shows the new value,
+        and a property with no history row yet reads NULL in earlier versions.
+        """
         emit_dir = _build_emit(
             tmp_path,
             history_rows=[
                 ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r1", "score", 10, None),
                 ("trunk", "item", "r1", "score", 20, "7"),
                 ("trunk", "item", "r1", "status", 30, "b"),
             ],
-            record_rows=[("trunk", "r1", True, None, 30, "b", "7")],
+            record_rows=[("trunk", "r1", 10, True, None, 30, "b", "7")],
         )
         rows = _run(emit_dir, "item", frozenset({"status", "score"}))
         rows = sorted(rows, key=lambda r: r[_VS])
@@ -461,11 +463,13 @@ class TestAsofShape:
 
 
 # ---------------------------------------------------------------------------
-# Discriminator filter (regression: SCD-2 dropped source.filter)
+# Records filter (regression: SCD-2 dropped source.filter)
 # ---------------------------------------------------------------------------
 
 _TYPED_RECORD_COLS: list[dict[str, object]] = _RECORD_COLS + [
-    {"name": "prop__item_type", "type": "VARCHAR"},
+    prop_column(
+        "prop__item_type", "VARCHAR", history_tracked=False, temporal_class="constant"
+    ),
 ]
 
 
@@ -475,19 +479,21 @@ def _build_typed_emit(tmp_path: Path) -> Path:
         tmp_path,
         history_rows=[
             ("trunk", "item", "r1", "status", 10, "a"),
+            ("trunk", "item", "r1", "score", 10, None),
             ("trunk", "item", "r1", "status", 20, "b"),
             ("trunk", "item", "r2", "status", 15, "x"),
+            ("trunk", "item", "r2", "score", 15, None),
         ],
         record_cols=_TYPED_RECORD_COLS,
         record_rows=[
-            ("trunk", "r1", True, None, 20, "b", None, "widget"),
-            ("trunk", "r2", True, None, 15, "x", None, "gadget"),
+            ("trunk", "r1", 10, True, None, 20, "b", None, "widget"),
+            ("trunk", "r2", 15, True, None, 15, "x", None, "gadget"),
         ],
     )
 
 
-class TestDiscriminatorFilter:
-    """discriminator_filter restricts intervals to the matching records."""
+class TestRecordsFilter:
+    """records_filter restricts intervals to the matching records."""
 
     def test_filter_selects_only_matching_subtype(self, tmp_path: Path) -> None:
         """Only the filtered sub-type's records contribute interval rows."""
@@ -517,3 +523,108 @@ class TestDiscriminatorFilter:
             {"prop__item_type": "gizmo"},
         )
         assert rows == []
+
+
+# ---------------------------------------------------------------------------
+# Duplicated rows add no version row
+# ---------------------------------------------------------------------------
+
+_DUP_HISTORY: list[tuple[Any, ...]] = [
+    ("trunk", "item", "r1", "status", 10, "a"),
+    ("trunk", "item", "r1", "score", 10, None),
+    ("trunk", "item", "r1", "status", 20, "b"),
+    ("trunk", "item", "r2", "status", 15, "x"),
+    ("trunk", "item", "r2", "score", 15, None),
+]
+_DUP_RECORDS: list[tuple[Any, ...]] = [
+    ("trunk", "r1", 10, True, None, 20, "b", None),
+    ("trunk", "r2", 15, True, None, 15, "x", None),
+]
+
+
+def _version_keys(rows: list[tuple[Any, ...]]) -> list[tuple[Any, Any]]:
+    return [(r[_REC_ID], r[_VS]) for r in rows]
+
+
+def _subdir(tmp_path: Path, name: str) -> Path:
+    path = tmp_path / name
+    path.mkdir()
+    return path
+
+
+class TestDuplicateRows:
+    """An exact duplicate history or records row adds no version row."""
+
+    @pytest.mark.parametrize(
+        "records_filter", [{}, {"prop__status": ["b", "x"]}], ids=["all", "filtered"]
+    )
+    def test_duplicate_history_row_adds_no_version(
+        self, tmp_path: Path, records_filter: dict[str, str | list[str]]
+    ) -> None:
+        """A doubled history row gives the twin's rows, one per version key.
+
+        The doubled row is a write defect no C1–C20 check catches (validate
+        passes the emit), so it is written unchecked through
+        `_write_item_emit`.
+        """
+        twin = _run(
+            _build_emit(
+                _subdir(tmp_path, "twin"), _DUP_HISTORY, record_rows=_DUP_RECORDS
+            ),
+            "item",
+            frozenset({"status", "score"}),
+            records_filter,
+        )
+        dup = _write_item_emit(
+            _subdir(tmp_path, "dup"),
+            [*_DUP_HISTORY, _DUP_HISTORY[2]],
+            record_rows=_DUP_RECORDS,
+        )
+        rows = _run(dup, "item", frozenset({"status", "score"}), records_filter)
+        assert rows == twin
+        assert len(set(_version_keys(rows))) == len(rows)
+
+    @pytest.mark.parametrize(
+        "records_filter", [{}, {"prop__status": ["b", "x"]}], ids=["all", "filtered"]
+    )
+    def test_duplicate_records_row_adds_no_version(
+        self, tmp_path: Path, records_filter: dict[str, str | list[str]]
+    ) -> None:
+        """A doubled records row gives the twin's rows, one per version key.
+
+        The doubled row (record_index included) is a write defect no C1–C20
+        check catches (validate passes the emit), so it is written unchecked
+        through `write_emit`.
+        """
+        twin = _run(
+            _build_emit(
+                _subdir(tmp_path, "twin"), _DUP_HISTORY, record_rows=_DUP_RECORDS
+            ),
+            "item",
+            frozenset({"status", "score"}),
+            records_filter,
+        )
+        indexed = [
+            (*row[:6], record_index, *row[6:])
+            for record_index, row in enumerate(_DUP_RECORDS)
+        ]
+        dup = _subdir(tmp_path, "dup")
+        write_emit(
+            dup,
+            types=[listed_type("item", _RECORD_COLS)],
+            rows={
+                "records__item": listed_rows(_RECORD_COLS, [*indexed, indexed[0]]),
+                "history": history_dicts(_DUP_HISTORY),
+            },
+            branches=[
+                {
+                    "fork_path": "trunk",
+                    "parent": None,
+                    "slice_at": 1000,
+                    "replication": "",
+                }
+            ],
+        )
+        rows = _run(dup, "item", frozenset({"status", "score"}), records_filter)
+        assert rows == twin
+        assert len(set(_version_keys(rows))) == len(rows)

@@ -5,18 +5,30 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 import pytest
-from _support.sidecar_builder import enum_options, identity_column, write_emit
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    enum_options,
+    prop_column,
+    write_emit,
+)
+from reader._fixtures_build import build_spanning
 
 from fabulexa_forge.corrupters.base_writer import write_base_emit
+from fabulexa_forge.corrupters.engine import _materialize_state
 from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.reader import conformance
 from fabulexa_forge.reader.emit import open_emit
 
 from ._helpers import column_spec, table_spec, working_table
+
+if TYPE_CHECKING:
+    from fabulexa_forge.reader.sidecar import ColumnSpec
 
 
 def _source_sidecar(tmp_path: Path) -> dict[str, object]:
@@ -30,16 +42,19 @@ def _source_sidecar(tmp_path: Path) -> dict[str, object]:
     """
     src_dir = tmp_path / "_source"
     src_dir.mkdir()
-    placeholder_table: dict[str, object] = {
-        "name": "placeholder",
-        "category": "fixed",
-        "columns": [identity_column("fork_path", "VARCHAR")],
-        "rows": 0,
-    }
     write_emit(
         src_dir,
-        tables=[placeholder_table],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        types=(
+            TypeDecl(
+                name="actor",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+            ),
+        ),
+        rows={},
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""}
+        ],
         extra={
             "runtime": {
                 "timezone": "UTC",
@@ -47,7 +62,6 @@ def _source_sidecar(tmp_path: Path) -> dict[str, object]:
             },
             "pinned_ids": {"actor": {"alice": "a001"}},
             "enum_domains": {"actor": {"status": enum_options("active", "discharged")}},
-            "record_roles": {"actor": "fact"},
         },
     )
     return json.loads((src_dir / "base.json").read_text(encoding="utf-8"))
@@ -156,7 +170,6 @@ def test_verbatim_top_level_fields(tmp_path: Path) -> None:
     assert sidecar["runtime"] == source_sidecar["runtime"]
     assert sidecar["pinned_ids"] == source_sidecar["pinned_ids"]
     assert sidecar["enum_domains"] == source_sidecar["enum_domains"]
-    assert sidecar["record_roles"] == source_sidecar["record_roles"]
 
 
 def test_canonical_row_order(tmp_path: Path) -> None:
@@ -577,28 +590,23 @@ def test_attributes_never_re_looked_up_from_source_sidecar(tmp_path: Path) -> No
     src_dir.mkdir()
     write_emit(
         src_dir,
-        tables=[
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": [
-                    identity_column("fork_path", "VARCHAR"),
-                    identity_column("record_id", "VARCHAR"),
-                    {"name": "created_sim_time", "type": "BIGINT"},
-                    {"name": "active", "type": "BOOLEAN"},
-                    {"name": "deactivated_at", "type": "BIGINT"},
-                    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-                    identity_column("record_index", "BIGINT"),
-                    {
-                        "name": "prop__full_name",
-                        "type": "VARCHAR",
-                        "description": "SOURCE-ONLY -- must never appear in output",
-                    },
-                ],
-                "rows": 0,
-            }
-        ],
+        types=(
+            TypeDecl(
+                name="actor",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                properties=(
+                    prop_column(
+                        "prop__full_name",
+                        "VARCHAR",
+                        history_tracked=False,
+                        temporal_class="slice_only",
+                        description="SOURCE-ONLY -- must never appear in output",
+                    ),
+                ),
+            ),
+        ),
+        rows={},
     )
     source_sidecar = json.loads((src_dir / "base.json").read_text(encoding="utf-8"))
 
@@ -628,92 +636,103 @@ def test_attributes_never_re_looked_up_from_source_sidecar(tmp_path: Path) -> No
     assert "description" not in columns_by_name["prop__full_name"]
 
 
-def test_documented_fixture_output_passes_structural_conformance(
-    tmp_path: Path,
-) -> None:
-    """A documented records table -- full structural prefix, prop__ columns
-    carrying description/unit -- rebuilt after a rename + drop + retype (the
-    way `schema_drift` folds one via `_apply_drift_to_spec`) still passes
-    structural conformance (C1-C5, C8) once reopened."""
-    pre_spec = table_spec(
-        "records__actor",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("created_sim_time", "BIGINT"),
-            column_spec("active", "BOOLEAN"),
-            column_spec("deactivated_at", "BIGINT"),
-            column_spec("last_mutation_sim_time", "BIGINT"),
-            column_spec("record_index", "BIGINT"),
-            column_spec(
-                "prop__status",
-                "VARCHAR",
-                history_tracked=False,
-                temporal_class="slice_only",
-                description="The actor's lifecycle status.",
-            ),
-            column_spec(
-                "prop__note",
-                "VARCHAR",
-                history_tracked=False,
-                temporal_class="slice_only",
-                description="A free-text annotation.",
-            ),
-            column_spec(
-                "prop__balance",
-                "DOUBLE",
-                history_tracked=False,
-                temporal_class="slice_only",
-                description="The actor's running balance.",
-                unit="USD",
+def _documented_actor_emit(dest: Path) -> None:
+    """Write, through the builder, one documented `actor` type -- prop__
+    columns carrying description/unit -- with one listed row."""
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="actor",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                properties=(
+                    prop_column(
+                        "prop__status",
+                        "VARCHAR",
+                        history_tracked=False,
+                        temporal_class="slice_only",
+                        description="The actor's lifecycle status.",
+                    ),
+                    prop_column(
+                        "prop__note",
+                        "VARCHAR",
+                        history_tracked=False,
+                        temporal_class="slice_only",
+                        description="A free-text annotation.",
+                    ),
+                    prop_column(
+                        "prop__balance",
+                        "DOUBLE",
+                        history_tracked=False,
+                        temporal_class="slice_only",
+                        description="The actor's running balance.",
+                        unit="USD",
+                    ),
+                ),
             ),
         ),
-        record_kind="actor",
-        description="Actors participating in the scenario.",
+        rows={
+            "records__actor": [
+                {
+                    "fork_path": "trunk",
+                    "record_id": "a001",
+                    "created_sim_time": 0,
+                    "active": True,
+                    "deactivated_at": None,
+                    "last_mutation_sim_time": 0,
+                    "record_index": 0,
+                    "origin": "listed",
+                    "origin_number": None,
+                    "prop__status": "active",
+                    "prop__note": "n/a",
+                    "prop__balance": 12.5,
+                }
+            ]
+        },
     )
-    evolved_columns = tuple(
+
+
+def _drift_actor(working: WorkingTable) -> WorkingTable:
+    """Rename prop__status, drop prop__note and retype prop__balance to
+    VARCHAR -- spec and data together, the way `schema_drift` folds them."""
+    columns = tuple(
         replace(col, name="prop__account_status")
         if col.name == "prop__status"
         else replace(col, type="VARCHAR")
         if col.name == "prop__balance"
         else col
-        for col in pre_spec.columns
+        for col in working.spec.columns
         if col.name != "prop__note"
     )
-    evolved_spec = replace(pre_spec, columns=evolved_columns)
-    wt = working_table(
-        evolved_spec,
+    data = working.data.drop_columns(["prop__note"])
+    data = data.rename_columns(
         [
-            {
-                "fork_path": "trunk",
-                "record_id": "a001",
-                "created_sim_time": 0,
-                "active": True,
-                "last_mutation_sim_time": 0,
-                "record_index": 0,
-                "prop__account_status": "active",
-                "prop__balance": "12.5",
-            }
-        ],
+            "prop__account_status" if n == "prop__status" else n
+            for n in data.column_names
+        ]
     )
-    history_spec = table_spec(
-        "history",
-        "fixed",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("kind", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("property", "VARCHAR"),
-            column_spec("sim_time", "BIGINT"),
-            column_spec("value", "VARCHAR"),
-        ),
+    balance = data.column_names.index("prop__balance")
+    data = data.set_column(
+        balance, "prop__balance", data.column("prop__balance").cast(pa.string())
     )
-    history_wt = working_table(history_spec, [])
-    state = CorruptState(tables={"records__actor": wt, "history": history_wt})
-    source_sidecar = _source_sidecar(tmp_path)
+    return WorkingTable(spec=replace(working.spec, columns=columns), data=data)
+
+
+def test_documented_fixture_output_passes_structural_conformance(
+    tmp_path: Path,
+) -> None:
+    """A builder-written documented records table, materialized and rebuilt
+    after a rename + drop + retype, still passes structural conformance
+    (C1-C5, C8) once reopened, its documentation following the drift."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    _documented_actor_emit(src_dir)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    with open_emit(src_dir) as source:
+        state = _materialize_state(source)
+        state.tables["records__actor"] = _drift_actor(state.tables["records__actor"])
+        write_base_emit(state, source.sidecar.raw, out_dir)
 
     with open_emit(out_dir) as emit:
         result = conformance.validate(emit)
@@ -723,7 +742,10 @@ def test_documented_fixture_output_passes_structural_conformance(
             assert check.passed, f"{check.check} failed: {check.messages}"
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
-    columns_by_name = {c["name"]: c for c in sidecar["tables"][0]["columns"]}
+    tables_by_name = {t["name"]: t for t in sidecar["tables"]}
+    columns_by_name = {
+        c["name"]: c for c in tables_by_name["records__actor"]["columns"]
+    }
     assert "prop__note" not in columns_by_name
     assert (
         columns_by_name["prop__account_status"]["description"]
@@ -925,3 +947,170 @@ def test_bundle_sourced_table_name_with_embedded_quote_is_written_safely(
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     assert sidecar["tables"][0]["name"] == evil_name
+
+
+def _write_spanning_through_engine(tmp_path: Path) -> tuple[Path, Path]:
+    """Build the spanning fixture, materialize it through the engine's own
+    `_materialize_state` and write it back unchanged; return (source, output)."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    build_spanning(src_dir)
+    out_dir = tmp_path / "out"
+    with open_emit(src_dir) as source:
+        write_base_emit(_materialize_state(source), source.sidecar.raw, out_dir)
+    return src_dir, out_dir
+
+
+def test_spanning_table_entries_round_trip_verbatim(tmp_path: Path) -> None:
+    """Every spanning `tables[]` entry -- `engine_owned` true and false, table
+    and column `engine_written`, `references_kinds`, `references_kind_column`
+    and `ids_of_kind_in` all live -- is rewritten exactly as the source
+    declared it."""
+    src_dir, out_dir = _write_spanning_through_engine(tmp_path)
+    source = json.loads((src_dir / "base.json").read_text(encoding="utf-8"))
+    output = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
+
+    carried = {
+        (attribute, json.dumps(column[attribute]))
+        for table in source["tables"]
+        for column in table["columns"]
+        for attribute in (
+            "engine_written",
+            "references_kinds",
+            "references_kind_column",
+            "ids_of_kind_in",
+        )
+        if attribute in column
+    }
+    assert {attribute for attribute, _ in carried} == {
+        "engine_written",
+        "references_kinds",
+        "references_kind_column",
+        "ids_of_kind_in",
+    }
+    assert {t.get("engine_owned") for t in source["tables"]} >= {True, False}
+    assert any("engine_written" in t for t in source["tables"])
+    assert output["tables"] == source["tables"]
+
+
+def test_unchanged_names_and_types_pass_c1_c3_c12(tmp_path: Path) -> None:
+    """The spanning fixture through `_materialize_state` + `write_base_emit`,
+    no name or type changed, passes C1, C3 and C12."""
+    _, out_dir = _write_spanning_through_engine(tmp_path)
+    with open_emit(out_dir) as emit:
+        report = conformance.validate(emit)
+    by_id = {result.check: result for result in report.results}
+    for check_id in ("C1", "C3", "C12"):
+        assert by_id[check_id].passed, f"{check_id}: {by_id[check_id].messages}"
+
+
+def _carriage_state(
+    columns: tuple[ColumnSpec, ...], *, engine_owned: bool | None = None
+) -> CorruptState:
+    """A one-table `engine__queue` state over `columns` (one row of NULLs past
+    the identity columns), the table carrying `engine_owned` when given."""
+    spec = replace(
+        table_spec(
+            "records__engine__queue",
+            "records",
+            (
+                column_spec("fork_path", "VARCHAR"),
+                column_spec("record_id", "VARCHAR"),
+                *columns,
+            ),
+            record_kind="engine__queue",
+        ),
+        engine_owned=engine_owned,
+    )
+    row: dict[str, object] = {"fork_path": "trunk", "record_id": "q01"}
+    row.update({col.name: None for col in columns})
+    return CorruptState(tables={spec.name: working_table(spec, [row])})
+
+
+def _written_table(tmp_path: Path, state: CorruptState) -> dict[str, Any]:
+    """Write `state` and return its one `tables[]` entry."""
+    out_dir = tmp_path / "out"
+    write_base_emit(state, _source_sidecar(tmp_path), out_dir)
+    sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
+    (table,) = sidecar["tables"]
+    entry: dict[str, Any] = table
+    return entry
+
+
+_CARRIED_HEAD = replace(
+    column_spec(
+        "prop__head", "VARCHAR", history_tracked=True, temporal_class="tracked"
+    ),
+    engine_written="capacity",
+    references_kinds=("ward", "patient"),
+    references_kind_column="ref_kind__head",
+    ids_of_kind_in="prop__serves",
+)
+"""A column carrying all four carriage attributes, `references_kinds`
+deliberately unsorted."""
+
+
+@pytest.mark.parametrize("engine_owned", [True, False])
+def test_table_engine_owned_round_trips_verbatim(
+    tmp_path: Path, engine_owned: bool
+) -> None:
+    """A table's `engine_owned` -- true or false -- is written as carried."""
+    table = _written_table(
+        tmp_path, _carriage_state((_CARRIED_HEAD,), engine_owned=engine_owned)
+    )
+    assert table["engine_owned"] is engine_owned
+
+
+def test_table_engine_written_round_trips_verbatim(tmp_path: Path) -> None:
+    """A table's `engine_written` is written as carried."""
+    state = _carriage_state((_CARRIED_HEAD,))
+    (name, working) = next(iter(state.tables.items()))
+    state.tables[name] = WorkingTable(
+        spec=replace(working.spec, engine_written="roles"), data=working.data
+    )
+    assert _written_table(tmp_path, state)["engine_written"] == "roles"
+
+
+def test_column_carriage_attributes_round_trip_verbatim(tmp_path: Path) -> None:
+    """A column's `engine_written`, `references_kind_column` and
+    `ids_of_kind_in` are written verbatim; `references_kinds` as its sorted
+    list."""
+    table = _written_table(tmp_path, _carriage_state((_CARRIED_HEAD,)))
+    head = next(c for c in table["columns"] if c["name"] == "prop__head")
+    assert head["engine_written"] == "capacity"
+    assert head["references_kinds"] == ["patient", "ward"]
+    assert head["references_kind_column"] == "ref_kind__head"
+    assert head["ids_of_kind_in"] == "prop__serves"
+
+
+def test_none_carriage_members_render_no_key(tmp_path: Path) -> None:
+    """A table and column carrying none of the carriage attributes write none
+    of their keys -- never `null`."""
+    plain = column_spec("prop__note", "VARCHAR")
+    table = _written_table(tmp_path, _carriage_state((plain,)))
+    assert "engine_owned" not in table
+    assert "engine_written" not in table
+    note = next(c for c in table["columns"] if c["name"] == "prop__note")
+    for attribute in (
+        "engine_written",
+        "references_kinds",
+        "references_kind_column",
+        "ids_of_kind_in",
+    ):
+        assert attribute not in note
+
+
+def test_schema_drift_renamed_column_keeps_carriage_attributes(
+    tmp_path: Path,
+) -> None:
+    """A `schema_drift`-renamed column carries its four carriage attributes
+    under its new name."""
+    renamed = replace(_CARRIED_HEAD, name="prop__front")
+    table = _written_table(tmp_path, _carriage_state((renamed,)))
+    columns_by_name = {c["name"]: c for c in table["columns"]}
+    assert "prop__head" not in columns_by_name
+    front = columns_by_name["prop__front"]
+    assert front["engine_written"] == "capacity"
+    assert front["references_kinds"] == ["patient", "ward"]
+    assert front["references_kind_column"] == "ref_kind__head"
+    assert front["ids_of_kind_in"] == "prop__serves"

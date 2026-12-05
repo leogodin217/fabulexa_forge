@@ -9,8 +9,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
+from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DateParseElection,
@@ -24,6 +26,8 @@ from fabulexa_forge.config.models import (
     FkClause,
     IncrementalConfig,
     JsonPrecisionSpec,
+    LookupClause,
+    PathHop,
     RebaseConfig,
     RenameEntry,
     ScdWindowSpec,
@@ -34,9 +38,11 @@ from fabulexa_forge.config.models import (
     TimestampSpec,
     ValueMapSpec,
 )
+from fabulexa_forge.errors import ConfigError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1957,49 +1963,40 @@ def test_keys_scalar_election_parses_for_each_surface(surface: str) -> None:
     assert cfg.keys == {"entity": surface}
 
 
-def test_keys_per_sub_type_map_parses() -> None:
-    """A per-sub-type map elects independently per sub-type."""
-    cfg = ExportConfig.model_validate(
-        {
-            "mode": "dimensional",
-            "dimensional": _MINIMAL_DIMENSIONAL,
-            "keys": {"entity": {"alpha": "presentation_id", "beta": "record_index"}},
-        }
-    )
-    assert cfg.keys == {"entity": {"alpha": "presentation_id", "beta": "record_index"}}
-
-
-def test_keys_empty_per_kind_map_raises() -> None:
-    """`keys: {entity: {}}` (empty per-kind map) is rejected."""
-    with pytest.raises(ValidationError, match="per-sub-type map must not be empty"):
-        ExportConfig.model_validate(
-            {
-                "mode": "dimensional",
-                "dimensional": _MINIMAL_DIMENSIONAL,
-                "keys": {"entity": {}},
-            }
-        )
-
-
-@pytest.mark.parametrize(
-    "bad_election",
-    ["uuid", {"alpha": "uuid"}],
-)
-def test_keys_non_surface_value_raises(bad_election: object) -> None:
-    """A scalar or map election value outside the KeySurface literal is refused."""
+def test_keys_non_surface_value_raises() -> None:
+    """An election value outside the KeySurface literal is refused."""
     with pytest.raises(ValidationError):
         ExportConfig.model_validate(
             {
                 "mode": "dimensional",
                 "dimensional": _MINIMAL_DIMENSIONAL,
-                "keys": {"entity": bad_election},
+                "keys": {"entity": "uuid"},
             }
         )
 
 
+def test_keys_mapping_value_refused_at_load(tmp_path: Path) -> None:
+    """A mapping `keys` value is refused at load, the error naming the kind."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "mode": "dimensional",
+                "dimensional": _MINIMAL_DIMENSIONAL,
+                "keys": {
+                    "staff": {"doctor": "record_index", "nurse": "presentation_id"}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match=r"keys\.staff\s+Input should be"):
+        load_export_config(config_path)
+
+
 def test_keys_kind_existence_not_checked_at_parse_time() -> None:
-    """`keys` accepts a kind name Pydantic can't check against any emit — kind/
-    sub-type existence is an export-time gate, not a parse-time error
+    """`keys` accepts a kind name Pydantic can't check against any emit — kind
+    existence is an export-time gate, not a parse-time error
     (emit-independence)."""
     cfg = ExportConfig.model_validate(
         {
@@ -2036,3 +2033,97 @@ def test_fk_target_key_invalid_literal_raises() -> None:
         FkClause.model_validate(
             {"to": "dim_x", "via": "reference", "target_key": "uuid"}
         )
+
+
+# ---------------------------------------------------------------------------
+# PathHop — the object hint entry on the three path surfaces
+#
+# `fk.path`, `fk.member_path` and `lookup.path` each take a list mixing bare
+# reference-column names and `{column, kind}` hops. Each case supplies a
+# builder embedding a hint into a payload valid for its model, an accessor
+# reading the parsed hint back out, and the field name a refusal names.
+# ---------------------------------------------------------------------------
+
+
+def _fk_path_payload(hint: object) -> dict[str, object]:
+    return {"to": "dim_customer", "via": "reference", "path": hint}
+
+
+def _fk_member_path_payload(hint: object) -> dict[str, object]:
+    return {
+        "to": "dim_customer",
+        "via": "membership",
+        "as_of": "created_sim_time",
+        "member_path": hint,
+    }
+
+
+def _lookup_path_payload(hint: object) -> dict[str, object]:
+    return {"property": "segment", "to": "customer", "path": hint}
+
+
+_PATH_SURFACES = [
+    pytest.param(FkClause, _fk_path_payload, lambda m: m.path, "path", id="fk_path"),
+    pytest.param(
+        FkClause,
+        _fk_member_path_payload,
+        lambda m: m.member_path,
+        "member_path",
+        id="fk_member_path",
+    ),
+    pytest.param(
+        LookupClause,
+        _lookup_path_payload,
+        lambda m: m.path,
+        "path",
+        id="lookup_path",
+    ),
+]
+
+
+@pytest.mark.parametrize("model_cls,payload_fn,accessor,field", _PATH_SURFACES)
+def test_path_hint_mixed_list_parses_on_every_surface(
+    model_cls: type[StrictBaseModel],
+    payload_fn: "Callable[[object], dict[str, object]]",
+    accessor: "Callable[[object], object]",
+    field: str,
+) -> None:
+    """A hint mixing a `{column, kind}` hop and a bare column name parses, in
+    order, to a `PathHop` and the string, on every path surface."""
+    model = model_cls.model_validate(
+        payload_fn([{"column": "prop__subject", "kind": "order"}, "prop__customer"])
+    )
+    assert accessor(model) == [
+        PathHop(column="prop__subject", kind="order"),
+        "prop__customer",
+    ]
+
+
+@pytest.mark.parametrize("model_cls,payload_fn,accessor,field", _PATH_SURFACES)
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param({"column": "prop__subject"}, id="missing_kind"),
+        pytest.param({"kind": "order"}, id="missing_column"),
+        pytest.param(
+            {"column": "prop__subject", "kind": "order", "via": "reference"},
+            id="extra_field",
+        ),
+        pytest.param({"column": "", "kind": "order"}, id="empty_column"),
+        pytest.param({"column": "prop__subject", "kind": ""}, id="empty_kind"),
+        pytest.param(42, id="integer"),
+        pytest.param(["prop__subject"], id="list"),
+    ],
+)
+def test_path_hint_malformed_entry_refused_at_load(
+    model_cls: type[StrictBaseModel],
+    payload_fn: "Callable[[object], dict[str, object]]",
+    accessor: "Callable[[object], object]",
+    field: str,
+    entry: object,
+) -> None:
+    """A `PathHop` missing a field, carrying an extra one or holding an empty
+    string, and an entry that is neither a string nor an object, are refused
+    at load, the error naming the path field."""
+    with pytest.raises(ValidationError, match=rf"(?m)^{field}\.0"):
+        model_cls.model_validate(payload_fn([entry]))

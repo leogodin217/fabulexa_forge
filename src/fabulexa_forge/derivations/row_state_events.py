@@ -20,9 +20,14 @@ if TYPE_CHECKING:
 from fabulexa_forge._sql import _sql_literal
 from fabulexa_forge.derivations.properties import (
     _validate_selected_properties,
+    build_tracked_carry_sql,
+    fold_property_column_names,
+    fold_property_exprs,
     has_presentation_id,
     partition_properties,
+    selected_property_columns,
 )
+from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 #: The fixed canonical prefix columns for row-state-events.
 #: 'op' is a SQL CASE recode of event_class (0→'c', 1→'u', 2→'d').
@@ -66,7 +71,8 @@ def resolve_stream_columns(
     Returns:
         Column names in after-image order: 'record_id', then 'presentation_id' when
         the kind carries a surrogate, then one 'prop__<p>' per selected property in
-        sidecar column-declaration order. This is the single after-image column
+        sidecar column-declaration order, followed by 'ref_kind__<p>' when the
+        column carries `references_kind_column`. This is the single after-image column
         order; the engine's fold-row column list is ROW_STATE_EVENT_COLUMNS +
         this[1:], and the fold's SELECT emits its after-image columns in this order.
 
@@ -85,12 +91,10 @@ def resolve_stream_columns(
     if has_presentation_id(sidecar, kind):
         names.append("presentation_id")
 
-    # prop__<p> columns in sidecar column-declaration order for selected properties
-    for col in cols:
-        if col.name.startswith("prop__"):
-            prop = col.name[len("prop__") :]
-            if prop in properties:
-                names.append(f"prop__{prop}")
+    # prop__<p> columns in sidecar column-declaration order for selected
+    # properties, each any-kind one followed by its ref_kind__<p>
+    for col in selected_property_columns(cols, properties):
+        names.extend(fold_property_column_names(col))
 
     return names
 
@@ -117,7 +121,8 @@ def fold_row_column_names(
     Returns:
         Ordered column names: 'record_id', 'event_sim_time', 'event_class',
         'op', then 'presentation_id' (when the kind carries one), then one
-        'prop__<p>' per selected property in sidecar declaration order.
+        'prop__<p>' per selected property in sidecar declaration order, each
+        any-kind one followed by its 'ref_kind__<p>'.
 
     Raises:
         TableNotFoundError: The kind has no records__<kind> table.
@@ -128,46 +133,35 @@ def fold_row_column_names(
     return list(ROW_STATE_EVENT_COLUMNS) + after_image[1:]
 
 
-def _build_prop_asof_join(
+def _build_fold_cte(
     fork_path: str,
     kind: str,
-    prop: str,
-    events_alias: str,
-) -> tuple[str, str]:
-    """Build the ASOF LEFT JOIN that reconstructs a history-tracked prop's after-image.
+    tracked_props: list[str],
+) -> str:
+    """Build the _fold CTE: the event rows, each carrying its tracked after-image.
 
-    DuckDB's ASOF JOIN resolves the as-of lookback in a single sort-merge pass — for
-    each event row it matches the one history row with the greatest sim_time at or
-    before event_sim_time. This replaces the former per-row correlated subquery,
-    which the optimizer did not collapse and which scanned a record's whole history
-    once per event row — O(events x history) per record, quadratic when a single
-    record concentrates many history rows (one resource changing ~9.7k times OOM'd at
-    ~13 GB). LEFT keeps event rows with no prior history (the prop reads NULL there);
-    the single inequality (sim_time <= event_sim_time) is inclusive, preserving the
-    create-event seed and update-point semantics the correlated subquery had.
+    The as-of rule's window carry (build_tracked_carry_sql) over the _events
+    rows as probes, read at event_sim_time: one sort, however many tracked
+    properties; NULL carried as NULL; same-instant ties to the least value.
 
     Args:
         fork_path: The sole branch fork_path.
         kind: The record kind.
-        prop: The tracked property name (without prop__ prefix).
-        events_alias: The alias of the events relation to match against.
+        tracked_props: The after-image history-tracked property names (may be
+            empty: the CTE is then the event rows alone).
 
     Returns:
-        A 2-tuple (join_sql, value_expr): the ASOF LEFT JOIN clause (leading space,
-        bound to a per-property alias) and the VARCHAR value expression to select for
-        this property's after-image.
+        SQL for the _fold CTE body: record_id, event_sim_time, event_class,
+        then one VARCHAR column "_v<i>" per tracked_props[i].
     """
-    alias = f"_h_{prop}"
-    join_sql = (
-        f' ASOF LEFT JOIN "history" AS "{alias}"'
-        f' ON "{alias}"."fork_path" = {_sql_literal(fork_path)}'
-        f' AND "{alias}"."kind" = {_sql_literal(kind)}'
-        f' AND "{alias}"."property" = {_sql_literal(prop)}'
-        f' AND "{alias}"."record_id" = "{events_alias}"."record_id"'
-        f' AND "{alias}"."sim_time" <= "{events_alias}"."event_sim_time"'
+    return build_tracked_carry_sql(
+        fork_path,
+        kind,
+        tracked_props,
+        "_events",
+        "event_sim_time",
+        ("record_id", "event_sim_time", "event_class"),
     )
-    value_expr = f'CAST("{alias}"."value" AS VARCHAR)'
-    return join_sql, value_expr
 
 
 def _build_events_cte(
@@ -245,6 +239,8 @@ def build_row_state_events_sql(
     kind: str,
     properties: frozenset[str],
     change_scope: frozenset[str],
+    *,
+    ordered: bool,
 ) -> str:
     """Build the canonical row-state-events SELECT for one kind.
 
@@ -259,25 +255,40 @@ def build_row_state_events_sql(
     column to the SELECT.
 
     The after-image columns reconstruct the full row at the event sim_time —
-    each selected history-tracked property as the most-recent history.value
-    at or before that time (inclusive sim_time <= event_sim_time; codec
+    each selected history-tracked property as the value of its latest history
+    row at or before that time (inclusive sim_time <= event_sim_time; codec
     VARCHAR; NULL when none is at or before), each selected current-value
     property as the record's current records__<kind> value cast to codec
-    VARCHAR (temporally constant). The identity after-image columns are
-    likewise cast to codec VARCHAR (a BIGINT presentation_id is cast, not
-    assumed already-string), so every after-image column is VARCHAR
-    (str-or-NULL). On a 'd' row the after-image columns are NULL. Both
-    `properties` and `change_scope` are partitioned into history-tracked vs
-    current-value classes by reading each column's sidecar history_tracked
-    flag, applying the shipped `is True` convention (_collect_tracked_props,
-    scd.py): a flag of exactly True is type-2 (history); anything else —
-    False, or None on a non-conformant emit — is type-1 (current value); a
-    current-value name in `change_scope` contributes no 'u' events. The class
-    is never inferred from history and has no inference fallback. Reads
-    history (filtered to the kind and each scope's history-tracked subset)
-    and records__<kind> (spine + current values + column order).
-    Single-branch: filtered to fork_path. Values are raw — wallclock
-    rendering and the global seq are the engine's representation.
+    VARCHAR (temporally constant). Every tracked after-image column comes from
+    one window pass: the kind's history rows for the selected tracked
+    properties are interleaved with the event rows per record_id, ordered by
+    time with a history row sorting before an event row at the same instant
+    (the inclusive bound), and each property's latest value is carried forward
+    under that single window — one sort, however many tracked columns are
+    selected. The carried value is the latest row's, NULL included: a NULL
+    history value reads NULL, as the contract's point-in-time lookup does. Two
+    history rows for one record, property and instant (a non-conformant emit)
+    resolve to the least value (VARCHAR order); a non-NULL value beats NULL,
+    and NULL results only when every tied row is NULL — independent of row
+    order in the emit. The identity after-image columns are likewise cast to
+    codec VARCHAR (a BIGINT presentation_id is cast, not assumed
+    already-string), so every after-image column is VARCHAR (str-or-NULL). An
+    any-kind reference's prop__<p> is followed by ref_kind__<p>: the records
+    pair verbatim beside an untracked sibling, the as-of history value split
+    at its first colon (split_any_kind_history_value) beside a tracked one —
+    both NULL for a NULL or colon-less value; the kind column adds no event.
+    On a 'd' row the after-image columns are NULL. Both `properties` and
+    `change_scope` are partitioned into history-tracked vs current-value
+    classes by reading each column's sidecar history_tracked flag, applying
+    the shipped `is True` convention (projected_tracked_props, scd.py): a flag
+    of exactly True is type-2 (history); anything else — False, or None on a
+    non-conformant emit — is type-1 (current value); a current-value name in
+    `change_scope` contributes no 'u' events. The class is never inferred from
+    history and has no inference fallback. Reads history (filtered to the kind
+    and each scope's history-tracked subset) and records__<kind> (spine +
+    current values + column order). Single-branch: filtered to fork_path.
+    Values are raw — wallclock rendering and the global seq are the engine's
+    representation.
 
     See § After-image reconstruction, § Op classification, § Event generation per
     record, § Ordering and `seq`.
@@ -293,11 +304,17 @@ def build_row_state_events_sql(
             drives 'u' event membership; may equal `properties` (the shipped
             single-scope behavior, byte-identical) and may be a superset or
             disjoint. Callers state both scopes explicitly — no default.
+        ordered: True returns the statement with its declared `ORDER BY`,
+            byte-identical to the builder's text before this option existed;
+            False returns the same statement without its trailing `ORDER BY`,
+            for a caller that states the order at its own outermost `SELECT`.
+            Required: every caller states it.
 
     Returns:
-        A complete, deterministic SELECT producing ROW_STATE_EVENT_COLUMNS (plus
-        presentation_id when present, plus one prop__<p> per selected property),
-        ordered by (event_sim_time, event_class, record_id).
+        A complete SELECT producing fold_row_column_names' columns
+        (ROW_STATE_EVENT_COLUMNS, presentation_id when present, the selected
+        properties' fold columns); under `ordered`, ordered by
+        (event_sim_time, event_class, record_id).
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar. Defensive: the
@@ -307,8 +324,8 @@ def build_row_state_events_sql(
             StreamPropertyResolvable catches it first.
     """
     table_name = f"records__{kind}"
-    # Raises TableNotFoundError if absent; also validates properties
-    after_image_cols = resolve_stream_columns(sidecar, kind, properties)
+    cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
+    _validate_selected_properties(kind, cols, properties, label="stream kind")
 
     change_tracked_props, _ = partition_properties(sidecar, kind, change_scope)
     after_image_tracked_props, _ = partition_properties(sidecar, kind, properties)
@@ -317,15 +334,15 @@ def build_row_state_events_sql(
     fp_lit = _sql_literal(fork_path)
 
     events_cte_sql = _build_events_cte(fork_path, kind, change_tracked_props)
+    fold_cte_sql = _build_fold_cte(fork_path, kind, after_image_tracked_props)
 
-    # Build the final SELECT columns list
     # Fixed prefix: record_id, event_sim_time, event_class, op
     select_parts: list[str] = [
-        '"_events"."record_id"',
-        '"_events"."event_sim_time"',
-        '"_events"."event_class"',
+        '"_fold"."record_id"',
+        '"_fold"."event_sim_time"',
+        '"_fold"."event_class"',
         (
-            'CASE "_events"."event_class"'
+            'CASE "_fold"."event_class"'
             f" WHEN {EVENT_CLASS_CREATE} THEN 'c'"
             f" WHEN {EVENT_CLASS_UPDATE} THEN 'u'"
             f" WHEN {EVENT_CLASS_DELETE} THEN 'd'"
@@ -333,73 +350,55 @@ def build_row_state_events_sql(
         ),
     ]
 
-    # The after-image's history-tracked properties (properties ∩ full tracked set) —
-    # independent of change_scope's tracked subset, which drives event membership only.
-    sidecar_tracked: set[str] = set(after_image_tracked_props)
+    # The window pass carries each after-image history-tracked property (properties
+    # ∩ the full tracked set — independent of change_scope's tracked subset, which
+    # drives event membership only) as "_fold"."_v<i>", keyed by prop below.
+    tracked_value_exprs = {
+        prop: f'"_fold"."_v{index}"'
+        for index, prop in enumerate(after_image_tracked_props)
+    }
 
-    # One ASOF LEFT JOIN per after-image history-tracked property reconstructs its
-    # value in a single linear pass. after_image_tracked_props is exactly the
-    # properties-selected tracked props in sidecar order, so its value expressions
-    # key by prop below.
-    asof_joins: list[str] = []
-    tracked_value_exprs: dict[str, str] = {}
-    for prop in after_image_tracked_props:
-        join_sql, value_expr = _build_prop_asof_join(fork_path, kind, prop, "_events")
-        asof_joins.append(join_sql)
-        tracked_value_exprs[prop] = value_expr
-
-    # After-image columns in resolve_stream_columns order (presentation_id then props)
-    # after_image_cols[0] is 'record_id' — skip it (already in fixed prefix)
-    for col_name in after_image_cols[1:]:
-        if col_name == "presentation_id":
-            select_parts.append(
-                f'CASE WHEN "_events"."event_class" = {EVENT_CLASS_DELETE}'
-                f" THEN NULL"
-                f' ELSE CAST("_rec"."presentation_id" AS VARCHAR)'
-                f' END AS "presentation_id"'
-            )
-        else:
-            # col_name is prop__<p>
-            prop = col_name[len("prop__") :]
-            if prop in sidecar_tracked:
-                value_expr = tracked_value_exprs[prop]
-                select_parts.append(
-                    f'CASE WHEN "_events"."event_class" = {EVENT_CLASS_DELETE}'
-                    f" THEN NULL"
-                    f" ELSE {value_expr}"
-                    f' END AS "prop__{prop}"'
-                )
-            else:
-                select_parts.append(
-                    f'CASE WHEN "_events"."event_class" = {EVENT_CLASS_DELETE}'
-                    f" THEN NULL"
-                    f' ELSE CAST("_rec"."prop__{prop}" AS VARCHAR)'
-                    f' END AS "prop__{prop}"'
-                )
+    # After-image columns in resolve_stream_columns order: presentation_id, then
+    # each selected property's fold columns in sidecar order (fold_property_exprs:
+    # the any-kind pair included). Every after-image column is NULL on a 'd' row.
+    after_image_exprs: list[tuple[str, str]] = []
+    if has_pid:
+        after_image_exprs.append(
+            ('CAST("_rec"."presentation_id" AS VARCHAR)', "presentation_id")
+        )
+    for col in selected_property_columns(cols, properties):
+        tracked_value_expr = tracked_value_exprs.get(col.name[len(PROP_PREFIX) :])
+        after_image_exprs.extend(fold_property_exprs(col, tracked_value_expr))
+    select_parts.extend(
+        f'CASE WHEN "_fold"."event_class" = {EVENT_CLASS_DELETE}'
+        f' THEN NULL ELSE {expr} END AS "{name}"'
+        for expr, name in after_image_exprs
+    )
 
     select_sql = ", ".join(select_parts)
 
     # We need a JOIN to records__<kind> for presentation_id and current-value props
-    current_props_in_selection = properties - sidecar_tracked
+    current_props_in_selection = properties - tracked_value_exprs.keys()
     need_rec_join = has_pid or bool(current_props_in_selection)
 
     if need_rec_join:
         join_clause = (
             f' LEFT JOIN "{table_name}" AS "_rec"'
-            f' ON "_rec"."record_id" = "_events"."record_id"'
+            f' ON "_rec"."record_id" = "_fold"."record_id"'
             f' AND "_rec"."fork_path" = {fp_lit}'
         )
     else:
         join_clause = ""
 
-    asof_clause = "".join(asof_joins)
-
-    return (
-        f'WITH "_events" AS ({events_cte_sql})'
+    statement = (
+        f'WITH "_events" AS ({events_cte_sql}), "_fold" AS ({fold_cte_sql})'
         f" SELECT {select_sql}"
-        f' FROM "_events"'
+        f' FROM "_fold"'
         f"{join_clause}"
-        f"{asof_clause}"
-        f' ORDER BY "_events"."event_sim_time", "_events"."event_class",'
-        f' "_events"."record_id"'
+    )
+    if not ordered:
+        return statement
+    return (
+        f'{statement} ORDER BY "_fold"."event_sim_time", "_fold"."event_class",'
+        f' "_fold"."record_id"'
     )

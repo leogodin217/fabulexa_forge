@@ -4,14 +4,16 @@ exclude/rename/render resolution.
 `build_base_plan` is a pure function of `(sidecar, config, election, anchor)`
 — no SQL, no emit read beyond the sidecar. It applies, in order: (1)
 enumeration of every records-category kind in the sidecar (base classifies
-nothing — no genre trichotomy, no sub-type split); (2) `exclude`; (3) per-kind
-identity election resolution (`check_identity_election` over every sub-typed
-surviving kind's full domain — base never splits, so a mixed election
-refuses) and per reference edge target election resolution
-(`check_edge_union_safety` over the target kind's full domain); (4)
+nothing — no genre trichotomy); (2) `exclude`, one list of kinds; (3)
+per-kind identity election resolution and, per surviving reference property,
+its declared targets (`column_target_kinds` — a fixed reference's one kind,
+an any-kind reference's `references_kinds`) each with its elected surface
+(`Election.surface_for`) and the rendered-type rule's verdict; (4)
 operational presentation defaults (prefix-stripped table name, the elected
 self identity's contract column name `-> id`, `record_index -> <kind>_key`,
-and per surviving reference edge `ref_index__<p> -> <p>_key`); (5) `rename`;
+and per surviving reference `ref_index__<p> -> <p>_key`); (5) `rename`,
+whose key domain also holds `origin`, `origin_number` and an any-kind
+reference's `ref_kind__<p>`;
 (6) `render` — the unified per-table rendering-election map, keyed on the
 same pre-default column identities `rename` shares: the bare shorthand form
 elects a lifecycle instant, the typed forms (`date_parse` / `instant` /
@@ -21,17 +23,19 @@ elects a lifecycle instant, the typed forms (`date_parse` / `instant` /
 `JsonPrecisionSourceIsVarchar`); (7) the collision and reserved-name checks.
 See `docs/architecture/base.md` for the semantics this module implements (no
 horizon here — render.py's concern) and
-`docs/architecture/pending/key-election.md` § Rendering per mode (Base) for
+`docs/architecture/key-election.md` § Rendering: base for
 the election semantics.
 
 Layer-direction invariant: imports only the reader (including the
 structural-temporal surface `structural_instant_columns`), the derivations
-layer (the state-at derivation's column order / presentation-id helpers),
+layer (the state-at derivation's column order / presentation-id helpers,
+and the reference graph's `column_target_kinds`),
 fabulexa_forge.errors, the mode-neutral reserved_names, notices (for
 `Notice`, and `NoticeSink` TYPE_CHECKING-only), the mode-neutral query_spec
 and election modules (`TableKeys`, `build_carried_provenance`;
-`ColumnProvenance` TYPE_CHECKING only; `Election`, `check_identity_election`,
-`check_edge_union_safety`, `resolve_election`), and slice_only modules,
+`ColumnProvenance` TYPE_CHECKING only; `Election`, `resolve_election`,
+`rendered_reference_type`), and
+slice_only modules,
 config.models (the `RenderElection` typed-election classes —
 `DateParseElection` / `InstantElection` / `DecimalElection` /
 `JsonPrecisionElection` — imported at runtime for the render-map form
@@ -52,7 +56,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import (
         BaseConfig,
         BaseRenderDecl,
-        ExcludeDecl,
         KeySurface,
         RenameEntry,
         RenderElection,
@@ -69,6 +72,7 @@ from fabulexa_forge.config.models import (
     JsonPrecisionElection,
 )
 from fabulexa_forge.derivations.properties import has_presentation_id
+from fabulexa_forge.derivations.reference_resolution import column_target_kinds
 from fabulexa_forge.derivations.state_at import STATE_AT_COLUMNS
 from fabulexa_forge.errors import (
     BaseExcludeUnresolved,
@@ -84,8 +88,7 @@ from fabulexa_forge.errors import (
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.election import (
-    check_edge_union_safety,
-    check_identity_election,
+    rendered_reference_type,
     resolve_election,
 )
 from fabulexa_forge.exporters.notices import Notice
@@ -95,7 +98,7 @@ from fabulexa_forge.exporters.reserved_names import (
     is_reserved_column_name,
     is_reserved_table_name,
 )
-from fabulexa_forge.exporters.slice_only import is_non_exempt_slice_only
+from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.reader.records_columns import structural_instant_columns
 
 #: Prefix marking a records-category column as a reconstructable property.
@@ -104,43 +107,48 @@ _PROP_PREFIX = "prop__"
 #: The `records__<kind>` name prefix stripped for base's default table name.
 _RECORDS_PREFIX = "records__"
 
+#: A reference's index-space key identity prefix (`ref_index__<p>`).
+REF_INDEX_PREFIX = "ref_index__"
+
+#: The contract's creation-constant origin columns every base table carries,
+#: in emission order, right after the identity/lifecycle prefix.
+ORIGIN_COLUMNS: tuple[str, ...] = ("origin", "origin_number")
+
 
 @dataclass(frozen=True)
 class ReferenceKey:
-    """One surviving reference property's index-space edge, resolved at plan time.
+    """One surviving base reference property's index-space edge.
 
-    Present only for edges that yield a key column in this emit: a property
-    omitted by the `slice_only` policy, or one whose target kind has no records
-    table, produces no entry. `<p>_key` (the always-on record-index edge key)
-    is unaffected by election; `per_population` / `value_column_shipped` /
-    `rendered_type` resolve the elected `prop__<p>` value column alone.
+    One entry per surviving reference property, fixed or any-kind, an empty
+    `references_kinds` included; no entry is ever skipped for its targets
+    (every declared target has a records table, contract). `<p>_key` (the
+    always-on record-index edge key) is unaffected by election;
+    `per_kind_surfaces` / `value_column_shipped` / `rendered_type` resolve
+    the elected `prop__<p>` value column alone.
     """
 
     property_name: str
     """The bare property name — the edge key's default output name stem."""
-    target_kind: str
-    """The referenced records kind, from the property's sidecar `references`."""
-    per_population: "tuple[tuple[str | None, KeySurface], ...]"
-    """The target kind's full declared domain, each with its resolved
-    election — `(None, surface)` for a flat target kind. Gated pairwise
-    union-safe by `check_edge_union_safety`."""
+    target_kinds: tuple[str, ...]
+    """The property's declared targets: a fixed reference's one kind, or an
+    any-kind reference's `references_kinds` list (possibly empty)."""
+    kind_column: str | None
+    """`ref_kind__<p>` for an any-kind reference, None for a fixed one."""
+    per_kind_surfaces: "tuple[tuple[str, KeySurface], ...]"
+    """Each target paired with its elected surface, `target_kinds` order —
+    the surface the id-space value column renders a row naming that kind
+    in."""
     value_column_shipped: bool
-    """Whether `prop__<p>` renders at all. False only when every admitted
-    population elects record_index uniformly — the value would duplicate
-    `<p>_key`, so it is dropped."""
+    """Whether `prop__<p>` renders at all. False only when `target_kinds` is
+    non-empty and every target elects record_index — the value would repeat
+    `<p>_key`, so it is dropped (base.md § Elected identity
+    surfaces)."""
     rendered_type: str
-    """The `prop__<p>` value column's DuckDB type: the owner's own declared
-    column type when every population elects record_id (unaffected,
-    verbatim), the target's declared `presentation_id` type when uniform
-    presentation_id, `'BIGINT'` when uniform record_index (unused — the
-    column is dropped), else `'VARCHAR'` (a mix rendered per row,
-    record_index values digit-rendered)."""
-
-
-#: Emitted when a reference property's target kind has no records table in the
-#: emit, so no index-space key column can be produced for that edge. The
-#: id-space column is unaffected.
-NOTICE_REFERENCE_KEY_TARGET_ABSENT = "reference-key-target-absent"
+    """The `prop__<p>` value column's DuckDB type, by the rendered-type
+    rule: the one surface type when every target's surface shares it
+    (`VARCHAR` for record_id, `BIGINT` for record_index, the target's
+    declared `presentation_id` type); `VARCHAR` when the types differ (a
+    record_index row digit-rendered) or there is no target."""
 
 
 @dataclass(frozen=True)
@@ -153,24 +161,24 @@ class BaseTableSpec:
     """Output table name after presentation defaults and `rename`."""
     properties: frozenset[str]
     """Bare property names to reconstruct, passed straight to the state-at builder;
-    `slice_only` omissions removed, an exempt discriminator retained."""
+    `slice_only` omissions removed."""
     has_presentation_id: bool
     """Whether the kind carries presentation_id — drives base's own projection and
     rename of that column in the wrapper (the state-at builder decides for itself)."""
     identity_surface: "KeySurface"
-    """The kind's own populations' uniform elected identity surface
-    (`check_identity_election`-gated; `'record_id'` under no election).
+    """The kind's own elected identity surface (`'record_id'` under no
+    election).
     Governs the self id-space slot: `record_id` ships the pair
     byte-identical to today; `presentation_id` ships the elected value in
     the id slot (default name `id`, rename key `presentation_id`) and
     absorbs the standalone `presentation_id` payload column;
     `record_index` drops the id-space self column entirely."""
     reference_keys: tuple[ReferenceKey, ...]
-    """Surviving reference edges that yield a key column, in sidecar
+    """One entry per surviving reference property, in sidecar
     column-declaration order of their `prop__<p>` columns. Empty when the kind
     has no reference property, or none that survives."""
     column_renames: "Mapping[str, str]"
-    """State-at column identity -> output name; includes the self identity's
+    """Column identity -> output name; includes the self identity's
     `-> id` default (the elected surface's contract column name, absent
     under `record_index`), `record_index -> <kind>_key`, and one
     `ref_index__<p> -> <p>_key` per `reference_keys` entry defaults, each
@@ -194,7 +202,8 @@ class BaseTableSpec:
     always passes it explicitly."""
     provenance: "Mapping[str, ColumnProvenance]" = field(default_factory=dict)
     """Output column name -> its faithfully carried `(records__<kind>,
-    source column)` provenance, one entry per state-at identity
+    source column)` provenance, one entry per carried identity — the
+    state-at columns, `origin`, `origin_number` and each `ref_kind__<p>`
     (`build_carried_provenance` over `_state_at_identities` +
     `column_renames`) — projection, rename, and cast-back all carry. The
     re-derived edge keys (`record_index` / `ref_index__<p>`, renamed
@@ -254,46 +263,29 @@ def _classify_kinds(sidecar: "Sidecar") -> tuple[str, ...]:
 
 def _apply_exclude(
     kinds: tuple[str, ...],
-    exclude: "ExcludeDecl | None",
+    exclude: list[str] | None,
 ) -> tuple[str, ...]:
     """Drop excluded kinds from the classified kind list.
 
-    `exclude.kinds` matches a records kind directly; `exclude.tables` matches
-    a base output table name — the prefix-stripped kind, base's only
-    presentation default at this stage (before `rename`), so the two checks
-    resolve against the same known set.
-
     Args:
         kinds: The classified kinds, in sidecar order.
-        exclude: The base.exclude declaration, or None.
+        exclude: The base.exclude kind names, or None.
 
     Returns:
         The surviving kinds, in their original order.
 
     Raises:
-        BaseExcludeUnresolved: An exclude.kinds or exclude.tables entry
-            matches nothing base emits.
+        BaseExcludeUnresolved: An entry names no records kind.
     """
     if exclude is None:
         return kinds
-
     known = set(kinds)
-    excluded: set[str] = set()
-
-    for kind in exclude.kinds or ():
-        if kind not in known:
+    for name in exclude:
+        if name not in known:
             raise BaseExcludeUnresolved(
-                f"exclude names {kind!r}, which base does not emit"
+                f"exclude names {name!r}, which base does not emit"
             )
-        excluded.add(kind)
-
-    for table_name in exclude.tables or ():
-        if table_name not in known:
-            raise BaseExcludeUnresolved(
-                f"exclude names {table_name!r}, which base does not emit"
-            )
-        excluded.add(table_name)
-
+    excluded = set(exclude)
     return tuple(k for k in kinds if k not in excluded)
 
 
@@ -305,9 +297,8 @@ def _apply_exclude(
 def _omitted_slice_only_columns(sidecar: "Sidecar", kind: str) -> tuple[str, ...]:
     """The kind-invariant omitted set for one records kind.
 
-    Every non-exempt temporal_class: slice_only prop__ column of
-    records__<kind>, in sidecar column-declaration order
-    (is_non_exempt_slice_only per column).
+    Every temporal_class: slice_only prop__ column of records__<kind>, in
+    sidecar column-declaration order (is_slice_only per column).
 
     Args:
         sidecar: The open emit's sidecar.
@@ -323,7 +314,7 @@ def _omitted_slice_only_columns(sidecar: "Sidecar", kind: str) -> tuple[str, ...
     return tuple(
         col.name
         for col in sidecar.columns(table)
-        if is_non_exempt_slice_only(sidecar, kind, col.name)
+        if is_slice_only(sidecar, kind, col.name)
     )
 
 
@@ -331,7 +322,7 @@ def _surviving_properties(sidecar: "Sidecar", kind: str) -> frozenset[str]:
     """The bare property names a kind's flat table reconstructs.
 
     Every `prop__<p>` column of `records__<kind>` not in the unit-invariant
-    `slice_only` omitted set (the exempt discriminator is never omitted).
+    `slice_only` omitted set.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -378,8 +369,8 @@ def _dropped_reference_value_props(
         reference_keys: The kind's resolved surviving reference edges.
 
     Returns:
-        Property names with `value_column_shipped=False` (every admitted
-        target population elects record_index uniformly).
+        Property names with `value_column_shipped=False` (every declared
+        target elects record_index).
     """
     return frozenset(
         rk.property_name for rk in reference_keys if not rk.value_column_shipped
@@ -392,24 +383,27 @@ def _state_at_identities(
     identity_surface: "KeySurface",
     reference_keys: tuple[ReferenceKey, ...],
 ) -> tuple[str, ...]:
-    """The full set of state-at column identities a kind's table carries.
+    """The full set of carried column identities a kind's table carries.
 
-    The domain a `rename.columns` key must belong to, and the set collision
-    and reserved-name checks walk.
+    The domain a `rename.columns` key must belong to (with the key
+    identities, § `_key_identities`), the set collision and reserved-name
+    checks walk, and the set provenance is stamped over.
 
     Args:
         properties: The kind's surviving bare property names.
         has_pid: Whether the kind carries `presentation_id`.
         identity_surface: The kind's own resolved identity election.
         reference_keys: The kind's resolved surviving reference edges (drive
-            which `prop__<p>` reference columns the election drops).
+            which `prop__<p>` reference columns the election drops, and each
+            any-kind reference's `ref_kind__<p>`).
 
     Returns:
         The self identity (§ `_self_identity`, absent under record_index),
         then `STATE_AT_COLUMNS[1:]`, then `presentation_id` when carried and
-        not absorbed into the self slot, then one `prop__<p>` per surviving,
-        non-dropped property (sorted for determinism — order carries no
-        meaning here; emission order is derived at render).
+        not absorbed into the self slot, then `origin` and `origin_number`,
+        then one `prop__<p>` per surviving, non-dropped property (sorted for
+        determinism — order carries no meaning here; emission order is
+        derived at render), then each any-kind reference's `ref_kind__<p>`.
     """
     identities: list[str] = []
     self_identity = _self_identity(identity_surface)
@@ -418,9 +412,13 @@ def _state_at_identities(
     identities.extend(STATE_AT_COLUMNS[1:])
     if has_pid and identity_surface != "presentation_id":
         identities.append("presentation_id")
+    identities.extend(ORIGIN_COLUMNS)
     dropped = _dropped_reference_value_props(reference_keys)
     identities.extend(
         f"{_PROP_PREFIX}{p}" for p in sorted(properties) if p not in dropped
+    )
+    identities.extend(
+        rk.kind_column for rk in reference_keys if rk.kind_column is not None
     )
     return tuple(identities)
 
@@ -430,197 +428,53 @@ def _state_at_identities(
 # ---------------------------------------------------------------------------
 
 
-def _known_records_tables(sidecar: "Sidecar") -> frozenset[str]:
-    """The `records__<kind>` table names present in the sidecar.
-
-    The domain a reference property's target kind is checked against to
-    decide whether its edge key can be produced in this emit.
-
-    Args:
-        sidecar: The open emit's sidecar.
-
-    Returns:
-        Every records-category table name in the sidecar.
-    """
-    return frozenset(
-        table.name for table in sidecar.tables() if table.category == "records"
-    )
-
-
-def _reference_key_target_absent_notice(
-    kind: str, property_name: str, target_kind: str
-) -> Notice:
-    """Build the 'reference-key-target-absent' notice for one kind x property.
-
-    Args:
-        kind: The record kind owning the reference property.
-        property_name: The bare reference property name.
-        target_kind: The property's referenced kind, absent from the sidecar.
-
-    Returns:
-        The rendered Notice, naming the kind, the property, and the absent
-        target kind.
-    """
-    return Notice(
-        code=NOTICE_REFERENCE_KEY_TARGET_ABSENT,
-        message=(
-            f"kind '{kind}': property '{property_name}' references kind"
-            f" '{target_kind}', which has no records table in this emit;"
-            " no key column produced for this edge"
-        ),
-    )
-
-
-def _column_type(sidecar: "Sidecar", table_name: str, column_name: str) -> str:
-    """One column's declared DuckDB type.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        table_name: A sidecar table name.
-        column_name: The column to look up.
-
-    Returns:
-        The column's declared DuckDB type.
-
-    Raises:
-        ExportError: `table_name` declares no column named `column_name` — a
-            caller invariant error (callers only look up columns the sidecar
-            is already known to carry).
-    """
-    for col in sidecar.columns(table_name):
-        if col.name == column_name:
-            return col.type
-    raise ExportError(f"table '{table_name}' declares no column '{column_name}'")
-
-
-def _resolve_reference_key_surfaces(
-    sidecar: "Sidecar",
-    election: "Election",
-    kind: str,
-    property_name: str,
-    target_kind: str,
-) -> "tuple[tuple[str | None, KeySurface], ...]":
-    """Gate and resolve one reference edge's admitted target populations.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        election: The resolved election.
-        kind: The referencing table's own records kind (for the error label).
-        property_name: The bare reference property name (for the error label).
-        target_kind: The reference edge's target kind.
-
-    Returns:
-        `(sub_type, surface)` pairs over the target kind's full declared
-        domain, declaration order (a `(None, surface)` singleton for a flat
-        target kind).
-
-    Raises:
-        ElectionUnionUnsafe: The admitted target populations' resolved key
-            spaces contain a pairwise-unsafe pair.
-    """
-    domain = sidecar.subtype_values(target_kind)
-    edge_name = f"records__{kind}.prop__{property_name}"
-    check_edge_union_safety(election, target_kind, domain, edge_name)
-    return tuple((p.sub_type, p.surface) for p in election.populations_for(target_kind))
-
-
-def _resolve_reference_key_rendering(
-    sidecar: "Sidecar",
-    kind: str,
-    property_name: str,
-    target_kind: str,
-    per_population: "tuple[tuple[str | None, KeySurface], ...]",
-) -> tuple[bool, str]:
-    """Resolve one reference edge's `prop__<p>` shipping + rendered type.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The referencing table's own records kind.
-        property_name: The bare reference property name.
-        target_kind: The reference edge's target kind.
-        per_population: The target's gated per-population election
-            (§ `_resolve_reference_key_surfaces`).
-
-    Returns:
-        `(value_column_shipped, rendered_type)` — per the doc's per-edge
-        column table: uniform record_id ships the owner's own declared type
-        (verbatim, unaffected); uniform record_index drops the column
-        (`'BIGINT'`, unused); uniform presentation_id ships the target's
-        declared `presentation_id` type; any other mix ships `'VARCHAR'`
-        (record_index values digit-rendered).
-    """
-    surfaces = {surface for _, surface in per_population}
-    if surfaces == {"record_id"}:
-        owner_table = f"{_RECORDS_PREFIX}{kind}"
-        owner_column = f"{_PROP_PREFIX}{property_name}"
-        return True, _column_type(sidecar, owner_table, owner_column)
-    if surfaces == {"record_index"}:
-        return False, "BIGINT"
-    if surfaces == {"presentation_id"}:
-        target_table = f"{_RECORDS_PREFIX}{target_kind}"
-        return True, _column_type(sidecar, target_table, "presentation_id")
-    return True, "VARCHAR"
-
-
 def _resolve_reference_keys(
     sidecar: "Sidecar",
     election: "Election",
     kind: str,
     properties: frozenset[str],
-    known_records_tables: frozenset[str],
-    notice_sink: "NoticeSink",
 ) -> tuple[ReferenceKey, ...]:
     """Resolve one kind's surviving reference properties to `ReferenceKey` entries.
 
     Walks `records__<kind>`'s `prop__` columns in sidecar declaration order,
-    selecting those in the kind's surviving property set that carry a sidecar
-    `references` annotation. A property whose target kind has no records table
-    in the sidecar yields no entry and one `reference-key-target-absent`
-    notice instead (the id-space column is unaffected). Every surviving edge
-    is gated (`check_edge_union_safety`) and its `prop__<p>` shipping and
-    rendered type resolved (§ `_resolve_reference_key_rendering`); the
-    always-on `<p>_key` record-index edge key is unaffected by election.
+    selecting those in the kind's surviving property set that have declared
+    targets (`column_target_kinds`: a fixed reference's one kind, an
+    any-kind reference's `references_kinds`, possibly empty). Every target
+    takes its elected surface; `prop__<p>` ships unless every target elects
+    record_index (base.md § Elected identity surfaces) and is typed by the
+    rendered-type rule. The always-on `<p>_key` record-index edge key is
+    unaffected by election.
 
     Args:
         sidecar: The open emit's sidecar.
         election: The resolved election.
         kind: The record kind.
         properties: The kind's surviving bare property names (post `slice_only`).
-        known_records_tables: Every `records__<kind>` table name in the sidecar.
-        notice_sink: Receiver for `reference-key-target-absent` notices.
 
     Returns:
         `ReferenceKey` entries, in sidecar `prop__` column-declaration order.
-
-    Raises:
-        ElectionUnionUnsafe: A surviving edge's admitted target populations'
-            resolved key spaces contain a pairwise-unsafe pair.
     """
     table = f"{_RECORDS_PREFIX}{kind}"
     keys: list[ReferenceKey] = []
     for col in sidecar.columns(table):
-        if not col.name.startswith(_PROP_PREFIX) or col.references is None:
+        if not col.name.startswith(_PROP_PREFIX):
             continue
         prop = col.name[len(_PROP_PREFIX) :]
         if prop not in properties:
             continue
-        target_kind = col.references
-        if f"{_RECORDS_PREFIX}{target_kind}" not in known_records_tables:
-            notice_sink(_reference_key_target_absent_notice(kind, prop, target_kind))
+        target_kinds = column_target_kinds(sidecar, table, col.name)
+        if target_kinds is None:
             continue
-        per_population = _resolve_reference_key_surfaces(
-            sidecar, election, kind, prop, target_kind
-        )
-        value_column_shipped, rendered_type = _resolve_reference_key_rendering(
-            sidecar, kind, prop, target_kind, per_population
-        )
+        per_kind_surfaces = tuple((k, election.surface_for(k)) for k in target_kinds)
         keys.append(
             ReferenceKey(
                 property_name=prop,
-                target_kind=target_kind,
-                per_population=per_population,
-                value_column_shipped=value_column_shipped,
-                rendered_type=rendered_type,
+                target_kinds=target_kinds,
+                kind_column=col.references_kind_column,
+                per_kind_surfaces=per_kind_surfaces,
+                value_column_shipped=not target_kinds
+                or any(surface != "record_index" for _, surface in per_kind_surfaces),
+                rendered_type=rendered_reference_type(sidecar, per_kind_surfaces),
             )
         )
     return tuple(keys)
@@ -638,7 +492,7 @@ def _key_identities(reference_keys: tuple[ReferenceKey, ...]) -> tuple[str, ...]
     """
     return (
         "record_index",
-        *(f"ref_index__{rk.property_name}" for rk in reference_keys),
+        *(f"{REF_INDEX_PREFIX}{rk.property_name}" for rk in reference_keys),
     )
 
 
@@ -691,7 +545,7 @@ def _default_column_renames(
     if self_identity is not None:
         renames[self_identity] = "id"
     for rk in reference_keys:
-        renames[f"ref_index__{rk.property_name}"] = f"{rk.property_name}_key"
+        renames[f"{REF_INDEX_PREFIX}{rk.property_name}"] = f"{rk.property_name}_key"
     return renames
 
 
@@ -709,7 +563,7 @@ def _check_column_domain(
         valid_identities: The kind's full state-at + key column identity set
             (§ `_state_at_identities`, § `_key_identities`).
         omitted: The kind's `slice_only`-omitted identities — `prop__` column
-            names and their `ref_index__` shadow identities.
+            names, their `ref_index__` shadows and any-kind `ref_kind__` columns.
         table_name: The kind's `records__<kind>` table, for the error.
 
     Raises:
@@ -748,7 +602,7 @@ def _resolve_naming(
             (§ `_state_at_identities`, § `_key_identities`), against which a
             `columns` key is checked.
         omitted: The kind's `slice_only`-omitted identities — `prop__` column
-            names and their `ref_index__` shadow identities.
+            names, their `ref_index__` shadows and any-kind `ref_kind__` columns.
         reference_keys: The kind's resolved surviving reference edges, driving
             the edge-key rename defaults.
 
@@ -1067,37 +921,28 @@ def _resolve_table_render(
     return tuple(resolved)
 
 
-def _resolve_identity_surface(
-    sidecar: "Sidecar", election: "Election", kind: str, table_name: str
-) -> "KeySurface":
-    """Resolve one kind's own uniform elected identity surface.
-
-    A flat kind (no discriminator domain) has one population — trivially
-    uniform, no gate needed. A sub-typed kind is gated
-    (`check_identity_election`) over its full declared domain (base never
-    splits, so every surviving sub-typed kind is checked whether or not any
-    `keys` entry addresses it); once gated, every population resolves
-    identically, so any domain member's surface is the kind's answer.
+def _omitted_domain(
+    sidecar: "Sidecar", table: str, omitted_names: tuple[str, ...]
+) -> frozenset[str]:
+    """The rename/render identities the `slice_only` policy omits on one table.
 
     Args:
         sidecar: The open emit's sidecar.
-        election: The resolved election.
-        kind: The record kind.
-        table_name: The kind's `records__<kind>` table, for the gate's error.
+        table: The kind's `records__<kind>` table.
+        omitted_names: The table's omitted `prop__<p>` column names.
 
     Returns:
-        The kind's uniform elected surface (`'record_id'` under no election).
-
-    Raises:
-        ElectionMixedIdentity: The kind's populations elect differing surfaces.
-        ElectionUnionUnsafe: A uniform presentation_id election whose
-            populations' key spaces contain a pairwise-unsafe pair.
+        Each omitted `prop__<p>`, its `ref_index__<p>` shadow, and, for an
+        any-kind reference, its `ref_kind__<p>` kind column.
     """
-    domain = sidecar.subtype_values(kind)
-    if not domain:
-        return election.surface_for(kind, None)
-    check_identity_election(election, kind, domain, table_name)
-    return election.surface_for(kind, domain[0])
+    domain: set[str] = set()
+    for name in omitted_names:
+        domain.add(name)
+        domain.add(f"{REF_INDEX_PREFIX}{name[len(_PROP_PREFIX) :]}")
+        kind_column = sidecar.column(table, name).references_kind_column
+        if kind_column is not None:
+            domain.add(kind_column)
+    return frozenset(domain)
 
 
 def _resolve_specs(
@@ -1112,10 +957,10 @@ def _resolve_specs(
     """Resolve every surviving kind's election, default naming, then apply
     matching rename and render entries.
 
-    The emission point for `slice-only-column-omitted` and
-    `reference-key-target-absent`: per kind, computes the omitted set and the
-    resolved reference keys and emits their notices, kind order then sidecar
-    column order, before rename/render resolution and spec assembly.
+    The emission point for `slice-only-column-omitted`: per kind, computes
+    the omitted set and emits its notices, kind order then sidecar column
+    order, before reference resolution, rename/render resolution and spec
+    assembly.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -1124,15 +969,15 @@ def _resolve_specs(
         rename: The base.rename entries, or None.
         render: The base.render entries, or None.
         anchor: The resolved effective anchor, or None.
-        notice_sink: Receiver for slice-only-column-omitted and
-            reference-key-target-absent notices.
+        notice_sink: Receiver for slice-only-column-omitted notices.
 
     Returns:
         One BaseTableSpec per kind, in kind order.
 
     Raises:
         BaseRenameSliceOnly: A rename or render entry's key names a
-            policy-omitted slice_only column or its ref_index__ shadow.
+            policy-omitted slice_only column or its ref_index__ /
+            ref_kind__ shadow.
         BaseRenameUnresolved: A rename entry's table does not match any
             surviving kind, a render entry's table does not match any
             surviving kind, or a rename/render key is unresolved (including
@@ -1142,11 +987,6 @@ def _resolve_specs(
         DecimalSourceIsDouble, InstantSourceIsBigint,
             JsonPrecisionSourceIsVarchar: A typed election's key does not
             resolve to its required declared source type.
-        ElectionMixedIdentity: A sub-typed kind's populations elect differing
-            surfaces.
-        ElectionUnionUnsafe: A uniform presentation_id election, or a
-            reference edge's admitted target populations, contain a
-            pairwise-unsafe key-space pair.
         RenderKeyResolves: A `render` key is outside its value form's key
             domain — the bare shorthand against the records category's
             instant-carrying structural columns, a typed election against
@@ -1166,8 +1006,6 @@ def _resolve_specs(
         for render_entry_decl in render:
             render_by_table[render_entry_decl.table] = render_entry_decl
 
-    known_records_tables = _known_records_tables(sidecar)
-
     matched_tables: set[str] = set()
     matched_render_tables: set[str] = set()
     specs: list[BaseTableSpec] = []
@@ -1176,18 +1014,12 @@ def _resolve_specs(
         omitted_names = _omitted_slice_only_columns(sidecar, kind)
         for column_name in omitted_names:
             notice_sink(_slice_only_omission_notice(kind, column_name))
-        omitted = frozenset(omitted_names)
-        omitted_ref_index_shadow = frozenset(
-            f"ref_index__{name[len(_PROP_PREFIX) :]}" for name in omitted
-        )
-        omitted_domain = omitted | omitted_ref_index_shadow
+        omitted_domain = _omitted_domain(sidecar, table, omitted_names)
 
         properties = _surviving_properties(sidecar, kind)
         has_pid = has_presentation_id(sidecar, kind)
-        identity_surface = _resolve_identity_surface(sidecar, election, kind, table)
-        reference_keys = _resolve_reference_keys(
-            sidecar, election, kind, properties, known_records_tables, notice_sink
-        )
+        identity_surface = election.surface_for(kind)
+        reference_keys = _resolve_reference_keys(sidecar, election, kind, properties)
         state_at_ids = _state_at_identities(
             properties, has_pid, identity_surface, reference_keys
         )
@@ -1378,12 +1210,11 @@ def resolve_base_table_keys(
     posture for that column alone. `unique` contains the record-id column's
     output name only under `record_id` election (absorbed/dropped under any
     other election, so its side claim is not declared), plus the
-    `presentation_id` column's output name iff the block claims whole-column
-    uniqueness for the kind AND the kind's own election is not
-    `presentation_id` (already the primary key there, not doubly declared): a
-    flat kind's `key` entry (every entry carries a `unique_within`), or a
-    partitioned kind's rollup with a non-None `unique_within`. A kind absent
-    from the block, or an absent block, yields identity keys only.
+    `presentation_id` column's output name iff the block carries a claim for
+    the kind (every claim carries a `unique_within`) AND the kind's own
+    election is not `presentation_id` (already the primary key there, not
+    doubly declared). A kind absent from the block, or an absent block, yields
+    identity keys only.
     `unique_within` scope ('emit' vs 'branch') is not surfaced — both are
     table-wide under the single-branch guard.
 
@@ -1417,10 +1248,8 @@ def resolve_base_table_keys(
         and presentation_keys is not None
         and spec.kind in presentation_keys.kinds()
     ):
-        claim = presentation_keys.whole_table_claim(spec.kind)
-        if claim.unique_within is not None:
-            pid_out = spec.column_renames.get("presentation_id", "presentation_id")
-            unique.append((pid_out,))
+        pid_out = spec.column_renames.get("presentation_id", "presentation_id")
+        unique.append((pid_out,))
 
     return TableKeys(primary_key=primary_key, unique=tuple(unique))
 
@@ -1443,36 +1272,29 @@ def build_base_plan(
     records kind, its column set, election, presentation names, and the
     `slice_only` omissions.
 
-    Classifies nothing and reshapes nothing — every non-excluded records kind
-    yields exactly one table whose columns are the kind's STATE_AT_COLUMNS with
-    `slice_only` properties omitted (one `slice-only-column-omitted` notice each,
-    the discriminator carved out) and presentation names applied. Base never
-    splits: every surviving sub-typed kind's full domain is gated uniform
-    (`check_identity_election`), stamping `BaseTableSpec.identity_surface`.
-    Also resolves each kind's surviving reference properties (a `prop__<p>`
-    carrying a sidecar `references` annotation) to `ReferenceKey` entries,
-    each gated (`check_edge_union_safety` over the target kind's full
-    domain) and stamped with its per-population election, `prop__<p>`
-    shipping, and rendered type; a property whose target kind has no records
-    table in the sidecar yields no entry and one `reference-key-target-absent`
-    notice instead (the id-space column is unaffected — it is never gated,
-    per the doc's kind-exists consequence). The self-column resolution table
-    (drop the id-space column under `record_index`, the elected value column
-    in the id slot under `presentation_id`, absorption of the standalone
-    `presentation_id` payload column) is applied to `column_renames` keying:
-    the self value column's rename key is the elected surface's contract
-    column name. Time selection (end-of-tape vs a horizon) is supplied at
-    render, not here, so the plan is identical for a full, a sliced, and a
-    windowed export.
+    Classifies nothing and reshapes nothing — every non-excluded records kind yields
+    exactly one table whose columns are the kind's STATE_AT_COLUMNS with `slice_only`
+    properties omitted (one `slice-only-column-omitted` notice each) and presentation
+    names applied. Each kind's elected surface stamps `BaseTableSpec.identity_surface`.
+    Every table also carries the contract's `origin` / `origin_number`. Also resolves
+    each kind's surviving reference properties (fixed or any-kind) to `ReferenceKey`
+    entries over their declared targets, each target stamped with its elected surface,
+    with `prop__<p>` shipping and the rendered-type rule's type; an any-kind reference
+    also carries its `ref_kind__<p>`. The self-column resolution
+    table (drop the id-space column under `record_index`, the elected value column in
+    the id slot under `presentation_id`, absorption of the standalone `presentation_id`
+    payload column) is applied to `column_renames` keying: the self value column's
+    rename key is the elected surface's contract column name. Time selection
+    (end-of-tape vs a horizon) is supplied at render, not here, so the plan is identical
+    for a full, a sliced, and a windowed export.
 
     Args:
         sidecar: The reader's narrowing view of `base.json`; source of kinds,
-            declared property order, `temporal_class`, and `subtype_values`.
+            declared property order, and `temporal_class`.
         config: The `base` section, or None for a bare current-state dump.
-        notice_sink: Required caller-supplied sink for omission and
-            reference-key-target-absent notices.
+        notice_sink: Required caller-supplied sink for omission notices.
         election: The resolved election, or None to resolve the all-default
-            election internally (every population elects record_id — the
+            election internally (every kind elects record_id — the
             caller has no `keys` block to thread, or is an election-free
             internal/test caller).
         anchor: The resolved effective anchor, or None to render lifecycle
@@ -1486,20 +1308,21 @@ def build_base_plan(
         column-rename map, resolved render elections), ready for
         `build_base_render_sql` to render at a caller-chosen horizon. Column
         emission order is fixed (self identity, STATE_AT_COLUMNS[1:],
-        presentation_id, then `prop__<p>` in sidecar declaration order, key
-        columns interleaved at render), so it is derived, not stored.
+        presentation_id, `origin`, `origin_number`, then `prop__<p>` in sidecar
+        declaration order, `ref_kind__<p>` and key columns interleaved at
+        render), so it is derived, not stored.
 
     Raises:
         BaseRenameSliceOnly: A `rename` or `render` entry names an omitted
-            `slice_only` column or its `ref_index__` shadow identity.
+            `slice_only` column or its `ref_index__` / `ref_kind__` shadow
+            identity.
         BaseRenameUnresolved: A `rename` or `render` entry's `table` is not
             a surviving `records__<kind>`, or a `columns`/`render` key is
             not a state-at or key column identity this emit actually
             produces (including one an election absorbed or dropped, or
             `last_mutation_sim_time` — outside the base key domain, the mode
             never emits it).
-        BaseExcludeUnresolved: An `exclude.kinds`/`exclude.tables` entry matches
-            nothing base emits.
+        BaseExcludeUnresolved: An `exclude` entry names no records kind.
         BaseNameCollision: Two output tables, or two columns of one output table,
             share a name after presentation defaults and `rename`.
         DateParseSourceColumn: A `date_parse` election's key does not resolve
@@ -1507,11 +1330,6 @@ def build_base_plan(
         DecimalSourceIsDouble, InstantSourceIsBigint,
             JsonPrecisionSourceIsVarchar: A typed election's key does not
             resolve to its required declared source type.
-        ElectionMixedIdentity: A sub-typed kind's surviving populations elect
-            differing identity surfaces.
-        ElectionUnionUnsafe: A uniform presentation_id identity election, or a
-            reference edge's admitted target populations, contain a
-            pairwise-unsafe key-space pair.
         ExportError: A resolved output name is reserved under incremental export
             (`_export_meta`/`_export_windows`, `last_mutation_sim_time`) —
             checked always-on via

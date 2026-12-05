@@ -38,7 +38,12 @@ from fabulexa_forge.exporters.source.plan import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._source_fixtures import build_source_keys_emit, build_source_test_emit
+from ._source_emits import (
+    MEMBERS_PROPERTY,
+    build_source_keys_emit,
+    build_source_test_emit,
+    members_table,
+)
 
 if TYPE_CHECKING:
     from fabulexa_forge.exporters.source.plan import SourcePlan
@@ -195,14 +200,15 @@ def test_junction_table_carried_columns_keyed_against_membership_table(
     emit_dir = build_source_test_emit(tmp_path)
     tables = (
         SourceTableDecl(
-            name="visit_team", membership=MembershipRef(kind="visit", property="team")
+            name="visit_team",
+            membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
         ),
     )
     plan = _build_plan(emit_dir, tables)
     unit = plan.tables[0]
     assert isinstance(unit, SourceJunctionTablePlan)
 
-    source_table = "membership__visit__team"
+    source_table = members_table("visit")
     assert unit.provenance["visit_id"] == ColumnProvenance(
         source_table=source_table, source_column="record_id"
     )
@@ -226,7 +232,7 @@ def test_junction_table_description_key_lands_under_renamed_output_name(
     tables = (
         SourceTableDecl(
             name="visit_team",
-            membership=MembershipRef(kind="visit", property="team"),
+            membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
             rename={"elem__role_name": "role"},
             descriptions={"elem__role_name": "The member's role on the team."},
         ),
@@ -368,7 +374,8 @@ def test_provenance_deterministic_across_plan_builds(tmp_path: Path) -> None:
     tables = (
         SourceTableDecl(name="visit", kind="visit"),
         SourceTableDecl(
-            name="visit_team", membership=MembershipRef(kind="visit", property="team")
+            name="visit_team",
+            membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
         ),
     )
     events = SourceEventsDecl(
@@ -391,7 +398,6 @@ def test_state_table_plan_provenance_defaults_to_empty_when_hand_constructed() -
     unit = SourceStateTablePlan(
         name="t",
         kind="k",
-        populations=(),
         columns=(),
         identity_surface="record_id",
         edge_surfaces=(),

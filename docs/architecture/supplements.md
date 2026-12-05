@@ -360,7 +360,7 @@ and the validators.
   is this surface. *Manually entered data with its own emit times* (rows that
   appear at a declared instant) is an additive per-row availability column on
   the same declaration. *Data the upstream system cannot reasonably provide* —
-  emit-shaped, with real structural columns, run through C1–C15, visible to
+  emit-shaped, with real structural columns, run through conformance, visible to
   every mode — is a bundle augmenter beside the corrupters, writing into
   `run.duckdb` + `base.json`, and a separate design.
 

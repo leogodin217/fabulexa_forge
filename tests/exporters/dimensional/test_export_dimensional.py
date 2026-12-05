@@ -13,15 +13,16 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
-    enum_options,
-    identity_column,
+    OriginDecl,
+    TypeDecl,
     prop_column,
+    reference_columns,
     write_emit,
 )
 
-from exporters._emit_fixtures import _create_ddl, _table_spec
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
     ColumnDecl,
@@ -45,135 +46,86 @@ from fabulexa_forge.reader.emit import open_emit
 # Emit fixture for export_dimensional tests
 # ---------------------------------------------------------------------------
 
-_ACTOR_COLUMNS = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__name",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-    {
-        "name": "prop__status",
-        "type": "VARCHAR",
-        "history_tracked": True,
-        "temporal_class": "tracked",
-    },
-]
+_LISTED = (OriginDecl("listed", "listed"),)
 
-_JOURNEY_COLUMNS = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__actor_id",
-        "type": "VARCHAR",
-        "references": "actor",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-    identity_column("ref_index__actor_id", "BIGINT"),
-]
-
-_HISTORY_COLUMNS = [
-    identity_column("fork_path", "VARCHAR"),
-    {"name": "kind", "type": "VARCHAR"},
-    identity_column("record_id", "VARCHAR"),
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+_NAME_AND_STATUS = (
+    prop_column(
+        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+    ),
+    prop_column(
+        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+    ),
+)
 
 
 def _build_export_emit(tmp_path: Path) -> Path:
-    """Build a test emit with actor (SCD-2 capable) + journey (FK source) + history."""
+    """Build a test emit with customer (SCD-2 capable) + order (FK source) + history."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_create_ddl("records__actor", _ACTOR_COLUMNS))
-    conn.execute(_create_ddl("records__journey_instance", _JOURNEY_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-
-    # Two actors
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "a001", 0, True, None, 100, 0, "Alice", "active"],
+    customer = TypeDecl(
+        name="customer",
+        role="dimension",
+        origins=_LISTED,
+        properties=_NAME_AND_STATUS,
     )
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "a002", 0, True, None, 200, 1, "Bob", "active"],
+    order = TypeDecl(
+        name="order",
+        role="fact",
+        origins=_LISTED,
+        properties=reference_columns(
+            "customer", "customer", history_tracked=False, temporal_class="constant"
+        ),
     )
-
-    # Two journeys referencing actors (ref_index__actor_id mirrors the
-    # referenced actor's record_index)
-    conn.execute(
-        'INSERT INTO "records__journey_instance" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "j001", 0, True, 10, 0, "a001", 0],
-    )
-    conn.execute(
-        'INSERT INTO "records__journey_instance" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "j002", 0, True, 20, 1, "a002", 1],
-    )
-
-    # History: status changes for a001 at two sim_times
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "actor", "a001", "status", 10, "pending"],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "actor", "a001", "status", 50, "active"],
-    )
-
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor",
-                "records",
-                _ACTOR_COLUMNS,
-                2,
-                record_kind="actor",
-            ),
-            _table_spec(
-                "records__journey_instance",
-                "records",
-                _JOURNEY_COLUMNS,
-                2,
-                record_kind="journey_instance",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 2),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
-        extra={
-            "enum_domains": {
-                "journey_instance": {"entity_type": enum_options("type_a", "type_b")},
-            }
+        types=(customer, order),
+        rows={
+            # Two customers
+            "records__customer": [
+                {
+                    **structural_row("a001", 0, 0, 100, "listed", None),
+                    "prop__name": "Alice",
+                    "prop__status": "active",
+                },
+                {
+                    **structural_row("a002", 1, 0, 200, "listed", None),
+                    "prop__name": "Bob",
+                    "prop__status": "active",
+                },
+            ],
+            # Two orders referencing customers (ref_index__customer mirrors the
+            # referenced customer's record_index)
+            "records__order": [
+                {
+                    **structural_row("j001", 0, 0, 10, "listed", None),
+                    "prop__customer": "a001",
+                    "ref_index__customer": 0,
+                },
+                {
+                    **structural_row("j002", 1, 0, 20, "listed", None),
+                    "prop__customer": "a002",
+                    "ref_index__customer": 1,
+                },
+            ],
+            # History: status changes for a001 at two sim_times
+            "history": [
+                history_row("customer", "a001", "status", 10, "pending"),
+                history_row("customer", "a001", "status", 50, "active"),
+            ],
         },
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
+        ],
     )
     return tmp_path
 
 
 def _make_export_config() -> ExportConfig:
     """Build a multi-table ExportConfig covering SCD-2, Type-1, FK fact, empty table."""
-    dim_actor_scd2 = TableDecl(
-        name="dim_actor",
+    dim_customer_scd2 = TableDecl(
+        name="dim_customer",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="actor"),
+        source=SourceDecl(grain="records", kind="customer"),
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -184,36 +136,36 @@ def _make_export_config() -> ExportConfig:
         ],
     )
 
-    dim_journey = TableDecl(
-        name="dim_journey",
+    dim_order = TableDecl(
+        name="dim_order",
         role="dim",
         scd="type1",
-        source=SourceDecl(grain="records", kind="journey_instance"),
+        source=SourceDecl(grain="records", kind="order"),
         key=["id"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
-            ColumnDecl(name="actor_id", **{"from": "prop__actor_id"}),
+            ColumnDecl(name="customer_id", **{"from": "prop__customer"}),
         ],
     )
 
-    fact_journey_with_fk = TableDecl(
-        name="fact_journey_event",
+    fact_order_with_fk = TableDecl(
+        name="fact_order_event",
         role="fact",
-        source=SourceDecl(grain="records", kind="journey_instance"),
-        key=["journey_id"],
+        source=SourceDecl(grain="records", kind="order"),
+        key=["order_id"],
         columns=[
-            ColumnDecl(name="journey_id", **{"from": "record_id"}),
-            ColumnDecl(name="actor_raw_id", **{"from": "prop__actor_id"}),
+            ColumnDecl(name="order_id", **{"from": "record_id"}),
+            ColumnDecl(name="customer_raw_id", **{"from": "prop__customer"}),
             ColumnDecl(
-                name="actor_fk",
-                fk=FkClause(to="dim_actor", via="reference"),
+                name="customer_fk",
+                fk=FkClause(to="dim_customer", via="reference"),
             ),
             ColumnDecl(
-                name="journey_seq",
+                name="order_seq",
                 derived=DerivedSpec(
                     ordinal=OrdinalSpec(
-                        partition_by="journey_id",
-                        order_by="actor_raw_id",
+                        partition_by="order_id",
+                        order_by="customer_raw_id",
                     )
                 ),
             ),
@@ -226,7 +178,7 @@ def _make_export_config() -> ExportConfig:
         role="fact",
         source=SourceDecl(
             grain="history_point",
-            kind="actor",
+            kind="customer",
             property="nonexistent_property",
         ),
         key=["id"],
@@ -239,7 +191,7 @@ def _make_export_config() -> ExportConfig:
     return ExportConfig(
         mode="dimensional",
         dimensional=DimensionalConfig(
-            tables=[dim_actor_scd2, dim_journey, fact_journey_with_fk, fact_empty]
+            tables=[dim_customer_scd2, dim_order, fact_order_with_fk, fact_empty]
         ),
     )
 
@@ -270,9 +222,9 @@ def test_export_dimensional_csv_writes_one_file_per_table(tmp_path: Path) -> Non
 
     table_names = {table.name for table in report.tables}
     assert table_names == {
-        "dim_actor",
-        "dim_journey",
-        "fact_journey_event",
+        "dim_customer",
+        "dim_order",
+        "fact_order_event",
         "fact_empty",
     }
     for table_name in table_names:
@@ -327,16 +279,16 @@ def test_export_dimensional_duckdb_writes_all_tables(tmp_path: Path) -> None:
 
     table_names = {table.name for table in report.tables}
     assert table_names == {
-        "dim_actor",
-        "dim_journey",
-        "fact_journey_event",
+        "dim_customer",
+        "dim_order",
+        "fact_order_event",
         "fact_empty",
     }
     assert out_path.exists()
     out_conn = duckdb.connect(str(out_path), read_only=True)
     tables = {row[0] for row in out_conn.execute("SHOW TABLES").fetchall()}
     out_conn.close()
-    assert {"dim_actor", "dim_journey", "fact_journey_event", "fact_empty"}.issubset(
+    assert {"dim_customer", "dim_order", "fact_order_event", "fact_empty"}.issubset(
         tables
     )
 
@@ -477,56 +429,53 @@ def test_export_dimensional_writer_failure_raises_export_runtime_error(
 def _build_records_instant_emit(tmp_path: Path) -> Path:
     """Build an emit with one records kind: one deactivated, one still-active row.
 
-    Mirrors the fact-from-records recipe: a single `entity` kind whose two
+    Mirrors the fact-from-records recipe: a single `product` type whose two
     records exercise both a NULL and a populated `deactivated_at`.
     """
     tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__entity", _ACTOR_COLUMNS))
-
-    # Deactivated record: created at 0, deactivated (and last touched) at 50s.
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [
-            "trunk",
-            "e001",
-            0,
-            False,
-            50_000_000_000,
-            50_000_000_000,
-            0,
-            "Gizmo",
-            "retired",
-        ],
+    product = TypeDecl(
+        name="product",
+        role="fact",
+        origins=_LISTED,
+        properties=_NAME_AND_STATUS,
     )
-    # Still-active record: created at 0, never deactivated, last touched at 30s.
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "e002", 0, True, None, 30_000_000_000, 1, "Widget", "active"],
-    )
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__entity",
-                "records",
-                _ACTOR_COLUMNS,
-                2,
-                record_kind="entity",
-            ),
+        types=(product,),
+        rows={
+            "records__product": [
+                # Deactivated record: created at 0, deactivated (and last
+                # touched) at 50s.
+                {
+                    **structural_row("e001", 0, 0, 50_000_000_000, "listed", None),
+                    "active": False,
+                    "deactivated_at": 50_000_000_000,
+                    "prop__name": "Gizmo",
+                    "prop__status": "retired",
+                },
+                # Still-active record: created at 0, never deactivated, last
+                # touched at 30s.
+                {
+                    **structural_row("e002", 1, 0, 30_000_000_000, "listed", None),
+                    "prop__name": "Widget",
+                    "prop__status": "active",
+                },
+            ],
+        },
+        branches=[
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 100_000_000_000,
+                "replication": "",
+            }
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100_000_000_000}],
         extra={
-            "enum_domains": {"entity": {}},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
             },
         },
-        schema_valid=False,
     )
     return tmp_path
 
@@ -538,9 +487,9 @@ def _make_records_instant_config() -> ExportConfig:
         dimensional=DimensionalConfig(
             tables=[
                 TableDecl(
-                    name="fact_entity",
+                    name="fact_product",
                     role="fact",
-                    source=SourceDecl(grain="records", kind="entity"),
+                    source=SourceDecl(grain="records", kind="product"),
                     key=["id"],
                     columns=[
                         ColumnDecl(name="id", **{"from": "record_id"}),
@@ -597,7 +546,7 @@ def test_records_grain_instant_columns_validate_and_export(tmp_path: Path) -> No
     conn = duckdb.connect(str(out_path), read_only=True)
     rows = conn.execute(
         'SELECT "id", "created_at", "closed_at", "last_touched_at"'
-        ' FROM "fact_entity" ORDER BY "id"'
+        ' FROM "fact_product" ORDER BY "id"'
     ).fetchall()
     conn.close()
 
@@ -620,35 +569,28 @@ def test_records_grain_instant_columns_validate_and_export(tmp_path: Path) -> No
 # motivating multi-process fact table, end-to-end.
 # ---------------------------------------------------------------------------
 
-_TICK_DECISION_COLUMNS = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__decision_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
-]
-
 
 def _build_multi_process_emit(tmp_path: Path) -> Path:
-    """Emit with five tick_decision rows spanning five discriminator values.
+    """Emit with five decision rows spanning five discriminator values.
 
     Mirrors the design doc's motivating NHS scenario: several clinical
     processes distinguished by prop__decision_type, none declared in
     enum_domains (a modelling discriminator, not a sub-type tag).
     """
     tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__tick_decision", _TICK_DECISION_COLUMNS))
-
+    decision = TypeDecl(
+        name="decision",
+        role="fact",
+        origins=_LISTED,
+        properties=(
+            prop_column(
+                "prop__decision_type",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+        ),
+    )
     decision_types = [
         "ed_arrival",
         "triage",
@@ -656,25 +598,21 @@ def _build_multi_process_emit(tmp_path: Path) -> Path:
         "ed_diagnosis",
         "surgery_performed",
     ]
-    for i, decision_type in enumerate(decision_types):
-        conn.execute(
-            'INSERT INTO "records__tick_decision" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-            ["trunk", f"td{i:03d}", i, True, i, i, decision_type],
-        )
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__tick_decision",
-                "records",
-                _TICK_DECISION_COLUMNS,
-                len(decision_types),
-                record_kind="tick_decision",
-            ),
+        types=(decision,),
+        rows={
+            "records__decision": [
+                {
+                    **structural_row(f"td{i:03d}", i, i, i, "listed", None),
+                    "prop__decision_type": decision_type,
+                }
+                for i, decision_type in enumerate(decision_types)
+            ],
+        },
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
     )
     return tmp_path
 
@@ -686,7 +624,7 @@ def _make_multi_process_config() -> DimensionalConfig:
         role="fact",
         source=SourceDecl(
             grain="records",
-            kind="tick_decision",
+            kind="decision",
             filter={
                 "prop__decision_type": [
                     "ed_arrival",
@@ -707,7 +645,7 @@ def _make_multi_process_config() -> DimensionalConfig:
         role="fact",
         source=SourceDecl(
             grain="records",
-            kind="tick_decision",
+            kind="decision",
             filter={"prop__decision_type": "surgery_performed"},
         ),
         key=["event_id"],

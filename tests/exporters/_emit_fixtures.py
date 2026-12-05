@@ -1,129 +1,128 @@
-"""Emit construction helpers for exporter tests.
+"""Emit construction helper for exporter and writer tests: declared-type emits.
 
-Builds minimal test emits for the dimensional exporter. All helpers are
-module-level functions — no fixtures — so test modules import directly.
+`build_test_emit` writes one emit through `_support.sidecar_builder.write_emit`
+and returns the emit directory. It keeps its format-13 scenario's record
+ids, sim times, values, `slice_at` (100), UTC `runtime` anchor from
+2024-01-01 and `entity_type` enum domain.
 
-Scenario:
-  - records__consultant: entity sub-type (entity_type='consultant')
-  - history: journey_instance.state interval series
-  - membership__journey_instance__team_members: with elem__role_name, member__entity__{kind,id}
+Where the base-format contract forces a difference from the format-13 shape:
 
-Every base.json write routes through `_support.sidecar_builder.write_emit`;
-every value-carrying `prop__` column through `prop_column`; every identity
-column (`fork_path`, `record_id`, `record_index`) through `identity_column` —
-the one sidecar authority for fixture-building test code (design doc §
-Fixtures).
+- The `entity` kind is a listed-origin dimension type. Its former
+  sub-type discriminator stays a constant `prop__entity_type` column;
+  there is no sub-type axis, so a config selecting by sub-type fails.
+- The `journey_instance` `state` series had no records table. It is now a
+  listed-origin fact type running the lifecycle `journey`: one records
+  row for j001 whose `prop__state__journey` series carries the old three
+  states, plus the creation-seed `run__journey` history row the tracked
+  column needs, so `history` holds more rows than the old three.
+- The author-declared `team_members` collection no longer exists:
+  `journey_instance` is a unit-capacity owner type whose
+  `capacity__holders` carries the old binding (holder e001, `elem__claim`
+  "surgeon"). The capacity block's tracked columns gain creation-seed
+  history rows, and its never-NULL `capacity__queue` names the
+  `engine__queue` row q001 that serves j001 (origin `engine`, no waiters).
+- A lifecycle type carries the empty `roles__bound` / `roles__output`
+  collections the contract derives.
+- Every records row carries `origin` and `origin_number`; `record_index` and
+  `ref_index__<p>` hold the derived ordinals.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+from typing import TYPE_CHECKING
 
-import duckdb
+from _support.emit_rows import (
+    history_row,
+    member_columns,
+    membership_row,
+    role_elements,
+    structural_row,
+)
 from _support.sidecar_builder import (
+    EngineKindDecl,
+    LifecycleDecl,
+    OriginDecl,
+    StateDecl,
+    TypeDecl,
     enum_options,
-    identity_column,
     prop_column,
+    reference_columns,
     write_emit,
 )
 
-# ---------------------------------------------------------------------------
-# Sidecar column definitions
-# ---------------------------------------------------------------------------
+if TYPE_CHECKING:
+    from pathlib import Path
 
-# records__entity: no history data ever backs entity_type/name/department in
-# this fixture, so all three prop__ columns are class 'constant' —
-# type-2-eligible values that in fact never change here.
-_ENTITY_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__entity_type",
-        "VARCHAR",
+_LISTED = OriginDecl("listed", "listed")
+
+
+def _constant(name: str) -> dict[str, object]:
+    """An untracked, constant-class VARCHAR property column."""
+    return prop_column(
+        f"prop__{name}", "VARCHAR", history_tracked=False, temporal_class="constant"
+    )
+
+
+_JOURNEY = LifecycleDecl(
+    name="journey",
+    initial_state="waiting",
+    states=(
+        StateDecl("waiting"),
+        StateDecl("in_progress"),
+        StateDecl("completed", terminal=True, deactivates_record=False),
+    ),
+)
+
+_ENTITY = TypeDecl(
+    name="entity",
+    role="dimension",
+    origins=(_LISTED,),
+    properties=(_constant("entity_type"), _constant("name"), _constant("department")),
+)
+
+_JOURNEY_INSTANCE = TypeDecl(
+    name="journey_instance",
+    role="fact",
+    origins=(_LISTED,),
+    lifecycles=("journey",),
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={
+        "roles__bound": role_elements(),
+        "roles__output": role_elements(),
+        "capacity__holders": (
+            *member_columns("holder", ("entity",)),
+            {"name": "elem__claim", "type": "VARCHAR"},
+        ),
+    },
+)
+
+_QUEUE = EngineKindDecl(
+    name="engine__queue",
+    role="dimension",
+    description="A journey instance's request queue",
+    columns=reference_columns(
+        "journey_instance",
+        "journey_instance",
         history_tracked=False,
         temporal_class="constant",
     ),
-    prop_column(
-        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__department",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
-]
-
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
-_MEMBERSHIP_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "elem__role_name", "type": "VARCHAR"},
-    {"name": "member__entity__kind", "type": "VARCHAR"},
-    {"name": "member__entity__id", "type": "VARCHAR"},
-]
-
-
-def _col_ddl(col: dict[str, object]) -> str:
-    """Build a single column DDL fragment."""
-    return f'"{col["name"]}" {col["type"]}'
-
-
-def _create_ddl(table_name: str, columns: list[dict[str, object]]) -> str:
-    """Build a CREATE TABLE DDL statement."""
-    col_fragments = ", ".join(_col_ddl(c) for c in columns)
-    return f'CREATE TABLE "{table_name}" ({col_fragments})'
-
-
-def _table_spec(
-    name: str,
-    category: str,
-    columns: list[dict[str, object]],
-    rows: int,
-    record_kind: str | None = None,
-    property_name: str | None = None,
-) -> dict[str, object]:
-    """Build a table spec dict for a sidecar entry."""
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": columns,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    if property_name is not None:
-        spec["property"] = property_name
-    return spec
-
-
-# ---------------------------------------------------------------------------
-# Full test emit builder
-# ---------------------------------------------------------------------------
+    element_columns={"waiters": member_columns("waiter", ("entity",))},
+)
 
 
 def build_test_emit(tmp_path: Path) -> Path:
-    """Build a test emit with entity, history, and membership tables.
+    """Build a test emit with entity, journey and capacity-holder tables.
 
     Creates:
-      - records__entity: two rows (consultant e001 and nurse e002)
-      - history: journey_instance.state interval series (two state changes)
-      - membership__journey_instance__team_members: one binding per entity
+      - records__entity: consultant e001 (created 10) and nurse e002 (20).
+      - records__journey_instance: j001, created 5, `journey` state waiting
+        (5) -> in_progress (15) -> completed (25); one unit of capacity.
+      - records__engine__queue: q001, j001's queue, created 5.
+      - membership__journey_instance__capacity__holders: e001 holds j001
+        from 5 as "surgeon".
+      - history: j001's state series and its creation-seed `run__journey`
+        and capacity rows.
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -131,72 +130,77 @@ def build_test_emit(tmp_path: Path) -> Path:
     Returns:
         tmp_path (the emit directory).
     """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_create_ddl("records__entity", _ENTITY_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        _create_ddl("membership__journey_instance__team_members", _MEMBERSHIP_COLUMNS)
-    )
-
-    # Two entity rows: one consultant, one nurse
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)',
-        ["trunk", "e001", 10, True, 10, 0, "consultant", "Dr. Smith", "surgery"],
-    )
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)',
-        ["trunk", "e002", 20, True, 20, 1, "nurse", "Nurse Joy", "pediatrics"],
-    )
-
-    # history: journey_instance.state changes for record j001
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "journey_instance", "j001", "state", 5, "waiting"],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "journey_instance", "j001", "state", 15, "in_progress"],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "journey_instance", "j001", "state", 25, "completed"],
-    )
-
-    # membership: one surgeon binding for journey j001 -> entity e001
-    conn.execute(
-        'INSERT INTO "membership__journey_instance__team_members" VALUES (?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "j001", 5, "surgeon", "entity", "e001"],
-    )
-    conn.close()
-
+    entities = [
+        {
+            **structural_row("e001", 0, 10, 10, _LISTED.origin_id, None),
+            "prop__entity_type": "consultant",
+            "prop__name": "Dr. Smith",
+            "prop__department": "surgery",
+        },
+        {
+            **structural_row("e002", 1, 20, 20, _LISTED.origin_id, None),
+            "prop__entity_type": "nurse",
+            "prop__name": "Nurse Joy",
+            "prop__department": "pediatrics",
+        },
+    ]
+    journeys = [
+        {
+            **structural_row("j001", 0, 5, 25, _LISTED.origin_id, None),
+            "prop__state__journey": "completed",
+            "prop__run__journey": 1,
+            "prop__entered__journey": 25,
+            "prop__capacity__units": 1,
+            "prop__capacity__allocated": 1,
+            "prop__capacity__retiring": False,
+            "prop__capacity__queue": "q001",
+            "ref_index__capacity__queue": 0,
+        }
+    ]
+    queues = [
+        {
+            **structural_row("q001", 0, 5, 5, "engine", None),
+            "prop__journey_instance": "j001",
+            "ref_index__journey_instance": 0,
+        }
+    ]
+    holders = [
+        membership_row(
+            "j001",
+            5,
+            None,
+            0,
+            {
+                "member__holder__kind": "entity",
+                "member__holder__id": "e001",
+                "elem__claim": "surgeon",
+            },
+        )
+    ]
+    history = [
+        history_row("journey_instance", "j001", "state__journey", 5, "waiting"),
+        history_row("journey_instance", "j001", "run__journey", 5, "1"),
+        history_row("journey_instance", "j001", "capacity__units", 5, "1"),
+        history_row("journey_instance", "j001", "capacity__allocated", 5, "1"),
+        history_row("journey_instance", "j001", "capacity__queue", 5, "q001"),
+        history_row("journey_instance", "j001", "state__journey", 15, "in_progress"),
+        history_row("journey_instance", "j001", "state__journey", 25, "completed"),
+    ]
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__entity",
-                "records",
-                _ENTITY_COLUMNS,
-                2,
-                record_kind="entity",
-            ),
-            _table_spec(
-                "history",
-                "fixed",
-                _HISTORY_COLUMNS,
-                3,
-            ),
-            _table_spec(
-                "membership__journey_instance__team_members",
-                "membership",
-                _MEMBERSHIP_COLUMNS,
-                1,
-                record_kind="journey_instance",
-                property_name="team_members",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        types=(_ENTITY, _JOURNEY_INSTANCE),
+        lifecycles=(_JOURNEY,),
+        engine_kinds=(_QUEUE,),
+        rows={
+            "records__entity": entities,
+            "records__journey_instance": journeys,
+            "records__engine__queue": queues,
+            "membership__journey_instance__capacity__holders": holders,
+            "history": history,
+        },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+        ),
         extra={
             "runtime": {
                 "timezone": "UTC",
@@ -204,200 +208,6 @@ def build_test_emit(tmp_path: Path) -> Path:
             },
             "enum_domains": {
                 "entity": {"entity_type": enum_options("consultant", "nurse", "admin")},
-            },
-        },
-    )
-    return tmp_path
-
-
-def build_two_branch_emit(tmp_path: Path) -> Path:
-    """Build a two-branch emit for SingleBranch rule testing.
-
-    Args:
-        tmp_path: Directory to write the emit artifacts into.
-
-    Returns:
-        tmp_path (the emit directory).
-    """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__entity", _ENTITY_COLUMNS))
-    conn.close()
-
-    write_emit(
-        tmp_path,
-        tables=[
-            _table_spec(
-                "records__entity", "records", _ENTITY_COLUMNS, 0, record_kind="entity"
-            ),
-        ],
-        branches=[
-            {"fork_path": "trunk", "parent": None, "slice_at": 0},
-            {"fork_path": "trunk@branch_a", "parent": "trunk", "slice_at": 50},
-        ],
-    )
-    return tmp_path
-
-
-def build_change_log_emit(tmp_path: Path) -> Path:
-    """Build a change-log-rich emit for derivations tests.
-
-    Scenario covers all conditions from the design doc's condition table:
-      - records__patient: a deactivated record (active=FALSE, deactivated_at set)
-      - records__patient: a record whose deactivation collides with a property
-        change at the same sim_time (patient p002 at sim_time=50)
-      - history: a row with NULL value (property set to None)
-      - history: rows for 'audit_event' kind which has no records__ table
-        (internal-bookkeeping kind)
-      - history table carries an extra provenance column (prov__source)
-        that the derivation must not read
-
-    prop__name and prop__status are class 'tracked' — both genuinely change
-    over time in this scenario — so every patient carries the unconditional
-    creation-seed genesis row for both at its created_sim_time (10), NULL where
-    absent at creation: p001.name's existing sim_time=10 row already opens at
-    creation (no addition needed); every other (patient, property) pair gains
-    a new genesis row.
-
-    Args:
-        tmp_path: Directory to write the emit artifacts into.
-
-    Returns:
-        tmp_path (the emit directory).
-    """
-    # History columns include an extra provenance column
-    history_columns_with_prov: list[dict[str, object]] = [
-        {"name": "fork_path", "type": "VARCHAR"},
-        {"name": "kind", "type": "VARCHAR"},
-        {"name": "record_id", "type": "VARCHAR"},
-        {"name": "property", "type": "VARCHAR"},
-        {"name": "sim_time", "type": "BIGINT"},
-        {"name": "value", "type": "VARCHAR"},
-        {"name": "prov__source", "type": "VARCHAR"},  # extra provenance column
-    ]
-
-    patient_columns: list[dict[str, object]] = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__name", "VARCHAR", history_tracked=True, temporal_class="tracked"
-        ),
-        prop_column(
-            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-        ),
-    ]
-
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    # Create tables
-    conn.execute(_create_ddl("records__patient", patient_columns))
-    conn.execute(_create_ddl("history", history_columns_with_prov))
-
-    # Every patient is created at sim_time=10.
-    # p001: active record — no D event
-    conn.execute(
-        'INSERT INTO "records__patient" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "p001", 10, True, 30, 0, "Alice", "stable"],
-    )
-    # p002: deactivated at sim_time=50, which also has a property change at 50
-    conn.execute(
-        'INSERT INTO "records__patient" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "p002", 10, False, 50, 50, 1, "Bob", "discharged"],
-    )
-    # p003: deactivated record with no property-change collision
-    conn.execute(
-        'INSERT INTO "records__patient" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "p003", 10, False, 80, 80, 2, "Carol", "inactive"],
-    )
-
-    history_rows: list[tuple[str, str, str, str, int, str | None, str]] = [
-        # p001: name changed at 10 (normal U event) — already opens at
-        # created_sim_time=10, so this row doubles as p001.name's genesis row.
-        ("trunk", "patient", "p001", "name", 10, "Alice", "system"),
-        # p002: status changed at 50 — same instant as deactivation (U before D)
-        ("trunk", "patient", "p002", "status", 50, "discharged", "system"),
-        # p001: status is NULL (property set to None — NULL value passthrough)
-        ("trunk", "patient", "p001", "status", 20, None, "system"),
-        # audit_event: history-only kind (no records__ table)
-        ("trunk", "audit_event", "ae001", "action", 15, "login", "audit"),
-        ("trunk", "audit_event", "ae002", "action", 35, "logout", "audit"),
-        # Unconditional creation-seed genesis rows (§ history, creation-seed
-        # guarantee): every history_tracked property of every record, seeded
-        # at created_sim_time=10, NULL where absent at creation.
-        ("trunk", "patient", "p001", "status", 10, None, "system"),
-        ("trunk", "patient", "p002", "name", 10, "Bob", "system"),
-        ("trunk", "patient", "p002", "status", 10, None, "system"),
-        ("trunk", "patient", "p003", "name", 10, "Carol", "system"),
-        ("trunk", "patient", "p003", "status", 10, "inactive", "system"),
-    ]
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    write_emit(
-        tmp_path,
-        tables=[
-            _table_spec(
-                "records__patient",
-                "records",
-                patient_columns,
-                3,
-                record_kind="patient",
-            ),
-            _table_spec(
-                "history",
-                "fixed",
-                history_columns_with_prov,
-                len(history_rows),
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 200}],
-    )
-    return tmp_path
-
-
-def build_no_runtime_emit(tmp_path: Path) -> Path:
-    """Build a test emit without a runtime anchor.
-
-    Args:
-        tmp_path: Directory to write the emit artifacts into.
-
-    Returns:
-        tmp_path (the emit directory).
-    """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__entity", _ENTITY_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)',
-        ["trunk", "e001", 10, True, 10, 0, "consultant", "Dr. Smith", "surgery"],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "journey_instance", "j001", "state", 5, "waiting"],
-    )
-    conn.close()
-
-    write_emit(
-        tmp_path,
-        tables=[
-            _table_spec(
-                "records__entity", "records", _ENTITY_COLUMNS, 1, record_kind="entity"
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 1),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {
-                "entity": {"entity_type": enum_options("consultant", "nurse")},
             },
         },
     )

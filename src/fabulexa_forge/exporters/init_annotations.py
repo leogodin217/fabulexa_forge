@@ -3,14 +3,14 @@
 The three proposal engines (dimensional, source, streaming) each annotate
 their emitted YAML with comments drawn from the emit's documentation view
 (design doc § `init` annotations): a scenario block at the top, a
-source-table description on table/dim/fact/stream stubs, discriminator
-glosses on sub-type values, and property `description` (unit appended) on
-proposed property/column entries. Comments never alter grammar — every
-function here returns comment *text*, never a `#`-prefixed or indented line;
-callers place and prefix it to match their own site's YAML shape (a
-standalone line, a trailing suffix, or nested inside an already fully
-commented alternative block). Absence is silence throughout: an undocumented
-item yields `None` (or `[]` for the scenario block), never a placeholder.
+source-table description on table/dim/fact/stream stubs, and property
+`description` (unit appended) on proposed property/column entries. Comments
+never alter grammar — every function here returns comment *text*, never a
+`#`-prefixed or indented line; callers place and prefix it to match their
+own site's YAML shape (a standalone line, a trailing suffix, or nested
+inside an already fully commented alternative block). Absence is silence
+throughout: an undocumented item yields `None` (or `[]` for the scenario
+block), never a placeholder.
 """
 
 from __future__ import annotations
@@ -18,8 +18,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from fabulexa_forge.reader.documentation import ColumnDoc
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from fabulexa_forge.reader.sidecar import OriginEntry, Sidecar
 
 
 def scenario_comment_lines(sidecar: "Sidecar") -> list[str]:
@@ -61,42 +63,22 @@ def table_description(sidecar: "Sidecar", table_name: str) -> str | None:
     return sidecar.documentation().table_description(table_name)
 
 
-def sub_type_gloss(sidecar: "Sidecar", kind: str, sub_type: str) -> str | None:
-    """One sub-type value's discriminator gloss text, or None when absent.
+def origin_comment(origins: "Mapping[str, OriginEntry]") -> str:
+    """The comment listing a type's origin entries, in declared position order.
 
     Args:
-        sidecar: The open emit's sidecar.
-        kind: The sub-typed record kind.
-        sub_type: A value of `kind`'s declared `<kind>_type` domain.
+        origins: The type's origin registry (`TypeEntry.origins`).
 
     Returns:
-        The gloss text (no `#` prefix), or None when the domain carries no
-        `enum_domains` entry for `(kind, f"{kind}_type")`, or no gloss for
-        this particular value.
+        `origin ids: <id> (form <form>[, name <name>]); ...`.
     """
-    try:
-        options = sidecar.documentation().enum_options(kind, f"{kind}_type")
-    except KeyError:
-        return None
-    for option in options:
-        if option.value == sub_type:
-            return option.description
-    return None
-
-
-def sub_type_line_suffix(sidecar: "Sidecar", kind: str, sub_type: str) -> str:
-    """The trailing gloss comment for a `sub_types: [<sub_type>]` line.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The sub-typed record kind.
-        sub_type: The declared sub-type value on this line.
-
-    Returns:
-        `"  # {gloss}"`, or `""` when the value carries no discriminator gloss.
-    """
-    gloss = sub_type_gloss(sidecar, kind, sub_type)
-    return f"  # {gloss}" if gloss else ""
+    rendered = [
+        f"{entry.origin_id} (form {entry.form})"
+        if entry.name is None
+        else f"{entry.origin_id} (form {entry.form}, name {entry.name})"
+        for entry in sorted(origins.values(), key=lambda e: e.position)
+    ]
+    return "origin ids: " + "; ".join(rendered)
 
 
 def _render_column_doc(doc: "ColumnDoc") -> str:

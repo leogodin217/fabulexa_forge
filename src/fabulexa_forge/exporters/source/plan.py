@@ -1,4 +1,4 @@
-"""Source-mode planning: declared-table resolution over populations.
+"""Source-mode planning: declared-table resolution over kinds.
 
 `build_source_plan` is a pure function of `(emit, config, anchor, election,
 windowed)` — every render is a pure function of the returned `SourcePlan`
@@ -8,32 +8,31 @@ step) needs no further data-dependent step except the write-mode dispatch.
 Resolves, in order: (0) `SourceConfig.kind_labels` to the ordered (kind,
 label) pair tuple, validated against the sidecar's whole kind universe
 (`SourceKindLabelUnknown` / `SourceKindLabelCollision`) and threaded onto
-every junction unit; (1) every `tables` declaration to populations
-(`exporters.populations.resolve_populations`) and its `state` / `junction`
-column set (taxonomy classification, `columns` / `rename` selection, the
-identity/edge key-election gates); (2) the `events` declaration to its
-audited sources (`exporters.source.events` dataclasses), including the
-per-source overlap check and the per-item-type edge union-safety gate; (3)
-the collision and reserved-name checks over every resolved output name; (4)
-the plan-time elected-key uniqueness guard against the open emit — the one
-data-dependent step, which is why `build_source_plan` takes the open `Emit`
-(design doc § 1 "Guard-move soundness": elected surfaces are
-creation-constant, so guarding the full physical tape at plan time covers
-every seam, conservatively strict under a windowed ask). `declare_keys`
-resolves each `SourceStateTablePlan.keys` via `resolve_state_table_keys`
-when `config.source.declare_keys` is true.
+every junction unit; (1) every `tables` declaration to its kind
+(`exporters.populations.check_kind_declared`) and its `state` / `junction`
+column set (taxonomy classification, `columns` / `rename` selection, each
+kind's one elected surface); (2) the `events` declaration to its audited
+sources (`exporters.source.events` dataclasses), including the per-source
+overlap check; (3) the collision and reserved-name checks over every
+resolved output name. `declare_keys` resolves each
+`SourceStateTablePlan.keys` via `resolve_state_table_keys` when
+`config.source.declare_keys` is true.
 
-Layer-direction invariant: imports the reader, the derivations layer only
-via the mode-neutral `election` module, `fabulexa_forge.errors`,
+Layer-direction invariant: imports the reader, the mode-neutral `election`
+module (`rendered_reference_type`, the shared rendered-type
+rule; `Election` TYPE_CHECKING only), `fabulexa_forge.errors`,
 `fabulexa_forge._sql` (`cast_predicate_element`, the `where` constant-cast
 seam), the mode-neutral `reserved_names` / `slice_only` / `query_spec`
 (`TableKeys`, `KindValueEntry`, `build_carried_provenance`; `ColumnProvenance`
-TYPE_CHECKING only) / `populations` / `selection_spine` (`WhereEntry`,
-`check_where_values_observed`, `where_predicate_elements` — the promoted
+TYPE_CHECKING only) / `populations` (`check_kind_declared`) /
+`selection_spine` (`WhereEntry`,
+`check_where_values_declared`, `where_predicate_elements` — the promoted
 `where`-resolution primitives streaming now shares) modules, the sibling
 `source.columns` (`_PROP_PREFIX`) and `source.events`
 (`SourceEventSourcePlan`, `SourceEventLogPlan`) modules, `notices`,
-`derivations.guard` (`require_single_branch`), config.models (the
+`derivations.guard` (`require_single_branch`),
+`derivations.reference_resolution` (`column_target_kinds`, a referencing
+column's declared targets), config.models (the
 `RenderElection` typed-election classes — `DateParseElection` /
 `InstantElection` / `DecimalElection` / `JsonPrecisionElection` — imported at
 runtime for the render-map form dispatch; TYPE_CHECKING only otherwise,
@@ -46,7 +45,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from dataclasses import field as _field
 from functools import partial
-from typing import TYPE_CHECKING, Literal, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -61,10 +60,11 @@ if TYPE_CHECKING:
         SourceEventSourceDecl,
         SourceTableDecl,
     )
+    from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import PresentationKeys, Sidecar
+    from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import cast_predicate_element
 from fabulexa_forge.config.models import (
@@ -74,6 +74,7 @@ from fabulexa_forge.config.models import (
     JsonPrecisionElection,
 )
 from fabulexa_forge.derivations.guard import require_single_branch
+from fabulexa_forge.derivations.reference_resolution import column_target_kinds
 from fabulexa_forge.errors import (
     DateParseSourceColumn,
     DecimalSourceIsDouble,
@@ -85,7 +86,6 @@ from fabulexa_forge.errors import (
     SourceColumnNotAddressable,
     SourceColumnUnresolved,
     SourceEventSourceOverlap,
-    SourceHistoryTrackedRequired,
     SourceItemTypeCollision,
     SourceKindLabelCollision,
     SourceKindLabelUnknown,
@@ -95,20 +95,11 @@ from fabulexa_forge.errors import (
     SourceUnclassifiedColumn,
     SourceWhereColumnUnresolved,
     SourceWhereNotConstant,
-    SourceWhereOnDiscriminator,
     SourceWhereValueUncastable,
 )
-from fabulexa_forge.exporters.election import (
-    Election,
-    _presentation_key_sql,
-    _record_index_sql,
-    build_population_spine_sql,
-    check_edge_union_safety,
-    check_elected_key_unique,
-    check_identity_election,
-)
+from fabulexa_forge.exporters.election import rendered_reference_type
 from fabulexa_forge.exporters.notices import Notice
-from fabulexa_forge.exporters.populations import Population, resolve_populations
+from fabulexa_forge.exporters.populations import check_kind_declared
 from fabulexa_forge.exporters.query_spec import (
     KindValueEntry,
     TableKeys,
@@ -120,15 +111,22 @@ from fabulexa_forge.exporters.reserved_names import (
     is_reserved_table_name,
 )
 from fabulexa_forge.exporters.selection_spine import (
+    CREATION_SET_COLUMNS,
     WhereEntry,
-    check_where_values_observed,
+    check_where_values_declared,
+    is_where_key,
+    where_gate_column,
     where_predicate_elements,
 )
 from fabulexa_forge.exporters.slice_only import (
-    is_non_exempt_slice_only,
+    is_slice_only,
     slice_only_refusal_message,
 )
-from fabulexa_forge.exporters.source.columns import _PROP_PREFIX, _scalar_properties
+from fabulexa_forge.exporters.source.columns import (
+    _PROP_PREFIX,
+    KIND_OUTPUT_SUFFIX,
+    _scalar_properties,
+)
 from fabulexa_forge.exporters.source.events import (
     DEACTIVATION_CHANGES_KEYS,
     SourceEventLogPlan,
@@ -138,10 +136,12 @@ from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
     RECORDS_TABLE_PREFIX,
     REF_INDEX_PREFIX,
+    REF_KIND_PREFIX,
     records_column_role,
+    ref_sibling_property,
     structural_instant_columns,
 )
-from fabulexa_forge.reader.sidecar import combined_claim
+from fabulexa_forge.reader.sidecar import membership_reference_fields
 
 _TemporalMapValue = TypeVar("_TemporalMapValue")
 
@@ -154,6 +154,11 @@ _MEMBER_ID_SUFFIX = "__id"
 #: The identity column's default output name, whatever surface it carries.
 _IDENTITY_DEFAULT_OUTPUT = "id"
 
+#: The membership row's position in its owner's join order (contract §
+#: Membership-category tables); projects under its own name (source.md § The
+#: `junction` render).
+_JOIN_INDEX_COLUMN = "join_index"
+
 #: Structural lifecycle columns renamed to their operational default. Neither
 #: identity slot (handled separately — always `_IDENTITY_DEFAULT_OUTPUT`) nor
 #: `active` / `deactivated_at` (kept verbatim) needs an entry here.
@@ -161,13 +166,6 @@ _LIFECYCLE_RENAMES: dict[str, str] = {
     "created_sim_time": "created_at",
     "last_mutation_sim_time": "updated_at",
 }
-
-#: The two non-record_id surfaces the plan-time uniqueness guard covers, in a
-#: fixed order so a mixed edge's guard calls are deterministic across runs.
-_GUARD_SURFACES: tuple[Literal["record_index", "presentation_id"], ...] = (
-    "record_index",
-    "presentation_id",
-)
 
 #: The event log's fixed output column set (design doc § The event log).
 _EVENT_LOG_COLUMNS: tuple[str, ...] = (
@@ -181,44 +179,35 @@ _EVENT_LOG_COLUMNS: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class SourceEdgeSurface:
-    """One referencing source column's resolved target election(s).
+    """One referencing source column's resolved target elections.
 
-    `target_kinds` names the referencing column's admitted target kind(s): a
-    one-element tuple for a reference-valued `prop__<p>` column or a junction
-    owner column, whose target kind is fixed; every kind with a declared
-    `records__<kind>` table in the emit for a junction member column — member
-    kind is per-row, not statically declared, so the closed, data-free
-    admitted set is the full universe of kinds a `member__<f>__kind` value
-    could legally name. `per_kind_populations` carries, per admitted kind,
-    that kind's full declared domain with its resolved election (gated
-    pairwise union-safe per kind independently — cross-kind values carry no
-    uniqueness claim; `<f>_kind` disambiguates). `rendered_type` is the
-    mixed-column type rule's verdict: the common declared type when every
-    admitted population (across every admitted kind) agrees, else
-    `'VARCHAR'` (record_index values digit-rendered at render time) — a
-    junction member column always resolves `'VARCHAR'` when non-default,
-    since a `member__<f>__id` column is inherently VARCHAR-typed regardless
-    of election."""
+    `per_kind_surfaces` pairs each declared target of the column (the
+    reference graph's answer, `column_target_kinds`: a fixed reference's one
+    kind, an any-kind column's `references_kinds`, a member field's
+    `member__<f>__kind` `references_kinds`; a junction owner's
+    `record_kind`) with that kind's elected surface. `kind_column` names the
+    per-row kind column (`ref_kind__<p>` or `member__<f>__kind`) of every
+    any-kind `prop__` and member id column, whatever its number of declared
+    targets (one target included: a row naming another kind must still be
+    told apart); None for a fixed reference and the junction owner column.
+    `rendered_type` is the rendered-type rule's verdict
+    (`rendered_reference_type`)."""
 
     source_column: str
-    target_kinds: "tuple[str, ...]"
-    per_kind_populations: (
-        "tuple[tuple[str, tuple[tuple[str | None, KeySurface], ...]], ...]"
-    )
+    per_kind_surfaces: "tuple[tuple[str, KeySurface], ...]"
+    kind_column: str | None
     rendered_type: str
 
 
 @dataclass(frozen=True)
 class SourceStateTablePlan:
-    """One resolved `state` table: a declared thing-table over the
-    populations of exactly one kind.
-
+    """One resolved `state` table: a declared thing-table over exactly one
+    kind.
     `columns` is final: the records-column taxonomy applied, `columns` /
     `rename` selection resolved, the identity column rewritten to the
     elected surface's contract name (absorption under a presentation_id
-    election applied), non-exempt slice_only columns absent, the
-    discriminator retained/dropped per the >= 2 populations rule, and —
-    under a windowed plan — `last_mutation_sim_time` absent (horizon
+    election applied), slice_only columns absent, and — under a windowed
+    plan — `last_mutation_sim_time` absent (horizon
     honesty). Source names are base-table column identities (`record_id` /
     `record_index` / `presentation_id` for the identity slot,
     `created_sim_time`, `active`, `deactivated_at`, `prop__<p>`), never fold
@@ -229,20 +218,15 @@ class SourceStateTablePlan:
     """Author-verbatim output table name."""
     kind: str
     """The records kind; the source table is `records__<kind>`."""
-    populations: "tuple[Population, ...]"
-    """The declared populations, discriminator-domain declaration order.
-    A single (kind, None) atom for a flat kind. Drives the render's
-    discriminator filter and the declare_keys combined-claim derivation."""
     columns: tuple[tuple[str, str], ...]
     """Ordered (source column, output column) pairs — the table's final
     delivered set."""
     identity_surface: "KeySurface"
-    """The table's uniform elected identity surface ('record_id' under no
-    election), gated at plan time over exactly `populations`."""
+    """The kind's elected identity surface ('record_id' under no
+    election)."""
     edge_surfaces: "tuple[SourceEdgeSurface, ...]"
-    """One entry per projected reference-valued `prop__<p>` column
-    resolving a target with a records table declared in the sidecar,
-    `columns` order."""
+    """One entry per projected referencing `prop__<p>` column, resolved over
+    its declared targets, `columns` order."""
     keys: TableKeys | None
     """The table's declared keys (§ 4), resolved at plan time; None when
     `declare_keys` is off."""
@@ -283,6 +267,12 @@ class SourceStateTablePlan:
     """The declaration's table-level `description`, stamped verbatim
     (`_build_state_table_plan`); None when absent. `_compile_table_spec`
     copies it verbatim onto the compiled `QuerySpec`."""
+    kind_labels: "tuple[tuple[str, str], ...]" = ()
+    """The resolved (kind, label) map for projected `ref_kind__<p>` column
+    values; identity fall-through. Empty when no labels are declared.
+    Defaults to empty so a unit built for pure type discrimination (never
+    compiled) needs no change; `_build_state_table_plan` always stamps
+    it."""
 
 
 @dataclass(frozen=True)
@@ -310,26 +300,18 @@ class SourceJunctionTablePlan:
     """Ordered (source column, output column) pairs — the table's final
     delivered set."""
     edge_surfaces: "tuple[SourceEdgeSurface, ...]"
-    """The owner column's entry first (when the owner kind has a declared
-    records table), then one per *selected* member field, sidecar column
-    order."""
+    """The owner column's entry first, then one per *selected* member
+    reference field, sidecar column order."""
     kind_labels: "tuple[tuple[str, str], ...]"
     """The resolved (kind, label) map for projected `member__<f>__kind`
     column values; identity fall-through. Empty when no labels are
     declared."""
-    owner_populations: "tuple[Population, ...]" = ()
-    """The unit's addressed owner population set (doc § The parent lookup):
-    the owner kind's full declared domain when `sub_types` is absent, else
-    the narrowed subset `sub_types` addresses. `where` never narrows this —
-    it is value-level, not population-level. Drives the owner column's
-    typing (`_resolve_junction_edges`) and the render's owner-narrowing
-    semi-join. Defaults to empty so a unit built for pure type
-    discrimination (never compiled) needs no change; `_build_junction_table_plan`
-    always passes it explicitly."""
     where: "tuple[WhereEntry, ...]" = ()
     """The unit's resolved owner row predicate (doc § The parent lookup),
     `where` declaration order; empty when `where` is absent. Defaults to
-    empty for the same reason as `owner_populations`."""
+    empty so a unit built for pure type discrimination (never compiled)
+    needs no change; `_build_junction_table_plan` always passes it
+    explicitly."""
     render: "tuple[tuple[str, RenderElection], ...]" = ()
     """Resolved rendering elections over the membership category's interval
     columns (`joined_sim_time` / `left_sim_time`, bare shorthand only) and
@@ -363,8 +345,8 @@ class SourcePlan:
     composes from, and nothing else.
 
     Carries `sidecar` / `fork_path` / `anchor` (the renders' pure inputs);
-    carries no Emit and no Election — data-dependent guards ran at plan
-    build, election facts are baked into the units as resolved surfaces.
+    carries no Emit and no Election — election facts are baked into the
+    units as resolved surfaces.
     Compile is therefore a pure function of the plan. A windowed export
     builds one plan per horizon against the truncated tape's sidecar view
     (`engine.build_windowed_source_query_specs`); the plan itself never
@@ -428,241 +410,111 @@ def _resolve_kind_labels(
 
 
 # ---------------------------------------------------------------------------
-# Election resolution: identity gate + reference/edge gates (kind-targeted)
+# Election resolution: reference/edge surfaces (kind-targeted)
 # ---------------------------------------------------------------------------
 
 
-def _resolve_table_identity_surface(
-    election: Election,
-    kind: str,
-    populations: "tuple[Population, ...]",
-    table_name: str,
-) -> "KeySurface":
-    """Resolve one declared table's uniform elected identity surface.
-
-    A single-population table (a flat kind, or one addressed sub-type) is
-    trivially uniform — no gate needed. A table combining several
-    populations of one kind is gated (`check_identity_election`) over
-    exactly those populations.
-
-    Args:
-        election: The resolved election.
-        kind: The table's record kind.
-        populations: The table's resolved population set.
-        table_name: The unit's output table name, for the gate's error.
-
-    Returns:
-        The table's uniform elected surface (`'record_id'` under no
-        election).
-
-    Raises:
-        ElectionMixedIdentity: The populations elect differing surfaces.
-        ElectionUnionUnsafe: A uniform presentation_id election whose
-            populations' key spaces contain a pairwise-unsafe pair.
-    """
-    if len(populations) > 1:
-        sub_types = tuple(p.sub_type for p in populations if p.sub_type is not None)
-        check_identity_election(election, kind, sub_types, f"table '{table_name}'")
-    return election.surface_for(kind, populations[0].sub_type)
-
-
-def _presentation_id_type(sidecar: "Sidecar", kind: str) -> str:
-    """One kind's declared `presentation_id` column DuckDB type.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The record kind; its table must carry a presentation_id column
-            (unreachable otherwise — the presentation_id-declared gate makes
-            an uncovered population unreachable from a gated plan).
-
-    Returns:
-        The declared DuckDB type.
-
-    Raises:
-        ExportError: The kind's table declares no presentation_id column — a
-            caller gating error.
-    """
-    table = f"{RECORDS_TABLE_PREFIX}{kind}"
-    for col in sidecar.columns(table):
-        if col.name == "presentation_id":
-            return col.type
-    raise ExportError(f"records__{kind} declares no presentation_id column")
-
-
-def _resolve_single_kind_rendered_type(
+def _resolve_edge(
     sidecar: "Sidecar",
-    target_kind: str,
-    per_population: "tuple[tuple[str | None, KeySurface], ...]",
-) -> str:
-    """Resolve a single-target-kind edge's mixed-column type-rule verdict.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        target_kind: The edge's one target kind.
-        per_population: The target kind's gated per-population election.
-
-    Returns:
-        `'VARCHAR'` when every admitted population elects record_id (native
-        record-id type — verbatim, unaffected); `'BIGINT'` when uniform
-        record_index; the target's declared presentation_id type when
-        uniform presentation_id; `'VARCHAR'` for any other mix
-        (record_index values digit-rendered at render time).
-    """
-    surfaces = {surface for _, surface in per_population}
-    if surfaces == {"record_id"}:
-        return "VARCHAR"
-    if surfaces == {"record_index"}:
-        return "BIGINT"
-    if surfaces == {"presentation_id"}:
-        return _presentation_id_type(sidecar, target_kind)
-    return "VARCHAR"
-
-
-def _resolve_single_kind_edge(
-    sidecar: "Sidecar",
-    election: Election,
-    target_kind: str,
-    populations: "tuple[Population, ...]",
+    election: "Election",
     source_column: str,
-    edge_name: str,
+    targets: "tuple[str, ...]",
+    kind_column: str | None,
 ) -> SourceEdgeSurface:
-    """Gate and resolve one single-target-kind referencing column over an
-    explicit admitted population set.
+    """Resolve one referencing column over its declared targets.
 
     Args:
         sidecar: The open emit's sidecar.
         election: The resolved election.
-        target_kind: The referencing column's one target kind.
-        populations: The admitted target populations — the kind's full
-            declared domain for a reference-annotated `prop__<p>` column
-            (`_owner_kind_domain_populations`); the narrowed
-            `owner_populations` for a junction owner column (doc § The
-            parent lookup), which types the column by the addressed set's
-            own agreement rather than always falling back to the kind's
-            full domain.
         source_column: The referencing column's source identity.
-        edge_name: The referencing table · column identity, for the gate's
-            error.
+        targets: The column's declared targets, declared order (possibly
+            empty).
+        kind_column: The column's per-row kind column, or None for a fixed
+            reference and the junction owner column.
 
     Returns:
-        The resolved `SourceEdgeSurface`, `target_kinds` a one-element tuple.
-
-    Raises:
-        ElectionUnionUnsafe: The admitted populations' resolved key spaces
-            contain a pairwise-unsafe pair.
+        The resolved `SourceEdgeSurface`, each target paired with its
+        elected surface and typed by `rendered_reference_type`.
     """
-    domain = tuple(p.sub_type for p in populations if p.sub_type is not None)
-    check_edge_union_safety(election, target_kind, domain, edge_name)
-    per_population = tuple(
-        (p.sub_type, election.surface_for(target_kind, p.sub_type)) for p in populations
-    )
-    rendered_type = _resolve_single_kind_rendered_type(
-        sidecar, target_kind, per_population
-    )
+    per_kind_surfaces = tuple((kind, election.surface_for(kind)) for kind in targets)
     return SourceEdgeSurface(
         source_column=source_column,
-        target_kinds=(target_kind,),
-        per_kind_populations=((target_kind, per_population),),
-        rendered_type=rendered_type,
+        per_kind_surfaces=per_kind_surfaces,
+        kind_column=kind_column,
+        rendered_type=rendered_reference_type(sidecar, per_kind_surfaces),
     )
+
+
+def _member_kind_column(member_id_column: str) -> str:
+    """The `member__<f>__kind` sibling of a `member__<f>__id` column.
+
+    Args:
+        member_id_column: A `member__<f>__id` membership column name.
+
+    Returns:
+        The field's `member__<f>__kind` column name.
+    """
+    return f"{member_id_column[: -len(_MEMBER_ID_SUFFIX)]}{_MEMBER_KIND_SUFFIX}"
 
 
 def _resolve_member_field_edge(
-    sidecar: "Sidecar",
-    election: Election,
-    known_kinds: "tuple[str, ...]",
-    source_column: str,
-    edge_name: str,
+    sidecar: "Sidecar", election: "Election", table_name: str, field: str
 ) -> SourceEdgeSurface:
-    """Gate and resolve one junction member field over every admitted kind.
-
-    Gates each admitted kind's own domain independently (cross-kind values
-    carry no uniqueness claim — the `<f>_kind` column disambiguates).
+    """Resolve one membership reference field's id column over its declared
+    targets (its `member__<f>__kind` column's `references_kinds`).
 
     Args:
         sidecar: The open emit's sidecar.
         election: The resolved election.
-        known_kinds: Every kind with a declared records table in the emit
-            (§ `_known_records_kinds`), the member field's admitted set.
-        source_column: The member field's `member__<f>__id` source identity.
-        edge_name: The referencing table · column identity, for the gates'
-            errors.
+        table_name: The `membership__<K>__<p>` table.
+        field: A reference field of the table (§
+            `membership_reference_fields`).
 
     Returns:
-        The resolved `SourceEdgeSurface`, spanning `known_kinds`.
-        `rendered_type` is always `'VARCHAR'` when non-default.
-
-    Raises:
-        ElectionUnionUnsafe: Some admitted kind's own domain's resolved key
-            spaces contain a pairwise-unsafe pair.
+        The resolved `SourceEdgeSurface`, keyed per row on
+        `member__<f>__kind`.
     """
-    per_kind: list[tuple[str, tuple[tuple[str | None, "KeySurface"], ...]]] = []
-    for kind in known_kinds:
-        domain = sidecar.subtype_values(kind)
-        check_edge_union_safety(
-            election, kind, domain, f"{edge_name} (member kind '{kind}')"
-        )
-        per_population = tuple(
-            (p.sub_type, p.surface) for p in election.populations_for(kind)
-        )
-        per_kind.append((kind, per_population))
-    return SourceEdgeSurface(
-        source_column=source_column,
-        target_kinds=known_kinds,
-        per_kind_populations=tuple(per_kind),
-        rendered_type="VARCHAR",
+    id_column = f"{_MEMBER_PREFIX}{field}{_MEMBER_ID_SUFFIX}"
+    targets = column_target_kinds(sidecar, table_name, id_column)
+    assert targets is not None, f"reference field {field!r} declares its targets"
+    return _resolve_edge(
+        sidecar, election, id_column, targets, _member_kind_column(id_column)
     )
 
 
 def _resolve_reference_prop_edges(
     sidecar: "Sidecar",
-    election: Election,
+    election: "Election",
     source_table: str,
-    columns: "tuple[tuple[str, str], ...]",
-    known_kinds: frozenset[str],
-    table_name: str,
+    source_columns: "tuple[str, ...]",
 ) -> tuple[SourceEdgeSurface, ...]:
-    """Resolve every reference-annotated `prop__<p>` column a table carries.
-
-    A property whose target kind has no declared records table in the
-    sidecar yields no entry: it cannot carry an election, so the column
-    renders its default verbatim record_id with no join needed.
+    """Resolve every referencing `prop__<p>` column among `source_columns` —
+    a state table's projected columns, or a records events source's audited
+    properties — over its declared targets: a fixed reference's one kind,
+    an any-kind reference's `references_kinds` (possibly empty), keyed per
+    row on its `ref_kind__<p>` column.
 
     Args:
         sidecar: The open emit's sidecar.
         election: The resolved election.
-        source_table: The table's `records__<kind>` source.
-        columns: The table's final (source, output) column pairs.
-        known_kinds: Every kind with a declared records table in the emit.
-        table_name: The table's output name, for the gates' errors.
+        source_table: The kind's `records__<kind>` table.
+        source_columns: The candidate source column names.
 
     Returns:
-        One `SourceEdgeSurface` per surviving reference-annotated column, in
-        `columns` order.
-
-    Raises:
-        ElectionUnionUnsafe: A surviving edge's admitted target populations'
-            resolved key spaces contain a pairwise-unsafe pair.
+        One `SourceEdgeSurface` per referencing column, in `source_columns`
+        order.
     """
-    references: dict[str, str] = {
-        col.name: col.references
-        for col in sidecar.columns(source_table)
-        if col.name.startswith(_PROP_PREFIX) and col.references is not None
-    }
+    specs = {col.name: col for col in sidecar.columns(source_table)}
     edges: list[SourceEdgeSurface] = []
-    for src, _out in columns:
-        target_kind = references.get(src)
-        if target_kind is None or target_kind not in known_kinds:
+    for src in source_columns:
+        if not src.startswith(_PROP_PREFIX):
             continue
-        edge_name = f"table '{table_name}'.{src}"
+        targets = column_target_kinds(sidecar, source_table, src)
+        if targets is None:
+            continue
         edges.append(
-            _resolve_single_kind_edge(
-                sidecar,
-                election,
-                target_kind,
-                _owner_kind_domain_populations(sidecar, target_kind),
-                src,
-                edge_name,
+            _resolve_edge(
+                sidecar, election, src, targets, specs[src].references_kind_column
             )
         )
     return tuple(edges)
@@ -670,70 +522,34 @@ def _resolve_reference_prop_edges(
 
 def _resolve_junction_edges(
     sidecar: "Sidecar",
-    election: Election,
+    election: "Election",
     source_table: str,
     owner_kind: str,
-    owner_populations: "tuple[Population, ...]",
-    known_kinds: "tuple[str, ...]",
-    table_name: str,
     columns: "tuple[tuple[str, str], ...]",
 ) -> tuple[SourceEdgeSurface, ...]:
-    """Resolve a junction table's owner column and every *selected* member field.
-
-    A membership table's owning kind ordinarily has a declared records table
-    in the emit; when it does not, the owner column carries no entry — it
-    renders its default verbatim record_id with no join needed.
+    """Resolve a junction table's owner column and every *selected* member
+    field over its declared targets.
 
     Args:
         sidecar: The open emit's sidecar.
         election: The resolved election.
         source_table: The `membership__<K>__<p>` table.
-        owner_kind: The owning kind (`<K>`).
-        owner_populations: The unit's addressed owner population set (doc §
-            The parent lookup) — the owner kind's full declared domain when
-            `sub_types` is absent, else the narrowed subset; types the owner
-            column by this set's own agreement rather than the kind's full
-            domain.
-        known_kinds: Every kind with a declared records table in the emit.
-        table_name: The table's output name, for the gates' errors.
+        owner_kind: The owning kind (`<K>`), the owner column's one target.
         columns: The table's final (source, output) column pairs — member
             fields absent here (omitted by `columns` selection) get no edge
             entry.
 
     Returns:
-        The owner column's `SourceEdgeSurface` first (when the owner kind
-        has a declared records table), then one per selected member field,
-        sidecar column order.
-
-    Raises:
-        ElectionUnionUnsafe: The owner kind's, or some member kind's, own
-            domain's resolved key spaces contain a pairwise-unsafe pair.
+        The owner column's `SourceEdgeSurface` first, then one per selected
+        member reference field, sidecar column order.
     """
-    edges: list[SourceEdgeSurface] = []
-    if owner_kind in known_kinds:
-        edges.append(
-            _resolve_single_kind_edge(
-                sidecar,
-                election,
-                owner_kind,
-                owner_populations,
-                "record_id",
-                f"table '{table_name}'.{owner_kind}_id",
-            )
-        )
+    edges = [_resolve_edge(sidecar, election, "record_id", (owner_kind,), None)]
     selected_sources = {src for src, _ in columns}
-    for col in sidecar.columns(source_table):
-        name = col.name
-        if not (name.startswith(_MEMBER_PREFIX) and name.endswith(_MEMBER_ID_SUFFIX)):
-            continue
-        if name not in selected_sources:
-            continue
-        field = name[len(_MEMBER_PREFIX) : -len(_MEMBER_ID_SUFFIX)]
-        edges.append(
-            _resolve_member_field_edge(
-                sidecar, election, known_kinds, name, f"table '{table_name}'.{field}_id"
+    for field in membership_reference_fields(sidecar.table(source_table)):
+        if f"{_MEMBER_PREFIX}{field}{_MEMBER_ID_SUFFIX}" in selected_sources:
+            edges.append(
+                _resolve_member_field_edge(sidecar, election, source_table, field)
             )
-        )
     return tuple(edges)
 
 
@@ -768,19 +584,20 @@ def _state_table_candidate_columns(
     identity_surface: "KeySurface",
     table_name: str,
     notice_sink: "NoticeSink",
-) -> tuple[tuple[str, str], ...]:
-    """The state render's maximal default column set, before `columns` narrowing.
+) -> tuple[tuple[str, str, bool], ...]:
+    """The state render's projectable column set, marking its default set.
 
     Every source column classifies through the records-column taxonomy:
     mechanism columns (`fork_path`, `record_index` unless it is the elected
-    surface, `ref_index__*`) never become a candidate; the identity slot
-    (wherever `record_id` sits in sidecar order) always does, carrying
+    surface, `ref_index__*`) never project; the identity slot (wherever
+    `record_id` sits in sidecar order) always does, carrying
     `identity_surface` as its source name and `_IDENTITY_DEFAULT_OUTPUT` as
-    its output; a standalone `presentation_id` payload column is absorbed
-    when it *is* the elected surface; non-exempt slice_only columns are
-    omitted with one notice each. The discriminator's single-population
-    drop rule is deferred to the `columns`-selection step (it is a default a
-    `columns` entry can override).
+    its output; `origin` / `origin_number` project only when named
+    (verbatim output names); an any-kind `ref_kind__<p>` is in the default
+    set with its sibling, output `<p>_kind`; a standalone `presentation_id`
+    payload column is absorbed when it *is* the elected surface; slice_only
+    columns are omitted with one notice each, an any-kind sibling's
+    `ref_kind__<p>` under that sibling's notice.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -790,14 +607,14 @@ def _state_table_candidate_columns(
         notice_sink: Receiver for slice-only-column-omitted notices.
 
     Returns:
-        (source, output) pairs, sidecar column order.
+        (source, output, in the default set) triples, sidecar column order.
 
     Raises:
         SourceUnclassifiedColumn: A column matches no records-column
             taxonomy role.
     """
     source_table = f"{RECORDS_TABLE_PREFIX}{kind}"
-    pairs: list[tuple[str, str]] = []
+    candidates: list[tuple[str, str, bool]] = []
     for col in sidecar.columns(source_table):
         name = col.name
         role = records_column_role(name)
@@ -808,22 +625,48 @@ def _state_table_candidate_columns(
             )
         if role == "identity":
             if name == "record_id":
-                pairs.append((identity_surface, _IDENTITY_DEFAULT_OUTPUT))
+                candidates.append((identity_surface, _IDENTITY_DEFAULT_OUTPUT, True))
+            elif name in CREATION_SET_COLUMNS:
+                # Opt-in identity labels: own names, outside the default set.
+                candidates.append((name, name, False))
+            elif name.startswith(
+                REF_KIND_PREFIX
+            ) and not _kind_column_sibling_slice_only(sidecar, kind, name):
+                bare = name[len(REF_KIND_PREFIX) :]
+                candidates.append((name, f"{bare}{KIND_OUTPUT_SUFFIX}", True))
             continue
         if role == "presentation":
             if identity_surface == "presentation_id":
                 continue
-            pairs.append((name, name))
+            candidates.append((name, name, True))
             continue
         if role == "lifecycle":
-            pairs.append((name, _LIFECYCLE_RENAMES.get(name, name)))
+            candidates.append((name, _LIFECYCLE_RENAMES.get(name, name), True))
             continue
         # role == "payload"
-        if is_non_exempt_slice_only(sidecar, kind, name):
+        if is_slice_only(sidecar, kind, name):
             notice_sink(_slice_only_notice(f"table '{table_name}'", name))
             continue
-        pairs.append((name, name[len(_PROP_PREFIX) :]))
-    return tuple(pairs)
+        candidates.append((name, name[len(_PROP_PREFIX) :], True))
+    return tuple(candidates)
+
+
+def _kind_column_sibling_slice_only(
+    sidecar: "Sidecar", kind: str, kind_column: str
+) -> bool:
+    """Whether a `ref_kind__<p>` column's `prop__<p>` sibling is slice_only.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+        kind_column: A `ref_kind__<p>` column of the kind's records table.
+
+    Returns:
+        True iff the sibling's class is slice_only.
+    """
+    sibling = ref_sibling_property(kind_column)
+    assert sibling is not None, f"{kind_column!r} is a ref_kind__ column"
+    return is_slice_only(sidecar, kind, sibling)
 
 
 def _check_state_column_name(
@@ -857,7 +700,8 @@ def _check_state_column_name(
             (`fork_path`, `ref_index__*`, `record_index` when not the
             elected surface), or names the elected identity surface while
             `allow_identity` is False.
-        SourceSliceOnlyRead: `name` is a non-exempt slice_only column.
+        SourceSliceOnlyRead: `name` is a slice_only column, or a
+            `ref_kind__<p>` beside a slice_only sibling (naming both).
     """
     if name not in all_source_columns:
         raise SourceColumnUnresolved(
@@ -886,75 +730,74 @@ def _check_state_column_name(
             f"table '{table_name}': 'record_id' is not rendered — this table"
             f" elects '{identity_surface}'"
         )
-    if is_non_exempt_slice_only(sidecar, kind, name):
+    if is_slice_only(sidecar, kind, name):
         raise SourceSliceOnlyRead(
             slice_only_refusal_message(table_name, name, "column", kind, name)
+        )
+    if name.startswith(REF_KIND_PREFIX) and _kind_column_sibling_slice_only(
+        sidecar, kind, name
+    ):
+        raise SourceSliceOnlyRead(
+            slice_only_refusal_message(
+                table_name,
+                name,
+                "column",
+                kind,
+                f"{_PROP_PREFIX}{name[len(REF_KIND_PREFIX) :]}",
+            )
         )
 
 
 def _apply_state_table_columns_decl(
-    candidate: tuple[tuple[str, str], ...],
+    candidate: tuple[tuple[str, str, bool], ...],
     decl_columns: "tuple[str, ...] | None",
     identity_surface: "KeySurface",
     sidecar: "Sidecar",
     kind: str,
-    populations: "tuple[Population, ...]",
     table_name: str,
     all_source_columns: frozenset[str],
-    discriminator_col: str | None,
 ) -> tuple[tuple[str, str], ...]:
-    """Narrow the candidate column set to a table's `columns` selection.
+    """Narrow the projectable column set to a table's `columns` selection.
 
-    Absent `columns`, every candidate projects except the discriminator,
-    which drops at exactly one addressed population (retained at >= 2) —
-    the default rule `columns` can override by naming it explicitly.
+    Absent `columns`, the default set projects; present, exactly the named
+    projectable columns do. The identity column always projects.
 
     Args:
-        candidate: The table's maximal default (source, output) pairs.
+        candidate: The table's projectable (source, output, in the default
+            set) triples.
         decl_columns: The `tables[].columns` entry, or None.
         identity_surface: The table's gated elected identity surface.
         sidecar: The open emit's sidecar.
         kind: The table's record kind.
-        populations: The table's resolved population set.
         table_name: The table's output name, for errors.
         all_source_columns: Every real column name of the kind's records
             table.
-        discriminator_col: The kind's `prop__<kind>_type` source name, or
-            None for a flat kind.
 
     Returns:
-        The narrowed (source, output) pairs, candidate order.
+        The projected (source, output) pairs, candidate order.
 
     Raises:
         SourceColumnUnresolved, SourceColumnNotAddressable,
             SourceSliceOnlyRead: Propagated from `_check_state_column_name`.
     """
-    selected: frozenset[str] | None = None
-    if decl_columns is not None:
-        for name in decl_columns:
-            _check_state_column_name(
-                name,
-                identity_surface,
-                all_source_columns,
-                sidecar,
-                kind,
-                table_name,
-                allow_identity=False,
-            )
-        selected = frozenset(decl_columns)
-
-    result: list[tuple[str, str]] = []
-    for src, out in candidate:
-        if src == identity_surface:
-            result.append((src, out))
-            continue
-        if src == discriminator_col:
-            keep = src in selected if selected is not None else len(populations) >= 2
-        else:
-            keep = src in selected if selected is not None else True
-        if keep:
-            result.append((src, out))
-    return tuple(result)
+    if decl_columns is None:
+        return tuple((src, out) for src, out, default in candidate if default)
+    for name in decl_columns:
+        _check_state_column_name(
+            name,
+            identity_surface,
+            all_source_columns,
+            sidecar,
+            kind,
+            table_name,
+            allow_identity=False,
+        )
+    selected = frozenset(decl_columns)
+    return tuple(
+        (src, out)
+        for src, out, _default in candidate
+        if src == identity_surface or src in selected
+    )
 
 
 def _apply_state_table_rename(
@@ -1253,7 +1096,7 @@ def _resolve_temporal_key_map(
     `render` keys are source identities, composing with `rename` exactly as
     a `rename` key does (`check_name` diagnoses the specific reason when it
     does not: a real-but-excluded column under `columns` selection or a
-    windowed omission, a mechanism column, or a non-exempt slice_only
+    windowed omission, a mechanism column, or a slice_only
     column; else a generic "not among this table's projected columns",
     `SourceColumnUnresolved` — the windowed omitted-column posture composes
     here for free, since a key naming a column the windowed render omits is
@@ -1387,7 +1230,7 @@ def _junction_candidate_columns(
     Returns:
         (source, output) pairs in sidecar column order: `fork_path` dropped,
         `record_id -> <K>_id`, `joined/left_sim_time ->
-        joined_at`/`left_at`, `elem__<f> -> <f>`,
+        joined_at`/`left_at`, `join_index` verbatim, `elem__<f> -> <f>`,
         `member__<f>__kind/__id -> <f>_kind`/`<f>_id`.
     """
     pairs: list[tuple[str, str]] = []
@@ -1401,6 +1244,8 @@ def _junction_candidate_columns(
             pairs.append((name, "joined_at"))
         elif name == "left_sim_time":
             pairs.append((name, "left_at"))
+        elif name == _JOIN_INDEX_COLUMN:
+            pairs.append((name, name))
         elif name.startswith(_ELEM_PREFIX):
             pairs.append((name, name[len(_ELEM_PREFIX) :]))
         else:
@@ -1601,8 +1446,8 @@ def _resolve_junction_table_render(
 
 
 # ---------------------------------------------------------------------------
-# `where` predicate resolution (the constant-column gate, doc § The
-# constant-column gate)
+# `where` predicate resolution (the constant-column gate, doc § Source: row
+# selection)
 # ---------------------------------------------------------------------------
 
 
@@ -1619,17 +1464,98 @@ def _column_types(sidecar: "Sidecar", table_name: str) -> dict[str, str]:
     return {col.name: col.type for col in sidecar.columns(table_name)}
 
 
+def _where_not_constant_message(
+    label: str, key: str, column: str, temporal_class: str
+) -> str:
+    """Render one `SourceWhereNotConstant` message, by the gated column's class.
+
+    Args:
+        label: The declaring unit's message label.
+        key: The `where` key as written.
+        column: The column whose class gates the key: the key itself for a
+            `prop__<p>` key, its `prop__<p>` sibling for a `ref_kind__<p>`
+            key (named beside the key).
+        temporal_class: The gating column's class (`tracked` /
+            `slice_only`).
+
+    Returns:
+        The message text.
+    """
+    subject = (
+        f"where key '{key}' is"
+        if column == key
+        else f"where key '{key}' follows '{column}', which is"
+    )
+    if temporal_class == "tracked":
+        return (
+            f"{label}: {subject} temporal_class: tracked; under a horizon"
+            " reconstruction its as-of and current values select different"
+            " rows — row selection requires a constant column"
+        )
+    return (
+        f"{label}: {subject} temporal_class: slice_only; its past is"
+        " unknowable, so row selection cannot read it"
+    )
+
+
+def _gate_where_key(
+    sidecar: "Sidecar",
+    subject_kind: str,
+    key: str,
+    col_types: "Mapping[str, str]",
+    label: str,
+) -> str:
+    """The constant-column gate over one `where` key (doc § Source: row
+    selection): the key names a records column of the subject kind that row
+    selection can read (`is_where_key`), and its gating column
+    (`where_gate_column`: a `prop__<p>` key itself, a `ref_kind__<p>` key's
+    sibling) is `constant`; `origin` / `origin_number` are ungated.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        subject_kind: The subject kind.
+        key: The `where` key as written.
+        col_types: Every column of the subject kind's records table ->
+            its declared DuckDB type.
+        label: The declaring unit's message label.
+
+    Returns:
+        The key column's declared DuckDB type.
+
+    Raises:
+        SourceWhereColumnUnresolved: The key is not a records column of the
+            subject kind, or is one row selection cannot read.
+        SourceWhereNotConstant: The gating column is tracked / slice_only.
+        TemporalClassUnavailableError: The gating column's class is
+            unavailable (C13, reader-owned).
+    """
+    if key not in col_types or not is_where_key(key):
+        raise SourceWhereColumnUnresolved(
+            f"{label}: where key '{key}' is not a records column of kind"
+            f" '{subject_kind}' that row selection can read"
+        )
+    gate_column = where_gate_column(key)
+    if gate_column is not None:
+        temporal_class = sidecar.temporal_class(
+            f"{RECORDS_TABLE_PREFIX}{subject_kind}", gate_column
+        )
+        if temporal_class != "constant":
+            raise SourceWhereNotConstant(
+                _where_not_constant_message(label, key, gate_column, temporal_class)
+            )
+    return col_types[key]
+
+
 def _resolve_where_selection(
     sidecar: "Sidecar",
     where: "dict[str, PredicateValue]",
     subject_kind: str,
-    key_form: Literal["source_column", "bare"],
     label: str,
 ) -> tuple[WhereEntry, ...]:
-    """The constant-column gate (doc § The constant-column gate): resolve
-    every `where` key against the subject kind's payload-property set in the
-    unit's key form, gate class and discriminator, and constant-evaluate
-    every element's cast. Declaration entry order.
+    """The constant-column gate (doc § Source: row selection): resolve every
+    `where` key as a source column name of the subject kind (`_gate_where_key`)
+    and constant-evaluate every element's cast to the column's declared type.
+    Declaration entry order.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -1637,8 +1563,6 @@ def _resolve_where_selection(
             call when the field is absent).
         subject_kind: The declared kind, or the owner kind for a membership
             unit.
-        key_form: 'source_column' (`prop__<p>`, records-backed tables) or
-            'bare' (events sources and membership units).
         label: The declaring unit's message label (`table '<name>'` /
             `events source #<n>`).
 
@@ -1646,66 +1570,21 @@ def _resolve_where_selection(
         The resolved entries, `where` declaration order.
 
     Raises:
-        SourceWhereColumnUnresolved: A key resolves to no payload property.
-        SourceWhereNotConstant: A resolved column is tracked / slice_only.
-        SourceWhereOnDiscriminator: A key names the discriminator.
+        SourceWhereColumnUnresolved: A key names no records column of the
+            subject kind that row selection can read.
+        SourceWhereNotConstant: A key's gating column is tracked / slice_only.
         SourceWhereValueUncastable: An element fails its column's cast.
         TemporalClassUnavailableError: A consulted column's class is
             unavailable (C13, reader-owned).
         ExportError: A consulted column's declared type is unrecognized.
     """
-    source_table = f"{RECORDS_TABLE_PREFIX}{subject_kind}"
-    bare_names = _scalar_properties(sidecar, source_table)
-    discriminator_col = (
-        f"{_PROP_PREFIX}{subject_kind}_type"
-        if sidecar.subtype_values(subject_kind)
-        else None
-    )
-    col_types = _column_types(sidecar, source_table)
+    col_types = _column_types(sidecar, f"{RECORDS_TABLE_PREFIX}{subject_kind}")
 
     entries: list[WhereEntry] = []
     for key, value in where.items():
-        if key_form == "source_column":
-            if not key.startswith(_PROP_PREFIX):
-                raise SourceWhereColumnUnresolved(
-                    f"{label}: where key '{key}' not a payload property"
-                    f" of kind '{subject_kind}'"
-                )
-            bare_prop = key[len(_PROP_PREFIX) :]
-            source_column = key
-        else:
-            bare_prop = key
-            source_column = f"{_PROP_PREFIX}{key}"
-
-        if bare_prop not in bare_names:
-            raise SourceWhereColumnUnresolved(
-                f"{label}: where key '{key}' not a payload property"
-                f" of kind '{subject_kind}'"
-            )
-        if source_column == discriminator_col:
-            raise SourceWhereOnDiscriminator(
-                f"{label}: '{key}' is the sub-type discriminator; select"
-                " sub-types via sub_types, not where"
-            )
-
-        temporal_class = sidecar.temporal_class(source_table, source_column)
-        if temporal_class == "tracked":
-            raise SourceWhereNotConstant(
-                f"{label}: where key '{key}' is temporal_class: tracked;"
-                " under a horizon reconstruction its as-of and current"
-                " values select different rows — row selection requires a"
-                " constant column"
-            )
-        if temporal_class == "slice_only":
-            raise SourceWhereNotConstant(
-                f"{label}: where key '{key}' is temporal_class: slice_only;"
-                " its past is unknowable, so row selection cannot read it"
-            )
-
-        sql_type = col_types[source_column]
-        elements = where_predicate_elements(value)
+        sql_type = _gate_where_key(sidecar, subject_kind, key, col_types, label)
         typed_values: list[object] = []
-        for element in elements:
+        for element in where_predicate_elements(value):
             try:
                 typed_values.append(cast_predicate_element(element, sql_type))
             except ValueError as exc:
@@ -1717,7 +1596,7 @@ def _resolve_where_selection(
         entries.append(
             WhereEntry(
                 key=key,
-                source_column=source_column,
+                source_column=key,
                 sql_type=sql_type,
                 value=value,
                 typed_values=tuple(typed_values),
@@ -1726,34 +1605,33 @@ def _resolve_where_selection(
     return tuple(entries)
 
 
-def _where_value_unobserved_message(
-    label: str, key: str, element: str, wholly_unobserved: bool
+def _where_value_outside_domain_message(
+    label: str, key: str, element: str, wholly_outside: bool
 ) -> str:
-    """Render one `where`-value-unobserved notice's message.
+    """Render one `where`-value-outside-domain notice's message.
 
-    Dimensional's shipped `discriminator-value-unobserved` granularity
-    (`check_discriminator_value_observed`): a scalar or wholly-unobserved
-    list states the unit renders no rows; a partially-covered list's
-    unobserved elements take the weaker per-element wording.
+    A scalar or wholly-outside list states the unit renders no rows; a
+    partly-outside list's outside elements take the weaker per-element
+    wording.
 
     Args:
         label: The declaring unit's message label.
         key: The `where` key as written.
-        element: The unobserved element.
-        wholly_unobserved: Whether every element of the entry's value is
-            unobserved.
+        element: The element outside the declared domain.
+        wholly_outside: Whether no element of the entry's value is in the
+            declared domain.
 
     Returns:
         The notice message text.
     """
-    if wholly_unobserved:
+    if wholly_outside:
         return (
-            f"{label}: where value '{element}' for '{key}' not observed;"
-            " the unit renders no rows"
+            f"{label}: where value '{element}' for '{key}' is outside the"
+            " declared domain; the unit renders no rows"
         )
     return (
-        f"{label}: where value '{element}' for '{key}' not observed;"
-        " it contributes no rows"
+        f"{label}: where value '{element}' for '{key}' is outside the"
+        " declared domain; it contributes no rows"
     )
 
 
@@ -1765,9 +1643,9 @@ def _where_value_unobserved_message(
 def _build_state_table_plan(
     sidecar: "Sidecar",
     election: Election,
-    known_kinds: "tuple[str, ...]",
     decl: "SourceTableDecl",
     declare_keys: bool,
+    kind_labels: "tuple[tuple[str, str], ...]",
     notice_sink: "NoticeSink",
 ) -> SourceStateTablePlan:
     """Resolve one `tables[]` records declaration to a `state` table plan.
@@ -1775,26 +1653,25 @@ def _build_state_table_plan(
     Args:
         sidecar: The open emit's sidecar.
         election: The resolved election.
-        known_kinds: Every kind with a declared records table in the emit.
         decl: The declaration (`decl.kind` is not None).
         declare_keys: Whether to resolve `keys` via `resolve_state_table_keys`.
+        kind_labels: The resolved `source.kind_labels` map (§
+            `_resolve_kind_labels`), carried onto the unit for the render's
+            `ref_kind__<p>` values.
         notice_sink: Receiver for slice-only-column-omitted notices.
 
     Returns:
         The resolved `SourceStateTablePlan`.
 
     Raises:
-        SourceTableKindUnknown, SourceTableSubTypeUnknown,
-            SourceSubTypesOnFlatKind: Population resolution fails.
+        SourceTableKindUnknown: The kind has no records table.
         SourceUnclassifiedColumn, SourceColumnUnresolved,
             SourceColumnNotAddressable, SourceSliceOnlyRead: Column
             resolution fails.
-        ElectionMixedIdentity, ElectionUnionUnsafe: The identity/edge gates
-            fail.
         PresentationKeysInvalidError: `declare_keys` and the block is
             present and incoherent.
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
-            SourceWhereOnDiscriminator, SourceWhereValueUncastable: `where`
+            SourceWhereValueUncastable: `where`
             resolution fails (the constant-column gate).
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
             JsonPrecisionSourceIsVarchar, DateParseSourceColumn: `render`
@@ -1802,22 +1679,14 @@ def _build_state_table_plan(
     """
     assert decl.kind is not None, "a records tables[] declaration carries kind"
     kind = decl.kind
-    populations = resolve_populations(
-        sidecar, f"table '{decl.name}'", kind, decl.sub_types
-    )
-
-    identity_surface = _resolve_table_identity_surface(
-        election, kind, populations, decl.name
-    )
+    check_kind_declared(sidecar, f"table '{decl.name}'", kind)
+    identity_surface = election.surface_for(kind)
 
     candidate = _state_table_candidate_columns(
         sidecar, kind, identity_surface, decl.name, notice_sink
     )
     source_table = f"{RECORDS_TABLE_PREFIX}{kind}"
     all_source_columns = frozenset(col.name for col in sidecar.columns(source_table))
-    discriminator_col = (
-        f"{_PROP_PREFIX}{kind}_type" if sidecar.subtype_values(kind) else None
-    )
 
     columns = _apply_state_table_columns_decl(
         candidate,
@@ -1825,10 +1694,8 @@ def _build_state_table_plan(
         identity_surface,
         sidecar,
         kind,
-        populations,
         decl.name,
         all_source_columns,
-        discriminator_col,
     )
     columns = _apply_state_table_rename(
         columns,
@@ -1860,40 +1727,32 @@ def _build_state_table_plan(
         _column_types(sidecar, source_table),
     )
 
-    known_kinds_set = frozenset(known_kinds)
     edge_surfaces = _resolve_reference_prop_edges(
-        sidecar, election, source_table, columns, known_kinds_set, decl.name
+        sidecar, election, source_table, tuple(src for src, _ in columns)
     )
 
     keys = (
-        resolve_state_table_keys(sidecar, kind, populations, identity_surface, columns)
+        resolve_state_table_keys(sidecar, kind, identity_surface, columns)
         if declare_keys
         else None
     )
 
     where = (
-        _resolve_where_selection(
-            sidecar,
-            decl.where,
-            kind,
-            key_form="source_column",
-            label=f"table '{decl.name}'",
-        )
+        _resolve_where_selection(sidecar, decl.where, kind, f"table '{decl.name}'")
         if decl.where is not None
         else ()
     )
-    check_where_values_observed(
+    check_where_values_declared(
         sidecar,
         where,
         kind,
         notice_sink,
-        partial(_where_value_unobserved_message, f"table '{decl.name}'"),
+        partial(_where_value_outside_domain_message, f"table '{decl.name}'"),
     )
 
     return SourceStateTablePlan(
         name=decl.name,
         kind=kind,
-        populations=populations,
         columns=columns,
         identity_surface=identity_surface,
         edge_surfaces=edge_surfaces,
@@ -1903,30 +1762,25 @@ def _build_state_table_plan(
         provenance=build_carried_provenance(source_table, columns),
         author_descriptions=author_descriptions,
         description=decl.description,
+        kind_labels=kind_labels,
     )
 
 
 def _build_junction_table_plan(
     sidecar: "Sidecar",
     election: Election,
-    known_kinds: "tuple[str, ...]",
     decl: "SourceTableDecl",
     kind_labels: "tuple[tuple[str, str], ...]",
     notice_sink: "NoticeSink",
 ) -> SourceJunctionTablePlan:
     """Resolve one `tables[]` membership declaration to a `junction` table plan.
 
-    `decl.sub_types` resolves against the **owner** kind's discriminator
-    domain into `owner_populations` (doc § The parent lookup) — the addressed
-    owner set the owner column's edge gate and typing range over; absent =
-    the owner's full declared domain. `decl.where` resolves against the owner
-    kind's payload properties in bare form (the parent lookup, doc §
-    Business Rules).
+    `decl.where` keys name records columns of the owner kind (the parent
+    lookup, doc § Source: row selection).
 
     Args:
         sidecar: The open emit's sidecar.
         election: The resolved election.
-        known_kinds: Every kind with a declared records table in the emit.
         decl: The declaration (`decl.membership` is not None).
         kind_labels: The resolved `source.kind_labels` map (§
             `_resolve_kind_labels`), carried onto the unit for the render's
@@ -1939,15 +1793,13 @@ def _build_junction_table_plan(
     Raises:
         SourceTableMembershipUnknown: The membership reference resolves to
             no sidecar table.
-        SourceTableSubTypeUnknown, SourceSubTypesOnFlatKind: `sub_types`
-            resolution against the owner kind's domain fails.
+        SourceTableKindUnknown: The owner kind has no records table.
         SourceColumnUnresolved, SourceColumnNotAddressable: Column
             resolution fails.
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
-            SourceWhereOnDiscriminator, SourceWhereValueUncastable: `where`
+            SourceWhereValueUncastable: `where`
             resolution fails (the constant-column gate, applied to the owner
             kind).
-        ElectionUnionUnsafe: An edge gate fails.
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
             JsonPrecisionSourceIsVarchar, DateParseSourceColumn: `render`
             resolution fails.
@@ -1955,9 +1807,8 @@ def _build_junction_table_plan(
     assert decl.membership is not None, "a membership tables[] declaration carries it"
     owner_kind = decl.membership.kind
     property_name = decl.membership.property
-    source_table = f"membership__{owner_kind}__{property_name}"
     try:
-        sidecar.table(source_table)
+        source_table = sidecar.membership_table(owner_kind, property_name).name
     except TableNotFoundError as exc:
         raise SourceTableMembershipUnknown(
             f"table '{decl.name}': no membership table for"
@@ -1965,7 +1816,7 @@ def _build_junction_table_plan(
         ) from exc
 
     label = f"table '{decl.name}'"
-    owner_populations = resolve_populations(sidecar, label, owner_kind, decl.sub_types)
+    check_kind_declared(sidecar, label, owner_kind)
 
     candidate = _junction_candidate_columns(sidecar, source_table, owner_kind)
     all_source_columns = frozenset(col.name for col in sidecar.columns(source_table))
@@ -1980,14 +1831,7 @@ def _build_junction_table_plan(
     )
 
     edge_surfaces = _resolve_junction_edges(
-        sidecar,
-        election,
-        source_table,
-        owner_kind,
-        owner_populations,
-        known_kinds,
-        decl.name,
-        columns,
+        sidecar, election, source_table, owner_kind, columns
     )
 
     render = _resolve_junction_table_render(
@@ -1999,18 +1843,16 @@ def _build_junction_table_plan(
     )
 
     where = (
-        _resolve_where_selection(
-            sidecar, decl.where, owner_kind, key_form="bare", label=label
-        )
+        _resolve_where_selection(sidecar, decl.where, owner_kind, label)
         if decl.where is not None
         else ()
     )
-    check_where_values_observed(
+    check_where_values_declared(
         sidecar,
         where,
         owner_kind,
         notice_sink,
-        partial(_where_value_unobserved_message, label),
+        partial(_where_value_outside_domain_message, label),
     )
 
     return SourceJunctionTablePlan(
@@ -2021,7 +1863,6 @@ def _build_junction_table_plan(
         columns=columns,
         edge_surfaces=edge_surfaces,
         kind_labels=kind_labels,
-        owner_populations=owner_populations,
         where=where,
         render=render,
         provenance=build_carried_provenance(source_table, columns),
@@ -2033,25 +1874,6 @@ def _build_junction_table_plan(
 # ---------------------------------------------------------------------------
 # `events` declaration resolution
 # ---------------------------------------------------------------------------
-
-
-def _owner_kind_domain_populations(
-    sidecar: "Sidecar", kind: str
-) -> "tuple[Population, ...]":
-    """A membership source's owner kind's full declared population domain.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The owning kind (`<K>`).
-
-    Returns:
-        Every declared sub-type atom, discriminator-domain order; the
-        single flat atom for an unsplit kind.
-    """
-    domain = sidecar.subtype_values(kind)
-    if not domain:
-        return (Population(kind=kind, sub_type=None),)
-    return tuple(Population(kind=kind, sub_type=s) for s in domain)
 
 
 def _validate_event_property_name(
@@ -2073,61 +1895,20 @@ def _validate_event_property_name(
 
     Raises:
         SourceColumnUnresolved: `name` is not a real property.
-        SourceSliceOnlyRead: `name` is a non-exempt slice_only property.
+        SourceSliceOnlyRead: `name` is a slice_only property.
     """
     if name not in all_bare_names:
         raise SourceColumnUnresolved(f"{owner}: '{name}' not a column of its source")
     prop_col = f"{_PROP_PREFIX}{name}"
-    if is_non_exempt_slice_only(sidecar, kind, prop_col):
+    if is_slice_only(sidecar, kind, prop_col):
         raise SourceSliceOnlyRead(
             slice_only_refusal_message(owner, name, "audited property", kind, prop_col)
         )
 
 
-def _partition_attributed_columns(
-    sidecar: "Sidecar",
-    kind: str,
-    populations: "tuple[Population, ...]",
-) -> "frozenset[str] | None":
-    """Value columns attributed to the source's addressed sub-types, unioned.
-
-    The per-item-type changeset boundary: a sub-typed kind's records table
-    materializes the union of every sub-type's columns, so a sub-type-narrowed
-    events source reading the whole column list would carry other sub-types'
-    structurally inapplicable fields as `[null, null]` changeset entries.
-    The sidecar's `sub_type_columns` partition names which value columns each
-    sub-type declares; this is the union over the source's addressed atoms.
-    None signals 'do not narrow' (union-schema fallback): the partition is
-    absent (an older emit), an addressed atom is flat, or the partition does
-    not cover it.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The audited kind.
-        populations: The source's resolved addressed atoms.
-
-    Returns:
-        The attributed column-name union, or None when the partition does
-        not cover the address.
-    """
-    partition = sidecar.sub_type_columns()
-    if partition is None:
-        return None
-    owned: set[str] = set()
-    for population in populations:
-        if population.sub_type is None:
-            return None
-        try:
-            owned.update(partition.columns_for(kind, population.sub_type))
-        except KeyError:
-            return None
-    return frozenset(owned)
-
-
 def _resolve_records_audited_properties(
     sidecar: "Sidecar",
     kind: str,
-    populations: "tuple[Population, ...]",
     only: "tuple[str, ...] | None",
     ignore: "tuple[str, ...] | None",
     owner: str,
@@ -2135,24 +1916,13 @@ def _resolve_records_audited_properties(
 ) -> tuple[str, ...]:
     """The audited property set for one records events source.
 
-    Every tracked- and constant-class property (the exempt discriminator
-    included despite a slice_only class) **attributed to the source's
-    addressed sub-types** (`_partition_attributed_columns`; the kind-wide
-    discriminator is kept despite the partition's carve-out; union-schema
-    fallback when the partition does not cover the address), narrowed by
-    `only` or widened-by-subtraction via `ignore`. An `only` entry is the
-    author's explicit audited set, so it overrides the partition narrowing —
-    a named property outside the addressed sub-types' attribution stays
-    audited. Every other non-exempt slice_only property is policy-omitted
-    with one notice; partition narrowing is silent — a structurally
-    inapplicable column carries no data for the addressed sub-types, so
-    nothing is lost.
+    Every tracked- and constant-class property, narrowed by `only` or
+    widened-by-subtraction via `ignore`. Every slice_only property is
+    policy-omitted with one notice.
 
     Args:
         sidecar: The open emit's sidecar.
         kind: The audited kind.
-        populations: The source's resolved addressed atoms (partition
-            narrowing).
         only: The source's `only` entry, or None.
         ignore: The source's `ignore` entry, or None.
         owner: The declaring events source's message label.
@@ -2174,7 +1944,7 @@ def _resolve_records_audited_properties(
         if not name.startswith(_PROP_PREFIX):
             continue
         bare = name[len(_PROP_PREFIX) :]
-        if is_non_exempt_slice_only(sidecar, kind, name):
+        if is_slice_only(sidecar, kind, name):
             notice_sink(_slice_only_notice(owner, name))
             continue
         candidates.append(bare)
@@ -2185,13 +1955,6 @@ def _resolve_records_audited_properties(
         selected = frozenset(only)
         return tuple(c for c in candidates if c in selected)
 
-    attributed = _partition_attributed_columns(sidecar, kind, populations)
-    if attributed is not None:
-        candidates = [
-            c
-            for c in candidates
-            if c == f"{kind}_type" or f"{_PROP_PREFIX}{c}" in attributed
-        ]
     if ignore is not None:
         for name in ignore:
             _validate_event_property_name(name, all_bare_set, sidecar, kind, owner)
@@ -2212,7 +1975,7 @@ def _apply_records_property_rename(
 
     A key already in the (narrowed) audited set resolves directly. A key
     absent from it is diagnosed via `_validate_event_property_name` for a
-    specific error when one applies (not a real property, or a non-exempt
+    specific error when one applies (not a real property, or a
     slice_only property), else refused as narrowed-away by `only` /
     `ignore` with the same "not a column of its source" message.
 
@@ -2232,7 +1995,7 @@ def _apply_records_property_rename(
     Raises:
         SourceColumnUnresolved: A rename key is not a real property, or is
             excluded by `only` / `ignore`.
-        SourceSliceOnlyRead: A rename key names a non-exempt slice_only
+        SourceSliceOnlyRead: A rename key names a slice_only
             property.
     """
     if rename is None:
@@ -2300,6 +2063,35 @@ def _check_source_changes_key_collision(owner: str, keys: tuple[str, ...]) -> No
         raise SourceNameCollision(
             f"{owner}: changes key collision: {duplicates}; resolve via rename"
         )
+
+
+def _records_changes_keys(
+    audited_pairs: "tuple[tuple[str, str], ...]",
+    change_edges: "tuple[SourceEdgeSurface, ...]",
+) -> tuple[str, ...]:
+    """A records source's `changes` key set, any-kind pair expansion applied
+    (doc § Source: the event log).
+
+    Args:
+        audited_pairs: The resolved (bare property, output key) pairs.
+        change_edges: The source's audited referencing columns; an edge with
+            a `kind_column` is an any-kind property.
+
+    Returns:
+        `<output>` per audited property, followed by `<output>_kind` for an
+        any-kind one, `audited_pairs` order.
+    """
+    any_kind = {
+        edge.source_column[len(_PROP_PREFIX) :]
+        for edge in change_edges
+        if edge.kind_column is not None
+    }
+    keys: list[str] = []
+    for bare, output in audited_pairs:
+        keys.append(output)
+        if bare in any_kind:
+            keys.append(f"{output}{KIND_OUTPUT_SUFFIX}")
+    return tuple(keys)
 
 
 def _membership_field_names(sidecar: "Sidecar", table_name: str) -> tuple[str, ...]:
@@ -2374,91 +2166,15 @@ def _resolve_membership_audited_fields(
     return all_fields
 
 
-def _resolve_records_change_edges(
-    sidecar: "Sidecar",
-    election: Election,
-    source_table: str,
-    audited_properties: tuple[str, ...],
-    known_kinds: frozenset[str],
-    owner: str,
-) -> tuple[SourceEdgeSurface, ...]:
-    """Resolve every audited reference-valued property of a records source.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        election: The resolved election.
-        source_table: The audited kind's `records__<kind>` table.
-        audited_properties: The source's resolved audited set, bare names.
-        known_kinds: Every kind with a declared records table in the emit.
-        owner: The declaring events source's message label.
-
-    Returns:
-        One `SourceEdgeSurface` per audited reference property whose target
-        carries a records table in the sidecar, `audited_properties` order.
-
-    Raises:
-        ElectionUnionUnsafe: A surviving edge's admitted target populations'
-            resolved key spaces contain a pairwise-unsafe pair.
-    """
-    references: dict[str, str] = {
-        col.name: col.references
-        for col in sidecar.columns(source_table)
-        if col.name.startswith(_PROP_PREFIX) and col.references is not None
-    }
-    edges: list[SourceEdgeSurface] = []
-    for prop in audited_properties:
-        src = f"{_PROP_PREFIX}{prop}"
-        target_kind = references.get(src)
-        if target_kind is None or target_kind not in known_kinds:
-            continue
-        edges.append(
-            _resolve_single_kind_edge(
-                sidecar,
-                election,
-                target_kind,
-                _owner_kind_domain_populations(sidecar, target_kind),
-                src,
-                f"{owner}.{prop}",
-            )
-        )
-    return tuple(edges)
-
-
-def _membership_reference_fields(
-    sidecar: "Sidecar", table_name: str, fields: "tuple[str, ...]"
-) -> frozenset[str]:
-    """Which of a membership source's fields are reference-valued.
-
-    A reference field is backed by a `member__<f>__kind` / `member__<f>__id`
-    column pair; a scalar field by a single `elem__<f>` column. Drives both
-    the change-edge resolution and the `changes` key expansion (a reference
-    field's pair renders as `<key>_kind` / `<key>_id`).
-
-    Args:
-        sidecar: The open emit's sidecar.
-        table_name: The `membership__<K>__<p>` table.
-        fields: The candidate bare field names.
-
-    Returns:
-        The subset of `fields` that are reference-valued.
-    """
-    names = {col.name for col in sidecar.columns(table_name)}
-    return frozenset(
-        field
-        for field in fields
-        if f"member__{field}__kind" in names and f"member__{field}__id" in names
-    )
-
-
 def _membership_changes_keys(
-    reference_fields: frozenset[str],
+    reference_fields: tuple[str, ...],
     audited_pairs: "tuple[tuple[str, str], ...]",
 ) -> tuple[str, ...]:
     """A membership source's final `changes` key set, pair-expansion applied.
 
     Args:
         reference_fields: The source's reference-valued bare field names
-            (§ `_membership_reference_fields`).
+            (§ `membership_reference_fields`).
         audited_pairs: The resolved (bare field, output key) pairs.
 
     Returns:
@@ -2479,39 +2195,29 @@ def _resolve_membership_change_edges(
     sidecar: "Sidecar",
     election: Election,
     table_name: str,
-    known_kinds: "tuple[str, ...]",
+    reference_fields: tuple[str, ...],
     audited_fields: tuple[str, ...],
-    owner: str,
 ) -> tuple[SourceEdgeSurface, ...]:
-    """Resolve every audited reference field of a membership source.
+    """Resolve every audited reference field of a membership source over its
+    declared targets.
 
     Args:
         sidecar: The open emit's sidecar.
         election: The resolved election.
         table_name: The `membership__<K>__<p>` table.
-        known_kinds: Every kind with a declared records table in the emit.
+        reference_fields: The membership table's reference fields (§
+            `membership_reference_fields`).
         audited_fields: The source's resolved audited field set, bare names.
-        owner: The declaring events source's message label.
 
     Returns:
         One `SourceEdgeSurface` per audited reference field, audited-field
         order.
-
-    Raises:
-        ElectionUnionUnsafe: Propagated from `_resolve_member_field_edge`.
     """
-    reference_fields = _membership_reference_fields(sidecar, table_name, audited_fields)
-    edges: list[SourceEdgeSurface] = []
-    for field in audited_fields:
-        if field not in reference_fields:
-            continue
-        id_col = f"member__{field}__id"
-        edges.append(
-            _resolve_member_field_edge(
-                sidecar, election, known_kinds, id_col, f"{owner}.{field}_id"
-            )
-        )
-    return tuple(edges)
+    return tuple(
+        _resolve_member_field_edge(sidecar, election, table_name, field)
+        for field in audited_fields
+        if field in reference_fields
+    )
 
 
 def _resolve_event_source_item_type(
@@ -2546,8 +2252,6 @@ def _resolve_event_source_item_type(
 def _build_event_source_plan(
     sidecar: "Sidecar",
     election: Election,
-    known_kinds_set: frozenset[str],
-    known_kinds: "tuple[str, ...]",
     decl: "SourceEventSourceDecl",
     owner: str,
     notice_sink: "NoticeSink",
@@ -2555,19 +2259,15 @@ def _build_event_source_plan(
 ) -> SourceEventSourcePlan:
     """Resolve one `events.sources[]` declaration to a `SourceEventSourcePlan`.
 
-    A membership source's `decl.sub_types` resolves against the owner kind's
-    discriminator domain exactly as a records source's does (doc § The
-    parent lookup) — the narrowed addressed set feeds `item_surface` and the
-    downstream overlap / union-safety gates. `decl.where` resolves against
-    the subject kind's payload properties in bare form for both source
-    shapes (records: the declared kind; membership: the owner kind).
+    `item_surface` is the item kind's elected surface (records: the declared
+    kind; membership: the owner kind). `decl.where` keys name records
+    columns of the subject kind for both source shapes (records: the
+    declared kind; membership: the owner kind; doc § Source: row
+    selection).
 
     Args:
         sidecar: The open emit's sidecar.
         election: The resolved election.
-        known_kinds_set: `known_kinds` as a frozenset (edge admission).
-        known_kinds: Every kind with a declared records table, table order
-            (junction-member-column admission).
         decl: The events source declaration.
         owner: The declaring source's message label (`events source #<n>`).
         notice_sink: Receiver for slice-only-column-omitted /
@@ -2577,36 +2277,39 @@ def _build_event_source_plan(
             render's `<f>_kind` entry labeling.
 
     Returns:
-        The resolved source, item_surface un-gated (the item-type
-        union-safety gate runs separately, over every source sharing a
-        resolved item_type).
+        The resolved source.
 
     Raises:
-        SourceTableKindUnknown, SourceTableSubTypeUnknown,
-            SourceSubTypesOnFlatKind, SourceTableMembershipUnknown:
-            Population resolution fails.
+        SourceTableKindUnknown, SourceTableMembershipUnknown: The kind or
+            membership resolves to no sidecar table.
         SourceColumnUnresolved, SourceSliceOnlyRead: An `only` / `ignore` /
             `rename` entry is unresolved.
-        SourceNameCollision: Two audited properties (or a membership pair's
+        SourceNameCollision: Two audited properties (or an any-kind
+            property's expanded `_kind` name, or a membership pair's
             expanded `_kind` / `_id` names) resolve one `changes` key — a
             records source's key surface including the fixed deactivation
             changeset keys (`DEACTIVATION_CHANGES_KEYS`).
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
-            SourceWhereOnDiscriminator, SourceWhereValueUncastable: `where`
+            SourceWhereValueUncastable: `where`
             resolution fails (the constant-column gate).
-        ElectionUnionUnsafe: A change-edge gate fails.
     """
     kind_labels_map = dict(kind_labels)
     if decl.kind is not None:
         kind = decl.kind
-        populations = resolve_populations(sidecar, owner, kind, decl.sub_types)
+        check_kind_declared(sidecar, owner, kind)
         source_table = f"{RECORDS_TABLE_PREFIX}{kind}"
         audited = _resolve_records_audited_properties(
-            sidecar, kind, populations, decl.only, decl.ignore, owner, notice_sink
+            sidecar, kind, decl.only, decl.ignore, owner, notice_sink
         )
         all_bare_names = _scalar_properties(sidecar, source_table)
         audited_pairs = _apply_records_property_rename(
             audited, decl.rename, all_bare_names, sidecar, kind, owner
+        )
+        change_edges = _resolve_reference_prop_edges(
+            sidecar,
+            election,
+            source_table,
+            tuple(f"{_PROP_PREFIX}{prop}" for prop in audited),
         )
         # A records source's final `changes`-key surface includes the fixed
         # deactivation changeset keys (doc § The event log — the deactivation
@@ -2615,37 +2318,29 @@ def _build_event_source_plan(
         # property.
         _check_source_changes_key_collision(
             owner,
-            tuple(output for _, output in audited_pairs) + DEACTIVATION_CHANGES_KEYS,
-        )
-        change_edges = _resolve_records_change_edges(
-            sidecar, election, source_table, audited, known_kinds_set, owner
-        )
-        item_surface = tuple(
-            (p.sub_type, election.surface_for(kind, p.sub_type)) for p in populations
+            _records_changes_keys(audited_pairs, change_edges)
+            + DEACTIVATION_CHANGES_KEYS,
         )
         item_type = _resolve_event_source_item_type(decl, kind_labels_map, kind, None)
         where = (
-            _resolve_where_selection(
-                sidecar, decl.where, kind, key_form="bare", label=owner
-            )
+            _resolve_where_selection(sidecar, decl.where, kind, owner)
             if decl.where is not None
             else ()
         )
-        check_where_values_observed(
+        check_where_values_declared(
             sidecar,
             where,
             kind,
             notice_sink,
-            partial(_where_value_unobserved_message, owner),
+            partial(_where_value_outside_domain_message, owner),
         )
         return SourceEventSourcePlan(
             item_type=item_type,
             kind=kind,
             property=None,
-            populations=populations,
             audited_properties=audited_pairs,
             kind_labels=kind_labels,
-            item_surface=item_surface,
+            item_surface=election.surface_for(kind),
             change_edges=change_edges,
             where=where,
         )
@@ -2653,42 +2348,37 @@ def _build_event_source_plan(
     assert decl.membership is not None, "an events source carries kind or membership"
     owner_kind = decl.membership.kind
     property_name = decl.membership.property
-    table_name = f"membership__{owner_kind}__{property_name}"
     try:
-        sidecar.table(table_name)
+        table = sidecar.membership_table(owner_kind, property_name)
     except TableNotFoundError as exc:
         raise SourceTableMembershipUnknown(
             f"{owner}: no membership table for ({owner_kind}, {property_name})"
         ) from exc
+    table_name = table.name
 
-    populations = resolve_populations(sidecar, owner, owner_kind, decl.sub_types)
+    check_kind_declared(sidecar, owner, owner_kind)
     audited = _resolve_membership_audited_fields(
         sidecar, table_name, decl.only, decl.ignore, owner
     )
     audited_pairs = _apply_membership_field_rename(audited, decl.rename, owner)
-    reference_fields = _membership_reference_fields(sidecar, table_name, audited)
+    reference_fields = membership_reference_fields(table)
     _check_source_changes_key_collision(
         owner, _membership_changes_keys(reference_fields, audited_pairs)
     )
     change_edges = _resolve_membership_change_edges(
-        sidecar, election, table_name, known_kinds, audited, owner
-    )
-    item_surface = tuple(
-        (p.sub_type, election.surface_for(owner_kind, p.sub_type)) for p in populations
+        sidecar, election, table_name, reference_fields, audited
     )
     where = (
-        _resolve_where_selection(
-            sidecar, decl.where, owner_kind, key_form="bare", label=owner
-        )
+        _resolve_where_selection(sidecar, decl.where, owner_kind, owner)
         if decl.where is not None
         else ()
     )
-    check_where_values_observed(
+    check_where_values_declared(
         sidecar,
         where,
         owner_kind,
         notice_sink,
-        partial(_where_value_unobserved_message, owner),
+        partial(_where_value_outside_domain_message, owner),
     )
     return SourceEventSourcePlan(
         item_type=_resolve_event_source_item_type(
@@ -2696,20 +2386,12 @@ def _build_event_source_plan(
         ),
         kind=owner_kind,
         property=property_name,
-        populations=populations,
         audited_properties=audited_pairs,
         kind_labels=kind_labels,
-        item_surface=item_surface,
+        item_surface=election.surface_for(owner_kind),
         change_edges=change_edges,
         where=where,
     )
-
-
-def _population_label(population: Population) -> str:
-    """A population atom's message label (`K` or `K.sub_type`)."""
-    if population.sub_type is None:
-        return population.kind
-    return f"{population.kind}.{population.sub_type}"
 
 
 def _events_share_item_space(
@@ -2717,14 +2399,8 @@ def _events_share_item_space(
 ) -> bool:
     """Whether two events sources could double-log one item (doc § Event-source
     disjointness): records sources of one kind, or membership sources of one
-    `(kind, property)`, whose addressed population sets intersect.
-
-    Owner `sub_types` narrows a membership source's addressed `populations`
-    exactly as `sub_types` narrows a records source's — both-declared
-    disjoint owner `sub_types` sets already show up here as disjoint
-    population sets, so one population-set-intersection test covers both
-    source shapes; a records source and a membership source never share an
-    item space (different grains).
+    `(kind, property)`; a records source and a membership source never share
+    an item space (different grains).
 
     Args:
         a: One resolved events source.
@@ -2733,9 +2409,7 @@ def _events_share_item_space(
     Returns:
         True iff `a` and `b` audit one item space.
     """
-    if a.property != b.property or a.kind != b.kind:
-        return False
-    return not set(a.populations).isdisjoint(b.populations)
+    return a.property == b.property and a.kind == b.kind
 
 
 def _common_disjoint_where_column(
@@ -2764,26 +2438,11 @@ def _common_disjoint_where_column(
     return False
 
 
-def _first_shared_population(
-    a: SourceEventSourcePlan, b: SourceEventSourcePlan
-) -> Population:
-    """The first population atom (declaration order of `a`) common to both
-    sources — for the overlap error's message only; callers already
-    confirmed the sets intersect."""
-    b_set = set(b.populations)
-    for population in a.populations:
-        if population in b_set:
-            return population
-    raise AssertionError("caller already confirmed the population sets intersect")
-
-
 def _check_events_source_overlap(sources: tuple[SourceEventSourcePlan, ...]) -> None:
     """Enforce selection-aware disjointness across `events.sources` (doc §
     Event-source disjointness): two sources auditing one item space
     (`_events_share_item_space`) are legal only via a common `where` column
-    whose typed value sets are disjoint (`_common_disjoint_where_column`) —
-    population-disjoint sources (including both-declared disjoint owner
-    `sub_types`) never reach the selection check at all.
+    whose typed value sets are disjoint (`_common_disjoint_where_column`).
 
     Args:
         sources: The resolved events sources, declaration order.
@@ -2798,11 +2457,9 @@ def _check_events_source_overlap(sources: tuple[SourceEventSourcePlan, ...]) -> 
                 continue
             if _common_disjoint_where_column(a, b):
                 continue
-            shared = _first_shared_population(a, b)
             raise SourceEventSourceOverlap(
-                f"events: sources overlap on population"
-                f" '{_population_label(shared)}'; selections do not"
-                " establish disjointness"
+                f"events: sources overlap on population '{a.kind}'; selections"
+                " do not establish disjointness"
             )
 
 
@@ -2811,14 +2468,13 @@ def _check_item_type_pairwise_distinctness(
 ) -> None:
     """Enforce SourceItemTypeCollision's pairwise sharing rule.
 
-    Two records sources of one kind may share one resolved item-type (the
-    joint union-safety-gate group, today's shape for a kind split across
-    sources), as may two membership sources of one `(kind, property)` (the
-    same shape, extended to the membership grain — doc § Event-source
-    disjointness); any other sharing is refused — two records sources of
-    different kinds, two membership sources of differing `(kind, property)`,
-    or a records source sharing with a membership source (its own owner's
-    included).
+    Two records sources of one kind may share one resolved item-type (a kind
+    split across sources by `where`), as may two membership sources of one
+    `(kind, property)` (the same shape, extended to the membership grain —
+    doc § Event-source disjointness); any other sharing is refused — two
+    records sources of different kinds, two membership sources of differing
+    `(kind, property)`, or a records source sharing with a membership source
+    (its own owner's included).
 
     Args:
         sources: The resolved events sources, declaration order (1-based
@@ -2887,9 +2543,8 @@ def _check_item_type_distinctness(
 ) -> None:
     """Enforce the design doc's whole item-type distinctness table.
 
-    Runs before the per-item-type union-safety gate (§ design doc "no layer
-    outranks another — override, label, and verbatim name are one
-    vocabulary that must not contradict itself").
+    No layer outranks another — override, label, and verbatim name are one
+    vocabulary that must not contradict itself (design doc).
 
     Args:
         sources: The resolved events sources, declaration order.
@@ -2901,40 +2556,6 @@ def _check_item_type_distinctness(
     """
     _check_item_type_pairwise_distinctness(sources)
     _check_item_type_rendered_name_collision(sources, known_kinds, dict(kind_labels))
-
-
-def _check_item_type_union_safety(
-    election: Election, sources: tuple[SourceEventSourcePlan, ...]
-) -> None:
-    """Gate the event log's `item_id` per item-type over the union of its sources.
-
-    No identity-uniformity gate applies (`item_id` is an edge, not a
-    thing-table identity column) — only the edge union-safety gate, and
-    never across item-types.
-
-    Args:
-        election: The resolved election.
-        sources: The resolved events sources (post overlap check — no
-            duplicate populations within one item_type group).
-
-    Raises:
-        ElectionUnionUnsafe: An item-type's union of addressed populations'
-            resolved key spaces contains a pairwise-unsafe pair.
-    """
-    groups: dict[str, list[SourceEventSourcePlan]] = {}
-    for source in sources:
-        groups.setdefault(source.item_type, []).append(source)
-    for item_type, group in groups.items():
-        kind = group[0].kind
-        sub_types = tuple(
-            p.sub_type
-            for source in group
-            for p in source.populations
-            if p.sub_type is not None
-        )
-        check_edge_union_safety(
-            election, kind, sub_types, f"events log item_type '{item_type}'"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -2995,7 +2616,7 @@ def _table_membership_key(
 def _membership_label(kind: str, property_name: "str | None") -> str:
     """A `(kind, property)` membership's message label: `kind` for a records
     membership, `kind.property` for a membership-table membership — the
-    same `.` composition the item-type default and population labels use.
+    same `.` composition the item-type default uses.
 
     Args:
         kind: The membership's kind.
@@ -3015,8 +2636,8 @@ def _log_rendered_properties(
 ) -> "dict[tuple[str, str | None], frozenset[str]]":
     """Every `(kind, property)` membership the log renders, to its audited
     bare property/field names — the union across every source sharing that
-    membership (disjoint-population sources of one kind may audit differing
-    property sets via `where`).
+    membership (`where`-disjoined sources of one kind may audit differing
+    property sets).
 
     Args:
         sources: The event log's resolved sources.
@@ -3198,33 +2819,20 @@ def _source_render_entries(
 def _resolve_log_item_id_type(
     sidecar: "Sidecar", sources: tuple[SourceEventSourcePlan, ...]
 ) -> str:
-    """Resolve the event log's `item_id` column type over every source's item_surface.
+    """Resolve the event log's `item_id` column type: the rendered-type rule
+    (`rendered_reference_type`) over every source's `(kind, item_surface)`.
 
     Args:
         sidecar: The open emit's sidecar.
         sources: The resolved events sources.
 
     Returns:
-        `'VARCHAR'` when every source uniformly elects record_id;
-        `'BIGINT'` when uniform record_index; the common presentation_id
-        type when every audited/owner kind's presentation_id column agrees;
-        `'VARCHAR'` otherwise.
+        The one surface type every item kind shares, else `'VARCHAR'`.
     """
-    surfaces: set[str] = set()
-    kinds: set[str] = set()
-    for source in sources:
-        kinds.add(source.kind)
-        for _, surface in source.item_surface:
-            surfaces.add(surface)
-    if surfaces == {"record_id"}:
-        return "VARCHAR"
-    if surfaces == {"record_index"}:
-        return "BIGINT"
-    if surfaces == {"presentation_id"}:
-        types = {_presentation_id_type(sidecar, kind) for kind in kinds}
-        if len(types) == 1:
-            return next(iter(types))
-    return "VARCHAR"
+    return rendered_reference_type(
+        sidecar,
+        tuple(dict.fromkeys((source.kind, source.item_surface) for source in sources)),
+    )
 
 
 _EVENT_LOG_INSTANT_KEY = "event_sim_time"
@@ -3290,35 +2898,30 @@ def _build_event_log_plan(
         The resolved event-log plan.
 
     Raises:
-        SourceTableKindUnknown, SourceTableSubTypeUnknown,
-            SourceSubTypesOnFlatKind, SourceTableMembershipUnknown:
-            A source's population resolution fails.
+        SourceTableKindUnknown, SourceTableMembershipUnknown: A source's
+            kind or membership resolves to no sidecar table.
         SourceColumnUnresolved, SourceSliceOnlyRead: An `only` / `ignore` /
             `rename` entry is unresolved.
         SourceNameCollision: A source's resolved `changes` keys collide.
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
-            SourceWhereOnDiscriminator, SourceWhereValueUncastable: A
-            source's `where` resolution fails (the constant-column gate).
+            SourceWhereValueUncastable: A source's `where` resolution fails
+            (the constant-column gate).
         SourceEventSourceOverlap: Two sources sharing an item space are not
-            disjoined by declared population or selection (doc §
+            disjoined by declared selection (doc §
             Event-source disjointness).
         SourceItemTypeCollision: Two sources illegally share a resolved
             item-type, or a resolved item-type collides with a kind's
             rendered name.
-        ElectionUnionUnsafe: An item-type or change-edge gate fails.
         RenderKeyResolves: `decl.render` names a key other than
             `event_sim_time`.
         ElectionKindConflict: Two declared tables of one `(kind, property)`
             membership disagree on a render election for a property this
             log renders (doc § Event-log and after-image reach).
     """
-    known_kinds_set = frozenset(known_kinds)
     sources = tuple(
         _build_event_source_plan(
             sidecar,
             election,
-            known_kinds_set,
-            known_kinds,
             source_decl,
             f"events source #{index}",
             notice_sink,
@@ -3328,7 +2931,6 @@ def _build_event_log_plan(
     )
     _check_events_source_overlap(sources)
     _check_item_type_distinctness(sources, known_kinds, kind_labels)
-    _check_item_type_union_safety(election, sources)
     election_map = _resolve_election_kind_conflicts(tables, sources)
     sources = tuple(
         replace(source, render=_source_render_entries(source, election_map))
@@ -3446,265 +3048,13 @@ def _check_output_reserved_names(
 
 
 # ---------------------------------------------------------------------------
-# Plan-time elected-key uniqueness guard
-# ---------------------------------------------------------------------------
-
-
-def _guard_surface_subset(
-    emit: "Emit",
-    sidecar: "Sidecar",
-    fork_path: str,
-    kind: str,
-    subset: tuple[str, ...],
-    surface: Literal["record_index", "presentation_id"],
-    context_label: str,
-) -> None:
-    """Guard one (kind, surface) elected relation restricted to a population subset.
-
-    Args:
-        emit: The open emit.
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch.
-        kind: The target kind.
-        subset: The consumed sub-type subset; a no-op when empty.
-        surface: The elected surface to guard.
-        context_label: The table/edge identity, for the error.
-
-    Raises:
-        ElectedKeyDuplicate: The elected relation is not a bijection on
-            record_id over its consumed set.
-    """
-    if not subset:
-        return
-    relation_sql = (
-        _record_index_sql(sidecar, fork_path, kind, None)
-        if surface == "record_index"
-        else _presentation_key_sql(sidecar, fork_path, kind, None)
-    )
-    domain = set(sidecar.subtype_values(kind))
-    spine_sql = (
-        build_population_spine_sql(sidecar, fork_path, kind, subset)
-        if set(subset) != domain
-        else None
-    )
-    check_elected_key_unique(emit, relation_sql, surface, spine_sql, context_label)
-
-
-def _guard_table_identity(
-    emit: "Emit",
-    sidecar: "Sidecar",
-    fork_path: str,
-    kind: str,
-    populations: "tuple[Population, ...]",
-    identity_surface: "KeySurface",
-    context_label: str,
-) -> None:
-    """Guard one state table's own identity relation, when non-`record_id`.
-
-    Args:
-        emit: The open emit.
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch.
-        kind: The table's record kind.
-        populations: The table's resolved population set.
-        identity_surface: The table's gated elected identity surface.
-        context_label: The identity column's table.column identity.
-
-    Raises:
-        ElectedKeyDuplicate: Propagated from `_guard_surface_subset`.
-    """
-    if identity_surface == "record_id":
-        return
-    subset = tuple(p.sub_type for p in populations if p.sub_type is not None)
-    _guard_surface_subset(
-        emit, sidecar, fork_path, kind, subset, identity_surface, context_label
-    )
-
-
-def _guard_edge(
-    emit: "Emit",
-    sidecar: "Sidecar",
-    fork_path: str,
-    edge: SourceEdgeSurface,
-    context_label: str,
-) -> None:
-    """Guard one referencing column's elected relations, per admitted kind and surface.
-
-    Args:
-        emit: The open emit.
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch.
-        edge: The resolved edge.
-        context_label: The referencing table/edge.column identity.
-
-    Raises:
-        ElectedKeyDuplicate: Propagated from `_guard_surface_subset`.
-    """
-    multi_kind = len(edge.per_kind_populations) > 1
-    for target_kind, per_population in edge.per_kind_populations:
-        label = (
-            f"{context_label} (member kind '{target_kind}')"
-            if multi_kind
-            else context_label
-        )
-        for surface in _GUARD_SURFACES:
-            subset = tuple(
-                sub_type
-                for sub_type, elected in per_population
-                if elected == surface and sub_type is not None
-            )
-            _guard_surface_subset(
-                emit, sidecar, fork_path, target_kind, subset, surface, label
-            )
-
-
-def _guard_item_surface(
-    emit: "Emit",
-    sidecar: "Sidecar",
-    fork_path: str,
-    kind: str,
-    item_surface: "tuple[tuple[str | None, KeySurface], ...]",
-    context_label: str,
-) -> None:
-    """Guard one events source's `item_id` relation, per surviving surface.
-
-    Args:
-        emit: The open emit.
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch.
-        kind: The item target kind (audited kind, or membership owner kind).
-        item_surface: The source's per-population elected surface.
-        context_label: The source's `item_id` identity, for the error.
-
-    Raises:
-        ElectedKeyDuplicate: Propagated from `_guard_surface_subset`.
-    """
-    for surface in _GUARD_SURFACES:
-        subset = tuple(
-            sub_type
-            for sub_type, elected in item_surface
-            if elected == surface and sub_type is not None
-        )
-        _guard_surface_subset(
-            emit, sidecar, fork_path, kind, subset, surface, context_label
-        )
-
-
-def _change_edge_label(source_column: str) -> str:
-    """The `changes` JSON key an audited change edge's `source_column` addresses.
-
-    Args:
-        source_column: `prop__<p>` (records source) or `member__<f>__id`
-            (membership source), per `events.py`'s naming convention.
-
-    Returns:
-        `<p>` or `<f>_id`.
-    """
-    if source_column.startswith(_PROP_PREFIX):
-        return source_column[len(_PROP_PREFIX) :]
-    return f"{source_column[len(_MEMBER_PREFIX) : -len(_MEMBER_ID_SUFFIX)]}_id"
-
-
-def _run_plan_guards(
-    emit: "Emit",
-    sidecar: "Sidecar",
-    fork_path: str,
-    tables: "tuple[SourceStateTablePlan | SourceJunctionTablePlan, ...]",
-    events: "SourceEventLogPlan | None",
-) -> None:
-    """Run the plan-time elected-key uniqueness guard over every resolved unit.
-
-    Args:
-        emit: The open emit.
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch.
-        tables: The resolved `tables[]` units.
-        events: The resolved event-log unit, or None.
-
-    Raises:
-        ElectedKeyDuplicate: A corrupted elected key fails the guard on some
-            composed relation.
-    """
-    for table in tables:
-        columns_map = dict(table.columns)
-        table_label = f"table '{table.name}'"
-        if isinstance(table, SourceStateTablePlan):
-            id_output = columns_map[table.identity_surface]
-            _guard_table_identity(
-                emit,
-                sidecar,
-                fork_path,
-                table.kind,
-                table.populations,
-                table.identity_surface,
-                f"{table_label}.{id_output}",
-            )
-        for edge in table.edge_surfaces:
-            edge_out = columns_map.get(edge.source_column, edge.source_column)
-            _guard_edge(emit, sidecar, fork_path, edge, f"{table_label}.{edge_out}")
-
-    if events is not None:
-        for source in events.sources:
-            label = f"events '{events.name}' item_type '{source.item_type}'"
-            _guard_item_surface(
-                emit,
-                sidecar,
-                fork_path,
-                source.kind,
-                source.item_surface,
-                f"{label}.item_id",
-            )
-            for edge in source.change_edges:
-                prop_label = _change_edge_label(edge.source_column)
-                _guard_edge(
-                    emit, sidecar, fork_path, edge, f"{label}.changes.{prop_label}"
-                )
-
-
-# ---------------------------------------------------------------------------
 # `declare_keys` resolution
 # ---------------------------------------------------------------------------
-
-
-def _presentation_id_claimed(
-    presentation_keys: "PresentationKeys | None",
-    kind: str,
-    populations: "tuple[Population, ...]",
-) -> bool:
-    """Whether the registry claims `presentation_id` uniqueness over exactly
-    a table's resolved population set.
-
-    Args:
-        presentation_keys: The sidecar's parsed claims view, or None.
-        kind: The record kind.
-        populations: The table's resolved population set.
-
-    Returns:
-        True iff every addressed population carries an entry and the
-        combined claim (a flat kind's whole-table `key`; a sub-typed kind's
-        `combined_claim` over its addressed sub-types' `PartitionKey`
-        entries) derives a non-None `unique_within`.
-    """
-    if presentation_keys is None or kind not in presentation_keys.kinds():
-        return False
-    if len(populations) == 1 and populations[0].sub_type is None:
-        return presentation_keys.key(kind).unique_within is not None
-    entries = []
-    for population in populations:
-        assert population.sub_type is not None, (
-            "a sub-typed kind's population always carries a sub_type"
-        )
-        try:
-            entries.append(presentation_keys.key_for(kind, population.sub_type))
-        except KeyError:
-            return False
-    return combined_claim(entries).unique_within is not None
 
 
 def resolve_state_table_keys(
     sidecar: "Sidecar",
     kind: str,
-    populations: "tuple[Population, ...]",
     identity_surface: "KeySurface",
     columns: tuple[tuple[str, str], ...],
 ) -> TableKeys:
@@ -3713,12 +3063,8 @@ def resolve_state_table_keys(
     Primary key: the identity column's output name — `columns`' entry
     whose source name is the elected surface's contract column name.
     Unique on `presentation_id`'s output name iff (a) the registry claims
-    uniqueness for exactly this table's resolved population set —
-    `combined_claim` over the populations' PartitionKey entries
-    (degenerate cases: a flat kind reads the whole-table `key` claim; a
-    single-population table its sub-type entry, presence-is-the-claim; any
-    addressed population without an entry, or a derived no-claim
-    combination, declares nothing) — AND (b) `identity_surface !=
+    uniqueness for the kind (its `key(kind)` claim carries a non-None
+    `unique_within`) — AND (b) `identity_surface !=
     'presentation_id'` (already the primary key there, not doubly
     declared) AND (c) the `presentation_id` column survives in `columns`
     (absorbed under a presentation_id election, omittable via column
@@ -3728,8 +3074,7 @@ def resolve_state_table_keys(
         sidecar: The plan's sidecar (claims via
             `sidecar.presentation_keys()` — strict-on-read).
         kind: The table's records kind.
-        populations: The table's resolved population set.
-        identity_surface: The table's gated elected surface.
+        identity_surface: The kind's elected surface.
         columns: The table's final (source, output) pairs — output names
             honor renames.
 
@@ -3745,7 +3090,11 @@ def resolve_state_table_keys(
     id_output = columns_map[identity_surface]
     pid_output = columns_map.get("presentation_id")
 
-    claimed = _presentation_id_claimed(presentation_keys, kind, populations)
+    claimed = (
+        presentation_keys is not None
+        and kind in presentation_keys.kinds()
+        and presentation_keys.key(kind).unique_within is not None
+    )
     unique: tuple[tuple[str, ...], ...] = (
         ((pid_output,),)
         if claimed and pid_output is not None and identity_surface != "presentation_id"
@@ -3769,18 +3118,15 @@ def build_source_plan(
     """
     Resolve the declared tables and event log against the open emit.
 
-    Resolves every declaration to populations, classifies every projected
+    Resolves every declaration to its kind, classifies every projected
     column through the records-column taxonomy, resolves column selection /
-    renames, runs the identity gates (uniformity, union safety) per declared
-    table over the election view and the edge gates per referencing column,
-    per event-log item-type, and per audited reference property, resolves
-    the audited property set per events source, runs the collision and
-    reserved-name checks over all resolved output names, and guards every
-    elected relation against the physical tape (the plan-time uniqueness
-    guard, conservatively strict under a truncated-tape ask — § SourcePlan).
+    renames, stamps each table identity, referencing column and event-log
+    item with its kind's elected surface, resolves the audited property set
+    per events source, and runs the collision and reserved-name checks over
+    all resolved output names.
 
     Args:
-        emit: The open emit.
+        emit: The open emit (its sidecar is the plan's sole input from it).
         config: The full export config (mode: source).
         anchor: The resolved wallclock anchor (source requires one; the
             caller has already refused a None resolution).
@@ -3792,17 +3138,16 @@ def build_source_plan(
         unit when declared.
 
     Raises:
-        SourceTableKindUnknown, SourceTableSubTypeUnknown,
-            SourceTableMembershipUnknown, SourceSubTypesOnFlatKind:
+        SourceTableKindUnknown, SourceTableMembershipUnknown: a
             declaration does not resolve in the sidecar.
         SourceColumnUnresolved: a `columns` / `rename` / `only` / `ignore`
             entry names no column / property of its source surface.
         SourceColumnNotAddressable: a `columns` / `rename` entry names a
             mechanism column.
         SourceSliceOnlyRead: a `columns` / `rename` / `only` / `ignore`
-            entry names a non-exempt slice_only column.
-        SourceEventSourceOverlap: two events sources resolve overlapping
-            population sets.
+            entry names a slice_only column.
+        SourceEventSourceOverlap: two events sources audit one item space
+            that no declared selection disjoins.
         SourceUnclassifiedColumn: a projected records column resolves no
             taxonomy role.
         SourceKindLabelUnknown: a `source.kind_labels` key names no records
@@ -3814,31 +3159,18 @@ def build_source_plan(
             kind's rendered name.
         SourceNameCollision: duplicate output table or column names, or a
             source's resolved `changes` keys collide.
-        ElectionMixedIdentity, ElectionUnionUnsafe: the identity gates
-            per declared table; the edge gates per referencing column and
-            per event-log item-type.
         ElectionKindConflict: two declared tables of one `(kind, property)`
             membership disagree on a render election for a property the
             event log renders.
-        SourceHistoryTrackedRequired: the sidecar predates per-column
-            history_tracked flags.
         TemporalClassUnavailableError: a consulted flagged column declares
             no in-enum temporal_class (reader-owned, C13).
         ExportError: reserved output-name violations; the single-branch
             guard (require_single_branch).
-        ElectedKeyDuplicate: a corrupted elected key fails the plan-time
-            uniqueness guard.
         PresentationKeysInvalidError: `declare_keys` is true and the
             sidecar's `presentation_keys` block is present and incoherent.
     """
     sidecar = emit.sidecar
     fork_path = require_single_branch(sidecar)
-
-    if not sidecar.history_tracked_available():
-        raise SourceHistoryTrackedRequired(
-            "source export requires per-column history_tracked flags; this"
-            " emit predates them"
-        )
 
     source_config = config.source
     assert source_config is not None, "mode='source' guarantees a source section"
@@ -3852,18 +3184,13 @@ def build_source_plan(
         if decl.kind is not None:
             tables.append(
                 _build_state_table_plan(
-                    sidecar,
-                    election,
-                    known_kinds,
-                    decl,
-                    declare_keys,
-                    notices,
+                    sidecar, election, decl, declare_keys, kind_labels, notices
                 )
             )
         else:
             tables.append(
                 _build_junction_table_plan(
-                    sidecar, election, known_kinds, decl, kind_labels, notices
+                    sidecar, election, decl, kind_labels, notices
                 )
             )
     tables_t = tuple(tables)
@@ -3883,8 +3210,6 @@ def build_source_plan(
 
     _check_output_collisions(tables_t, events_plan)
     _check_output_reserved_names(tables_t, events_plan)
-
-    _run_plan_guards(emit, sidecar, fork_path, tables_t, events_plan)
 
     return SourcePlan(
         sidecar=sidecar,

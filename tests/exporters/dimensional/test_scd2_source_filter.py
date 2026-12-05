@@ -1,7 +1,7 @@
 """Regression tests for three dimensional-exporter fixes.
 
-1. SCD-2 builders honor table_decl.source.filter: a discriminator-split
-   scd: type2 dim contains only the filtered sub-type's rows.
+1. SCD-2 builders honor table_decl.source.filter: a column-filtered
+   scd: type2 dim contains only the matching records' rows.
 2. Scd2ColumnModeSupported: validate_table rejects column modes the type2
    build does not define (fk, correlation, derived: ordinal / elapsed)
    instead of rendering them as silent NULLs, while admitting the pure
@@ -15,12 +15,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
+from _support.conformant import assert_conformant
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, write_emit
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
-from exporters._emit_fixtures import _create_ddl, _table_spec
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DateParseSpec,
@@ -45,129 +45,101 @@ from fabulexa_forge.exporters.dimensional.validation import (
 from fabulexa_forge.reader.emit import open_emit
 
 # ---------------------------------------------------------------------------
-# Emit: actor kind discriminator-split on prop__actor_type
+# Emit: person type, filterable on its prop__person_type column
 # ---------------------------------------------------------------------------
 
-_ACTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT", "history_tracked": False},
-    {"name": "active", "type": "BOOLEAN", "history_tracked": False},
-    {"name": "deactivated_at", "type": "BIGINT", "history_tracked": False},
-    {"name": "last_mutation_sim_time", "type": "BIGINT", "history_tracked": False},
-    identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__name",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-    {
-        "name": "prop__status",
-        "type": "VARCHAR",
-        "history_tracked": True,
-        "temporal_class": "tracked",
-    },
-    {
-        "name": "prop__actor_type",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
+_PERSON = TypeDecl(
+    name="person",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        prop_column(
+            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
+        prop_column(
+            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
+        prop_column(
+            "prop__person_type",
+            "VARCHAR",
+            history_tracked=False,
+            temporal_class="constant",
+        ),
+    ),
+)
+
+_BRANCHES = [
+    {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
 ]
 
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    {"name": "kind", "type": "VARCHAR"},
-    identity_column("record_id", "VARCHAR"),
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+
+def _person_row(
+    record_id: str,
+    record_index: int,
+    created: int,
+    last_mutation: int,
+    name: str,
+    status: str,
+    person_type: str,
+) -> dict[str, object]:
+    """One listed person row; its first status history row is the creation
+    seed at `created`."""
+    return {
+        **structural_row(
+            record_id, record_index, created, last_mutation, "listed", None
+        ),
+        "prop__name": name,
+        "prop__status": status,
+        "prop__person_type": person_type,
+    }
 
 
 def _build_split_emit(tmp_path: Path) -> Path:
-    """Emit with a patient (a001, 2 status versions) and a staff (s001, 1)."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__actor", _ACTOR_COLUMNS))
-    actor_rows: list[tuple[object, ...]] = [
-        ("trunk", "a001", 5, True, None, 20, 0, "Alice", "discharged", "patient"),
-        ("trunk", "s001", 5, True, None, 15, 1, "Sam", "active", "staff"),
-    ]
-    for row in actor_rows:
-        conn.execute(
-            'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            list(row),
-        )
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    history_rows: list[tuple[object, ...]] = [
-        ("trunk", "actor", "a001", "status", 10, "admitted"),
-        ("trunk", "actor", "a001", "status", 20, "discharged"),
-        ("trunk", "actor", "s001", "status", 15, "active"),
-    ]
-    for hist_row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(hist_row))
-    conn.close()
-
+    """Emit with a patient (a001, 2 status versions) and a staff (s001, 1);
+    asserted to pass C1–C20."""
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor",
-                "records",
-                _ACTOR_COLUMNS,
-                len(actor_rows),
-                record_kind="actor",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, len(history_rows)),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
+        types=[_PERSON],
+        rows={
+            "records__person": [
+                _person_row("a001", 0, 10, 20, "Alice", "discharged", "patient"),
+                _person_row("s001", 1, 15, 15, "Sam", "active", "staff"),
+            ],
+            "history": [
+                history_row("person", "a001", "status", 10, "admitted"),
+                history_row("person", "a001", "status", 20, "discharged"),
+                history_row("person", "s001", "status", 15, "active"),
+            ],
+        },
+        branches=_BRANCHES,
     )
+    assert_conformant(tmp_path)
     return tmp_path
 
 
-def _build_three_subtype_emit(tmp_path: Path) -> Path:
-    """Emit with three actor_type sub-types: patient (2 versions), staff (1),
-    visitor (1) — for list-filter semi-join restriction tests."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__actor", _ACTOR_COLUMNS))
-    actor_rows: list[tuple[object, ...]] = [
-        ("trunk", "a001", 5, True, None, 20, 0, "Alice", "discharged", "patient"),
-        ("trunk", "s001", 5, True, None, 15, 1, "Sam", "active", "staff"),
-        ("trunk", "v001", 5, True, None, 5, 2, "Vic", "browsing", "visitor"),
-    ]
-    for row in actor_rows:
-        conn.execute(
-            'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            list(row),
-        )
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    history_rows: list[tuple[object, ...]] = [
-        ("trunk", "actor", "a001", "status", 10, "admitted"),
-        ("trunk", "actor", "a001", "status", 20, "discharged"),
-        ("trunk", "actor", "s001", "status", 15, "active"),
-        ("trunk", "actor", "v001", "status", 5, "browsing"),
-    ]
-    for hist_row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(hist_row))
-    conn.close()
-
+def _build_three_category_emit(tmp_path: Path) -> Path:
+    """Emit with three person_type values: patient (2 versions), staff (1),
+    visitor (1) — for list-filter semi-join restriction tests; asserted to
+    pass C1–C20."""
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor",
-                "records",
-                _ACTOR_COLUMNS,
-                len(actor_rows),
-                record_kind="actor",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, len(history_rows)),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
+        types=[_PERSON],
+        rows={
+            "records__person": [
+                _person_row("a001", 0, 10, 20, "Alice", "discharged", "patient"),
+                _person_row("s001", 1, 15, 15, "Sam", "active", "staff"),
+                _person_row("v001", 2, 5, 5, "Vic", "browsing", "visitor"),
+            ],
+            "history": [
+                history_row("person", "a001", "status", 10, "admitted"),
+                history_row("person", "a001", "status", 20, "discharged"),
+                history_row("person", "s001", "status", 15, "active"),
+                history_row("person", "v001", "status", 5, "browsing"),
+            ],
+        },
+        branches=_BRANCHES,
     )
+    assert_conformant(tmp_path)
     return tmp_path
 
 
@@ -175,12 +147,12 @@ def _make_scd2_decl(
     filter_: dict[str, str | list[str]] | None,
     extra_columns: list[ColumnDecl] | None = None,
 ) -> TableDecl:
-    """A dim_patient scd: type2 decl, optionally discriminator-filtered."""
+    """A dim_patient scd: type2 decl, optionally column-filtered."""
     return TableDecl(
         name="dim_patient",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="actor", filter=filter_),
+        source=SourceDecl(grain="records", kind="person", filter=filter_),
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -199,10 +171,10 @@ def _make_scd2_decl(
 
 
 def test_scd2_full_export_honors_source_filter(tmp_path: Path) -> None:
-    """A discriminator-split type2 dim contains only the filtered sub-type."""
+    """A column-filtered type2 dim contains only the matching records."""
     emit_dir = _build_split_emit(tmp_path)
     config = DimensionalConfig(
-        tables=[_make_scd2_decl({"prop__actor_type": "patient"})]
+        tables=[_make_scd2_decl({"prop__person_type": "patient"})]
     )
     with open_emit(emit_dir) as emit:
         specs = build_query_specs(
@@ -224,8 +196,8 @@ def test_scd2_full_export_honors_source_filter(tmp_path: Path) -> None:
     assert rows["status"] == ["admitted", "discharged"]
 
 
-def test_scd2_full_export_without_filter_keeps_all_subtypes(tmp_path: Path) -> None:
-    """No filter: the whole kind's versions appear (contrast case)."""
+def test_scd2_full_export_without_filter_keeps_every_record(tmp_path: Path) -> None:
+    """No filter: every record's versions appear (contrast case)."""
     emit_dir = _build_split_emit(tmp_path)
     config = DimensionalConfig(tables=[_make_scd2_decl(None)])
     with open_emit(emit_dir) as emit:
@@ -246,14 +218,14 @@ def test_scd2_full_export_without_filter_keeps_all_subtypes(tmp_path: Path) -> N
 
 
 def test_scd2_full_export_honors_list_filter(tmp_path: Path) -> None:
-    """A list filter on the discriminator restricts to the listed sub-types.
+    """A list filter on a column restricts to the listed values.
 
     The versioned-intervals semi-join composed from a two-value list matches
     exactly patient + staff rows, excluding visitor.
     """
-    emit_dir = _build_three_subtype_emit(tmp_path)
+    emit_dir = _build_three_category_emit(tmp_path)
     config = DimensionalConfig(
-        tables=[_make_scd2_decl({"prop__actor_type": ["patient", "staff"]})]
+        tables=[_make_scd2_decl({"prop__person_type": ["patient", "staff"]})]
     )
     with open_emit(emit_dir) as emit:
         specs = build_query_specs(
@@ -283,7 +255,7 @@ def _type2_decl_with(col_decl: ColumnDecl) -> TableDecl:
         name="dim_patient",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="actor"),
+        source=SourceDecl(grain="records", kind="person"),
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -401,9 +373,9 @@ def test_non_type2_table_exempt_from_mode_gate() -> None:
         derived=DerivedSpec(timestamp=TimestampSpec(source="last_mutation_sim_time")),
     )
     fact_decl = TableDecl(
-        name="fact_actor",
+        name="fact_person",
         role="fact",
-        source=SourceDecl(grain="records", kind="actor"),
+        source=SourceDecl(grain="records", kind="person"),
         key=["id"],
         columns=[ColumnDecl(name="id", **{"from": "record_id"}), col_decl],
     )

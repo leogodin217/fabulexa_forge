@@ -115,37 +115,24 @@ instant are never split across a snapshot boundary.
 
 ### The atom selection surface
 
-Selection follows the sub-type atom principle. The atomic population is
-`(kind, sub_type)`, presence-driven from the sidecar: a kind refines into
-sub-types exactly when `Sidecar.subtype_values(kind)` is non-empty, and
-degenerates to the bare kind otherwise; the membership atom is
-`(owner_kind, owner_sub_type, property)` under the same rule. No playback code
-keys on which kinds can sub-type — the sidecar is the only authority.
+The atom is the kind — a declared type or an engine kind, each with its one
+`records__<kind>` table: a `RecordAtom` names a `kind`, a `MembershipAtom` an
+`(owner_kind, property_name)` pair. A kind is table identity — no corrupter can
+re-home a row — so an atom's population is exactly its table's rows on the
+sole branch, dirt included. Splitting one kind into several outputs is an
+author filter on its columns in a shape above the seam, never an atom of its
+own.
 
-**Population restriction is one uniform mechanism.** In-scope record ids are
-the spine's ids whose discriminator `prop__<kind>_type` is among the named
-`sub_types` (whole-kind selection applies no discriminator predicate),
-intersected with `record_ids` when given, applied as an outer row filter over
-each fold's canonical relation with the fold's ORDER BY re-imposed — pure row
-selection, never recomputation, so every surviving value equals its
-unrestricted value.
-
-**Sub-type stamping is verbatim; the declared domain is only the selection
-vocabulary.** The stamp reads the spine discriminator's current value as a
-classification (the streaming routing convention): a corrupted cell stamps
-what it holds, an out-of-domain value stamps outside the vocabulary, a nulled
-or undeclared discriminator stamps `NULL`. Named `sub_types` are a predicate
-over declared values; whole-kind selection plays everything, dirt included.
-The membership owner's sub-type composes the spine by **LEFT join**, so an
-orphan owner (a `delete_rows` casualty) still plays, stamped `NULL`. A kind is
-table identity — no corrupter can re-home a row — so kind-level atom identity
-needs no such rule.
+**Instance restriction is pure row selection.** `record_ids` /
+`owner_record_ids`, when given, keep only the fold rows whose (owner) record id
+is in the set, read in the fold's own canonical order — never recomputation,
+so every surviving value equals its unrestricted value.
 
 **Property/field selection is column projection only** — it narrows
 after-images and snapshot columns, never the event row set, so `seq` is
 invariant under `properties` / `fields`. This rests on a normative invocation
 rule: the seam always invokes the record-event fold over the kind's **full**
-tracked + constant property set (plus the exempt discriminator) and the
+tracked + constant property set and the
 membership-events fold over the table's **full** element-schema field set, then
 applies the caller's projection afterwards. Invoking a fold over a subset would
 silently change its row set (record fold) or its ORDER-BY field tail
@@ -180,11 +167,9 @@ than importing the config's `KeySurface` — the layer-direction invariant
 (reader + derivations property helpers + stdlib only) is not spent on a shared
 type.
 
-A `properties` entry naming a **non-exempt** `slice_only` column is refused at
-open: its value at T is unknowable, and the contract forbids presenting a
-`slice_only` column as an as-of-T value. The sub-typed discriminator is
-exempt — selectable whatever its class — and rides answers only as a
-classification at its current spine value ([`slice-only.md`](slice-only.md)).
+A `properties` entry naming a `slice_only` column is refused at open: its
+value at T is unknowable, and the contract forbids presenting a `slice_only`
+column as an as-of-T value ([`slice-only.md`](slice-only.md)).
 
 ### Canonical total order and entry-point-invariant `seq`
 
@@ -245,8 +230,7 @@ no T. **Wallclock siblings**: when the anchor resolves, each raw-ns lifecycle
 column gains a `<name>_ts` sibling through the tier-1 rule; the raw ns columns
 are always present and ordering always keys on them. **Column order is
 contract**: the composed fold's canonical relation verbatim (properties/fields
-in sidecar declaration order), then the seam-appended stamp
-(`sub_type` / `owner_sub_type`), then the `_ts` siblings in their raw columns'
+in sidecar declaration order), then the `_ts` siblings in their raw columns'
 order. A `record_state` table carries one identity column per published
 surface (the selection's `identity` — § The atom selection surface); an
 unpublished identity column is absent, the surviving columns keeping the
@@ -269,7 +253,7 @@ successive `window()` deltas reconcile to `state()` at every horizon (the
 consistency algebra, extended to tier 2). For a source shape the answer is the
 mode's own horizon compile ([`source.md`](source.md) § Incremental
 composition): `state` and `junction` tables `snapshot`, the event log `append`
-(its delta between the two horizons).
+(the events in `[T1, T2)`, the end horizon's log narrowed to the window).
 
 **Static completeness at open.** Every rule that is a pure function of the
 declaration and the sidecar — the dimensional key rule `KeyColumnsStable` and
@@ -278,10 +262,13 @@ Rules), the source mode's plan rules — runs at `open_shaped_playback` as part
 of the mode's always-on validation. A shape that opens has no static reason any
 table cannot be windowed: `tables()` carries the complete windowability surface
 (the delivery class), and no `window()` ask raises a rule the one-shot export
-of the same config would not. The only ask-time refusals are the data guards
-(`WindowKeyDuplicate` over an `upsert` table's end-horizon relation,
-`ElectedKeyDuplicate` on a guarded fk edge or a reached dim, a source plan's
-data-dependent rules) and the selection gates below.
+of the same config would not. The only ask-time refusals are a dimensional shape's
+data guards (`WindowKeyDuplicate` over an `upsert` table's end-horizon relation,
+`ElectedKeyDuplicate` on a guarded fk edge or a reached dim) and the selection gates
+below. A source shape has no data-level refusal: its `window()` runs the windowed
+source compile's elected-key check, which reports a corrupted elected key by the
+`elected-key-duplicate` notice and answers ([`source.md`](source.md) § Identity and
+key election).
 
 **Supplement tables.** A dimensional shape's table set includes its supplements
 ([`supplements.md`](supplements.md)): `open_shaped_playback` binds the
@@ -314,8 +301,8 @@ the one way a `date_ref`-bearing ask refuses after open.
 semantics: a repeated name selects its table once; the answer is the selected
 tables in `tables()` order whatever the ask's order. Selection is a
 **projection over the whole-shape compile, never a config rewrite**: every
-declaration still resolves against the full config (fk targets, the election,
-sub-type domains), while per-table compile, per-table data guards, plan
+declaration still resolves against the full config (fk targets, the election),
+while per-table compile, per-table data guards, plan
 notices, and materialization run for the selected tables only
 ([`incremental.md`](incremental.md) § Horizon windowing — the compile over a
 selection). The head is stateless — bounds, grouping, and position are the
@@ -347,20 +334,22 @@ need not be selected for it to run, and selecting the dim alone does not run
 it (a dim no selected edge reaches is not guarded, exactly as in the full
 export).
 
-**Horizons per ask.** A selection is **delta-bearing** when some selected
-table's class is `upsert` or `append` (dimensional) or the event log is
-selected (source); otherwise it is **delta-free**. The whole shape is
-delta-bearing exactly when some declared table is. A delta-bearing `window()`
-opens the tape at both horizons (`T2 − 1` and `T1 − 1`); a delta-free
-`window()` opens the end horizon only — no compile, guard, or notice at the
-start horizon. The answer never depends on which case applies: a `snapshot`
-table's relation is its end-horizon compile in both, and a delta table forces
-both horizons. `state(T, tables=S)` opens one horizon in either case: the
-mode's full-export compile over the truncated tape, the selected specs
-materialized. The cost of an ask is therefore a per-ask floor (one horizon
-opened per delta-free ask, two per delta-bearing one; for a source shape one
-whole-config plan build per horizon opened) plus a per-selected-table
-marginal, never a sibling's.
+**Horizons per ask.** For a dimensional shape, a selection is
+**delta-bearing** when some selected table's class is `upsert` or `append`;
+otherwise it is **delta-free**. The whole shape is delta-bearing exactly when
+some declared table is. A delta-bearing dimensional `window()` opens the tape
+at both horizons (`T2 − 1` and `T1 − 1`); a delta-free one opens the end
+horizon only — no compile, guard, or notice at the start horizon. A source
+`window()` opens the end horizon only, whatever it selects: its event log is
+the end horizon's log narrowed to the window ([`source.md`](source.md)
+§ Incremental composition). The answer never depends on which case applies: a
+`snapshot` table's relation is its end-horizon compile in every case.
+`state(T, tables=S)` opens one horizon in either mode: the mode's full-export
+compile over the truncated tape, the selected specs materialized. The cost of
+an ask is therefore a per-ask floor (one horizon opened per delta-free or
+source ask, two per delta-bearing dimensional one; for a source shape one
+whole-config plan build) plus a per-selected-table marginal, never a
+sibling's.
 A selection naming no dimensional table — supplements and the calendar only — opens no horizon,
 runs no dimensional compile, and emits no plan notices: the horizon economy at
 its floor. A mixed selection compiles the dimensional part as above and appends
@@ -410,8 +399,8 @@ per mapped name (`WITH history AS (<replacing SELECT>), ... SELECT * FROM
    (`main.<table>`) — the self-read because a bare unqualified self-read is a
    circular CTE reference under DuckDB's binder, and every cross-read because
    unqualified it would bind the *sibling CTE*, turning a kind-reference cycle
-   in the emit (contract-legal: `actor.prop__company → entity`,
-   `entity.prop__company → actor`) into a circular CTE graph the binder
+   in the emit (contract-legal: `person.prop__employer → company`,
+   `company.prop__owner → person`) into a circular CTE graph the binder
    refuses. Qualification is value-identical: a replacing SELECT's read
    inlines its own truncation predicate (`sim_time ≤ T`,
    `created_sim_time ≤ T`) and touches only columns verbatim under
@@ -441,13 +430,18 @@ content event and the contract binds it only as a high-water mark, so a
 relation therefore presents it as the **recorded trail** —
 `greatest(created_sim_time, the latest tracked history instant ≤ T,
 deactivated_at when ≤ T)`, the last *recorded* content change, computable at
-every T. Membership activity is deliberately not a component: a membership
-interval is its own fact on its own tables. The trail never exceeds the
-physical value; equality is producer behavior (the reference producer holds it
-on every record). Every shipped value channel that reads
-`last_mutation_sim_time` — the source `updated_at` default, a dimensional
-records-grain source, a records-grain `ordinal.order_by` — works over the
-presented column, honest at T.
+every T ([`derivations.md`](derivations.md) § The recorded-trail derivation).
+Membership activity is deliberately not a component: a membership interval is
+its own fact on its own tables. The trail never exceeds the physical value, and
+falls short of it exactly through writes `history` does not record — at the
+supported format, writes to `slice_only` columns (`entered__<L>` by default).
+Every shipped value channel that reads `last_mutation_sim_time` — the source
+`updated_at` default, a dimensional records-grain source, a records-grain
+`ordinal.order_by` — works over the presented column, honest at T. Source's
+`updated_at` renders the trail in its full export too, so the two agree by
+construction; a dimensional lmst-sourced column's full export reads the physical
+value, so there they agree exactly when the producer holds the trail on the
+record (the **recorded-trail condition**).
 
 **The bridging theorem.** Truncation at the slice bound is the identity
 presentation of the tape, so `state(T_slice)` is value-identical to the shape's
@@ -471,7 +465,7 @@ posture governs published identity: the seam runs no publication gate — the
 uniqueness guard is a data check permissive totality forbids (a `mutate_cells`
 defect on `presentation_id` must play at the layer built to play it, and the
 export's escape — export without election — does not exist where there is no
-election to drop), and the static union-safety gate would require tier 1 to
+election to drop), and a static publication gate would require tier 1 to
 reach up into the election, which the layer direction forbids
 ([`key-election.md`](key-election.md) § Identity publication). A published
 surface at the seam is the column verbatim, defects included — on a corrupted
@@ -493,10 +487,10 @@ zero events and zero-row typed tables (declared atoms always answer).
 Selection-resolvability failure raises `PlaybackError` at open, before any data
 read; a source shape with `anchor=None` raises at `open_shaped_playback`; a
 tier-2 table selection that is a bare `str`, empty, or names an undeclared
-table raises `PlaybackError` before any compile; the data guards
-(`WindowKeyDuplicate` / `ElectedKeyDuplicate` for a dimensional shape, the
-source plan's data-dependent rules for a source shape) raise on the ask whose
-selection runs them and refuse that ask whole; `window(T, T)` (the empty tape
+table raises `PlaybackError` before any compile; a dimensional shape's data
+guards (`WindowKeyDuplicate` / `ElectedKeyDuplicate`) raise on the ask whose
+selection runs them and refuse that ask whole, while a source shape's elected-key
+check notices and answers; `window(T, T)` (the empty tape
 at both horizons for `T = 0`) answers empty deltas and whole snapshots. Upstream guard/reader
 errors (`ExportError`, `TableNotFoundError`, the version gate) pass through
 untouched.
@@ -523,9 +517,8 @@ untouched.
    the same change set.
 5. **Faithful reshaping + temporal honesty, per answer.** Every delivered value
    traces to a base value or a declared recoding; no value derives from base
-   state later than the answer's time key, with two stated exceptions —
-   `temporal_class: constant` sources and the discriminator classification
-   reads (the current spine value at every T). A non-exempt `slice_only` source
+   state later than the answer's time key, with one stated exception —
+   `temporal_class: constant` sources. A `slice_only` source
    appears in no answer of either tier; `last_mutation_sim_time` appears under
    its own name in no answer of either tier (never selectable at tier 1, a
    reserved output name at tier 2 — see [`source.md`](source.md) /
@@ -564,8 +557,9 @@ untouched.
     data, and every table that opens windows. No `window()` ask raises a rule
     the one-shot export of the same config would not; the only ask-time
     refusals are the data guards and the selection gates.
-13. **Horizon economy (tier 2).** A `window()` ask opens the start horizon if
-    and only if it delivers a delta. Skipping it is verdict-preserving, not
+13. **Horizon economy (tier 2).** A dimensional `window()` ask opens the start
+    horizon if and only if it delivers a delta; a source ask never opens it.
+    Skipping it is verdict-preserving, not
     merely answer-preserving: every start-horizon guard's verdict is implied
     by the end horizon's ([`incremental.md`](incremental.md) § Horizon
     windowing — horizon economy).
@@ -650,21 +644,64 @@ any id.
   when that table is asked, not before.
 - **A delta-free ask opens one horizon.** The start horizon exists to subtract
   from; a `snapshot` table subtracts nothing. Opening it anyway costs a whole
-  compile (for a source shape, a whole-config plan build with its
-  data-dependent guards — half the floor) to produce a relation the compile
-  discards, guards whose verdicts the end horizon implies, and a duplicate
+  compile to produce a relation the compile discards, guards whose verdicts the end horizon implies, and a duplicate
   notice emission. The rule is decided at the selection, not per table, so an
   ask mixing a `snapshot` table with a delta table opens both horizons and
   answers the `snapshot` table from the end — projection invariance is
   untouched either way.
 - **Source selection reaches the specs and the horizon, never the plan.** The
-  source mode's data-dependent guards are plan-time and population-scoped, and
-  the plan is whole-config by construction (junctions and the event log span
-  tables). Threading a selection into the plan would change what it validates;
-  the selection reaches the source engine only to choose which specs come back
-  and whether the start horizon is opened.
+  source plan reads no rows and is whole-config by construction (junctions and
+  the event log span tables). Threading a selection into the plan would change what it validates;
+  the selection reaches the source engine only to choose which specs come back.
 - **An empty selection refuses.** An ask that names nothing is far more likely
   a caller bug than intent; an empty answer would hide it.
+
+## Forward constraints
+
+- **Positional atom selections in the playback tests.**
+  [`tests/playback/test_events.py`](../../tests/playback/test_events.py) and
+  [`tests/playback/test_snapshot.py`](../../tests/playback/test_snapshot.py)
+  build `RecordAtomSelection` / `MembershipAtomSelection` positionally; the
+  playback port rewrites them to build selections by field name. Retires with
+  the playback port.
+- **Playback receives the any-kind pair from both folds.** The record-state table
+  is the state-at relation, so it carries `ref_kind__<name>` after an any-kind
+  `prop__<name>`; the event after-image keeps selected `prop__` columns only, so it
+  carries the id — split from a tracked `<kind>:<id>` value — without its kind
+  ([`derivations.md`](derivations.md) § The state-at derivation). How playback
+  presents the pair, and whether its after-image gains the kind, is the playback
+  port's decision. So is whether shaped `state(T)` over a source shape runs the
+  elected-key check: it compiles through the connection-free compile and rewrites
+  its relations afterwards, so it runs none, while `window()` runs it through
+  the windowed compile. Retires with the playback port.
+- **`snapshot` ignores `record_ids`.** The instance axis (§ The atom selection
+  surface) reaches the event stream only: `snapshot(T)` composes state-at and
+  membership-state-at over the whole kind or table, never narrowing by a record
+  atom's `record_ids` or a membership atom's `owner_record_ids`
+  ([`playback/snapshot.py`](../../src/fabulexa_forge/playback/snapshot.py)). Under an
+  instance restriction a `PlaybackPosition` therefore pairs a snapshot of every
+  record with an event tail of the selected ones. The playback port applies the
+  instance axis to both snapshot tables, as pure row selection on the (owner) record
+  id, so the two halves of the consistency algebra select the same instances.
+  Retires with the playback port.
+- **Playback composes a membership table name.** Playback's selection
+  ([`playback/selection.py`](../../src/fabulexa_forge/playback/selection.py)) builds
+  `membership__<owner>__<property>`, where every other ported surface finds the table
+  through the reader's locator (`Sidecar.membership_table`, [`reader.md`](reader.md)
+  § Faithful-read SQL builders). The playback port moves it onto the locator.
+  Retires with the playback port.
+- **The point-in-time reconstruction tests run on emits without creation seeds.** The
+  emits of
+  [`test_state_at.py`](../../tests/derivations/test_state_at.py),
+  [`test_state_at_end.py`](../../tests/derivations/test_state_at_end.py),
+  [`test_truncated_records.py`](../../tests/derivations/test_truncated_records.py) and
+  [`tests/exporters/dimensional/test_windowing.py`](../../tests/exporters/dimensional/test_windowing.py),
+  built on the declaration fixture builder, carry no creation seeds, so they fail
+  conformance; the tests pass because the reconstructions'
+  answers on untied rows do not depend on the seeds. The playback port, the next to
+  change these readers,
+  rebuilds them on conformant emits, seeds written as scenario data. Retires with the
+  playback port.
 
 ## Boundaries
 

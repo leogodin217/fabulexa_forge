@@ -12,11 +12,10 @@ run-level accessor, `value_schemas`, the declared-domain schema map itself
 embed before the first event is pulled).
 
 Builds the `(topic, table-identity value)` schema map from `debezium.py`'s
-pure builders — the design doc's two declared schema-identity fixes:
-schemas are keyed by `(topic, leaf)` so overlapping streams sharing one leaf
-embed distinct schemas (fix 1), and a corrupted out-of-domain leaf falls
-back to a schema built from the event's own carried fields rather than
-omitted or refused (fix 2).
+pure builders — schemas are keyed by `(topic, leaf)` so overlapping streams
+sharing one leaf embed distinct schemas. Every leaf is config-derived (the
+kind, or a membership's `<owner>__<property>`), so the map is total over the
+head's events.
 
 Layer-direction invariant: tier-2 sibling of `shaped.py` / `stream.py` —
 imports `config` and streaming's pure surfaces only (`engine`'s
@@ -44,7 +43,10 @@ from fabulexa_forge.exporters.streaming.presentation import (
     resolve_membership_output_columns,
     resolve_stream_output_columns,
 )
-from fabulexa_forge.exporters.streaming.routing import membership_route_attributes
+from fabulexa_forge.exporters.streaming.routing import (
+    membership_route_attributes,
+    route_attributes,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -54,7 +56,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.streaming.types import StreamEvent
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import Sidecar
 
 _DEBEZIUM_REQUIRES_CONFIG_MSG = (
     "format 'debezium' requires a 'debezium' config block with a 'source' identity"
@@ -76,26 +77,6 @@ _SchemaKey = tuple[str, str]
 """A (topic, table-identity value) pair — the schema map's key."""
 
 
-def _stream_route_tables(sidecar: "Sidecar", stream: "KindStream") -> tuple[str, ...]:
-    """The route_table leaves a kind-shaped stream's events can carry.
-
-    Mirrors the engine's route_attributes leaf rule: a flat kind's sole leaf is
-    the bare kind name; a sub-typed kind's leaves are its declared sub_types
-    scope (the stream's own scope when given, else the kind's full domain).
-
-    Args:
-        sidecar: The open emit's sidecar view.
-        stream: The kind-shaped stream declaration.
-
-    Returns:
-        The distinct route_table values this stream's events can carry.
-    """
-    domain = sidecar.subtype_values(stream.kind)
-    if not domain:
-        return (stream.kind,)
-    return tuple(stream.sub_types) if stream.sub_types is not None else domain
-
-
 def _build_schema_map_kinds(
     emit: "Emit",
     resolution: StreamResolution,
@@ -114,7 +95,7 @@ def _build_schema_map_kinds(
 
     Returns:
         Mapping (topic, table-identity value) -> value_schema dict; one
-        entry per (stream, leaf) pair the stream's events can carry.
+        entry per declared stream.
     """
     schema_map: dict[_SchemaKey, dict[str, object]] = {}
     for stream in streams:
@@ -125,18 +106,17 @@ def _build_schema_map_kinds(
                 emit.sidecar, stream.kind, stream.properties, stream.rename, identity
             )
         ]
-        leaves = (
-            (stream.name,)
+        leaf = (
+            stream.name
             if table_identity == "topic"
-            else _stream_route_tables(emit.sidecar, stream)
+            else route_attributes(stream.kind)["route_table"]
         )
-        for leaf in leaves:
-            schema_map[(stream.name, leaf)] = build_debezium_value_schema(
-                table=leaf,
-                columns=list(columns),
-                source_name=source_identity.name,
-                connector=source_identity.connector,
-            )
+        schema_map[(stream.name, leaf)] = build_debezium_value_schema(
+            table=leaf,
+            columns=columns,
+            source_name=source_identity.name,
+            connector=source_identity.connector,
+        )
     return schema_map
 
 
@@ -196,10 +176,9 @@ def _build_schema_map(
 ) -> dict[_SchemaKey, dict[str, object]]:
     """Build the run's full (topic, table-identity value) schema map.
 
-    Dispatches on `config.content`: 'membership-events' builds one entry per
-    declared stream; every other content builds one entry per (stream, leaf)
-    pair a kind-shaped stream's events can carry — the (topic, leaf) keying
-    that keeps overlapping streams sharing one leaf from colliding (fix 1).
+    Dispatches on `config.content`; either content builds one entry per
+    declared stream — the (topic, leaf) keying that keeps overlapping streams
+    sharing one leaf from colliding.
 
     Args:
         emit: The open emit.
@@ -223,38 +202,6 @@ def _build_schema_map(
     ]
     return _build_schema_map_kinds(
         emit, resolution, kind_streams, source_identity, table_identity
-    )
-
-
-def _build_event_schema(
-    event: "StreamEvent",
-    table: str,
-    source_identity: "DebeziumSourceIdentity",
-) -> dict[str, object]:
-    """Build a per-event value schema for a leaf outside the declared domain.
-
-    Permissive totality (fix 2): when an event's resolved table identity is
-    not a key the schema map declares — a corrupted discriminator value —
-    the schema is built from the event's own carried fields (its after-image
-    keys, or the key column alone on a delete) rather than omitted or
-    refused, so every sink still embeds a schema for the message.
-
-    Args:
-        event: The event whose resolved table identity is out of the
-            declared domain.
-        table: The resolved table identity value (route_table or topic,
-            verbatim — the corrupted leaf itself).
-        source_identity: The masquerade source identity.
-
-    Returns:
-        A Connect value-schema descriptor built from the event's own fields.
-    """
-    columns = list(event.after) if event.after is not None else [event.key_column]
-    return build_debezium_value_schema(
-        table=table,
-        columns=columns,
-        source_name=source_identity.name,
-        connector=source_identity.connector,
     )
 
 
@@ -346,10 +293,9 @@ class StreamRender:
         from the event's own (topic, table-identity value) pair — the
         stream name under table_identity='topic', the route_table leaf
         under 'source_table'; the topic component disambiguates
-        overlapping streams sharing a leaf with distinct properties. Built
-        identically from the event itself on a corrupted out-of-domain
-        leaf. None when fmt='jsonl' or schemas are disabled. Total over
-        the head's events.
+        overlapping streams sharing a leaf with distinct properties. None
+        when fmt='jsonl' or schemas are disabled. Total over the head's
+        events.
 
         Args:
             event: The event whose message's schema to return.
@@ -360,26 +306,18 @@ class StreamRender:
         if self._fmt == "jsonl" or self._schema_map is None:
             return None
         assert self._table_identity is not None
-        assert self._source_identity is not None
         table = resolve_table_identity(event, self._table_identity)
-        schema = self._schema_map.get((event.topic, table))
-        if schema is not None:
-            return schema
-        return _build_event_schema(event, table, self._source_identity)
+        return self._schema_map[(event.topic, table)]
 
     def value_schemas(self) -> "Mapping[_SchemaKey, dict[str, object]]":
         """The run's declared-domain value schemas, keyed by
         (topic, table-identity value) — every schema `value_schema_for` can
         answer from the declared domain, enumerable before the first event
         is pulled so a registry-registering adapter pre-registers what the
-        messages will embed. Insertion order is declaration order: streams
-        as declared, and under table_identity='source_table' a sub-typed
-        kind's leaves in the stream's declared sub_types order (else the
-        sidecar's domain order). Under 'source_table' one topic may carry
-        several keys and one leaf may appear under several topics — there
-        is no by-topic-alone schema. Empty when fmt='jsonl' or schemas are
-        disabled (no message embeds one). A corrupted out-of-domain leaf's
-        per-event schema is not in the domain and is not enumerated.
+        messages will embed. Insertion order is stream declaration order.
+        Under 'source_table' one leaf may appear under several topics.
+        Empty when fmt='jsonl' or schemas are disabled (no message embeds
+        one).
 
         Returns:
             A read-only view of the declared-domain schema map.
@@ -402,13 +340,13 @@ def resolve_stream_render(
     output keys; for debezium, the (topic, table-identity)-keyed value
     schemas and the table_identity resolution) and enforces the format's
     business rules. Self-vetting: runs streaming's eager business-rule pass
-    exactly as open_stream_playback does (the pass's selection-resolution
-    spine read included), so a render resolves with no head open.
+    exactly as open_stream_playback does (sidecar-only, reading no rows),
+    so a render resolves with no head open.
     `anchor` is the same resolved anchor the paired head was opened with
     (one run, one anchor — the caller's contract; the seam does not compare).
 
     Args:
-        emit: The open emit (the eager pass's reads only; no replay).
+        emit: The open emit (its sidecar, for the eager pass; no replay).
         config: The validated streaming configuration.
         fmt: The output format.
         anchor: The resolved effective anchor, or None.

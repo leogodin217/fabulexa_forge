@@ -23,9 +23,12 @@ The rewrite, per table category (contract § Base tables):
   reference pair needs re-deriving: a record created by T references only
   records created by T.
 
-The sidecar is rewritten through `write_emit` — the one fixture sidecar
-authority — with every table's `rows` recounted and the sole branch's
-`slice_at` set to T; every other field is carried verbatim.
+The sidecar is the source emit's, already written by `write_emit` (the one
+fixture-emit authority); the slice changes no shape, so it is carried
+verbatim with only every table's `rows` recounted and the sole branch's
+`slice_at` set to T — there are no declarations to replay. Membership
+`join_index` and records `record_index` are slice-stable by contract and
+stay verbatim.
 """
 
 from __future__ import annotations
@@ -36,12 +39,8 @@ from typing import TYPE_CHECKING
 
 import duckdb
 
-from _support.sidecar_builder import write_emit
-
 if TYPE_CHECKING:
     from pathlib import Path
-
-_SIDECAR_TOP_LEVEL = ("base_format_version", "branches", "tables", "surface")
 
 
 def slice_emit(src: "Path", dest: "Path", at_sim_time: int) -> "Path":
@@ -74,14 +73,9 @@ def slice_emit(src: "Path", dest: "Path", at_sim_time: int) -> "Path":
         conn.close()
         raise
 
-    extra = {k: v for k, v in sidecar.items() if k not in _SIDECAR_TOP_LEVEL}
-    write_emit(
-        dest,
-        tables=tables,
-        branches=[{**branch, "slice_at": at_sim_time}],
-        extra=extra,
-        base_format_version=sidecar["base_format_version"],
-        surface=sidecar["surface"],
+    sidecar["branches"] = [{**branch, "slice_at": at_sim_time}]
+    (dest / "base.json").write_text(
+        json.dumps(sidecar, sort_keys=True), encoding="utf-8"
     )
     return dest
 

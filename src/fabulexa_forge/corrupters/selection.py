@@ -5,10 +5,8 @@ The five-way table-selector resolution (`resolve_target_tables`), the
 content order, `target.where` evaluation (typed equality via DuckDB over the
 registered *working* Arrow, reusing `render_typed_literal`'s coercion oracle),
 and the seeded, without-replacement unit sampler `draw_sample`. See
-`docs/architecture/pending/corrupter-grammar-v2.md` § Selector resolution,
-§ Column entries: exact names and patterns, and
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Selection is
-faithful; sampling is deterministic (normative).
+`docs/architecture/corrupters.md` § Table-selector resolution, § Column entries: exact
+names and patterns, and § Selection is faithful; sampling is deterministic.
 """
 
 from __future__ import annotations

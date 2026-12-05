@@ -24,7 +24,7 @@ over the same 440,107 events.
 | Config | Mode | Shape | Role in the story |
 |---|---|---|---|
 | `dimensional.yaml` | dimensional | Star schema: `fact_security_event` (440,107 rows, unified event stream) over `dim_host` / `dim_server` (SCD-2) / `dim_account` / `dim_firewall_rule` | The analyst's warehouse. Analytical event vocabulary (`connection_attempt`, `auth_failure`, …) |
-| `source.yaml` | source | Normalized app database: 4 inventory tables, `sessions` (correlation), `security_events` (immutable log), `event_entities` (polymorphic link) | The SIEM's backing store. Raw operational event vocabulary (`destination_chosen`, …) — the warehouse's `value_map` is the translation |
+| `source.yaml` | source | Normalized app database: inventory tables (hosts split into `managed_hosts` / `fleet_hosts`), `security_events` (immutable log), `event_entities` (polymorphic link), `versions` (the endpoint agent's session audit) | The SIEM's backing store. Raw operational event vocabulary (`destination_chosen`, …) — the warehouse's `value_map` is the translation |
 | `base.yaml` | base | One flat table per kind, every tracked property at its latest value | **The instructor's answer key** (see warning above) |
 | `stream.yaml` | streaming | Two CDC topics: `security_events` (the live log) and `server_inventory` (asset drift) | The live feed — jsonl or Debezium envelopes, and the preset for the `fabulexa-forge mixer` live performance |
 

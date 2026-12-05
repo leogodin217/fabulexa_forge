@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import ExportConfig, SourceConfig
+from fabulexa_forge.errors import ConfigError
 
 # ---------------------------------------------------------------------------
 # The declared grammar parses (design doc § Configuration, verbatim)
@@ -36,11 +37,7 @@ _DESIGN_DOC_EXAMPLE = {
                 ],
                 "rename": {"prop__fare": "fare_usd"},
             },
-            {
-                "name": "customers",
-                "kind": "customer",
-                "sub_types": ["standard", "vip"],
-            },
+            {"name": "customers", "kind": "customer"},
             {
                 "name": "trip_drivers",
                 "membership": {"kind": "trip", "property": "drivers"},
@@ -79,7 +76,7 @@ def test_design_doc_configuration_example_parses() -> None:
         "created_sim_time",
     )
     assert trips.rename == {"prop__fare": "fare_usd"}
-    assert customers.sub_types == ("standard", "vip")
+    assert customers.kind == "customer"
     assert trip_drivers.membership is not None
     assert trip_drivers.membership.kind == "trip"
     assert trip_drivers.membership.property == "drivers"
@@ -341,9 +338,8 @@ def test_rebase_and_incremental_are_valid_siblings_under_mode_source() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Events source `where` / owner `sub_types` — source-row-selection sprint §
-# Phase 3 (accepted through the full `ExportConfig` grammar; the decl-level
-# shape rules are `test_source_decls.py`'s)
+# Events source `where` (accepted through the full `ExportConfig` grammar; the
+# decl-level shape rules are `test_source_decls.py`'s)
 # ---------------------------------------------------------------------------
 
 
@@ -366,32 +362,6 @@ def test_events_records_source_where_parses() -> None:
     assert config.source.events.sources[0].where == {"status": "closed"}
 
 
-def test_events_membership_source_sub_types_parses() -> None:
-    """A membership events source declaring `sub_types` (the owner sub-type
-    subset, doc § The parent lookup) parses — no longer a load-time error
-    now that the grammar admits it alongside `membership`."""
-    config = ExportConfig.model_validate(
-        {
-            "mode": "source",
-            "source": {
-                "events": {
-                    "name": "versions",
-                    "sources": [
-                        {
-                            "membership": {"kind": "trip", "property": "drivers"},
-                            "sub_types": ["standard"],
-                        }
-                    ],
-                }
-            },
-        }
-    )
-    assert config.source is not None
-    events = config.source.events
-    assert events is not None
-    assert events.sources[0].sub_types == ("standard",)
-
-
 def test_loader_round_trips_the_declared_grammar(tmp_path: Path) -> None:
     """`load_export_config` round-trips the declared grammar from a YAML
     file on disk, identically to `ExportConfig.model_validate`."""
@@ -408,3 +378,53 @@ def test_loader_round_trips_the_declared_grammar(tmp_path: Path) -> None:
     assert config.source.events is not None
     assert config.source.events.name == "versions"
     assert config.source.declare_keys is True
+
+
+# ---------------------------------------------------------------------------
+# Removed sub-type fields fail at load as unknown keys
+# ---------------------------------------------------------------------------
+
+
+def _load_source(tmp_path: Path, source: dict[str, object]) -> ExportConfig:
+    """Load a `mode: source` config carrying `source` from a YAML file."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump({"mode": "source", "source": source}), encoding="utf-8"
+    )
+    return load_export_config(config_path)
+
+
+def test_table_decl_sub_types_refused_at_load(tmp_path: Path) -> None:
+    """`SourceTableDecl.sub_types` is removed: a table carrying it fails at
+    load as an unknown key."""
+    with pytest.raises(
+        ConfigError,
+        match=r"source\.tables\.0\.sub_types\s+Extra inputs are not permitted",
+    ):
+        _load_source(
+            tmp_path,
+            {"tables": [{"name": "staff", "kind": "actor", "sub_types": ["doctor"]}]},
+        )
+
+
+def test_event_source_decl_sub_types_refused_at_load(tmp_path: Path) -> None:
+    """`SourceEventSourceDecl.sub_types` is removed: an events source carrying
+    it fails at load as an unknown key."""
+    with pytest.raises(
+        ConfigError,
+        match=r"source\.events\.sources\.0\.sub_types\s+Extra inputs are not permitted",
+    ):
+        _load_source(
+            tmp_path,
+            {
+                "events": {
+                    "name": "versions",
+                    "sources": [
+                        {
+                            "membership": {"kind": "trip", "property": "drivers"},
+                            "sub_types": ["standard"],
+                        }
+                    ],
+                }
+            },
+        )

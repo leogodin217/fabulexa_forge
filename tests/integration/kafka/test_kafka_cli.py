@@ -14,13 +14,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pytest
 import yaml
 from _support.sidecar_builder import identity_column, prop_column
-from _support.sidecar_builder import write_emit as _write_sidecar
 
-from exporters.streaming._helpers import _ddl
+from exporters.streaming._helpers import write_positional_emit
 from fabulexa_forge.cli import cmd_stream
 
 from ._harness import bootstrap_servers, consume, delete_topic, skip_reason
@@ -42,62 +40,27 @@ _RECORD_COLS: list[dict[str, object]] = [
     ),
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
 
 def _build_emit(tmp_path: Path, kind: str) -> Path:
     """Build a minimal emit with two records and multiple history rows."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(f"records__{kind}", _RECORD_COLS))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
-    record_rows = [
-        ("trunk", "r001", 1 * _DAY, True, None, 2 * _DAY, 0, "active"),
-        ("trunk", "r002", 2 * _DAY, True, None, 2 * _DAY, 1, "pending"),
-    ]
-    history_rows = [
-        ("trunk", kind, "r001", "status", 1 * _DAY, "initial"),
-        ("trunk", kind, "r001", "status", 2 * _DAY, "active"),
-        ("trunk", kind, "r002", "status", 2 * _DAY, "pending"),
-    ]
-
-    for row in record_rows:
-        conn.execute(
-            f'INSERT INTO "records__{kind}" VALUES (?, ?, ?, ?, ?, ?, ?, ?)', list(row)
-        )
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            {
-                "name": f"records__{kind}",
-                "category": "records",
-                "columns": _RECORD_COLS,
-                "rows": len(record_rows),
-                "record_kind": kind,
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLS,
-                "rows": len(history_rows),
-            },
+        records={
+            kind: (
+                _RECORD_COLS,
+                [
+                    ("trunk", "r001", 1 * _DAY, True, None, 2 * _DAY, 0, "active"),
+                    ("trunk", "r002", 2 * _DAY, True, None, 2 * _DAY, 1, "pending"),
+                ],
+            )
+        },
+        history=[
+            ("trunk", kind, "r001", "status", 1 * _DAY, "initial"),
+            ("trunk", kind, "r001", "status", 2 * _DAY, "active"),
+            ("trunk", kind, "r002", "status", 2 * _DAY, "pending"),
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
     )
-    return tmp_path
 
 
 def _write_jsonl_kafka_config(config_path: Path, kind: str, topic: str) -> None:

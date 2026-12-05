@@ -17,10 +17,8 @@ mirroring CLI overrides. The streaming exporter itself is documented in
 [`config/models.py`](../../src/fabulexa_forge/config/models.py) (`ClockConfig`, the
 optional `StreamConfig.clock` block), the clock wiring in
 [`driver.py`](../../src/fabulexa_forge/exporters/streaming/driver.py) (`stream_export`),
-the per-line-flush paths in
-[`jsonl.py`](../../src/fabulexa_forge/exporters/streaming/jsonl.py) /
-[`debezium.py`](../../src/fabulexa_forge/exporters/streaming/debezium.py)
-(`write_jsonl_stream` / `write_debezium_stream`, the `paced` parameter), and the clock
+the per-line-flush path in the same module
+(`write_line_stream`, the `paced` parameter), and the clock
 flags + flag-level usage checks in
 [`cli.py`](../../src/fabulexa_forge/cli.py) (`cmd_stream`).
 Tests:
@@ -179,7 +177,7 @@ The exact messages are the contract of the raising sites; the tests in
   default would invent a policy the author did not state (Principle #7).
 - **`ClockSpeedUnresolvable` is a direct `ExporterError` child, not an `ExportError`.**
   Clock resolution runs no engine and reads no config, so it is placed exactly as
-  `InitRequiresRecordRoles` — a sibling of `ConfigError` / `ExportError` /
+  `StreamInitNothingToStream` — a sibling of `ConfigError` / `ExportError` /
   `ExportRuntimeError` / `RebaseError` / `IncrementalError`. A single clock-resolution
   error needs no `ClockError` base class (Principle #8); the existing
   `(ReaderError, ExporterError)` funnel reports it as exit 1, mirroring the `Rebase*`

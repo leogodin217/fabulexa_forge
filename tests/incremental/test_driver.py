@@ -10,17 +10,21 @@ from typing import Literal
 
 import duckdb
 import pytest
+from _support.emit_rows import history_row, structural_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
-    identity_column,
+    OriginDecl,
+    TypeDecl,
     key_space,
     partition_key,
+    prop_column,
     write_emit,
 )
 
-from exporters.base._base_fixtures import DAY_NS as _BASE_DAY_NS
-from exporters.base._base_fixtures import build_base_test_emit
-from exporters.source._source_fixtures import (
+from exporters.base._base_emits import DAY_NS as _BASE_DAY_NS
+from exporters.base._base_emits import build_base_test_emit
+from exporters.source._source_emits import (
+    MEMBERS_PROPERTY,
     build_day_scale_source_emit,
     build_source_test_emit,
     build_windowed_source_test_emit,
@@ -58,36 +62,47 @@ from fabulexa_forge.writers.relation import WrittenRelation
 # Emit + config builders
 # ---------------------------------------------------------------------------
 
-_RECORDS_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT", "history_tracked": False},
-    {"name": "active", "type": "BOOLEAN", "history_tracked": False},
-    {"name": "deactivated_at", "type": "BIGINT", "history_tracked": False},
-    {"name": "last_mutation_sim_time", "type": "BIGINT", "history_tracked": False},
-    identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__name",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-]
+_LISTED = OriginDecl("listed", "listed")
 
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+_ENTITY = TypeDecl(
+    name="entity",
+    role="dimension",
+    origins=(_LISTED,),
+    properties=(
+        prop_column(
+            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
+    ),
+)
+
+
+def _trunk(slice_at: int) -> tuple[dict[str, object], ...]:
+    """The single trunk branch, sliced at `slice_at`."""
+    return (
+        {"fork_path": "trunk", "parent": None, "slice_at": slice_at, "replication": ""},
+    )
+
+
+def _entity_row(
+    record_id: str, record_index: int, mutation_time: int, name: str
+) -> dict[str, object]:
+    """One listed `entity` row created and last mutated at `mutation_time`."""
+    return {
+        **structural_row(
+            record_id, record_index, mutation_time, mutation_time, "listed", None
+        ),
+        "prop__name": name,
+    }
+
 
 _PERIOD_NS = 100  # small period for sim-time regime tests
 
 
 def _build_emit(tmp_path: Path, slice_at: int = 300) -> Path:
     """Build a minimal test emit with entities at sim_times 10, 110, 210.
+
+    `entity` is a listed-origin dimension type. e001's `state` history rows
+    stay as before: they name no records column (the builder accepts them).
 
     Args:
         tmp_path: Directory for the emit artifacts.
@@ -98,59 +113,26 @@ def _build_emit(tmp_path: Path, slice_at: int = 300) -> Path:
     """
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
-    db_path = emit_dir / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _RECORDS_COLUMNS)
-    conn.execute(f'CREATE TABLE "records__entity" ({col_ddl})')
-
-    for record_index, (entity_id, name, mutation_time) in enumerate(
-        [
-            ("e001", "Alice", 10),
-            ("e002", "Bob", 110),
-            ("e003", "Carol", 210),
-        ]
-    ):
-        conn.execute(
-            'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-            [
-                "trunk",
-                entity_id,
-                mutation_time,
-                True,
-                mutation_time,
-                record_index,
-                name,
-            ],
-        )
-
-    hist_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _HISTORY_COLUMNS)
-    conn.execute(f'CREATE TABLE "history" ({hist_ddl})')
-    for sim_time, val in [(10, "alpha"), (110, "beta"), (210, "gamma")]:
-        conn.execute(
-            'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-            ["trunk", "entity", "e001", "state", sim_time, val],
-        )
-    conn.close()
-
     write_emit(
         emit_dir,
-        tables=[
-            {
-                "name": "records__entity",
-                "category": "records",
-                "columns": _RECORDS_COLUMNS,
-                "rows": 3,
-                "record_kind": "entity",
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLUMNS,
-                "rows": 3,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": slice_at}],
+        types=(_ENTITY,),
+        rows={
+            "records__entity": [
+                _entity_row(entity_id, record_index, mutation_time, name)
+                for record_index, (entity_id, name, mutation_time) in enumerate(
+                    [
+                        ("e001", "Alice", 10),
+                        ("e002", "Bob", 110),
+                        ("e003", "Carol", 210),
+                    ]
+                )
+            ],
+            "history": [
+                history_row("entity", "e001", "state", sim_time, value)
+                for sim_time, value in [(10, "alpha"), (110, "beta"), (210, "gamma")]
+            ],
+        },
+        branches=_trunk(slice_at),
     )
     return emit_dir
 
@@ -826,36 +808,19 @@ def test_duckdb_empty_window_is_emitted(tmp_path: Path) -> None:
     # Let's create an emit where window 1 is empty
     emit_dir = tmp_path / "emit_empty_window"
     emit_dir.mkdir()
-    db_path = emit_dir / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _RECORDS_COLUMNS)
-    conn.execute(f'CREATE TABLE "records__entity" ({col_ddl})')
     # entity at sim_time=10 (in window 0: ns=[0,100))
     # no entity in window 1 (ns=[100,200))
     # entity at sim_time=210 (in window 2: ns=[200,300))
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "e001", 10, True, 10, 0, "Alice"],
-    )
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "e002", 210, True, 210, 1, "Carol"],
-    )
-    conn.close()
-
     write_emit(
         emit_dir,
-        tables=[
-            {
-                "name": "records__entity",
-                "category": "records",
-                "columns": _RECORDS_COLUMNS,
-                "rows": 2,
-                "record_kind": "entity",
-            }
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 300}],
+        types=(_ENTITY,),
+        rows={
+            "records__entity": [
+                _entity_row("e001", 0, 10, "Alice"),
+                _entity_row("e002", 1, 210, "Carol"),
+            ]
+        },
+        branches=_trunk(300),
     )
 
     config = _simple_config()
@@ -1542,7 +1507,7 @@ def test_source_mode_export_window_explicit_range_dispatches_to_source_engine(
                 {"name": "location", "kind": "location"},
                 {
                     "name": "visit_team",
-                    "membership": {"kind": "visit", "property": "team"},
+                    "membership": {"kind": "visit", "property": MEMBERS_PROPERTY},
                 },
             ]
         }
@@ -1649,7 +1614,9 @@ def test_source_mode_events_where_narrowed_windowed_ids_match_full_export(
         source={
             "events": {
                 "name": "audit_log",
-                "sources": [{"kind": "order", "where": {"amount": ["100.0", "300.0"]}}],
+                "sources": [
+                    {"kind": "order", "where": {"prop__amount": ["100.0", "300.0"]}}
+                ],
             }
         }
     )
@@ -1801,16 +1768,12 @@ def test_base_mode_config_no_longer_reaches_dimensional_branch(tmp_path: Path) -
 # constraints across windows, and a falsifying window's atomic rollback.
 # ---------------------------------------------------------------------------
 
-_KEYED_PATIENT_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "BIGINT"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-]
+_KEYED_PATIENT = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=(_LISTED,),
+    presentation_id_type="BIGINT",
+)
 
 #: A flat kind's key claim: unique within the branch — a plain
 #: record_index-class declaration (mirrors the phase-3 demo's `patient`).
@@ -1839,44 +1802,28 @@ def _build_keyed_base_emit(
     """
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _KEYED_PATIENT_COLUMNS)
-    conn.execute(f'CREATE TABLE "records__patient" ({col_ddl})')
-    for record_index, (record_id, presentation_id, created_sim_time) in enumerate(rows):
-        conn.execute(
-            'INSERT INTO "records__patient" VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
-            [
-                "trunk",
-                record_id,
-                presentation_id,
-                created_sim_time,
-                True,
-                created_sim_time,
-                record_index,
-            ],
-        )
-    history_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _HISTORY_COLUMNS)
-    conn.execute(f'CREATE TABLE "history" ({history_ddl})')
-    conn.close()
-
     write_emit(
         emit_dir,
-        tables=[
-            {
-                "name": "records__patient",
-                "category": "records",
-                "record_kind": "patient",
-                "columns": _KEYED_PATIENT_COLUMNS,
-                "rows": len(rows),
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLUMNS,
-                "rows": 0,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": slice_at}],
+        types=(_KEYED_PATIENT,),
+        rows={
+            "records__patient": [
+                {
+                    **structural_row(
+                        record_id,
+                        record_index,
+                        created_sim_time,
+                        created_sim_time,
+                        "listed",
+                        None,
+                    ),
+                    "presentation_id": presentation_id,
+                }
+                for record_index, (record_id, presentation_id, created_sim_time) in (
+                    enumerate(rows)
+                )
+            ]
+        },
+        branches=_trunk(slice_at),
         extra={"presentation_keys": {"patient": _KEYED_PATIENT_PRESENTATION_KEYS}},
     )
     return emit_dir

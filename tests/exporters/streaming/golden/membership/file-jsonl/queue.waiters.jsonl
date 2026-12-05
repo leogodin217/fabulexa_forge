@@ -1,0 +1,6 @@
+{"seq":3,"op":"join","ts":"2024-01-01T00:00:20+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"2"}}
+{"seq":4,"op":"join","ts":"2024-01-01T00:00:20+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"2"}}
+{"seq":7,"op":"leave","ts":"2024-01-01T00:00:30+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"2"}}
+{"seq":9,"op":"leave","ts":"2024-01-01T00:00:40+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"2"}}
+{"seq":10,"op":"join","ts":"2024-01-01T00:00:50+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"1"}}
+{"seq":13,"op":"leave","ts":"2024-01-01T00:01:00+00:00","kind":"engine__queue","key":{"record_id":"q1"},"after":{"record_id":"q1","priority":"1"}}

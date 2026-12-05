@@ -2,10 +2,10 @@
 
 `build_snapshot` composes the state-at fold (record populations) and the
 membership-state-at fold (membership populations) at horizon `at_sim_time +
-1`, restricted to the head's selection, and stamps each table with the
-sub_type / owner_sub_type discriminator plus `_ts` wallclock siblings when
-the head's anchor resolves. `PlaybackPosition` composes a snapshot with the
-tail of the event stream — the consistency algebra's two halves.
+1`, restricted to the head's selection, and appends `_ts` wallclock
+siblings when the head's anchor resolves. `PlaybackPosition` composes a
+snapshot with the tail of the event stream — the consistency algebra's two
+halves.
 
 Layer-direction invariant: imports the reader, the derivations state-at
 folds, `fabulexa_forge.anchor`, `fabulexa_forge.playback.*`, and stdlib.
@@ -23,7 +23,6 @@ from fabulexa_forge.derivations.membership_state_at import (
 from fabulexa_forge.derivations.state_at import STATE_AT_COLUMNS, build_state_at_sql
 from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.events import PlaybackEvent, iter_playback_events
-from fabulexa_forge.playback.stamp import spine_discriminator_index
 
 if TYPE_CHECKING:
     import pyarrow
@@ -69,31 +68,6 @@ def _find_resolved_membership(
     raise PlaybackError(
         f"membership {owner_kind!r}.{property_name!r} is not in the head's selection"
     )
-
-
-def _append_stamp_column(
-    table: "pyarrow.Table",
-    column_name: str,
-    discriminator_index: dict[str, str | None],
-) -> "pyarrow.Table":
-    """Append a verbatim sub_type / owner_sub_type stamp column, keyed by
-    each row's record_id.
-
-    Args:
-        table: The state-at fold's materialized table (carries record_id).
-        column_name: 'sub_type' or 'owner_sub_type'.
-        discriminator_index: record_id -> verbatim discriminator value, from
-            spine_discriminator_index (empty when not subtyped / undeclared,
-            so every row stamps None uniformly).
-
-    Returns:
-        table with column_name appended.
-    """
-    import pyarrow as pa
-
-    record_ids = table.column("record_id").to_pylist()
-    stamp_values = [discriminator_index.get(str(rid)) for rid in record_ids]
-    return table.append_column(column_name, pa.array(stamp_values, type=pa.string()))
 
 
 def _append_ts_siblings(
@@ -168,24 +142,23 @@ def _build_record_state_table(
         at_sim_time: The inclusive snapshot position T.
 
     Returns:
-        The composed state-at fold's canonical relation, plus sub_type, plus
-        _ts siblings when anchor resolves.
+        The composed state-at fold's canonical relation, plus _ts siblings
+        when anchor resolves.
     """
     sidecar = emit.sidecar
     kind = resolved_record.kind
     horizon_ns = at_sim_time + 1
 
     sql = build_state_at_sql(
-        sidecar, fork_path, kind, frozenset(resolved_record.properties), horizon_ns
+        sidecar,
+        fork_path,
+        kind,
+        frozenset(resolved_record.properties),
+        horizon_ns,
+        ordered=True,
     )
     table = emit.query_arrow(sql, ())
     table = _drop_unpublished_presentation_id(table, resolved_record.identity)
-
-    is_subtyped = bool(sidecar.subtype_values(kind))
-    discriminator_index = spine_discriminator_index(
-        emit, fork_path, kind, is_subtyped, resolved_record.discriminator_declared
-    )
-    table = _append_stamp_column(table, "sub_type", discriminator_index)
     table = _append_ts_siblings(table, anchor, _RECORD_TS_COLUMNS)
     return table
 
@@ -208,7 +181,7 @@ def _build_membership_state_table(
 
     Returns:
         The composed membership-state-at fold's canonical relation, plus
-        owner_sub_type, plus joined_sim_time_ts when anchor resolves.
+        joined_sim_time_ts when anchor resolves.
     """
     sidecar = emit.sidecar
     owner_kind = resolved_membership.owner_kind
@@ -223,16 +196,6 @@ def _build_membership_state_table(
         horizon_ns,
     )
     table = emit.query_arrow(sql, ())
-
-    is_owner_subtyped = bool(sidecar.subtype_values(owner_kind))
-    discriminator_index = spine_discriminator_index(
-        emit,
-        fork_path,
-        owner_kind,
-        is_owner_subtyped,
-        resolved_membership.owner_discriminator_declared,
-    )
-    table = _append_stamp_column(table, "owner_sub_type", discriminator_index)
     table = _append_ts_siblings(table, anchor, _MEMBERSHIP_TS_COLUMNS)
     return table
 
@@ -266,15 +229,13 @@ class PlaybackSnapshot:
 
         Columns: STATE_AT_COLUMNS (record_id; created_sim_time; active;
         deactivated_at), the fold's own presentation_id column when the kind
-        carries one and the resolved selection publishes it, a sub_type
-        stamp (the spine discriminator verbatim, undeclared values
-        included; NULL when the kind is not sub-typed, the cell is NULL, or
-        the discriminator column is undeclared), one prop__<p> per selected
+        carries one and the resolved selection publishes it, one prop__<p>
+        per selected
         property, and — when the head's anchor resolves — a <name>_ts
         sibling per raw-ns lifecycle column. Typed at zero rows. Column
         order is contract (§ Snapshot): the fold's canonical relation
-        verbatim — properties in sidecar declaration order — then sub_type,
-        then the _ts siblings in raw-column order.
+        verbatim — properties in sidecar declaration order — then the _ts
+        siblings in raw-column order.
 
         Args:
             kind: A kind named by the head's selection.
@@ -306,14 +267,10 @@ class PlaybackSnapshot:
         Columns: MEMBERSHIP_STATE_AT_COLUMNS (record_id — the owner;
         joined_sim_time; each selected field's column shape — scalar
         elem__<f> or the reference member__<f>__kind / member__<f>__id
-        pair), an owner_sub_type
-        stamp (verbatim; NULL when the owner kind is not sub-typed, the owner
-        row is an orphan, its discriminator cell is NULL, or the
-        discriminator column is undeclared), and — when the
-        anchor resolves — joined_sim_time_ts. left_sim_time is never present.
-        Typed at zero rows. Column order is contract (§ Snapshot): the
-        fold's canonical relation verbatim — fields in sidecar
-        element-schema order — then owner_sub_type, then joined_sim_time_ts.
+        pair), and — when the anchor resolves — joined_sim_time_ts.
+        left_sim_time is never present. Typed at zero rows. Column order is
+        contract (§ Snapshot): the fold's canonical relation verbatim —
+        fields in sidecar element-schema order — then joined_sim_time_ts.
 
         Args:
             owner_kind: The owner kind of a selected membership table.

@@ -1,8 +1,8 @@
 """`shift_sim_time`: rewrite sampled history events' sim_time -- skew,
 collide, or reorder.
 
-See `docs/architecture/pending/corrupter-history-sequence-operations.md`
-§ What each operation does, § The impact rule (normative) for the offset /
+See `docs/architecture/corrupters.md` § What freeze_series, drop_events, and
+shift_sim_time do, § Family-C's impact rule: mirroring C6 for the offset /
 collide / swap semantics, the family no-mutation rule, the chained-swap skip
 rule, and the anchor-participant impact rule this handler implements.
 """

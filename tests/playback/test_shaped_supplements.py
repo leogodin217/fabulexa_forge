@@ -11,7 +11,7 @@ drive the `tables()` and `state()` cases; the membership-grain `mem_widget_parts
 table is windowed-grain-rejected under `window()` (§ `_shaped_fixtures`), so the
 `window()` cases use `windowable_dimensional_shape_config` instead (no
 membership table, every declared class windowable). Horizon-economy cases
-reuse the dimensional engine's own unobserved-value fixture
+reuse the dimensional engine's own outside-domain-value fixture
 (`exporters.dimensional.test_selection`'s `_build_selection_emit` /
 `_selection_config`) rather than duplicating that scaffolding here.
 """
@@ -25,6 +25,7 @@ from _support.notices import RecordingNoticeSink, discard_notice_sink
 from pydantic import ValidationError
 
 from exporters.dimensional.test_selection import (
+    _OUTSIDE_DOMAIN,
     _build_selection_emit,
     _selection_config,
 )
@@ -277,9 +278,10 @@ def test_supplement_only_state_emits_no_notices(tmp_path: "Path") -> None:
 
 
 def test_mixed_selection_emits_dimensional_part_notices_only(tmp_path: "Path") -> None:
-    """`dim_gadget` filters on an unobserved value (one notice per compile,
-    § test_selection); mixing it with a supplement still delivers exactly
-    that one notice, not two and not zero."""
+    """`dim_gadget` filters on a value outside its declared domain (one
+    'predicate-value-outside-domain' notice per compile, § test_selection);
+    mixing it with a supplement still delivers exactly that one notice, not
+    two and not zero."""
     emit_dir = _build_selection_emit(tmp_path)
     config = ExportConfig(mode="dimensional", dimensional=_selection_config())
     sink = RecordingNoticeSink()
@@ -287,7 +289,7 @@ def test_mixed_selection_emits_dimensional_part_notices_only(tmp_path: "Path") -
         head = _open_head(emit, config, _one_supplement(), sink)
         before = len(sink.notices)
         head.window(0, 100, tables={"region_code", "dim_gadget"})
-    assert len(sink.notices) - before == 1
+    assert [n.code for n in sink.notices[before:]] == [_OUTSIDE_DOMAIN]
 
 
 # ---------------------------------------------------------------------------

@@ -30,7 +30,7 @@ sub-directory rather than living flat alongside the dimensional recipes:
   authoring guidance in [`.claude/skills/corrupt-config/SKILL.md`](../../.claude/skills/corrupt-config/SKILL.md).
 
 All four families share the same `config.yaml` + `expect.yaml` folder shape.
-Dimensional, source, and streaming share one fixture emit (below); the corrupter
+Dimensional, source, base and streaming share one fixture emit (below); the corrupter
 family runs against its own, richer fixture — see § Running a recipe and § The recipe
 world.
 
@@ -90,7 +90,7 @@ container, so all four corpora nest under one tree.
 
 ## Running a recipe
 
-First build the recipe fixture emit (one-time); the dimensional, source, and
+First build the recipe fixture emit (one-time); the dimensional, source, base and
 streaming families all run against it:
 
 ```bash
@@ -176,34 +176,61 @@ checks should union to the same impact codes the manifest declares (minus the
 
 ## The recipe world (fixture contents)
 
-Dimensional, source, and streaming recipes run against the same small deterministic
-emit. Everything in the fixture is hand-traceable:
+Dimensional, source, base and streaming recipes run against the same small
+deterministic emit ([`tests/recipes/_recipe_fixture.py`](../../tests/recipes/_recipe_fixture.py)).
+Its world is a ward's beds: a bed is unit-capacity supply, and a patient waits for a
+bed in the queue that serves the beds, then holds one. A unit-capacity type carries
+two engine-written collections — its **holders** (`capacity__holders`, service
+episodes) and the **waiters** of the queue that serves it (`engine__queue.waiters`,
+queueing) — so the membership recipes teach exactly what a real emit holds, and the
+two tell one story:
+
+```
+day 1   p001 Alice arrives (pending)       joins the bed queue q002 (priority 2)
+day 2   p001 admitted (active)             leaves q002, holds bed b001 (claim inpatient)
+        p002 Bob arrives (pending)         joins q002 (priority 1), still waiting at the end
+day 3   p001 discharged                    releases b001
+```
+
+Everything in the fixture is hand-traceable:
 
 | Table | Rows | Notes |
 |---|---|---|
-| `records__patient` | 2 | `p001` Alice, `p002` Bob; `prop__status` is history-tracked; `prop__name` is type-1; `prop__doctor_id` → doctor; `prop__primary_staff_id` / `prop__backup_staff_id` → staff (two edges to one kind) |
-| `records__doctor` | 1 | `d001` Dr. Carter (created at 50ns — the earliest record) |
-| `records__staff` | 2 | `s001` Nora Vega (nurse), `s002` Owen Reed (physician); `prop__staff_type` is the sub-type discriminator |
-| `records__admission` | 2 | `a001` active (create only); `a002` deactivated at 2×DAY (create then delete tombstone). Identity + lifecycle kind — the streaming `c`/`d` source |
-| `history` | 4 | `patient.status` changes: p001 pending@1×DAY, active@2×DAY, discharged@3×DAY; p002 pending@2×DAY |
-| `membership__patient__visits` | 1 | p001 in a morning slot with doctor d001; open interval (`left_sim_time` NULL) |
-| `records__queue` | 1 | `q001` Triage — owns the `waiters` collection (the membership-events owner) |
-| `membership__queue__waiters` | 2 | waiters on `q001`: p001 priority 2 (joined 1×DAY, left 2×DAY — closed); p002 priority 1 (joined 2×DAY, open). Element fields `elem__priority` + `member__patient__*` |
-| `records__team` | 2 | `t001` Alpha (surgical), `t002` Bravo (nursing); `prop__team_type` is the sub-type discriminator. The only kind with **two** history-tracked properties — `prop__status` and `prop__shift` — so a stream's change scope (`only` / `ignore`) has more than one audited property to narrow. Owns the `members` collection |
-| `membership__team__members` | 2 | one interval per owner: `t001` holds s002 as "lead" (joined 1×DAY, open); `t002` holds s001 as "float" (joined 2×DAY, left 3×DAY — closed). Element fields `elem__role` + `member__staff__*`. The owner kind is sub-typed and has two records, so a membership stream's owner `sub_types` and owner `where` each select a proper subset |
+| `records__bed` | 2 | `b001` ward north, `b002` ward south (`prop__ward` constant), both created at 50 ns. Unit capacity, one unit each, served by queue `q002`; `capacity__allocated` and `capacity__retiring` are `slice_only` (absent from base output and every truncated sidecar) |
+| `records__engine__queue` | 2 | the engine kind: `q001` serves `team`, `q002` serves `bed`, both created at 50 ns |
+| `records__patient` | 2 | `p001` Alice, `p002` Bob; `prop__status` history-tracked; `prop__name` and `prop__dob` type-1; `prop__doctor_id` → doctor; `prop__primary_staff_id` / `prop__backup_staff_id` → staff (two edges to one kind). No capacity: a patient is a member, never an owner |
+| `records__doctor` | 1 | `d001`, type-1 |
+| `records__staff` | 2 | `s001` nurse, `s002` physician — `prop__staff_type` a plain column a `source.filter` can split the kind on |
+| `records__admission` | 2 | `a001` active (create only); `a002` deactivated at 2×DAY (create then delete) — the streaming `c` / `d` source |
+| `records__team` | 2 | `t001` Alpha (surgical), `t002` Bravo (nursing); the only kind with **two** history-tracked properties, `prop__status` and `prop__shift`, which change at different instants. Unit capacity, served by queue `q001` |
+| `membership__bed__capacity__holders` | 1 | `b001` held by `p001`, claim `inpatient`, joined 2×DAY, left 3×DAY, `join_index` 0. `b002` is never held |
+| `membership__engine__queue__waiters` | 2 | owner `q002`: `p001` priority `2`, joined 1×DAY, left 2×DAY, `join_index` 0; `p002` priority `1`, joined 2×DAY, open, `join_index` 1. The join of `p002` and the leave of `p001` coincide at 2×DAY (the join-before-leave order case) |
+| `membership__team__capacity__holders` | 2 | `t001` holds `s002` with claim `lead` (open); `t002` holds `s001` with claim `float` (closed at 3×DAY) |
+| `history` | 18 | `patient.status`: p001 pending@1×DAY, active@2×DAY, discharged@3×DAY; p002 pending@2×DAY. `team.status`: t001 forming@1×DAY, active@2×DAY; t002 forming@2×DAY. `team.shift`: t001 day@1×DAY, night@3×DAY; t002 day@2×DAY. Plus the creation seeds of each unit-capacity record's `capacity__units` and `capacity__queue` (b001, b002 at 50 ns; t001 at 1×DAY, t002 at 2×DAY) |
 
-Patient `prop__primary_staff_id` / `prop__backup_staff_id`: `p001` → primary `s001`,
-backup `s002`; `p002` → primary `s002`, backup NULL.
+Every collection's member pair is `member__subject__kind` / `member__subject__id` —
+the engine's own element field name — with `elem__claim` on the holders and
+`elem__priority` on the waiters, so a recipe's `member_field: subject` or `rename` key
+works as written on a real emit. The fixture declares only the element fields the
+recipes read. Patient `prop__primary_staff_id` / `prop__backup_staff_id`: `p001` →
+primary `s001`, backup `s002`; `p002` → primary `s002`, backup NULL.
+
+Engine kind names leave an export through `rename` and `kind_labels` (`bed_waits`,
+`bed_queue`, `queues`), except in `mode: base`, which is kind-shaped by definition: its
+table for the engine kind is `engine__queue`, self key `engine__queue_key`.
 
 Sidecar extras:
 
 - `runtime`: `timezone=UTC`, `start_datetime=2024-01-01T00:00:00+00:00`
-- `pinned_ids`: `{patient: {alice: p001}}`
-- `enum_domains`: `{patient: {status: [active, discharged, pending]}, staff: {staff_type: [nurse, physician]}}`
-- `record_roles`: `{patient: dimension, doctor: dimension, staff: {nurse: dimension, physician: dimension}, admission: fact, queue: dimension}` — `staff` is sub-typed because its `staff_type` discriminator domain (above) is non-empty (sub-typing follows the `<kind>_type` domain, not the record_roles shape), so a stream's `sub_types` may scope it and its `route_table` leaf is the `prop__staff_type` discriminator value
+- `pinned_ids`: `{patient: {alice: p001}}`; the trunk is sliced at 3×DAY (the tape's end)
+- `enum_domains`: `{patient: {status: [active, discharged, pending]}, team: {status: [active, forming], shift: [day, night]}, engine__queue: {serves: [bed, team]}}`
 
 Time constants are nanosecond offsets from the anchor `2024-01-01T00:00:00Z`:
-`1×DAY` = 2024-01-02, `2×DAY` = 2024-01-03, `3×DAY` = 2024-01-04.
+`1×DAY` = 2024-01-02, `2×DAY` = 2024-01-03, `3×DAY` = 2024-01-04. Under a day cadence
+the windowed export's cutoffs fall at the ends of days 0 to 3, so each sees a
+membership transition: nothing at the end of day 0; `p001` waiting at the end of
+day 1; `p001`'s wait closed, `p002` waiting and `b001` held at the end of day 2; the
+stay closed and `p002` still waiting at the end of day 3.
 
 **Corrupter recipes run against a different fixture** —
 `build_history_series` (`tests/reader/_fixtures_build.py`), not the
@@ -264,7 +291,7 @@ streams:
 The declared stream-key set must equal the set of emitted `<topic>.jsonl` stems (file
 sink), including any topic that emits zero events. The topic is the declared stream's
 `name`, verbatim — one `<name>.jsonl` per declared stream (see the Declared-streams
-recipes for naming, combining, and sub-type scoping).
+recipes for naming).
 
 `format: debezium` runs the recipe through the Debezium renderer (`--fmt debezium`); the
 config must then carry a `debezium` block and resolve an anchor. The output is still one
@@ -325,16 +352,16 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 |---|---|
 | [`fact-from-history`](../../examples/recipes/fact-from-history/config.yaml) | Fact table from a `history_point` grain — one row per status-change event in the `history` table |
 | [`fact-from-history-interval`](../../examples/recipes/fact-from-history-interval/config.yaml) | Fact table from a `history_interval` grain — one row per state-occupancy interval; the virtual `lead_sim_time` interval end is `NULL` on a series' last (open) interval |
-| [`fact-from-membership`](../../examples/recipes/fact-from-membership/config.yaml) | Fact table from a `membership` grain — one row per membership binding; projects `record_id`, `joined_sim_time`, and `elem__*` slot columns |
+| [`fact-from-membership`](../../examples/recipes/fact-from-membership/config.yaml) | Fact table from a `membership` grain — one row per interval of the beds' engine-written holders (`bed.capacity__holders`: `fact_bed_stay`), keyed on the contract's membership row key `(owner, join_index)`; projects the owner, the member, the interval's two instants and an `elem__` field |
 
 **Foreign keys & lookups**
 
 | Recipe | What it teaches |
 |---|---|
 | [`dim-with-fk-reference`](../../examples/recipes/dim-with-fk-reference/config.yaml) | FK reference resolution: denormalize a related record's identity onto a dimension row via the labeled `references` edge (`via: reference`) |
-| [`fact-fk-via-membership`](../../examples/recipes/fact-fk-via-membership/config.yaml) | FK resolved through a membership edge (`via: membership`) — denormalize the linked member onto the owner row |
+| [`fact-fk-via-membership`](../../examples/recipes/fact-fk-via-membership/config.yaml) | FK resolved through a membership edge (`via: membership`) — denormalize the linked member onto the owner row (`dim_bed.stay_patient_fk`); the edge resolves every binding the owner ever had, so a bed held several times fans out unless a `where` narrows the bindings — it answers who stayed, not who holds a bed now |
 | [`fk-ambiguous-path-hint`](../../examples/recipes/fk-ambiguous-path-hint/config.yaml) | `path` hint that disambiguates a reference FK when multiple edges reach the same target kind |
-| [`fact-identity-via-thin-dim`](../../examples/recipes/fact-identity-via-thin-dim/config.yaml) | A `keys:` election renders only through fk edges and dim key columns — a plain `from:` on a member/reference column stays the raw record_id — so a fact population's elected identity reaches other facts through a thin records-grain dim every fact FKs into |
+| [`fact-identity-via-thin-dim`](../../examples/recipes/fact-identity-via-thin-dim/config.yaml) | A `keys:` election renders only through fk edges and dim key columns — a plain `from:` on a member/reference column stays the raw record_id — so a fact population's elected identity reaches other facts through a thin records-grain dim every fact FKs into; the wait fact over `engine__queue.waiters` keys on the row key `[queue_id, join_index]`, valid when a patient re-queues |
 | [`lookup-reference-property`](../../examples/recipes/lookup-reference-property/config.yaml) | `lookup` column: denormalize a related record's type-1 attribute *value* inline (the FK recipe carries the id; this carries the value) |
 
 **Derived columns**
@@ -377,8 +404,7 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | Recipe | What it teaches |
 |---|---|
 | [`source/source-state-tables`](../../examples/recipes/source/source-state-tables/config.yaml) | A `tables` entry with a `kind` address declares the `state` render: one current row per record, unconditionally — a history-tracked kind exports its current values (one row per record, never one per change; CDC-shaped output is streaming's charter) |
-| [`source/source-subtype-split`](../../examples/recipes/source/source-subtype-split/config.yaml) | `sub_types: [...]` narrows a state table to a subset of the kind's discriminator domain — one author-named table per sub-type, each single-sub-type table's constant discriminator column dropped (table identity carries it) |
-| [`source/source-junction-from-membership`](../../examples/recipes/source/source-junction-from-membership/config.yaml) | A `tables` entry with a `membership` address declares the `junction` render: a faithful read of the interval rows (`<K>_id`, `joined_at`/`left_at`, element/member columns prefix-stripped); an open interval's `left_at` is faithfully null |
+| [`source/source-junction-from-membership`](../../examples/recipes/source/source-junction-from-membership/config.yaml) | A `tables` entry with a `membership` address declares the `junction` render: a faithful read of the interval rows (`<K>_id`, `joined_at`/`left_at`, `join_index`, element/member columns prefix-stripped); an open interval's `left_at` is faithfully null; `rename` gives the engine kind's columns domain names (`bed_waits.queue_id`), beside the two end tables the junction links |
 | [`source/source-event-log`](../../examples/recipes/source/source-event-log/config.yaml) | The `events` block declares the single polymorphic audit log: `id`/`item_type`/`item_id`/`event`/`occurred_at`/`changes`, one `create`/`update`/`destroy` row per audited change with a JSON `[old, new]` changeset — a record's deactivation is an `update` writing the soft-delete pair (`active`/`deactivated_at`), `destroy` marking only a membership leave; `id` is the log's own order, dense and `ORDER BY`-able (a payload update and a deactivation at one instant order payload-update first, which `occurred_at` alone cannot express); `item_id` never NULL |
 | [`source/source-log-only`](../../examples/recipes/source/source-log-only/config.yaml) | A `source:` section declaring only `events` (no `tables`) is a legal, complete config — the audit-stream-only extract; a membership events source audits a junction's fields (`item_type` = `<K>.<property>`, `item_id` = the owner), member references expanding to `<f>_kind`/`<f>_id` entry pairs |
 | [`source/source-columns-rename`](../../examples/recipes/source/source-columns-rename/config.yaml) | Per-table `columns` / `rename` narrow and relabel a table's projection — both keyed on source column names (`prop__<p>`, `created_sim_time`), never derived output names; the identity column always projects and is renamed by its elected surface's contract name |
@@ -394,8 +420,8 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 | Recipe | What it teaches |
 |---|---|
 | [`base/base-current-state`](../../examples/recipes/base/base-current-state/config.yaml) | A bare `mode: base` (no `base:` section) is a legal full current-state dump — one flat table per records kind, tape's-end values, no declared-table grammar and no event log |
-| [`base/base-exclude-kind`](../../examples/recipes/base/base-exclude-kind/config.yaml) | `base: {exclude: {kinds: [...]}}` drops a kind's table before export — a guard, not a filter; the declared remaining table set proves it |
-| [`base/base-rename-table`](../../examples/recipes/base/base-rename-table/config.yaml) | `base: {rename: [...]}` overrides a table's derived default output name; `table` is sidecar identity (`records__<kind>`), never the derived output name |
+| [`base/base-exclude-kind`](../../examples/recipes/base/base-exclude-kind/config.yaml) | `base: {exclude: [...]}` drops a kind's table before export — a guard, not a filter; the declared remaining table set proves it. Excluding `engine__queue` keeps `bed` and `team`'s `capacity__queue_key` into it (an excluded target keeps its key) |
+| [`base/base-rename-table`](../../examples/recipes/base/base-rename-table/config.yaml) | `base: {rename: [...]}` overrides a table's derived default output name; `table` is sidecar identity (`records__<kind>`), never the derived output name — the way an engine kind's table (`records__engine__queue` → `queues`) gets a domain name |
 | [`base/base-slice-at`](../../examples/recipes/base/base-slice-at/config.yaml) | `base: {slice_at: T}` reconstructs every table as of an inclusive point-in-time horizon instead of the tape's end — a tracked property's value as-of T, not its final value |
 | [`base/base-render-election`](../../examples/recipes/base/base-render-election/config.yaml) | `base: {render: [...]}` elects a lifecycle-instant's rendering and declares a payload VARCHAR column a date string, per table — the mode's mirror of `rename`'s per-table structure, keyed on the same pre-default column identities |
 | [`base/base-rename-descriptions`](../../examples/recipes/base/base-rename-descriptions/config.yaml) | A rename entry's `description` and `descriptions` map replace the forwarded/inherited prose in the companion README and manifest; a description-only entry is legal (it counts toward the entry's at-least-one-field rule) and renames nothing. Documentation-inert (the dataset is byte-identical) |
@@ -411,40 +437,36 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 | [`streaming/temporal-grain`](../../examples/recipes/streaming/temporal-grain/config.yaml) | `rebase.grain` election: truncate every rendered temporal value to whole seconds or minutes — realistic operational clock resolution. Shown here on `ts`; the same anchor-borne election coarsens every table mode's rendered instants, while the event set, `seq`, and the full-ns `event_sim_time` key are untouched |
 | [`streaming/clock-realtime`](../../examples/recipes/streaming/clock-realtime/config.yaml) | `clock.mode: realtime` paces delivery to a controlled real-time rate (`speed` = sim-to-real multiplier; `idle_cap_seconds` collapses long quiet gaps); pacing governs only wall-clock timing — bytes, topics, and counts are byte-identical to an unpaced run |
 
-**Declared streams (naming, combining, sub-type scoping)**
+**Declared streams (naming)**
 
 | Recipe | What it teaches |
 |---|---|
-| [`streaming/multi-sub-type-streams`](../../examples/recipes/streaming/multi-sub-type-streams/config.yaml) | A sub-typed kind splits into one topic per sub-type by declaring one stream per sub-type, each `sub_types`-scoped to one discriminator value; there is no implicit split — declaration is the mechanism |
-| [`streaming/combined-stream`](../../examples/recipes/streaming/combined-stream/config.yaml) | Several sub-types fold into one declared stream — one topic, one column list — by listing them in `sub_types`; omitting `sub_types` on a sub-typed kind combines the full discriminator domain the same way |
-| [`streaming/subtype-select`](../../examples/recipes/streaming/subtype-select/config.yaml) | Stream a subset of a sub-typed kind's sub-types: rows outside the `sub_types` scope drop before the merge (a faithful selection), `seq` numbers only emitted events, and an undeclared sub-type gets no topic — not even a declared-but-empty one |
-| [`streaming/custom-stream-name`](../../examples/recipes/streaming/custom-stream-name/config.yaml) | `name` is fully author-chosen (the topic-name rule is the only constraint) — a `cdc.`-prefixed topic is just the `name` string, verbatim; no templating mechanism |
+| [`streaming/custom-stream-name`](../../examples/recipes/streaming/custom-stream-name/config.yaml) | `name` is the author's topic, verbatim — the topic-name rule is the only constraint, so a `cdc.`-prefixed topic is just the `name` string, with no templating mechanism. One kind can feed several named streams: `cdc.nurse` and `cdc.physician` both read `staff`, each selecting its records with `where: {prop__staff_type: …}` |
 
 **Row selection, change scope, and wire naming**
 
 | Recipe | What it teaches |
 |---|---|
-| [`streaming/stream-where`](../../examples/recipes/streaming/stream-where/config.yaml) | `where` gates which records a state-changes stream carries, keyed on the subject kind's `constant`-class properties — a `tracked` key is refused at load time, because a property with different values at different instants has no single answer to "does this record satisfy the predicate?". Exclusion is whole-record (a dropped record's `c` never appears) and `seq` numbers only survivors |
+| [`streaming/stream-where`](../../examples/recipes/streaming/stream-where/config.yaml) | `where` gates which records a state-changes stream carries. Keys are base column names of the subject kind — `prop__<p>` of a `constant`-class property here (`prop__name`), or `origin`, `origin_number`, or a constant any-kind reference's `ref_kind__<p>` — the spelling source and dimensional use; a `tracked` key is refused at load time, because a property with different values at different instants has no single answer to "does this record satisfy the predicate?". Exclusion is whole-record (a dropped record's `c` never appears) and `seq` numbers only survivors |
 | [`streaming/change-scope`](../../examples/recipes/streaming/change-scope/config.yaml) | `only` / `ignore` (mutually exclusive) narrow which property changes spawn a `u` — the *change scope*, independent of `properties`, the *payload projection*. A projected-but-out-of-scope property still rides every surviving after-image at its as-of value, so its later changes never surface at all; genesis values fold into `c` either way, so scope only ever affects post-creation transitions |
 | [`streaming/stream-rename`](../../examples/recipes/streaming/stream-rename/config.yaml) | Per-stream `rename` maps a bare source property name to a different after-image output key. Keys are source identities, never output keys; the fold's internal column vocabulary never reaches the wire. Presentation-only — same event set, same order, only the keys change |
-| [`streaming/kind-vocabulary`](../../examples/recipes/streaming/kind-vocabulary/config.yaml) | The kind vocabulary at every site a kind name renders as a *value*: `kind_labels` maps engine kind → domain label for payload member-kind cells, and a per-stream `kind_label` overrides the envelope `kind` slot alone (precedence: `kind_label` > `kind_labels[subject]` > verbatim). The two knobs have different reach — they are not one knob at two scopes. Identity values, topic names, and op codes never move |
+| [`streaming/kind-vocabulary`](../../examples/recipes/streaming/kind-vocabulary/config.yaml) | An engine kind's name need never reach the wire. `kind_labels` relabels a kind wherever its name renders as a *value* — the envelope `kind` and the member-kind cell (`subject_kind`) — and a per-stream `kind_label` overrides the envelope of its own stream alone (precedence: `kind_label` > `kind_labels[kind]` > verbatim). Two streams over the bed queue's waiters show both: `bed_waits` carries `bed_queue`, `admissions_desk` carries `admissions`, and both carry `subject_kind: inpatient`. Identity values, topic names, and op codes never move |
 
 **Membership-events (membership intervals → topics)**
 
 | Recipe | What it teaches |
 |---|---|
-| [`streaming/membership-events`](../../examples/recipes/streaming/membership-events/config.yaml) | `content: membership-events` streams a collection property's `membership__<owner>__<property>` intervals as an append-only log: each interval unpivots to a `join` (always) and a `leave` (only when the element left — an open interval emits a `join` only). Both carry a full after-image; the owner's identity is the message key; `fields` names bare element-schema fields (`priority` → `elem__priority`; a reference `patient` → `member__patient__kind`/`__id`) |
-| [`streaming/membership-identity-only`](../../examples/recipes/streaming/membership-identity-only/config.yaml) | `fields: []` carries owner identity only — the pure join/leave presence signal, no element columns; the membership analog of a state-changes `properties: []` declaration |
-| [`streaming/multi-membership-streams`](../../examples/recipes/streaming/multi-membership-streams/config.yaml) | Several membership tables in one run, each under its own author-chosen `name` (independent of the owner/property identity it feeds from); a single global `seq` orders events across all streamed relations |
-| [`streaming/membership-owner-sub-types`](../../examples/recipes/streaming/membership-owner-sub-types/config.yaml) | `sub_types` on a membership stream scopes the **owner** population, not the member's — resolved per interval through the parent lookup, and legal only when the owner kind is itself sub-typed. A dropped owner takes its whole interval (join *and* leave) with it; the wire `kind` and message key are the owner's, so owner scoping is consistent with what the stream is keyed by |
-| [`streaming/membership-owner-where`](../../examples/recipes/streaming/membership-owner-where/config.yaml) | `where` on a membership stream reads the **owner** kind's `constant`-class properties through the same parent lookup — element fields are not predicate-addressable at all (a key naming one is read as an owner property and fails the constant-class gate). Drop granularity is the whole interval |
+| [`streaming/membership-events`](../../examples/recipes/streaming/membership-events/config.yaml) | The waiting line as an append-only join/leave log: `content: membership-events` streams a collection — here the waiters of the queue that serves the ward's beds (`engine__queue.waiters`) — from its membership intervals, not from history. Each interval unpivots to a `join` (always) and a `leave` (only when the member left — an open interval emits a `join` only); both carry a full after-image, and the owner queue's identity is the message key. `fields` names bare element fields: a reference `subject` expands to the member pair `subject_kind` / `subject_id`, a scalar `priority` ships as `priority`. At the instant `p002` joins, `p001`'s leave follows the join |
+| [`streaming/membership-identity-only`](../../examples/recipes/streaming/membership-identity-only/config.yaml) | `fields: []` carries owner identity only — the pure presence signal: which bed was taken or freed, and when (`bed.capacity__holders` as `bed_occupancy`). The membership analog of a state-changes `properties: []` declaration |
+| [`streaming/multi-membership-streams`](../../examples/recipes/streaming/multi-membership-streams/config.yaml) | One patient's journey across two topics under one global `seq`: `bed_waits` (the queue's waiters) and `bed_stays` (the beds' holders), each under its own author-chosen `name`. Merging the topics by `seq` recovers the true order — wait, then stay; at one instant every join precedes every leave, and two streams' joins order by stream name |
+| [`streaming/membership-owner-where`](../../examples/recipes/streaming/membership-owner-where/config.yaml) | `where` on a membership stream reads the **owner** kind's creation-constant columns through the parent lookup — here a bed's `prop__ward` — and element fields are never predicate keys. An interval goes whole to the topic whose predicate its owner satisfies: `north_ward_beds` carries `b001`'s stay, and `south_ward_beds` is a declared-but-empty topic, since no south bed is ever held |
 
 **Debezium format (`--fmt debezium`)**
 
 | Recipe | What it teaches |
 |---|---|
 | [`streaming/debezium-state-changes`](../../examples/recipes/streaming/debezium-state-changes/config.yaml) | The state-changes stream as Debezium value messages: the self-describing `{schema, payload}` envelope, the upsert-log `op→before/after` mapping (`c`/`u` carry `before: null`, `d` carries the key-only `before: {record_id}` with `after: null`), the author-set `source` masquerade (`connector`/`name`/`db`/`schema`/`version`) plus derived `lsn`/`table`/`ts_ms`, and the anchor-derived epoch-millisecond `ts_ms` (Debezium requires a resolved anchor) |
-| [`streaming/debezium-membership-events`](../../examples/recipes/streaming/debezium-membership-events/config.yaml) | Membership-events as Debezium: the append-only event log renders insert-only (every join *and* leave is envelope `op: c`, `before: null`, `after` never null — no `d`, no tombstone), with the domain op carried as the leading `event` column of the after-image |
+| [`streaming/debezium-membership-events`](../../examples/recipes/streaming/debezium-membership-events/config.yaml) | Membership-events as Debezium: the append-only log renders insert-only (every join *and* leave is envelope `op: c`, `before: null`, `after` never null — no `d`, no tombstone), with the domain op carried as the leading `event` column of the after-image. `source.table` reports the base relation (`engine__queue__waiters`) whatever the topic is called, unless `table_identity: topic` |
 | [`streaming/debezium-table-identity`](../../examples/recipes/streaming/debezium-table-identity/config.yaml) | `debezium.table_identity` chooses what the Debezium `source.table` masquerade reports — `source_table` (the per-event `route_table` leaf) or `topic` (the declaring stream's `name`); with a stream named off its leaf the two diverge (`cdc.patient` vs `patient`). Debezium-only; the jsonl format ignores it |
 
 ### Corrupters

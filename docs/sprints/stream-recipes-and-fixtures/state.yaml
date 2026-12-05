@@ -1,0 +1,68 @@
+sprint: stream-recipes-and-fixtures
+parent_branch: base-format-15
+baseline_sha: 40ed487c8a99cd2bf175c121562f78aace34432d
+started: 2026-12-05
+current_phase: 4
+capabilities:
+  - streaming: [stream recipes over the bed world (Decision 20), Claim 36 corpus guard, streams_with_events behind --consumer's gating set (F4)]
+  - derivations-tests: [row-state-events emits conformant (Decision 22)]
+  - ledger: [in-scope recipes entries empty (328 -> 320)]
+  - real-emit-kit: [check configs, item scripts, self-tests with killed mutants, COMMANDS.md (outside the repo)]
+gates:
+  # Tiered (RULES v2 § Gates). This list is the common per-phase floor, run in
+  # pytest-randomly's shuffled order (never -p no:randomly); each phase's own gate
+  # (phases.<N>.gate) adds to it. No phase changes a shared surface (spec Decision 8),
+  # so no phase takes the full make check; the sprint-end ledger check is
+  # ~/.claude/handoffs/control2/gate make check once on the final committed tree
+  # (spec § Sprint end).
+  tests:
+    - "uv run pytest tests/exporters/streaming tests/recipes/test_stream_recipes.py -q"
+phases:
+  1:
+    status: complete
+    name: "The consumer's gating set from a per-stream existence query"
+    demo: "docs/sprints/stream-recipes-and-fixtures/demos/phase_1_stream_existence.py"
+    gate: "uv run pytest tests/exporters/streaming tests/playback tests/test_cli_mixer.py tests/test_cli_stream.py tests/recipes/test_stream_recipes.py -q  # ~1.4 min; run test_nonempty_mixer_topics_reads_no_event_rows against 40ed487's code first and record its failure"
+  2:
+    status: complete
+    name: "The seven stream recipes over the bed world"
+    demo: "docs/sprints/stream-recipes-and-fixtures/demos/phase_2_bed_world_recipes.py"
+    gate: "uv run pytest tests/recipes -q  # ~0.2 min"
+  3:
+    status: complete
+    name: "Conformant row-state-events emits"
+    demo: "docs/sprints/stream-recipes-and-fixtures/demos/phase_3_conformant_row_state_events.py"
+    gate: "uv run pytest tests/derivations -q  # ~0.7 min"
+  4:
+    status: complete
+    name: "The real-emit kit"
+    demo: "docs/sprints/stream-recipes-and-fixtures/demos/phase_4_real_emit_kit.py"
+    gate: "timeout 1800 bash /home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/selftest_outputs.sh && timeout 1800 bash /home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/selftest_runs.sh && uv run pytest tests/recipes tests/exporters/streaming -q  # ~5 min self-tests (stream_run.sh's case waits for the gate --exclusive slot) + ~1.2 min; no real emit is opened"
+    steps:
+      - kind: author
+        summary: "Kit output-side checks (spec Phase 4 table rows marked 'outputs'): the three authored configs, expected-empty.yaml, counts.py, order.py, integrity.py, profile.py, empty_topics.py, and selftest_outputs.sh with >=1 killed mutant per script on synthetic emits (recipe world; spanning fixture). Also creates the phase demo, which runs both self-tests."
+        files:
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/configs/security-logs/membership.yaml"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/configs/nhs/state-changes.yaml"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/configs/nhs/membership.yaml"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/expected-empty.yaml"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/counts.py"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/order.py"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/integrity.py"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/profile.py"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/empty_topics.py"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/selftest_outputs.sh"
+          - "docs/sprints/stream-recipes-and-fixtures/demos/phase_4_real_emit_kit.py"
+      - kind: author
+        summary: "Kit run-side (spec Phase 4 table rows marked 'runs'): lib.sh, stream_run.sh, gen_configs.sh, check_configs.py, debezium-block.yaml, seek_check.py, mixer_check.py, peaks_table.py (Decision 5), selftest_runs.sh with >=1 killed mutant per script, and COMMANDS.md in Doc 4's form covering step 0 and items 1-10."
+        files:
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/lib.sh"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/stream_run.sh"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/gen_configs.sh"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/check_configs.py"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/debezium-block.yaml"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/seek_check.py"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/mixer_check.py"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/peaks_table.py"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/selftest_runs.sh"
+          - "/home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/COMMANDS.md"

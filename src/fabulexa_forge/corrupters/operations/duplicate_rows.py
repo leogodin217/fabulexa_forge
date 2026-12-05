@@ -20,7 +20,6 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.corrupters.manifest import DefectRecord
 from fabulexa_forge.corrupters.operations._impact import (
-    actor_subtype_undeclared,
     branch_slice_at,
     draw_delta,
     enum_value_undeclared,
@@ -160,9 +159,7 @@ def _conflict_duplicate_impact(
     rule), unioned with C6 iff a mutated records `prop__` is
     `_conflict_c6_eligible` and the copy's record has a non-empty C6 view
     (`resolve_c6_anchor` non-None) for that series and the mutation actually
-    changed the stored value, unioned with C12 iff a mutated
-    `prop__actor_type` rewrites the discriminator out of its declared
-    sub-types (`actor_subtype_undeclared`), unioned with C16 iff a mutated
+    changed the stored value, unioned with C16 iff a mutated
     enum-domained `prop__` takes a value outside its declared options
     (`enum_value_undeclared`). beyond-c1-c12 iff that union is empty.
     """
@@ -193,10 +190,6 @@ def _conflict_duplicate_impact(
             is not None
         ):
             codes.add("C6")
-        if isinstance(stored, str) and actor_subtype_undeclared(
-            sidecar, table_spec.name, column, stored
-        ):
-            codes.add("C12")
         if kind is not None and enum_value_undeclared(sidecar, kind, column, stored):
             codes.add("C16")
     if not codes:

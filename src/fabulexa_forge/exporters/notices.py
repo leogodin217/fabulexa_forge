@@ -3,8 +3,8 @@
 `Notice` is one informational, non-fatal fact about an export plan; `NoticeSink`
 is the caller-supplied receiver every policing surface calls synchronously as a
 notice is discovered; `render_notice_stderr` is the CLI's sink. Notices never
-alter output data, table sets, or the exit code — see the design doc
-(docs/architecture/pending/slice-only-policy.md) § Notice semantics.
+alter output data, table sets, or the exit code — see
+docs/architecture/notices.md § Semantics.
 """
 
 from __future__ import annotations

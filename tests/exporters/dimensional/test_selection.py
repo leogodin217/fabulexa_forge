@@ -3,31 +3,32 @@ order, projection invariance, selection-scoped notices/guards, horizon
 economy, and the undeclared-name assertion (`exporters/dimensional/engine.py`).
 
 Three declared tables drive most of this module: `dim_gadget` (type-1 dim,
-'snapshot' delivery, filtered on an unobserved discriminator value),
-`fact_append` (reads only horizon-invariant channels, 'append' delivery, no
-filter), `fact_upsert` (reads a tracked channel, 'upsert' delivery, filtered
-on the same unobserved value as `dim_gadget`). `fact_dupkey`, keyed on a
-column two rows share, is used only by the WindowKeyDuplicate tests. The
-dim-side-leg tests reuse `test_election_fk.py`'s guard fixtures directly,
-per the sprint's test plan.
+'snapshot' delivery, filtered on a value outside `gadget.category`'s declared
+domain), `fact_append` (reads only horizon-invariant channels, 'append'
+delivery, no filter), `fact_upsert` (reads a tracked channel, 'upsert'
+delivery, filtered on a value outside `widget.category`'s declared domain).
+`fact_dupkey`, keyed on a column two rows share, is used only by the
+WindowKeyDuplicate tests. The dim-side-leg tests reuse
+`test_election_fk.py`'s star fixtures directly, per the sprint's test plan.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
+from _support.emit_rows import structural_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
     enum_options,
-    identity_column,
     prop_column,
+    reference_columns,
     write_emit,
 )
 
-from exporters._emit_fixtures import _create_ddl, _table_spec
-from exporters.dimensional.test_election_fk import _guard_config, build_guard_emit
+from exporters.dimensional.test_election_fk import build_star_emit, star_config
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DimensionalConfig,
@@ -42,77 +43,63 @@ from fabulexa_forge.exporters.query_spec import QuerySpec
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
+#: The notice a filter value outside its column's declared domain raises.
+_OUTSIDE_DOMAIN = "predicate-value-outside-domain"
+
 # ---------------------------------------------------------------------------
 # Emit fixture: gadget (dim source), widget (fact_append + fact_upsert
 # source), part (fact_dupkey source).
 # ---------------------------------------------------------------------------
 
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+_LISTED = (OriginDecl("listed", "listed"),)
 
-_GADGET_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__category", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
+_CATEGORY = prop_column(
+    "prop__category", "VARCHAR", history_tracked=False, temporal_class="constant"
+)
 
-_WIDGET_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__gadget_id",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-        references="gadget",
-    ),
-    identity_column("ref_index__gadget_id", "BIGINT"),
-    prop_column(
-        "prop__category", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-]
+_STATUS = prop_column(
+    "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+)
 
-_PART_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__category", "VARCHAR", history_tracked=False, temporal_class="constant"
+_GADGET = TypeDecl(
+    name="gadget", role="dimension", origins=_LISTED, properties=(_CATEGORY,)
+)
+
+_WIDGET = TypeDecl(
+    name="widget",
+    role="fact",
+    origins=_LISTED,
+    properties=(
+        *reference_columns(
+            "gadget_id", "gadget", history_tracked=False, temporal_class="constant"
+        ),
+        _CATEGORY,
+        _STATUS,
     ),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-]
+)
+
+_PART = TypeDecl(
+    name="part", role="fact", origins=_LISTED, properties=(_CATEGORY, _STATUS)
+)
 
 #: The window every windowed compile in this module shares: [0, 100). Every
 #: widget/part row is created below 100 (10, 20, 60, 70), so both horizons
 #: see every row.
 _WINDOW = Window(index=0, start_ns=0, end_ns=100, label="w0")
+
+#: A widget's reference to the one gadget row.
+_REFERENCES_G1: dict[str, object] = {"prop__gadget_id": "g1", "ref_index__gadget_id": 0}
+
+
+def _row(
+    record_id: str, record_index: int, created: int, columns: dict[str, object]
+) -> dict[str, object]:
+    """A row created (and last mutated) at `created`, category 'A'."""
+    return {
+        **structural_row(record_id, record_index, created, created, "listed", None),
+        "prop__category": "A",
+        **columns,
+    }
 
 
 def _build_selection_emit(tmp_path: Path) -> Path:
@@ -122,6 +109,7 @@ def _build_selection_emit(tmp_path: Path) -> Path:
     (fact_append's fk edge) with distinct statuses (fact_upsert's varying
     channel). part: two rows sharing a category (fact_dupkey's duplicate
     key) with distinct statuses (making fact_dupkey 'upsert'-class).
+    `category` declares the domain {A, B} on gadget and widget.
 
     Args:
         tmp_path: Directory for the emit artifacts.
@@ -129,77 +117,23 @@ def _build_selection_emit(tmp_path: Path) -> Path:
     Returns:
         tmp_path (the emit directory).
     """
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_create_ddl("records__gadget", _GADGET_COLUMNS))
-    conn.execute(_create_ddl("records__widget", _WIDGET_COLUMNS))
-    conn.execute(_create_ddl("records__part", _PART_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-
-    conn.execute(
-        'INSERT INTO "records__gadget" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "g1", 0, True, 0, 0, "A"],
-    )
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES'
-        " (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?),"
-        " (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
-        [
-            "trunk",
-            "w1",
-            10,
-            True,
-            10,
-            0,
-            "g1",
-            0,
-            "A",
-            "new",
-            "trunk",
-            "w2",
-            60,
-            True,
-            60,
-            1,
-            "g1",
-            0,
-            "A",
-            "used",
-        ],
-    )
-    conn.execute(
-        'INSERT INTO "records__part" VALUES'
-        " (?, ?, ?, ?, NULL, ?, ?, ?, ?),"
-        " (?, ?, ?, ?, NULL, ?, ?, ?, ?)",
-        [
-            "trunk",
-            "p1",
-            20,
-            True,
-            20,
-            0,
-            "A",
-            "new",
-            "trunk",
-            "p2",
-            70,
-            True,
-            70,
-            1,
-            "A",
-            "used",
-        ],
-    )
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec("records__gadget", "records", _GADGET_COLUMNS, 1, "gadget"),
-            _table_spec("records__widget", "records", _WIDGET_COLUMNS, 2, "widget"),
-            _table_spec("records__part", "records", _PART_COLUMNS, 2, "part"),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 0),
+        types=[_GADGET, _WIDGET, _PART],
+        rows={
+            "records__gadget": [_row("g1", 0, 0, {})],
+            "records__widget": [
+                _row("w1", 0, 10, {**_REFERENCES_G1, "prop__status": "new"}),
+                _row("w2", 1, 60, {**_REFERENCES_G1, "prop__status": "used"}),
+            ],
+            "records__part": [
+                _row("p1", 0, 20, {"prop__status": "new"}),
+                _row("p2", 1, 70, {"prop__status": "used"}),
+            ],
+        },
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 200, "replication": ""}
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 200}],
         extra={
             "enum_domains": {
                 "gadget": {"category": enum_options("A", "B")},
@@ -221,8 +155,8 @@ def _fk_col(name: str, to: str) -> ColumnDecl:
 def _selection_config() -> DimensionalConfig:
     """dim_gadget ('snapshot') + fact_append ('append') + fact_upsert ('upsert').
 
-    dim_gadget and fact_upsert each filter prop__category on the unobserved
-    value 'Z', so each compile of either emits one plan notice.
+    dim_gadget and fact_upsert each filter prop__category on 'Z', outside the
+    declared domain {A, B}, so each compile of either emits one notice.
     """
     return DimensionalConfig(
         tables=[
@@ -435,7 +369,7 @@ def test_projection_invariance_windowed(tmp_path: Path) -> None:
 
 
 def test_unselected_table_notice_not_emitted(tmp_path: Path) -> None:
-    """dim_gadget's discriminator-value-unobserved notice fires under
+    """dim_gadget's predicate-value-outside-domain notice fires under
     tables=None; a sibling-only selection that never compiles dim_gadget
     emits nothing."""
     emit_dir = _build_selection_emit(tmp_path)
@@ -446,7 +380,7 @@ def test_unselected_table_notice_not_emitted(tmp_path: Path) -> None:
         build_query_specs(
             emit, config, None, None, whole_sink, base_relations=None, tables=None
         )
-    assert any(n.code == "discriminator-value-unobserved" for n in whole_sink.notices)
+    assert any(n.code == _OUTSIDE_DOMAIN for n in whole_sink.notices)
 
     sibling_sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
@@ -520,7 +454,7 @@ def test_horizon_economy_snapshot_only_selection_delivers_notice_once(
             base_relations=None,
             tables={"dim_gadget"},
         )
-    assert len(sink.notices) == 1
+    assert [n.code for n in sink.notices] == [_OUTSIDE_DOMAIN]
 
 
 def test_horizon_economy_upsert_selection_delivers_notice_twice(tmp_path: Path) -> None:
@@ -536,7 +470,7 @@ def test_horizon_economy_upsert_selection_delivers_notice_twice(tmp_path: Path) 
             base_relations=None,
             tables={"fact_upsert"},
         )
-    assert len(sink.notices) == 2
+    assert [n.code for n in sink.notices] == [_OUTSIDE_DOMAIN] * 2
 
 
 def test_horizon_economy_append_sibling_delivers_dim_notice_twice(
@@ -556,11 +490,11 @@ def test_horizon_economy_append_sibling_delivers_dim_notice_twice(
             base_relations=None,
             tables={"dim_gadget", "fact_append"},
         )
-    assert len(sink.notices) == 2
+    assert [n.code for n in sink.notices] == [_OUTSIDE_DOMAIN] * 2
 
 
 # ---------------------------------------------------------------------------
-# Dim-side leg locality: reuses test_election_fk.py's guard fixtures.
+# Dim-side leg locality: reuses test_election_fk.py's star fixtures.
 # `_guard_fk_columns` resolves the fk target through `config`, not the
 # compiled selection, so a selected fact still catches a corrupted
 # presentation_id on the dim it reaches even when the dim itself is not
@@ -570,12 +504,12 @@ def test_horizon_economy_append_sibling_delivers_dim_notice_twice(
 
 
 def test_dim_side_leg_guard_runs_when_fact_selected_dim_is_not(tmp_path: Path) -> None:
-    emit_dir = build_guard_emit(tmp_path, corrupt_within_alpha=True)
+    emit_dir = build_star_emit(tmp_path, duplicate_presentation_id=True)
     with open_emit(emit_dir) as emit:
         with pytest.raises(ElectedKeyDuplicate):
             build_query_specs(
                 emit,
-                _guard_config(),
+                star_config(),
                 None,
                 None,
                 notice_sink=discard_notice_sink,
@@ -586,19 +520,19 @@ def test_dim_side_leg_guard_runs_when_fact_selected_dim_is_not(tmp_path: Path) -
 
 
 def test_dim_side_leg_guard_skipped_when_dim_selected_alone(tmp_path: Path) -> None:
-    emit_dir = build_guard_emit(tmp_path, corrupt_within_alpha=True)
+    emit_dir = build_star_emit(tmp_path, duplicate_presentation_id=True)
     with open_emit(emit_dir) as emit:
         specs = build_query_specs(
             emit,
-            _guard_config(),
+            star_config(),
             None,
             None,
             notice_sink=discard_notice_sink,
             base_relations=None,
             election=resolve_election(emit.sidecar, {"entity": "presentation_id"}),
-            tables={"dim_entity_alpha"},
+            tables={"dim_entity"},
         )
-    assert [s.table_name for s in specs] == ["dim_entity_alpha"]
+    assert [s.table_name for s in specs] == ["dim_entity"]
 
 
 # ---------------------------------------------------------------------------

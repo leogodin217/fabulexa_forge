@@ -1,7 +1,7 @@
 """`drop_events`: history event row removal — lost CDC messages.
 
-See `docs/architecture/pending/corrupter-history-sequence-operations.md`
-§ What each operation does, § The impact rule (normative) for the
+See `docs/architecture/corrupters.md` § What freeze_series, drop_events, and
+shift_sim_time do, § Family-C's impact rule: mirroring C6 for the
 source-coordinate locator stance and the anchor-participant impact rule this
 handler implements. A removal that empties a `(kind, property)` pair's
 `history` rows entirely (C11's converse grain) takes the emptied-series

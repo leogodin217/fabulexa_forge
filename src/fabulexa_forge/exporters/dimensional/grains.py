@@ -23,48 +23,17 @@ if TYPE_CHECKING:
 from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
 )
-from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.columns import (
     build_column_expr,
     build_table_provenance,
 )
+from fabulexa_forge.exporters.dimensional.fk import find_membership_table
 from fabulexa_forge.exporters.dimensional.scd import build_scd2_sql
-from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
     build_records_relation_sql,
 )
-
-
-def _membership_order_by_columns(
-    source_table_name: str, sidecar: "Sidecar"
-) -> list[str]:
-    """Return the ORDER BY columns for a membership grain (after record_id).
-
-    Membership row order: record_id, joined_sim_time, then elem__* columns in
-    element_schema declaration order (the order they appear in the sidecar).
-
-    Args:
-        source_table_name: The resolved membership DuckDB table name.
-        sidecar: The open emit's sidecar.
-
-    Returns:
-        A list of quoted column names for ORDER BY, starting with joined_sim_time.
-    """
-    try:
-        cols = sidecar.columns(source_table_name)
-    except TableNotFoundError as exc:
-        raise ExportError(
-            f"cannot build ORDER BY for membership grain: "
-            f"source table '{source_table_name}' not found in sidecar"
-        ) from exc
-
-    ordered = ['"joined_sim_time"']
-    for col in cols:
-        if col.name.startswith("elem__"):
-            ordered.append(f'"{col.name}"')
-    return ordered
 
 
 def _collect_column_exprs_and_joins(
@@ -134,7 +103,7 @@ def build_records_sql(
     Composes the reader records relation as a subquery aliased as "_grain".
     The format authors no base-table SQL.
 
-    Applies an optional filter predicate for discriminator-split tables.
+    Applies the optional `source.filter` predicate.
     When config and sidecar are provided, resolves fk columns via JOIN.
 
     Args:
@@ -170,16 +139,16 @@ def build_records_sql(
     select_list = ", ".join(col_exprs)
 
     # Compose the reader relation: the format authors no base-table SQL.
-    # discriminator_filter from source.filter; the reader relation handles
+    # records_filter from source.filter; the reader relation handles
     # the fork_path predicate internally.
-    discriminator_filter: dict[str, str | list[str]] = (
+    records_filter: dict[str, str | list[str]] = (
         dict(source.filter) if source.filter else {}
     )
     reader_sql = build_records_relation_sql(
         sidecar=sidecar,
         fork_path=fork_path,
         kind=source.kind,
-        discriminator_filter=discriminator_filter,
+        records_filter=records_filter,
     )
     from_clause = f'FROM ({reader_sql}) AS "_grain"'
     join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
@@ -238,12 +207,15 @@ def build_history_point_sql(
     join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
     order_by = '"_grain"."record_id"'
 
+    property_name = source.property
+    assert property_name is not None, "history_point grain: parse requires 'property'"
+
     # Compose the reader relation: the format authors no base-table SQL.
     reader_sql = build_history_relation_sql(
         sidecar=sidecar,
         fork_path=fork_path,
         kind=source.kind,
-        property_name=source.property or "",
+        property_name=property_name,
         value_filter=source.value,
     )
     return (
@@ -341,17 +313,20 @@ def build_history_interval_sql(
     assert sidecar is not None, "build_history_interval_sql: sidecar is required"
     source = table_decl.source
     kind = source.kind
-    property_name = source.property or ""
+    property_name = source.property
+    assert property_name is not None, (
+        "history_interval grain: parse requires 'property'"
+    )
 
     # Build the versioned-intervals derivation for the single tracked property.
-    # No discriminator filter: source.filter is records-grain-only (the config
+    # No records filter: source.filter is records-grain-only (the config
     # model rejects it on history_interval), so the whole kind is selected.
     derivation_sql = build_versioned_intervals_sql(
         sidecar=sidecar,
         fork_path=fork_path,
         kind=kind,
         tracked_properties=frozenset({property_name}),
-        discriminator_filter={},
+        records_filter={},
     )
 
     prop_col = f"prop__{property_name}"
@@ -389,7 +364,6 @@ def build_history_interval_sql(
 
 def build_membership_sql(
     table_decl: "TableDecl",
-    source_table_name: str,
     sidecar: "Sidecar",
     anchor: "EffectiveAnchor | None",
     fork_path: str,
@@ -398,16 +372,18 @@ def build_membership_sql(
 ) -> str:
     """Build the SELECT SQL for a membership grain.
 
-    Composes the reader membership relation as a subquery aliased as "_grain".
-    The format authors no base-table SQL.
+    Locates the source table through `find_membership_table` (owner kind and
+    property from the grain source) and composes the reader membership
+    relation as a subquery aliased as "_grain". The format authors no
+    base-table SQL. Rows are ordered by the contract's identity: `record_id`,
+    then `join_index`.
 
     Applies an optional where predicate over elem__ columns to restrict bindings.
     When config is provided, resolves fk columns via JOIN.
 
     Args:
         table_decl: The output table declaration.
-        source_table_name: The resolved DuckDB membership table name.
-        sidecar: The open emit's sidecar (for elem__ column ordering).
+        sidecar: The open emit's sidecar.
         anchor: The resolved EffectiveAnchor, or None.
         fork_path: The sole branch fork_path; composes the reader relation.
         config: The dimensional config (for fk resolution), or None.
@@ -416,8 +392,17 @@ def build_membership_sql(
 
     Returns:
         A complete, deterministic SELECT statement.
+
+    Raises:
+        ExportError: MembershipEdgeResolvable — the source's owner kind owns
+            no collection named by its property.
     """
     source = table_decl.source
+    property_name = source.property
+    assert property_name is not None, "membership grain: parse requires 'property'"
+    membership = find_membership_table(
+        sidecar, source.kind, property_name, table_decl.name
+    )
 
     col_exprs, join_clauses = _collect_column_exprs_and_joins(
         table_decl=table_decl,
@@ -426,14 +411,12 @@ def build_membership_sql(
         anchor_kind=source.kind,
         config=config,
         sidecar=sidecar,
-        source_table_name=source_table_name,
+        source_table_name=membership.name,
         election=election,
     )
     select_list = ", ".join(col_exprs)
     join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
 
-    # Compose the reader relation first — this raises TableNotFoundError if the
-    # table is absent, surfacing it before any other sidecar lookup.
     where_predicate: dict[str, str | list[str]] = (
         dict(source.where) if source.where else {}
     )
@@ -441,20 +424,14 @@ def build_membership_sql(
         sidecar=sidecar,
         fork_path=fork_path,
         owner_kind=source.kind,
-        property_name=source.property or "",
+        property_name=property_name,
         where_predicate=where_predicate,
     )
-    membership_order_cols = _membership_order_by_columns(source_table_name, sidecar)
-    qualified_order = [
-        f'"_grain".{c}' if not c.startswith('"_') else c
-        for c in ['"record_id"'] + membership_order_cols
-    ]
-    order_by = ", ".join(qualified_order)
     return (
         f"SELECT {select_list}"
         f' FROM ({reader_sql}) AS "_grain"'
         f"{join_sql}"
-        f" ORDER BY {order_by}"
+        f' ORDER BY "_grain"."record_id", "_grain"."join_index"'
     )
 
 
@@ -522,7 +499,6 @@ def build_grain_sql(
         else:
             sql = build_membership_sql(
                 table_decl,
-                source_table_name,
                 sidecar,
                 anchor,
                 fork_path,
