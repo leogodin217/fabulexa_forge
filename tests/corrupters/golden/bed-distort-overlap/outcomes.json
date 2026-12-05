@@ -1,0 +1,13 @@
+[
+  {
+    "kind": "distort_intervals",
+    "tables": [
+      "membership__bed__capacity__holders",
+      "membership__engine__queue__waiters",
+      "membership__team__capacity__holders"
+    ],
+    "units_selected": 0,
+    "units_affected": 0,
+    "defects": []
+  }
+]

@@ -1,0 +1,32 @@
+{"table": "history", "columns": [["fork_path", "string"], ["kind", "string"], ["record_id", "string"], ["property", "string"], ["sim_time", "int64"], ["value", "string"]]}
+["trunk", "actor", "a001", "capacity__allocated", 10, "0"]
+["trunk", "actor", "a001", "capacity__queue", 10, null]
+["trunk", "actor", "a001", "capacity__units", 10, "1"]
+["trunk", "actor", "a001", "name", 10, "Alice-v0"]
+["trunk", "actor", "a001", "name", 30, "Alice-v1"]
+["trunk", "actor", "a001", "name", 60, "Alice-v2"]
+["trunk", "actor", "a001", "name", 90, "Alice"]
+["trunk", "actor", "a001", "name", 150, "Alice-future"]
+["trunk", "actor", "a001", "status", 10, "pending"]
+["trunk", "actor", "a001", "status", 40, "active"]
+["trunk", "actor", "a001", "temperature_c", 10, null]
+["trunk", "actor", "a001", "temperature_c", 25, "36.5"]
+["trunk", "actor", "a001", "temperature_c", 55, "37.256"]
+["trunk", "actor", "a001", "wait_minutes", 10, null]
+["trunk", "actor", "a001", "wait_minutes", 20, "5"]
+["trunk", "actor", "a001", "wait_minutes", 50, "12"]
+["trunk", "doctor", "d001", "specialty", 5, "cardiology"]
+["trunk", "doctor", "d002", "specialty", 6, "radiology"]
+["trunk", "doctor", "d003", "specialty", 50, "surgery"]
+{"table": "records__actor", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__capacity__units", "int64"], ["prop__capacity__allocated", "int64"], ["prop__capacity__retiring", "bool"], ["prop__capacity__queue", "string"], ["ref_index__capacity__queue", "int64"], ["prop__name", "string"], ["prop__status", "string"], ["prop__doctor_id", "string"], ["ref_index__doctor_id", "int64"], ["prop__actor_type", "string"], ["prop__wait_minutes", "int64"], ["prop__temperature_c", "double"]]}
+["trunk", "a001", 10, true, null, 10, 0, "listed", null, 1, 0, false, null, null, "Alice", "active", "d001", 0, "patient", 12, 37.256]
+{"table": "records__doctor", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__name", "string"], ["prop__license_number", "string"], ["prop__notes", "string"], ["prop__specialty", "string"]]}
+["trunk", "d001", 5, true, null, 5, 0, "listed", null, "Dr. Smith", "48213", "café", "cardiology"]
+["trunk", "d001", 5, true, null, 5, 0, "listed", null, "N/A", "48213", "café", "cardiology"]
+["trunk", "d002", 6, true, null, 6, 1, "listed", null, "Dr. Jones", "77104", "clinic", "radiology"]
+["trunk", "d003", 50, true, null, 50, 2, "listed", null, "Dr. Patel", "90210", "annex", "surgery"]
+["trunk", "d003", 50, true, null, 50, 2, "listed", null, "N/A", "90210", "annex", "surgery"]
+{"table": "records__engine__queue", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"]]}
+{"table": "membership__actor__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__slot", "string"], ["member__doctor__kind", "string"], ["member__doctor__id", "string"]]}
+["trunk", "a001", 10, null, 0, "morning", "doctor", "d001"]
+{"table": "membership__engine__queue__waiters", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"]]}

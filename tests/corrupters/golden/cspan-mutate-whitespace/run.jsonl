@@ -1,0 +1,51 @@
+{"table": "history", "columns": [["fork_path", "string"], ["kind", "string"], ["record_id", "string"], ["property", "string"], ["sim_time", "int64"], ["value", "string"]]}
+["trunk", "engine__queue", "c01", "head", 0, null]
+["trunk", "engine__queue", "c01", "head", 30, "patient:a03"]
+["trunk", "engine__queue", "c02", "head", 0, null]
+["trunk", "patient", "a01", "run__care", 0, "0"]
+["trunk", "patient", "a01", "state__care", 0, null]
+["trunk", "patient", "a02", "run__care", 5, "1"]
+["trunk", "patient", "a02", "state__care", 5, "waiting"]
+["trunk", "patient", "a02", "state__care", 15, "admitted"]
+["trunk", "patient", "a03", "run__care", 8, "1"]
+["trunk", "patient", "a03", "run__care", 30, "2"]
+["trunk", "patient", "a03", "state__care", 8, "waiting"]
+["trunk", "patient", "a03", "state__care", 15, "admitted"]
+["trunk", "patient", "a03", "state__care", 22, "discharged"]
+["trunk", "patient", "a03", "state__care", 30, "waiting"]
+["trunk", "patient", "a04", "run__care", 20, "1"]
+["trunk", "patient", "a04", "state__care", 20, "waiting"]
+["trunk", "patient", "a04", "state__care", 25, "discharged"]
+["trunk", "ward", "b01", "capacity__allocated", 0, "0"]
+["trunk", "ward", "b01", "capacity__allocated", 15, "2"]
+["trunk", "ward", "b01", "capacity__allocated", 22, "1"]
+["trunk", "ward", "b01", "capacity__queue", 0, "c01"]
+["trunk", "ward", "b01", "capacity__units", 0, "2"]
+["trunk", "ward", "b02", "capacity__allocated", 0, "0"]
+["trunk", "ward", "b02", "capacity__queue", 0, "c02"]
+["trunk", "ward", "b02", "capacity__units", 0, "1"]
+{"table": "records__engine__decision", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__lifecycle", "string"], ["prop__run", "int64"], ["prop__subject", "string"], ["ref_kind__subject", "string"], ["ref_index__subject", "int64"]]}
+["trunk", "d01", 30, true, null, 30, 0, "engine", null, "care", 2, "a03", "patient", 2]
+{"table": "records__engine__queue", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__ward", "string"], ["ref_index__ward", "int64"], ["prop__head", "string"], ["ref_kind__head", "string"], ["ref_index__head", "int64"], ["prop__serves", "string"]]}
+["trunk", "c01", 0, true, null, 30, 0, "engine", null, "b01", 0, "a03", "patient", 2, "ward"]
+["trunk", "c02", 0, true, null, 0, 1, "engine", null, "b02", 1, null, null, null, "ward"]
+{"table": "records__patient", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__state__care", "string"], ["prop__run__care", "int64"], ["prop__entered__care", "int64"], ["prop__mother", "string"], ["ref_index__mother", "int64"], ["prop__ward", "string"], ["ref_index__ward", "int64"]]}
+["trunk", "a01", 0, true, null, 0, 0, "listed", null, null, 0, null, null, null, "b01", 0]
+["trunk", "a02", 5, true, null, 15, 1, "generated:intake", 0, "admitted", 1, 15, null, null, "b01", 0]
+["trunk", "a03", 8, true, null, 30, 2, "arrives:walkins", 0, "waiting", 2, 30, null, null, "b01", 0]
+["trunk", "a04", 20, true, null, 25, 3, "made_by:patient.deliver", 0, "discharged", 1, 25, "a02", 1, "b01", 0]
+{"table": "records__ward", "columns": [["fork_path", "string"], ["record_id", "string"], ["presentation_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__capacity__units", "int64"], ["prop__capacity__allocated", "int64"], ["prop__capacity__retiring", "bool"], ["prop__capacity__queue", "string"], ["ref_index__capacity__queue", "int64"], ["prop__name", "string"]]}
+["trunk", "b01", "W001", 0, true, null, 22, 0, "listed", null, 2, 1, false, "c01", 0, "North "]
+["trunk", "b02", "W002", 0, true, null, 0, 1, "listed", null, 1, 0, false, "c02", 1, "South"]
+{"table": "membership__engine__queue__waiters", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__waiter__kind", "string"], ["member__waiter__id", "string"], ["elem__eligible", "string"]]}
+["trunk", "c01", 30, null, 0, "patient", "a03", "b01"]
+{"table": "membership__patient__roles__bound", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"]]}
+["trunk", "a03", 30, null, 0, "care", 2]
+{"table": "membership__patient__roles__output", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"]]}
+["trunk", "a02", 15, null, 0, "care", 1]
+{"table": "membership__patient__presence__claims", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__claim", "string"]]}
+["trunk", "a02", 15, null, 0, "care:admitted:occupy"]
+["trunk", "a03", 15, 22, 0, "care:admitted:occupy"]
+{"table": "membership__ward__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__holder__kind", "string"], ["member__holder__id", "string"], ["elem__claim", "string"]]}
+["trunk", "b01", 15, null, 0, "patient", "a02", "care:waiting:admit"]
+["trunk", "b01", 15, 22, 1, "patient", "a03", "care:waiting:admit"]

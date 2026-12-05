@@ -1,0 +1,5 @@
+{"table": "membership__patient__presence__claims", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__claim", "string"]]}
+["trunk", "a02", 15, null, 0, "care:admitted:occupy"]
+["trunk", "a02", 15, null, 0, "care:admitted:occupy"]
+["trunk", "a03", 15, 22, 0, "care:admitted:occupy"]
+["trunk", "a03", 15, 22, 0, "care:admitted:occupy"]

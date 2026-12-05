@@ -1,0 +1,40 @@
+[
+  {
+    "kind": "distort_intervals",
+    "tables": [
+      "membership__engine__queue__waiters"
+    ],
+    "units_selected": 1,
+    "units_affected": 1,
+    "defects": [
+      {
+        "class": "inverted_interval",
+        "rule": "distort_intervals#0",
+        "impact": [
+          "C10"
+        ],
+        "location": {
+          "kind": "row",
+          "table": "membership__engine__queue__waiters",
+          "row": {
+            "category": "membership",
+            "keys": [
+              [
+                "fork_path",
+                "trunk"
+              ],
+              [
+                "record_id",
+                "q002"
+              ],
+              [
+                "joined_sim_time",
+                "172800000000000"
+              ]
+            ]
+          }
+        }
+      }
+    ]
+  }
+]

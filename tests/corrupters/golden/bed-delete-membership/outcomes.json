@@ -1,0 +1,40 @@
+[
+  {
+    "kind": "delete_rows",
+    "tables": [
+      "membership__engine__queue__waiters"
+    ],
+    "units_selected": 1,
+    "units_affected": 1,
+    "defects": [
+      {
+        "class": "deleted_row",
+        "rule": "delete_rows#0",
+        "impact": [
+          "beyond-c1-c12"
+        ],
+        "location": {
+          "kind": "row",
+          "table": "membership__engine__queue__waiters",
+          "row": {
+            "category": "membership",
+            "keys": [
+              [
+                "fork_path",
+                "trunk"
+              ],
+              [
+                "record_id",
+                "q002"
+              ],
+              [
+                "joined_sim_time",
+                "86400000000000"
+              ]
+            ]
+          }
+        }
+      }
+    ]
+  }
+]

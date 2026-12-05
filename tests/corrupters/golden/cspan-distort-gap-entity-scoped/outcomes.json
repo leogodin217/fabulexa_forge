@@ -1,0 +1,45 @@
+[
+  {
+    "kind": "distort_intervals",
+    "tables": [
+      "membership__engine__queue__waiters",
+      "membership__patient__presence__claims",
+      "membership__patient__roles__bound",
+      "membership__patient__roles__output",
+      "membership__ward__capacity__holders"
+    ],
+    "units_selected": 1,
+    "units_affected": 1,
+    "defects": [
+      {
+        "class": "interval_gap",
+        "rule": "distort_intervals#0",
+        "impact": [
+          "beyond-c1-c12"
+        ],
+        "location": {
+          "kind": "cell",
+          "table": "membership__patient__presence__claims",
+          "row": {
+            "category": "membership",
+            "keys": [
+              [
+                "fork_path",
+                "trunk"
+              ],
+              [
+                "record_id",
+                "a03"
+              ],
+              [
+                "joined_sim_time",
+                "15"
+              ]
+            ]
+          },
+          "column": "left_sim_time"
+        }
+      }
+    ]
+  }
+]

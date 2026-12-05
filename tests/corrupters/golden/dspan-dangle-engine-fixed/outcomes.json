@@ -1,0 +1,37 @@
+[
+  {
+    "kind": "dangle_reference",
+    "tables": [
+      "records__engine__queue"
+    ],
+    "units_selected": 1,
+    "units_affected": 1,
+    "defects": [
+      {
+        "class": "dangling_reference",
+        "rule": "dangle_reference#0",
+        "impact": [
+          "beyond-c1-c12"
+        ],
+        "location": {
+          "kind": "cell",
+          "table": "records__engine__queue",
+          "row": {
+            "category": "records",
+            "keys": [
+              [
+                "fork_path",
+                "trunk"
+              ],
+              [
+                "record_id",
+                "q01"
+              ]
+            ]
+          },
+          "column": "prop__courier"
+        }
+      }
+    ]
+  }
+]

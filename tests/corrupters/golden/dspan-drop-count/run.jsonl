@@ -1,0 +1,65 @@
+{"table": "history", "columns": [["fork_path", "string"], ["kind", "string"], ["record_id", "string"], ["property", "string"], ["sim_time", "int64"], ["value", "string"]]}
+["trunk", "courier", "r01", "capacity__allocated", 0, "0"]
+["trunk", "courier", "r01", "capacity__allocated", 60, "1"]
+["trunk", "courier", "r01", "capacity__queue", 0, "q01"]
+["trunk", "courier", "r01", "capacity__units", 0, "2"]
+["trunk", "courier", "r02", "capacity__allocated", 10, "0"]
+["trunk", "courier", "r02", "capacity__queue", 10, "q02"]
+["trunk", "courier", "r02", "capacity__units", 10, "1"]
+["trunk", "customer", "k01", "run__loyalty", 0, "1"]
+["trunk", "customer", "k01", "state__loyalty", 0, "member"]
+["trunk", "customer", "k01", "state__loyalty", 40, "gold"]
+["trunk", "customer", "k02", "run__loyalty", 15, "1"]
+["trunk", "customer", "k02", "state__loyalty", 15, "member"]
+["trunk", "depot", "d01", "booking__next_opening", 0, "0"]
+["trunk", "depot", "d01", "booking__next_opening", 50, "60"]
+["trunk", "engine__queue", "q01", "head", 0, null]
+["trunk", "engine__queue", "q02", "head", 10, null]
+["trunk", "engine__queue", "q02", "head", 20, "order:o03"]
+["trunk", "engine__queue", "q02", "head", 60, "customer:k02"]
+["trunk", "order", "o01", "run__fulfilment", 5, "1"]
+["trunk", "order", "o01", "state__fulfilment", 5, "placed"]
+["trunk", "order", "o01", "state__fulfilment", 30, "dispatched"]
+["trunk", "order", "o02", "state__fulfilment", 25, "placed"]
+["trunk", "order", "o02", "state__fulfilment", 30, "dispatched"]
+["trunk", "order", "o03", "run__fulfilment", 20, "0"]
+["trunk", "order", "o03", "run__fulfilment", 50, "1"]
+["trunk", "order", "o03", "state__fulfilment", 20, null]
+["trunk", "order", "o03", "state__fulfilment", 50, "placed"]
+{"table": "records__courier", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__capacity__units", "int64"], ["prop__capacity__allocated", "int64"], ["prop__capacity__retiring", "bool"], ["prop__capacity__queue", "string"], ["ref_index__capacity__queue", "int64"], ["prop__name", "string"]]}
+["trunk", "r01", 0, true, null, 60, 0, "listed", null, 2, 1, false, "q01", 0, "Ada"]
+["trunk", "r02", 10, true, null, 10, 1, "arrives:agency", 0, 1, 0, false, "q02", 1, "Bo"]
+{"table": "records__customer", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__state__loyalty", "string"], ["prop__run__loyalty", "int64"], ["prop__entered__loyalty", "int64"], ["prop__segment", "string"]]}
+["trunk", "k01", 0, true, null, 40, 0, "listed", null, "gold", 1, 40, "retail"]
+["trunk", "k02", 15, true, null, 70, 1, "arrives:signup", 0, "member", 1, 70, "business"]
+{"table": "records__depot", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__booking__slot_interval", "int64"], ["prop__booking__horizon", "int64"], ["prop__booking__min_lead", "int64"], ["prop__booking__discipline", "string"], ["prop__booking__window", "string"], ["prop__booking__next_opening", "int64"], ["prop__booking__retiring", "bool"], ["prop__name", "string"]]}
+["trunk", "d01", 0, true, null, 50, 0, "listed", null, 30, 240, null, "fifo", null, 60, false, "Harbour"]
+{"table": "records__engine__decision", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__lifecycle", "string"], ["prop__run", "int64"], ["prop__subject", "string"], ["ref_kind__subject", "string"], ["ref_index__subject", "int64"]]}
+["trunk", "x01", 40, true, null, 40, 0, "engine", null, "loyalty", 1, "k01", "customer", 0]
+["trunk", "x02", 50, true, null, 50, 1, "engine", null, "fulfilment", 1, "o03", "order", 1]
+{"table": "records__engine__pairing", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"]]}
+{"table": "records__engine__queue", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__courier", "string"], ["ref_index__courier", "int64"], ["prop__head", "string"], ["ref_kind__head", "string"], ["ref_index__head", "int64"]]}
+["trunk", "q01", 0, true, null, 0, 0, "engine", null, "r01", 0, null, null, null]
+["trunk", "q02", 10, true, null, 60, 1, "engine", null, "r02", 1, "k02", "customer", 1]
+{"table": "records__order", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__state__fulfilment", "string"], ["prop__run__fulfilment", "int64"], ["prop__entered__fulfilment", "int64"], ["prop__customer", "string"], ["ref_index__customer", "int64"], ["prop__courier", "string"], ["ref_index__courier", "int64"]]}
+["trunk", "o01", 5, true, null, 60, 0, "arrives:web", 0, "delivered", 1, 60, "k01", 0, "r01", 0]
+["trunk", "o02", 25, true, null, 30, 2, "arrives:phone", 0, "dispatched", 1, 30, "k02", 1, "r01", 0]
+["trunk", "o03", 20, true, null, 50, 1, "arrives:web", 1, "placed", 1, 50, "k01", 0, "r02", 1]
+{"table": "records__parcel", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__shipment", "string"], ["ref_index__shipment", "int64"]]}
+["trunk", "p01", 30, true, null, 30, 0, "made_by:order.pack", 0, "o01", 0]
+["trunk", "p02", 30, true, null, 30, 1, "made_by:order.pack", 0, "o02", 2]
+["trunk", "p03", 30, true, null, 30, 2, "made_by:order.pack", 1, "o01", 0]
+{"table": "membership__courier__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__holder__kind", "string"], ["member__holder__id", "string"], ["elem__claim", "string"]]}
+["trunk", "r01", 30, null, 0, "order", "o02", "route:west"]
+["trunk", "r01", 30, 60, 1, "order", "o01", "route:east"]
+{"table": "membership__customer__roles__bound", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"]]}
+{"table": "membership__customer__roles__output", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"]]}
+{"table": "membership__depot__booking__free_list", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__slot_start", "int64"], ["elem__slot_end", "int64"]]}
+["trunk", "d01", 0, null, 0, 60, 90]
+{"table": "membership__depot__booking__supply_modulations", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__at", "int64"], ["elem__delta", "int64"]]}
+{"table": "membership__engine__pairing__pairs", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__partner__kind", "string"], ["member__partner__id", "string"]]}
+{"table": "membership__engine__queue__waiters", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__waiter__kind", "string"], ["member__waiter__id", "string"]]}
+["trunk", "q02", 20, 60, 0, "order", "o03"]
+["trunk", "q02", 60, null, 1, "customer", "k02"]
+{"table": "membership__order__roles__bound", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"]]}
+{"table": "membership__order__roles__output", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"]]}

@@ -1,0 +1,41 @@
+[
+  {
+    "kind": "mispoint_reference",
+    "tables": [
+      "membership__actor__capacity__holders"
+    ],
+    "units_selected": 1,
+    "units_affected": 1,
+    "defects": [
+      {
+        "class": "point_in_time_dangling_reference",
+        "rule": "mispoint_reference#0",
+        "impact": [
+          "beyond-c1-c12"
+        ],
+        "location": {
+          "kind": "cell",
+          "table": "membership__actor__capacity__holders",
+          "row": {
+            "category": "membership",
+            "keys": [
+              [
+                "fork_path",
+                "trunk"
+              ],
+              [
+                "record_id",
+                "a001"
+              ],
+              [
+                "joined_sim_time",
+                "10"
+              ]
+            ]
+          },
+          "column": "member__doctor__id"
+        }
+      }
+    ]
+  }
+]

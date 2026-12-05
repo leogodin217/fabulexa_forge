@@ -1,0 +1,70 @@
+[
+  {
+    "kind": "mutate_cells",
+    "tables": [
+      "membership__courier__capacity__holders"
+    ],
+    "units_selected": 2,
+    "units_affected": 2,
+    "defects": [
+      {
+        "class": "resampled_value",
+        "rule": "mutate_cells#0",
+        "impact": [
+          "beyond-c1-c12"
+        ],
+        "location": {
+          "kind": "cell",
+          "table": "membership__courier__capacity__holders",
+          "row": {
+            "category": "membership",
+            "keys": [
+              [
+                "fork_path",
+                "trunk"
+              ],
+              [
+                "record_id",
+                "r01"
+              ],
+              [
+                "joined_sim_time",
+                "30"
+              ]
+            ]
+          },
+          "column": "elem__claim"
+        }
+      },
+      {
+        "class": "resampled_value",
+        "rule": "mutate_cells#0",
+        "impact": [
+          "beyond-c1-c12"
+        ],
+        "location": {
+          "kind": "cell",
+          "table": "membership__courier__capacity__holders",
+          "row": {
+            "category": "membership",
+            "keys": [
+              [
+                "fork_path",
+                "trunk"
+              ],
+              [
+                "record_id",
+                "r01"
+              ],
+              [
+                "joined_sim_time",
+                "30"
+              ]
+            ]
+          },
+          "column": "elem__claim"
+        }
+      }
+    ]
+  }
+]

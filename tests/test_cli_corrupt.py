@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from reader._fixtures_build import build_spanning
+from reader._fixtures_build import build_history_series, build_spanning
 
 from fabulexa_forge.cli import cmd_corrupt, main
 from fabulexa_forge.config.models import Amount, CorruptConfig, NullCells, Target
@@ -58,7 +58,7 @@ def test_cmd_corrupt_success(
     """cmd_corrupt with a valid emit + config writes the corrupted emit + manifest."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
-    build_spanning(emit_dir)
+    build_history_series(emit_dir)
     config_path = tmp_path / "config.yaml"
     _write_config(config_path, _null_name_config())
     out_dir = tmp_path / "out"
@@ -82,7 +82,7 @@ def test_main_corrupt_dispatches(
     """main(['corrupt', ...]) dispatches to cmd_corrupt correctly."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
-    build_spanning(emit_dir)
+    build_history_series(emit_dir)
     config_path = tmp_path / "config.yaml"
     _write_config(config_path, _null_name_config())
     out_dir = tmp_path / "out"

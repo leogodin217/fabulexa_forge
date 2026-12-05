@@ -1,0 +1,37 @@
+[
+  {
+    "kind": "null_cells",
+    "tables": [
+      "records__engine__queue"
+    ],
+    "units_selected": 1,
+    "units_affected": 1,
+    "defects": [
+      {
+        "class": "missing_value",
+        "rule": "null_cells#0",
+        "impact": [
+          "beyond-c1-c12"
+        ],
+        "location": {
+          "kind": "cell",
+          "table": "records__engine__queue",
+          "row": {
+            "category": "records",
+            "keys": [
+              [
+                "fork_path",
+                "trunk"
+              ],
+              [
+                "record_id",
+                "q001"
+              ]
+            ]
+          },
+          "column": "prop__serves"
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,41 @@
+[
+  {
+    "kind": "dangle_reference",
+    "tables": [
+      "membership__bed__capacity__holders"
+    ],
+    "units_selected": 1,
+    "units_affected": 1,
+    "defects": [
+      {
+        "class": "dangling_reference",
+        "rule": "dangle_reference#0",
+        "impact": [
+          "C10"
+        ],
+        "location": {
+          "kind": "cell",
+          "table": "membership__bed__capacity__holders",
+          "row": {
+            "category": "membership",
+            "keys": [
+              [
+                "fork_path",
+                "trunk"
+              ],
+              [
+                "record_id",
+                "b001"
+              ],
+              [
+                "joined_sim_time",
+                "172800000000000"
+              ]
+            ]
+          },
+          "column": "member__subject__id"
+        }
+      }
+    ]
+  }
+]

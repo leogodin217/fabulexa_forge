@@ -42,8 +42,11 @@ from fabulexa_forge.reader import conformance
 from fabulexa_forge.reader.emit import open_emit
 
 
-def _four_operation_config(seed: int = 42) -> CorruptConfig:
-    """One of each operation kind, over the spanning fixture's tables."""
+def _four_operation_config(
+    seed: int = 42, membership_table: str = "membership__actor__appointments"
+) -> CorruptConfig:
+    """One of each operation kind, over the spanning fixture's tables by default;
+    `membership_table` re-targets the dangle_reference."""
     return CorruptConfig(
         seed=seed,
         operations=[
@@ -66,7 +69,7 @@ def _four_operation_config(seed: int = 42) -> CorruptConfig:
             DangleReference(
                 kind="dangle_reference",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table=membership_table,
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -162,10 +165,10 @@ def test_manifest_provenance(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "fixture_name",
     [
-        "c4_wrong_history_type",
-        "c5_prop_missing",
-        "c7_half_null_member",
-        "schema_mismatch",
+        "c4_history_column_type",
+        "c5_missing_origin",
+        "c7_fixed_pair_partial",
+        "c2_phantom_column",
     ],
 )
 def test_refuses_non_conformant_source(tmp_path: Path, fixture_name: str) -> None:
@@ -204,11 +207,13 @@ def test_refuses_populated_out_dir(tmp_path: Path) -> None:
 def test_refuses_out_dir_holding_only_base_json(tmp_path: Path) -> None:
     """The refuses-to-overwrite guard trips on a base.json alone -- the second
     arm of the `or` -- with no run.duckdb present."""
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     (out_dir / "base.json").write_text("{}", encoding="utf-8")
-    config = _four_operation_config()
+    config = _four_operation_config(
+        membership_table="membership__actor__capacity__holders"
+    )
 
     with open_emit(emit_dir) as emit:
         with pytest.raises(CorruptValidationError, match="refuses to overwrite"):
@@ -239,7 +244,7 @@ def test_business_rule_failure_writes_nothing(tmp_path: Path) -> None:
 
 
 def test_rule_labels_explicit_and_fallback(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
         seed=1,
@@ -268,7 +273,7 @@ def test_rule_labels_explicit_and_fallback(tmp_path: Path) -> None:
 
 
 def test_units_selected_and_affected(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
         seed=1,
@@ -386,7 +391,7 @@ def test_mixed_placement_kinds_determinism_byte_identical(tmp_path: Path) -> Non
 
 def test_break_locality_untouched_table_unchanged(tmp_path: Path) -> None:
     """Corrupting records__actor leaves records__doctor's content identical."""
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
         seed=1,
@@ -905,8 +910,9 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
 
 
 def _total_erasure_config(seed: int = 1) -> CorruptConfig:
-    """delete_rows on every records/membership table plus drop_events on
-    history -- empties every table in the spanning fixture."""
+    """delete_rows on every populated records/membership table plus
+    drop_events on history -- empties every table in the history_series
+    fixture (its engine-queue tables are empty from the start)."""
     return CorruptConfig(
         seed=seed,
         operations=[
@@ -922,7 +928,7 @@ def _total_erasure_config(seed: int = 1) -> CorruptConfig:
             ),
             DeleteRows(
                 kind="delete_rows",
-                target=Target(table="membership__actor__appointments"),
+                target=Target(table="membership__actor__capacity__holders"),
                 amount=Amount(rate=1.0),
             ),
             DropEvents(
@@ -935,7 +941,7 @@ def _total_erasure_config(seed: int = 1) -> CorruptConfig:
 
 
 def test_total_erasure_guard_raises_and_writes_nothing(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = _total_erasure_config()
 
@@ -947,7 +953,7 @@ def test_total_erasure_guard_raises_and_writes_nothing(tmp_path: Path) -> None:
 
 
 def test_emptying_one_table_is_a_noop_for_a_later_operation(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
         seed=1,
@@ -987,7 +993,7 @@ def test_deleted_record_ids_never_reaches_output(tmp_path: Path) -> None:
 
     assert CorruptState(tables={}).deleted_record_ids == {}
 
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
         seed=1,
