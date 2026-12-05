@@ -108,7 +108,13 @@ Every derivation — the resident and any future one — obeys six rules:
    order), or a `NULL` with exactly one declared meaning. Nothing is invented.
 5. **Determinism.** Same emit + same parameters + same code version → an identical
    relation. A fold — a relation read in its own right — declares its own `ORDER BY`
-   and is identical under it. A **join relation** — reference-resolution,
+   and is identical under it. The row-state-events, membership-events and state-at
+   builders take a required keyword `ordered`: `True` returns the statement with its
+   declared `ORDER BY`; `False` returns the same statement without its trailing
+   `ORDER BY`, for a caller that states the order at its own outermost `SELECT` — the
+   streaming engine's per-stream query and seek snapshot, so a stream is sorted once
+   ([`streaming.md`](streaming.md) § Bounded reading). Every other caller passes
+   `True`. The columns, rows and cardinality are the same either way. A **join relation** — reference-resolution,
    record-index — is deterministic as a set and declares no `ORDER BY`: a consumer
    `LEFT JOIN`s it rather than reading it ordered, and the reading mode's own order
    governs the result.
@@ -450,7 +456,7 @@ This `ORDER BY` *extends* the engine's
 `(event_sim_time, event_class, source_identity, owner_record_id)` merge-key prefix with the
 field-value tail, so the cross-source k-way merge — keyed only on the prefix — receives each
 fold's rows already in canonical order and never compares a field value across folds (see
-[`streaming.md`](streaming.md) § Cross-source merge and global `seq`). Behavioral cases are
+[`streaming.md`](streaming.md) § Cross-stream merge and global `seq`). Behavioral cases are
 exercised in
 [`tests/derivations/test_membership_events.py`](../../tests/derivations/test_membership_events.py).
 
@@ -944,12 +950,20 @@ filter on; it raises `ExportError` on zero or more than one branch.
   is shared between row-state-events and versioned-intervals so the two can never
   drift, and it is one sort however many properties it carries — where an `ASOF` chain
   grew about tenfold from 2 to 22 tracked columns, the window pass stayed flat, and a
-  source events-only export fell from 5.6 GB to 2.6 GB peak at 32 threads.
+  source events-only export fell from 5.6 GB to 2.6 GB peak at 32 threads (measured
+  with THP `always`, before the reader's DuckDB memory limit —
+  [`reader.md`](reader.md) § DuckDB resources).
 - **The membership locator, not name composition.** The contract identifies a table by
   its sidecar entry; names are composed by the producer and never parsed by a
   consumer, since a kind or property may itself contain `__`. Reading the entry gives
   every consumer one authority and one error — an absent pair names the
   `(owner, property)` pair, not a composed name that never existed.
+- **`ordered` is required, not defaulted.** A fold sorted inside a caller's own
+  `ORDER BY` is sorted twice; the streaming engine, which states each stream's order
+  at its outermost `SELECT`, would otherwise carry two sort operators per stream, and
+  every live stream's sort is resident at once while its streams merge. Dropping the
+  inner order is a caller's statement, so every caller makes it: `ordered=True` is the
+  fold's declared text byte for byte, and nothing changes for a caller by default.
 
 ## Boundaries
 

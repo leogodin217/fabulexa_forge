@@ -337,10 +337,13 @@ timestamps.
 **Determinism and memory.** CSV output is byte-identical across runs; DuckDB output is
 content-identical — the same tables, column names, types, and rows in the same order —
 not file-byte-identical. Peak resident memory scales with the DuckDB threads the emit
-connection runs, capped at 4 by default and set by `FABULEXA_FORGE_DUCKDB_THREADS`
-([`reader.md`](reader.md) § The session-zone pin), the lever on a memory-constrained
-host. Measured on the security-logs emit at the 4-thread default, a base export peaks
-at 2.03 GB.
+connection runs, capped at 4 by default, and DuckDB's own share is bounded by the
+reader's memory limit, 3 GiB by default, past which it spills —
+`FABULEXA_FORGE_DUCKDB_THREADS` and `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` are the
+levers on a memory-constrained host ([`reader.md`](reader.md) § DuckDB resources).
+Measured at the defaults (THP `madvise`), a base export peaks at 1.03 GiB on the
+security-logs emit and 0.67 GiB on nhs, and each window of a drip near its one-shot
+(at most 1.13 GiB and 0.86 GiB).
 
 **Render elections.** A per-table entry in `base.render` — `{table, render}`,
 keyed on `table`, disjoint across entries, the same posture the mode's

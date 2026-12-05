@@ -44,11 +44,12 @@ response models), [`sink.py`](../../src/fabulexa_forge/exporters/streaming/mixer
   predict). Plus the control-API JSON — operator state, meters, and the post-update
   echoes. Kafka is the sole sink.
 - **Reads only through the engine.** The plane reaches the emit solely through
-  `seed_mixer_run` → `iter_stream_events` / `build_topic_set`, which read through the
-  one base reader; it opens no `run.duckdb` and parses no `base.json`. The emit is
-  **closed after seeding** — the buffers hold every drained `StreamEvent`, the render
-  closure has captured its anchor and Debezium schemas, and the sink needs only the
-  producer, so the serving phase holds no DuckDB connection.
+  `seed_mixer_run` → `iter_stream_events` / `build_topic_set` (and, under `--consumer`,
+  `streams_with_events`), which read through the one base reader; it opens no
+  `run.duckdb` and parses no `base.json`. The emit **stays open while serving**: the
+  scheduler's feed reads its per-stream cursors as the frontier advances
+  ([`streaming-mixer.md`](streaming-mixer.md) § Seeding and filling). The feed is closed,
+  releasing its cursors, before the emit closes on every exit path.
 - **Optional extras, lazily imported.** The `[mixer]` extra (FastAPI + an ASGI server)
   composes the `[kafka]` extra (`confluent-kafka`); both are imported lazily, so
   importing `fabulexa_forge` or running any other verb requires neither. A missing
@@ -77,7 +78,7 @@ run under `asyncio.run(serve_mixer(...))`.
 | 3 | sync | Resolve bootstrap-servers (`--bootstrap-servers` → `kafka` block → `FABEXPORT_KAFKA_BOOTSTRAP`). | `KafkaBootstrapUnresolvable` → exit 1 |
 | 4 | sync | `open_emit`; resolve the effective anchor; enforce `KafkaRequiresAnchor` (anchor non-None). | `ReaderError` / `RebaseError` / `ExportError` → exit 1 |
 | 5 | sync | Build the per-event `render_value` closure (Debezium rules run here). | `ExportError` → exit 1 |
-| 6 | sync | Build the topic set, `seed_mixer_run(…)` — drain the engine into per-topic buffers, build `ControlState` + `FrontierState`. Close the emit. | `ExportError` → exit 1 |
+| 6 | sync | Build the topic set, `seed_mixer_run(…)` — run the eager pass and prime the feed (every stream's query executes here), build empty per-topic buffers, `ControlState` + `FrontierState`. Register the feed's close on the emit's scope, so it runs before the emit closes on every exit path — a setup error after the seed, and a serve-startup error before the lifespan runs (a missing extra, a sink that fails to open), included. The emit stays open. | `ExportError` / `RunDatabaseError` → exit 1 |
 | 7 | async | Probe the `[mixer]` extra — lazily import FastAPI + the ASGI server. | `MixerExtraUnavailable` → exit 1 (before the sink opens) |
 | 8 | async | `KafkaSink.open(…)` — client check, topic pre-creation, create producer. | `KafkaClientUnavailable` / `KafkaDeliveryError` → exit 1 |
 | 9 | async | Build the FastAPI app over the run state; bind the server to `host:port`. | `OSError` (e.g. port in use) → exit 1 |
@@ -88,7 +89,7 @@ phases, gated on the flag:
 
 | Step | Phase | Action (when `--consumer`) | On failure |
 |------|-------|----------------------------|------------|
-| 6+ | sync | After `seed_mixer_run`: compute the non-empty topic set from the producer buffers, parse `--window` / `--join` into specs, `seed_consumer_run(…)` → `MixerRunState.consumer`, build the `ConsumerLaunch`. | `ExportError` → exit 1 |
+| 6+ | sync | After `seed_mixer_run`: compute the non-empty topic set — the topics whose stream has at least one event, from `streams_with_events` (one `SELECT EXISTS` per declared stream over its fold and selection; no event row reaches Python) — parse `--window` / `--join` into specs, `seed_consumer_run(…)` → `MixerRunState.consumer`, build the `ConsumerLaunch`. | `ExportError` → exit 1 |
 | 8+ | async | After the sink opens: `KafkaSource.open(…)` — client check, subscribe. | `KafkaClientUnavailable` / `KafkaConsumeError` → exit 1 |
 | 10+ | async | Start a second task `run_consumer(…)` alongside `schedule_releases`, under the same done-callback wiring. | see Shutdown and error mapping |
 | shutdown | async | Cancel both tasks; `aclose()` both source and sink. | — |
@@ -144,7 +145,7 @@ offset-bearing ISO-8601 strings.
 |-------|--------|-------------------|
 | `frontier_sim_time` | the frontier event-time, anchor-rendered | `null` before the first play tick (`frontier_sim_time is None`). |
 | `wall_elapsed_ms` | `0` if no play origin, else `max(0, round((monotonic() − play_origin) × 1000))` | `0` until the first play transition; thereafter monotonic real time since play started, across later pauses. |
-| `TopicMeter.backlog` | `len(buffers[topic])` | `0` for an empty topic and after drain. |
+| `TopicMeter.backlog` | `len(buffers[topic])`: the events at or before the frontier the topic has not released — what lag, rate or mute holds back | `0` before the first play tick, for an empty topic, and after drain. |
 | `TopicMeter.delivery_lag_ms` | `(frontier − delivery_edge) // 1_000_000` (ns gap floored to ms) | `null` when the frontier is `None`, the topic's delivery edge is `None`, or the topic is declared-but-empty. Always `≥ 0` (Invariant 2). |
 | `TopicMeter.delivery_edge_sim_time` | the topic's delivery edge, anchor-rendered | `null` before that topic's first delivery. |
 
@@ -157,9 +158,10 @@ frontier by the lag) while an un-lagged topic stays near zero.
 
 | Trigger | Behavior | Exit |
 |---------|----------|------|
-| `SIGINT` / Ctrl-C | The server begins shutdown; the lifespan hook cancels the `schedule_releases` task (cancellation lands on its per-tick `await sleep`), then `KafkaSink.aclose()` flushes and closes the producer. | 0 |
+| `SIGINT` / Ctrl-C | The server begins shutdown; the lifespan hook cancels the `schedule_releases` task (cancellation lands on its per-tick `await sleep`), closes the feed — releasing its cursors before the emit closes — then `KafkaSink.aclose()` flushes and closes the producer. | 0 |
 | Buffers fully drain | `schedule_releases` returns on its own; the server keeps serving (meters show `backlog 0`, frozen delivery edges) until the operator interrupts. | 0 (on later interrupt) |
-| `KafkaDeliveryError` inside the sink | The release task fails; its done-callback flips the server's `should_exit` to begin shutdown; `aclose()` flushes / closes; after `server.serve()` returns, `serve_mixer` re-raises the stored exception, which the funnel maps to exit 1. | 1 |
+| `KafkaDeliveryError` inside the sink | The release task fails; its done-callback flips the server's `should_exit` to begin shutdown; the feed closes; `aclose()` flushes / closes; after `server.serve()` returns, `serve_mixer` re-raises the stored exception, which the funnel maps to exit 1. | 1 |
+| An engine error during a fill — a batch read's `RunDatabaseError`, or `ElectedKeyDuplicate` when a corrupted emit's kind is first used mid-tape | The same path: the release task fails, the server shuts down, the feed closes, and `serve_mixer` re-raises the error. Events released before it stay delivered. | 1 |
 | Never drains (permanent mute / launched paused, never played) | Runs until interrupted — the intended live-performance steady state. | 0 (on interrupt) |
 
 ### Edge cases
@@ -182,8 +184,10 @@ frontier by the lag) while an un-lagged topic stays near zero.
    [`streaming-mixer.md`](streaming-mixer.md) Invariant 1).
 3. **Topic-set parity.** `Meters.topics` and `ControlState.topics` cover the same topics
    in the same `build_topic_set` order, declared-but-empty topics included.
-4. **Emit closed after seeding.** The serving phase holds no reader resources; every
-   released event comes from the in-memory buffers seeded before the server bound.
+4. **The feed closes before the emit.** On every exit path — drain, interrupt, a
+   failed task, a setup or serve-startup error — the feed's cursors are released before
+   the emit's connection closes. The feed's close is idempotent, so the two closing
+   sites never conflict.
 
 ## Validation Rules
 
@@ -242,8 +246,15 @@ an out-of-bounds body → `422`; an unknown route / method → the framework def
   dial seed, not Principle-#7 scenario values (which a `StreamConfig` carries). The
   `Transport` constructor and `schedule_releases` still take them as required arguments
   with no function-level default.
-- **Emit closed after seeding.** `seed_mixer_run` drains the whole engine into in-memory
-  buffers, so the long-running server holds no live DuckDB connection.
+- **The emit stays open; the feed bounds what is held.** Draining the engine at seed
+  would let the server run without a DuckDB connection, but would hold every event of the
+  run in memory before the first tick. Keeping the emit open and filling to the frontier
+  holds only what the operator is holding back; the cost is that an engine error can
+  surface mid-run, through the failure path a sink error already takes.
+- **The close is registered twice, deliberately.** Serve closes the feed at shutdown,
+  once the release task has ended. The verb also registers the close on the emit's scope
+  right after the seed, because a setup error after the seed or a serve-startup error
+  never reaches serve's lifespan. The close is idempotent, so both are safe.
 
 ## Boundaries
 
@@ -267,15 +278,14 @@ meters; it deliberately does not own:
   ([`pending/fabulmixer-control-api.md`](pending/fabulmixer-control-api.md)); the plane
   is the backend mirror.
 - **Multi-content runs and richer control.** A run carries the one content axis of its
-  `StreamConfig`. Solo, `seek`, scenes / automation / record, per-event warts, bounded
-  buffering, auth, and server-push transports (SSE / WebSocket) are not part of the
-  control surface.
+  `StreamConfig`. Solo, `seek`, scenes / automation / record, per-event warts, auth,
+  and server-push transports (SSE / WebSocket) are not part of the control surface.
 
 ## Related
 
 | Doc | Why |
 |-----|-----|
-| [`streaming-mixer.md`](streaming-mixer.md) | The headless scheduler this plane drives — `seed_mixer_run` / `advance` / `schedule_releases` and the four runtime dataclasses, consumed as-is. |
+| [`streaming-mixer.md`](streaming-mixer.md) | The headless scheduler this plane drives — `seed_mixer_run` / `advance` / `schedule_releases`, the four runtime dataclasses and the `MixerFeed`, consumed as-is. |
 | [`mixer-consumer.md`](mixer-consumer.md) | The optional consumer-side instrument this plane hosts under `--consumer` — the second control + derived-state pair, the `KafkaSource`, and the consumer meters / routes. |
 | [`streaming.md`](streaming.md) | The streaming exporter whose Kafka sink building blocks and shared render-closure builder (`build_kafka_render_value`) the mixer reuses. |
 | [`pending/fabulmixer-control-api.md`](pending/fabulmixer-control-api.md) | The shared cross-language wire contract this backend mirrors — endpoints, request / response shapes, bounds, base path, polling cadence. |

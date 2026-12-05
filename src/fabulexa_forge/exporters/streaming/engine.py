@@ -140,15 +140,16 @@ _AFTER_IMAGE_START = 4
 # phase's liveness flag.
 _IDX_STATE_ACTIVE = 2
 
-#: The live phase's per-stream order key (Decision 5) and the seek
-#: snapshot's (Decision 8), as fold column indices; the after-image tail
-#: follows either when composed.
+#: The live phase's per-stream order key (streaming.md § Bounded reading) and
+#: the seek snapshot's (stream-playback.md § Seek), as fold column indices;
+#: the after-image tail follows either when composed.
 _STREAM_ORDER_KEY = (_IDX_EVENT_SIM_TIME, _IDX_EVENT_CLASS, _IDX_RECORD_ID)
 _SNAPSHOT_ORDER_KEY = (_IDX_RECORD_ID,)
 
 _BATCH_ROWS = 8192
 """Rows per batch for every engine read through Emit.query_batches. An internal
-constant, not a knob: output does not depend on it (Claim 6). Tests patch it."""
+constant, not a knob: output does not depend on it (streaming.md § Bounded
+reading). Tests patch it."""
 
 #: The alias of a stream query's fold relation at its outermost SELECT —
 #: the render elections, the selection semi-join and the order key all
@@ -1199,7 +1200,9 @@ def _resolve_kind_change_scope(
 
 
 def _kind_records_repeat(emit: "Emit", fork_path: str, kind: str) -> bool:
-    """Whether records__<kind> repeats a record_id on the branch (Decision 28.2).
+    """Whether records__<kind> repeats a record_id on the branch.
+
+    The conditional repeat tail of streaming.md § Bounded reading.
 
     One row through Emit.query:
     `SELECT count(*) - count(DISTINCT record_id) FROM records__<kind> WHERE
@@ -1229,7 +1232,7 @@ def _selection_predicates(selection_sql: str | None) -> tuple[str, ...]:
 
     Addresses the fold relation through `_STREAM_FOLD_ALIAS`. Semi-join
     semantics remove rows and never multiply them, even where a spine
-    repeats a record_id (Decision 6); dropped rows consume no `seq`.
+    repeats a record_id (streaming.md § Row selection); dropped rows consume no `seq`.
 
     Args:
         selection_sql: The stream's selection-spine SELECT, or None when the
@@ -1255,7 +1258,8 @@ def _stream_order_by_sql(
     after-image column in fold column order compared as VARCHAR, NULLS
     FIRST (Decisions 5, 8). The live phase's key is `_STREAM_ORDER_KEY`,
     the seek snapshot's `_SNAPSHOT_ORDER_KEY`. A kind query takes the tail
-    only when its records table repeats a record_id (Decision 28.2); a
+    only when its records table repeats a record_id (streaming.md § Bounded
+    reading); a
     membership stream always does — its fold's own key, field tail
     included.
 
@@ -1503,7 +1507,9 @@ def _compose_stream_query(
 
 
 def _compose_existence_query(fold: _StreamFold) -> str:
-    """Compose one declared stream's existence statement (Decision 1).
+    """Compose one declared stream's existence statement.
+
+    The `--consumer` gating set (mixer-control-plane.md § Launch lifecycle).
 
     `SELECT EXISTS (SELECT 1 FROM (<fold>) WHERE <selection>)`: the relation
     the stream's events are read from, with no render list and no ORDER BY,
@@ -1530,7 +1536,7 @@ def _compose_snapshot_query(
     selection_sql: str | None,
     after_image_tail: bool,
 ) -> str:
-    """Compose one kind stream's seek-snapshot query (Decision 8).
+    """Compose one kind stream's seek-snapshot query (stream-playback.md § Seek).
 
     The state-at fold at horizon T + 1 (the caller builds it with
     ordered=False), wrapped by the stream's render elections exactly as the
@@ -1619,7 +1625,9 @@ def _iter_keyed_stream_rows(
 def _merge_stream_rows(
     emit: "Emit", sql_by_stream: "Mapping[str, str]", end: int | None
 ) -> Iterator[_MergeRow]:
-    """Merge the streams' batched reads lazily, stopping at `end` (Decision 7).
+    """Merge the streams' batched reads lazily, stopping at `end`.
+
+    streaming.md § Bounded reading.
 
     Python's stable heapq.merge on the canonical merge key: no two streams
     tie (stream names are unique), and within a stream the merge keeps the
@@ -2088,7 +2096,7 @@ def iter_resolved_stream_events(
     resolve_streams(emit, config, ...) for this same pair — threading a
     foreign resolution is a caller error the engine does not detect. The
     identity-index cache and reference translation are unchanged
-    (Decision 9).
+    (streaming.md § Bounded reading).
 
     Args:
         emit: The open emit.
@@ -2180,7 +2188,7 @@ def _iter_kind_snapshot_events(
     through Emit.query_batches. Each row then runs the same
     reference-translation / output-column / identity-rendering pipeline a
     'c'/'u' after-image runs, so the image is identical to a same-instant
-    change event's, render included (Decision 8). seq is shared by the
+    change event's, render included (stream-playback.md § Seek). seq is shared by the
     whole phase: the count of in-scope events with event_sim_time <= T (0
     when the phase precedes every event), read by draining the engine's
     own bounded resolved iterator over (None, T + 1) — the same
@@ -2315,7 +2323,7 @@ def iter_resolved_snapshot_events(
     and after = the record's full published image at T — the state fold
     over the kind's full tracked + constant property set, projected through
     the stream's identity projection, properties, renames, vocabulary,
-    codec and render elections exactly as a 'c'/'u' image (Decision 8).
+    codec and render elections exactly as a 'c'/'u' image (stream-playback.md § Seek).
     Change scope does not narrow the 'r' set or image. Per stream, in
     stream-name order, one state-at query at horizon T + 1, filtered in SQL
     to the rows active at T and to the selection spine, ordered by record_id

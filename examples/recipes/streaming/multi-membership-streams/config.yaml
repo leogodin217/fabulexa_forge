@@ -22,7 +22,7 @@
 # Day 2 is one instant for three events. Every join ranks before every leave
 # at an instant, across topics too, so p001's bed join (seq 2) and p002's
 # join (seq 3) both come before p001's leave from the line (seq 4); between
-# the two joins, the relation order decides.
+# the two joins, the stream name decides (`bed_stays` before `bed_waits`).
 
 content: membership-events
 

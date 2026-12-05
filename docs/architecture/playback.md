@@ -253,7 +253,7 @@ successive `window()` deltas reconcile to `state()` at every horizon (the
 consistency algebra, extended to tier 2). For a source shape the answer is the
 mode's own horizon compile ([`source.md`](source.md) § Incremental
 composition): `state` and `junction` tables `snapshot`, the event log `append`
-(its delta between the two horizons).
+(the events in `[T1, T2)`, the end horizon's log narrowed to the window).
 
 **Static completeness at open.** Every rule that is a pure function of the
 declaration and the sidecar — the dimensional key rule `KeyColumnsStable` and
@@ -334,20 +334,22 @@ need not be selected for it to run, and selecting the dim alone does not run
 it (a dim no selected edge reaches is not guarded, exactly as in the full
 export).
 
-**Horizons per ask.** A selection is **delta-bearing** when some selected
-table's class is `upsert` or `append` (dimensional) or the event log is
-selected (source); otherwise it is **delta-free**. The whole shape is
-delta-bearing exactly when some declared table is. A delta-bearing `window()`
-opens the tape at both horizons (`T2 − 1` and `T1 − 1`); a delta-free
-`window()` opens the end horizon only — no compile, guard, or notice at the
-start horizon. The answer never depends on which case applies: a `snapshot`
-table's relation is its end-horizon compile in both, and a delta table forces
-both horizons. `state(T, tables=S)` opens one horizon in either case: the
-mode's full-export compile over the truncated tape, the selected specs
-materialized. The cost of an ask is therefore a per-ask floor (one horizon
-opened per delta-free ask, two per delta-bearing one; for a source shape one
-whole-config plan build per horizon opened) plus a per-selected-table
-marginal, never a sibling's.
+**Horizons per ask.** For a dimensional shape, a selection is
+**delta-bearing** when some selected table's class is `upsert` or `append`;
+otherwise it is **delta-free**. The whole shape is delta-bearing exactly when
+some declared table is. A delta-bearing dimensional `window()` opens the tape
+at both horizons (`T2 − 1` and `T1 − 1`); a delta-free one opens the end
+horizon only — no compile, guard, or notice at the start horizon. A source
+`window()` opens the end horizon only, whatever it selects: its event log is
+the end horizon's log narrowed to the window ([`source.md`](source.md)
+§ Incremental composition). The answer never depends on which case applies: a
+`snapshot` table's relation is its end-horizon compile in every case.
+`state(T, tables=S)` opens one horizon in either mode: the mode's full-export
+compile over the truncated tape, the selected specs materialized. The cost of
+an ask is therefore a per-ask floor (one horizon opened per delta-free or
+source ask, two per delta-bearing dimensional one; for a source shape one
+whole-config plan build) plus a per-selected-table marginal, never a
+sibling's.
 A selection naming no dimensional table — supplements and the calendar only — opens no horizon,
 runs no dimensional compile, and emits no plan notices: the horizon economy at
 its floor. A mixed selection compiles the dimensional part as above and appends
@@ -555,8 +557,9 @@ untouched.
     data, and every table that opens windows. No `window()` ask raises a rule
     the one-shot export of the same config would not; the only ask-time
     refusals are the data guards and the selection gates.
-13. **Horizon economy (tier 2).** A `window()` ask opens the start horizon if
-    and only if it delivers a delta. Skipping it is verdict-preserving, not
+13. **Horizon economy (tier 2).** A dimensional `window()` ask opens the start
+    horizon if and only if it delivers a delta; a source ask never opens it.
+    Skipping it is verdict-preserving, not
     merely answer-preserving: every start-horizon guard's verdict is implied
     by the end horizon's ([`incremental.md`](incremental.md) § Horizon
     windowing — horizon economy).
@@ -641,9 +644,7 @@ any id.
   when that table is asked, not before.
 - **A delta-free ask opens one horizon.** The start horizon exists to subtract
   from; a `snapshot` table subtracts nothing. Opening it anyway costs a whole
-  compile (for a source shape, a whole-config plan build with its
-  data-dependent guards — half the floor) to produce a relation the compile
-  discards, guards whose verdicts the end horizon implies, and a duplicate
+  compile to produce a relation the compile discards, guards whose verdicts the end horizon implies, and a duplicate
   notice emission. The rule is decided at the selection, not per table, so an
   ask mixing a `snapshot` table with a delta table opens both horizons and
   answers the `snapshot` table from the end — projection invariance is
@@ -651,8 +652,7 @@ any id.
 - **Source selection reaches the specs and the horizon, never the plan.** The
   source plan reads no rows and is whole-config by construction (junctions and
   the event log span tables). Threading a selection into the plan would change what it validates;
-  the selection reaches the source engine only to choose which specs come back
-  and whether the start horizon is opened.
+  the selection reaches the source engine only to choose which specs come back.
 - **An empty selection refuses.** An ask that names nothing is far more likely
   a caller bug than intent; an empty answer would hide it.
 
@@ -697,8 +697,7 @@ any id.
   [`test_truncated_records.py`](../../tests/derivations/test_truncated_records.py) and
   [`tests/exporters/dimensional/test_windowing.py`](../../tests/exporters/dimensional/test_windowing.py),
   built on the declaration fixture builder, carry no creation seeds, so they fail
-  conformance (with the row-state-events tests, [`streaming.md`](streaming.md)
-  § Forward constraints, 82 emits); the tests pass because the reconstructions'
+  conformance; the tests pass because the reconstructions'
   answers on untied rows do not depend on the seeds. The playback port, the next to
   change these readers,
   rebuilds them on conformant emits, seeds written as scenario data. Retires with the

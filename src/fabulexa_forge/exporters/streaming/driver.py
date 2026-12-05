@@ -211,9 +211,9 @@ def _write_line_file(
     Each topic's handle is opened on its first event, kept open across the
     run, and closed in a finally on completion or abort; every line is
     written as its event arrives, so no topic's lines are held in memory
-    (Decision 27). A zero-event topic opens no handle (its empty file is the
-    driver's). Paced delivery flushes each line; unpaced delivery skips only
-    that flush.
+    (streaming.md § Topics, empty streams, and `route_table`). A zero-event
+    topic opens no handle (its empty file is the driver's). Paced delivery
+    flushes each line; unpaced delivery skips only that flush.
 
     Args:
         events: The ordered events to write.

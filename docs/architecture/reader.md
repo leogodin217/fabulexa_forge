@@ -32,7 +32,7 @@ open_emit(emit_dir)
 
 | Module | Owns |
 |---|---|
-| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_arrow` columnar, `close`, context manager), the read-only DuckDB open |
+| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_batches` batched on a per-answer cursor, `query_arrow` columnar, `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory (§ DuckDB resources) |
 | [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the three registry views — `Sidecar.types()` (`TypeEntry` / `OriginEntry` / `CapacitySpec` / `QueueSpec`), `Sidecar.lifecycles()` (`LifecycleEntry` / `StateEntry`), `Sidecar.engine_kinds()` (`EngineKindEntry`) — and `Sidecar.role_of()`, the one narrowing point for a kind's `Role`; the typed `PresentationKeys` view (`KeyClaim` / `KeySpace`) + `Sidecar.presentation_keys()`; the advisory row census (`BranchCensus` / `SeriesCensus`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`), registries included |
 | [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`, `REF_KIND_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
 | [`slice_only.py`](../../src/fabulexa_forge/reader/slice_only.py) | `is_slice_only` — the declared-class predicate every mode's `slice_only` policy reads ([`slice-only.md`](slice-only.md)) |
@@ -51,7 +51,8 @@ open_emit(emit_dir)
 - **Forbidden imports.** No dependency on the bundle's producer. The vendored
   `contract/` is the only coupling.
 - **Non-mutation.** `run.duckdb` is opened read-only and `base.json` is never
-  written. Reading an emit mutates nothing on disk.
+  written. Reading an emit mutates nothing on disk beside it: DuckDB's spill files go
+  to a per-process temporary directory, never next to the emit (§ DuckDB resources).
 - **Session-zone pin.** The one piece of mutable connection state the reader
   owns: an invocation-scoped time-zone pin on the open connection, set by the
   anchor-resolving caller, never by a mode or writer (§ The session-zone
@@ -481,18 +482,42 @@ for tuple/frozenset. The reader documents this decode contract but exposes raw
 [Boundaries](#boundaries)). The *encode* direction of the codec is a conformance
 concern — see [`conformance.md`](conformance.md) § The codec.
 
-### Two read surfaces: row-tuple and columnar
+### Three read surfaces: row-tuple, batched and columnar
 
-`Emit` exposes two read-only surfaces over the same encapsulated connection.
-`Emit.query` returns materialized row tuples — what conformance and row-wise
-consumers need. `Emit.query_arrow` returns a `pyarrow.Table`, the sanctioned
-**columnar** surface: the column types are DuckDB's own, so a zero-row result still
-carries the typed schema and a `CAST(NULL AS T)` column arrives as a typed all-NULL
-column rather than an untyped object column. The dimensional writers materialize each
-output table through `query_arrow` — registering a typed Arrow table on a fresh output
-DB sidesteps the all-null-object-column `register` failure class. Both surfaces keep
-the connection encapsulated; neither hands out a raw connection (`pyarrow` is already a
-package dependency, imported lazily like `duckdb`).
+`Emit` exposes three read-only surfaces over the emit's database. `Emit.query`
+returns materialized row tuples — what conformance and row-wise consumers need.
+`Emit.query_arrow` returns a `pyarrow.Table`, the sanctioned **columnar** surface:
+the column types are DuckDB's own, so a zero-row result still carries the typed schema
+and a `CAST(NULL AS T)` column arrives as a typed all-NULL column rather than an
+untyped object column. The dimensional writers materialize each output table through
+`query_arrow` — registering a typed Arrow table on a fresh output DB sidesteps the
+all-null-object-column `register` failure class.
+
+`Emit.query_batches(sql, parameters, batch_rows)` is the **batched** surface: the rows
+`query` returns for the same statement, in the statement's result order, as an iterator
+of non-empty batches of at most `batch_rows` tuples. Each call reads from its own
+DuckDB cursor on the emit's database, so several batched answers read concurrently and
+the emit's own connection stays free for `query` while they stream. The streaming engine
+reads every stream through it ([`streaming.md`](streaming.md) § Bounded reading); an
+answer holds one batch, never its whole result.
+
+| Condition | Result |
+|---|---|
+| `query_batches` called | Nothing executes until the first batch is pulled |
+| First pull | A fresh cursor copies the connection's session zone, then executes the statement; the first batch returns |
+| Each batch | At most `batch_rows` rows, in result order, values exactly as `query` returns them; no batch is empty |
+| Result exhausted | The iterator ends and its cursor is closed |
+| Iterator closed or collected before exhaustion | Its cursor is closed |
+| Statement fails, at execution or at any fetch | `RunDatabaseError`, raised from the pull that failed |
+| The emit is closed while a batched answer is live | The next pull raises `RunDatabaseError` |
+| An answer is closed or collected after its emit was closed | Nothing happens and nothing raises |
+
+A cursor runs under the emit connection's session state as it stands at the first
+pull. Registered functions resolve on a cursor as they do on the connection; the
+session zone does not carry over by itself, so the surface copies it (§ The
+session-zone pin). All three surfaces keep the connection encapsulated; none hands out
+a raw connection or cursor (`pyarrow` is already a package dependency, imported lazily
+like `duckdb`).
 
 ### Faithful-read SQL builders
 
@@ -640,6 +665,16 @@ resolved anchor there is no call: no elected temporal rendering exists
 without an anchor ([`temporal-elections.md`](temporal-elections.md) §
 Anchor requirement), so no zone-bearing value arises to pin against.
 
+A DuckDB cursor does not inherit its connection's session settings: a cursor opened
+after the pin runs under the process's default zone. `query_batches` therefore reads
+the connection's `current_setting('TimeZone')` at its first pull and sets it on the new
+cursor before executing, so every read of an invocation, batched or not, renders under
+the one pinned zone. Without the copy, output would depend on the machine: an `instant`
+render at minute grain from an 1880 New York anchor (local mean time, −4:56:02) renders
+`1880-01-01 00:00:00` through `query` and `1879-12-31 23:59:58` through an uncopied
+cursor under `TZ=UTC`. Every pin happens before any batched answer is pulled — at open,
+or in a mode's eager pass — so the copy always sees the invocation's zone.
+
 The pin is the mechanism that makes zone-bearing serialization — the
 `TIMESTAMP WITH TIME ZONE` election's CSV text form
 ([`writers.md`](writers.md)) — independent of the executing machine's
@@ -657,7 +692,38 @@ accessor, or query API is election-aware, and no consumer below the modes
 calls the registered function — only expressions the modes' compiled
 elections emit invoke it.
 
-The emit's connection opens with DuckDB capped at 4 threads (DuckDB's own default is the core count, and peak memory grows with it); the environment variable `FABULEXA_FORGE_DUCKDB_THREADS` (a positive integer) overrides the cap, any other value is refused at open with `RuntimeEnvironmentError`, and no read's result depends on it.
+### DuckDB resources
+
+The emit's database opens under three connect settings, each read from the environment
+at open and each with a default. They govern where DuckDB works and how much memory it
+may hold, never what a read returns: no result depends on them, and every cursor the
+batched surface opens runs under them.
+
+| Setting | Environment variable | Default | Refused at open |
+|---|---|---|---|
+| `threads` | `FABULEXA_FORGE_DUCKDB_THREADS` | 4 | anything but a positive integer: `RuntimeEnvironmentError` |
+| `memory_limit` | `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` | `3GiB` | a size string DuckDB refuses: `RuntimeEnvironmentError` |
+| `temp_directory` (the spill directory) | `FABULEXA_FORGE_DUCKDB_TEMP_DIR` | `<tempfile.gettempdir()>/fabulexa-forge-duckdb-<pid>`, created on the process's first open and removed at process exit | an empty value, or a directory that cannot be created: `RuntimeEnvironmentError` |
+
+DuckDB's own thread default is the core count, and peak memory grows with threads, so
+the cap makes a run's peak a property of the run rather than of the machine. Past the
+memory limit, DuckDB spills sort and join state to the spill directory. A query that
+cannot finish within the limit even with spill fails with DuckDB's out-of-memory error,
+surfaced as `RunDatabaseError` with one sentence appended naming
+`FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT`. An overriding spill directory is created if
+absent and never removed; the default one is never beside the emit, whose directory may
+be read-only and is the author's. DuckDB refuses a second connection to one database
+under a different configuration, and refuses to move a spill directory it has used, so
+a process keeps one setting of each for its life.
+
+The default limit is measured, not derived. Under `3GiB`, every measured run on the
+security-logs and nhs emits of composite `5f64ab82` — every export mode one-shot and
+windowed, every streaming configuration in both formats, stream playback's seek and the
+headless mixer, 212 invocations at the default thread cap — peaked under 4 GiB, the
+working bound; the highest was 3.465 GiB, security-logs' source drip, window 13. The
+measurement ran on a host with transparent huge pages set to `madvise`; figures taken
+before 2026-12-04, in this tree's other docs, were taken with THP `always`, under which
+the same compiles peaked between 5 % and 65 % higher.
 
 ## Invariants
 
@@ -719,7 +785,12 @@ The emit's connection opens with DuckDB capped at 4 threads (DuckDB's own defaul
 12. **The session-zone pin is the reader's alone to set.** Only the
     anchor-resolving caller pins the connection's time zone, and only through
     the reader; no mode or writer touches session state. The pin is a pure
-    function of the resolved anchor.
+    function of the resolved anchor, and it reaches every cursor the batched
+    surface opens.
+13. **Resource settings never reach a result.** The thread cap, the memory limit
+    and the spill directory change where and how DuckDB works, never what a read
+    returns; a query that cannot finish within the limit fails loudly rather than
+    returning less.
 
 ## Validation Rules
 
@@ -731,7 +802,8 @@ The emit's connection opens with DuckDB capped at 4 threads (DuckDB's own defaul
 | 2. JSON parse | `base.json` is not valid JSON | `SidecarParseError` |
 | 3. Version gate | `base_format_version` is a present integer ≠ `SUPPORTED_BASE_FORMAT_VERSION` | `UnsupportedBaseFormatVersionError(found_version=…)` — no auto-upgrade |
 | 4. Structural floor | `base_format_version` absent or non-integer; or a required floor field absent/mis-typed (branches a non-empty list; tables a list; each table has `name`/`category`/`columns`/`rows`; each column object has `name`/`type`; each branch has `fork_path`/`parent`/`slice_at`, `parent` present and `str` or `null`); or a table's `category` is outside `{fixed, records, membership}`; or a registry (`types` / `lifecycles` / `engine_kinds`) is absent, not an object, or has an entry missing a floor member (§ Opening is light) | `SidecarStructureError` naming the table, branch, or registry entry and member |
-| 5. Open DuckDB | `run.duckdb` present but not a readable DuckDB database | `RunDatabaseError` |
+| 5. Open DuckDB | an environment setting is refused (§ DuckDB resources) | `RuntimeEnvironmentError` |
+| | `run.duckdb` present but not a readable DuckDB database | `RunDatabaseError` |
 | else | all of the above pass | an open `Emit` |
 
 The reader error hierarchy is operational/structural only; the definitions and the
@@ -793,6 +865,25 @@ answers a value the routing surface dropped.
   `query`, while output writing is writer-side. Keeping Arrow purely writer-side is
   impossible under reader-first — the writer would have no sanctioned way to read the
   input columnar.
+- **Batched reads are a reader method, each on its own cursor.** Every read of
+  `run.duckdb` goes through the one reader, so the bounded read the streaming engine
+  needs is a reader surface, not an engine-side cursor. A cursor per answer is what
+  lets stream playback keep its promise that outstanding answers pull independently,
+  and what lets the engine query identity indexes on the connection while its streams
+  read: one shared cursor would invalidate each answer's result at the next statement.
+  A batched read streams — in a synthetic probe, an unordered three-million-row read
+  peaked at 108 MB against 3.7 GB through `fetchall`; an ordered read keeps DuckDB's own sort state,
+  which the memory limit bounds.
+- **The zone is copied per cursor, not pinned globally.** One statement at the first
+  pull keeps the zone a property of the invocation. A `SET GLOBAL` pin would reach every
+  other connection the process holds on the same database.
+- **A memory limit with spill, chosen by measurement.** DuckDB's own default reports no
+  effective limit on this host's connections (1638.3 PiB), so without one a query's
+  sort and join state grows until the process does. A limit makes DuckDB spill instead,
+  and output does not depend on where its state lives. The default is the highest rung
+  of a ladder down from 3 GiB under which every measured run of every mode peaked under the 4 GiB working bound
+  with Python's side included; it is an environment setting beside the thread cap
+  because, like the cap, it is a property of the host a run executes on.
 - **One owner for facts the sidecar does not carry.** The contract's structural
   temporal facts are real and fixed, but invisible to the emit, so every consumer
   needing one would otherwise encode it at the point of use — and independent

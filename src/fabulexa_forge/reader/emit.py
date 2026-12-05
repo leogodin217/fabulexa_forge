@@ -266,7 +266,7 @@ def _open_batch_cursor(
 
     A DuckDB cursor does not inherit its connection's session settings, so the
     connection's `TimeZone` is read and set on the cursor before executing
-    (Decision 25).
+    (reader.md § The session-zone pin).
 
     Args:
         conn: The emit's connection.
@@ -443,7 +443,8 @@ class Emit:
         and runs under the emit connection's session state as it stands then:
         the registered render functions, and the connection's session zone,
         which this call copies onto the cursor (`SET TimeZone`) before executing
-        (a DuckDB cursor does not inherit session settings; Decision 25). The
+        (a DuckDB cursor does not inherit session settings; reader.md § The
+        session-zone pin). The
         cursor is closed when the answer is exhausted, when the iterator is
         closed, or when it is collected; closing or collecting an answer after
         the emit was closed does nothing and raises nothing.

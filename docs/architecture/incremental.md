@@ -60,10 +60,10 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 | [`incremental/fingerprint.py`](../../src/fabulexa_forge/incremental/fingerprint.py) | `compute_fingerprint` — the SHA-256 drip-identity digest |
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `IncrementalConfig` — the cross-mode `incremental` cadence block (sibling of `mode` and `rebase`) and its parse-time validator |
 | [`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py) | `QuerySpec` (`write_mode` / `upsert_key`) and `write_query_specs` — the mode-neutral compiled-table shape and full-export write dispatch every mode's windowed compile produces and this driver consumes |
-| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs(…, window)` — the dimensional horizon compile: the full-export compile over the truncated tape at each of the window's two horizons, composed per delivery class |
+| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs(…, window)` — the dimensional horizon compile: the full-export compile over the truncated tape at each of the window's two horizons, composed per delivery class, a records presenter read at more than one site bound `AS MATERIALIZED` |
 | [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | `window_delivery_class` (the static per-table delivery class) and `check_key_columns_stable` (`KeyColumnsStable`, the always-on key rule `validate_table` runs — [`dimensional.md`](dimensional.md) § Validation Rules), both over the one horizon-invariance reading `_channel_variance`; `check_window_key_unique` (`WindowKeyDuplicate`); `compose_window_delta_sql` |
 | [`derivations/truncated_tape.py`](../../src/fabulexa_forge/derivations/truncated_tape.py) | `open_truncated_tape` / `TruncatedTape` — the emit presented as a producer slice at a horizon ([`derivations.md`](derivations.md) § The truncated-tape surface) |
-| [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `build_windowed_source_query_specs` — the source horizon compile (the plan and full-export renders over the truncated tape at each horizon; `state` / `junction` snapshot, event log append), `source_window_delivery` |
+| [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `build_windowed_source_query_specs` — the source horizon compile (the plan and full-export renders over the truncated tape at the window's end horizon; `state` / `junction` snapshot, the event log narrowed to the window's events and appended), `source_window_delivery` |
 | [`writers/duckdb.py`](../../src/fabulexa_forge/writers/duckdb.py) | `write_duckdb_window` — one-transaction-per-window append / replace / keyed upsert, bookkeeping tables |
 | [`errors.py`](../../src/fabulexa_forge/errors.py) | `IncrementalError` and its subclasses (config, regime, fingerprint, cursor, range) |
 
@@ -236,9 +236,16 @@ projected column** — a total order over distinct rows that needs no internal
 column (byte-identical duplicates, which the contract allows and the multiset
 difference preserves, are the only ties and are indistinguishable). A
 `snapshot` table's spec is the end-horizon query alone. The delta relation is
-schema-identical to the one-shot table. A source event log's two wraps declare their
-replacing relations `AS MATERIALIZED` ([`source.md`](source.md) § Incremental
-composition); every other spec keeps the inlined wrap.
+schema-identical to the one-shot table. Within each horizon's wrap, a truncated
+records presenter (one as-of rank over `history` per tracked property) that the
+compiled query reads at more than one site is bound `AS MATERIALIZED` — derived once
+per query rather than once per read, as DuckDB derives an inlined CTE at each
+reference — and every other replacing relation keeps the inlined binding, so a single
+read still takes the predicates pushed into it and an unread one is never derived. A
+read site is an occurrence of the relation's name in the compiled SQL; a miscount
+moves only memory, never a row. The source mode's event log is not a two-horizon
+difference: it is built once at the end horizon and narrowed to the window
+([`source.md`](source.md) § Incremental composition).
 
 **The compile over a selection.** `build_query_specs` (and the source mode's
 `build_windowed_source_query_specs`) takes a required `tables` argument — a
@@ -254,29 +261,26 @@ an `ExportError`: the caller validates names first (the shaped head's
 selection gates, [`playback.md`](playback.md) § Shaped window), and a
 selection presumes the caller has run the always-on rules over the whole
 shape — unselected declarations are resolved against, never validated. The
-source engine's plan is whole-config at every horizon it opens — the plan
-is that mode's unit of validation, its data-dependent guards plan-scoped, not
-per output table — and `tables` decides only which units' specs are returned
-and whether the start horizon opens ([`source.md`](source.md) § Incremental
-composition).
+source engine opens the end horizon only, and its plan is whole-config there —
+the plan is that mode's unit of validation, its data-dependent guards
+plan-scoped, not per output table — so `tables` decides only which units' specs
+are returned ([`source.md`](source.md) § Incremental composition).
 
-**Horizon economy.** The end horizon is always opened; the start horizon is
-opened only when the compiled selection is **delta-bearing** — some compiled
-table's class is `upsert` or `append` (dimensional), or the event log is among
-the compiled units (source). A delta-free compile — a whole shape of
-`snapshot` tables, a source shape with no event log, or a shaped-head ask
-selecting only `snapshot` tables — opens one horizon: no start-horizon
-compile, guard, or notice. The delivered content is the same either way (a
-`snapshot` spec is the end-horizon query in both cases), and no verdict is
-lost: dimensional elected-key uniqueness is monotone under row-subsetting (a
-creation-constant surface unique over the rows at `h` is unique over the
-subset at `h'`) and `WindowKeyDuplicate` is defined over `state(h)` alone; the
-source plan reads no rows, so the start-horizon plan's verdict is the end-horizon
-plan's, and source's one data check — the elected-key check — runs once per
-invocation at the end horizon after every horizon compile, reporting a corrupted
-elected key by the `elected-key-duplicate` notice rather than refusing
-([`source.md`](source.md) § Identity and key election). A creation-constant
-surface unique over the end horizon's rows is unique over the start horizon's.
+**Horizon economy.** The end horizon is always opened. A dimensional compile
+opens the start horizon only when the compiled selection is **delta-bearing** —
+some compiled table's class is `upsert` or `append`; a delta-free compile — a
+whole shape of `snapshot` tables, or a shaped-head ask selecting only `snapshot`
+tables — opens one horizon: no start-horizon compile, guard, or notice. A source
+compile always opens one horizon: its event log narrows the end horizon's log to
+the window rather than subtracting a start-horizon log. The delivered content is
+the same either way (a `snapshot` spec is the end-horizon query in both cases),
+and no verdict is lost: dimensional elected-key uniqueness is monotone under
+row-subsetting (a creation-constant surface unique over the rows at `h` is unique
+over the subset at `h'`) and `WindowKeyDuplicate` is defined over `state(h)`
+alone; the source plan reads no rows, and source's one data check — the
+elected-key check — runs once per invocation at the end horizon after the
+compile, reporting a corrupted elected key by the `elected-key-duplicate` notice
+rather than refusing ([`source.md`](source.md) § Identity and key election).
 
 **The recorded-trail condition.** The truncated tape presents
 `last_mutation_sim_time` as the recorded trail, honest at every horizon and
@@ -578,11 +582,23 @@ usage error on stderr, exit 1, before the emit opens).
   C15–C20) on both emits, and a second nhs source drip is content-identical to the
   first. Each case's membership collection crosses the cutoffs: the security-logs
   `engine__decision.bindings` junction, the nhs `consultant.capacity__holders` fact
-  and junction. Peak resident memory (`/usr/bin/time -v`) was measured per
-  invocation, each invocation run alone on the host, at the default thread cap: every
-  one-shot is under 4 GiB (largest, security-logs source, 2.88 GiB), nhs source's
-  windows reach 2.65 GiB, and the windows near or over the bound are § Forward
-  constraints' item.
+  and junction.
+- **Every window peaks under the working bound.** The working bound is 4 GiB peak
+  resident memory. Measured per invocation (`/usr/bin/time -v`), each run alone on the
+  host at the default thread cap and THP `madvise`, every window of the six drips is
+  under it: with no DuckDB memory limit the highest is 3.41 GiB, and under the default
+  3 GiB limit ([`reader.md`](reader.md) § DuckDB resources) 3.465 GiB — both
+  security-logs' source drip, window 13. Under the limit the largest one-shot is
+  security-logs' source export at 2.56 GiB. A source window's peak tracks the tape
+  behind it, its last window 1.35 times its one-shot ([`source.md`](source.md)
+  § Incremental composition); a base window peaks near its one-shot (1.05–1.28 times).
+  A dimensional window still peaks well above its one-shot — 2.52 times on
+  security-logs (2.18 GiB against 0.87) and 3.80 times on nhs (1.61 GiB against a
+  0.42 GiB one-shot) at its last windows, growing with the tape behind each window; the
+  presenter materialization reduced it from 3.68 and 7.25 times. It is under
+  the bound with room, and is revisited if a larger emit pushes a dimensional window
+  toward 4 GiB. Peak figures taken before 2026-12-04 were measured with THP `always`,
+  under which the same compiles peaked between 5 % and 65 % higher.
 - **`upsert` by default, `append` only where total.** Delete-by-key-then-insert is
   correct for every table with a stable unique key; insert-only is an optimization
   admitted only where every channel is provably invariant, because a wrong `append`
@@ -600,23 +616,6 @@ usage error on stderr, exit 1, before the emit opens).
 - **A range never appends.** All drip state lives in the output target; a range is
   stateless by definition, so it writes its own fresh target rather than splicing into
   drip state. Re-driving one past window is a range to a fresh path.
-
-## Forward constraints
-
-- **Windowed peaks exceed their one-shot exports (dated: before the streaming port's
-  real-emit check).** The working bound is 4 GiB peak resident memory. Measured at
-  composite `5f64ab82`, default thread cap, each invocation alone on the host:
-  security-logs source's weekly windows 10–13 peak at 4.45, 4.64, 4.58 and 5.16 GiB
-  against a 2.88 GiB one-shot — the event-log delta builds the whole log at both
-  horizons ([`source.md`](source.md) § Incremental composition; the materialized wrap
-  already removed the per-read re-derivation). The dimensional drips sit just under
-  the bound against small one-shots: nhs windows up to 3.87 GiB against 0.53 GiB, and
-  security-logs windows at 3.07–3.84 GiB from window 1 against 1.04 GiB. A peak that
-  is already high on a one-week window and does not track the tape's length points at
-  a construct of the horizon compile, not at scale. The windowed compile's memory is
-  diagnosed and brought under the bound, output-identical, before the streaming
-  port's real-emit check. *Retirement trigger:* every window of the dimensional,
-  source and base drips on both emits under 4 GiB on re-measure.
 
 ## Boundaries
 

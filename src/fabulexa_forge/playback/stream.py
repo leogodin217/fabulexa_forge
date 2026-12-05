@@ -4,7 +4,8 @@
 (`resolve_streams`) at open — the same pass a full stream export runs,
 verbatim — so an invalid streaming config's `ExportError` passes through
 unchanged and a valid config opens having read the sidecar only: the pass
-resolves each `where` to its spine's SQL and reads no rows (Decision 6).
+resolves each `where` to its spine's SQL and reads no rows (stream-playback.md
+§ Open-time behavior and errors).
 `StreamPlayback.events()` promotes the engine's own bounded resolved
 iterator (`iter_resolved_stream_events`) verbatim: bounds select, never
 recompute, seq stays entry-point-invariant, and a bounded ask stops reading
@@ -185,7 +186,8 @@ def open_stream_playback(
     change scope, and the election gates, with every rule and notice raised
     and fired here. Open is sidecar-only: it runs no statement against
     run.duckdb, so a database error in a `where` spine's read surfaces at
-    the first pull of an answer, not at open (Decision 6). Pull-only
+    the first pull of an answer, not at open (stream-playback.md § Open-time
+    behavior and errors). Pull-only
     thereafter — no answer computes and no event materializes until an
     iterator is pulled.
 

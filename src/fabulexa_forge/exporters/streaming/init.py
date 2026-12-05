@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 #: topic-name rule refuses, so an uncommented entry will not load until named.
 _MEMBERSHIP_NAME_PLACEHOLDER = "<name this stream>"
 
-#: The commented `debezium:` skeleton (sprint stream-presentation Decision 5):
+#: The commented `debezium:` skeleton (streaming.md § `init --mode streaming`):
 #: uncommented unedited, each empty `source` key loads as null and is refused.
 _DEBEZIUM_SKELETON = (
     "# debezium:   # required by --fmt debezium: the source identity your"

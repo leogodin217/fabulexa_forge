@@ -849,15 +849,17 @@ and rows in the same order — not file-byte-identical (two writes of the same
 tables differ in bytes). The notice sequence is identical.
 
 **Memory.** Peak resident memory is measured, not designed for. It scales with
-the DuckDB threads the emit connection runs, capped at 4 by default and set by
-`FABULEXA_FORGE_DUCKDB_THREADS` ([`reader.md`](reader.md) § The session-zone
-pin), which is the lever on a memory-constrained host. The driver is the event
-log's after-image width — an events source's audited columns, not its rows — and
-within it the previous-after-image `LAG` and `changes` JSON stage. Measured on the
-security-logs emit (whose `host` type carries the widest lifecycle after-image)
-at the 4-thread default: an authored source export peaks at 2.88 GiB and
-`init`'s unedited proposal at 2.94 GB. A windowed export's peak is per window
-(§ Incremental composition).
+the DuckDB threads the emit connection runs, capped at 4 by default, and DuckDB's
+own share is bounded by the reader's memory limit, 3 GiB by default, past which it
+spills — `FABULEXA_FORGE_DUCKDB_THREADS` and `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT`
+are the levers on a memory-constrained host ([`reader.md`](reader.md) § DuckDB
+resources). The driver is the event log's after-image width — an events source's
+audited columns, not its rows — and within it the previous-after-image `LAG` and
+`changes` JSON stage. Measured on the security-logs emit (whose `host` type carries
+the widest lifecycle after-image) at the defaults (THP `madvise`): an authored
+source export peaks at 2.56 GiB and `init`'s unedited proposal at 2.80 GiB; on nhs,
+1.26 GiB and 1.35 GiB. A windowed export's peak is per window (§ Incremental
+composition).
 
 ### Delivery
 
@@ -914,8 +916,7 @@ fingerprint, drained detection, labels, empty-window emission, and staging are
 its shared mechanics. The source mode contributes its horizon compile
 (`build_windowed_source_query_specs`): the plan is built whole-config and the
 full-export renders compiled over the **truncated tape** at the cutoff
-`end_ns − 1` and — when the event log is among the delivered units — at the
-previous cutoff `start_ns − 1` as well
+`end_ns − 1` — one horizon, whatever units are delivered
 ([`derivations.md`](derivations.md) § The truncated-tape surface,
 [`incremental.md`](incremental.md) § Horizon windowing); each unit is
 delivered by a static class:
@@ -924,42 +925,38 @@ delivered by a static class:
 |---|---|---|
 | `state` | `snapshot` | The current-row table as a producer slice at the cutoff would have written it — records created by the cutoff, tracked properties as of it, `active` / `deactivated_at` rendered at it, `updated_at` the recorded trail — replaced whole every window |
 | `junction` | `snapshot` | Every interval joined by the cutoff, an interval still open at the cutoff carrying a NULL `left_at` — replaced whole every window |
-| event log | `append` | The log over the tape at the cutoff minus the log over the tape at the previous cutoff: exactly the events in the window, each carrying its whole-tape `id` |
+| event log | `append` | The log over the tape at the cutoff, narrowed to the events at or after the window's start (`build_event_log_window_sql`): exactly the events in the window, each carrying its whole-tape `id`. This equals the log at the cutoff minus the log at the previous cutoff, because the log over a tape at a cutoff is a prefix of the log over a longer tape (below) |
 
 The plan is the mode's unit of validation, and its gates and notices are
-plan-scoped, not per output table, so the horizon compile builds
-the whole plan at every horizon it opens. Its `tables` selection — the shaped
-playback head's per-ask projection ([`playback.md`](playback.md) § Shaped
-window); the incremental driver passes `None` — decides only which units'
-specs are returned and whether the start horizon opens: it opens exactly when
-the event log is selected (or every unit is, and the plan declares one). A
-shape with no event log, or an ask selecting only `state` / `junction` tables,
-compiles one horizon; its snapshots are the same relations either way. The
-floor of a source horizon compile is therefore one whole-config plan build per
-horizon opened, and the start-horizon plan's verdict is the end-horizon plan's
-(no plan-time gate reads rows), so opening one horizon loses no verdict. Plan
-notices therefore appear once per horizon opened. The one data-reading step,
-the elected-key check, runs once per invocation after every horizon compile
+plan-scoped, not per output table, so the horizon compile builds the whole plan
+once per window, and its notices reach the sink once per window. Its `tables`
+selection — the shaped playback head's per-ask projection
+([`playback.md`](playback.md) § Shaped window); the incremental driver passes
+`None` — decides only which units' specs are returned. The floor of a source
+horizon compile is therefore one whole-config plan build. The one data-reading
+step, the elected-key check, runs once per invocation after the compile
 (§ Identity and key election) and reports by notice, so a source shape has no
 data-level refusal.
 
-**The event log's horizon wraps are materialized.** Each horizon compile wraps a
+**The event log's horizon wrap is materialized.** The horizon compile wraps a
 spec so its base-table reads resolve to the tape's replacing relations
 (`shadow_base_relations`, [`playback.md`](playback.md) § The compile indirection).
 DuckDB inlines a CTE at every reference, and the event log's arms read a source
 kind's truncated records relation at many sites, so an inlined wrap would re-derive
 the truncated records presenter's per-record fold over `history` once per read. The
-event log's two horizon wraps therefore declare the replacing relations
-`AS MATERIALIZED` — derived once per query, the same rows either way. A `state` or
-`junction` unit keeps the inlined wrap: DuckDB derives a materialized CTE even when
-the query never reads it, so only a query that reads the tape at many sites opts in.
-On the security-logs emit (903,617 `history` rows; a weekly drip of 13 windows at
-the default thread cap) the event-log delta's execution dominates every late
-window's peak — 0.889 of it at the default cap, 0.916 at one thread, so it does not
-fall with threads — and materializing cut the last window from 11.16 to 5.41 GiB.
-The delta still builds the whole log at both horizons, so late windows peak above
-the one-shot export; [`incremental.md`](incremental.md) § Forward constraints carries
-that as a dated performance item. Output identity with the inlined wrap is pinned in
+event log's wrap therefore declares the replacing relations `AS MATERIALIZED` —
+derived once per query, the same rows either way. A `state` or `junction` unit keeps
+the inlined wrap: DuckDB derives a materialized CTE even when the query never reads
+it, so only a query that reads the tape at many sites opts in.
+
+The window's event-log spec builds the log once, over the end horizon, and narrows it
+to the window's events after numbering — never a difference of two whole-tape logs.
+On the security-logs emit (903,617 `history` rows; a weekly drip of 13 windows), at
+the default thread cap and DuckDB memory limit (THP `madvise`), the windows peak from
+0.84 GiB to 3.465 GiB (the last, 1.35 times the same config's 2.56 GiB one-shot):
+a window's log is numbered over every event up to its cutoff, so its cost grows with
+the tape behind it. Output identity with the two-horizon difference and with the
+inlined wrap is pinned in
 [`tests/exporters/source/test_windowed_event_log.py`](../../tests/exporters/source/test_windowed_event_log.py).
 
 No render sees a window, so there is no windowed render shape and no

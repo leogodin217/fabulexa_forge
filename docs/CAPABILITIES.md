@@ -40,10 +40,11 @@ by `mode: base`.
 Every mode reads the vendored contract's declared record types one kind at a time.
 How each mode presents the columns the contract adds — lifecycle state, origins,
 capacity and booking, any-kind references, membership join order — is that mode's
-port. The dimensional, source and base modes are ported, as are the derivations layer,
-incremental export and the companion artifacts; in streaming, playback and the
-corrupters, until each port lands, those columns reach output only through the
-existing dispatch for their role (each doc's § Forward constraints). Tests that await a
+port. The dimensional, source, base and streaming modes are ported, as are the
+derivations layer, incremental export, the companion artifacts, stream playback and
+the mixer; in playback's primitive and shaped tiers and in the corrupters, until each
+port lands, those columns reach output only through the existing dispatch for their
+role (each doc's § Forward constraints). Tests that await a
 port run as strict expected failures listed in the port ledger
 ([`architecture/README.md`](architecture/README.md) § The port ledger).
 
@@ -72,7 +73,16 @@ through the one reader; the vendored `contract/` is the only coupling (see `../C
 See [`architecture/reader.md`](architecture/reader.md) and
 [`architecture/conformance.md`](architecture/conformance.md).
 
-- ✓ **Open an emit** — `open_emit(emit_dir)` over `run.duckdb` + `base.json`.
+- ✓ **Open an emit** — `open_emit(emit_dir)` over `run.duckdb` + `base.json`, under
+  three DuckDB settings each with an environment override: a 4-thread cap
+  (`FABULEXA_FORGE_DUCKDB_THREADS`), a 3 GiB memory limit past which DuckDB spills
+  (`FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT`), and a per-process spill directory under the
+  system temp directory (`FABULEXA_FORGE_DUCKDB_TEMP_DIR`). None changes a result; a
+  query that cannot finish within the limit fails naming the variable. Every measured
+  run of every mode on the two real emits peaks under 4 GiB at the defaults. A batched
+  read surface (`query_batches`, one cursor per answer) sits beside the row-tuple and
+  columnar ones. See [`architecture/reader.md`](architecture/reader.md) § DuckDB
+  resources.
 - ✓ **Sidecar parse + version-gate** — typed view of `base.json`; refuse any
   `base_format_version` the vendored contract does not define (no auto-upgrade).
 - ✓ **Typed accessors** — tables, columns, branches, `runtime` anchor, `pinned_ids`,
@@ -275,10 +285,13 @@ Each mode reads the same emit and writes a different target shape.
   cap, or as-fast-as-possible (`--speed` / `--idle-cap` / `--fast`). Each stream carries
   the same three author surfaces the batch modes carry. **Output vocabulary:** after-image
   keys are bare property / field names (a reference field expands to a `<f>_kind` /
-  `<f>_id` pair), renamable per stream with `rename`, while `kind_labels` maps engine kind
-  → domain label wherever a kind name renders as a *value* (the envelope `kind` default,
-  member-kind payload entries; identity fall-through for anything unmapped) and a
-  per-stream `kind_label` names the concept that feed represents. **Identity
+  `<f>_id` pair, and an any-kind reference to a `<p>` / `<p>_kind` pair whose id renders
+  in the elected surface of the kind its row names), renamable per stream with `rename`,
+  while `kind_labels` maps engine kind → domain label wherever a kind name renders as a
+  *value* (the envelope `kind` default, member-kind and `<p>_kind` payload entries;
+  identity fall-through for anything unmapped) and a per-stream `kind_label` names the
+  concept that feed represents. Engine-written columns — lifecycle state, capacity,
+  booking, parent links — are ordinary payload properties. **Identity
   projection:** a per-stream `identity` list declares which gated identity surfaces the
   after-image publishes beside the elected message key (the elected surface alone by
   default), every published surface running the election's gates; a published
@@ -286,15 +299,20 @@ Each mode reads the same emit and writes a different target shape.
   resolved key applies to the message key, the after-image entry, the Debezium `d`
   before-image, and the value schema at once. One naming authority feeds the rendered
   rows and the Debezium value schema, so they cannot disagree. **Row selection:** `where` — the same
-  scalar-or-list predicate gated to `temporal_class: constant` payload properties, so a
-  stream's event set is identical at every instant of the tape — on both stream shapes,
+  scalar-or-list predicate keyed by base column names (`prop__<p>`, `origin`,
+  `origin_number`, `ref_kind__<p>`, the spelling source and dimensional use) and gated
+  to creation-constant columns, so a stream's event set is identical at every instant
+  of the tape — on both stream shapes,
   read through the shared fan-out-free parent lookup (the owner's, on a membership
   stream); a selection matching nothing yields a declared-but-empty topic, and an
   out-of-domain predicate value draws a notice rather than an error. **Change scope:**
   `only` / `ignore` narrow which properties' changes fire a `u`, independently of what the
   stream projects — so a notification-shaped feed and a lifecycle-only feed are both
   expressible. `init` proposes none of the three: each is author intent with no
-  sidecar-derived value. The CLI verb is delivered over the playback seam's
+  sidecar-derived value. **Bounded memory:** each stream is one query read in batches
+  from its own cursor and merged lazily, so neither the verb, stream playback nor the
+  mixer holds a tape — security-logs' 1.2-million-event `init` proposal streams in
+  2.63 GiB peak. The CLI verb is delivered over the playback seam's
   stream head + render surface, which also offers (library-only, no CLI or YAML
   surface) bounded replay (`events(T1, T2)`), mid-tape join (`seek(T, end)` —
   Debezium snapshot-then-stream with `r` read events, the live phase bounded
@@ -346,9 +364,11 @@ Each mode reads the same emit and writes a different target shape.
   membership table, an `events` stub covering every tracked kind
   (lifecycle-only kinds and membership sources commented out), and the election-menu
   `keys` block; the emitted config always parses and plans clean. Streaming
-  proposes one live stream per records kind with the membership-events
-  alternative fully commented, name-collision losers commented out, and the election-menu `keys` block; the emitted config always parses and streams
-  clean, and a recordless emit is refused rather than proposed. Every mode's `keys`
+  proposes one live stream per records kind, named by its kind (types, then engine
+  kinds), the membership-events alternative fully commented with each stream's name
+  left to the author, a commented `debezium.source` skeleton for `--fmt debezium`, and
+  the election-menu `keys` block; the emitted config always parses and streams clean,
+  and a recordless emit is refused rather than proposed. Every mode's `keys`
   proposal is the one shared election menu — a uniform `record_index` active line
   with each kind's resolvable alternatives as comments, rendered by a single
   renderer and gate-clean by construction.
@@ -380,16 +400,15 @@ Each mode reads the same emit and writes a different target shape.
   drips: every table's `key` must identify the same row for the whole run, and
   that is a load-time rule of the mode (`KeyColumnsStable`), not a windowed one,
   so the one-shot export and the drip refuse the same configs. Source: the same
-  horizon compile — `state` / `junction` snapshots, the event log appended. A
-  window with no delta-delivered table compiles the cutoff horizon only. Base: every table reconstructed at the window horizon — a full-table
+  horizon compile at the cutoff alone — `state` / `junction` snapshots, the event log
+  narrowed to the window's events and appended. A dimensional window with no
+  delta-delivered table compiles the cutoff horizon only. Base: every table reconstructed at the window horizon — a full-table
   snapshot per kind per window. Any mode: a growing DuckDB warehouse (cursor
   atomic with data) or one CSV drop directory per window. Drip ≡ one-shot is
   checked on every recipe that takes a cadence and on two real emits
-  (security-logs weekly, nhs monthly). Peak memory is per window and can exceed the
-  one-shot's: a long source event log's late windows reach about 5 GiB on the
-  security-logs weekly drip (one-shot 2.9 GiB), a dated item in
-  [`architecture/incremental.md`](architecture/incremental.md) § Forward
-  constraints. See
+  (security-logs weekly, nhs monthly). Peak memory is per window and every window of
+  both emits' drips is under 4 GiB (highest 3.465 GiB, security-logs' last source
+  window); a dimensional window still peaks at 2.5–3.8 times its one-shot. See
   [`architecture/incremental.md`](architecture/incremental.md). *Teaches:
   incremental / merge ETL, landing zones, late-arriving data, building SCD-2
   yourself.*
@@ -729,7 +748,9 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
 - ✓ `fabulexa-forge mixer` *(Stage 3)* — replay the base layer as a live, operator-mixable
   Kafka feed: an asyncio app that serves the FabulMixer control API (play / pause /
   re-speed the master transport; lag, rate-limit, or mute each topic mid-run) and reads
-  producer-side meters back. Kafka-only; `--fmt jsonl|debezium`, `--bootstrap-servers`,
+  producer-side meters back. The mixer pulls the stream engine only as far as its
+  release frontier, so a topic's `backlog` meter counts what lag, rate or mute is
+  holding back, and memory stays bounded however long the run. Kafka-only; `--fmt jsonl|debezium`, `--bootstrap-servers`,
   `--host` / `--port`, plus launch transport / tick flags; `--consumer` enables the
   consumer instrument (`--window` tumbling window sizes in event-time ms, `--join`
   fact/dimension topic pairings, `--consumer-group` / `--consumer-offset` for the

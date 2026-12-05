@@ -2027,9 +2027,9 @@ corrupter family's tests assert directly against `validate`'s output.
   duplicate, carried" ([`derivations.md`](derivations.md)) and the streams'
   payload-independent event set. Measured on the recipe world with `staff` `s001`
   duplicated: a `properties: [name]` stream gives 4 `c` events for `s001`, and a
-  `properties: []` stream gives 2
-  ([`pending/streaming-mixer-and-stream-playback.md`](pending/streaming-mixer-and-stream-playback.md)
-  § Forward constraints introduced). The corrupters port makes the fold carry each
+  `properties: []` stream gives 2. The streaming engine orders such repeats
+  deterministically but leaves their count to the fold
+  ([`streaming.md`](streaming.md) § Bounded reading). The corrupters port makes the fold carry each
   records row once, whatever the projection, and states the count its `duplicate_rows`
   defects declare. Retires with the corrupters port.
 - **`row_census` is copied unchanged.** The base-emit writer

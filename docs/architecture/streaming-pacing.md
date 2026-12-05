@@ -17,10 +17,8 @@ mirroring CLI overrides. The streaming exporter itself is documented in
 [`config/models.py`](../../src/fabulexa_forge/config/models.py) (`ClockConfig`, the
 optional `StreamConfig.clock` block), the clock wiring in
 [`driver.py`](../../src/fabulexa_forge/exporters/streaming/driver.py) (`stream_export`),
-the per-line-flush paths in
-[`jsonl.py`](../../src/fabulexa_forge/exporters/streaming/jsonl.py) /
-[`debezium.py`](../../src/fabulexa_forge/exporters/streaming/debezium.py)
-(`write_jsonl_stream` / `write_debezium_stream`, the `paced` parameter), and the clock
+the per-line-flush path in the same module
+(`write_line_stream`, the `paced` parameter), and the clock
 flags + flag-level usage checks in
 [`cli.py`](../../src/fabulexa_forge/cli.py) (`cmd_stream`).
 Tests:

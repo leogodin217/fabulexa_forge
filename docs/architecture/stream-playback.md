@@ -59,7 +59,9 @@ Bounding is **pure row selection over the merged in-scope event set** — the
 seam's established restriction mechanism: every surviving event is
 byte-identical (op, `ts`, after-image, key, topic, `route_table`, *and*
 `seq`) to its whole-tape self. Bounds select events; they never recompute
-them.
+them. Reading stops at the first event at or past `end`: a bounded answer
+reads no row beyond it and releases its cursors there
+([`streaming.md`](streaming.md) § Bounded reading).
 
 | Condition | Result |
 |---|---|
@@ -106,13 +108,27 @@ that record and stream, and:
 - `seq = N` — the count of in-scope events with `event_sim_time ≤ T`: the
   stream position the snapshot represents, shared by every `r` of the phase
   (`0` when the phase precedes every event); the live phase begins at
-  `N + 1`. An `r` sits outside the 1-based total-order numbering.
+  `N + 1`. An `r` sits outside the 1-based total-order numbering. `N` is
+  counted by the engine's bounded iterator to `T + 1`, whose cursors are
+  released before the first snapshot row is read.
 - `after` — the record's full published after-image reconstructed at T:
   identity entries per the stream's identity projection, then the declared
-  `properties` — the same naming authority, renames, vocabulary, elections,
-  and codec (`str`-or-`null`) as a `c`/`u` after-image. Reconstruction
-  invokes the state fold over the kind's full tracked + constant property
-  set and projects afterwards (the seam's normative invocation rule).
+  `properties` — the same naming authority, renames, vocabulary, `render`
+  elections, any-kind pairs and codec (`str`-or-`null`) as a `c`/`u`
+  after-image, so an `r` image equals a `c`/`u` image of the same state.
+  Reconstruction invokes the state fold over the kind's full tracked +
+  constant property set and projects afterwards (the seam's normative
+  invocation rule).
+
+Each covering stream's phase is one query, in stream-name order: the state-at
+relation at horizon `T + 1`, built unordered, wrapped by the stream's render
+elections exactly as the live fold is, filtered in SQL to the rows active at
+T and to the stream's selection semi-join, ordered by `record_id`, and read
+in batches. DuckDB compares `VARCHAR` bytewise and UTF-8 byte order is
+code-point order, so this is the order of the record id strings. For a kind
+whose records table repeats a `record_id` (a corrupted emit), the order
+continues by each after-image column as `VARCHAR`, `NULLS FIRST` — the live
+phase's tail — so repeated `r` events order deterministically.
 
 Phase ordering is the canonical order restricted to one instant and one
 class: `(stream_name ASC, record_id ASC)` — deterministic, merge-compatible,
@@ -214,7 +230,7 @@ it builds presupposes that pass's resolutions — raising the pass's own gate
 identities and emitting the pass's notices through the required
 `NoticeSink`, so a render resolves with no head open. A caller composing
 head and render passes one sink to both and pays the eager pass twice (its
-notices, and its selection-resolution spine read, twice with it). On top of
+notices twice with it); neither pass reads an emit row. On top of
 the pass, resolution enforces the format's business rules at resolve time
 under their existing error identities: `debezium` with no resolved anchor is
 refused (the `ts_ms` epoch-milliseconds rule); `debezium` with no `debezium`
@@ -249,15 +265,17 @@ event materializes, raising the pass's own error identities
 `TemporalClassUnavailableError` the pass's `slice_only` check propagates).
 The single-branch guard applies. Seam contract violations — negative bounds,
 `start > end`, a negative `seek` position, a `seek` end at or before its
-position — raise `PlaybackError`. Opening
-replays nothing: no answer computes until an iterator is pulled, and
-outstanding lazy answers are independently pullable (two heads over one emit
-do not contend). Open is deliberately **not** sidecar-only — a declared,
-scoped divergence from tier 1's open-reads-the-sidecar-only rule: the eager
-pass's selection resolution reads the records spine (the data-backed case of
-the selection out-of-domain notice), and the head runs that pass verbatim,
-notice timing included. The spine read is a bounded scope check, never a
-replay.
+position — raise `PlaybackError`.
+
+Open is **sidecar-only**, like tier 1's open: the eager pass resolves each
+stream's `where` to its selection SQL and reads no row, so every rule
+violation and every notice still arrives at open, and no statement runs
+against `run.duckdb`. A database error in a selection's read surfaces at
+the first pull of an answer instead. Opening replays nothing: no answer
+computes until an iterator is pulled. Each outstanding lazy answer holds its
+own cursors on the emit's database, so outstanding answers — of one head or
+of two heads over one emit — pull independently and never contend; their
+memory adds up only while each is live.
 
 Permissive totality is inherited: semantic defects flow through verbatim; a
 corrupted tape plays identically to an intact one, and on a
@@ -295,10 +313,10 @@ message's body, key, and record timestamp are the render's.
 5. **The driver adds no bytes.** The verb's per-message bytes, key bytes,
    and record timestamps are exactly the render's; the driver contributes
    sink selection, framing, pacing, and the empty-topic guarantee only.
-6. **Inherited.** Pull-only (with the one declared divergence of § Open-time
-   behavior and errors — open runs the eager pass's selection-resolution
-   spine read; nothing else computes until pulled), deterministic (corrupted
-   tapes included),
+6. **Inherited.** Pull-only (open reads the sidecar only; nothing computes
+   until pulled), bounded (no answer holds a tape, and a bounded answer reads
+   no row past its `end`), deterministic (corrupted tapes included, repeated
+   events ordered by the stream's tail),
    permissive totality, one event-time line, version-gated input,
    sidecar-driven schema discovery, single-branch guard, no producer
    dependency. Layer direction as § Boundary.
@@ -312,7 +330,8 @@ arguments. All checks are open-, resolve-, or call-time business rules:
 |---|---|---|
 | Open gates | The streaming eager pass: resolvability, vocabulary, naming, selection, change scope, elections; single-branch | The pass's `ExportError` / election identities (plus the reader-domain `TemporalClassUnavailableError`), at `open_stream_playback` |
 | Bound validity | `start ≤ end`, both non-negative when given; `seek` position non-negative and its `end`, when given, greater than the position | `PlaybackError` (seam contract) |
-| Render self-vetting | `resolve_stream_render` runs the eager pass verbatim (spine read included), head or no head | The same identities, at `resolve_stream_render` |
+| Render self-vetting | `resolve_stream_render` runs the eager pass verbatim, head or no head | The same identities, at `resolve_stream_render` |
+| A selection's database read | A `where` selection's spine runs inside the stream's query | `RunDatabaseError`, from the first pull of an answer, never at open |
 | Debezium anchor | `fmt='debezium'` requires a resolved anchor | The format's `ExportError` identity, at `resolve_stream_render` |
 | Debezium block | `fmt='debezium'` requires the `debezium` block (the source identity) | The format's `ExportError` identity, at `resolve_stream_render` |
 | Timestamp anchor | `timestamp_ms` requires a render resolved with an anchor | `ExportError` — the render surface's own anchor-requirement rule, at the call |
@@ -349,6 +368,14 @@ and [`playback/stream_render.py`](../../src/fabulexa_forge/playback/stream_rende
 - **Compaction semantics for the `r` set.** A mid-tape joiner models a
   consumer attaching to a log-compacted topic: dropped keys are invisible,
   so a record whose `d` passed is absent rather than replayed-then-retired.
+- **Open reads no row.** Selection composes into each stream's query as a
+  semi-join, so the eager pass needs only the sidecar and the head's open
+  matches tier 1's. Moving a selection's read error from open to first pull
+  is the price; the error's identity is the same at either point.
+- **An `r` image renders as a `c`/`u` image does.** The snapshot phase
+  wraps the state-at relation in the stream's render elections because a
+  consumer folding the stream as an upsert log must see one rendering of a
+  value whether it arrived by snapshot or by change.
 - **State, not change, in the `r` phase.** `only` / `ignore` scope which
   *changes* publish; a snapshot publishes *state*. Letting change scope
   thin the `r` image would make the snapshot disagree with the record's

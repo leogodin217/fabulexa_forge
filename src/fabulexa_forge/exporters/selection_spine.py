@@ -82,7 +82,7 @@ def is_where_key(key: str) -> bool:
     `record_index`, `ref_index__<p>`), presentation, lifecycle-mechanism and
     structural columns are not keys. The one rule source and streaming share:
     source's `_gate_where_key` and streaming's `where` resolution both call it
-    (the doc, Decision 13). Moved from `exporters/source/plan.py`
+    (streaming.md § Row selection). Moved from `exporters/source/plan.py`
     (`_is_where_key`), unchanged in behaviour.
 
     Args:
