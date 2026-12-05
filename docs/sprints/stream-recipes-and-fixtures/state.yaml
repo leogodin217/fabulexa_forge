@@ -34,7 +34,7 @@ phases:
     demo: "docs/sprints/stream-recipes-and-fixtures/demos/phase_3_conformant_row_state_events.py"
     gate: "uv run pytest tests/derivations -q  # ~0.7 min"
   4:
-    status: pending
+    status: complete
     name: "The real-emit kit"
     demo: "docs/sprints/stream-recipes-and-fixtures/demos/phase_4_real_emit_kit.py"
     gate: "timeout 1800 bash /home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/selftest_outputs.sh && timeout 1800 bash /home/leo/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit/selftest_runs.sh && uv run pytest tests/recipes tests/exporters/streaming -q  # ~5 min self-tests (stream_run.sh's case waits for the gate --exclusive slot) + ~1.2 min; no real emit is opened"
