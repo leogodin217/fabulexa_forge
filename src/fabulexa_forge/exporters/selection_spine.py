@@ -46,7 +46,7 @@ from fabulexa_forge.reader.relations import build_records_relation_sql
 _ORIGIN_COLUMN = "origin"
 #: The contract's records columns set once at creation from the origin entry:
 #: `where`-addressable and ungated by a temporal class.
-_CREATION_SET_COLUMNS = frozenset({_ORIGIN_COLUMN, "origin_number"})
+CREATION_SET_COLUMNS = frozenset({_ORIGIN_COLUMN, "origin_number"})
 #: The `origin` value of every engine-kind row (the contract's fixed origin id).
 _ENGINE_ORIGIN = "engine"
 
@@ -92,7 +92,7 @@ def is_where_key(key: str) -> bool:
         True iff the column may key a `where` entry, before its class gate.
     """
     return (
-        key in _CREATION_SET_COLUMNS
+        key in CREATION_SET_COLUMNS
         or key.startswith(REF_KIND_PREFIX)
         or records_column_role(key) == "payload"
     )
@@ -111,7 +111,7 @@ def where_gate_column(key: str) -> str | None:
     Returns:
         The gating column's name, or None for `origin` / `origin_number`.
     """
-    if key in _CREATION_SET_COLUMNS:
+    if key in CREATION_SET_COLUMNS:
         return None
     return ref_sibling_property(key) or key
 

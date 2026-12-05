@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 import pytest
 import yaml
 from _support.notices import RecordingNoticeSink, discard_notice_sink
-from _support.spanning import write_spanning
 
 from fabulexa_forge.config.models import KindStream, StreamConfig
 from fabulexa_forge.errors import ExportError
@@ -25,14 +24,6 @@ from ._helpers import collect_events
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-
-@pytest.fixture(scope="module")
-def spanning(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The positive spanning fixture, written once for the module."""
-    dest = tmp_path_factory.mktemp("spanning")
-    write_spanning(dest, None)
-    return dest
 
 
 def _config(kind: str, properties: list[str]) -> StreamConfig:

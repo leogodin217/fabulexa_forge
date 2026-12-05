@@ -111,6 +111,7 @@ from fabulexa_forge.exporters.reserved_names import (
     is_reserved_table_name,
 )
 from fabulexa_forge.exporters.selection_spine import (
+    CREATION_SET_COLUMNS,
     WhereEntry,
     check_where_values_declared,
     is_where_key,
@@ -152,10 +153,6 @@ _MEMBER_ID_SUFFIX = "__id"
 
 #: The identity column's default output name, whatever surface it carries.
 _IDENTITY_DEFAULT_OUTPUT = "id"
-
-#: The opt-in identity labels (doc § Source: presenting the contract-added
-#: columns): projectable under their own names, outside the default set.
-_OPT_IN_IDENTITY_COLUMNS: frozenset[str] = frozenset({"origin", "origin_number"})
 
 #: The membership row's position in its owner's join order (contract §
 #: Membership-category tables); projects under its own name (source.md § The
@@ -629,7 +626,8 @@ def _state_table_candidate_columns(
         if role == "identity":
             if name == "record_id":
                 candidates.append((identity_surface, _IDENTITY_DEFAULT_OUTPUT, True))
-            elif name in _OPT_IN_IDENTITY_COLUMNS:
+            elif name in CREATION_SET_COLUMNS:
+                # Opt-in identity labels: own names, outside the default set.
                 candidates.append((name, name, False))
             elif name.startswith(
                 REF_KIND_PREFIX

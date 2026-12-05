@@ -68,14 +68,6 @@ _GHOST_X02_SUBJECT = Defect(name="ghost_x02_subject", database=_ghost_x02_subjec
 
 
 @pytest.fixture(scope="module")
-def spanning(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The positive spanning fixture, written once for the module."""
-    dest = tmp_path_factory.mktemp("spanning")
-    write_spanning(dest, None)
-    return dest
-
-
-@pytest.fixture(scope="module")
 def record_index_keys(spanning: Path) -> dict[str, KeySurface]:
     """`record_index` elected for every records kind of the spanning fixture."""
     with open_emit(spanning) as emit:

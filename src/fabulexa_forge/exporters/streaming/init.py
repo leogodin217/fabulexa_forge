@@ -52,14 +52,12 @@ from fabulexa_forge.exporters.init_annotations import (
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
 from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.exporters.slice_only import is_slice_only
+from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 if TYPE_CHECKING:
     from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
-
-#: The `prop__` value-column name prefix.
-_PROP_PREFIX = "prop__"
 
 #: The membership alternative's placeholder stream name: a YAML string the
 #: topic-name rule refuses, so an uncommented entry will not load until named.
@@ -113,9 +111,7 @@ def _kind_properties(sidecar: "Sidecar", kind: str) -> tuple[str, ...]:
     """
     cols = sidecar.columns(f"records__{kind}")
     return tuple(
-        col.name[len(_PROP_PREFIX) :]
-        for col in cols
-        if col.name.startswith(_PROP_PREFIX)
+        col.name[len(PROP_PREFIX) :] for col in cols if col.name.startswith(PROP_PREFIX)
     )
 
 
@@ -134,7 +130,7 @@ def _kind_has_tracked_property(
     """
     cols_by_name = {c.name: c for c in sidecar.columns(f"records__{kind}")}
     return any(
-        cols_by_name[f"{_PROP_PREFIX}{prop}"].history_tracked is True
+        cols_by_name[f"{PROP_PREFIX}{prop}"].history_tracked is True
         for prop in properties
     )
 
@@ -161,7 +157,7 @@ def _filter_slice_only(
     """
     kept: list[str] = []
     for prop in properties:
-        col_name = f"{_PROP_PREFIX}{prop}"
+        col_name = f"{PROP_PREFIX}{prop}"
         if is_slice_only(sidecar, kind, col_name):
             notice_sink(
                 Notice(
@@ -305,7 +301,7 @@ def _write_kind_unit(
         "      ",
         "properties",
         [
-            (prop, column_doc_text(sidecar, table_name, f"{_PROP_PREFIX}{prop}"))
+            (prop, column_doc_text(sidecar, table_name, f"{PROP_PREFIX}{prop}"))
             for prop in unit.properties
         ],
     )

@@ -28,7 +28,6 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
-from _support.spanning import write_spanning
 
 from fabulexa_forge.config.models import KindStream, MembershipStream, StreamConfig
 from fabulexa_forge.errors import (
@@ -702,14 +701,6 @@ class TestWhereWithoutEnumDomains:
 # ---------------------------------------------------------------------------
 # Claims 24-26 on the spanning fixture
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def spanning(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The positive spanning fixture, written once for the module."""
-    dest = tmp_path_factory.mktemp("spanning")
-    write_spanning(dest, None)
-    return dest
 
 
 def _spanning_kind_config(kind: str, where: dict[str, PredicateValue]) -> StreamConfig:

@@ -66,14 +66,6 @@ agreeing."""
 
 
 @pytest.fixture(scope="module")
-def spanning(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The positive spanning fixture, written once for the module."""
-    dest = tmp_path_factory.mktemp("spanning")
-    write_spanning(dest, None)
-    return dest
-
-
-@pytest.fixture(scope="module")
 def relocated(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The spanning fixture with the holders table relocated."""
     dest = tmp_path_factory.mktemp("relocated")
