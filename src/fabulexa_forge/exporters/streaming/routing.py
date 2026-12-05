@@ -12,6 +12,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Sequence
 
+from fabulexa_forge.reader.records_columns import (
+    PROP_PREFIX,
+    RECORDS_TABLE_PREFIX,
+    REF_KIND_PREFIX,
+)
+
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -81,3 +87,35 @@ def kind_reference_targets(
         if target is not None and target in known_kinds:
             targets[prop] = target
     return targets
+
+
+def kind_any_kind_references(
+    sidecar: "Sidecar",
+    kind: str,
+    properties: Sequence[str],
+) -> tuple[str, ...]:
+    """Selected any-kind reference properties of a kind.
+
+    A property is any-kind when its `prop__<p>` column carries
+    `references_kinds` and its records table carries `ref_kind__<p>`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The kind owning the properties.
+        properties: The stream's selected bare property names.
+
+    Returns:
+        The any-kind subset of `properties`, in `properties` order.
+    """
+    cols = sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}")
+    names = frozenset(c.name for c in cols)
+    any_kind = frozenset(
+        c.name[len(PROP_PREFIX) :]
+        for c in cols
+        if c.name.startswith(PROP_PREFIX) and c.references_kinds is not None
+    )
+    return tuple(
+        prop
+        for prop in properties
+        if prop in any_kind and f"{REF_KIND_PREFIX}{prop}" in names
+    )

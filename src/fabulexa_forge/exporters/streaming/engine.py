@@ -102,6 +102,7 @@ from fabulexa_forge.exporters.streaming.presentation import (
     resolve_stream_output_columns,
 )
 from fabulexa_forge.exporters.streaming.routing import (
+    kind_any_kind_references,
     kind_reference_targets,
     membership_route_attributes,
     route_attributes,
@@ -110,6 +111,7 @@ from fabulexa_forge.exporters.streaming.selection import resolve_stream_selectio
 from fabulexa_forge.exporters.streaming.types import StreamEvent
 from fabulexa_forge.reader.emit import pin_session_timezone
 from fabulexa_forge.reader.errors import TableNotFoundError
+from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 from fabulexa_forge.reader.sidecar import membership_reference_fields
 
 if TYPE_CHECKING:
@@ -876,6 +878,62 @@ def _translate_reference_columns(
     return result
 
 
+def _translate_any_kind_references(
+    after: dict[str, object] | None,
+    any_kind_references: "Sequence[str]",
+    known_kinds: frozenset[str],
+    emit: "Emit",
+    fork_path: str,
+    election: "Election",
+    kind_vocabulary: "Mapping[str, str]",
+    identity_index_cache: dict[tuple[str, str], dict[str, str]],
+) -> dict[str, object] | None:
+    """Translate every any-kind `<p>` / `<p>_kind` pair of one after-image.
+
+    The target kind varies per row: `prop__<p>` is rendered in the elected
+    surface of the kind `ref_kind__<p>` names when both are non-null (a kind
+    with no records table, or an id with no identity-index entry, renders
+    verbatim — a defect surfaces, never masked). `ref_kind__<p>` is then
+    mapped through the config-level kind vocabulary (identity fall-through;
+    a per-stream `kind_label` never applies).
+
+    Args:
+        after: The after-image dict, keyed by fold column names, or None.
+        any_kind_references: The stream's selected any-kind property names.
+        known_kinds: Every kind with a declared records table in the emit.
+        emit: The open emit.
+        fork_path: The sole branch.
+        election: The resolved election.
+        kind_vocabulary: The resolved config-level kind -> label mapping.
+        identity_index_cache: Mutable (kind, surface) -> identity map cache.
+
+    Returns:
+        `after` with every pair translated; None unchanged; `after`
+        unchanged when `any_kind_references` is empty.
+    """
+    if after is None or not any_kind_references:
+        return after
+    result = dict(after)
+    for prop in any_kind_references:
+        id_col = f"{PROP_PREFIX}{prop}"
+        kind_col = f"{REF_KIND_PREFIX}{prop}"
+        raw_id = result[id_col]
+        target_kind = result[kind_col]
+        if raw_id is None or target_kind is None:
+            continue
+        if str(target_kind) in known_kinds:
+            result[id_col] = _resolve_target_identity(
+                emit,
+                fork_path,
+                election,
+                str(target_kind),
+                str(raw_id),
+                identity_index_cache,
+            )
+        result[kind_col] = apply_kind_vocabulary(str(target_kind), kind_vocabulary)
+    return result
+
+
 def _translate_membership_member_fields(
     after: dict[str, object],
     reference_fields: frozenset[str],
@@ -1594,6 +1652,7 @@ def _iter_kind_streams_inner(
     col_names_by_stream: dict[str, list[str]] = {}
     kind_by_stream: dict[str, str] = {}
     reference_targets_by_stream: dict[str, dict[str, str]] = {}
+    any_kind_references_by_stream: dict[str, tuple[str, ...]] = {}
     output_columns_by_stream: dict[str, list[OutputEntry]] = {}
     key_output_key_by_stream: dict[str, str] = {}
     envelope_kind_by_stream: dict[str, str] = {}
@@ -1630,6 +1689,9 @@ def _iter_kind_streams_inner(
         kind_by_stream[stream.name] = kind
         reference_targets_by_stream[stream.name] = kind_reference_targets(
             sidecar, kind, stream.properties, known_kinds
+        )
+        any_kind_references_by_stream[stream.name] = kind_any_kind_references(
+            sidecar, kind, stream.properties
         )
         identity = resolution.identity_by_stream[stream.name]
         output_columns_by_stream[stream.name] = resolve_stream_output_columns(
@@ -1670,6 +1732,16 @@ def _iter_kind_streams_inner(
             emit,
             fork_path,
             resolution.election,
+            identity_index_cache,
+        )
+        after = _translate_any_kind_references(
+            after,
+            any_kind_references_by_stream[stream_name],
+            known_kinds,
+            emit,
+            fork_path,
+            resolution.election,
+            resolution.kind_vocabulary,
             identity_index_cache,
         )
         after = _apply_output_columns(
@@ -2053,6 +2125,7 @@ def _iter_kind_snapshot_events(
         reference_targets = kind_reference_targets(
             sidecar, kind, stream.properties, known_kinds
         )
+        any_kind_references = kind_any_kind_references(sidecar, kind, stream.properties)
         output_columns = resolve_stream_output_columns(
             sidecar, kind, stream.properties, stream.rename, identity
         )
@@ -2081,6 +2154,16 @@ def _iter_kind_snapshot_events(
                 emit,
                 fork_path,
                 election,
+                identity_index_cache,
+            )
+            after = _translate_any_kind_references(
+                after,
+                any_kind_references,
+                known_kinds,
+                emit,
+                fork_path,
+                election,
+                resolution.kind_vocabulary,
                 identity_index_cache,
             )
             after = _apply_output_columns(after, output_columns, identity_values)

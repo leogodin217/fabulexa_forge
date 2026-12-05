@@ -2393,10 +2393,11 @@ class KindStream(StrictBaseModel):
     present. Absent: the elected surface alone."""
 
     properties: list[str]
-    """Bare property names projected into the after-image — required, no
-    default: `[]` must be written to declare a notification feed (identity-only
-    payload; the event set is payload-independent). Never `prop__`-prefixed;
-    duplicate-free."""
+    """Bare property names projected into the after-image — required; `[]`
+    declares a notification feed (identity-only payload). Never
+    `prop__`-prefixed; duplicate-free. An any-kind reference `<p>` publishes
+    `<p>` then `<p>_kind`, adjacent: the id in the elected surface of the
+    kind its row names, then that kind (through `kind_labels`)."""
     render: "dict[str, StreamRenderElection] | None" = None
     """Per-property value rendering election, keyed by bare property name
     (a member of `properties`). `decimal` / `json_precision` / `instant` —
@@ -2418,10 +2419,10 @@ class KindStream(StrictBaseModel):
     """Change-scope exclusion by bare property name; mutually exclusive with
     `only`."""
     rename: dict[str, str] | None = None
-    """Selected bare property name -> after-image output key; additionally, a
-    published identity surface's contract column name -> that surface's wire
-    name (legality against the published set is a business rule). Keys are
-    source identities, never output keys."""
+    """Selected bare property name -> after-image output key; also a published
+    identity surface's contract column name -> its wire name. Keys are source
+    names, never output keys: renaming any-kind `<p>` to `<r>` yields `<r>` /
+    `<r>_kind`, and a key `<p>_kind` is refused."""
     kind_label: str | None = None
     """This stream's envelope `kind` value, verbatim, overriding the
     kind_labels / kind-name default. Non-empty when present. Feed
@@ -2730,11 +2731,11 @@ class StreamConfig(StrictBaseModel):
     or FABEXPORT_KAFKA_BOOTSTRAP. The optional-block `= None` exception, mirroring
     rebase / debezium / clock. Inert unless --sink kafka."""
     kind_labels: dict[str, str] | None = None
-    """Engine kind -> domain label, applied at every kind-name-as-value
-    site: the envelope `kind` default and membership member-kind payload
-    values. Non-empty when present; keys/values non-empty; no two keys share
-    a label (parse time). Kind existence and masquerade-refusal are gated at
-    validation time. Absent: identity fall-through, verbatim kind names."""
+    """Kind -> domain label, applied at every kind-name-as-value site: the
+    envelope `kind` default, membership `<f>_kind` values, and an any-kind
+    property's `<p>_kind` value. No two keys share a label (parse time);
+    kind existence and masquerade-refusal are gated at validation time.
+    Absent: verbatim kind names."""
 
     @model_validator(mode="after")
     def kind_labels_well_formed(self) -> Self:

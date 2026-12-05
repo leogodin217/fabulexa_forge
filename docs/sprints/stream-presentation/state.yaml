@@ -2,7 +2,7 @@ sprint: stream-presentation
 parent_branch: base-format-15
 baseline_sha: 2ffe5aab196b0cdc8df46bc41bbe0858a7368c71
 started: 2026-12-04
-current_phase: 3
+current_phase: 4
 capabilities:
   - streaming: [any-kind pair <p>/<p>_kind (Decision 15), engine-written columns as payload (Decision 12), where on base column names (Decision 13), membership tables through the reader's locator (Decision 16)]
   - init: [streaming proposal per Decisions 17-19, commented Debezium source skeleton (sprint Decision 5)]
@@ -66,7 +66,7 @@ phases:
           - "tests/exporters/streaming/test_selection.py"
           - "tests/exporters/streaming/test_membership_locator.py"
   3:
-    status: pending
+    status: complete
     name: "The any-kind pair and engine-written columns"
     demo: "docs/sprints/stream-presentation/demos/phase_3_any_kind_pair.py"
     gate: "uv run pytest tests/exporters/streaming tests/playback tests/test_cli_stream.py tests/recipes/test_stream_recipes.py tests/config -q  # ~1.5 min"
