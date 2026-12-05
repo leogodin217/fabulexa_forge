@@ -1,55 +1,73 @@
 """Tests for `exporters.streaming.init.generate_stream_init_config`.
 
-One case per proposal-table row (docs/architecture/streaming.md
-§ `init --mode streaming`):
+One case per proposal-table row (design doc § `init --mode streaming`,
+Decisions 17-19) and per claim 30-34, plus sprint stream-presentation
+Decision 5 (the Debezium skeleton):
 - >= 1 records kind -> live `content: state-changes`, membership alternative
   fully commented.
-- Each records kind -> one live stream, `properties` = payload-role
-  `prop__` columns bare (ref_index__* and presentation_id never selected).
+- Every records kind -> one live stream named by its kind, types in
+  type-name order then engine kinds in name order; `properties` = payload-role
+  `prop__` columns bare (ref_index__* and presentation_id never selected), or
+  `properties: []`.
 - A kind with no tracked property -> live under an advisory lifecycle-only
   comment.
-- Name collision -- the membership `<K>_<p>` underscore ambiguity -- later
-  entry commented, config parses.
 - `keys:` proposal: uniform `record_index` active for every kind,
   `presentation_id` offered as a commented alternative only where
   registry-claimed.
-- Each membership table -> one commented stream in the membership-events
-  alternative, `fields` bare.
+- Each collection -> one commented entry in the membership-events
+  alternative, owners in the active order, named by a placeholder the
+  loader refuses, `fields` bare or `fields: []`.
 - No records kind -> `StreamInitNothingToStream`.
 - An emit predating per-column temporal classes -> `TemporalClassUnavailableError`.
-- `slice_only` columns are never proposed; one notice each.
+- `slice_only` columns are never proposed; one notice each, one for an
+  any-kind pair.
 - The `rebase`/`debezium`/`clock`/`kafka` blocks and the authoring fields
   (`rename`/`kind_label`/`kind_labels`/`where`/`only`/`ignore`/`identity`)
-  are never proposed, named in a trailing comment.
-- Round-trip: the emitted text parses into a `StreamConfig` and
-  `iter_stream_events` runs clean, including the membership alternative
-  uncommented wholesale.
+  are never proposed, named in a trailing comment; `debezium:` is shown as a
+  commented skeleton that refuses at load until filled.
+- Round-trip: the unedited proposal streams through the CLI with exit 0, as
+  does the membership alternative uncommented and named.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+import re
+from typing import TYPE_CHECKING
 
 import pytest
+import yaml
+from _support.emit_rows import structural_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
+    any_kind_reference_columns,
     identity_column,
     prop_column,
+    write_emit,
 )
+from _support.spanning import constant_property, write_spanning
+from recipes._recipe_fixture import build_recipe_emit
 
 from exporters.source._source_emits import build_source_test_emit
 from exporters.streaming._election_fixtures import (
     FULL_REGISTRY,
     build_election_emit,
 )
+from fabulexa_forge.cli import main
 from fabulexa_forge.config.loader import load_stream_config
-from fabulexa_forge.errors import StreamInitNothingToStream
+from fabulexa_forge.errors import ConfigError, StreamInitNothingToStream
 from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.exporters.streaming.init import generate_stream_init_config
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TemporalClassUnavailableError
 
-from ._helpers import HOLDERS, write_positional_emit
+from ._helpers import HOLDERS, QUEUE_KIND, WAITERS, write_positional_emit
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -99,6 +117,94 @@ def _uncomment_membership_alternative(content: str) -> str:
     keys_end = content.index("\n# rebase:")
     keys_block = content[keys_start:keys_end]
     return f"{uncommented}\n\n{keys_block}"
+
+
+#: The membership alternative's placeholder stream name.
+_PLACEHOLDER = "<name this stream>"
+
+
+def _name_membership_entries(text: str) -> str:
+    """Replace each membership placeholder name with a legal, distinct name."""
+    first, *rest = text.split(_PLACEHOLDER)
+    return first + "".join(f"membership_{i}{part}" for i, part in enumerate(rest))
+
+
+def _write_named_alternative(content: str, tmp_path: Path) -> Path:
+    """Write the membership alternative, uncommented and named, as a config."""
+    cfg_path = tmp_path / "membership.yaml"
+    cfg_path.write_text(
+        _name_membership_entries(_uncomment_membership_alternative(content)),
+        encoding="utf-8",
+    )
+    return cfg_path
+
+
+def _write_spanning_fixture(dest: Path) -> None:
+    """Write the conformant spanning fixture into `dest`, created if absent."""
+    dest.mkdir(parents=True, exist_ok=True)
+    write_spanning(dest, None)
+
+
+#: The two worlds claim 30 names: the recipe world and the spanning fixture.
+_WORLDS = [
+    pytest.param(build_recipe_emit, id="recipe-world"),
+    pytest.param(_write_spanning_fixture, id="spanning"),
+]
+
+
+def _init_through_cli(build: Callable[[Path], None], tmp_path: Path) -> Path:
+    """Build a world under `tmp_path/emit` and run `init --mode streaming` on it.
+
+    Returns:
+        The written proposal's path.
+    """
+    emit_dir = tmp_path / "emit"
+    build(emit_dir)
+    proposal = tmp_path / "stream.yaml"
+    assert main(["init", str(emit_dir), str(proposal), "--mode", "streaming"]) == 0
+    return proposal
+
+
+def _stream_through_cli(tmp_path: Path, config: Path, fmt: str) -> int:
+    """`stream` the emit under `tmp_path/emit` to stdout; the exit code."""
+    return main(
+        [
+            "stream",
+            str(tmp_path / "emit"),
+            str(config),
+            "--fmt",
+            fmt,
+            "--sink",
+            "stdout",
+        ]
+    )
+
+
+#: Values filling the Debezium skeleton's five empty `source` keys.
+_SOURCE_FILL = {
+    "connector": "postgresql",
+    "name": "forge",
+    "db": "ward",
+    "schema": "public",
+    "version": '"1.0"',
+}
+
+
+def _uncomment_debezium_skeleton(content: str) -> str:
+    """The proposal with its commented `debezium:` skeleton uncommented, unedited."""
+    lines = content.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("# debezium:"))
+    end = lines.index("#     version:", start)
+    for i in range(start, end + 1):
+        lines[i] = lines[i][2:]
+    return "\n".join(lines) + "\n"
+
+
+def _fill_debezium_source(text: str) -> str:
+    """An uncommented skeleton with each empty `source` key given a value."""
+    for key, value in _SOURCE_FILL.items():
+        text = text.replace(f"\n    {key}:\n", f"\n    {key}: {value}\n", 1)
+    return text
 
 
 _IDENTITY_PREFIX: list[dict[str, object]] = [
@@ -167,79 +273,6 @@ def test_lifecycle_only_flat_population_live_under_comment(tmp_path: Path) -> No
 
 
 # ---------------------------------------------------------------------------
-# Name collisions
-# ---------------------------------------------------------------------------
-
-_PRODUCT_COLUMNS: list[dict[str, object]] = [
-    *_IDENTITY_PREFIX,
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-]
-
-_AB_MEMBER_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "elem__seat", "type": "VARCHAR"},
-]
-
-_A_MEMBER_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "elem__desk", "type": "VARCHAR"},
-]
-
-
-def _build_membership_underscore_ambiguity_emit(tmp_path: Path) -> Path:
-    """Kind `a_b` owns `membership__a_b__c` (auto-name `a_b_c`); kind `a`
-    owns `membership__a__b_c` (auto-name `a_b_c` too) -- the underscore-
-    ambiguous collision, declared in that order."""
-    return write_positional_emit(
-        tmp_path,
-        records={
-            "a_b": (
-                _PRODUCT_COLUMNS,
-                [("trunk", "ab1", 10, True, None, 10, 0, "live")],
-            ),
-            "a": (_PRODUCT_COLUMNS, [("trunk", "a1", 10, True, None, 10, 0, "live")]),
-        },
-        memberships={
-            ("a_b", "c"): (_AB_MEMBER_COLUMNS, [("trunk", "ab1", 10, None, "window")]),
-            ("a", "b_c"): (_A_MEMBER_COLUMNS, [("trunk", "a1", 10, None, "corner")]),
-        },
-        history=[
-            ("trunk", "a_b", "ab1", "status", 10, "live"),
-            ("trunk", "a", "a1", "status", 10, "live"),
-        ],
-        slice_at=100,
-    )
-
-
-def test_membership_underscore_ambiguity_collision(tmp_path: Path) -> None:
-    """`a_b`.`c` and `a`.`b_c` both auto-name `a_b_c`: the later entry is
-    excluded from the uncommentable alternative body and carried as a
-    collision comment; the config still parses and streams clean."""
-    _build_membership_underscore_ambiguity_emit(tmp_path)
-    content = _generate(tmp_path)
-    assert (
-        "#   - name: a_b_c\n"
-        "#     membership: {kind: a_b, property: c}\n"
-        "#     fields:\n"
-        "#       - seat\n" in content
-    )
-    assert (
-        "#   # NOTE: name 'a_b_c' collides with an earlier proposal; excluded"
-        " here -- rename before including it\n" in content
-    )
-    assert "membership: {kind: a, property: b_c}" not in content
-    _assert_round_trip_streams_clean(tmp_path, content, tmp_path)
-
-
-# ---------------------------------------------------------------------------
 # `keys:` proposal — uniform record_index active, resolvability alternatives
 # ---------------------------------------------------------------------------
 
@@ -275,21 +308,39 @@ def test_keys_undeclared_registry_proposes_record_index(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+#: The spanning fixture's collections as claim 33 orders them: owners in the
+#: active order (types by name, then engine kinds by name), each owner's
+#: collections in sidecar order, each with its element fields bare.
+_SPANNING_COLLECTIONS = [
+    ("courier", "capacity__holders", ["holder", "claim"]),
+    ("customer", "roles__bound", ["lifecycle", "run"]),
+    ("customer", "roles__output", ["lifecycle", "run"]),
+    ("depot", "booking__free_list", ["slot_start", "slot_end"]),
+    ("depot", "booking__supply_modulations", ["at", "delta"]),
+    ("order", "roles__bound", ["lifecycle", "run"]),
+    ("order", "roles__output", ["lifecycle", "run"]),
+    ("engine__pairing", "pairs", ["partner"]),
+    (QUEUE_KIND, WAITERS, ["waiter"]),
+]
+
+
 def test_membership_table_proposes_commented_stream_with_bare_fields(
     tmp_path: Path,
 ) -> None:
-    """Each `membership__<K>__<p>` table proposes one commented stream in the
-    membership-events alternative: `name: <K>_<p>`, `membership: {kind,
-    property}`, `fields` = every element-schema field, bare."""
-    build_source_test_emit(tmp_path)
+    """Claim 33: each collection appears once in the commented alternative,
+    owners in the active order and each owner's collections in
+    `Sidecar.membership_tables` order, every entry named by the placeholder
+    with `membership: {kind, property}` and every element field bare; no
+    line names `<K>_<p>`."""
+    _write_spanning_fixture(tmp_path)
     content = _generate(tmp_path)
-    assert (
-        "#   - name: visit_team\n"
-        "#     membership: {kind: visit, property: team}\n"
-        "#     fields:\n"
-        "#       - role_name\n"
-        "#       - actor\n" in content
-    )
+    alternative = yaml.safe_load(_uncomment_membership_alternative(content))
+    assert [
+        (s["name"], s["membership"]["kind"], s["membership"]["property"], s["fields"])
+        for s in alternative["streams"]
+    ] == [(_PLACEHOLDER, *collection) for collection in _SPANNING_COLLECTIONS]
+    for kind, prop, _ in _SPANNING_COLLECTIONS:
+        assert f"{kind}_{prop}" not in content
 
 
 # ---------------------------------------------------------------------------
@@ -391,8 +442,9 @@ def test_slice_only_column_never_proposed_one_notice(tmp_path: Path) -> None:
 
 
 def test_delivery_blocks_never_proposed_trailing_comment(tmp_path: Path) -> None:
-    """`rebase`/`debezium`/`clock`/`kafka` are never proposed; one trailing
-    comment names them."""
+    """Decision 5: `rebase`/`debezium`/`clock`/`kafka` are never proposed;
+    one trailing comment names them, followed by the commented `debezium:`
+    skeleton whose five `source` keys are left empty."""
     build_source_test_emit(tmp_path)
     content = _generate(tmp_path)
     assert "rebase:\n" not in content
@@ -402,9 +454,64 @@ def test_delivery_blocks_never_proposed_trailing_comment(tmp_path: Path) -> None
     assert (
         "# rebase: / debezium: / clock: / kafka: -- never proposed; delivery and"
         " environment\n"
-        "# knobs, not emit-derived. Add them yourself, e.g. debezium:"
-        " {table_identity: source_table, ...}\n" in content
+        "# knobs, not emit-derived. Add them yourself.\n"
+        "# debezium:   # required by --fmt debezium: the source identity your"
+        " consumers see\n"
+        "#   source:   # yours to name; forge cannot derive it from the emit\n"
+        "#     connector:\n"
+        "#     name:\n"
+        "#     db:\n"
+        "#     schema:\n"
+        "#     version:\n" in content
     )
+
+
+def test_debezium_skeleton_uncommented_unedited_refused_at_load(
+    tmp_path: Path,
+) -> None:
+    """Decision 5: the `debezium:` skeleton uncommented unedited loads each
+    empty `source` key as null, and the loader refuses it naming
+    `connector`."""
+    build_recipe_emit(tmp_path)
+    cfg_path = tmp_path / "skeleton.yaml"
+    cfg_path.write_text(_uncomment_debezium_skeleton(_generate(tmp_path)))
+    with pytest.raises(ConfigError, match=r"debezium\.source\.connector"):
+        load_stream_config(cfg_path)
+
+
+@pytest.mark.parametrize("build", _WORLDS)
+def test_unedited_proposal_debezium_refused_naming_source_keys(
+    build: Callable[[Path], None],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Decision 5: the unedited proposal under `--fmt debezium` exits
+    non-zero with a message naming `source` and its five keys."""
+    proposal = _init_through_cli(build, tmp_path)
+    capsys.readouterr()
+    assert _stream_through_cli(tmp_path, proposal, "debezium") != 0
+    err = capsys.readouterr().err
+    assert "source" in err
+    for key in _SOURCE_FILL:
+        assert key in err
+
+
+@pytest.mark.parametrize("build", _WORLDS)
+def test_filled_debezium_skeleton_streams_debezium(
+    build: Callable[[Path], None],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Decision 5: the skeleton uncommented with its five `source` keys
+    filled streams Debezium with exit 0."""
+    proposal = _init_through_cli(build, tmp_path)
+    filled = tmp_path / "filled.yaml"
+    filled.write_text(
+        _fill_debezium_source(_uncomment_debezium_skeleton(proposal.read_text()))
+    )
+    capsys.readouterr()
+    assert _stream_through_cli(tmp_path, filled, "debezium") == 0
+    assert capsys.readouterr().out
 
 
 def test_authoring_fields_never_proposed_trailing_comment(tmp_path: Path) -> None:
@@ -586,12 +693,39 @@ def test_membership_alternative_annotates_reference_field(tmp_path: Path) -> Non
 
 
 def test_documented_proposal_streams_clean(tmp_path: Path) -> None:
-    """The annotated candidate config still parses and streams clean."""
+    """Claim 31: a collection with no element fields (the adapter's
+    `engine__queue` `waiters`) is proposed `fields: []` and its fieldless
+    owner `properties: []`; the unedited proposal and the alternative
+    uncommented and named both load and stream clean."""
     _build_documented_streaming_emit(
         tmp_path, scenario_description="A city fleet simulation."
     )
     content = _generate(tmp_path)
+    assert (
+        f"    - name: {QUEUE_KIND}\n      kind: {QUEUE_KIND}\n      properties: []\n"
+        in content
+    )
+    assert (
+        f"#     membership: {{kind: {QUEUE_KIND}, property: {WAITERS}}}\n"
+        "#     fields: []\n" in content
+    )
     _assert_round_trip_streams_clean(tmp_path, content, tmp_path)
+    named = _name_membership_entries(_uncomment_membership_alternative(content))
+    _assert_round_trip_streams_clean(tmp_path, named, tmp_path)
+
+
+@pytest.mark.parametrize("build", _WORLDS)
+def test_unedited_proposal_streams_jsonl_through_cli(
+    build: Callable[[Path], None],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Claim 30: the unedited proposal over the recipe world and over the
+    spanning fixture loads and streams JSONL through the CLI with exit 0."""
+    proposal = _init_through_cli(build, tmp_path)
+    capsys.readouterr()
+    assert _stream_through_cli(tmp_path, proposal, "jsonl") == 0
+    assert capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------
@@ -609,11 +743,134 @@ def test_round_trip_parses_and_streams_clean(tmp_path: Path) -> None:
 
 def test_membership_alternative_uncommented_wholesale_streams_clean(
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Uncommenting the membership-events alternative block wholesale yields
-    a config that parses and streams clean."""
-    build_election_emit(tmp_path, presentation_keys=None)
+    """Claim 31: the spanning fixture's propertyless `engine__pairing` is
+    proposed `properties: []`; uncommenting the membership alternative and
+    naming each placeholder yields a config that loads and streams through
+    the CLI with exit 0."""
+    proposal = _init_through_cli(_write_spanning_fixture, tmp_path)
+    content = proposal.read_text()
+    assert (
+        "    - name: engine__pairing\n"
+        "      kind: engine__pairing\n"
+        "      properties: []\n" in content
+    )
+    named = _write_named_alternative(content, tmp_path)
+    capsys.readouterr()
+    assert _stream_through_cli(tmp_path, named, "jsonl") == 0
+    assert capsys.readouterr().out
+
+
+#: The spanning fixture's records kinds in claim 32's order: types in
+#: type-name order, then engine kinds in name order.
+_SPANNING_KINDS = [
+    "courier",
+    "customer",
+    "depot",
+    "order",
+    "parcel",
+    "engine__decision",
+    "engine__pairing",
+    QUEUE_KIND,
+]
+
+
+def test_active_streams_are_the_records_kinds_in_order(tmp_path: Path) -> None:
+    """Claim 32: the active streams are exactly the records kinds, each
+    `name` equal to its `kind`, types in type-name order then engine kinds in
+    name order; no active stream is commented out."""
+    _write_spanning_fixture(tmp_path)
     content = _generate(tmp_path)
-    uncommented = _uncomment_membership_alternative(content)
-    assert "content: membership-events" in uncommented
-    _assert_round_trip_streams_clean(tmp_path, uncommented, tmp_path)
+    with open_emit(tmp_path) as emit:
+        record_kinds = set(emit.sidecar.record_kinds())
+    streams = yaml.safe_load(content)["streams"]
+    assert [(s["name"], s["kind"]) for s in streams] == [
+        (kind, kind) for kind in _SPANNING_KINDS
+    ]
+    assert set(_SPANNING_KINDS) == record_kinds
+    active = content[: content.index("\nkeys:\n")]
+    assert not re.search(r"^\s*#\s*- name:", active, re.MULTILINE)
+
+
+def test_unnamed_membership_entry_refused_at_load(tmp_path: Path) -> None:
+    """Claim 32: uncommenting the membership alternative without naming its
+    entries is refused by the loader on the placeholder."""
+    _write_spanning_fixture(tmp_path)
+    cfg_path = tmp_path / "membership.yaml"
+    cfg_path.write_text(_uncomment_membership_alternative(_generate(tmp_path)))
+    with pytest.raises(ConfigError, match=re.escape(f"'{_PLACEHOLDER}'")):
+        load_stream_config(cfg_path)
+
+
+# ---------------------------------------------------------------------------
+# A slice-only any-kind property
+# ---------------------------------------------------------------------------
+
+
+def _build_slice_only_any_kind_emit(tmp_path: Path) -> None:
+    """A `customer` type plus an engine kind `engine__probe` carrying a
+    constant `run` and a `slice_only` any-kind reference `target` over
+    `customer`."""
+    write_emit(
+        tmp_path,
+        types=(
+            TypeDecl(
+                name="customer",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+            ),
+        ),
+        engine_kinds=(
+            EngineKindDecl(
+                name="engine__probe",
+                role="fact",
+                description="A probe naming a customer at the slice",
+                columns=(
+                    constant_property("run", "BIGINT"),
+                    *any_kind_reference_columns(
+                        "target",
+                        ("customer",),
+                        history_tracked=False,
+                        temporal_class="slice_only",
+                    ),
+                ),
+            ),
+        ),
+        rows={
+            "records__customer": [structural_row("k01", 0, 0, 0, "listed", None)],
+            "records__engine__probe": [
+                {
+                    **structural_row("x01", 0, 10, 10, "engine", None),
+                    "prop__run": 1,
+                    "prop__target": "k01",
+                    "ref_kind__target": "customer",
+                    "ref_index__target": 0,
+                }
+            ],
+        },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+        ),
+    )
+
+
+def test_slice_only_any_kind_pair_one_notice_neither_proposed(
+    tmp_path: Path,
+) -> None:
+    """Claim 34: a slice-only any-kind property draws exactly one notice,
+    and neither `<p>` nor `<p>_kind` is proposed."""
+    _build_slice_only_any_kind_emit(tmp_path)
+    content, sink = _generate_recording_notices(tmp_path)
+    assert (
+        "    - name: engine__probe\n"
+        "      kind: engine__probe\n"
+        "      properties:\n"
+        "        - run\n"
+        "\nkeys:\n" in content
+    )
+    assert "target" not in content
+    notices = [n for n in sink.notices if n.code == "slice-only-column-omitted"]
+    assert len(notices) == 1
+    assert "'prop__target'" in notices[0].message
+    assert "engine__probe" in notices[0].message

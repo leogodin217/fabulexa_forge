@@ -1,10 +1,5 @@
 # The port ledger: tests expected to fail until their area is ported.
 # See docs/architecture/README.md § The port ledger.
-streaming:
-  - "tests/exporters/streaming/test_init.py::test_documented_proposal_streams_clean"
-  - "tests/exporters/streaming/test_init.py::test_membership_alternative_uncommented_wholesale_streams_clean"
-  - "tests/exporters/streaming/test_init.py::test_membership_table_proposes_commented_stream_with_bare_fields"
-  - "tests/exporters/streaming/test_init.py::test_membership_underscore_ambiguity_collision"
 playback:
   - "tests/playback/test_consistency.py::test_algebra_over_the_whole_tape"
   - "tests/playback/test_consistency.py::test_snapshot_t2_minus_1_equals_snapshot_t1_minus_1_plus_events[1-9]"

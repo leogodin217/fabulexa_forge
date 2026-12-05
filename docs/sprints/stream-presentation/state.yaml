@@ -79,7 +79,7 @@ phases:
           - "tests/exporters/streaming/test_any_kind_pair.py"
           - "tests/exporters/streaming/test_engine_written_columns.py"
   4:
-    status: pending
+    status: complete
     name: "init per Decisions 17-19, the Debezium skeleton, and the search gates"
     demo: "docs/sprints/stream-presentation/demos/phase_4_init.py"
     gate: "uv run pytest tests/exporters/streaming tests/test_cli_init.py tests/test_cli_stream.py tests/playback -q  # ~1.3 min; plus the spec's phase 4 search and golden gates, each empty"
