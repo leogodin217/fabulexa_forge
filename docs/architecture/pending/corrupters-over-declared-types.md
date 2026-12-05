@@ -16,7 +16,8 @@ change:
 - **The defect model.** An operation reports what it did to the working set (its
   *acts*). One resolver turns acts into impact, check by check: each semantic check has
   one oracle that mirrors `validate`, and one rule for which acts take part in a failing
-  subject. The impact vocabulary gains C17 to C20, loses C12, and replaces the
+  subject. Structural breaks are declared like semantic ones (owner ruling,
+  2026-12-05). The impact vocabulary gains C3 and C17 to C20, and replaces the
   `beyond-c1-c12` sentinel with two: `contract-only` (the contract forbids it, no
   conformance check reads it) and `none` (a wrong but legal value). `corrupt` checks its
   own manifest against `validate` before it writes `defects.json`.
@@ -24,7 +25,8 @@ change:
   targets (owner ruling, 2026-12-05). Any-kind references are references. Identity
   columns, `join_index` and `origin` included, stay outside corruption. `defects.json`
   goes to version 2: locators name tables from the sidecar, and a membership row is
-  located by its `join_index`.
+  located by its `join_index`. A config that names a column a declared structural break
+  removed exports best-effort with a notice instead of raising.
 - **The fold.** The row-state-events fold carries each records row once, whatever the
   projection, so a duplicated record yields the same event count in every stream,
   source's event log and playback.
@@ -139,7 +141,7 @@ run.duckdb + base.json ── open_emit ── validate (refuse non-conformant)
         ▼
   write_base_emit (output DB under reader settings; row_census recomputed)
         │
-  self-check: validate(output) failing ⊆ declared codes, structural codes all pass
+  self-check: validate(output) failing ⊆ declared codes (structural ones included)
         │
         ▼
   defects.json  (defect_manifest_version 2)
@@ -166,25 +168,28 @@ the vocabulary.
   draws and rewrites, except where this doc names a change: `insert_rows` clones origin
   columns verbatim and declares C19; `distort_intervals` reads `join_index` as identity;
   the reference operations handle any-kind references as one three-column edge;
-  `schema_drift` refuses a rename or drop of a column whose name the registries or
-  another sidecar entry fix. Operations stop choosing impact codes; each returns its
+  `schema_drift` may rename or drop an engine-written column, declaring C12 (or C3).
+  Operations stop choosing impact codes; each returns its
   defects as drafts carrying acts.
-- **Impact resolution.** New: one resolver with one oracle per semantic check (C6, C7,
-  C9, C10, C11, C13, C16, C17, C18, C19, C20) and one contract-rule oracle. The family-C
+- **Impact resolution.** New: one resolver with one oracle per breakable check (C3, C6,
+  C7, C9, C10, C11, C12, C13, C16, C17, C18, C19, C20) and one contract-rule oracle. The family-C
   C6 mirror, the C13 genesis mirror and the C16 domain mirror carry over as batched
   oracles.
 - **Config business rules (`validate_corrupt_config`).** `ReferenceColumns` admits
   any-kind references; `MutableColumns`, `JitterColumnsNumeric`, `ConflictMutableColumns`
   and `PhantomResampleColumns` exclude them; `DriftColumnsNonStructural` drops the
-  `prop__<kind>_type` exclusion and adds the fixed-name exclusion. No config field
-  changes.
+  `prop__<kind>_type` exclusion. No config field changes.
 - **Defect manifest.** Version 2: the impact vocabulary, sidecar-read locator tables,
   the membership `RowRef` keyed on `join_index`, and a build rule that checks each
   locator table against the source sidecar.
 - **Base-emit writer.** Recomputes `row_census` from the rows it writes when the source
   carries one, and opens its output database under the reader's settings.
 - **Reader.** Gains one function that opens a DuckDB database under the three settings
-  the emit connection already uses. No conformance check changes.
+  the emit connection already uses, and one that lists a sidecar's declared-absent
+  columns, sharing its composition with C12. No conformance check changes.
+- **Dimensional, source and streaming exporters.** A config naming a declared-absent
+  column resolves it as absent, with a `declared-column-absent` notice, instead of
+  raising (Decision 25). Base needs no change; incremental inherits its mode's rule.
 - **Derivations: the row-state-events fold.** Carries each records row once. On every
   conformant emit its output is byte-identical to today's; on an emit with a repeated
   `record_id` the event count no longer depends on the projection. Stream, source's
@@ -218,7 +223,7 @@ the vocabulary.
 - The contract and forge's `validate`: no check is added, removed or changed.
 - Single-branch scope.
 - The exporters' own behaviour on a corrupted emit, apart from the fold (§ The
-  row-state-events fold).
+  row-state-events fold) and a config naming a declared-absent column (Decision 25).
 
 ## Semantics
 
@@ -245,7 +250,9 @@ cause and design item of the triage was checked against the code:
 | **13 (new).** The corrupter's DuckDB instances run without the reader's thread cap, memory limit and spill directory | found here | Decision 2 |
 
 None of the corrections drops scope or removes an ability beyond § Abilities this doc
-removes. One decision is brought to control (Decision 10).
+removes. The owner ruled on Decisions 10 and 11 on 2026-12-05. Decision 10 makes
+structural breaks declarable defects and adds Decision 25. Decision 11 is kept as
+written.
 
 ### Corrupt at scale
 
@@ -367,6 +374,8 @@ Two refinements keep today's sound labels:
 
 | Check | Subject | Read set (what a participating act touches) |
 |---|---|---|
+| C3 | a column entry carrying `ids_of_kind_in` | its own table entry and the owning kind's records-table entry (a column act on either) |
+| C12 | a type's records-table entry | that entry's column list (a column act on it) |
 | C6 | a series `(kind, record_id, property)` with a non-empty C6 view | the series' anchor rows (see above); every `records__<kind>` row with that `record_id`, cell `prop__<property>` (and `ref_kind__<property>` for an any-kind reference); the column itself |
 | C7 | one row's NULL group (`deactivated_at`/`active`; a reference's two or three columns; a member pair) | that row's group cells |
 | C9 | a pinned id | every `records__<type>` row with that id |
@@ -415,9 +424,12 @@ writer has written `run.duckdb` and `base.json`, the engine opens the output thr
 
 | Condition | Result |
 |---|---|
-| Every failing check is a code some defect declares, and no structural check (C1 to C5, C8, C12, C15, C13's structural clauses) fails | `defects.json` is written; the run succeeds |
-| A failing check no defect declares | `CorruptError` naming each undeclared code and saying it is a forge defect; `defects.json` is not written |
-| A structural check fails | `CorruptError` naming it; `defects.json` is not written |
+| Every failing check, structural or semantic, is a code some defect declares | `defects.json` is written; the run succeeds |
+| A failing check no defect declares (a structural one included) | `CorruptError` naming each undeclared code and saying it is a forge defect; `defects.json` is not written |
+
+A declared structural failure (C3 or C12, from a `schema_drift` column act) passes the
+self-check: the owner ruled that a corrupter breaks structural checks on purpose
+(Decision 10).
 
 This turns the agreement invariant from a test property into a runtime guarantee:
 workshop's answer key can never omit a break `validate` sees. The cost is one `validate`
@@ -435,9 +447,9 @@ compare `validate`'s whole failing set with the manifest's declared codes:
 
 | Comparison | Requirement |
 |---|---|
-| a structural check (C1 to C5, C8, C12, C15) failing | never, on any test config |
-| semantic failing set ⊆ declared codes (C6, C7, C9, C10, C11, C13, C16 to C20) | every test config |
-| semantic failing set = declared codes | every curated recipe, and every agreement case built without healing |
+| a structural check other than C3 and C12 failing | never, on any test config |
+| failing set ⊆ declared codes (C3, C6, C7, C9 to C13, C16 to C20) | every test config |
+| failing set = declared codes | every curated recipe, and every agreement case built without healing |
 | each `contract-only` defect breaks a contract rule | confirmed by a test-side rule checker written independently of the corrupter's oracle, run on every recipe |
 | each `none` defect breaks no rule | the same checker |
 
@@ -450,20 +462,21 @@ that the oracle find a failing subject exactly when `validate` fails the check.
 
 ### The impact vocabulary
 
-**Decision 7: the vocabulary is the semantic checks an operation can break, plus two
+**Decision 7: the vocabulary is the checks an operation can break, plus two
 sentinels.**
 
 | `impact` entry | Meaning | `validate` sees it |
 |---|---|---|
-| `C6`, `C7`, `C9`, `C10`, `C11`, `C13`, `C16`, `C17`, `C18`, `C19`, `C20` | this defect makes that conformance check fail | yes |
+| `C3`, `C12` (structural); `C6`, `C7`, `C9`, `C10`, `C11`, `C13`, `C16`, `C17`, `C18`, `C19`, `C20` (semantic) | this defect makes that conformance check fail | yes |
 | `contract-only` | no conformance check fails from this defect, but it breaks a rule the contract states that its conformance procedure does not check (the table below) | no |
 | `none` | no conformance check fails, and no contract rule is broken: the stored values are legal and wrong | no |
 
 - A defect's `impact` is either a non-empty set of check codes, or exactly one sentinel.
   A sentinel never joins a code.
-- `C12` leaves the vocabulary (Decision 10). It was carried for symmetry with the external
-  check set, and no operation declared it. The vocabulary now lists exactly the codes an
-  operation can declare.
+- `C3` joins and `C12` gets its declaring operation: a `schema_drift` rename or drop of an
+  engine-written column (C12) or of a column an `ids_of_kind_in` names (C3) (Decision
+  10). No other structural check can be broken (Decision 10's invariant), so the
+  vocabulary lists exactly the codes an operation can declare.
 - `beyond-c1-c12` is retired. A defect that declared it now declares `contract-only` or
   `none`, decided by the contract-rule oracle.
 
@@ -571,46 +584,121 @@ recipes. Each line assumes a conformant source and no earlier operation.
 | a row of an engine kind | `duplicate_rows` | C17 when another row references it, else `contract-only` | C19 holds an engine row only to `origin = engine` |
 | `records__engine__decision` `prop__subject` (any-kind) | `dangle_reference` | C17, C18 | the subject no longer resolves (Decision 11) |
 
-**Decision 10 (brought to control): `schema_drift` may retype an engine-written column,
-but not rename or drop it, and not rename or drop any column another sidecar entry names
-by name.**
+**Decision 10 (owner ruling, 2026-12-05): every operation may target an engine-written
+column, `schema_drift` rename and drop included, and every break is declared, structural
+ones too.** The owner ruled that corrupters break conformance on purpose, structural
+checks included, and that a corrupted bundle exports as best it can, with its intended
+warts. So:
 
-- **The conflict.** The owner's ruling makes engine-written columns targets of every
-  operation. A rename or drop of one fails C12: its type must carry the column under its
-  composed name with its `engine_written` value, and no other column may carry
-  `engine_written` or a `__` in its property name. C12 is a structural clause. CLAUDE.md
-  principle 3 and the corrupter's structural-preservation invariant promise that a corrupted emit stays
-  structurally conformant, so that any exporter runs on it. The same holds for a column
-  that another entry names: renaming `engine__queue`'s `prop__serves`, which an
-  `ids_of_kind_in` names, or a `presentation_keys` column, fails C3 or breaks the
-  sidecar's own references.
-- **What forge does today.** `DriftColumnsNonStructural` admits every non-reference
-  `prop__` column, engine-written ones included. So today a rename of `prop__state__<L>`
-  writes an emit that fails C12, undeclared.
-- **Options.**
-  1. *(Recommended)* **Refuse rename and drop of fixed-name columns; allow retype.** A
-     retype keeps the name, and C12 checks names and `engine_written` values, not types
-     (forge's `_check_c12_type_columns` reads no type). So a retype of
-     `prop__capacity__units` to `DOUBLE` teaches the same lesson as an author column's
-     retype (C6), and the emit stays structurally conformant. `C12` leaves the
-     vocabulary.
-     - Impact: an author loses rename and drop on the engine-written columns and on
-       columns named by `ids_of_kind_in` or `presentation_keys`. That is an ability
-       today's code has, but every use of it writes a structurally broken emit with a
-       false manifest.
-  2. **Allow everything and declare C12.** It keeps the ruling to the letter and keeps
-     the ability.
-     - Impact: a corrupted emit can then fail a structural check. Forge's exporters
-       locate lifecycle and capacity columns from the registries, so a downstream export
-       can raise instead of carrying the drift. That breaks the corrupt-then-export
-       pipeline, and it contradicts principle 3.
-     - It also needs C3 to join the vocabulary for the `ids_of_kind_in` case.
-  3. **Refuse every operation on engine-written columns.** It contradicts the ruling
-     outright; listed for completeness.
-- **The doc is written for option 1.** If control chooses option 2, the delta is: `C12`
-  (and `C3`) stay in the vocabulary; Decision 5's structural condition exempts declared
-  C12 and C3; the fixed-name exclusion disappears from `DriftColumnsNonStructural`; and
-  claims 21 and 22 change.
+- `schema_drift` may rename, retype or drop an engine-written column and a column
+  another sidecar entry names (`engine__queue`'s `prop__serves`, which an
+  `ids_of_kind_in` names). The eligibility rule is the payload rule alone (Decision 17).
+- **What such a drift breaks**, measured on the spanning fixture with today's corrupter
+  for this design:
+
+  | Drift | `validate` fails |
+  |---|---|
+  | rename `records__customer.prop__state__loyalty` (tracked, lifecycle state) | C11, C12, C13, C18 |
+  | drop `records__order.prop__run__fulfilment` (tracked, lifecycle run) | C11, C12, C18 |
+  | drop `records__courier.prop__capacity__units` (tracked, capacity) | C11, C12 |
+  | rename `records__depot.prop__booking__horizon` (untracked, booking supply) | C12 |
+  | rename or drop `records__engine__queue.prop__serves` (named by `ids_of_kind_in`) | C3; C17 for each waiter whose `elem__eligible` is non-NULL |
+
+  C12 fails because the type must carry the column under its composed name. C3 fails
+  because `ids_of_kind_in` must name a column of the owning kind's table. The column-act
+  oracles declare each code (Decision 4): the C12 and C3 oracles read the sidecar the
+  writer will write, so their subject is the table entry and their read set its column
+  list.
+- **The structural-preservation invariant is replaced** by: *every break a corrupted emit
+  carries, structural or semantic, is declared by some defect.* Only `schema_drift`'s
+  column acts can break a structural check, and only C3 and C12. Every other structural
+  check (C1, C2, C4, C5, C8, C13's structural clauses, C15) still holds by construction,
+  because no operation adds, removes or renames a table, writes an identity column, or
+  touches `branches`, and the writer regenerates the catalog half of the sidecar.
+- The self-check (Decision 5) refuses only an undeclared failure.
+- `C3` and `C12` are in the vocabulary (Decision 7).
+- This is part 1 of vault finding
+  `corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`:
+  structural breaks declared and exported best-effort. Every mode but playback gets its
+  best-effort behaviour here (Decision 25); playback's is left to Doc 7.
+
+Options considered and why the others lost:
+
+- **Refuse rename and drop of fixed-name columns, allow retype.** This was this doc's
+  first recommendation, and the owner did not take it. It kept every corrupted emit
+  structurally conformant, but it removed an ability and a realistic defect: a vendor
+  renaming a lifecycle or capacity column.
+- **Refuse every operation on engine-written columns.** It contradicts the first ruling.
+
+The first recommendation rested on a premise the survey for this revision disproved:
+that forge's exporters find engine-written columns by composing their names from the
+registries. Only `validate` composes them. Every mode reads its column lists from the
+sidecar, so a structural break reaches a mode only through a config that names the
+vanished column (Decision 25).
+
+**Decision 25: a bundle with a declared structural break exports best-effort, with a
+notice.** The survey ran each mode's unedited `init` proposal, and the spanning
+fixture's clean-world proposals, on the four drifts above:
+
+| Mode | Its own `init` proposal on the broken emit | The clean world's config on the broken emit (today) |
+|---|---|---|
+| dimensional | exports | raises when a table's `columns` names the vanished column (`column 'prop__run__fulfilment' not found on source of table 'fact_order'`) |
+| source | exports | exports (its proposal names no engine-written column) |
+| base | exports; the renamed column is carried verbatim, and `history` keeps the old property's rows | — (base takes no column list) |
+| streaming | streams | raises when a stream's `properties` names the vanished column (`stream 'customer': property 'state__loyalty' has no prop__state__loyalty column`) |
+| incremental | the same as its mode, window by window | the same as its mode |
+| playback | not run: playback is Doc 7's port | — |
+
+The rule: a **declared-absent column** is a records column that the emit's own sidecar
+requires and the table lacks. Two kinds exist:
+
+- an engine-written column that the type's registries compose (C12's expectation for the
+  type: its lifecycles' blocks, its capacity or booking block, its parent links);
+- a column that an `ids_of_kind_in` entry names on the owning kind (C3's expectation).
+
+The reader computes them, with one composition shared with C12, so the two cannot
+disagree. When a config names a declared-absent column, the mode does not raise. It
+resolves the name as absent and emits one notice, `declared-column-absent`, per
+`(table, column, config site)`:
+
+| Where the config names it | Best-effort result |
+|---|---|
+| an output column list (dimensional `columns`, source `columns`, a stream's `properties`) | the column is omitted from that output |
+| a row predicate (`where`, `filter`) | the predicate matches no row, as a comparison with an all-NULL column would |
+| a stream's change scope (`only`, `ignore`) | the property contributes no `u` event |
+| a dimensional type-2 table's versioning | the column is not a versioning column; a type-2 table left with none renders as type 1, and the notice says so |
+| the input of a derived column | the derived column is omitted |
+
+Notice text: `notice: table '<table>': column '<column>' is required by the sidecar
+(<check>) but absent from the emit; <result>`, where `<check>` is `C12` or `C3` and
+`<result>` is the row's result above. A name that is absent and not declared-absent (an
+author column, or a typo) raises as today. The emit gives no evidence that such a column
+ever existed, so the config is the likelier fault.
+
+- **Base** needs no change: it reads the sidecar's column list.
+- **Incremental** inherits its mode's compile, so it inherits the rule, and a drip of a
+  broken emit equals its one-shot export.
+- **`init`** in every mode proposes from the broken sidecar, so its proposal never names a
+  declared-absent column.
+- **Playback** is Doc 7's port, and its best-effort behaviour is left to Doc 7: its
+  selections naming a declared-absent column follow the same rule, carried as a forward
+  constraint for Doc 7. This is part 1 of vault finding
+  `corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`
+  (structural breaks declared and exported best-effort).
+
+Options considered:
+
+- **Read a declared-absent column as an all-NULL column of its declared type** (kept in
+  the output). It lost: an output column full of NULLs claims "unknown" for values the
+  emit simply does not carry under that name. Omission with a notice shows the wart.
+- **Reconstruct a tracked declared-absent column from its orphaned `history` rows.** For
+  a renamed tracked column, the history still holds every value. It lost because it
+  would make the export hide the very defect the corrupter declared.
+- **Extend the rule to any absent column**, author columns included. It lost: an absent
+  author column is indistinguishable from a typo in the config, which must stay an
+  error. What would change the call: an owner ruling that semantic drift of author
+  columns should also export best-effort. The evidence for a tracked author column
+  (C11's orphaned `history` rows) could then mark it declared-absent too.
 
 ### Any-kind references
 
@@ -640,7 +728,10 @@ C17's, found by the oracle.
 
 Options considered: leave any-kind references as payload and add C7 and C17 declarations.
 It lost: a `typo` on one encoding of an edge is the split-edge state pair atomicity
-forbids, and the label would describe a defect no producer could make.
+forbids, and the label would describe a defect no producer could make. The owner ruled
+this way on 2026-12-05. Value dirt on reference ids (a typo'd foreign key), for fixed and
+any-kind references alike, is deferred to its own design after Doc 6 (part 2 of vault finding
+`corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`).
 
 ### Identity columns
 
@@ -752,12 +843,9 @@ never joined, a legal history. That defect declares `none`.
 
 **Decision 17: `schema_drift` eligibility is restated.** A column is drift-eligible when
 it is a records `prop__*` that is not a reference (fixed or any-kind), or a membership
-`elem__*`. Two further rules apply:
-
-- rename and drop are refused when the column's name is fixed elsewhere (Decision 10):
-  any column carrying `engine_written`, and any column another sidecar entry names (the
-  `ids_of_kind_in` target column, a `presentation_keys` column);
-- retype is allowed on every eligible column.
+`elem__*`. Rename, retype and drop are all allowed on every eligible column, an
+engine-written column and a column an `ids_of_kind_in` names included (Decision 10); the
+oracles declare what each breaks, C3 and C12 among them.
 
 The `prop__<kind>_type` exclusion (`_is_enum_discriminator`) is deleted. It guarded a
 sub-type axis format 15 does not have, and an author's enum-domained column is ordinary.
@@ -982,8 +1070,10 @@ The skill is rewritten for this doc's model. It keeps its run-iterate loop (exit
   against `phantom-ghost-records`);
 - a new section on engine kinds and engine-written columns carries the table of what
   each defect declares;
-- it lists the operation models, all twelve (the current skill names seven), and the
-  fixed-name drift rule;
+- it lists the operation models, all twelve (the current skill names seven);
+- it teaches structural breaks as declared defects: a drift of an engine-written column
+  declares C12, and an export of the result runs with `declared-column-absent` notices
+  where a config names the vanished column;
 - it explains the self-check error: a `CorruptError` naming an undeclared code is a forge
   defect to report, not a config to change.
 
@@ -1007,21 +1097,26 @@ and stays with it.
 
 ### The cut and the real-emit check
 
-**Decision 23: four sprints.**
+**Decision 23: five sprints.**
 
 | # | Sprint | Contents | Gate |
 |---|---|---|---|
 | 1 | `corrupt-at-scale` | the identical-output goldens first; the reader's `connect_configured`; the working connection; positional units; the batched oracles for today's C6, C11, C13 and C16 mirrors; the ratio test and the settings test | full `make check` (it changes the reader) |
 | 2 | `defect-model-v2` | manifest version 2; the vocabulary; the resolver with every check oracle and the contract-rule oracle; the self-check; the widened agreement harness; `null_cells`, `mutate_cells`, `duplicate_rows`, `delete_rows`, `insert_rows` and `schema_drift` onto drafts (Decisions 14, 15, 17, and Decision 10 as control rules); `row_census`; each of those operations' `_helpers` files and ledgered tests | area suites per phase; full `make check` at the end |
 | 3 | `references-timelines-intervals` | `dangle_reference` and `mispoint_reference` with any-kind references (Decision 11); `freeze_series`, `drop_events` and `shift_sim_time` onto drafts; `distort_intervals` (Decision 16); the identity invariant's negative tests; `history_series` without its post-slice row; `membership_intervals` and `oncall` retired; the remaining `_helpers` files and the `cli` and `integration` entries | area suites per phase; full `make check` at the end |
-| 4 | `fold-bed-world-recipes` | the fold (Decision 19), identical-output tests on conformant emits first; the bed world's extensions with the named expectation changes; the 27 recipes and their expectations; the skill; the real-emit kit, self-tested on synthetic emits | full `make check` (the fold and the bed world are shared surfaces) |
+| 4 | `structural-breaks-downstream` | the reader's declared-absent columns, sharing C12's composition with conformance; dimensional, source and streaming resolving a named declared-absent column per Decision 25 with the notice; tests on the spanning fixture's four drifts (each mode's clean-world config and its own `init` proposal), an incremental drip equal to its one-shot, and a test that an absent author column still raises | full `make check` (it changes the reader and three exporters) |
+| 5 | `fold-bed-world-recipes` | the fold (Decision 19), identical-output tests on conformant emits first; the bed world's extensions with the named expectation changes; the 27 recipes and their expectations; the skill; the real-emit kit, self-tested on synthetic emits | full `make check` (the fold and the bed world are shared surfaces) |
 
 Sprint 1 has no dependency on the vocabulary, so it can start as soon as the doc is
-accepted. Sprint 2 needs control's answer on Decision 10 before its `schema_drift` phase.
-Estimate: about 16 cut hours. On the calibration the triage recorded (0.62 to 0.89), that
-is 10 to 14 sprint hours.
+accepted. Sprint 4 depends only on sprint 2 (C12 is declarable there). It could run
+before sprint 3.
 
-**Decision 24: the real-emit check.** It runs once, after sprint 4 and before the fold,
+Estimate: about 20 cut hours: 16 for sprints 1 to 3 and 5, and 4 for sprint 4. The 4
+hours are the reader function 0.5, dimensional 1.25 (the type-1 fallback included),
+streaming 1, source 0.5, and the fixtures and incremental test 0.75. On the calibration
+the triage recorded (0.62 to 0.89), that is about 12.5 to 18 sprint hours.
+
+**Decision 24: the real-emit check.** It runs once, after sprint 5 and before the fold,
 on composite `5f64ab82`'s emits in `~/.cache/forge-control/emits/5f64ab82/` (security-logs
 and nhs). Every run goes through `~/.claude/handoffs/control2/gate --exclusive`, at the
 default thread cap and the 3 GiB memory-limit default, with THP recorded beside each
@@ -1033,13 +1128,14 @@ every operation family:
 
 | World | Operations (target) |
 |---|---|
-| security-logs | `null_cells` on `records__host.prop__state__dispatch` (engine-written state); `mutate_cells` `out_of_domain` on a `records__host` lifecycle state column and `typo` on an author VARCHAR of `records__account`; `mutate_cells` `scale` on `membership__host__roles__bound.elem__run`; `duplicate_rows` on `records__host` (count 12: C9 on pinned hosts, C17 through `account.prop__owner`, C19 on generated hosts) and on `records__engine__decision` (rate 0.01); `delete_rows` on `records__account` (count 3) and on `membership__host__roles__bound` (rate 0.01, C20); `insert_rows` on `records__host` (count 5, generated donors: C19); `schema_drift` retype of `records__host.prop__run__dispatch` to `DOUBLE`; `dangle_reference` on `records__account.prop__owner` and on the any-kind `records__engine__decision.prop__subject`; `mispoint_reference` on `records__engine__decision.prop__subject`; `drop_events` on `history` at `rate: 0.01`; `freeze_series` on `state__dispatch` series; `shift_sim_time` `offset` and `collide`; `distort_intervals` in all three modes on `membership__host__roles__bound` |
+| security-logs | `null_cells` on `records__host.prop__state__dispatch` (engine-written state); `mutate_cells` `out_of_domain` on a `records__host` lifecycle state column and `typo` on an author VARCHAR of `records__account`; `mutate_cells` `scale` on `membership__host__roles__bound.elem__run`; `duplicate_rows` on `records__host` (count 12: C9 on pinned hosts, C17 through `account.prop__owner`, C19 on generated hosts) and on `records__engine__decision` (rate 0.01); `delete_rows` on `records__account` (count 3) and on `membership__host__roles__bound` (rate 0.01, C20); `insert_rows` on `records__host` (count 5, generated donors: C19); `schema_drift` retype of `records__host.prop__run__dispatch` to `DOUBLE`, and, in a second config of its own, a rename of `records__host.prop__state__dispatch` and a drop of `records__host.prop__entered__dispatch` (C12, with C11, C13 and C18 as the oracles find); `dangle_reference` on `records__account.prop__owner` and on the any-kind `records__engine__decision.prop__subject`; `mispoint_reference` on `records__engine__decision.prop__subject`; `drop_events` on `history` at `rate: 0.01`; `freeze_series` on `state__dispatch` series; `shift_sim_time` `offset` and `collide`; `distort_intervals` in all three modes on `membership__host__roles__bound` |
 | nhs | `mutate_cells` `scale` on `records__consultant.prop__capacity__units`; `dangle_reference` and `mispoint_reference` on `records__consultant.prop__capacity__queue`; `duplicate_rows` on `records__engine__queue` (count 1, C17 from every consultant on it); `null_cells` and `dangle_reference` on `membership__consultant__capacity__holders`' member pair; `delete_rows` on those holders (rate 0.01); `distort_intervals` in all three modes on those holders; `mispoint_reference` on the any-kind `records__engine__booking.prop__subject`; `insert_rows` on `records__patient` (`arrives` donors: C19, C13); `mutate_cells` on `history.value` of a `patient` lifecycle state (C18); `drop_events` and `freeze_series` on `patient` lifecycle series |
 
 The check must show:
 
-1. Every corrupt run exits 0, so the self-check passed: every failing check is declared,
-   and no structural check fails.
+1. Every corrupt run exits 0, so the self-check passed: every failing check, structural
+   or semantic, is declared, and no structural check other than a declared C3 or C12
+   fails.
 2. On each world, every code the manifest declares fails in `validate`. The config
    composes no healing operations, so the expected relation is equality, and any
    difference is listed and explained.
@@ -1060,6 +1156,11 @@ The check must show:
 10. Every one of the twelve operations injected at least one defect. Among the targets
     are an engine kind's records table, an engine-written column, an engine-written
     membership table and an any-kind reference.
+11. On the structurally broken security-logs emit (the second config), `validate` fails
+    C12 and the manifest declares it. The dimensional, source and streaming configs of
+    the earlier docs' security-logs real-emit checks, written for the clean emit, export
+    with exit 0 and one `declared-column-absent` notice per named vanished column. Base
+    exports the renamed column verbatim. Each run peaks under 4 GiB.
 
 **The probe pass after review** prototypes the riskiest decision, set-based resolution:
 the 1 % `drop_events` on security-logs, time and peak. It also runs a corrupted-emit probe
@@ -1098,11 +1199,11 @@ operations:
       columns: [prop__capacity__queue]
     amount: { rate: 0.5 }
 
-  # An engine-written column: retype is allowed, rename and drop are refused.
+  # An engine-written column renamed: a declared structural break.
   - kind: schema_drift
-    name: units_as_double
+    name: units_renamed
     target: { table: records__team }
-    retype_to: { prop__capacity__units: DOUBLE }
+    rename_to: { prop__capacity__units: prop__unit_count }
 ```
 
 Its manifest entries (abridged):
@@ -1114,8 +1215,8 @@ Its manifest entries (abridged):
                       "keys": [["fork_path", "/"], ["record_id", "q002"]]}}}
 {"class": "dangling_reference", "impact": ["C6", "C17"],
  "location": {"kind": "cell", "table": "records__bed", "column": "prop__capacity__queue", "...": "..."}}
-{"class": "column_retype", "impact": ["C6"],
- "location": {"kind": "column", "table": "records__team", "column": "prop__capacity__units"}}
+{"class": "column_rename", "impact": ["C11", "C12", "C13"],
+ "location": {"kind": "column", "table": "records__team", "column": "prop__unit_count"}}
 ```
 
 A membership locator in version 2:
@@ -1128,7 +1229,6 @@ A membership locator in version 2:
 
 | Config the doc refuses that today's code accepts | Error |
 |---|---|
-| `schema_drift` `rename_to` or `drop` naming a column that carries `engine_written`, or one an `ids_of_kind_in` or `presentation_keys` entry names (Decision 10) | `CorruptValidationError`: `DriftColumnsNonStructural`, naming the column and saying its name is fixed by the sidecar; retype is allowed |
 | `mutate_cells`, `duplicate_rows` `jitter` or `mutation`, `insert_rows` resample, or `schema_drift` naming an any-kind reference column (Decision 11) | `CorruptValidationError` from the class's rule, naming the column as a reference |
 
 ## Interface Contracts
@@ -1158,6 +1258,38 @@ def connect_configured(database: str) -> "duckdb.DuckDBPyConnection":
         ExportRuntimeError: The database file cannot be created or opened.
     """
 ```
+
+```python
+@dataclass(frozen=True)
+class DeclaredAbsentColumn:
+    """A records column the emit's own sidecar requires and its table entry lacks."""
+
+    table: str
+    column: str
+    check: Literal["C3", "C12"]
+    """C12: an engine-written column the type's registries compose. C3: the column an
+    ids_of_kind_in entry names on the owning kind's table."""
+
+
+def declared_absent_columns(sidecar: "Sidecar") -> tuple[DeclaredAbsentColumn, ...]:
+    """Every declared-absent column of the emit, sorted by table then column.
+
+    Composes each type's required engine-written columns with the one composition C12
+    uses (conformance reads the same function), and reads each ids_of_kind_in target.
+    Reads the sidecar only. Empty on every emit that passes C3 and C12.
+
+    Args:
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        The declared-absent columns; empty when none.
+    """
+```
+
+`declared-column-absent` joins the notice vocabulary (Decision 25's text). Dimensional,
+source and streaming config validation consults `declared_absent_columns` before raising
+a missing-column error. A name found there resolves per Decision 25's table, and any
+other missing name raises as today.
 
 ### Corrupter runtime types
 
@@ -1463,11 +1595,6 @@ def is_reference_column(col: "ColumnSpec") -> bool:
     """ReferenceColumns: a membership member__<f>__id, or a records prop__ column whose
     entry carries references or references_kind_column."""
 
-
-def is_fixed_name_column(col: "ColumnSpec", spec: "TableSpec", sidecar: "Sidecar") -> bool:
-    """Whether a column's name is fixed elsewhere in the sidecar: it carries
-    engine_written, or an ids_of_kind_in or presentation_keys entry names it.
-    schema_drift refuses rename and drop of such a column."""
 ```
 
 Every payload predicate (`is_mutable_column`, `is_jitter_eligible`, the conflict, insert
@@ -1496,11 +1623,10 @@ Unchanged.
 | `JitterColumnsNumeric` | as today, **excluding any-kind references** |
 | `ConflictMutableColumns` | as today, **excluding any-kind references** |
 | `PhantomResampleColumns` | as today, **excluding any-kind references** |
-| `DriftColumnsNonStructural` | a records non-reference `prop__*` (**fixed or any-kind references excluded; no `prop__<kind>_type` exclusion**) or a membership `elem__*`; **rename and drop refused on a fixed-name column (Decision 10); retype allowed** |
+| `DriftColumnsNonStructural` | a records non-reference `prop__*` (**fixed or any-kind references excluded; no `prop__<kind>_type` exclusion; engine-written and `ids_of_kind_in`-named columns eligible, Decision 10**) or a membership `elem__*` |
 | every other rule | unchanged |
 
-Error text names the operation index, the table and the column, as today. The
-fixed-name refusal says: `operation <i>: schema_drift cannot rename or drop <table>.<column>: its name is fixed by the sidecar (<reason>); retype is allowed`.
+Error text names the operation index, the table and the column, as today.
 
 ### Manifest build rules
 
@@ -1516,23 +1642,26 @@ fixed-name refusal says: `operation <i>: schema_drift cannot rename or drop <tab
 
 | Rule | Checks | Error |
 |---|---|---|
-| `ManifestCoversValidate` (Decision 5) | on the written output, every failing semantic check is declared and no structural check fails | `CorruptError: corrupted emit fails <codes> but defects.json would not declare them; this is a forge defect (run.duckdb and base.json were written to <out_dir>, defects.json was not)` |
+| `ManifestCoversValidate` (Decision 5) | on the written output, every failing check, structural or semantic, is declared | `CorruptError: corrupted emit fails <codes> but defects.json would not declare them; this is a forge defect (run.duckdb and base.json were written to <out_dir>, defects.json was not)` |
 
 ## Abilities this doc removes
 
-1. **`schema_drift` rename and drop of engine-written columns and sidecar-named columns**
-   (Decision 10, brought to control). Retype stays. Every use today writes an emit that
-   fails C12 or C3 with a manifest that does not say so.
-2. **Value operations on any-kind reference columns** (`mutate_cells`, jitter, conflict
-   mutation, resample, `schema_drift`). Every use today splits a three-column edge
-   (pair atomicity). Breaking such a reference stays possible through `null_cells`,
-   `dangle_reference` and `mispoint_reference`.
-3. **C9 on a deleted pinned record.** Plan section 1 already removes it: format 15's C9
+1. **C9 on a deleted pinned record.** Plan section 1 already removes it: format 15's C9
    does not fail there.
-4. **The `beyond-c1-c12` sentinel**, replaced by `contract-only` and `none`. A consumer
+2. **Value operations on any-kind reference columns** (`mutate_cells`, jitter, conflict
+   mutation, resample, `schema_drift`), by the owner's ruling on Decision 11. Every use
+   today splits a three-column edge (pair atomicity). Breaking such a reference stays
+   possible through `null_cells`, `dangle_reference` and `mispoint_reference`. Value dirt
+   on reference ids (a typo'd foreign key), for every reference, is deferred to its own
+   design after Doc 6: part 2 of vault finding
+   `corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`.
+3. **The `beyond-c1-c12` sentinel**, replaced by `contract-only` and `none`. A consumer
    reading version 2 gets a finer answer, not a missing one.
-5. **Membership locators by `joined_sim_time`**, replaced by `join_index`. Exact rather
+4. **Membership locators by `joined_sim_time`**, replaced by `join_index`. Exact rather
    than coarse.
+
+No ability of `schema_drift` is removed: by the owner's ruling on Decision 10, rename and
+drop of engine-written and `ids_of_kind_in`-named columns stay, now declared.
 
 Test-only: the `membership_intervals` fixture and the `oncall` type.
 
@@ -1547,10 +1676,48 @@ Test-only: the `membership_intervals` fixture and the `oncall` type.
   cost (the export real-emit checks put the peak in the compile, not the write).
   *Retirement trigger:* the next design that changes the writers adopts
   `connect_configured`.
+- **Reference ids cannot be dirtied.** No operation writes a wrong-but-plausible value
+  into a reference id (a typo'd foreign key): `dangle_reference` writes a sentinel,
+  `mispoint_reference` a real donor, and value operations are refused on every reference
+  (Decision 11). *Retirement trigger:* the design the owner filed as part 2 of vault finding
+  `corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`.
+- **Playback over a declared structural break.** A playback selection that names a
+  declared-absent column follows Decision 25's rule: omitted from what it returns, no
+  match in a predicate, one `declared-column-absent` notice, never a raise. Part 1 of
+  vault finding `corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`.
+  *Retirement trigger:* Doc 7 (playback), which ports playback's selection surface.
 - **Composite's C3 accepts a second fixed table.** The contract text says `history` is
   "exactly one" fixed table, and C3 does not check it. Forge mirrors the procedure, so
   this is composite's, recorded for its next format. *Retirement trigger:* a re-vendor
   whose C3 checks it.
+
+## Text for the fold
+
+At control's request (Decision 10's ruling), this lists the text that says a corrupted emit
+stays structurally conformant, or that corrupters break only semantic checks, for the fold
+to restate as "every break, structural or semantic, is declared". CLAUDE.md is not edited
+by this doc.
+
+| Where | Text |
+|---|---|
+| `CLAUDE.md`, principle 3, the corrupters bullet | "they intentionally break **semantic** conformance (C6/C7) … while preserving **structural** conformance (C1–C5)" |
+| `CLAUDE.md`, DO NOT | "Only corrupters break conformance, and only C6/C7." |
+| `docs/architecture/corrupters.md`, opening paragraph | "a structurally-conformant (C1–C5, C8, C12, C15 …) but semantically-broken … base emit" |
+| `docs/architecture/corrupters.md`, the output layout | "`base.json`  # sidecar, C1–C5 conformant" |
+| `docs/architecture/corrupters.md` § Boundary, Output | "a structurally-conformant base emit — any exporter can run on it downstream" |
+| `docs/architecture/corrupters.md` § `distort_intervals` | "structural conformance holds by construction exactly as for every cell-rewriting operation" |
+| `docs/architecture/corrupters.md` § What each operation breaks | "Every operation **preserves structural conformance** … and breaks only semantic conformance" |
+| `docs/architecture/corrupters.md` § Locators, `RowRef`, and `impact` | "A corrupter preserves structural conformance (C1–C5, C8, C12, C15 …)" and `ImpactCode` "omits the structural codes it never declares" |
+| `docs/architecture/corrupters.md` § Manifest / validate agreement invariant | "**structural preservation** (no structural code can fail)" |
+| `docs/architecture/corrupters.md` § Invariants, 1 | "**Structural preservation.** Corrupt output … passes C2, C4, C5, C8, C15 …" |
+| `docs/architecture/corrupters.md` § Validation Rules, the erasure guard | "where structural preservation cannot hold by construction" (still true of C8; restate as the one undeclarable break the guard prevents) |
+| `docs/architecture/corrupters.md` § Related | "structural preserved, semantic broken" |
+| `docs/architecture/README.md`, the corrupter family item | "breaks semantic checks while preserving the structural ones (C1–C5, C8, C12, C15 and C13's structural clauses) by construction" |
+| `docs/CAPABILITIES.md`, corrupters | "Break **semantic** conformance … while preserving **structural** conformance (C1–C5, C8, C12, C13's structural clauses, and C15); output stays base-shaped so any exporter can run downstream" |
+| `docs/architecture/source.md`, `corrupt → source` | "corrupter output is structurally-conformant base shape (C1–C5, C8 preserved)" |
+| `docs/architecture/playback.md`, totality, and invariant 6 | "every fold and every seam operation is a **total** function of structurally-conformant input"; "Every operation is total over structurally-conformant input" (with Decision 25 these hold over a declared C3 or C12 break too; Doc 7 restates them) |
+| `docs/architecture/derivations.md`, the residents | "total over structurally-conformant input like the folds" (the folds read sidecar column lists, so they stay total over a declared C3 or C12 break) |
+| `.claude/skills/corrupt-config/SKILL.md`, hard rules | "Structural conformance survives; semantic conformance is the point … If a config accidentally breaks C1–C5/C8, that is a bug" (rewritten in sprint 5 with the skill) |
 
 ## Claims
 
@@ -1579,9 +1746,10 @@ Every rule above that a test or the real-emit check can decide.
 6. For each check oracle, on each of the spanning fixture's named variants that fails
    that check and on one passing emit, the oracle finds a failing subject exactly when
    `validate` fails the check.
-7. On every recipe and agreement case, `validate`'s semantic failing set is contained in
-   the manifest's declared codes, and no structural check fails.
-8. On every curated recipe, the semantic failing set equals the declared codes.
+7. On every recipe and agreement case, `validate`'s failing set, structural checks
+   included, is contained in the manifest's declared codes. No structural check other
+   than C3 and C12 ever fails.
+8. On every curated recipe, the failing set equals the declared codes.
 9. A freeze whose removed tail holds the anchor declares C6 on the anchor's row only;
    the other removed rows declare `none` or a contract code.
 10. An exact copy of a row an earlier `null_cells` broke under C7 declares no C7.
@@ -1614,11 +1782,13 @@ Every rule above that a test or the real-emit check can decide.
 20. Each line of the engine-written impact table holds on a synthetic emit with a
     lifecycle, unit capacity, a parent link, a queue with waiters and an
     `engine__decision`.
-21. `schema_drift` `rename_to` or `drop` on `prop__capacity__units`,
-    `prop__state__<L>`, a parent link, `engine__queue`'s `prop__serves` and a
-    `presentation_keys` column each raise `CorruptValidationError` naming the column.
+21. On the spanning fixture, each drift of Decision 10's table declares exactly the codes
+    the table lists, and the self-check passes. A rename of `engine__queue`'s
+    `prop__serves` declares C3, and C17 where a waiter's `elem__eligible` is non-NULL.
+    A parent link stays drift-ineligible (it is a reference).
 22. `schema_drift` `retype_to` on `prop__capacity__units` succeeds, declares C6, and the
-    output passes C12.
+    output passes C12. No drift breaks C1, C2, C4, C5, C8, C13's structural clauses or
+    C15.
 
 **Any-kind references and identity (Decisions 11, 12)**
 
@@ -1688,5 +1858,24 @@ Every rule above that a test or the real-emit check can decide.
 
 **Real-emit check (Decision 24)**
 
-45. Items 1 to 10 of § The cut and the real-emit check hold on security-logs and nhs.
+45. Items 1 to 11 of § The cut and the real-emit check hold on security-logs and nhs
+    (item 11 on security-logs).
 46. Every corrupt run of the check finishes within 120 s and peaks under 4 GiB.
+
+**Structural breaks downstream (Decision 25)**
+
+47. The reader's declared-absent columns of each of the spanning fixture's four drifted
+    emits are exactly the drifted column, and they are empty on the clean fixture. The
+    composition is the one C12 uses (a test drops one block from the composition and
+    sees both C12 and the list change).
+48. The spanning fixture's clean-world dimensional, source and streaming proposals export
+    or stream with exit 0 on each drifted emit. Each prints one `declared-column-absent`
+    notice per named vanished column and omits that column from its output.
+49. A `where` or `filter` on a declared-absent column matches no row, with the notice. A
+    stream's change scope naming one adds no `u` event. A type-2 dimension whose only
+    versioning column vanished renders as type 1, with the notice.
+50. A config naming an absent author column, or a misspelt column, still raises the
+    error it raises today.
+51. A windowed drip of a drifted emit equals its one-shot export, notices included.
+52. Base exports a drifted emit with the renamed column verbatim and `history`'s rows
+    under the old property name.
