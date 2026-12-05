@@ -2,9 +2,9 @@
 
 `write_positional_emit` is the one adapter the streaming, stream-playback,
 mixer and CLI builders write through. Their scenarios were written as
-positional row tuples over format-13 table layouts; the adapter names each
-tuple's values by the caller's column list and hands declarations plus named
-rows to `_support.sidecar_builder.write_emit`. It derives shape only; every
+positional row tuples over records and membership table layouts; the
+adapter names each tuple's values by the caller's column list and hands
+declarations plus named rows to `_support.sidecar_builder.write_emit`. It derives shape only; every
 value is still the caller's, with these contract-forced mappings (the same
 rules as the Doc 4 triage, docs/sprints/doc4-triage.md decision 1):
 
@@ -13,17 +13,22 @@ rules as the Doc 4 triage, docs/sprints/doc4-triage.md decision 1):
   `ref_kind__` columns; a `presentation_id` column declares the type's
   `presentation_id` at that column's type. Each row carries `origin`
   `listed` and `origin_number` NULL unless the layout names them.
-- Authors can no longer declare collections. A collection owned by a kind
-  named `queue` becomes the engine kind `engine__queue`, collection
-  `waiters`; any other owner becomes a unit-capacity type whose collection
-  is `capacity__holders` (its rows get one unit, none allocated, not
-  retiring, no queue). The caller's element columns carry over verbatim.
-  `history` rows and records rows of a remapped kind follow the rename.
+- Authors can no longer declare collections. A collection owned by
+  `engine__queue` (or a kind named `queue`) is the engine kind's `waiters`;
+  any other owner becomes a unit-capacity type whose collection is
+  `capacity__holders` (its rows get one unit, none allocated, not retiring,
+  no queue). The caller's element columns carry over verbatim. `history`
+  rows and records rows of a remapped kind follow the rename.
 - `join_index` is derived from the caller's rows: dense per owner, by
   `joined_sim_time`, ties in the order written (contract § Join order).
 - A `member__<f>__kind` element column the caller declared without
-  `references_kinds` (the schema now requires it) gets the distinct kinds its
-  rows name; a column whose rows name none is left as written.
+  `references_kinds` (the schema requires it) gets the distinct kinds its
+  rows name; a column whose rows name none (a zero-row table) must declare
+  them.
+- Kind and collection descriptions are the caller's: a kind's rides its
+  type or engine-kind declaration; a collection's rides its membership
+  table entry (the builder declares no collection prose, so the adapter
+  sets it through `write_emit`'s sidecar hook).
 - A kind named by a reference but given no table gets a zero-row listed
   type, as the old builders' owner shells did.
 - Each branch gains `replication: ""` (the schema requires it).
@@ -34,10 +39,12 @@ rules as the Doc 4 triage, docs/sprints/doc4-triage.md decision 1):
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
+from functools import partial
+from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo
 
 from _support.sidecar_builder import (
+    Defect,
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
@@ -50,12 +57,12 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
-    from _support.sidecar_builder import Defect
-
 _UTC = timezone.utc
 
 QUEUE_KIND = "engine__queue"
-"""The engine kind a collection owned by `queue` becomes."""
+"""The engine kind owning `waiters` (a collection owned by `queue` maps here)."""
+
+_QUEUE_DESCRIPTION = "A wait line."
 
 WAITERS = "waiters"
 """`engine__queue`'s collection."""
@@ -93,8 +100,8 @@ def make_anchor(
 
 
 def collection_of(owner_kind: str) -> tuple[str, str]:
-    """The (kind, property) a format-13 collection owned by `owner_kind` maps to."""
-    if owner_kind == "queue":
+    """The (kind, property) a collection owned by `owner_kind` maps to."""
+    if owner_kind in ("queue", QUEUE_KIND):
         return QUEUE_KIND, WAITERS
     return owner_kind, HOLDERS
 
@@ -131,14 +138,25 @@ def _with_member_kinds(
     elements: list[dict[str, object]], rows: Sequence[Mapping[str, object]]
 ) -> list[dict[str, object]]:
     """Give each `member__<f>__kind` column lacking `references_kinds` the
-    distinct kinds its rows name (left as is when they name none)."""
+    distinct kinds its rows name.
+
+    Raises:
+        ValueError: Such a column's rows name no kind, so its member kinds
+            must be declared.
+    """
     for column in elements:
         name = str(column["name"])
         if not (name.startswith("member__") and name.endswith("__kind")):
             continue
+        if "references_kinds" in column:
+            continue
         kinds = sorted({str(row[name]) for row in rows if row[name] is not None})
-        if "references_kinds" not in column and kinds:
-            column["references_kinds"] = kinds
+        if not kinds:
+            raise ValueError(
+                f"element column {name!r}: no row names a member kind; "
+                "declare its references_kinds"
+            )
+        column["references_kinds"] = kinds
     return elements
 
 
@@ -154,6 +172,19 @@ def _referenced_kinds(columns: Sequence[Mapping[str, object]]) -> list[str]:
     return kinds
 
 
+def _describe_collections(
+    descriptions: Mapping[tuple[str, str], str], sidecar: dict[str, object]
+) -> dict[str, object]:
+    """Set each described (kind, property) membership table's description."""
+    for table in cast("list[dict[str, object]]", sidecar["tables"]):
+        if table["category"] != "membership":
+            continue
+        key = (str(table["record_kind"]), str(table["property"]))
+        if key in descriptions:
+            table["description"] = descriptions[key]
+    return sidecar
+
+
 def write_positional_emit(
     dest: Path,
     *,
@@ -165,42 +196,60 @@ def write_positional_emit(
         tuple[Sequence[Mapping[str, object]], Sequence[Sequence[Any]]],
     ] = {},
     history: Sequence[Sequence[Any]] = (),
+    kind_descriptions: Mapping[str, str] = {},
+    collection_descriptions: Mapping[tuple[str, str], str] = {},
     branches: Sequence[Mapping[str, object]] | None = None,
     slice_at: int = 9999,
     extra: Mapping[str, object] | None = None,
     defect: Defect | None = None,
 ) -> Path:
-    """Write one fixture emit from format-13-shaped positional tables.
+    """Write one fixture emit from positional tables.
 
     Args:
         dest: The emit directory.
-        records: Kind -> (column layout, row tuples). The layout is the old
+        records: Kind -> (column layout, row tuples). The layout is the
             records column list in row-tuple order; its structural entries
             only name tuple positions.
-        memberships: (owner kind, old property) -> (column layout, row
-            tuples). The layout starts with fork_path, record_id,
-            joined_sim_time, left_sim_time; the rest are element columns.
+        memberships: (owner kind, property) -> (column layout, row tuples),
+            the key mapped by `collection_of`. The layout starts with
+            fork_path, record_id, joined_sim_time, left_sim_time; the rest
+            are element columns.
         history: (fork_path, kind, record_id, property, sim_time, value)
             tuples.
+        kind_descriptions: Kind (as the caller names it) -> its records
+            table description. `engine__queue` defaults to "A wait line."
+            (an engine kind always carries one).
+        collection_descriptions: A `memberships` key -> its membership
+            table description.
         branches: The branches list; None gives one trunk at `slice_at`.
         slice_at: The trunk's `slice_at` when `branches` is None.
         extra: Further top-level sidecar blocks, verbatim.
-        defect: The one named defect of a negative fixture.
+        defect: The one named defect of a negative fixture; not combined
+            with `collection_descriptions`, which take the sidecar hook.
 
     Returns:
         `dest`.
 
     Raises:
-        ValueError: Two old collections map onto one owner's single
-            collection (format 15 cannot express it), or the builder refuses
-            a declaration or row.
+        ValueError: Two collections map onto one owner's single collection
+            (format 15 cannot express it); a description names a kind or
+            collection the emit does not carry; `defect` is given with
+            `collection_descriptions`; a member kind column names no kind;
+            or the builder refuses a declaration or row.
     """
+    if defect is not None and collection_descriptions:
+        raise ValueError(
+            "collection_descriptions take the sidecar hook; pass no defect with them"
+        )
+    stray = sorted(set(collection_descriptions) - set(memberships))
+    if stray:
+        raise ValueError(f"collection description for undeclared {stray[0]}")
     owners: dict[str, tuple[str, list[dict[str, object]], list[dict[str, object]]]] = {}
-    for (owner_kind, old_property), (columns, row_tuples) in memberships.items():
+    for (owner_kind, property_name), (columns, row_tuples) in memberships.items():
         kind, collection = collection_of(owner_kind)
         if kind in owners:
             raise ValueError(
-                f"collections {owner_kind}.{old_property} and another of "
+                f"collections {owner_kind}.{property_name} and another of "
                 f"{owner_kind!r} both map to {kind}.{collection}"
             )
         lead = [str(column["name"]) for column in columns[: len(_MEMBERSHIP_LEAD)]]
@@ -226,6 +275,10 @@ def write_positional_emit(
     all_kinds = dict.fromkeys(
         [*layouts, *owners, *([QUEUE_KIND] if needs_queue else []), *referenced]
     )
+    descriptions = {renamed.get(k, k): text for k, text in kind_descriptions.items()}
+    unknown = sorted(set(descriptions) - set(all_kinds))
+    if unknown:
+        raise ValueError(f"kind description for undeclared kind {unknown[0]!r}")
 
     types: list[TypeDecl] = []
     engine_kinds: list[EngineKindDecl] = []
@@ -244,7 +297,7 @@ def write_positional_emit(
                 EngineKindDecl(
                     name=QUEUE_KIND,
                     role="dimension",
-                    description="A wait line.",
+                    description=descriptions.get(QUEUE_KIND, _QUEUE_DESCRIPTION),
                     columns=properties,
                     element_columns={WAITERS: tuple(owned[1])}
                     if owned is not None
@@ -275,6 +328,7 @@ def write_positional_emit(
                     element_columns={HOLDERS: tuple(owned[1])}
                     if owned is not None
                     else {},
+                    description=descriptions.get(kind),
                 )
             )
             origin = "listed"
@@ -304,6 +358,17 @@ def write_positional_emit(
             )
         ],
         extra=extra,
-        defect=defect,
+        defect=Defect(
+            "described collections",
+            sidecar=partial(
+                _describe_collections,
+                {
+                    collection_of(owner): text
+                    for (owner, _), text in collection_descriptions.items()
+                },
+            ),
+        )
+        if collection_descriptions
+        else defect,
     )
     return dest

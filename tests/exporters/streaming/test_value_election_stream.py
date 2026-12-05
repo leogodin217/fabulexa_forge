@@ -42,7 +42,7 @@ from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.exporters.streaming.types import StreamEvent
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import write_positional_emit
+from ._helpers import QUEUE_KIND, WAITERS, write_positional_emit
 
 _MS = 1_000_000  # one sim-time "tick", in nanoseconds
 _HOUR_NS = 3_600_000_000_000  # one hour of sim time, in nanoseconds
@@ -147,7 +147,7 @@ def _state_changes_config(streams: list[KindStream]) -> StreamConfig:
 
 
 # ---------------------------------------------------------------------------
-# Membership-shaped fixture: one `queue.waiters` membership, a DOUBLE scalar
+# Membership-shaped fixture: one `engine__queue.waiters` membership, a DOUBLE scalar
 # field, a VARCHAR (JSON-payload) scalar field, and a reference field.
 # ---------------------------------------------------------------------------
 
@@ -175,13 +175,14 @@ _OWNER_RECORD_COLS: list[dict[str, object]] = [
 
 
 def _build_membership_render_emit(tmp_path: Path) -> Path:
-    """One `membership__queue__waiters` table, one closed-interval member
-    (a `join`/`leave` pair), and `queue`'s minimal owner records shell."""
+    """One `membership__engine__queue__waiters` table, one closed-interval
+    member (a `join`/`leave` pair), and `engine__queue`'s minimal owner
+    records shell."""
     return write_positional_emit(
         tmp_path,
-        records={"queue": (_OWNER_RECORD_COLS, [])},
+        records={QUEUE_KIND: (_OWNER_RECORD_COLS, [])},
         memberships={
-            ("queue", "waiters"): (
+            (QUEUE_KIND, WAITERS): (
                 _MEMBERSHIP_RENDER_COLS,
                 [
                     (
@@ -206,10 +207,10 @@ def _membership_stream_render(
     fields: list[str],
     render: dict[str, object] | None = None,
 ) -> MembershipStream:
-    """Build one `queue.waiters` MembershipStream declaration."""
+    """Build one `engine__queue.waiters` MembershipStream declaration."""
     return MembershipStream(
         name=name,
-        membership={"kind": "queue", "property": "waiters"},
+        membership={"kind": QUEUE_KIND, "property": WAITERS},
         fields=fields,
         render=render,
     )

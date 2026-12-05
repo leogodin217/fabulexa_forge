@@ -546,14 +546,18 @@ class TestMembershipOwnerRekeyAndMemberFieldTranslation:
         config = _membership_config(
             [
                 MembershipStream(
-                    name="waiters_priority",
-                    membership=MembershipRef(kind="person", property="waiters"),
+                    name="holders_priority",
+                    membership=MembershipRef(
+                        kind="person", property="capacity__holders"
+                    ),
                     fields=["priority"],
                 ),
                 MembershipStream(
-                    name="waiters_companion",
-                    membership=MembershipRef(kind="person", property="waiters"),
-                    fields=["companion"],
+                    name="holders_subject",
+                    membership=MembershipRef(
+                        kind="person", property="capacity__holders"
+                    ),
+                    fields=["subject"],
                 ),
             ],
             keys={"person": "presentation_id", "pet": "record_index"},
@@ -566,15 +570,15 @@ class TestMembershipOwnerRekeyAndMemberFieldTranslation:
     def test_member_reference_field_translates_to_member_kind_surface(
         self, tmp_path: Path
     ) -> None:
-        """companion_id renders pet's elected record_index digits;
-        companion_kind ships verbatim."""
+        """subject_id renders pet's elected record_index digits;
+        subject_kind ships verbatim."""
         events = self._events(tmp_path)
-        companion_join = next(
-            e for e in events if e.topic == "waiters_companion" and e.op == "join"
+        subject_join = next(
+            e for e in events if e.topic == "holders_subject" and e.op == "join"
         )
-        assert companion_join.after is not None
-        assert companion_join.after["companion_kind"] == "pet"
-        assert companion_join.after["companion_id"] == "0"
+        assert subject_join.after is not None
+        assert subject_join.after["subject_kind"] == "pet"
+        assert subject_join.after["subject_id"] == "0"
 
     def test_owner_rekeys_identically_under_elem_and_member_field_formats(
         self, tmp_path: Path
@@ -584,18 +588,18 @@ class TestMembershipOwnerRekeyAndMemberFieldTranslation:
         stream (element-field format parity)."""
         events = self._events(tmp_path)
         priority_join = next(
-            e for e in events if e.topic == "waiters_priority" and e.op == "join"
+            e for e in events if e.topic == "holders_priority" and e.op == "join"
         )
-        companion_join = next(
-            e for e in events if e.topic == "waiters_companion" and e.op == "join"
+        subject_join = next(
+            e for e in events if e.topic == "holders_subject" and e.op == "join"
         )
         assert priority_join.after is not None
-        assert companion_join.after is not None
+        assert subject_join.after is not None
         assert priority_join.after["presentation_id"] == "P_001"
-        assert companion_join.after["presentation_id"] == "P_001"
+        assert subject_join.after["presentation_id"] == "P_001"
         assert priority_join.key_column == "presentation_id"
-        assert companion_join.key_column == "presentation_id"
-        assert priority_join.key_value == companion_join.key_value == "P_001"
+        assert subject_join.key_column == "presentation_id"
+        assert priority_join.key_value == subject_join.key_value == "P_001"
 
 
 class TestMembershipOwnerRenameAddressesElectedSurface:
@@ -610,8 +614,10 @@ class TestMembershipOwnerRenameAddressesElectedSurface:
             content="membership-events",
             streams=[
                 MembershipStream(
-                    name="waiters_priority",
-                    membership=MembershipRef(kind="person", property="waiters"),
+                    name="holders_priority",
+                    membership=MembershipRef(
+                        kind="person", property="capacity__holders"
+                    ),
                     fields=["priority"],
                     rename={"presentation_id": "person_id"},
                 )
@@ -649,7 +655,7 @@ class TestMembershipOwnerRenameAddressesElectedSurface:
         assert jsonl_key == {"person_id": "P_001"}
 
         lines = (
-            (out / "waiters_priority.jsonl").read_text(encoding="utf-8").splitlines()
+            (out / "holders_priority.jsonl").read_text(encoding="utf-8").splitlines()
         )
         msg = json.loads(lines[0])
         after_field = next(f for f in msg["schema"]["fields"] if f["field"] == "after")
@@ -938,8 +944,10 @@ class TestMembershipOwnerMultiSurfaceProjection:
             content="membership-events",
             streams=[
                 MembershipStream(
-                    name="waiters_priority",
-                    membership=MembershipRef(kind="person", property="waiters"),
+                    name="holders_priority",
+                    membership=MembershipRef(
+                        kind="person", property="capacity__holders"
+                    ),
                     fields=["priority"],
                     identity=["record_id", "record_index", "presentation_id"],
                 )
@@ -982,7 +990,7 @@ class TestMembershipOwnerMultiSurfaceProjection:
         assert join.key_value == "P_001"
 
         lines = (
-            (out / "waiters_priority.jsonl").read_text(encoding="utf-8").splitlines()
+            (out / "holders_priority.jsonl").read_text(encoding="utf-8").splitlines()
         )
         msg = json.loads(lines[0])
         after_field = next(f for f in msg["schema"]["fields"] if f["field"] == "after")

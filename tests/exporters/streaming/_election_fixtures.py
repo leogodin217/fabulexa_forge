@@ -13,9 +13,9 @@ translation, the presentation-claim gate) need to be exercised against:
   - person: carries `presentation_id` — a membership stream's owner.
   - pet: carries `presentation_id` — a membership member-field
       reference target.
-  - membership__person__waiters: person's membership table, one closed
-      interval (join + leave), with a scalar `elem__priority` field and a
-      reference `member__companion__kind`/`__id` field pointing at pet.
+  - membership__person__capacity__holders: person's collection, one
+      closed interval (join + leave), with a scalar `elem__priority` field
+      and a reference `member__subject__kind`/`__id` field pointing at pet.
 
 `presentation_keys` is caller-supplied (test-owned, mirroring
 `tests/exporters/base/_base_fixtures.py`) so each test declares exactly the
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from _support.emit_rows import member_columns
 from _support.sidecar_builder import (
     identity_column,
     key_space,
@@ -33,7 +34,7 @@ from _support.sidecar_builder import (
     prop_column,
 )
 
-from ._helpers import write_positional_emit
+from ._helpers import HOLDERS, write_positional_emit
 
 DAY_NS = 86_400 * 1_000_000_000  # one civil day, in sim-time nanoseconds
 
@@ -91,14 +92,13 @@ _PET_COLS: list[dict[str, object]] = [
     identity_column("record_index", "BIGINT"),
 ]
 
-_WAITERS_COLS: list[dict[str, object]] = [
+_HOLDERS_COLS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
     {"name": "joined_sim_time", "type": "BIGINT"},
     {"name": "left_sim_time", "type": "BIGINT"},
     {"name": "elem__priority", "type": "VARCHAR"},
-    {"name": "member__companion__kind", "type": "VARCHAR"},
-    {"name": "member__companion__id", "type": "VARCHAR"},
+    *member_columns("subject", ("pet",)),
 ]
 
 
@@ -169,8 +169,8 @@ def build_election_emit(
             "pet": (_PET_COLS, [("trunk", "q1", "PET_001", 0, True, None, 0, 0)]),
         },
         memberships={
-            ("person", "waiters"): (
-                _WAITERS_COLS,
+            ("person", HOLDERS): (
+                _HOLDERS_COLS,
                 [("trunk", "p1", 0, 300, "high", "pet", "q1")],
             )
         },

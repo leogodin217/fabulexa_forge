@@ -49,7 +49,7 @@ from fabulexa_forge.exporters.streaming.init import generate_stream_init_config
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TemporalClassUnavailableError
 
-from ._helpers import write_positional_emit
+from ._helpers import HOLDERS, write_positional_emit
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -444,8 +444,8 @@ def test_authoring_fields_never_proposed_trailing_comment(tmp_path: Path) -> Non
 #: A documented `location` kind (a tracked, documented `name`; an
 #: untracked, documented-with-unit `capacity`; an undocumented `notes`) plus
 #: a documented `vehicle` kind (a documented `label`) that owns a
-#: `passengers` membership table with a documented reference field
-#: (`rider`) and an undocumented plain field (`seat`).
+#: documented `capacity__holders` collection with a documented reference
+#: field (`subject`) and an undocumented plain field (`seat`).
 _DOC_LOCATION_COLUMNS: list[dict[str, object]] = [
     *_IDENTITY_PREFIX,
     prop_column(
@@ -486,11 +486,12 @@ _DOC_PASSENGERS_COLUMNS: list[dict[str, object]] = [
     {"name": "left_sim_time", "type": "BIGINT"},
     {"name": "elem__seat", "type": "VARCHAR"},
     {
-        "name": "member__rider__kind",
+        "name": "member__subject__kind",
         "type": "VARCHAR",
+        "references_kinds": ["location"],
         "description": "Kind of the passenger riding this vehicle.",
     },
-    {"name": "member__rider__id", "type": "VARCHAR"},
+    {"name": "member__subject__id", "type": "VARCHAR"},
 ]
 
 
@@ -498,7 +499,7 @@ def _build_documented_streaming_emit(
     tmp_path: Path, *, scenario_description: str | None
 ) -> Path:
     """A documented `location` kind plus a documented `vehicle` kind owning
-    a `passengers` membership table."""
+    a documented `capacity__holders` collection."""
     extra: dict[str, object] = {}
     if scenario_description is not None:
         extra["scenario_description"] = scenario_description
@@ -515,12 +516,19 @@ def _build_documented_streaming_emit(
             ),
         },
         memberships={
-            ("vehicle", "passengers"): (
+            ("vehicle", HOLDERS): (
                 _DOC_PASSENGERS_COLUMNS,
                 [("trunk", "veh1", 5, None, "1A", "location", "loc1")],
             )
         },
         history=[("trunk", "location", "loc1", "name", 10, "Central Depot")],
+        kind_descriptions={
+            "location": "Physical locations recorded during the run.",
+            "vehicle": "Vehicles operating in the fleet.",
+        },
+        collection_descriptions={
+            ("vehicle", HOLDERS): "Passengers riding each vehicle."
+        },
         slice_at=100,
         extra=extra,
     )
@@ -573,7 +581,7 @@ def test_membership_alternative_annotates_reference_field(tmp_path: Path) -> Non
     assert "#   # Passengers riding each vehicle.\n" in content
     assert (
         "#       - seat\n"
-        "#       - rider  # Kind of the passenger riding this vehicle.\n" in content
+        "#       - subject  # Kind of the passenger riding this vehicle.\n" in content
     )
 
 

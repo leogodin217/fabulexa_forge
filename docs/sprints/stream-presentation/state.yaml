@@ -2,7 +2,7 @@ sprint: stream-presentation
 parent_branch: base-format-15
 baseline_sha: 2ffe5aab196b0cdc8df46bc41bbe0858a7368c71
 started: 2026-12-04
-current_phase: 1
+current_phase: 2
 capabilities:
   - streaming: [any-kind pair <p>/<p>_kind (Decision 15), engine-written columns as payload (Decision 12), where on base column names (Decision 13), membership tables through the reader's locator (Decision 16)]
   - init: [streaming proposal per Decisions 17-19, commented Debezium source skeleton (sprint Decision 5)]
@@ -19,7 +19,7 @@ gates:
     - "uv run pytest tests/exporters/streaming tests/playback tests/test_cli_stream.py tests/test_cli_init.py tests/recipes/test_stream_recipes.py -q"
 phases:
   1:
-    status: pending
+    status: complete
     name: "The ledgered presentation tests on format-15 collections"
     demo: "docs/sprints/stream-presentation/demos/phase_1_rebuilt_presentation.py"
     gate: "uv run pytest tests/exporters/streaming -q  # ~0.8 min"

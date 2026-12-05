@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _support.emit_rows import member_columns
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import identity_column, key_space, partition_key
 
@@ -50,7 +51,7 @@ from fabulexa_forge.exporters.streaming.presentation import (
 from fabulexa_forge.playback.stream_render import _build_schema_map
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import write_positional_emit
+from ._helpers import HOLDERS, write_positional_emit
 
 # ---------------------------------------------------------------------------
 # Fixture builders (0-row sidecars for direct-resolver unit tests)
@@ -108,8 +109,7 @@ _MEMBERSHIP_REF_COLS: list[dict[str, object]] = [
     identity_column("record_id", "VARCHAR"),
     {"name": "joined_sim_time", "type": "BIGINT"},
     {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "member__owner__kind", "type": "VARCHAR"},
-    {"name": "member__owner__id", "type": "VARCHAR"},
+    *member_columns("subject", ("pet",)),
 ]
 
 _MEMBERSHIP_MULTI_SCALAR_COLS: list[dict[str, object]] = [
@@ -126,8 +126,7 @@ _MEMBERSHIP_REF_AND_SCALAR_COLS: list[dict[str, object]] = [
     identity_column("record_id", "VARCHAR"),
     {"name": "joined_sim_time", "type": "BIGINT"},
     {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "member__owner__kind", "type": "VARCHAR"},
-    {"name": "member__owner__id", "type": "VARCHAR"},
+    *member_columns("subject", ("pet",)),
     {"name": "elem__captain_kind", "type": "VARCHAR"},
 ]
 
@@ -449,12 +448,12 @@ class TestResolveMembershipOutputColumns:
     def test_order_owner_identity_then_scalar_field(self, tmp_path: Path) -> None:
         """Owner identity first, then selected fields, element-schema order."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_membership_output_columns(
                 emit.sidecar,
-                MembershipRef(kind="person", property="team"),
+                MembershipRef(kind="person", property=HOLDERS),
                 ["priority"],
                 None,
                 _RECORD_ID_IDENTITY,
@@ -471,7 +470,7 @@ class TestResolveMembershipOutputColumns:
         does: `rename` may retarget the elected owner surface's own
         contract column name."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         identity = IdentityProjection(
             elected="record_index", published=("record_index",)
@@ -479,7 +478,7 @@ class TestResolveMembershipOutputColumns:
         with open_emit(emit_dir) as emit:
             entries = resolve_membership_output_columns(
                 emit.sidecar,
-                MembershipRef(kind="person", property="team"),
+                MembershipRef(kind="person", property=HOLDERS),
                 ["priority"],
                 {"record_index": "id"},
                 identity,
@@ -492,14 +491,14 @@ class TestResolveMembershipOutputColumns:
     def test_reference_field_renamed_in_place(self, tmp_path: Path) -> None:
         """A reference field's rename retargets both halves of its pair."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_REF_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_REF_COLS
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_membership_output_columns(
                 emit.sidecar,
-                MembershipRef(kind="person", property="team"),
-                ["owner"],
-                {"owner": "captain"},
+                MembershipRef(kind="person", property=HOLDERS),
+                ["subject"],
+                {"subject": "captain"},
                 _RECORD_ID_IDENTITY,
             )
         assert [e.output_key for e in entries] == [
@@ -514,12 +513,12 @@ class TestResolveMembershipOutputColumns:
         """Output order follows element-schema declaration order, not the
         config `fields` list's order."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_MULTI_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_MULTI_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_membership_output_columns(
                 emit.sidecar,
-                MembershipRef(kind="person", property="team"),
+                MembershipRef(kind="person", property=HOLDERS),
                 ["note", "priority"],
                 None,
                 _RECORD_ID_IDENTITY,
@@ -528,13 +527,13 @@ class TestResolveMembershipOutputColumns:
 
     def test_rename_key_not_selected_raises(self, tmp_path: Path) -> None:
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(StreamRenameUnresolvable):
                 resolve_membership_output_columns(
                     emit.sidecar,
-                    MembershipRef(kind="person", property="team"),
+                    MembershipRef(kind="person", property=HOLDERS),
                     ["priority"],
                     {"bogus": "x"},
                     _RECORD_ID_IDENTITY,
@@ -546,28 +545,28 @@ class TestResolveMembershipOutputColumns:
         """A rename target's expanded `<f>_kind` half collides with another
         selected field's own (unrenamed) output key."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_REF_AND_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_REF_AND_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(StreamOutputNameCollision):
                 resolve_membership_output_columns(
                     emit.sidecar,
-                    MembershipRef(kind="person", property="team"),
-                    ["owner", "captain_kind"],
-                    {"owner": "captain"},
+                    MembershipRef(kind="person", property=HOLDERS),
+                    ["subject", "captain_kind"],
+                    {"subject": "captain"},
                     _RECORD_ID_IDENTITY,
                 )
 
     def test_output_key_equals_event_raises(self, tmp_path: Path) -> None:
         """A field renamed to the reserved membership 'event' name collides."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(StreamOutputNameCollision):
                 resolve_membership_output_columns(
                     emit.sidecar,
-                    MembershipRef(kind="person", property="team"),
+                    MembershipRef(kind="person", property=HOLDERS),
                     ["priority"],
                     {"priority": "event"},
                     _RECORD_ID_IDENTITY,
@@ -575,13 +574,13 @@ class TestResolveMembershipOutputColumns:
 
     def test_output_key_equals_owner_identity_raises(self, tmp_path: Path) -> None:
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(StreamOutputNameCollision):
                 resolve_membership_output_columns(
                     emit.sidecar,
-                    MembershipRef(kind="person", property="team"),
+                    MembershipRef(kind="person", property=HOLDERS),
                     ["priority"],
                     {"priority": "record_id"},
                     _RECORD_ID_IDENTITY,
@@ -593,7 +592,7 @@ class TestResolveMembershipOutputColumns:
         """The owner projection's three published surfaces render in
         sidecar column order, ahead of the selected scalar field."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         identity = IdentityProjection(
             elected="record_index",
@@ -602,7 +601,7 @@ class TestResolveMembershipOutputColumns:
         with open_emit(emit_dir) as emit:
             entries = resolve_membership_output_columns(
                 emit.sidecar,
-                MembershipRef(kind="person", property="team"),
+                MembershipRef(kind="person", property=HOLDERS),
                 ["priority"],
                 None,
                 identity,
@@ -712,7 +711,7 @@ class TestResolveStreamKindVocabulary:
                 streams=[
                     MembershipStream(
                         name="s1",
-                        membership=MembershipRef(kind="person", property="team"),
+                        membership=MembershipRef(kind="person", property=HOLDERS),
                         fields=[],
                         kind_label="team",
                     )
@@ -897,9 +896,9 @@ class TestDebeziumSchemaMatchesResolver:
     ) -> None:
         """A membership stream's value schema is ['event', *resolver output keys]."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
-        membership = MembershipRef(kind="person", property="team")
+        membership = MembershipRef(kind="person", property=HOLDERS)
         config = StreamConfig(
             content="membership-events",
             streams=[
