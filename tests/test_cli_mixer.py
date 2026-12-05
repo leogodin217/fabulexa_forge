@@ -12,17 +12,16 @@ Covers:
 - --join happy path: 'fact:dim' parses to ('fact', 'dim') through main()
 - Happy path: serve_mixer patched to a no-op coroutine, exit 0
 - --consumer's gating set (_nonempty_mixer_topics): empty topics excluded,
-  non-empty included, the pass stops once every topic is seen
+  non-empty included, no event row read (one existence statement per stream)
 - A serve-startup error still closes the feed before the emit
 """
 
 from __future__ import annotations
 
-import inspect
 import sys
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -30,6 +29,7 @@ import yaml
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import enum_options, identity_column
 
+from exporters.streaming._engine_spies import CountingEmit
 from exporters.streaming._golden_scenarios import (
     EMPTY_TOPIC,
     build_golden_emit,
@@ -1241,36 +1241,22 @@ def test_nonempty_mixer_topics_includes_every_topic_with_events(
     assert nonempty == topic_set
 
 
-def test_nonempty_mixer_topics_stops_once_every_topic_is_seen(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The gating pass pulls events only until every topic has been seen, then
-    closes the engine's iterator."""
-    import fabulexa_forge.exporters.streaming.engine as engine_mod
-
-    emit, config, anchor, topic_set, stack = _golden_topics(tmp_path, MIXER_SCENARIO)
-    pulled: list[StreamEvent] = []
-    engines: list[Generator[StreamEvent, None, None]] = []
-
-    def _counting(*args: Any) -> Generator[StreamEvent, None, None]:
-        def _pull(events: Iterator[StreamEvent]) -> Generator[StreamEvent, None, None]:
-            for event in events:
-                pulled.append(event)
-                yield event
-
-        engines.append(_pull(iter_stream_events(*args)))
-        return engines[-1]
-
+def test_nonempty_mixer_topics_reads_no_event_rows(tmp_path: Path) -> None:
+    """The gating set is asked of one existence statement per declared stream:
+    no batched read runs, no batch is read, and the empty topic is excluded."""
+    scenario, empty_topic = EMPTY_TOPIC
+    emit, config, anchor, topic_set, stack = _golden_topics(tmp_path, scenario)
     with stack:
-        every = list(iter_stream_events(emit, config, anchor, discard_notice_sink))
-        monkeypatch.setattr(engine_mod, "iter_stream_events", _counting)
-        _nonempty_mixer_topics(emit, config, anchor, topic_set)
-    last_new = max(
-        next(i for i, e in enumerate(every) if e.topic == t) for t in topic_set
-    )
-    assert last_new + 1 < len(every)
-    assert pulled == every[: last_new + 1]
-    assert inspect.getgeneratorstate(engines[0]) == inspect.GEN_CLOSED
+        counting = CountingEmit(emit)
+        nonempty = _nonempty_mixer_topics(
+            cast("Emit", counting), config, anchor, topic_set
+        )
+    assert counting.sql_of("query_batches") == []
+    assert counting.answers == []
+    existence = counting.sql_of("query")
+    assert len(existence) == len(config.streams)
+    assert all(sql.lstrip().startswith("SELECT EXISTS") for sql in existence)
+    assert empty_topic not in nonempty
 
 
 # ---------------------------------------------------------------------------

@@ -1375,54 +1375,149 @@ def _compose_fold_query(
         The single SELECT.
     """
     select_list = _render_select_list(col_names, render, prefix, stream_name, anchor)
-    where = f" WHERE {' AND '.join(predicates)}" if predicates else ""
     return (
         f'SELECT {select_list} FROM ({fold_sql}) AS "{_STREAM_FOLD_ALIAS}"'
-        f"{where} ORDER BY {order_by}"
+        f"{_where_sql(predicates)} ORDER BY {order_by}"
+    )
+
+
+def _where_sql(predicates: "Sequence[str]") -> str:
+    """A fold query's WHERE clause: `predicates` ANDed, or "" when none."""
+    return f" WHERE {' AND '.join(predicates)}" if predicates else ""
+
+
+@dataclass(frozen=True)
+class _StreamFold:
+    """One declared stream's fold and selection: the relation its events are
+    read from, before any render list or ORDER BY."""
+
+    sql: str
+    """The fold's own SELECT, built with ordered=False."""
+    col_names: list[str]
+    """The fold row's column names, in emission order."""
+    predicates: tuple[str, ...]
+    """The stream's selection predicates (`_selection_predicates`)."""
+
+
+def _build_stream_fold(
+    sidecar: "Sidecar",
+    stream: "KindStream | MembershipStream",
+    resolution: StreamResolution,
+) -> _StreamFold:
+    """Build one declared stream's fold and selection (design doc § The
+    per-stream query).
+
+    The one per-stream builder both readers of a stream's events compose
+    from: the event path (`_compose_stream_query`) and the existence path
+    (`_compose_existence_query`). A kind-shaped stream's fold is the
+    row-state-events fold over its declared properties, with change scope =
+    its `only` / audited-minus-`ignore` / audited property set (§ Change
+    scope); a membership-shaped stream's is the membership-events fold over
+    its declared fields. The selection is the stream's spine as a
+    `record_id IN (spine)` semi-join (§ Row selection). Reads no emit rows.
+
+    Args:
+        sidecar: The open emit's sidecar view.
+        stream: The declared stream.
+        resolution: The pair's own eager-pass result.
+
+    Returns:
+        The stream's fold (ordered=False), its column names and its
+        selection predicates.
+    """
+    predicates = _selection_predicates(resolution.selection_sql_by_stream[stream.name])
+    fork_path = resolution.fork_path
+    if isinstance(stream, MembershipStream):
+        owner_kind = stream.membership.kind
+        property_name = stream.membership.property
+        return _StreamFold(
+            build_membership_events_sql(
+                sidecar,
+                fork_path,
+                owner_kind,
+                property_name,
+                stream.fields,
+                ordered=False,
+            ),
+            membership_fold_row_column_names(
+                sidecar, owner_kind, property_name, stream.fields
+            ),
+            predicates,
+        )
+    kind = stream.kind
+    properties = frozenset(stream.properties)
+    change_scope = _resolve_kind_change_scope(
+        _kind_audited_property_names(sidecar, kind), stream.only, stream.ignore
+    )
+    return _StreamFold(
+        build_row_state_events_sql(
+            sidecar,
+            fork_path,
+            kind,
+            properties,
+            change_scope=change_scope,
+            ordered=False,
+        ),
+        record_fold_row_column_names(sidecar, kind, properties),
+        predicates,
     )
 
 
 def _compose_stream_query(
-    fold_sql: str,
-    col_names: "Sequence[str]",
+    fold: _StreamFold,
     render: "Mapping[str, StreamRenderElection] | None",
     prefix: str,
     stream_name: str,
     anchor: "EffectiveAnchor | None",
-    selection_sql: str | None,
     after_image_tail: bool,
 ) -> str:
     """Compose one declared stream's query (design doc § The per-stream query).
 
-    Built in this order: the stream's fold (the caller builds it with
-    ordered=False); its render elections (`_render_select_list`); its
-    selection as `record_id IN (spine)` (`_selection_predicates`); an
+    Built in this order: the stream's fold and selection
+    (`_build_stream_fold`); its render elections (`_render_select_list`); an
     ORDER BY of the stream's order key `_STREAM_ORDER_KEY`
     (`_stream_order_by_sql`) at the outermost SELECT, over the fold's
     values before rendering — so the stream is sorted exactly once.
 
     Args:
-        fold_sql: The fold's own SELECT, without its ORDER BY.
-        col_names: The fold row's column names, in emission order.
+        fold: The stream's fold and selection.
         render: The stream's resolved render map, or None/empty.
         prefix: The after-image column prefix a render key addresses.
         stream_name: The declaring stream's name, for guard attribution.
         anchor: The resolved effective anchor, or None.
-        selection_sql: The stream's selection-spine SELECT, or None.
         after_image_tail: Whether the order key carries the after-image tail.
 
     Returns:
         The stream's single SELECT.
     """
     return _compose_fold_query(
-        fold_sql,
-        col_names,
+        fold.sql,
+        fold.col_names,
         render,
         prefix,
         stream_name,
         anchor,
-        _selection_predicates(selection_sql),
-        _stream_order_by_sql(col_names, _STREAM_ORDER_KEY, after_image_tail),
+        fold.predicates,
+        _stream_order_by_sql(fold.col_names, _STREAM_ORDER_KEY, after_image_tail),
+    )
+
+
+def _compose_existence_query(fold: _StreamFold) -> str:
+    """Compose one declared stream's existence statement (Decision 1).
+
+    `SELECT EXISTS (SELECT 1 FROM (<fold>) WHERE <selection>)`: the relation
+    the stream's events are read from, with no render list and no ORDER BY,
+    so no event row reaches Python and nothing is sorted.
+
+    Args:
+        fold: The stream's fold and selection (`_build_stream_fold`).
+
+    Returns:
+        A single-row, single-column SELECT: whether the stream has an event.
+    """
+    return (
+        f'SELECT EXISTS (SELECT 1 FROM ({fold.sql}) AS "{_STREAM_FOLD_ALIAS}"'
+        f"{_where_sql(fold.predicates)})"
     )
 
 
@@ -1662,30 +1757,16 @@ def _iter_kind_streams_inner(
     for stream in config.streams:
         assert isinstance(stream, KindStream)
         kind = stream.kind
-        properties = frozenset(stream.properties)
-        audited = _kind_audited_property_names(sidecar, kind)
-        change_scope = _resolve_kind_change_scope(audited, stream.only, stream.ignore)
-
-        col_names = record_fold_row_column_names(sidecar, kind, properties)
-        fold_sql = build_row_state_events_sql(
-            sidecar,
-            fork_path,
-            kind,
-            properties,
-            change_scope=change_scope,
-            ordered=False,
-        )
+        fold = _build_stream_fold(sidecar, stream, resolution)
         sql_by_stream[stream.name] = _compose_stream_query(
-            fold_sql,
-            col_names,
+            fold,
             stream.render,
             "prop__",
             stream.name,
             anchor,
-            resolution.selection_sql_by_stream[stream.name],
             _kind_records_repeat(emit, fork_path, kind),
         )
-        col_names_by_stream[stream.name] = col_names
+        col_names_by_stream[stream.name] = fold.col_names
         kind_by_stream[stream.name] = kind
         reference_targets_by_stream[stream.name] = kind_reference_targets(
             sidecar, kind, stream.properties, known_kinds
@@ -1821,24 +1902,11 @@ def _iter_membership_streams_inner(
         assert isinstance(stream, MembershipStream)
         owner_kind = stream.membership.kind
         property_name = stream.membership.property
-
-        col_names = membership_fold_row_column_names(
-            sidecar, owner_kind, property_name, stream.fields
-        )
-        fold_sql = build_membership_events_sql(
-            sidecar, fork_path, owner_kind, property_name, stream.fields, ordered=False
-        )
+        fold = _build_stream_fold(sidecar, stream, resolution)
         sql_by_stream[stream.name] = _compose_stream_query(
-            fold_sql,
-            col_names,
-            stream.render,
-            "elem__",
-            stream.name,
-            anchor,
-            resolution.selection_sql_by_stream[stream.name],
-            True,
+            fold, stream.render, "elem__", stream.name, anchor, True
         )
-        col_names_by_stream[stream.name] = col_names
+        col_names_by_stream[stream.name] = fold.col_names
         owner_kind_by_stream[stream.name] = owner_kind
         property_by_stream[stream.name] = property_name
         reference_fields_by_stream[stream.name] = frozenset(
@@ -2043,6 +2111,52 @@ def iter_resolved_stream_events(
             emit, config, anchor, resolution, start, end
         )
     return _iter_kind_streams_inner(emit, config, anchor, resolution, start, end)
+
+
+def streams_with_events(
+    emit: "Emit",
+    config: "StreamConfig",
+    anchor: "EffectiveAnchor | None",
+    notice_sink: "NoticeSink",
+) -> frozenset[str]:
+    """Return the names of the declared streams that carry at least one event.
+
+    Runs streaming's eager pass (`resolve_streams`, which reads no emit rows),
+    then one statement per declared stream, in declaration order, through
+    `Emit.query`: `SELECT EXISTS (SELECT 1 FROM (<fold>) WHERE <selection>)`,
+    where <fold> is the stream's fold built with ordered=False and <selection>
+    its selection predicates, from the same per-stream builder
+    `iter_resolved_stream_events` composes its event query from. No render list,
+    no ORDER BY, no `Emit.query_batches`: no event row reaches Python. Answers
+    over the whole tape (the (None, None) bounds): a stream is in the answer iff
+    `iter_stream_events(emit, config, anchor, ...)` yields an event whose topic
+    is its name.
+
+    Args:
+        emit: The open emit.
+        config: The validated streaming configuration.
+        anchor: The resolved effective anchor, or None.
+        notice_sink: Receives the eager pass's notices (a caller that already
+            ran the pass passes a discarding sink).
+
+    Returns:
+        The stream names (= topics) with at least one event.
+
+    Raises:
+        ExportError: An eager business rule failed, exactly as
+            iter_stream_events raises it at call time.
+        RunDatabaseError: A stream's existence statement failed.
+    """
+    resolution = resolve_streams(emit, config, anchor, notice_sink)
+    sidecar = emit.sidecar
+    return frozenset(
+        stream.name
+        for stream in config.streams
+        if emit.query(
+            _compose_existence_query(_build_stream_fold(sidecar, stream, resolution)),
+            (),
+        )[0][0]
+    )
 
 
 def _iter_kind_snapshot_events(

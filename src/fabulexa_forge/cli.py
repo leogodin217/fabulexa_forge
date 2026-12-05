@@ -35,7 +35,7 @@ zero" (1); row-count deltas are reported, not judged.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
@@ -734,11 +734,11 @@ def _discard_mixer_repeat_notice(_notice: "Notice") -> None:
     `cmd_mixer` runs streaming's eager business-rule pass more than once over the
     same (emit, config) — inside `resolve_stream_render`, inside
     `seed_mixer_run`'s `iter_stream_events`, and, with `--consumer`, inside
-    `_nonempty_mixer_topics` — because the render surface is self-vetting
-    (§ resolve_stream_render). Every pass discovers the same notices; threading
-    `render_notice_stderr` through only `seed_mixer_run` keeps the mixer's stderr
-    output at one line per notice, matching every other verb (the spec's "both
-    mixer surfaces" unaffected guarantee).
+    `_nonempty_mixer_topics`'s `streams_with_events` — because the render
+    surface is self-vetting (§ resolve_stream_render). Every pass discovers the
+    same notices; threading `render_notice_stderr` through only `seed_mixer_run`
+    keeps the mixer's stderr output at one line per notice, matching every other
+    verb (the spec's "both mixer surfaces" unaffected guarantee).
     """
 
 
@@ -751,9 +751,9 @@ def _nonempty_mixer_topics(
     """Return the topics of topic_set, in its order, that carry at least one event.
 
     The consumer's gating set. The mixer's buffers start empty — its feed fills
-    them during serving — so this reads the engine once more, keeping no event and
-    stopping as soon as every topic has been seen, then closes the iterator so its
-    cursors are released.
+    them during serving — so this asks the engine's per-stream existence query
+    (`streams_with_events`), notices discarded as one of the mixer's repeat
+    engine passes.
 
     Args:
         emit: The open emit.
@@ -765,22 +765,13 @@ def _nonempty_mixer_topics(
         The non-empty topics, in topic_set order.
 
     Raises:
-        ExportError: The engine's eager pass or merge failed.
-        RunDatabaseError: A batch read failed.
+        ExportError: The engine's eager pass failed.
+        RunDatabaseError: A stream's existence statement failed.
     """
-    from fabulexa_forge.exporters.streaming.engine import iter_stream_events
+    from fabulexa_forge.exporters.streaming.engine import streams_with_events
 
-    seen: set[str] = set()
-    events = iter_stream_events(emit, config, anchor, _discard_mixer_repeat_notice)
-    try:
-        for event in events:
-            seen.add(event.topic)
-            if len(seen) == len(topic_set):
-                break
-    finally:
-        if isinstance(events, Generator):
-            events.close()
-    return tuple(t for t in topic_set if t in seen)
+    nonempty = streams_with_events(emit, config, anchor, _discard_mixer_repeat_notice)
+    return tuple(t for t in topic_set if t in nonempty)
 
 
 def cmd_mixer(
