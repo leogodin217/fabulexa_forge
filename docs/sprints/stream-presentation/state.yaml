@@ -1,0 +1,93 @@
+sprint: stream-presentation
+parent_branch: base-format-15
+baseline_sha: 2ffe5aab196b0cdc8df46bc41bbe0858a7368c71
+started: 2026-12-04
+current_phase: 1
+capabilities:
+  - streaming: [any-kind pair <p>/<p>_kind (Decision 15), engine-written columns as payload (Decision 12), where on base column names (Decision 13), membership tables through the reader's locator (Decision 16)]
+  - init: [streaming proposal per Decisions 17-19, commented Debezium source skeleton (sprint Decision 5)]
+  - selection: [one where-key rule shared by source and streaming (sprint Decision 2)]
+  - ledger: [streaming area empty]
+gates:
+  # Tiered (RULES v2 § Gates). This list is the common per-phase floor, run in
+  # pytest-randomly's shuffled order (never -p no:randomly); each phase's own gate
+  # (phases.<N>.gate) adds to it. Phase 2 changes a cross-mode module
+  # (exporters/selection_spine.py, plus source) and takes the full make check through
+  # the gate script. The sprint-end ledger check is the full make check once on the
+  # final committed tree (spec § Sprint end).
+  tests:
+    - "uv run pytest tests/exporters/streaming tests/playback tests/test_cli_stream.py tests/test_cli_init.py tests/recipes/test_stream_recipes.py -q"
+phases:
+  1:
+    status: pending
+    name: "The ledgered presentation tests on format-15 collections"
+    demo: "docs/sprints/stream-presentation/demos/phase_1_rebuilt_presentation.py"
+    gate: "uv run pytest tests/exporters/streaming -q  # ~0.8 min"
+    steps:
+      - kind: author
+        summary: "Shared streaming test fixtures on format 15: person.waiters/person.team -> capacity__holders (member field subject), queue -> engine__queue.waiters; zero-row membership tables declare member kinds; the adapter passes kind and collection descriptions through the builder's declarations (triage causes 1, 4, 5). Also creates the phase demo."
+        files:
+          - "tests/exporters/streaming/_helpers.py"
+          - "tests/exporters/streaming/_election_fixtures.py"
+      - kind: migrate
+        tactic: fan-out
+        change: "Configs and expected values follow the fixture renames (owner kind, collection, member field, output keys); intent preserved; verify the ledgered tests with --runxfail; report any that cannot pass on today's code. In test_init.py rebuild only test_table_description_annotates_stream_stub and test_membership_alternative_annotates_reference_field. Do not edit tests/port_ledger.yaml."
+        files:
+          - "tests/exporters/streaming/test_presentation.py"
+          - "tests/exporters/streaming/test_value_election_stream.py"
+          - "tests/exporters/streaming/test_election_stream.py"
+          - "tests/exporters/streaming/test_init.py"
+      - kind: author
+        summary: "Remove the 25 now-passing streaming entries from the port ledger (presentation 10, value election 9, election 4, init 2); the 4 init entries named in spec Decision 1 stay. Confirm each removed test passes without --runxfail."
+        files:
+          - "tests/port_ledger.yaml"
+  2:
+    status: pending
+    name: "where on base column names and the membership locator"
+    demo: "docs/sprints/stream-presentation/demos/phase_2_where_and_locator.py"
+    gate: "~/.claude/handoffs/control2/gate make check  # Decision 3: selection_spine + source; ~10 min, after the ungated area suites tests/exporters/streaming tests/exporters/source tests/playback tests/recipes/test_stream_recipes.py (~2 min)"
+    steps:
+      - kind: source
+        summary: "is_where_key/where_gate_column in selection_spine, source's _gate_where_key calls them; streaming where resolves base column names (doc messages); _validate_membership_stream and reference fields through Sidecar.membership_table + reader membership_reference_fields; routing.membership_reference_fields deleted; where docstrings; stream-where recipe key -> prop__name; the phase demo"
+      - kind: migrate
+        tactic: fan-out
+        change: "Every streaming where key bare -> prop__<p>; in _golden_scenarios.py only the where: lines change; test_engine.py's absent-membership assertion takes \"membership '{K}.{p}' has no membership table in this emit\". Golden output files are never edited."
+        files:
+          - "tests/exporters/streaming/_golden_scenarios.py"
+          - "tests/exporters/streaming/test_bounded_engine.py"
+          - "tests/exporters/streaming/test_notice_sink.py"
+          - "tests/exporters/streaming/test_engine.py"
+          - "tests/playback/test_stream_head.py"
+          - "tests/playback/test_stream_render.py"
+          - "tests/playback/test_stream_seek.py"
+      - kind: author
+        summary: "test_selection.py: key forms, Decision 13's inverted refusals, claims 24-26; test_membership_locator.py: claims 27-28"
+        files:
+          - "tests/exporters/streaming/test_selection.py"
+          - "tests/exporters/streaming/test_membership_locator.py"
+  3:
+    status: pending
+    name: "The any-kind pair and engine-written columns"
+    demo: "docs/sprints/stream-presentation/demos/phase_3_any_kind_pair.py"
+    gate: "uv run pytest tests/exporters/streaming tests/playback tests/test_cli_stream.py tests/recipes/test_stream_recipes.py tests/config -q  # ~1.5 min"
+    steps:
+      - kind: source
+        summary: "resolve_stream_output_columns emits <p>_kind after any-kind <p>; routing.kind_any_kind_references; engine translates <p> per row through the named kind's elected surface (live and seek), then maps ref_kind through kind_labels; unknown kind verbatim; properties/rename/kind_labels docstrings; delete test_fold_kind_columns.py; the phase demo"
+      - kind: author
+        summary: "Claims 19-23 (pair half) and Decision 4 on the spanning fixture; claim 29 incl. init's entered__loyalty omission"
+        files:
+          - "tests/exporters/streaming/test_any_kind_pair.py"
+          - "tests/exporters/streaming/test_engine_written_columns.py"
+  4:
+    status: pending
+    name: "init per Decisions 17-19, the Debezium skeleton, and the search gates"
+    demo: "docs/sprints/stream-presentation/demos/phase_4_init.py"
+    gate: "uv run pytest tests/exporters/streaming tests/test_cli_init.py tests/test_cli_stream.py tests/playback -q  # ~1.3 min; plus the spec's phase 4 search and golden gates, each empty"
+    steps:
+      - kind: source
+        summary: "init: types by name then engine kinds by name, each active and named by kind; membership alternative via Sidecar.membership_tables with <name this stream> placeholders; [] for empty lists; collision guard and <K>_<p> deleted; commented debezium: skeleton with empty source keys; module docstring; the phase demo"
+      - kind: author
+        summary: "test_init.py rewritten: 3 ledgered tests to claims 30-32, collision tests deleted, order tests moved, claims 33-34 and Decision 5 added; the last 4 streaming ledger entries and the streaming: key removed"
+        files:
+          - "tests/exporters/streaming/test_init.py"
+          - "tests/port_ledger.yaml"
