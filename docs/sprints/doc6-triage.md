@@ -25,19 +25,20 @@ nothing in `src/`.
 
 - Before the migration, 118 of the 153 in-scope failures stopped at
   `write_emit(tables=...)` in `build_history_series` and
-  `build_membership_intervals`. Another 26 stopped at `base.json` not found:
+  `build_membership_intervals`. Another 30 stopped at `base.json` not found:
   test-local wrappers call the ported `build_spanning` without creating the
-  directory it writes into. The other 9 were renamed spanning variants (4), recipe
-  expectations (3), a datasets pack (1) and one config naming an old kind (1).
+  directory it writes into. The other 5 were renamed spanning variants (4) and the
+  datasets pack (1).
 - 86 ledgered tests now pass and are off the ledger, all in scope (listed under
   "Ledger entries removed"). No test outside the scope changed state: the whole-tree
   `make check` passed with exactly the remaining 234 entries (230 xfailed, 4 skipped).
 - Every in-scope ledger entry that remains fails. No test that passed before the
   migration fails now.
 
-**Five remaining causes need a change to `src/`** (causes 4–8 below). Two of them
-are hidden behind test-side renames today and were found by probing: the probe
-applied the renames in a scratch copy and ran again.
+**Five causes need a change to `src/`** (causes 4, 5, 6, 7 and 9 below). Causes 5
+and 6 are hidden behind test-side renames today, and cause 4 hides 45 more
+failures. They were found by probing: the probe applied the renames in a scratch
+copy and ran again. Cause 9 is a measured performance defect, not a test failure.
 
 ## Fixture modules moved
 
@@ -534,7 +535,7 @@ depend on it.
 | After the migration, in scope | same | 1.8 | 808 passed, 67 failed |
 | Area suites on aa4b30d (shuffled, with the ledger) | `tests/corrupters` 1.4, `tests/recipes` 0.6, `tests/test_cli_corrupt.py` 0.03, `tests/integration/test_corrupt_source.py` 0.02, `tests/reader` 2.0, `tests/datasets` 0.03 | 4.1 | all pass |
 | Full gate after the shared-surface change | `~/.claude/handoffs/control2/gate make check` on aa4b30d | 10.8 | rc 0; 7,106 passed, 230 xfailed, 18 skipped |
-| Final ledger check | `~/.claude/handoffs/control2/gate make check` on the final commit | FINAL_MIN | FINAL_RESULT |
+| Final ledger check | `~/.claude/handoffs/control2/gate make check` on 08fdbe0 (the report commit; the commit after it edits only this report's text) | 10.8 | rc 0; 7,106 passed, 230 xfailed, 18 skipped |
 
 For TRIAL.md: the full `make check` caught nothing the area suites missed.
 
