@@ -25,8 +25,10 @@ change:
   targets (owner ruling, 2026-12-05). Any-kind references are references. Identity
   columns, `join_index` and `origin` included, stay outside corruption. `defects.json`
   goes to version 2: locators name tables from the sidecar, and a membership row is
-  located by its `join_index`. A config that names a column a declared structural break
-  removed exports best-effort with a notice instead of raising.
+  located by its `join_index`. `corrupt` marks the `base.json` it writes as corrupted
+  (owner direction, 2026-12-05). On a marked bundle, an export config naming a column the
+  bundle lacks exports best-effort with a notice instead of raising; a clean bundle stays
+  strict.
 - **The fold.** The row-state-events fold carries each records row once, whatever the
   projection, so a duplicated record yields the same event count in every stream,
   source's event log and playback.
@@ -37,7 +39,8 @@ change:
 The `corrupters` port-ledger area empties, as do the in-scope `cli`, `recipes` and
 `integration` entries (67). The `datasets` entry and the four demo presets stay with
 section 5. A real-emit check on security-logs and nhs at composite `5f64ab82`, with
-peak memory and wall time, runs before the fold.
+peak memory and wall time, runs before the doc fold (this doc folded into the
+architecture docs).
 
 ---
 
@@ -139,7 +142,8 @@ run.duckdb + base.json ── open_emit ── validate (refuse non-conformant)
         │        failing subjects ∩ read sets of the acts  ──► impact codes
         │        no code fired: contract-rule oracle ──► contract-only | none
         ▼
-  write_base_emit (output DB under reader settings; row_census recomputed)
+  write_base_emit (output DB under reader settings; row_census recomputed;
+                   forge_corruption entry appended)
         │
   self-check: validate(output) failing ⊆ declared codes (structural ones included)
         │
@@ -183,13 +187,15 @@ the vocabulary.
   the membership `RowRef` keyed on `join_index`, and a build rule that checks each
   locator table against the source sidecar.
 - **Base-emit writer.** Recomputes `row_census` from the rows it writes when the source
-  carries one, and opens its output database under the reader's settings.
+  carries one, appends this run to the sidecar's `forge_corruption` member (Decision 25),
+  and opens its output database under the reader's settings.
 - **Reader.** Gains one function that opens a DuckDB database under the three settings
-  the emit connection already uses, and one that lists a sidecar's declared-absent
-  columns, sharing its composition with C12. No conformance check changes.
-- **Dimensional, source and streaming exporters.** A config naming a declared-absent
-  column resolves it as absent, with a `declared-column-absent` notice, instead of
-  raising (Decision 25). Base needs no change; incremental inherits its mode's rule.
+  the emit connection already uses, and one sidecar accessor that reads the
+  `forge_corruption` marker. No conformance check changes.
+- **Dimensional, source and streaming exporters.** On a marked bundle, a config naming a
+  column its table lacks resolves it as absent, with a `column-absent-from-corrupted-bundle`
+  notice, instead of raising (Decision 25). On an unmarked bundle nothing changes. Base
+  needs no change; incremental inherits its mode's rule.
 - **Derivations: the row-state-events fold.** Carries each records row once. On every
   conformant emit its output is byte-identical to today's; on an emit with a repeated
   `record_id` the event count no longer depends on the projection. Stream, source's
@@ -216,14 +222,16 @@ the vocabulary.
   three named exceptions (`__dangling__<n>`, a `sentinel` literal, a phantom id) stay
   the only invented values.
 - `run.duckdb`'s row content and canonical row order, and `base.json` apart from
-  `row_census`, for every config this doc does not name.
+  `row_census` and the `forge_corruption` member, for every config this doc does not
+  name.
 - The manifest's provenance fields, `defect_id` derivation, canonical defect order,
   occurrence ordinal, `rule` label and `counts`.
 - The source gate: `corrupt` refuses a source failing any of C1 to C13 and C15 to C20.
 - The contract and forge's `validate`: no check is added, removed or changed.
 - Single-branch scope.
 - The exporters' own behaviour on a corrupted emit, apart from the fold (§ The
-  row-state-events fold) and a config naming a declared-absent column (Decision 25).
+  row-state-events fold) and a config naming a column a marked bundle lacks (Decision
+  25). Every export of an unmarked bundle is unchanged.
 
 ## Semantics
 
@@ -252,7 +260,8 @@ cause and design item of the triage was checked against the code:
 None of the corrections drops scope or removes an ability beyond § Abilities this doc
 removes. The owner ruled on Decisions 10 and 11 on 2026-12-05. Decision 10 makes
 structural breaks declarable defects and adds Decision 25. Decision 11 is kept as
-written.
+written. In review round 1 the owner widened Decision 25 to every column a corrupted
+bundle lacks (owner direction, 2026-12-05).
 
 ### Corrupt at scale
 
@@ -310,7 +319,9 @@ the bed world, the spanning fixture), one config per operation, every mode and
 composition the corrupter tests already exercise, plus three composed configs (the
 canonical-order, healing and cross-operation composition cases the corrupter tests
 exercise), it
-captures `run.duckdb`'s content in canonical order, `base.json` and `defects.json`. After
+captures `run.duckdb`'s content in canonical order, `base.json` and `defects.json`. A
+config whose test is ledgered as failing today has no pre-change output to capture; it
+gains its expectation when its operation's phase moves it (Decision 20). After
 the change, all three are byte-identical. The vocabulary change (Decision 7) lands in a
 later sprint, which updates the goldens only where it names the difference.
 
@@ -431,8 +442,14 @@ A declared structural failure (C3 or C12, from a `schema_drift` column act) pass
 self-check: the owner ruled that a corrupter breaks structural checks on purpose
 (Decision 10).
 
-This turns the agreement invariant from a test property into a runtime guarantee:
-workshop's answer key can never omit a break `validate` sees. The cost is one `validate`
+This turns the agreement invariant from a test property into a runtime guarantee at the
+grain `validate` reports: workshop's answer key can never omit a check code `validate`
+fails. The comparison is by code, not by subject: `validate` reports failing checks, not
+a list of failing subjects, so a failing subject whose code another defect declares is
+not caught here. The per-subject guarantee rests on the soundness argument (Decision 4)
+and on the differential tests (Decision 6). What would change that: a `validate` that
+reports failing subjects (Decision 4's rejected shared builders), which would let the
+self-check compare subjects. The cost is one `validate`
 on the output: 1.6 s and 0.55 GB on security-logs, measured by the triage on a corrupted
 security-logs emit. The output directory keeps `run.duckdb` and `base.json` on failure,
 and the message says so, so the author can inspect the emit.
@@ -492,7 +509,7 @@ an operation can break.
 | R4. One records row per `(fork_path, record_id)` | § Required tables | `duplicate_rows` on a records table |
 | R5. `record_index` is dense and follows creation order | § Dense record index | `duplicate_rows` (a repeat); `delete_rows` (a gap, unless it removed the highest index); `insert_rows` (a phantom whose index outranks a later-created record) |
 | R6. A value declaration holds | § Column value declarations: `required`, `min`, `max` | `null_cells` on a `required` column; `mutate_cells`, jitter or resample past a declared `min` or `max` |
-| R7. A membership row's owner has a records row | § Membership-category tables: `record_id` is the owning record's id | `delete_rows` of a records row that owns membership rows |
+| R7. A membership row's owner has a records row | § Membership-category tables: `record_id` is the owning record's id | `delete_rows` of a records row that owns membership rows. C10 and C20 never read the owner row, so they stay silent. Two checks do fire beside the rule and are found by their oracles: C18 for the deleted owner's roles rows, and C17 when the deleted row is an `engine__queue` governing a waiter whose `elem__eligible` is non-NULL |
 
 The rules are evaluated per defect, on the post-operation state, with the same read-set
 participation as the checks. Each rule's subject is the series (R1 to R3), the records
@@ -602,7 +619,7 @@ warts. So:
   | drop `records__order.prop__run__fulfilment` (tracked, lifecycle run) | C11, C12, C18 |
   | drop `records__courier.prop__capacity__units` (tracked, capacity) | C11, C12 |
   | rename `records__depot.prop__booking__horizon` (untracked, booking supply) | C12 |
-  | rename or drop `records__engine__queue.prop__serves` (named by `ids_of_kind_in`) | C3; C17 for each waiter whose `elem__eligible` is non-NULL |
+  | rename or drop `records__engine__queue.prop__serves` (named by `ids_of_kind_in`) | C3 only: C17 skips an `ids_of_kind_in` element whose governing column fails C3 (forge's C17 reports it as "skipped (C3 failure)"), so no C17 fires |
 
   C12 fails because the type must carry the column under its composed name. C3 fails
   because `ids_of_kind_in` must name a column of the owning kind's table. The column-act
@@ -636,9 +653,17 @@ registries. Only `validate` composes them. Every mode reads its column lists fro
 sidecar, so a structural break reaches a mode only through a config that names the
 vanished column (Decision 25).
 
-**Decision 25: a bundle with a declared structural break exports best-effort, with a
-notice.** The survey ran each mode's unedited `init` proposal, and the spanning
-fixture's clean-world proposals, on the four drifts above:
+**Decision 25 (owner direction, 2026-12-05, review round 1): a corrupted bundle exports
+best-effort; a column the config names and the bundle lacks is a notice, not an error.**
+The owner's direction: on a corrupted bundle an export does not hold the config strictly
+to the bundle's columns. A column the config names that the bundle lacks, author or
+engine-written, becomes a notice, and the export carries on without it. Clean bundles
+keep today's strict behaviour. This replaces the designer's narrower rule (engine-written
+and `ids_of_kind_in`-named columns only); it is an owner direction, not a reviewer
+disagreement.
+
+The survey that led here ran each mode's unedited `init` proposal, and the spanning
+fixture's clean-world proposals, on Decision 10's four drifts:
 
 | Mode | Its own `init` proposal on the broken emit | The clean world's config on the broken emit (today) |
 |---|---|---|
@@ -649,17 +674,49 @@ fixture's clean-world proposals, on the four drifts above:
 | incremental | the same as its mode, window by window | the same as its mode |
 | playback | not run: playback is Doc 7's port | — |
 
-The rule: a **declared-absent column** is a records column that the emit's own sidecar
-requires and the table lacks. Two kinds exist:
+The same failure follows from any drift of an author column a config names
+(`drift-and-duplicates` renames `prop__name`, which every patient dimension lists).
 
-- an engine-written column that the type's registries compose (C12's expectation for the
-  type: its lifecycles' blocks, its capacity or booking block, its parent links);
-- a column that an `ids_of_kind_in` entry names on the owning kind (C3's expectation).
+**How a mode knows a bundle is corrupted: a marker in `base.json`.** The base-emit writer
+adds one top-level member to the sidecar it writes:
 
-The reader computes them, with one composition shared with C12, so the two cannot
-disagree. When a config names a declared-absent column, the mode does not raise. It
-resolves the name as absent and emits one notice, `declared-column-absent`, per
-`(table, column, config site)`:
+```json
+"forge_corruption": [
+  {"code_version": "<package version>", "config_fingerprint": "<the run's fingerprint>"}
+]
+```
+
+One entry per corrupt run that produced the bundle, oldest first: a run whose source
+already carries the member appends its entry; otherwise it writes a one-entry list. The
+entry's two values are the ones that run's `defects.json` records, so a holder of the
+answer key can match it to the bundle; the marker names no defect, table or column. The
+contract makes this legal: the sidecar's top level is open (`additionalProperties: true`),
+and a reader meeting an unknown top-level member "MAY warn but MUST NOT fail", so
+composite's checker and every contract reader accept the bundle. The name carries forge's
+prefix so that a future contract field cannot collide with it. The reader exposes it on
+the sidecar (`Sidecar.forge_corruption`); a bundle is **marked** when the member is
+present and non-empty. No exporter writes the member into its output.
+
+Options considered for detection:
+
+- **`defects.json` beside `base.json`.** It lost. `defects.json` is the answer key, and
+  the bundle's main audience (a student given a corrupted bundle to clean) receives it
+  without one, so the relaxation would vanish exactly where it is needed. It would also
+  make an export's behaviour depend on a third file outside the contract's two, and on
+  whether an answer key was copied along.
+- **Infer from `validate`.** It lost: a rename of an untracked author column declares
+  `none`, so the most common drift leaves a bundle that passes every check.
+- **A CLI flag or a config key** (`--lenient`, `best_effort: true`). It lost: it puts the
+  decision on the author for every corrupted bundle, changes what an author writes, and
+  would relax typos on clean bundles too.
+
+What would change the call: a contract version that defines a provenance member of its
+own, which the marker would then move into.
+
+**What the relaxation covers: every column the config names that the marked bundle's
+table lacks.** On a marked bundle, a config site naming a column absent from its table's
+sidecar entry does not raise. The mode resolves the name as absent and emits one notice,
+`column-absent-from-corrupted-bundle`, per `(table, column, config site)`:
 
 | Where the config names it | Best-effort result |
 |---|---|
@@ -668,37 +725,53 @@ resolves the name as absent and emits one notice, `declared-column-absent`, per
 | a stream's change scope (`only`, `ignore`) | the property contributes no `u` event |
 | a dimensional type-2 table's versioning | the column is not a versioning column; a type-2 table left with none renders as type 1, and the notice says so |
 | the input of a derived column | the derived column is omitted |
+| a site the output cannot be built without (a table's grain or natural key, a join column, a source log's `item_id` surface, a stream key) | that output (the table, log source or stream) is omitted, with the notice; every foreign key or reference column into an omitted table is omitted from its own output with its own notice, so no reference dangles (Principle 4) |
 
-Notice text: `notice: table '<table>': column '<column>' is required by the sidecar
-(<check>) but absent from the emit; <result>`, where `<check>` is `C12` or `C3` and
-`<result>` is the row's result above. A name that is absent and not declared-absent (an
-author column, or a typo) raises as today. The emit gives no evidence that such a column
-ever existed, so the config is the likelier fault.
+Notice text: `notice: table '<table>': column '<column>' is named by the config but absent
+from this corrupted bundle (forge_corruption marker); <result>`, where `<result>` is the
+row's result above. On an unmarked bundle every such name raises the error it raises
+today.
 
+Options considered for scope:
+
+- **Only the columns the bundle's `defects.json` declares dropped or renamed**, so a real
+  typo on a corrupted bundle still raises. It lost: it needs the answer key, which the
+  student does not have (above), and an exporter reading the answer key would let the
+  key's presence change the export. The cost of the chosen rule is that a config typo on
+  a marked bundle becomes a notice instead of an error. The notice names the table and
+  the column, and the output lacks the column, so the typo stays visible; on a clean
+  bundle it still raises.
+- **Only the columns the sidecar itself requires** (engine-written columns the registries
+  compose, and `ids_of_kind_in` targets: the designer's first rule). It lost to the
+  owner's direction: a drifted author column is the most common vendor drift, and the
+  rule left every config naming one failing.
+- **Read an absent column as all-NULL** (kept in the output). It lost: an output column
+  full of NULLs claims "unknown" for values the bundle does not carry under that name.
+  Omission with a notice shows the wart.
+- **Reconstruct a tracked absent column from its orphaned `history` rows.** It lost
+  because it would make the export hide the very defect the corrupter injected.
+
+What would change the call: evidence that authors miss typos on corrupted bundles because
+notices go unread; the fix would then be a stronger notice channel (a summary line at the
+end of the run), not a narrower rule.
+
+The rule's edges:
+
+- A retyped column is present, so the rule does not apply: every mode reads its sidecar
+  type, as for any column, and a site whose type rule refuses the new type raises as
+  today.
+- No corrupter operation removes a table, so the rule covers columns only. A config
+  naming an absent table raises on a marked bundle too.
 - **Base** needs no change: it reads the sidecar's column list.
 - **Incremental** inherits its mode's compile, so it inherits the rule, and a drip of a
-  broken emit equals its one-shot export.
-- **`init`** in every mode proposes from the broken sidecar, so its proposal never names a
-  declared-absent column.
+  marked bundle equals its one-shot export, notices included.
+- **`init`** in every mode proposes from the broken sidecar, so its proposal never names
+  an absent column.
 - **Playback** is Doc 7's port, and its best-effort behaviour is left to Doc 7: its
-  selections naming a declared-absent column follow the same rule, carried as a forward
-  constraint for Doc 7. This is part 1 of vault finding
+  selections naming a column a marked bundle lacks follow the same rule, carried as a
+  forward constraint for Doc 7. This is part 1 of vault finding
   `corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`
   (structural breaks declared and exported best-effort).
-
-Options considered:
-
-- **Read a declared-absent column as an all-NULL column of its declared type** (kept in
-  the output). It lost: an output column full of NULLs claims "unknown" for values the
-  emit simply does not carry under that name. Omission with a notice shows the wart.
-- **Reconstruct a tracked declared-absent column from its orphaned `history` rows.** For
-  a renamed tracked column, the history still holds every value. It lost because it
-  would make the export hide the very defect the corrupter declared.
-- **Extend the rule to any absent column**, author columns included. It lost: an absent
-  author column is indistinguishable from a typo in the config, which must stay an
-  error. What would change the call: an owner ruling that semantic drift of author
-  columns should also export best-effort. The evidence for a tracked author column
-  (C11's orphaned `history` rows) could then mark it declared-absent too.
 
 ### Any-kind references
 
@@ -791,13 +864,19 @@ What workshop reads differently in version 2:
 | `source.base_format_version` | the source's (13 on main) | the source's (15 on this branch) |
 | `location.table` | `history`, `records__<seg>`, `membership__<seg>__<seg>` | any sidecar table name; a kind or property may contain `__` (`records__engine__decision`, `membership__bed__capacity__holders`); read `record_kind` and `property` from `base.json`'s entry for that name, never by splitting it |
 | `location.row.keys` for a membership row | `fork_path`, `record_id`, `joined_sim_time` | `fork_path`, `record_id`, `join_index` |
-| `impact` codes | `C6`, `C7`, `C9`–`C13`, `C16` | `C6`, `C7`, `C9`, `C10`, `C11`, `C13`, `C16`, `C17`, `C18`, `C19`, `C20` |
+| `impact` codes | `C6`, `C7`, `C9`–`C13`, `C16` | `C3`, `C12` (structural, from `schema_drift`), `C6`, `C7`, `C9`, `C10`, `C11`, `C13`, `C16`, `C17`, `C18`, `C19`, `C20` |
 | sentinels | `beyond-c1-c12` | `contract-only`, `none` |
 | `counts.by_impact` keys | the version-1 vocabulary | the version-2 vocabulary |
 | C9 on a deleted pinned id | declared | never (Decision 14) |
+| a defect's `impact` | chosen by the operation's rule table | resolved by the oracles: the same defect may now declare more (C17 to C20, C18 on engine-written columns, C19 on a phantom) or a sentinel in place of `beyond-c1-c12` |
+| `defect_id` of a membership-row defect | derived from a locator keyed on `joined_sim_time` | derived from the `join_index` locator, so it differs |
+| a `left_before_join` defect's locator | the row's rewritten `joined_sim_time` | the row's unchanged `join_index` |
+| the bundle's `base.json` | `row_census` copied from the source | `row_census` recomputed from the written rows (Decision 18), and a `forge_corruption` member naming the run (Decision 25) |
+| `fabulexa-forge corrupt` | exits 0 whenever the run completes | exits 1 with a `CorruptError`, writing no `defects.json`, when the self-check finds an undeclared failure (Decision 5) |
 
-Every other field, and the order and ids of defects for a config whose declarations did
-not change, are as in version 1.
+Every other field is as in version 1. `defect_id` derives from `(class, rule, locator,
+ordinal)` and the canonical order is impact-inclusive, so a defect keeps its id and
+place exactly when its locator and its impact are unchanged.
 
 Options considered for the locator: carry `(record_kind, property)` beside the table.
 It lost: the sidecar already holds both per table name, and a second copy in
@@ -811,7 +890,9 @@ most one row, created at or before `slice_at`. A deletion can never break it: a 
 id may have no row. A copy of a pinned record's row breaks it (two rows), and the oracle
 declares C9 on that copy in every `duplicate_rows` mode. `insert_rows` cannot (phantom
 isolation), and no operation writes `created_sim_time`. `delete_rows` of a pinned row
-declares what else its removal breaks (C6, C10, C17, R5, R7), never C9. This changes
+declares what else its removal breaks (C6, C10, C17, C18, R5, R7), never C9. C18 fires
+when the deleted row owns roles rows (they find no owner run) or is the subject of an
+`engine__decision` or `engine__waiter` row (it finds no subject). This changes
 workshop's answer key, as plan section 1 records.
 
 **Decision 15: a phantom keeps its donor's origin, and declares what that breaks.**
@@ -824,16 +905,22 @@ donor's origin group, and the C19 oracle declares C19 on it. The lesson is real:
 row that claims the same cause as a real one is detectable by its cause key. A phantom
 of a listed donor, or on an engine kind, breaks no origin clause. Its `record_index`
 (the high-water mark plus one) is checked by R5 for creation order. Phantom isolation
-(no inbound reference, no history, no pin) is unchanged.
+(no inbound reference, no history, no pin) is unchanged. Because a phantom has no
+history, a phantom on a type with a tracked property fails C13 (no genesis row), and
+the C13 oracle declares it, as today's rule does. A phantom is a ghost that passes every
+check only on a kind with no tracked property.
 
 **Decision 16: a member timeline is keyed on identity, not on `join_index`.** A member
 timeline's element fields are every column other than `fork_path`, `record_id`,
 `joined_sim_time`, `left_sim_time` and `join_index`, per the contract's row prefix.
 `join_index` is identity, never an element value. The three modes' populations and
 rewrites are unchanged. `overlap` and `gap` rewrite only `left_sim_time`, so C20, which
-reads `joined_sim_time` against `join_index`, cannot fire from them. `left_before_join`
-rewrites `joined_sim_time`, so the C20 oracle declares C20 beside C10 when the rewritten
-join instant falls below an earlier row's of the same owner. "No operation writes a
+reads `joined_sim_time` against `join_index`, cannot fire from them; nor can C10, since
+`gap` keeps `left' ≥ joined + 1` and `overlap` keeps `left' > B.joined ≥ joined`.
+`left_before_join` rewrites `joined_sim_time` to the row's old `left_sim_time`, which is
+later than its old join, so the C20 oracle declares C20 beside C10 when the rewritten
+join instant rises above the join instant of a later row (higher `join_index`) of the
+same owner. "No operation writes a
 zero-width interval" is stated as an invariant (Decision 8).
 
 **`delete_rows` on a membership row** removes the row; it no longer declares a constant
@@ -888,11 +975,47 @@ which copy took which ordinal. No join fans an event out over a record's other r
 
 Here U is the number of distinct change instants of the record's change scope after its
 creation, and D is 1 when the row is deactivated, else 0. A defect that adds n−1 copies
-of a record adds (n−1)·(1 + U + D) events downstream, in every projection.
+of a record adds (n−1)·(1 + U + D) events downstream, in every projection. U is counted
+over the fold's change scope, which each caller sets:
+
+| Caller | Change scope | So the count across projections |
+|---|---|---|
+| streaming | the kind's audited properties under `only` / `ignore`, independent of `properties` | the same n·(1 + U + D) under every `properties` |
+| source's event log | the log source's audited properties | n·(1 + U + D) with U over those properties |
+| playback | the selection's full property set | n·(1 + U + D) with U over that set |
+
+In every caller the count no longer depends on whether the projection needs a
+current-value column, which is the defect today's join causes.
 
 On a conformant emit the output is byte-identical to today's (every record has one row).
+The builder's SQL text changes, so the fold-text goldens (`row_state_events__<kind>.sql`
+of the recipe and spanning worlds) are regenerated, named as a change; the output
+goldens are not. Tests that pin today's event count for a repeated record (the stream
+engine's repeat cases on the bed world with `t001` repeated) change to n·(1 + U + D).
 The fold is a shared surface, so the sprint that changes it gates on the full
 `make check`, and it lands identical-output tests on conformant emits first.
+
+**Order among a record's copies.** The fold's declared order, `(event_sim_time,
+event_class, record_id)`, ties a record's copies. Identical copies give byte-identical
+event rows, so their order cannot show. A conflicting copy's rows differ, and the
+determinism invariant needs a total order there. Each consumer states it:
+
+- streaming: the conditional repeat tail orders tied rows by their after-image columns
+  (unchanged);
+- source's event log: its `id` is a ROW_NUMBER over `(event_sim_time, item_type,
+  event_class, record_id, membership fields)`, which ties a records source's copies. The
+  key gains a last component for records sources: the row's `changes` text, VARCHAR,
+  NULLS FIRST. Rows that tie on it as well are byte-identical in every output column, so
+  their order cannot show;
+- playback reads the fold in its own order and inherits the tie. Its tie-break is Doc 7's,
+  carried as a forward constraint.
+
+Options considered for the tie-break: append the after-image columns to the fold's own
+`ORDER BY`, so every consumer inherits a total order. It lost: it widens the sort key of
+every ordered fold, on conformant emits too, where the declared key is already
+injective; streaming already avoids that cost with a tail it adds only when a kind
+repeats a `record_id`. What would change the call: Doc 7 finding that playback needs
+the same tail, when the fold could offer it as an option every consumer shares.
 
 How a duplicated record appears in each mode, after this change:
 
@@ -983,18 +1106,18 @@ non-corrupt recipe configs and `patient` by about 40. `team`'s holders are read 
    - It gives `overlap` its pair (two intervals of one member with equal elements, under
      one owner), so the corrupt recipes can teach a double-booked nurse and a coverage
      gap.
-   - Its six-hour break is the gap a `gap` distortion widens.
+   - Its second hold is the interval a `gap` distortion shortens, beside the `overlap`
+    on its first (`interval-overlap-and-gap`).
 
 **What changes in other modes' recipes.** Only these expectations change, and only by
 these amounts:
 
-| Recipe output | Change |
+| Output | Change |
 |---|---|
-| any output carrying all of `records__team`'s columns (the base recipes, and the source recipes whose `team` table takes every column) | one more column, `headcount`: 6 for `t001`, 3 for `t002` |
-| any output carrying all `history` rows (the base recipes' `history` table) | 3 more rows: `t001` headcount at 1·DAY and 2·DAY, `t002` headcount at 2·DAY |
-| any output carrying `membership__team__capacity__holders` (the base recipes) | 3 rows instead of 2; `t002`'s one row becomes two, `join_index` 0 and 1 |
-| the windowed horizon cases of those base recipes (the windowed horizon membership suite) | the same rows, at the horizons that include them |
-| every streaming, dimensional and source recipe that names its columns, and every recipe over `patient`, `bed`, `doctor`, `staff`, `admission` or `engine__queue` | none |
+| every base recipe whose output includes `records__team` (the base recipes output the records tables only, never `history` or a membership table) | one more column, `prop__headcount`, after `prop__team_type`: 6 for `t001` and 3 for `t002` at the bed world's slice; `base-slice-at` carries the value as of its own slice |
+| the recipe world's fold-text goldens `row_state_events__team.sql` and `state_at__team.sql` | the new tracked property appears in the text |
+| two tests that build on the bed world and read `membership__team__capacity__holders`: source's windowed event-log test and the stream engine's bounded-read tests | `t002`'s hold contributes two join and leave pairs instead of one |
+| every other recipe and test: no recipe outputs `history` or the team holders, no source recipe has a `team` table, and every team stream, SCD-2 table and event log names only `status` or `shift` in its change scope | none |
 
 A recipe outside this table whose output changes is a defect in the extension, reported
 rather than re-expected.
@@ -1025,32 +1148,32 @@ is reported as an oracle defect or a doc error, never silently re-expected.
 | Recipe | Operations and targets | Teaches | Impact union |
 |---|---|---|---|
 | `category-null-cells` | `null_cells`, `category: records`, `prop__name` | a class selector pools every records table, `records__engine__queue` included; tables without the column contribute nothing | `none` |
-| `entity-scoped-placement` | the same, `entity_scoped` placement | defects concentrated on a few records | `none` |
-| `mnar-correlated-nulls` | `null_cells` on `records__patient.prop__name`, correlated on `prop__status = discharged` | missing-not-at-random: discharged patients lose their names more often | `none` |
-| `mutate-typo-mnar-placement` | `mutate_cells` `typo` on `records__patient.prop__name`, correlated on `prop__status` | a correlated typo `validate` cannot see | `none` |
-| `mutate-string-dirt` | `mojibake` on `records__doctor.prop__name`; `whitespace` on `records__patient.prop__status` | the same dirt is invisible on free text and caught twice on a tracked closed-domain column | C6, C16 |
-| `mutate-sentinel-and-case` | `case` on `records__doctor.prop__name`; `sentinel: unknown` on `membership__bed__capacity__holders.elem__claim` | sentinel-disguised values in a record and in an engine-written collection | `none` |
+| `entity-scoped-placement` | `null_cells` on `records__patient`, columns `prop__name` and `prop__dob`, `rate: 1.0`, `entity_scoped` placement with `entities: {count: 1}` | defects concentrated on one record: both of one patient's cells go, the other patient keeps both | `none` |
+| `mnar-correlated-nulls` | `null_cells` on `records__patient.prop__name`, `count: 1`, correlated on `prop__status = discharged`; the recipe's seed draws the discharged `p001` | missing-not-at-random: the weighting makes the discharged patient the likelier loss (the bed world has two patients, so the recipe shows the grammar and one weighted draw, not a rate) | `none` |
+| `mutate-typo-mnar-placement` | `mutate_cells` `typo` on `records__patient.prop__name`, `count: 1`, correlated on `prop__status`; the seed draws `p001` | a correlated typo `validate` cannot see | `none` |
+| `mutate-string-dirt` | `whitespace` on `records__doctor.prop__name` and on `records__patient.prop__status` | the same dirt is invisible on free text and caught twice on a tracked closed-domain column. (`mojibake` is the identity on ASCII text, and the bed world's names are ASCII, so it is not used here) | C6, C16 |
+| `mutate-sentinel-and-case` | `case: upper` on `records__doctor.prop__name`; `sentinel: unknown` on `membership__bed__capacity__holders.elem__claim` | case dirt in a record and a sentinel-disguised value in an engine-written collection | `none` |
 | `mutate-out-of-domain` | `out_of_domain` on `records__patient.prop__status` and on `records__engine__queue.prop__serves` | closed domains on author and engine columns alike; the tracked one also fails the round-trip | C6, C16 |
 | `mutate-numeric-scale` | `scale: 1000` on `records__team.prop__headcount`, `rate: 1.0` | a unit error on a tracked number, caught by the history | C6 |
 | `duplicate-rows-near-duplicate` | `duplicate_rows` of `team` `t001` with `jitter` on `prop__headcount` | a near-duplicate whose jittered count disagrees with its history | C6 |
 | `schema-drift-retype-and-drop` | retype `records__team.prop__headcount` to `DOUBLE`; drop `records__patient.prop__status` | a retype changes how values encode (C6); a dropped tracked column orphans its history (C11) | C6, C11 |
 | `drift-and-duplicates` | exact `duplicate_rows` of `patient` `p002`; rename `records__patient.prop__name` to `prop__full_name` | the two defects `validate` cannot see: a duplicate breaks the contract's one-row rule, a rename of an untracked column breaks nothing | `contract-only`, `none` |
 | `split-brain-duplicates` | `duplicate_rows` of the pinned `p001` with a `typo` mutation on `prop__name` | split brain on a pinned entity: two rows for one listed id | C9 |
-| `phantom-ghost-records` | `insert_rows` on `records__doctor`, `count: 1` | a ghost that passes every check and every contract rule; only the answer key knows | `none` |
+| `phantom-ghost-records` | `insert_rows` on `records__doctor`, `count: 1` | a ghost that passes every check and every contract rule; only the answer key knows. `doctor` has no tracked property, so no C13 (Decision 15) | `none` |
 | `hard-deleted-parents` | `delete_rows` of `doctor` `d001`; `delete_rows` of the pinned `p001` | format 15's checks: a referenced record's deletion fails reference resolution (C17); a member's deletion fails its memberships (C10) and orphans its history (C6); a pinned id may lack a row, so C9 stays silent | C6, C10, C17 |
 | `null-and-dangle` | `null_cells` on `records__patient.prop__name`; `dangle_reference` on `membership__engine__queue__waiters.member__subject__id` | a missing name breaks nothing; a dangling waiter fails membership integrity | C10, `none` |
 | `half-null-pair` | `null_cells` on `membership__bed__capacity__holders.member__subject__id` | a half-present member pair | C7 |
 | `mispoint-reference` | `mispoint_reference` on `membership__engine__queue__waiters.member__subject__id` | a waiter pointing at the wrong patient, invisible to `validate` | `none` |
 | `point-in-time-dangle` | the same, `constraint: created_after_reference` (`p001`'s waits from 1·DAY, donor `p002` created at 2·DAY) | a reference that resolves now but did not exist when it was written | `none` |
 | `target-glob-and-record-kind` | `dangle_reference`, `record_kind: bed`, columns `prop__capacity__queue` and `member__subject__id`; `null_cells`, `glob: "*__capacity__holders"`, `elem__claim` | `record_kind` pools a kind's records and collections; an engine-written reference is a target (C17, and C6 because it is tracked); a glob reaches the same engine-written collection on every type that has one | C6, C10, C17, `none` |
-| `interval-overlap-and-gap` | `distort_intervals` `overlap`, then `gap`, on `membership__team__capacity__holders` | a nurse double-booked on one team; a widened coverage gap; neither is visible to `validate` | `none` |
+| `interval-overlap-and-gap` | `distort_intervals` `overlap` on `membership__team__capacity__holders` where `record_id: t002, join_index: 0`, then `gap` where `record_id: t002, join_index: 1` | a nurse double-booked across her break (the first hold now runs past the second's start); a coverage gap where the second hold ends early; neither is visible to `validate`. Each mode has its own row: a `gap` on the first hold would shrink it back and erase the overlap | `none` |
 | `inverted-intervals` | `distort_intervals` `left_before_join` on `membership__bed__capacity__holders` | a stay that ends before it begins | C10 |
-| `event-outage-window` | `drop_events` on `history` where `property: status`, `clustered_temporal` on `sim_time` | a CDC outage: lost messages are invisible except where one was the latest value or a creation seed | C6, `none`, and C13 if the window takes a creation seed (the sprint pins which) |
-| `frozen-status-series` | `freeze_series` of `p001`'s `status`, `cut: after_first` | a stuck feed: the record moved on, its history did not | C6, `none` |
+| `event-outage-window` | `drop_events` on `history` where `property: status`, `clustered_temporal` on `sim_time`, a window that takes the four rows at 2·DAY | a CDC outage: `p001`'s 2·DAY change is lost invisibly; `t001`'s latest value is lost (C6); `p002`'s and `t002`'s creation seeds are lost (C13, and C6, being each series' only row) | C6, C13, `none` (the sprint pins each defect's set) |
+| `frozen-status-series` | `freeze_series` of `p001`'s `status` only, `cut: after_first` | a stuck feed: the record moved on, its history did not. The removed 3·DAY anchor declares C6; the removed 2·DAY row declares `none` | C6, `none` |
 | `mutate-history-value` | `case: upper` on `p001`'s `status` row at 3·DAY (the anchor) | a history value that no longer matches its record | C6 |
 | `mutate-resample` | `resample` on `history.value` where `property: status` | a plausible wrong value drawn from the column; caught on an anchor, a contract break where it repeats a neighbour, invisible elsewhere | C6, `contract-only`, `none` (the sprint pins which) |
 | `shift-sim-time-swap` | `swap` of `p001`'s `status` at 3·DAY with its predecessor | reordered events: the latest value is now the wrong one | C6 |
-| `clock-skew-and-collisions` | `offset` of `p001`'s `status` at 2·DAY by +2 days; `collide` of `t001`'s `shift` at 3·DAY onto 1·DAY | two clock defects `validate` cannot see: an event dated after the slice end (R3), and two changes at one instant that C6's tie-break hides (R1) | `contract-only` |
+| `clock-skew-and-collisions` | `offset` of `p001`'s `status` at 2·DAY by +2 days; `collide` of `t001`'s `shift` at 3·DAY onto 1·DAY | two clock defects `validate` cannot see: an event dated after the slice end (R3), and two changes at one instant that C6's tie-break hides (R1: `value DESC` reads `night`, the records value; an exporter's as-of rule reads the least, `day`). The collide lands on `t001`'s genesis instant; the sprint confirms C13 passes there | `contract-only` |
 
 - `hard-deleted-parents` loses its premise (C9 on a deleted pin, C10 through an author
   collection). It now teaches the three checks a hard delete trips in format 15, and why
@@ -1072,8 +1195,9 @@ The skill is rewritten for this doc's model. It keeps its run-iterate loop (exit
   each defect declares;
 - it lists the operation models, all twelve (the current skill names seven);
 - it teaches structural breaks as declared defects: a drift of an engine-written column
-  declares C12, and an export of the result runs with `declared-column-absent` notices
-  where a config names the vanished column;
+  declares C12, and an export of the result runs with
+  `column-absent-from-corrupted-bundle` notices where a config names a vanished column
+  (author or engine-written), because `corrupt` marks the bundle it writes;
 - it explains the self-check error: a `CorruptError` naming an undeclared code is a forge
   defect to report, not a config to change.
 
@@ -1103,20 +1227,22 @@ and stays with it.
 |---|---|---|---|
 | 1 | `corrupt-at-scale` | the identical-output goldens first; the reader's `connect_configured`; the working connection; positional units; the batched oracles for today's C6, C11, C13 and C16 mirrors; the ratio test and the settings test | full `make check` (it changes the reader) |
 | 2 | `defect-model-v2` | manifest version 2; the vocabulary; the resolver with every check oracle and the contract-rule oracle; the self-check; the widened agreement harness; `null_cells`, `mutate_cells`, `duplicate_rows`, `delete_rows`, `insert_rows` and `schema_drift` onto drafts (Decisions 14, 15, 17, and Decision 10 as control rules); `row_census`; each of those operations' `_helpers` files and ledgered tests | area suites per phase; full `make check` at the end |
-| 3 | `references-timelines-intervals` | `dangle_reference` and `mispoint_reference` with any-kind references (Decision 11); `freeze_series`, `drop_events` and `shift_sim_time` onto drafts; `distort_intervals` (Decision 16); the identity invariant's negative tests; `history_series` without its post-slice row; `membership_intervals` and `oncall` retired; the remaining `_helpers` files and the `cli` and `integration` entries | area suites per phase; full `make check` at the end |
-| 4 | `structural-breaks-downstream` | the reader's declared-absent columns, sharing C12's composition with conformance; dimensional, source and streaming resolving a named declared-absent column per Decision 25 with the notice; tests on the spanning fixture's four drifts (each mode's clean-world config and its own `init` proposal), an incremental drip equal to its one-shot, and a test that an absent author column still raises | full `make check` (it changes the reader and three exporters) |
+| 3 | `references-timelines-intervals` | `dangle_reference` and `mispoint_reference` with any-kind references, and Decision 11's eligibility predicates and `null_cells`' three-column write; `freeze_series`, `drop_events` and `shift_sim_time` onto drafts; `distort_intervals` (Decision 16); the identity invariant's negative tests; `history_series` without its post-slice row; `membership_intervals` and `oncall` retired; the remaining `_helpers` files and the `cli` and `integration` entries | area suites per phase; full `make check` at the end |
+| 4 | `structural-breaks-downstream` | the writer's `forge_corruption` entry and the reader's `Sidecar.forge_corruption`; dimensional, source and streaming resolving a column a marked bundle lacks per Decision 25 with the notice, the omitted-output cascade included; tests on the spanning fixture's four drifts and an author-column drift (each mode's clean-world config and its own `init` proposal), an incremental drip equal to its one-shot, and the same configs on the unmarked copies raising as today | full `make check` (it changes the reader and three exporters) |
 | 5 | `fold-bed-world-recipes` | the fold (Decision 19), identical-output tests on conformant emits first; the bed world's extensions with the named expectation changes; the 27 recipes and their expectations; the skill; the real-emit kit, self-tested on synthetic emits | full `make check` (the fold and the bed world are shared surfaces) |
 
 Sprint 1 has no dependency on the vocabulary, so it can start as soon as the doc is
 accepted. Sprint 4 depends only on sprint 2 (C12 is declarable there). It could run
 before sprint 3.
 
-Estimate: about 20 cut hours: 16 for sprints 1 to 3 and 5, and 4 for sprint 4. The 4
-hours are the reader function 0.5, dimensional 1.25 (the type-1 fallback included),
-streaming 1, source 0.5, and the fixtures and incremental test 0.75. On the calibration
-the triage recorded (0.62 to 0.89), that is about 12.5 to 18 sprint hours.
+Estimate: about 21 cut hours: 16.5 for sprints 1 to 3 and 5 (the fold's tie-break
+for source's event log adds 0.5), and 4.5 for sprint 4. The 4.5 hours are the writer's
+marker and the reader accessor 0.5, dimensional 1.5 (the type-1 fallback and the
+omitted-table cascade included), streaming 1, source 0.75 (log sources included), and
+the fixtures and incremental test 0.75. On the calibration the triage recorded (0.62 to
+0.89), that is about 13 to 18.5 sprint hours.
 
-**Decision 24: the real-emit check.** It runs once, after sprint 5 and before the fold,
+**Decision 24: the real-emit check.** It runs once, after sprint 5 and before the doc fold,
 on composite `5f64ab82`'s emits in `~/.cache/forge-control/emits/5f64ab82/` (security-logs
 and nhs). Every run goes through `~/.claude/handoffs/control2/gate --exclusive`, at the
 default thread cap and the 3 GiB memory-limit default, with THP recorded beside each
@@ -1128,7 +1254,7 @@ every operation family:
 
 | World | Operations (target) |
 |---|---|
-| security-logs | `null_cells` on `records__host.prop__state__dispatch` (engine-written state); `mutate_cells` `out_of_domain` on a `records__host` lifecycle state column and `typo` on an author VARCHAR of `records__account`; `mutate_cells` `scale` on `membership__host__roles__bound.elem__run`; `duplicate_rows` on `records__host` (count 12: C9 on pinned hosts, C17 through `account.prop__owner`, C19 on generated hosts) and on `records__engine__decision` (rate 0.01); `delete_rows` on `records__account` (count 3) and on `membership__host__roles__bound` (rate 0.01, C20); `insert_rows` on `records__host` (count 5, generated donors: C19); `schema_drift` retype of `records__host.prop__run__dispatch` to `DOUBLE`, and, in a second config of its own, a rename of `records__host.prop__state__dispatch` and a drop of `records__host.prop__entered__dispatch` (C12, with C11, C13 and C18 as the oracles find); `dangle_reference` on `records__account.prop__owner` and on the any-kind `records__engine__decision.prop__subject`; `mispoint_reference` on `records__engine__decision.prop__subject`; `drop_events` on `history` at `rate: 0.01`; `freeze_series` on `state__dispatch` series; `shift_sim_time` `offset` and `collide`; `distort_intervals` in all three modes on `membership__host__roles__bound` |
+| security-logs | `null_cells` on `records__host.prop__state__dispatch` (engine-written state); `mutate_cells` `out_of_domain` on a `records__host` lifecycle state column and `typo` on an author VARCHAR of `records__account`; `mutate_cells` `scale` on `membership__host__roles__bound.elem__run`; `duplicate_rows` on `records__host` (count 12: C9 on pinned hosts, C17 through `account.prop__owner`, C19 on generated hosts) and on `records__engine__decision` (rate 0.01); `delete_rows` on `records__account` (count 3) and on `membership__host__roles__bound` (rate 0.01, C20); `insert_rows` on `records__host` (count 5, generated donors: C19); `schema_drift` retype of `records__host.prop__run__dispatch` to `DOUBLE`, and, in a second config of its own, a rename of `records__host.prop__state__dispatch`, a drop of `records__host.prop__entered__dispatch` (C12, with C11, C13 and C18 as the oracles find) and a drop of an author column that the earlier docs' security-logs dimensional or source config names (the kit names it from those configs); `dangle_reference` on `records__account.prop__owner` and on the any-kind `records__engine__decision.prop__subject`; `mispoint_reference` on `records__engine__decision.prop__subject`; `drop_events` on `history` at `rate: 0.01`; `freeze_series` on `state__dispatch` series; `shift_sim_time` `offset` and `collide`; `distort_intervals` in all three modes on `membership__host__roles__bound` |
 | nhs | `mutate_cells` `scale` on `records__consultant.prop__capacity__units`; `dangle_reference` and `mispoint_reference` on `records__consultant.prop__capacity__queue`; `duplicate_rows` on `records__engine__queue` (count 1, C17 from every consultant on it); `null_cells` and `dangle_reference` on `membership__consultant__capacity__holders`' member pair; `delete_rows` on those holders (rate 0.01); `distort_intervals` in all three modes on those holders; `mispoint_reference` on the any-kind `records__engine__booking.prop__subject`; `insert_rows` on `records__patient` (`arrives` donors: C19, C13); `mutate_cells` on `history.value` of a `patient` lifecycle state (C18); `drop_events` and `freeze_series` on `patient` lifecycle series |
 
 The check must show:
@@ -1157,10 +1283,17 @@ The check must show:
     are an engine kind's records table, an engine-written column, an engine-written
     membership table and an any-kind reference.
 11. On the structurally broken security-logs emit (the second config), `validate` fails
-    C12 and the manifest declares it. The dimensional, source and streaming configs of
-    the earlier docs' security-logs real-emit checks, written for the clean emit, export
-    with exit 0 and one `declared-column-absent` notice per named vanished column. Base
-    exports the renamed column verbatim. Each run peaks under 4 GiB.
+    C12 and the manifest declares it, and `base.json` carries one `forge_corruption`
+    entry whose fingerprint equals `defects.json`'s. The dimensional, source and
+    streaming configs of the earlier docs' security-logs real-emit checks, written for
+    the clean emit, export with exit 0 and one `column-absent-from-corrupted-bundle`
+    notice per named vanished column, the author column included. Base exports the
+    renamed column verbatim. Each run peaks under 4 GiB.
+12. After the fold change (Decision 19), the earlier docs' security-logs streaming run
+    and source event-log run, on the clean emit, peak under 4 GiB and take no more than
+    1.2 times the wall time those checks recorded. The fold is on the hot path of every
+    stream and event log, and its per-row ordinal adds a window over each records
+    table.
 
 **The probe pass after review** prototypes the riskiest decision, set-based resolution:
 the 1 % `drop_events` on security-logs, time and peak. It also runs a corrupted-emit probe
@@ -1173,7 +1306,11 @@ doc adds or changes:
 - the C19 oracle's origin grouping with a phantom;
 - the C20 oracle's owner grouping with a copied membership row;
 - the membership `RowRef` on a copied row;
-- the census recomputation on an emit whose `history` lost rows.
+- the census recomputation on an emit whose `history` lost rows;
+- source's event-log order on a conflicting duplicate (the `changes` tie-break).
+
+It also measures the fold's per-row ordinal on the clean security-logs emit: the peak and
+wall time of the `host` stream and of the largest kind's stream, against today's fold.
 
 ## Configuration
 
@@ -1206,7 +1343,8 @@ operations:
     rename_to: { prop__capacity__units: prop__unit_count }
 ```
 
-Its manifest entries (abridged):
+Its manifest entries (abridged; the rename's set follows Decision 10's measured drop of
+the same block on the spanning fixture, and the sprint pins it):
 
 ```json
 {"class": "duplicate_row", "impact": ["C17"],
@@ -1215,7 +1353,7 @@ Its manifest entries (abridged):
                       "keys": [["fork_path", "/"], ["record_id", "q002"]]}}}
 {"class": "dangling_reference", "impact": ["C6", "C17"],
  "location": {"kind": "cell", "table": "records__bed", "column": "prop__capacity__queue", "...": "..."}}
-{"class": "column_rename", "impact": ["C11", "C12", "C13"],
+{"class": "column_rename", "impact": ["C11", "C12"],
  "location": {"kind": "column", "table": "records__team", "column": "prop__unit_count"}}
 ```
 
@@ -1226,6 +1364,10 @@ A membership locator in version 2:
  "row": {"category": "membership",
          "keys": [["fork_path", "/"], ["record_id", "t002"], ["join_index", "1"]]}}
 ```
+
+Export configs do not change. On a bundle `corrupt` wrote (a non-empty `forge_corruption`
+member), a column an export config names and the bundle lacks gives a notice instead of
+an error (Decision 25); on any other bundle the config is held to its columns as today.
 
 | Config the doc refuses that today's code accepts | Error |
 |---|---|
@@ -1261,35 +1403,30 @@ def connect_configured(database: str) -> "duckdb.DuckDBPyConnection":
 
 ```python
 @dataclass(frozen=True)
-class DeclaredAbsentColumn:
-    """A records column the emit's own sidecar requires and its table entry lacks."""
+class CorruptionMark:
+    """One corrupt run that produced this bundle, as base.json's forge_corruption records it."""
 
-    table: str
-    column: str
-    check: Literal["C3", "C12"]
-    """C12: an engine-written column the type's registries compose. C3: the column an
-    ids_of_kind_in entry names on the owning kind's table."""
+    code_version: str
+    config_fingerprint: str
+    """Equal to that run's defects.json config_fingerprint."""
 
 
-def declared_absent_columns(sidecar: "Sidecar") -> tuple[DeclaredAbsentColumn, ...]:
-    """Every declared-absent column of the emit, sorted by table then column.
+class Sidecar:
+    @property
+    def forge_corruption(self) -> tuple[CorruptionMark, ...]:
+        """The bundle's forge_corruption entries, oldest first; empty when the member is
+        absent. A bundle is marked when this is non-empty.
 
-    Composes each type's required engine-written columns with the one composition C12
-    uses (conformance reads the same function), and reads each ids_of_kind_in target.
-    Reads the sidecar only. Empty on every emit that passes C3 and C12.
-
-    Args:
-        sidecar: The open emit's sidecar.
-
-    Returns:
-        The declared-absent columns; empty when none.
-    """
+        Raises:
+            SidecarStructureError: The member is present but is not a list of objects each
+                carrying a string code_version and a string config_fingerprint.
+        """
 ```
 
-`declared-column-absent` joins the notice vocabulary (Decision 25's text). Dimensional,
-source and streaming config validation consults `declared_absent_columns` before raising
-a missing-column error. A name found there resolves per Decision 25's table, and any
-other missing name raises as today.
+`column-absent-from-corrupted-bundle` joins the notice vocabulary (Decision 25's text).
+Dimensional, source and streaming config validation reads `Sidecar.forge_corruption`
+before raising a missing-column error. On a marked bundle the name resolves per Decision
+25's table; on an unmarked bundle every missing name raises as today.
 
 ### Corrupter runtime types
 
@@ -1426,7 +1563,9 @@ class ResolutionScope:
 
 class CheckOracle(Protocol):
     code: "ImpactCode"
-    """One of C6, C7, C9, C10, C11, C13, C16, C17, C18, C19, C20."""
+    """One of C3, C6, C7, C9, C10, C11, C12, C13, C16, C17, C18, C19, C20. The C3 and
+    C12 oracles read the sidecar the writer will write; their subject is a table entry
+    and their read set its column list (Decision 10)."""
 
     def declaring_drafts(self, scope: ResolutionScope) -> frozenset[int]:
         """The drafts that declare this check.
@@ -1483,8 +1622,8 @@ def check_output_against_manifest(out_dir: "Path", manifest: "DefectManifest") -
         manifest: The assembled manifest, not yet written.
 
     Raises:
-        CorruptError: A structural check fails, or a semantic check fails that no
-            defect declares; the message names each and says it is a forge defect.
+        CorruptError: A check, structural or semantic, fails and no defect declares its
+            code; the message names each such code and says it is a forge defect.
     """
 ```
 
@@ -1502,7 +1641,7 @@ def check_output_against_manifest(out_dir: "Path", manifest: "DefectManifest") -
 
 ```python
 ImpactCode = Literal[
-    "C6", "C7", "C9", "C10", "C11", "C13", "C16",
+    "C3", "C6", "C7", "C9", "C10", "C11", "C12", "C13", "C16",
     "C17", "C18", "C19", "C20",
     "contract-only", "none",
 ]
@@ -1561,15 +1700,24 @@ def build_defect_manifest(
 ### Base-emit writer
 
 ```python
-def write_base_emit(state: CorruptState, source_raw: "Mapping[str, object]", out_dir: "Path") -> None:
+def write_base_emit(
+    state: CorruptState,
+    source_raw: "Mapping[str, object]",
+    out_dir: "Path",
+    mark: "CorruptionMark",
+) -> None:
     """Write run.duckdb and base.json from the final working set, as today, with the
-    output database opened through connect_configured, and with row_census recomputed
-    from the written rows when source_raw carries one (absent otherwise).
+    output database opened through connect_configured, with row_census recomputed
+    from the written rows when source_raw carries one (absent otherwise), and with
+    `mark` appended to source_raw's forge_corruption list (a one-entry list when the
+    source has none). Every other top-level member is copied verbatim.
 
     Args:
         state: The final working set.
         source_raw: The source sidecar's raw mapping.
         out_dir: The output directory.
+        mark: This run's code version and config fingerprint, the values its
+            defects.json records.
 
     Raises:
         ExportRuntimeError: Opening or writing the output fails.
@@ -1681,11 +1829,16 @@ Test-only: the `membership_intervals` fixture and the `oncall` type.
   `mispoint_reference` a real donor, and value operations are refused on every reference
   (Decision 11). *Retirement trigger:* the design the owner filed as part 2 of vault finding
   `corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`.
-- **Playback over a declared structural break.** A playback selection that names a
-  declared-absent column follows Decision 25's rule: omitted from what it returns, no
-  match in a predicate, one `declared-column-absent` notice, never a raise. Part 1 of
+- **Playback over a marked bundle.** On a bundle carrying `forge_corruption`, a playback
+  selection that names a column the bundle lacks follows Decision 25's rule: omitted
+  from what it returns, no match in a predicate, one
+  `column-absent-from-corrupted-bundle` notice, never a raise. Part 1 of
   vault finding `corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`.
   *Retirement trigger:* Doc 7 (playback), which ports playback's selection surface.
+- **Playback's order among a record's copies.** Playback reads the row-state-events
+  fold in its own order, which ties a duplicated record's copies (Decision 19). Its
+  event order must be total on a conflicting copy, as the stream's repeat tail and
+  source's `changes` tie-break make theirs. *Retirement trigger:* Doc 7 (playback).
 - **Composite's C3 accepts a second fixed table.** The contract text says `history` is
   "exactly one" fixed table, and C3 does not check it. Forge mirrors the procedure, so
   this is composite's, recorded for its next format. *Retirement trigger:* a re-vendor
@@ -1712,11 +1865,13 @@ by this doc.
 | `docs/architecture/corrupters.md` § Invariants, 1 | "**Structural preservation.** Corrupt output … passes C2, C4, C5, C8, C15 …" |
 | `docs/architecture/corrupters.md` § Validation Rules, the erasure guard | "where structural preservation cannot hold by construction" (still true of C8; restate as the one undeclarable break the guard prevents) |
 | `docs/architecture/corrupters.md` § Related | "structural preserved, semantic broken" |
+| `docs/architecture/corrupters.md` § Rationale, `distort_intervals`' cardinality | "Cardinality preservation keeps the operation in the cell-rewrite class, where structural preservation is free" |
 | `docs/architecture/README.md`, the corrupter family item | "breaks semantic checks while preserving the structural ones (C1–C5, C8, C12, C15 and C13's structural clauses) by construction" |
 | `docs/CAPABILITIES.md`, corrupters | "Break **semantic** conformance … while preserving **structural** conformance (C1–C5, C8, C12, C13's structural clauses, and C15); output stays base-shaped so any exporter can run downstream" |
 | `docs/architecture/source.md`, `corrupt → source` | "corrupter output is structurally-conformant base shape (C1–C5, C8 preserved)" |
 | `docs/architecture/playback.md`, totality, and invariant 6 | "every fold and every seam operation is a **total** function of structurally-conformant input"; "Every operation is total over structurally-conformant input" (with Decision 25 these hold over a declared C3 or C12 break too; Doc 7 restates them) |
 | `docs/architecture/derivations.md`, the residents | "total over structurally-conformant input like the folds" (the folds read sidecar column lists, so they stay total over a declared C3 or C12 break) |
+| `docs/examples/nhs/corrupt.yaml`, `docs/examples/retail/corrupt.yaml`, `docs/examples/ride-sharing-marketplace/corrupt.yaml`, header comments | "The output is a structurally-conformant base emit; compose it with any export config" (section 5's demo presets; restated when section 5 ports them) |
 | `.claude/skills/corrupt-config/SKILL.md`, hard rules | "Structural conformance survives; semantic conformance is the point … If a config accidentally breaks C1–C5/C8, that is a bug" (rewritten in sprint 5 with the skill) |
 
 ## Claims
@@ -1759,8 +1914,8 @@ Every rule above that a test or the real-emit check can decide.
 
 **Vocabulary and gap rulings (Decisions 7, 8)**
 
-12. `ImpactCode` holds exactly C6, C7, C9, C10, C11, C13, C16 to C20, `contract-only` and
-    `none`; `normalize_impact` sorts `["C17", "C6", "C10"]` to `["C6", "C10", "C17"]` and
+12. `ImpactCode` holds exactly C3, C6, C7, C9, C10, C11, C12, C13, C16 to C20,
+    `contract-only` and `none`; `normalize_impact` sorts `["C17", "C6", "C10"]` to `["C6", "C10", "C17"]` and
     rejects `["none", "C6"]` and `["none", "contract-only"]`.
 13. A `collide` whose tie C6's `value DESC` resolves to the records value declares
     `contract-only`, and `validate` passes C6.
@@ -1784,7 +1939,7 @@ Every rule above that a test or the real-emit check can decide.
     `engine__decision`.
 21. On the spanning fixture, each drift of Decision 10's table declares exactly the codes
     the table lists, and the self-check passes. A rename of `engine__queue`'s
-    `prop__serves` declares C3, and C17 where a waiter's `elem__eligible` is non-NULL.
+    `prop__serves` declares C3 and no C17, and `validate` reports C17 skipped there.
     A parent link stays drift-ineligible (it is a reference).
 22. `schema_drift` `retype_to` on `prop__capacity__units` succeeds, declares C6, and the
     output passes C12. No drift breaks C1, C2, C4, C5, C8, C13's structural clauses or
@@ -1822,7 +1977,7 @@ Every rule above that a test or the real-emit check can decide.
 33. A member timeline ignores `join_index`: on the bed world, `t002`'s two holds of
     `s001` form one timeline and one `overlap` pair.
 34. `left_before_join` declares C20 beside C10 exactly when the rewritten join instant
-    falls below an earlier row's of the same owner.
+    rises above the join instant of a later row of the same owner.
 35. `schema_drift` on an enum-domained `prop__status` is no longer refused.
 
 **Writer (Decision 18)**
@@ -1837,8 +1992,8 @@ Every rule above that a test or the real-emit check can decide.
     suites, the fold's output is byte-identical before and after the change.
 38. On the bed world with `t001` duplicated (n = 2, U = 2, D = 0), the fold gives 2 `c`
     and 4 `u` events for `t001` under `properties: [name]`, under `properties: []` and
-    under every projection the stream recipes use; source's event log gives 2 `create`
-    and 4 `update` rows.
+    under every projection the stream recipes use; source's event log auditing the same
+    tracked properties gives 2 `create` and 4 `update` rows.
 39. With a conflicting copy, each event's current-value after-image comes from its own
     row, and the stream orders the two copies' events by the after-image tail.
 
@@ -1858,24 +2013,50 @@ Every rule above that a test or the real-emit check can decide.
 
 **Real-emit check (Decision 24)**
 
-45. Items 1 to 11 of § The cut and the real-emit check hold on security-logs and nhs
-    (item 11 on security-logs).
+45. Items 1 to 12 of § The cut and the real-emit check hold on security-logs and nhs
+    (items 11 and 12 on security-logs).
 46. Every corrupt run of the check finishes within 120 s and peaks under 4 GiB.
 
 **Structural breaks downstream (Decision 25)**
 
-47. The reader's declared-absent columns of each of the spanning fixture's four drifted
-    emits are exactly the drifted column, and they are empty on the clean fixture. The
-    composition is the one C12 uses (a test drops one block from the composition and
-    sees both C12 and the list change).
-48. The spanning fixture's clean-world dimensional, source and streaming proposals export
-    or stream with exit 0 on each drifted emit. Each prints one `declared-column-absent`
-    notice per named vanished column and omits that column from its output.
-49. A `where` or `filter` on a declared-absent column matches no row, with the notice. A
-    stream's change scope naming one adds no `u` event. A type-2 dimension whose only
-    versioning column vanished renders as type 1, with the notice.
-50. A config naming an absent author column, or a misspelt column, still raises the
-    error it raises today.
-51. A windowed drip of a drifted emit equals its one-shot export, notices included.
+47. A corrupt run writes a `forge_corruption` list whose last entry's `code_version` and
+    `config_fingerprint` equal its `defects.json`'s; corrupting that output again appends
+    a second entry; `Sidecar.forge_corruption` reads both, oldest first, and is empty on
+    every uncorrupted fixture. A malformed member raises `SidecarStructureError`.
+48. On each of the spanning fixture's four drifted emits and on an emit whose author
+    column a config lists was renamed, the clean-world dimensional, source and streaming
+    configs export or stream with exit 0. Each prints one
+    `column-absent-from-corrupted-bundle` notice per named vanished column and omits
+    that column from its output.
+49. A `where` or `filter` on such a column matches no row, with the notice. A stream's
+    change scope naming one adds no `u` event. A type-2 dimension whose only versioning
+    column vanished renders as type 1, with the notice. A table whose grain or natural
+    key vanished is omitted, and so is every foreign key into it, each with its notice;
+    the export has no dangling reference.
+50. The same configs on the same emits with the `forge_corruption` member removed raise
+    the error they raise today; a misspelt column on an uncorrupted emit raises as
+    today, and on a marked emit gives the notice.
+51. A windowed drip of a marked emit equals its one-shot export, notices included.
 52. Base exports a drifted emit with the renamed column verbatim and `history`'s rows
-    under the old property name.
+    under the old property name, and writes no `forge_corruption` member into its output.
+
+**Review round 1 additions**
+
+53. A `delete_rows` of a pinned record that owns roles rows declares C18; one of an
+    `engine__queue` governing a waiter with a non-NULL `elem__eligible` declares C17.
+54. `insert_rows` on a type with a tracked property declares C13 on each phantom; on
+    `records__doctor` (no tracked property) it declares `none`.
+55. With a conflicting copy of a records row, source's event log is byte-identical across
+    repeat runs, and its two copies' rows are ordered by their `changes` text.
+56. `overlap` and `gap` never make C10 or C20 fail on a conformant source.
+
+**Claims by sprint.** Claims needing real data are decided by the real-emit check items
+named; every other claim by a synthetic-fixture test in its sprint.
+
+| Sprint | Claims | Real-emit items |
+|---|---|---|
+| 1 `corrupt-at-scale` | 1 to 4; 5 for the four batched oracles it adds | 8, 9 (the time and peak bounds) |
+| 2 `defect-model-v2` | 5 for every oracle; 6; 7 on the agreement cases; 10 to 12; 15; 16; 18; 19; 20 (its cell, row and drift lines); 21; 22; 28; 29 (its key half); 30 to 32; 35; 36; 53; 54 | 1 to 5, 10 |
+| 3 `references-timelines-intervals` | 9; 13; 14; 17; 20 (its reference lines); 23 to 27; 29 (its `left_before_join` half); 33; 34; 40; 56 | 1, 2, 10 |
+| 4 `structural-breaks-downstream` | 47 to 52 | 11 |
+| 5 `fold-bed-world-recipes` | 7 and 8 on the recipes; 37 to 39; 41 to 44; 55; 45 and 46 (the check itself) | 6, 7, 12 |
