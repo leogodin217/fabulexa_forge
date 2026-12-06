@@ -101,7 +101,12 @@ def _declared(
     if enum_domains is not None:
         extra["enum_domains"] = enum_domains
     return declared_sidecar(
-        dest, types=types, lifecycles=(), engine_kinds=(), extra=extra or None
+        dest,
+        types=types,
+        lifecycles=(),
+        engine_kinds=(),
+        extra=extra or None,
+        slice_at=_SLICE_AT,
     )
 
 

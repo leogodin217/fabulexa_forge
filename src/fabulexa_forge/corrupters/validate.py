@@ -101,50 +101,23 @@ def is_reference_column(col: "ColumnSpec") -> bool:
     return col.name.startswith("prop__") and col.references is not None
 
 
-def _is_enum_discriminator(
-    col_name: str, spec: "TableSpec", sidecar: "Sidecar"
-) -> bool:
-    """Whether `col_name` is the `prop__<kind>_type` enum column
-    backing an `enum_domains` entry for `spec`'s record kind.
-
-    Args:
-        col_name: The column name (as of this operation's position).
-        spec: The table's current (evolved) TableSpec.
-        sidecar: The source sidecar (enum_domains is copied verbatim by the
-            writer, so its declared shape never drifts).
-
-    Returns:
-        True iff `col_name` is exactly `prop__<record_kind>_type` and
-        `enum_domains` declares that column for the table's kind.
-    """
-    kind = spec.record_kind
-    if kind is None or col_name != f"prop__{kind}_type":
-        return False
-    return f"{kind}_type" in sidecar.enum_domains().get(kind, {})
-
-
-def _is_drift_eligible(
-    col: "ColumnSpec", spec: "TableSpec", sidecar: "Sidecar"
-) -> bool:
+def _is_drift_eligible(col: "ColumnSpec") -> bool:
     """DriftColumnsNonStructural: whether `col` is a payload column
     schema_drift may rename/retype/drop.
 
     Positively enumerated: a records `prop__*` column with `references` unset
-    that is not the `enum_domains`-backed `prop__<kind>_type` column, or a
-    membership `elem__*` column. Every other column — the structural prefixes,
-    all `history` columns, every reference column, and that enum column — is
-    ineligible.
+    (an enum-domained one included), or a membership `elem__*` column. Every
+    other column — the structural prefixes, all `history` columns, and every
+    reference column — is ineligible.
 
     Args:
         col: The column's current (evolved) ColumnSpec.
-        spec: The table's current (evolved) TableSpec.
-        sidecar: The source sidecar, for the enum_domains column check.
 
     Returns:
         True iff `col` is drift-eligible.
     """
-    if col.name.startswith("prop__") and col.references is None:
-        return not _is_enum_discriminator(col.name, spec, sidecar)
+    if col.name.startswith("prop__"):
+        return col.references is None
     return col.name.startswith("elem__")
 
 
@@ -785,7 +758,7 @@ def _check_drift_no_target_collision(evolved_spec: "TableSpec", op_index: int) -
 
 
 def _validate_schema_drift(
-    spec: "TableSpec", operation: SchemaDrift, op_index: int, sidecar: "Sidecar"
+    spec: "TableSpec", operation: SchemaDrift, op_index: int
 ) -> "TableSpec":
     """Check ColumnsExist, DriftColumnsNonStructural,
     DriftRenamePreservesCategory, and DriftNoTargetCollision, then fold the
@@ -795,7 +768,6 @@ def _validate_schema_drift(
         spec: The table's current (evolved) TableSpec.
         operation: The parsed schema_drift operation.
         op_index: The operation's 0-based position, for error messages.
-        sidecar: The source sidecar, for the enum_domains column check.
 
     Returns:
         The table's evolved TableSpec after this operation's drift.
@@ -811,11 +783,11 @@ def _validate_schema_drift(
     _check_columns_exist(spec, touched, op_index)
     columns_by_name = {col.name: col for col in spec.columns}
     for col_name in touched:
-        if not _is_drift_eligible(columns_by_name[col_name], spec, sidecar):
+        if not _is_drift_eligible(columns_by_name[col_name]):
             raise CorruptValidationError(
                 f"operation[{op_index}]: {col_name!r} is not a drift-eligible"
                 " payload column; schema_drift touches only non-reference"
-                " prop__ / elem__ columns and preserves C1-C5, C10, C12"
+                " prop__ / elem__ columns"
             )
     _check_rename_preserves_category(rename_to, op_index)
     evolved = _apply_drift_to_spec(spec, operation)
@@ -861,7 +833,7 @@ def validate_corrupt_config(config: "CorruptConfig", sidecar: "Sidecar") -> None
         if isinstance(operation, SchemaDrift):
             table_name = resolved_names[0]
             schema[table_name] = _validate_schema_drift(
-                schema[table_name], operation, op_index, sidecar
+                schema[table_name], operation, op_index
             )
             continue
         resolved_specs = [schema[name] for name in resolved_names]

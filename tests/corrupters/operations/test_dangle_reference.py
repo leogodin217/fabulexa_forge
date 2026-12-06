@@ -3,6 +3,17 @@
 from __future__ import annotations
 
 import random
+from typing import TYPE_CHECKING
+
+import pytest
+from _support.emit_rows import member_columns
+from _support.sidecar_builder import (
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    reference_columns,
+)
 
 from fabulexa_forge.config.models import (
     Amount,
@@ -20,117 +31,105 @@ from fabulexa_forge.corrupters.operations.dangle_reference import (
     DangleReferenceCorrupter,
 )
 from fabulexa_forge.corrupters.state import CorruptState
-from fabulexa_forge.reader.sidecar import Sidecar
 
-from .._helpers import (
-    FixedSampleRandom,
-    column_spec,
-    sidecar,
-    table_spec,
-    working_table,
-)
+from .._helpers import FixedSampleRandom, declared_sidecar, working_table
+
+if TYPE_CHECKING:
+    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 _FORK_PATH = "trunk"
 _SLICE_AT = 1_000
 _HANDLER = DangleReferenceCorrupter()
+_HOLDERS = "membership__clinic__capacity__holders"
 
-
-def _patient_spec() -> object:
-    return table_spec(
-        "records__patient",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec(
-                "prop__name", "VARCHAR", history_tracked=True, temporal_class="tracked"
-            ),
-            column_spec(
-                "prop__doctor_id",
-                "VARCHAR",
-                references="doctor",
-                history_tracked=True,
-                temporal_class="tracked",
-            ),
-            column_spec("ref_index__doctor_id", "BIGINT"),
-            column_spec("prop__untracked_doctor_id", "VARCHAR", references="doctor"),
-            column_spec("ref_index__untracked_doctor_id", "BIGINT"),
+_PATIENT = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        prop_column(
+            "prop__name", "VARCHAR", history_tracked=True, temporal_class="tracked"
         ),
-        record_kind="patient",
-    )
-
-
-def _doctor_spec() -> object:
-    return table_spec(
-        "records__doctor",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("record_index", "BIGINT"),
+        *reference_columns(
+            "doctor_id", "doctor", history_tracked=True, temporal_class="tracked"
         ),
-        record_kind="doctor",
-    )
-
-
-def _membership_spec() -> object:
-    return table_spec(
-        "membership__patient__visits",
-        "membership",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("joined_sim_time", "BIGINT"),
-            column_spec("join_index", "BIGINT"),
-            column_spec("member__doctor__kind", "VARCHAR"),
-            column_spec("member__doctor__id", "VARCHAR"),
+        *reference_columns(
+            "untracked_doctor_id",
+            "doctor",
+            history_tracked=False,
+            temporal_class="constant",
         ),
-        record_kind="patient",
-        property_="visits",
+    ),
+)
+
+_DOCTOR = TypeDecl(
+    name="doctor", role="dimension", origins=(OriginDecl("listed", "listed"),)
+)
+
+_NURSE = TypeDecl(
+    name="nurse", role="dimension", origins=(OriginDecl("listed", "listed"),)
+)
+
+_CLINIC = TypeDecl(
+    name="clinic",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={
+        "capacity__holders": member_columns("doctor", ("doctor", "nurse"))
+    },
+)
+
+_QUEUE = EngineKindDecl(
+    name="engine__queue", role="dimension", description="A wait line.", columns=()
+)
+
+
+@pytest.fixture(scope="module")
+def sc(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
+    """The declaration-backed sidecar: patient (a tracked and an untracked
+    doctor reference), doctor, nurse, and clinic (a capacity__holders
+    collection naming doctors or nurses) with its queue."""
+    return declared_sidecar(
+        tmp_path_factory.mktemp("dangle_reference_emit"),
+        types=(_PATIENT, _DOCTOR, _NURSE, _CLINIC),
+        lifecycles=(),
+        engine_kinds=(_QUEUE,),
+        extra=None,
+        slice_at=_SLICE_AT,
     )
 
 
-def _history_spec() -> object:
-    return table_spec(
-        "history",
-        "fixed",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("kind", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("property", "VARCHAR"),
-            column_spec("sim_time", "BIGINT"),
-            column_spec("value", "VARCHAR"),
-        ),
-    )
-
-
-def _sidecar() -> Sidecar:
-    return sidecar(
-        (_patient_spec(), _doctor_spec(), _membership_spec(), _history_spec())
-    )
+def _spec(sc: Sidecar, name: str) -> TableSpec:
+    return next(spec for spec in sc.tables() if spec.name == name)
 
 
 def _apply(
-    state: CorruptState, table: str, columns: list[str], count: int, seed: int = 1
+    sc: Sidecar,
+    state: CorruptState,
+    table: str,
+    columns: list[str],
+    count: int,
+    seed: int = 1,
 ) -> AppliedOperation:
     op = DangleReference(
         kind="dangle_reference",
         target=Target(table=table, columns=columns),
         amount=Amount(count=count),
     )
-    return _HANDLER.apply(
-        state, op, "rule#0", random.Random(seed), _FORK_PATH, _sidecar()
-    )
+    return _HANDLER.apply(state, op, "rule#0", random.Random(seed), _FORK_PATH, sc)
 
 
-def _impacts(state: CorruptState, applied: AppliedOperation) -> list[tuple[str, ...]]:
+def _impacts(
+    sc: Sidecar, state: CorruptState, applied: AppliedOperation
+) -> list[tuple[str, ...]]:
     """Each draft's resolved impact, in draft order."""
     scope = ResolutionScope(
         before=applied.before,
         state=state,
         drafts=applied.drafts,
-        sidecar=_sidecar(),
+        sidecar=sc,
         fork_path=_FORK_PATH,
         slice_at=_SLICE_AT,
     )
@@ -142,9 +141,9 @@ def _impacts(state: CorruptState, applied: AppliedOperation) -> list[tuple[str, 
 # ---------------------------------------------------------------------------
 
 
-def _membership_state(pre_existing_sentinel: bool = False) -> CorruptState:
+def _membership_state(sc: Sidecar, pre_existing_sentinel: bool = False) -> CorruptState:
     membership = working_table(
-        _membership_spec(),
+        _spec(sc, _HOLDERS),
         [
             {
                 "fork_path": _FORK_PATH,
@@ -167,36 +166,34 @@ def _membership_state(pre_existing_sentinel: bool = False) -> CorruptState:
                 "record_index": 1,
             }
         )
-    doctors = working_table(_doctor_spec(), doctor_rows)
+    doctors = working_table(_spec(sc, "records__doctor"), doctor_rows)
     return CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _HOLDERS: membership,
             "records__doctor": doctors,
         }
     )
 
 
-def test_membership_id_dangled_declares_c10_with_sentinel() -> None:
-    state = _membership_state()
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+def test_membership_id_dangled_declares_c10_with_sentinel(sc: Sidecar) -> None:
+    state = _membership_state(sc)
+    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
     assert outcome.units_selected == 1
     assert outcome.units_affected == 1
     draft = outcome.drafts[0]
     assert draft.defect_class == "dangling_reference"
-    assert _impacts(state, outcome) == [("C10",)]
-    mutated = state.tables["membership__patient__visits"].data
+    assert _impacts(sc, state, outcome) == [("C10",)]
+    mutated = state.tables[_HOLDERS].data
     assert mutated.column("member__doctor__id").to_pylist() == [
         f"{DANGLING_ID_PREFIX}0"
     ]
     assert mutated.column("member__doctor__kind").to_pylist() == ["doctor"]
 
 
-def test_sentinel_uses_smallest_absent_suffix() -> None:
-    state = _membership_state(pre_existing_sentinel=True)
-    _apply(state, "membership__patient__visits", ["member__doctor__id"], count=1)
-    mutated = state.tables["membership__patient__visits"].data
+def test_sentinel_uses_smallest_absent_suffix(sc: Sidecar) -> None:
+    state = _membership_state(sc, pre_existing_sentinel=True)
+    _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
+    mutated = state.tables[_HOLDERS].data
     assert mutated.column("member__doctor__id").to_pylist() == [
         f"{DANGLING_ID_PREFIX}1"
     ]
@@ -207,9 +204,9 @@ def test_sentinel_uses_smallest_absent_suffix() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_null_id_row_excluded_from_population() -> None:
+def test_null_id_row_excluded_from_population(sc: Sidecar) -> None:
     membership = working_table(
-        _membership_spec(),
+        _spec(sc, _HOLDERS),
         [
             {
                 "fork_path": _FORK_PATH,
@@ -222,26 +219,24 @@ def test_null_id_row_excluded_from_population() -> None:
         ],
     )
     doctors = working_table(
-        _doctor_spec(),
+        _spec(sc, "records__doctor"),
         [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _HOLDERS: membership,
             "records__doctor": doctors,
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
 
 
-def test_null_partner_kind_excludes_row_from_population() -> None:
+def test_null_partner_kind_excludes_row_from_population(sc: Sidecar) -> None:
     membership = working_table(
-        _membership_spec(),
+        _spec(sc, _HOLDERS),
         [
             {
                 "fork_path": _FORK_PATH,
@@ -254,25 +249,25 @@ def test_null_partner_kind_excludes_row_from_population() -> None:
         ],
     )
     doctors = working_table(
-        _doctor_spec(),
+        _spec(sc, "records__doctor"),
         [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _HOLDERS: membership,
             "records__doctor": doctors,
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.drafts == ()
 
 
-def test_absent_target_records_table_excludes_row_all_excluded_is_noop() -> None:
+def test_absent_target_records_table_excludes_row_all_excluded_is_noop(
+    sc: Sidecar,
+) -> None:
     membership = working_table(
-        _membership_spec(),
+        _spec(sc, _HOLDERS),
         [
             {
                 "fork_path": _FORK_PATH,
@@ -284,20 +279,16 @@ def test_absent_target_records_table_excludes_row_all_excluded_is_noop() -> None
             }
         ],
     )
-    state = CorruptState(tables={"membership__patient__visits": membership})
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    state = CorruptState(tables={_HOLDERS: membership})
+    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
 
 
-def test_units_selected_equals_units_affected() -> None:
-    state = _membership_state()
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+def test_units_selected_equals_units_affected(sc: Sidecar) -> None:
+    state = _membership_state(sc)
+    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
     assert outcome.units_selected == outcome.units_affected
 
 
@@ -306,13 +297,16 @@ def test_units_selected_equals_units_affected() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _patient_state_with_history(history_rows: list[dict[str, object]]) -> CorruptState:
+def _patient_state_with_history(
+    sc: Sidecar, history_rows: list[dict[str, object]]
+) -> CorruptState:
     patients = working_table(
-        _patient_spec(),
+        _spec(sc, "records__patient"),
         [
             {
                 "fork_path": _FORK_PATH,
                 "record_id": "p1",
+                "record_index": 0,
                 "prop__name": "Alice",
                 "prop__doctor_id": "d1",
                 "prop__untracked_doctor_id": "d1",
@@ -320,10 +314,10 @@ def _patient_state_with_history(history_rows: list[dict[str, object]]) -> Corrup
         ],
     )
     doctors = working_table(
-        _doctor_spec(),
+        _spec(sc, "records__doctor"),
         [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
-    history = working_table(_history_spec(), history_rows)
+    history = working_table(_spec(sc, "history"), history_rows)
     return CorruptState(
         tables={
             "records__patient": patients,
@@ -333,8 +327,9 @@ def _patient_state_with_history(history_rows: list[dict[str, object]]) -> Corrup
     )
 
 
-def test_tracked_prop_reference_with_series_declares_c6_and_c17() -> None:
+def test_tracked_prop_reference_with_series_declares_c6_and_c17(sc: Sidecar) -> None:
     state = _patient_state_with_history(
+        sc,
         [
             {
                 "fork_path": _FORK_PATH,
@@ -344,16 +339,18 @@ def test_tracked_prop_reference_with_series_declares_c6_and_c17() -> None:
                 "sim_time": 10,
                 "value": "d1",
             }
-        ]
+        ],
     )
-    outcome = _apply(state, "records__patient", ["prop__doctor_id"], count=1)
-    assert _impacts(state, outcome) == [("C6", "C17")]
+    outcome = _apply(sc, state, "records__patient", ["prop__doctor_id"], count=1)
+    assert _impacts(sc, state, outcome) == [("C6", "C17")]
 
 
-def test_untracked_prop_reference_declares_c17() -> None:
-    state = _patient_state_with_history([])
-    outcome = _apply(state, "records__patient", ["prop__untracked_doctor_id"], count=1)
-    assert _impacts(state, outcome) == [("C17",)]
+def test_untracked_prop_reference_declares_c17(sc: Sidecar) -> None:
+    state = _patient_state_with_history(sc, [])
+    outcome = _apply(
+        sc, state, "records__patient", ["prop__untracked_doctor_id"], count=1
+    )
+    assert _impacts(sc, state, outcome) == [("C17",)]
 
 
 # ---------------------------------------------------------------------------
@@ -362,9 +359,9 @@ def test_untracked_prop_reference_declares_c17() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_records_reference_prop_cell_codangles_ref_index_sibling() -> None:
-    state = _patient_state_with_history([])
-    outcome = _apply(state, "records__patient", ["prop__doctor_id"], count=1)
+def test_records_reference_prop_cell_codangles_ref_index_sibling(sc: Sidecar) -> None:
+    state = _patient_state_with_history(sc, [])
+    outcome = _apply(sc, state, "records__patient", ["prop__doctor_id"], count=1)
     assert outcome.units_affected == 1
     assert len(outcome.drafts) == 1
     assert outcome.drafts[0].location.column == "prop__doctor_id"
@@ -373,13 +370,16 @@ def test_records_reference_prop_cell_codangles_ref_index_sibling() -> None:
     assert mutated.column("ref_index__doctor_id").to_pylist() == [-1]
 
 
-def test_codangle_pair_shares_the_same_suffix_across_rows_of_the_same_kind() -> None:
+def test_codangle_pair_shares_the_same_suffix_across_rows_of_the_same_kind(
+    sc: Sidecar,
+) -> None:
     patients = working_table(
-        _patient_spec(),
+        _spec(sc, "records__patient"),
         [
             {
                 "fork_path": _FORK_PATH,
                 "record_id": "p1",
+                "record_index": 0,
                 "prop__name": "Alice",
                 "prop__doctor_id": "d1",
                 "prop__untracked_doctor_id": "d1",
@@ -387,6 +387,7 @@ def test_codangle_pair_shares_the_same_suffix_across_rows_of_the_same_kind() -> 
             {
                 "fork_path": _FORK_PATH,
                 "record_id": "p2",
+                "record_index": 1,
                 "prop__name": "Bob",
                 "prop__doctor_id": "d1",
                 "prop__untracked_doctor_id": "d1",
@@ -394,10 +395,10 @@ def test_codangle_pair_shares_the_same_suffix_across_rows_of_the_same_kind() -> 
         ],
     )
     doctors = working_table(
-        _doctor_spec(),
+        _spec(sc, "records__doctor"),
         [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
-    history = working_table(_history_spec(), [])
+    history = working_table(_spec(sc, "history"), [])
     state = CorruptState(
         tables={
             "records__patient": patients,
@@ -405,7 +406,7 @@ def test_codangle_pair_shares_the_same_suffix_across_rows_of_the_same_kind() -> 
             "history": history,
         }
     )
-    outcome = _apply(state, "records__patient", ["prop__doctor_id"], count=2)
+    outcome = _apply(sc, state, "records__patient", ["prop__doctor_id"], count=2)
     assert outcome.units_affected == 2
     mutated = state.tables["records__patient"].data
     assert mutated.column("prop__doctor_id").to_pylist() == [
@@ -415,15 +416,13 @@ def test_codangle_pair_shares_the_same_suffix_across_rows_of_the_same_kind() -> 
     assert mutated.column("ref_index__doctor_id").to_pylist() == [-1, -1]
 
 
-def test_membership_member_id_dangle_has_no_sibling_write() -> None:
+def test_membership_member_id_dangle_has_no_sibling_write(sc: Sidecar) -> None:
     """No `ref_index__` analog on membership reference pairs -- the write
     stays scoped to the id column, exactly as today."""
-    state = _membership_state()
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    state = _membership_state(sc)
+    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
     assert outcome.units_affected == 1
-    mutated = state.tables["membership__patient__visits"].data
+    mutated = state.tables[_HOLDERS].data
     assert mutated.column("member__doctor__id").to_pylist() == [
         f"{DANGLING_ID_PREFIX}0"
     ]
@@ -434,9 +433,9 @@ def test_membership_member_id_dangle_has_no_sibling_write() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mixed_kind_rows_dangle_against_different_records_tables() -> None:
+def test_mixed_kind_rows_dangle_against_different_records_tables(sc: Sidecar) -> None:
     membership = working_table(
-        _membership_spec(),
+        _spec(sc, _HOLDERS),
         [
             {
                 "fork_path": _FORK_PATH,
@@ -457,31 +456,23 @@ def test_mixed_kind_rows_dangle_against_different_records_tables() -> None:
         ],
     )
     doctors = working_table(
-        _doctor_spec(),
+        _spec(sc, "records__doctor"),
         [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
-    nurse_spec = table_spec(
-        "records__nurse",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-        ),
-        record_kind="nurse",
+    nurses = working_table(
+        _spec(sc, "records__nurse"),
+        [{"fork_path": _FORK_PATH, "record_id": "n1", "record_index": 0}],
     )
-    nurses = working_table(nurse_spec, [{"fork_path": _FORK_PATH, "record_id": "n1"}])
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _HOLDERS: membership,
             "records__doctor": doctors,
             "records__nurse": nurses,
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=2
-    )
+    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=2)
     assert outcome.units_selected == 2
-    mutated = state.tables["membership__patient__visits"].data
+    mutated = state.tables[_HOLDERS].data
     ids = mutated.column("member__doctor__id").to_pylist()
     assert set(ids) == {f"{DANGLING_ID_PREFIX}0"}
     kinds = mutated.column("member__doctor__kind").to_pylist()
@@ -493,26 +484,20 @@ def test_mixed_kind_rows_dangle_against_different_records_tables() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_only_target_table_entry_replaced() -> None:
-    state = _membership_state()
+def test_only_target_table_entry_replaced(sc: Sidecar) -> None:
+    state = _membership_state(sc)
     other = state.tables["records__doctor"]
-    _apply(state, "membership__patient__visits", ["member__doctor__id"], count=1)
+    _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
     assert state.tables["records__doctor"] is other
 
 
-def test_rerun_with_same_seed_is_identical() -> None:
-    state_a = _membership_state()
-    state_b = _membership_state()
-    outcome_a = _apply(
-        state_a, "membership__patient__visits", ["member__doctor__id"], count=1, seed=9
-    )
-    outcome_b = _apply(
-        state_b, "membership__patient__visits", ["member__doctor__id"], count=1, seed=9
-    )
+def test_rerun_with_same_seed_is_identical(sc: Sidecar) -> None:
+    state_a = _membership_state(sc)
+    state_b = _membership_state(sc)
+    outcome_a = _apply(sc, state_a, _HOLDERS, ["member__doctor__id"], count=1, seed=9)
+    outcome_b = _apply(sc, state_b, _HOLDERS, ["member__doctor__id"], count=1, seed=9)
     assert outcome_a.drafts == outcome_b.drafts
-    assert state_a.tables["membership__patient__visits"].data.equals(
-        state_b.tables["membership__patient__visits"].data
-    )
+    assert state_a.tables[_HOLDERS].data.equals(state_b.tables[_HOLDERS].data)
 
 
 # ---------------------------------------------------------------------------
@@ -520,14 +505,17 @@ def test_rerun_with_same_seed_is_identical() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_pooled_dangle_over_two_tables_per_table_exclusions_still_apply() -> None:
+def test_pooled_dangle_over_two_tables_per_table_exclusions_still_apply(
+    sc: Sidecar,
+) -> None:
     """Records prop-ref pool: one row eligible, one excluded (already-NULL id)."""
     patients = working_table(
-        _patient_spec(),
+        _spec(sc, "records__patient"),
         [
             {
                 "fork_path": _FORK_PATH,
                 "record_id": "p1",
+                "record_index": 0,
                 "prop__name": "Alice",
                 "prop__doctor_id": "d1",
                 "prop__untracked_doctor_id": None,
@@ -535,7 +523,7 @@ def test_pooled_dangle_over_two_tables_per_table_exclusions_still_apply() -> Non
         ],
     )
     membership = working_table(
-        _membership_spec(),
+        _spec(sc, _HOLDERS),
         [
             {
                 "fork_path": _FORK_PATH,
@@ -548,20 +536,20 @@ def test_pooled_dangle_over_two_tables_per_table_exclusions_still_apply() -> Non
         ],
     )
     doctors = working_table(
-        _doctor_spec(),
+        _spec(sc, "records__doctor"),
         [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
     state = CorruptState(
         tables={
             "records__patient": patients,
-            "membership__patient__visits": membership,
+            _HOLDERS: membership,
             "records__doctor": doctors,
         }
     )
     op = DangleReference(
         kind="dangle_reference",
         target=Target(
-            tables=["membership__patient__visits", "records__patient"],
+            tables=[_HOLDERS, "records__patient"],
             columns=[
                 "member__doctor__id",
                 "prop__doctor_id",
@@ -570,16 +558,14 @@ def test_pooled_dangle_over_two_tables_per_table_exclusions_still_apply() -> Non
         ),
         amount=Amount(rate=1.0),
     )
-    outcome = _HANDLER.apply(
-        state, op, "rule#0", random.Random(1), _FORK_PATH, _sidecar()
-    )
-    assert outcome.tables == ("membership__patient__visits", "records__patient")
+    outcome = _HANDLER.apply(state, op, "rule#0", random.Random(1), _FORK_PATH, sc)
+    assert outcome.tables == (_HOLDERS, "records__patient")
     # prop__untracked_doctor_id is already NULL on p1 -- excluded from the
     # population; the other two eligible cells (one per table) are dangled.
     assert outcome.units_selected == 2
     assert outcome.units_affected == 2
     by_table = {d.location.table for d in outcome.drafts}
-    assert by_table == {"membership__patient__visits", "records__patient"}
+    assert by_table == {_HOLDERS, "records__patient"}
 
 
 # ---------------------------------------------------------------------------
@@ -587,9 +573,11 @@ def test_pooled_dangle_over_two_tables_per_table_exclusions_still_apply() -> Non
 # ---------------------------------------------------------------------------
 
 
-def test_clustered_temporal_dangled_rows_within_width_of_drawn_center() -> None:
+def test_clustered_temporal_dangled_rows_within_width_of_drawn_center(
+    sc: Sidecar,
+) -> None:
     membership = working_table(
-        _membership_spec(),
+        _spec(sc, _HOLDERS),
         [
             {
                 "fork_path": _FORK_PATH,
@@ -626,20 +614,18 @@ def test_clustered_temporal_dangled_rows_within_width_of_drawn_center() -> None:
         ],
     )
     doctors = working_table(
-        _doctor_spec(),
+        _spec(sc, "records__doctor"),
         [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _HOLDERS: membership,
             "records__doctor": doctors,
         }
     )
     op = DangleReference(
         kind="dangle_reference",
-        target=Target(
-            table="membership__patient__visits", columns=["member__doctor__id"]
-        ),
+        target=Target(table=_HOLDERS, columns=["member__doctor__id"]),
         amount=Amount(count=2),
         placement=ClusteredTemporal(
             kind="clustered_temporal", column="joined_sim_time", clusters=1, width=5
@@ -649,7 +635,7 @@ def test_clustered_temporal_dangled_rows_within_width_of_drawn_center() -> None:
     # count (10, 12), so both are drawn regardless of the unit draw's own
     # random() values.
     rng = FixedSampleRandom([10], seed=4)
-    outcome = _HANDLER.apply(state, op, "rule#0", rng, _FORK_PATH, _sidecar())
+    outcome = _HANDLER.apply(state, op, "rule#0", rng, _FORK_PATH, sc)
     assert outcome.units_selected == 2
     located = {d.location.row.keys for d in outcome.drafts}
     assert located == {

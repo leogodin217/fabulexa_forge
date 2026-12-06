@@ -5,12 +5,16 @@ determinism, and the engine end-to-end)."""
 
 from __future__ import annotations
 
+import functools
 import random
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pyarrow as pa
 import pytest
+from _support.emit_rows import member_columns
+from _support.sidecar_builder import EngineKindDecl, OriginDecl, TypeDecl
 from reader._fixtures_build import build_membership_intervals
 
 from fabulexa_forge.config.models import (
@@ -44,13 +48,13 @@ from fabulexa_forge.corrupters.operations.schema_drift import SchemaDriftCorrupt
 from fabulexa_forge.corrupters.state import CorruptState
 from fabulexa_forge.errors import CorruptError
 from fabulexa_forge.reader import conformance, open_emit
-from fabulexa_forge.reader.sidecar import BranchEntry, Sidecar
+from fabulexa_forge.reader.sidecar import Sidecar
 
 from .._helpers import (
     CallOrderRandom,
     FixedSampleRandom,
     column_spec,
-    sidecar,
+    declared_sidecar,
     table_spec,
     working_table,
 )
@@ -58,28 +62,64 @@ from .._helpers import (
 if TYPE_CHECKING:
     from fabulexa_forge.corrupters.impact.drafts import AppliedOperation
     from fabulexa_forge.corrupters.manifest import DefectRecord
+    from fabulexa_forge.reader.sidecar import TableSpec
 
 _FORK_PATH = "trunk"
 _SLICE_AT = 100
+_ONCALL = "membership__actor__capacity__holders"
+_WARD = "membership__ward__capacity__holders"
+
+_HOLDER_ELEMENTS = (
+    {"name": "elem__tag", "type": "VARCHAR"},
+    *member_columns("doctor", ("doctor",)),
+)
+_ACTOR = TypeDecl(
+    name="actor",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={"capacity__holders": _HOLDER_ELEMENTS},
+)
+_WARD_TYPE = TypeDecl(
+    name="ward",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={"capacity__holders": _HOLDER_ELEMENTS},
+)
+_DOCTOR = TypeDecl(
+    name="doctor", role="dimension", origins=(OriginDecl("listed", "listed"),)
+)
+_QUEUE = EngineKindDecl(
+    name="engine__queue", role="dimension", description="A wait line.", columns=()
+)
 
 
-def _membership_spec() -> object:
-    return table_spec(
-        "membership__actor__oncall",
-        "membership",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("joined_sim_time", "BIGINT"),
-            column_spec("left_sim_time", "BIGINT"),
-            column_spec("join_index", "BIGINT"),
-            column_spec("elem__tag", "VARCHAR"),
-            column_spec("member__doctor__kind", "VARCHAR"),
-            column_spec("member__doctor__id", "VARCHAR"),
-        ),
-        record_kind="actor",
-        property_="oncall",
-    )
+@functools.cache
+def _handler_sidecar(*, slice_at: int = _SLICE_AT) -> Sidecar:
+    """The declaration-backed sidecar, its sole trunk branch sliced at
+    `slice_at`: actor and ward (each a unit-capacity type whose
+    `capacity__holders` collection carries an `elem__tag` and a doctor
+    member), doctor, and the capacities' queue."""
+    with tempfile.TemporaryDirectory() as dest:
+        return declared_sidecar(
+            Path(dest),
+            types=(_ACTOR, _WARD_TYPE, _DOCTOR),
+            lifecycles=(),
+            engine_kinds=(_QUEUE,),
+            extra=None,
+            slice_at=slice_at,
+        )
+
+
+def _table_spec(name: str) -> TableSpec:
+    return next(spec for spec in _handler_sidecar().tables() if spec.name == name)
+
+
+def _membership_spec() -> TableSpec:
+    return _table_spec(_ONCALL)
 
 
 def _row(
@@ -300,7 +340,7 @@ def test_fork_path_narrows_out_other_branches() -> None:
 
 def test_missing_structural_column_raises() -> None:
     spec = table_spec(
-        "membership__actor__oncall",
+        _ONCALL,
         "membership",
         (
             column_spec("fork_path", "VARCHAR"),
@@ -308,7 +348,7 @@ def test_missing_structural_column_raises() -> None:
             column_spec("left_sim_time", "BIGINT"),
         ),
         record_kind="actor",
-        property_="oncall",
+        property_="capacity__holders",
     )
     data = working_table(spec, [{"fork_path": "trunk", "record_id": "a1"}]).data
     with pytest.raises(CorruptError):
@@ -575,41 +615,15 @@ def test_fixture_is_c1_c12_conformant_and_yields_documented_populations(
 _HANDLER = DistortIntervalsCorrupter()
 
 
-def _ward_spec() -> object:
+def _ward_spec() -> TableSpec:
     """A second membership-category table (canonically sorts after
-    `membership__actor__oncall`) -- for the pooling test."""
-    return table_spec(
-        "membership__actor__ward",
-        "membership",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("joined_sim_time", "BIGINT"),
-            column_spec("left_sim_time", "BIGINT"),
-            column_spec("join_index", "BIGINT"),
-            column_spec("elem__tag", "VARCHAR"),
-            column_spec("member__doctor__kind", "VARCHAR"),
-            column_spec("member__doctor__id", "VARCHAR"),
-        ),
-        record_kind="actor",
-        property_="ward",
-    )
-
-
-def _handler_sidecar(*, slice_at: int = _SLICE_AT) -> Sidecar:
-    return sidecar(
-        (_membership_spec(),),
-        branches=(BranchEntry(fork_path=_FORK_PATH, parent=None, slice_at=slice_at),),
-    )
+    `_ONCALL`) -- for the pooling test."""
+    return _table_spec(_WARD)
 
 
 def _state(rows: list[dict[str, object]]) -> CorruptState:
     return CorruptState(
-        tables={
-            "membership__actor__oncall": working_table(
-                _membership_spec(), _with_join_index(rows)
-            )
-        }
+        tables={_ONCALL: working_table(_membership_spec(), _with_join_index(rows))}
     )
 
 
@@ -628,7 +642,7 @@ def _apply(
     amount = Amount(count=count) if count is not None else Amount(rate=rate)
     op = DistortIntervals(
         kind="distort_intervals",
-        target=Target(table="membership__actor__oncall", where=where),
+        target=Target(table=_ONCALL, where=where),
         amount=amount,
         placement=placement,
         mode=mode,
@@ -671,11 +685,7 @@ def test_overlap_rewrite_computes_midpoint_and_stays_c10_green() -> None:
     state = _state([_row("a1", 10, 20), _row("a1", 25, 35)])
     outcome = _apply(state, "overlap", count=1)
     assert outcome.units_affected == 1
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts == [30, 35]  # 25 + floor((35 - 25) / 2) == 30
     assert lefts[0] > 25  # A.left' overlaps B.joined
     assert lefts[0] >= 10  # A stays C10-green
@@ -694,11 +704,7 @@ def test_overlap_open_b_uses_slice_at_as_rewrite_boundary() -> None:
     state = _state([_row("a1", 10, 20), _row("a1", 96, None)])
     outcome = _apply(state, "overlap", count=1, slice_at=_SLICE_AT)
     assert outcome.units_affected == 1
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts[0] == 98  # 96 + floor((100 - 96) / 2) == 98
 
 
@@ -726,11 +732,7 @@ def test_overlap_no_mutation_selected_but_not_counted() -> None:
     assert outcome.units_selected == 1
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts == [22, 24]
 
 
@@ -762,11 +764,7 @@ def test_gap_rewrite_strict_shrink() -> None:
     state = _state([_row("a1", 10, 20)])
     outcome = _apply(state, "gap", count=1)
     assert outcome.units_affected == 1
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts == [15]  # 10 + floor((20 - 10) / 2) == 15
     assert 10 <= lefts[0] < 20
     (draft,) = outcome.drafts
@@ -789,7 +787,7 @@ def test_left_before_join_swaps_values_and_declares_c10() -> None:
     state = _state([_row("a1", 10, 15)])
     outcome = _apply(state, "left_before_join", count=1)
     assert outcome.units_affected == 1
-    data = state.tables["membership__actor__oncall"].data
+    data = state.tables[_ONCALL].data
     assert data.column("joined_sim_time").to_pylist() == [15]
     assert data.column("left_sim_time").to_pylist() == [10]
     (draft,) = outcome.drafts
@@ -810,7 +808,7 @@ def test_left_before_join_exactly_counted_rows_violate_ordering() -> None:
     state = _state([_row("a1", 10, 15), _row("b1", 20, 28)])
     outcome = _apply(state, "left_before_join", rate=1.0)
     assert outcome.units_affected == 2
-    data = state.tables["membership__actor__oncall"].data
+    data = state.tables[_ONCALL].data
     joined = data.column("joined_sim_time").to_pylist()
     left = data.column("left_sim_time").to_pylist()
     for j, left_value in zip(joined, left):
@@ -828,11 +826,7 @@ def test_simultaneous_overlap_pair_rewrite_uses_operation_start_boundaries() -> 
     state = _state([_row("a1", 10, 20), _row("a1", 25, 35), _row("a1", 40, 50)])
     outcome = _apply(state, "overlap", rate=1.0)
     assert outcome.units_affected == 2
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts[0] == 30  # R1.joined(25) + floor((R1.left(35) - 25) / 2)
     assert lefts[1] == 45  # R2.joined(40) + floor((R2.left(50) - 40) / 2)
 
@@ -844,10 +838,10 @@ def test_simultaneous_overlap_pair_rewrite_uses_operation_start_boundaries() -> 
 
 def test_interval_locality_only_timing_cells_of_counted_rows_change() -> None:
     state = _state([_row("a1", 10, 20, tag="keep"), _row("a1", 25, 35, tag="keep")])
-    original_spec = state.tables["membership__actor__oncall"].spec
+    original_spec = state.tables[_ONCALL].spec
     outcome = _apply(state, "overlap", count=1)
     assert outcome.units_affected == 1
-    table = state.tables["membership__actor__oncall"]
+    table = state.tables[_ONCALL]
     assert table.spec is original_spec
     assert table.data.num_rows == 2
     assert table.data.column("elem__tag").to_pylist() == ["keep", "keep"]
@@ -882,11 +876,7 @@ def test_placement_pair_weight_derives_from_earlier_row_a_not_b() -> None:
         rng=FixedSampleRandom([500], seed=1),
     )
     assert outcome.units_selected == 1
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts[0] == 605  # P's A rewritten: 600 + floor((610 - 600) / 2)
     assert lefts[2] == 10  # Q's A untouched
 
@@ -907,7 +897,7 @@ def test_placement_correlated_weight_matches_a_condition() -> None:
         state, "overlap", count=1, placement=placement, rng=random.Random(1)
     )
     assert outcome.units_selected == 1
-    data = state.tables["membership__actor__oncall"].data
+    data = state.tables[_ONCALL].data
     assert data.column("record_id").to_pylist()[0] == "x1"
 
 
@@ -929,11 +919,7 @@ def test_placement_entity_scoped_universe_uses_pair_a_record_ids() -> None:
         rng=FixedSampleRandom(["p1"], seed=1),
     )
     assert outcome.units_selected == 1
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts[0] != 20  # p1's A rewritten
     assert lefts[2] == 20  # q1's A untouched
 
@@ -971,18 +957,13 @@ def test_pooling_across_two_membership_tables_canonical_table_order() -> None:
     ward_spec = _ward_spec()
     state = CorruptState(
         tables={
-            "membership__actor__oncall": working_table(
+            _ONCALL: working_table(
                 _membership_spec(), _with_join_index([_row("a1", 10, 20)])
             ),
-            "membership__actor__ward": working_table(
-                ward_spec, _with_join_index([_row("b1", 10, 20)])
-            ),
+            _WARD: working_table(ward_spec, _with_join_index([_row("b1", 10, 20)])),
         }
     )
-    sc = sidecar(
-        (_membership_spec(), ward_spec),
-        branches=(BranchEntry(fork_path=_FORK_PATH, parent=None, slice_at=_SLICE_AT),),
-    )
+    sc = _handler_sidecar()
     op = DistortIntervals(
         kind="distort_intervals",
         target=Target(category="membership"),
@@ -992,12 +973,8 @@ def test_pooling_across_two_membership_tables_canonical_table_order() -> None:
     outcome = _HANDLER.apply(state, op, "rule#0", random.Random(1), _FORK_PATH, sc)
     assert outcome.units_selected == 2
     assert outcome.units_affected == 2
-    assert state.tables["membership__actor__oncall"].data.column(
-        "left_sim_time"
-    ).to_pylist() == [15]
-    assert state.tables["membership__actor__ward"].data.column(
-        "left_sim_time"
-    ).to_pylist() == [15]
+    assert state.tables[_ONCALL].data.column("left_sim_time").to_pylist() == [15]
+    assert state.tables[_WARD].data.column("left_sim_time").to_pylist() == [15]
 
 
 # ---------------------------------------------------------------------------
@@ -1009,7 +986,7 @@ def test_rng_order_placement_then_unit_draw_no_mode_draws() -> None:
     state = _state([_row("a1", 10, 20), _row("a1", 25, 35), _row("b1", 5, 15)])
     op = DistortIntervals(
         kind="distort_intervals",
-        target=Target(table="membership__actor__oncall"),
+        target=Target(table=_ONCALL),
         amount=Amount(count=1),
         placement=EntityScoped(kind="entity_scoped", entities=Amount(count=1)),
         mode="overlap",
@@ -1040,9 +1017,7 @@ def test_rerun_with_same_seed_is_identical() -> None:
     outcome_a = _apply(state_a, "overlap", rate=1.0, seed=9)
     outcome_b = _apply(state_b, "overlap", rate=1.0, seed=9)
     assert outcome_a.drafts == outcome_b.drafts
-    assert state_a.tables["membership__actor__oncall"].data.equals(
-        state_b.tables["membership__actor__oncall"].data
-    )
+    assert state_a.tables[_ONCALL].data.equals(state_b.tables[_ONCALL].data)
 
 
 # ---------------------------------------------------------------------------
@@ -1127,7 +1102,7 @@ def test_null_cells_then_overlap_reads_nulled_successor_at_slice_at() -> None:
     null_op = NullCells(
         kind="null_cells",
         target=Target(
-            table="membership__actor__oncall",
+            table=_ONCALL,
             where={"record_id": "a1", "joined_sim_time": "15"},
             columns=["left_sim_time"],
         ),
@@ -1136,11 +1111,7 @@ def test_null_cells_then_overlap_reads_nulled_successor_at_slice_at() -> None:
     NullCellsCorrupter().apply(
         state, null_op, "null_b", random.Random(1), _FORK_PATH, _handler_sidecar()
     )
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts == [10, None]  # B is now open
 
     # B alone no longer qualifies for gap (left_sim_time non-NULL required).
@@ -1150,11 +1121,7 @@ def test_null_cells_then_overlap_reads_nulled_successor_at_slice_at() -> None:
     # The (A, B) pair still qualifies for overlap -- B's boundary is slice_at.
     overlap_outcome = _apply(state, "overlap", rate=1.0)
     assert overlap_outcome.units_affected == 1
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts[0] == 57  # 15 + floor((100 - 15) / 2), B read at slice_at
     assert lefts[1] is None  # B itself untouched
 
@@ -1166,7 +1133,7 @@ def test_mutate_cells_then_overlap_regroups_by_evolved_element_value() -> None:
     mutate_op = MutateCells(
         kind="mutate_cells",
         target=Target(
-            table="membership__actor__oncall",
+            table=_ONCALL,
             where={"record_id": "a2", "joined_sim_time": "15"},
             columns=["elem__tag"],
         ),
@@ -1176,9 +1143,7 @@ def test_mutate_cells_then_overlap_regroups_by_evolved_element_value() -> None:
     MutateCellsCorrupter().apply(
         state, mutate_op, "drift_tag", random.Random(1), _FORK_PATH, _handler_sidecar()
     )
-    tags = (
-        state.tables["membership__actor__oncall"].data.column("elem__tag").to_pylist()
-    )
+    tags = state.tables[_ONCALL].data.column("elem__tag").to_pylist()
     assert tags == ["day", "dusk"]  # working values now differ -- distinct timelines
 
     outcome = _apply(state, "overlap", rate=1.0)
@@ -1194,7 +1159,7 @@ def test_delete_rows_then_overlap_pairs_the_flanking_survivors() -> None:
     delete_op = DeleteRows(
         kind="delete_rows",
         target=Target(
-            table="membership__actor__oncall",
+            table=_ONCALL,
             where={"record_id": "a3", "joined_sim_time": "25"},
         ),
         amount=Amount(count=1),
@@ -1207,17 +1172,13 @@ def test_delete_rows_then_overlap_pairs_the_flanking_survivors() -> None:
         _FORK_PATH,
         _handler_sidecar(),
     )
-    data = state.tables["membership__actor__oncall"].data
+    data = state.tables[_ONCALL].data
     assert data.num_rows == 2
     assert data.column("joined_sim_time").to_pylist() == [10, 40]
 
     outcome = _apply(state, "overlap", rate=1.0)
     assert outcome.units_affected == 1
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts == [45, 50]  # 40 + floor((50 - 40) / 2), the flanking survivors
 
 
@@ -1227,7 +1188,7 @@ def test_duplicate_rows_then_overlap_pairs_with_twin_no_special_case() -> None:
     state = _state([_row("a4", 10, 15)])
     duplicate_op = DuplicateRows(
         kind="duplicate_rows",
-        target=Target(table="membership__actor__oncall", where={"record_id": "a4"}),
+        target=Target(table=_ONCALL, where={"record_id": "a4"}),
         amount=Amount(count=1),
     )
     DuplicateRowsCorrupter().apply(
@@ -1238,17 +1199,13 @@ def test_duplicate_rows_then_overlap_pairs_with_twin_no_special_case() -> None:
         _FORK_PATH,
         _handler_sidecar(),
     )
-    data = state.tables["membership__actor__oncall"].data
+    data = state.tables[_ONCALL].data
     assert data.num_rows == 2
     assert data.column("left_sim_time").to_pylist() == [15, 15]
 
     outcome = _apply(state, "overlap", rate=1.0)
     assert outcome.units_affected == 1
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts == [12, 15]  # 10 + floor((15 - 10) / 2); the twin B untouched
 
 
@@ -1266,30 +1223,14 @@ def test_left_before_join_then_overlap_heals_inversion_as_a() -> None:
     assert invert_draft.defect_class == "inverted_interval"
     (invert_defect,) = _resolve(state, invert_outcome)
     assert invert_defect.impact == ("C10",)
-    joined = (
-        state.tables["membership__actor__oncall"]
-        .data.column("joined_sim_time")
-        .to_pylist()
-    )
-    left = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    joined = state.tables[_ONCALL].data.column("joined_sim_time").to_pylist()
+    left = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert (joined[0], left[0]) == (15, 10)  # inverted: left < joined
 
     overlap_outcome = _apply(state, "overlap", rate=1.0)
     assert overlap_outcome.units_affected == 1
-    joined = (
-        state.tables["membership__actor__oncall"]
-        .data.column("joined_sim_time")
-        .to_pylist()
-    )
-    left = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    joined = state.tables[_ONCALL].data.column("joined_sim_time").to_pylist()
+    left = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert left[0] == 25  # 20 + floor((30 - 20) / 2)
     assert left[0] >= joined[0]  # A's inversion is healed -- the earlier C10
     # declaration now over-approximates the (healed) working state.
@@ -1302,16 +1243,8 @@ def test_left_before_join_then_gap_and_left_before_join_exclude_inverted_row() -
     for later_mode in ("gap", "left_before_join"):
         state = _state([_row("a6", 10, 15)])
         _apply(state, "left_before_join", rate=1.0)
-        joined = (
-            state.tables["membership__actor__oncall"]
-            .data.column("joined_sim_time")
-            .to_pylist()
-        )
-        left = (
-            state.tables["membership__actor__oncall"]
-            .data.column("left_sim_time")
-            .to_pylist()
-        )
+        joined = state.tables[_ONCALL].data.column("joined_sim_time").to_pylist()
+        left = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
         assert (joined[0], left[0]) == (15, 10)
 
         outcome = _apply(state, later_mode, rate=1.0)
@@ -1325,20 +1258,12 @@ def test_two_distort_intervals_operations_compose_on_one_table() -> None:
     state = _state([_row("a7", 10, 20), _row("a7", 25, 35)])
     overlap_outcome = _apply(state, "overlap", rate=1.0)
     assert overlap_outcome.units_affected == 1
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     assert lefts == [30, 35]  # A rewritten against B's boundaries
 
     gap_outcome = _apply(state, "gap", rate=1.0, where={"joined_sim_time": "10"})
     assert gap_outcome.units_affected == 1
-    lefts = (
-        state.tables["membership__actor__oncall"]
-        .data.column("left_sim_time")
-        .to_pylist()
-    )
+    lefts = state.tables[_ONCALL].data.column("left_sim_time").to_pylist()
     # 10 + floor((30 - 10) / 2) == 20, resolved against the first op's
     # output (30) -- not 15, which floor((20 - 10) / 2) would give against
     # the operation-start left_sim_time (20).
@@ -1357,13 +1282,13 @@ def test_schema_drift_rename_then_timelines_group_on_evolved_schema() -> None:
     )
     rename_op = SchemaDrift(
         kind="schema_drift",
-        target=Target(table="membership__actor__oncall"),
+        target=Target(table=_ONCALL),
         rename_to={"elem__tag": "elem__renamed"},
     )
     SchemaDriftCorrupter().apply(
         state, rename_op, "rename_tag", random.Random(1), _FORK_PATH, _handler_sidecar()
     )
-    working = state.tables["membership__actor__oncall"]
+    working = state.tables[_ONCALL]
     assert "elem__renamed" in working.data.schema.names
     assert "elem__tag" not in working.data.schema.names
 

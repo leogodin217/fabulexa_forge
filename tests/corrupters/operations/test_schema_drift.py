@@ -69,6 +69,7 @@ def sidecar(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
         lifecycles=(),
         engine_kinds=(),
         extra=None,
+        slice_at=_SLICE_AT,
     )
 
 

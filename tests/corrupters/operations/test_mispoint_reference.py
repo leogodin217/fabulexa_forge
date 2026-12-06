@@ -3,10 +3,22 @@ Phase 1, plus the `created_after_reference` constraint, Phase 2)."""
 
 from __future__ import annotations
 
+import functools
 import random
+import tempfile
 from collections.abc import Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+from _support.emit_rows import member_columns
+from _support.sidecar_builder import (
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    reference_columns,
+)
 
 from fabulexa_forge.config.models import Amount, Correlated, MispointReference, Target
 from fabulexa_forge.corrupters.impact.drafts import (
@@ -31,13 +43,47 @@ from fabulexa_forge.corrupters.operations.mispoint_reference import (
 )
 from fabulexa_forge.corrupters.state import CorruptState
 from fabulexa_forge.errors import CorruptError
-from fabulexa_forge.reader.sidecar import BranchEntry, Sidecar
 
-from .._helpers import CallOrderRandom, column_spec, sidecar, table_spec, working_table
+from .._helpers import CallOrderRandom, declared_sidecar, working_table
+
+if TYPE_CHECKING:
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
 _FORK_PATH = "trunk"
 _SLICE_AT = 100
 _HANDLER = MispointReferenceCorrupter()
+_MEMBERSHIP = "membership__patient__capacity__holders"
+
+_PATIENT = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        prop_column(
+            "prop__name", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
+        *reference_columns(
+            "doctor_id", "doctor", history_tracked=True, temporal_class="tracked"
+        ),
+        *reference_columns(
+            "untracked_doctor_id",
+            "doctor",
+            history_tracked=False,
+            temporal_class="constant",
+        ),
+    ),
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={"capacity__holders": member_columns("doctor", ("doctor",))},
+)
+
+_DOCTOR = TypeDecl(
+    name="doctor", role="dimension", origins=(OriginDecl("listed", "listed"),)
+)
+
+_QUEUE = EngineKindDecl(
+    name="engine__queue", role="dimension", description="A wait line.", columns=()
+)
 
 
 class _FixedRandomValues(random.Random):
@@ -62,83 +108,44 @@ class _FixedRandomValues(random.Random):
 # ---------------------------------------------------------------------------
 
 
-def _patient_spec() -> object:
-    return table_spec(
-        "records__patient",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("last_mutation_sim_time", "BIGINT"),
-            column_spec(
-                "prop__name", "VARCHAR", history_tracked=True, temporal_class="tracked"
-            ),
-            column_spec(
-                "prop__doctor_id",
-                "VARCHAR",
-                references="doctor",
-                history_tracked=True,
-                temporal_class="tracked",
-            ),
-            column_spec("ref_index__doctor_id", "BIGINT"),
-            column_spec("prop__untracked_doctor_id", "VARCHAR", references="doctor"),
-            column_spec("ref_index__untracked_doctor_id", "BIGINT"),
-        ),
-        record_kind="patient",
-    )
+@functools.cache
+def _sidecar() -> Sidecar:
+    """The declared sidecar, its trunk sliced at `_SLICE_AT`: patient (a
+    tracked and an untracked doctor reference, and a capacity__holders
+    collection naming doctors), doctor, and the patient's queue."""
+    with tempfile.TemporaryDirectory() as dest:
+        return declared_sidecar(
+            Path(dest),
+            types=(_PATIENT, _DOCTOR),
+            lifecycles=(),
+            engine_kinds=(_QUEUE,),
+            extra=None,
+            slice_at=_SLICE_AT,
+        )
 
 
-def _doctor_spec() -> object:
-    return table_spec(
-        "records__doctor",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("record_index", "BIGINT"),
-            column_spec("created_sim_time", "BIGINT"),
-        ),
-        record_kind="doctor",
-    )
+def _spec(name: str) -> TableSpec:
+    return next(spec for spec in _sidecar().tables() if spec.name == name)
 
 
-def _membership_spec() -> object:
-    return table_spec(
-        "membership__patient__visits",
-        "membership",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("joined_sim_time", "BIGINT"),
-            column_spec("join_index", "BIGINT"),
-            column_spec("member__doctor__kind", "VARCHAR"),
-            column_spec("member__doctor__id", "VARCHAR"),
-        ),
-        record_kind="patient",
-        property_="visits",
-    )
+def _column(spec: TableSpec, name: str) -> ColumnSpec:
+    return next(col for col in spec.columns if col.name == name)
 
 
-def _history_spec() -> object:
-    return table_spec(
-        "history",
-        "fixed",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("kind", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("property", "VARCHAR"),
-            column_spec("sim_time", "BIGINT"),
-            column_spec("value", "VARCHAR"),
-        ),
-    )
+def _patient_spec() -> TableSpec:
+    return _spec("records__patient")
 
 
-def _sidecar(*, slice_at: int = _SLICE_AT) -> Sidecar:
-    return sidecar(
-        (_patient_spec(), _doctor_spec(), _membership_spec(), _history_spec()),
-        branches=(BranchEntry(fork_path=_FORK_PATH, parent=None, slice_at=slice_at),),
-    )
+def _doctor_spec() -> TableSpec:
+    return _spec("records__doctor")
+
+
+def _membership_spec() -> TableSpec:
+    return _spec(_MEMBERSHIP)
+
+
+def _history_spec() -> TableSpec:
+    return _spec("history")
 
 
 def _doctors(ids: Sequence[str]) -> object:
@@ -356,7 +363,10 @@ def test_write_anchor_membership_id_uses_joined_sim_time() -> None:
     state = CorruptState(tables={})
     row = _membership_row("p1", id_="d1", joined_sim_time=42)
     anchor = _write_anchor(
-        state, _membership_spec(), column_spec("member__doctor__id", "VARCHAR"), row
+        state,
+        _membership_spec(),
+        _column(_membership_spec(), "member__doctor__id"),
+        row,
     )
     assert anchor == 42
 
@@ -510,7 +520,7 @@ def test_write_anchor_membership_missing_joined_sim_time_raises_corrupt_error() 
     }
     with pytest.raises(CorruptError, match="joined_sim_time"):
         resolve_reference_write_anchor(
-            column_spec("member__doctor__id", "VARCHAR"), row, None
+            _column(_membership_spec(), "member__doctor__id"), row, None
         )
 
 
@@ -523,13 +533,11 @@ def test_null_id_row_excluded_from_population() -> None:
     membership = working_table(_membership_spec(), [_membership_row("p1", id_=None)])
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
@@ -541,23 +549,19 @@ def test_null_partner_kind_excludes_row_from_population() -> None:
     )
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.drafts == ()
 
 
 def test_absent_target_records_table_excludes_row_all_excluded_is_noop() -> None:
     membership = working_table(_membership_spec(), [_membership_row("p1", id_="d1")])
-    state = CorruptState(tables={"membership__patient__visits": membership})
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    state = CorruptState(tables={_MEMBERSHIP: membership})
+    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
@@ -569,13 +573,11 @@ def test_no_other_donor_excludes_row_new_filter() -> None:
     membership = working_table(_membership_spec(), [_membership_row("p1", id_="d1")])
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1"]),
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
@@ -595,13 +597,11 @@ def test_all_units_filtered_out_across_all_four_filters_is_noop() -> None:
     )
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1"]),
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=4
-    )
+    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=4)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
@@ -619,15 +619,13 @@ def test_slot_three_one_randrange_per_selected_unit_after_unit_draw() -> None:
     )
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1", "d2", "d3"]),
         }
     )
     op = MispointReference(
         kind="mispoint_reference",
-        target=Target(
-            table="membership__patient__visits", columns=["member__doctor__id"]
-        ),
+        target=Target(table=_MEMBERSHIP, columns=["member__doctor__id"]),
         amount=Amount(count=2),
     )
     rng = CallOrderRandom(seed=3)
@@ -651,12 +649,12 @@ def test_only_id_cell_rewritten_kind_partner_untouched() -> None:
     membership = working_table(_membership_spec(), [_membership_row("p1", id_="d1")])
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    _apply(state, "membership__patient__visits", ["member__doctor__id"], count=1)
-    mutated = state.tables["membership__patient__visits"].data
+    _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
+    mutated = state.tables[_MEMBERSHIP].data
     assert mutated.column("member__doctor__id").to_pylist() == ["d2"]
     assert mutated.column("member__doctor__kind").to_pylist() == ["doctor"]
 
@@ -665,21 +663,15 @@ def test_rewritten_id_resolves_in_working_target_table() -> None:
     membership = working_table(_membership_spec(), [_membership_row("p1", id_="d1")])
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1", "d2", "d3"]),
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
     donor_ids = set(
         state.tables["records__doctor"].data.column("record_id").to_pylist()
     )
-    rewritten = (
-        state.tables["membership__patient__visits"]
-        .data.column("member__doctor__id")[0]
-        .as_py()
-    )
+    rewritten = state.tables[_MEMBERSHIP].data.column("member__doctor__id")[0].as_py()
     assert rewritten in donor_ids
     assert outcome.units_affected == 1
 
@@ -743,15 +735,13 @@ def test_membership_member_id_mispoint_has_no_sibling_write() -> None:
     membership = working_table(_membership_spec(), [_membership_row("p1", id_="d1")])
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
     assert outcome.units_affected == 1
-    mutated = state.tables["membership__patient__visits"].data
+    mutated = state.tables[_MEMBERSHIP].data
     assert mutated.column("member__doctor__id").to_pylist() == ["d2"]
 
 
@@ -764,17 +754,15 @@ def test_two_selected_cells_may_draw_the_same_donor_not_shrunk_by_sibling() -> N
     )
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=2
-    )
+    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=2)
     assert outcome.units_selected == 2
     assert outcome.units_affected == 2
     assert len(outcome.drafts) == 2
-    mutated = state.tables["membership__patient__visits"].data
+    mutated = state.tables[_MEMBERSHIP].data
     assert mutated.column("member__doctor__id").to_pylist() == ["d2", "d2"]
 
 
@@ -869,13 +857,11 @@ def test_units_affected_equals_units_selected_equals_len_defects() -> None:
     membership = working_table(_membership_spec(), [_membership_row("p1", id_="d1")])
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
     assert outcome.units_selected == outcome.units_affected == len(outcome.drafts)
 
 
@@ -887,22 +873,16 @@ def test_rerun_with_same_seed_is_identical() -> None:
         )
         return CorruptState(
             tables={
-                "membership__patient__visits": membership,
+                _MEMBERSHIP: membership,
                 "records__doctor": _doctors(["d1", "d2", "d3"]),
             }
         )
 
     state_a, state_b = _state(), _state()
-    outcome_a = _apply(
-        state_a, "membership__patient__visits", ["member__doctor__id"], count=2, seed=9
-    )
-    outcome_b = _apply(
-        state_b, "membership__patient__visits", ["member__doctor__id"], count=2, seed=9
-    )
+    outcome_a = _apply(state_a, _MEMBERSHIP, ["member__doctor__id"], count=2, seed=9)
+    outcome_b = _apply(state_b, _MEMBERSHIP, ["member__doctor__id"], count=2, seed=9)
     assert outcome_a.drafts == outcome_b.drafts
-    assert state_a.tables["membership__patient__visits"].data.equals(
-        state_b.tables["membership__patient__visits"].data
-    )
+    assert state_a.tables[_MEMBERSHIP].data.equals(state_b.tables[_MEMBERSHIP].data)
 
 
 def test_correlated_placement_weights_the_draw() -> None:
@@ -915,6 +895,7 @@ def test_correlated_placement_weights_the_draw() -> None:
             {
                 "fork_path": _FORK_PATH,
                 "record_id": "p1",
+                "record_index": 0,
                 "prop__name": "OTHER",
                 "prop__doctor_id": "d1",
                 "prop__untracked_doctor_id": "d1",
@@ -922,6 +903,7 @@ def test_correlated_placement_weights_the_draw() -> None:
             {
                 "fork_path": _FORK_PATH,
                 "record_id": "p2",
+                "record_index": 1,
                 "prop__name": "MATCH",
                 "prop__doctor_id": "d1",
                 "prop__untracked_doctor_id": "d1",
@@ -966,14 +948,14 @@ def test_where_narrows_the_population() -> None:
     )
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
     op = MispointReference(
         kind="mispoint_reference",
         target=Target(
-            table="membership__patient__visits",
+            table=_MEMBERSHIP,
             columns=["member__doctor__id"],
             where={"record_id": "p1"},
         ),
@@ -985,7 +967,7 @@ def test_where_narrows_the_population() -> None:
     assert outcome.units_selected == 1
     row_keys = dict(outcome.drafts[0].location.row.keys)
     assert row_keys["record_id"] == "p1"
-    mutated = state.tables["membership__patient__visits"].data
+    mutated = state.tables[_MEMBERSHIP].data
     ids = dict(
         zip(
             mutated.column("record_id").to_pylist(),
@@ -1001,17 +983,15 @@ def test_membership_locator_is_cell_kind_row_ref_category_membership_excludes_me
     membership = working_table(_membership_spec(), [_membership_row("p1", id_="d1")])
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(
-        state, "membership__patient__visits", ["member__doctor__id"], count=1
-    )
+    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
     defect = outcome.drafts[0]
     assert defect.defect_class == "mispointed_reference"
     assert defect.location.kind == "cell"
-    assert defect.location.table == "membership__patient__visits"
+    assert defect.location.table == _MEMBERSHIP
     assert defect.location.column == "member__doctor__id"
     assert defect.location.row.category == "membership"
     key_names = {name for name, _ in defect.location.row.keys}
@@ -1031,15 +1011,13 @@ def test_constrained_empty_pool_filters_unit_noop() -> None:
     )
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors_with_created([("d1", 0), ("d2", 5)]),
         }
     )
     op = MispointReference(
         kind="mispoint_reference",
-        target=Target(
-            table="membership__patient__visits", columns=["member__doctor__id"]
-        ),
+        target=Target(table=_MEMBERSHIP, columns=["member__doctor__id"]),
         amount=Amount(count=1),
         constraint="created_after_reference",
     )
@@ -1061,15 +1039,13 @@ def test_constrained_membership_mispoint_declares_point_in_time_class_and_none()
     )
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors_with_created([("d1", 0), ("d2", 10)]),
         }
     )
     op = MispointReference(
         kind="mispoint_reference",
-        target=Target(
-            table="membership__patient__visits", columns=["member__doctor__id"]
-        ),
+        target=Target(table=_MEMBERSHIP, columns=["member__doctor__id"]),
         amount=Amount(count=1),
         constraint="created_after_reference",
     )
@@ -1080,11 +1056,7 @@ def test_constrained_membership_mispoint_declares_point_in_time_class_and_none()
     defect = outcome.drafts[0]
     assert defect.defect_class == "point_in_time_dangling_reference"
     assert _impacts(state, outcome) == [("none",)]
-    rewritten = (
-        state.tables["membership__patient__visits"]
-        .data.column("member__doctor__id")[0]
-        .as_py()
-    )
+    rewritten = state.tables[_MEMBERSHIP].data.column("member__doctor__id")[0].as_py()
     assert rewritten == "d2"
 
 
@@ -1152,15 +1124,13 @@ def test_constraint_does_not_change_slot_three_rng_order() -> None:
     )
     state = CorruptState(
         tables={
-            "membership__patient__visits": membership,
+            _MEMBERSHIP: membership,
             "records__doctor": _doctors_with_created([("d1", 0), ("d2", 5), ("d3", 5)]),
         }
     )
     op = MispointReference(
         kind="mispoint_reference",
-        target=Target(
-            table="membership__patient__visits", columns=["member__doctor__id"]
-        ),
+        target=Target(table=_MEMBERSHIP, columns=["member__doctor__id"]),
         amount=Amount(count=2),
         constraint="created_after_reference",
     )
@@ -1184,7 +1154,7 @@ def test_rerun_with_mixed_constrained_and_unconstrained_operations_is_identical(
         )
         state = CorruptState(
             tables={
-                "membership__patient__visits": membership,
+                _MEMBERSHIP: membership,
                 "records__doctor": _doctors_with_created(
                     [("d1", 0), ("d2", 5), ("d3", 8)]
                 ),
@@ -1193,7 +1163,7 @@ def test_rerun_with_mixed_constrained_and_unconstrained_operations_is_identical(
         op_unconstrained = MispointReference(
             kind="mispoint_reference",
             target=Target(
-                table="membership__patient__visits",
+                table=_MEMBERSHIP,
                 columns=["member__doctor__id"],
                 where={"record_id": "p1"},
             ),
@@ -1202,7 +1172,7 @@ def test_rerun_with_mixed_constrained_and_unconstrained_operations_is_identical(
         op_constrained = MispointReference(
             kind="mispoint_reference",
             target=Target(
-                table="membership__patient__visits",
+                table=_MEMBERSHIP,
                 columns=["member__doctor__id"],
                 where={"record_id": "p2"},
             ),
@@ -1220,6 +1190,4 @@ def test_rerun_with_mixed_constrained_and_unconstrained_operations_is_identical(
     state_a, defects_a = _run()
     state_b, defects_b = _run()
     assert defects_a == defects_b
-    assert state_a.tables["membership__patient__visits"].data.equals(
-        state_b.tables["membership__patient__visits"].data
-    )
+    assert state_a.tables[_MEMBERSHIP].data.equals(state_b.tables[_MEMBERSHIP].data)

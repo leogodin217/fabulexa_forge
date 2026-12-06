@@ -3,12 +3,15 @@ order, target.where evaluation, and draw_sample."""
 
 from __future__ import annotations
 
+import json
 import random
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import pyarrow as pa
 import pytest
+from _support.emit_rows import member_columns
+from _support.sidecar_builder import EngineKindDecl, OriginDecl, TypeDecl
 from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.config.models import (
@@ -40,7 +43,7 @@ from fabulexa_forge.errors import CorruptValidationError
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
-from ._helpers import column_spec, sidecar, table_spec, working_table
+from ._helpers import column_spec, declared_sidecar, table_spec, working_table
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -295,101 +298,152 @@ def test_draw_sample_indices_within_population(population_size: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _selector_sidecar() -> Sidecar:
-    tables: tuple[TableSpec, ...] = (
-        table_spec("history", "fixed", (column_spec("fork_path", "VARCHAR"),)),
-        table_spec(
-            "records__actor",
-            "records",
-            (column_spec("fork_path", "VARCHAR"), column_spec("record_id", "VARCHAR")),
-            record_kind="actor",
+_ACTOR = TypeDecl(
+    name="actor",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={
+        "capacity__holders": (
+            *member_columns("holder", ("doctor",)),
+            {"name": "elem__slot", "type": "VARCHAR"},
         ),
-        table_spec(
-            "records__doctor",
-            "records",
-            (column_spec("fork_path", "VARCHAR"), column_spec("record_id", "VARCHAR")),
-            record_kind="doctor",
-        ),
-        table_spec(
-            "membership__actor__appointments",
-            "membership",
-            (column_spec("fork_path", "VARCHAR"), column_spec("record_id", "VARCHAR")),
-            record_kind="actor",
-        ),
+    },
+)
+
+_DOCTOR = TypeDecl(
+    name="doctor",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+)
+
+_QUEUE = EngineKindDecl(
+    name="engine__queue",
+    role="dimension",
+    description="The actor's capacity queue",
+    columns=(),
+)
+"""The kind `records__actor.prop__capacity__queue` references."""
+
+_ACTOR_HOLDERS = "membership__actor__capacity__holders"
+_RECORDS_TABLES = ["records__actor", "records__doctor", "records__engine__queue"]
+
+
+def _selector_sidecar(dest: Path) -> Sidecar:
+    """`history`, the three records tables and the actor's engine-written
+    `capacity__holders` membership table."""
+    return declared_sidecar(
+        dest,
+        types=(_ACTOR, _DOCTOR),
+        lifecycles=(),
+        engine_kinds=(_QUEUE,),
+        extra=None,
+        slice_at=0,
     )
-    return sidecar(tables)
 
 
-def test_resolve_target_tables_table_selector_returns_one_element_list() -> None:
-    result = resolve_target_tables(Target(table="records__actor"), _selector_sidecar())
+def test_resolve_target_tables_table_selector_returns_one_element_list(
+    tmp_path: Path,
+) -> None:
+    result = resolve_target_tables(
+        Target(table="records__actor"), _selector_sidecar(tmp_path)
+    )
     assert result == ["records__actor"]
 
 
-def test_resolve_target_tables_unknown_table_raises_shipped_message() -> None:
+def test_resolve_target_tables_unknown_table_raises_shipped_message(
+    tmp_path: Path,
+) -> None:
     with pytest.raises(
         CorruptValidationError, match=r"table 'records__nope' is not in this emit"
     ):
-        resolve_target_tables(Target(table="records__nope"), _selector_sidecar())
+        resolve_target_tables(
+            Target(table="records__nope"), _selector_sidecar(tmp_path)
+        )
 
 
-def test_resolve_target_tables_tables_absent_entry_raises_naming_it() -> None:
+def test_resolve_target_tables_tables_absent_entry_raises_naming_it(
+    tmp_path: Path,
+) -> None:
     target = Target(tables=["records__actor", "records__nope"])
     with pytest.raises(CorruptValidationError, match=r"'records__nope'"):
-        resolve_target_tables(target, _selector_sidecar())
+        resolve_target_tables(target, _selector_sidecar(tmp_path))
 
 
-def test_resolve_target_tables_glob_case_mismatch_does_not_match() -> None:
+def test_resolve_target_tables_glob_case_mismatch_does_not_match(
+    tmp_path: Path,
+) -> None:
     with pytest.raises(CorruptValidationError):
-        resolve_target_tables(Target(glob="RECORDS__*"), _selector_sidecar())
+        resolve_target_tables(Target(glob="RECORDS__*"), _selector_sidecar(tmp_path))
 
 
-def test_resolve_target_tables_glob_matches_lexicographic_order() -> None:
-    result = resolve_target_tables(Target(glob="records__*"), _selector_sidecar())
-    assert result == ["records__actor", "records__doctor"]
+def test_resolve_target_tables_glob_matches_lexicographic_order(tmp_path: Path) -> None:
+    result = resolve_target_tables(
+        Target(glob="records__*"), _selector_sidecar(tmp_path)
+    )
+    assert result == _RECORDS_TABLES
 
 
-def test_resolve_target_tables_category_fixed() -> None:
-    result = resolve_target_tables(Target(category="fixed"), _selector_sidecar())
+def test_resolve_target_tables_category_fixed(tmp_path: Path) -> None:
+    result = resolve_target_tables(
+        Target(category="fixed"), _selector_sidecar(tmp_path)
+    )
     assert result == ["history"]
 
 
-def test_resolve_target_tables_category_records() -> None:
-    result = resolve_target_tables(Target(category="records"), _selector_sidecar())
-    assert result == ["records__actor", "records__doctor"]
+def test_resolve_target_tables_category_records(tmp_path: Path) -> None:
+    result = resolve_target_tables(
+        Target(category="records"), _selector_sidecar(tmp_path)
+    )
+    assert result == _RECORDS_TABLES
 
 
-def test_resolve_target_tables_category_membership() -> None:
-    result = resolve_target_tables(Target(category="membership"), _selector_sidecar())
-    assert result == ["membership__actor__appointments"]
+def test_resolve_target_tables_category_membership(tmp_path: Path) -> None:
+    result = resolve_target_tables(
+        Target(category="membership"), _selector_sidecar(tmp_path)
+    )
+    assert result == [_ACTOR_HOLDERS]
 
 
-def test_resolve_target_tables_record_kind_returns_records_and_membership() -> None:
-    result = resolve_target_tables(Target(record_kind="actor"), _selector_sidecar())
-    assert result == ["membership__actor__appointments", "records__actor"]
+def test_resolve_target_tables_record_kind_returns_records_and_membership(
+    tmp_path: Path,
+) -> None:
+    result = resolve_target_tables(
+        Target(record_kind="actor"), _selector_sidecar(tmp_path)
+    )
+    assert result == [_ACTOR_HOLDERS, "records__actor"]
 
 
-def test_resolve_target_tables_zero_match_glob_raises() -> None:
+def test_resolve_target_tables_zero_match_glob_raises(tmp_path: Path) -> None:
     with pytest.raises(CorruptValidationError):
-        resolve_target_tables(Target(glob="no_such__*"), _selector_sidecar())
+        resolve_target_tables(Target(glob="no_such__*"), _selector_sidecar(tmp_path))
 
 
-def test_resolve_target_tables_zero_match_category_raises() -> None:
-    narrow = sidecar(
-        (table_spec("history", "fixed", (column_spec("fork_path", "VARCHAR"),)),)
+def test_resolve_target_tables_zero_match_category_raises(tmp_path: Path) -> None:
+    narrow = declared_sidecar(
+        tmp_path, types=(), lifecycles=(), engine_kinds=(), extra=None, slice_at=0
     )
     with pytest.raises(CorruptValidationError):
         resolve_target_tables(Target(category="records"), narrow)
 
 
-def test_resolve_target_tables_zero_match_record_kind_raises() -> None:
+def test_resolve_target_tables_zero_match_record_kind_raises(tmp_path: Path) -> None:
     with pytest.raises(CorruptValidationError):
-        resolve_target_tables(Target(record_kind="no_such_kind"), _selector_sidecar())
+        resolve_target_tables(
+            Target(record_kind="no_such_kind"), _selector_sidecar(tmp_path)
+        )
 
 
-def test_resolve_target_tables_order_independent_of_sidecar_declaration_order() -> None:
-    reversed_sidecar = sidecar(tuple(reversed(_selector_sidecar().tables())))
+def test_resolve_target_tables_order_independent_of_sidecar_declaration_order(
+    tmp_path: Path,
+) -> None:
+    _selector_sidecar(tmp_path)
+    raw = json.loads((tmp_path / "base.json").read_text())
+    raw["tables"].reverse()
+    reversed_sidecar = Sidecar.from_raw(raw)
     result = resolve_target_tables(Target(category="records"), reversed_sidecar)
-    assert result == ["records__actor", "records__doctor"]
+    assert result == _RECORDS_TABLES
 
 
 @pytest.mark.parametrize(
@@ -798,10 +852,9 @@ def test_schema_drift_eligibility_excludes_identity_columns() -> None:
         ),
         record_kind="doctor",
     )
-    sc = sidecar((spec,))
     columns_by_name = {col.name: col for col in spec.columns}
     for name in _IDENTITY_COLUMN_NAMES:
-        assert _is_drift_eligible(columns_by_name[name], spec, sc) is False
+        assert _is_drift_eligible(columns_by_name[name]) is False
 
 
 def test_nullability_predicate_excludes_identity_columns() -> None:

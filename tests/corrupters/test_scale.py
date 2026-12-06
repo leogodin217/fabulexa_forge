@@ -30,8 +30,15 @@ from typing import TYPE_CHECKING
 
 import pyarrow as pa
 import pytest
-from _support.emit_rows import history_row, structural_row
-from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
+from _support.emit_rows import history_row, member_columns, structural_row
+from _support.sidecar_builder import (
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    reference_columns,
+    write_emit,
+)
 
 from fabulexa_forge.config.models import (
     Amount,
@@ -52,17 +59,17 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
 from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
-from fabulexa_forge.reader.sidecar import BranchEntry
+from fabulexa_forge.reader.sidecar import Sidecar
 
-from ._helpers import column_spec, sidecar, table_spec
+from ._helpers import declared_sidecar
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.impact.drafts import AppliedOperation
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
+    from fabulexa_forge.reader.sidecar import TableSpec
 
 RECORDS = 1_000
 """Records of the one tracked kind."""
@@ -226,7 +233,7 @@ ITEMS_PER_OWNER = 10
 
 _FORK_PATH = "trunk"
 _ITEMS = "records__item"
-_MEMBERSHIP = "membership__item__crew"
+_MEMBERSHIP = "membership__item__capacity__holders"
 _ONE = Amount(count=1)
 
 OPERATIONS: dict[str, CorruptOperation] = {
@@ -294,177 +301,163 @@ class World:
     sidecar: Sidecar
 
 
-def _working_table(
-    name: str,
-    category: str,
-    columns: Sequence[tuple[ColumnSpec, pa.Array]],
-    *,
-    record_kind: str | None = None,
-    property_: str | None = None,
-) -> WorkingTable:
-    """A WorkingTable whose spec and Arrow content are `columns`' pairs."""
-    spec = table_spec(
-        name,
-        category,
-        tuple(column for column, _ in columns),
-        record_kind=record_kind,
-        property_=property_,
-    )
-    data = pa.table({column.name: array for column, array in columns})
+_QUEUE = EngineKindDecl(
+    name="engine__queue",
+    role="dimension",
+    description="The wait line `item`'s unit capacity names.",
+    columns=(),
+)
+"""The engine kind `prop__capacity__queue` references; no records."""
+
+_OWNER = TypeDecl(
+    name="owner", role="dimension", origins=(OriginDecl("listed", "listed"),)
+)
+
+_ITEM = TypeDecl(
+    name="item",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        prop_column(
+            "prop__level", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
+        prop_column(
+            "prop__name", "VARCHAR", history_tracked=False, temporal_class="slice_only"
+        ),
+        *reference_columns(
+            "owner", "owner", history_tracked=False, temporal_class="slice_only"
+        ),
+    ),
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={
+        "capacity__holders": (
+            {"name": "elem__role", "type": "VARCHAR"},
+            *member_columns("owner", ("owner",)),
+        )
+    },
+)
+"""`item` declares unit capacity so its `capacity__holders` collection is the
+interval table `distort_intervals` targets; its capacity columns are NULL."""
+
+
+def _working_table(spec: TableSpec, arrays: Mapping[str, pa.Array]) -> WorkingTable:
+    """A WorkingTable over `spec` whose columns are `arrays`, in spec order;
+    `arrays` names exactly `spec`'s columns."""
+    assert set(arrays) == {column.name for column in spec.columns}, spec.name
+    data = pa.table({column.name: arrays[column.name] for column in spec.columns})
     return WorkingTable(spec=spec, data=data)
 
 
-def _records_table(
-    kind: str,
-    record_ids: list[str],
-    props: Sequence[tuple[ColumnSpec, pa.Array]],
-) -> WorkingTable:
-    """`records__<kind>`: every record active on the trunk, then `props`."""
+def _structural(record_ids: list[str]) -> dict[str, pa.Array]:
+    """The records structural columns: every record active on the trunk."""
     rows = len(record_ids)
-    structural = (
-        (column_spec("fork_path", "VARCHAR"), pa.array([_FORK_PATH] * rows)),
-        (column_spec("record_id", "VARCHAR"), pa.array(record_ids)),
-        (column_spec("created_sim_time", "BIGINT"), pa.array([1] * rows, pa.int64())),
-        (column_spec("active", "BOOLEAN"), pa.array([True] * rows)),
-        (column_spec("deactivated_at", "BIGINT"), pa.nulls(rows, pa.int64())),
-        (
-            column_spec("last_mutation_sim_time", "BIGINT"),
-            pa.array([SERIES_EVENTS] * rows, pa.int64()),
-        ),
-        (column_spec("record_index", "BIGINT"), pa.array(range(rows), pa.int64())),
-        (column_spec("origin", "VARCHAR"), pa.array(["listed"] * rows)),
-    )
-    return _working_table(
-        f"records__{kind}", "records", (*structural, *props), record_kind=kind
-    )
+    return {
+        "fork_path": pa.array([_FORK_PATH] * rows, pa.string()),
+        "record_id": pa.array(record_ids, pa.string()),
+        "created_sim_time": pa.array([1] * rows, pa.int64()),
+        "active": pa.array([True] * rows, pa.bool_()),
+        "deactivated_at": pa.nulls(rows, pa.int64()),
+        "last_mutation_sim_time": pa.array([SERIES_EVENTS] * rows, pa.int64()),
+        "record_index": pa.array(range(rows), pa.int64()),
+        "origin": pa.array(["listed"] * rows, pa.string()),
+        "origin_number": pa.nulls(rows, pa.int64()),
+    }
 
 
-def build_world(population: int) -> World:
+def build_world(population: int, dest: Path) -> World:
     """Build the working set whose target tables each hold `population` rows.
 
     `records__item` (`population` rows) carries a tracked `prop__level`, a
     `prop__name` and a `prop__owner` reference to `records__owner` (one owner
     per ITEMS_PER_OWNER items) with its `ref_index__owner` sibling. `history`
     (`population` rows) holds the `level` series of the first
-    `population // SERIES_EVENTS` items. `membership__item__crew` (`population`
-    rows) holds one timeline of INTERVALS_PER_TIMELINE closed intervals per
-    item of its first `population // INTERVALS_PER_TIMELINE`.
+    `population // SERIES_EVENTS` items. `membership__item__capacity__holders`
+    (`population` rows) holds one timeline of INTERVALS_PER_TIMELINE closed
+    intervals per item of its first `population // INTERVALS_PER_TIMELINE`.
 
     Args:
         population: Rows of each target table.
+        dest: An empty directory the declared sidecar's emit is written into.
 
     Returns:
-        The tables and a sidecar declaring them on one trunk branch.
+        The tables and a sidecar declaring them on one trunk branch whose
+        slice_at is SERIES_EVENTS.
     """
+    world_sidecar = declared_sidecar(
+        dest,
+        types=(_ITEM, _OWNER),
+        lifecycles=(),
+        engine_kinds=(_QUEUE,),
+        extra=None,
+        slice_at=SERIES_EVENTS,
+    )
     item_ids = [f"i{index:07d}" for index in range(population)]
     owner_ids = [f"o{index:07d}" for index in range(population // ITEMS_PER_OWNER)]
     owner_index = [index % len(owner_ids) for index in range(population)]
-    items = _records_table(
-        "item",
-        item_ids,
-        (
-            (
-                column_spec(
-                    "prop__level",
-                    "VARCHAR",
-                    history_tracked=True,
-                    temporal_class="tracked",
-                ),
-                pa.array([f"{item}-{SERIES_EVENTS}" for item in item_ids]),
-            ),
-            (
-                column_spec(
-                    "prop__name",
-                    "VARCHAR",
-                    history_tracked=False,
-                    temporal_class="slice_only",
-                ),
-                pa.array([f"name {item}" for item in item_ids]),
-            ),
-            (
-                column_spec(
-                    "prop__owner",
-                    "VARCHAR",
-                    references="owner",
-                    history_tracked=False,
-                    temporal_class="slice_only",
-                ),
-                pa.array([owner_ids[index] for index in owner_index]),
-            ),
-            (
-                column_spec("ref_index__owner", "BIGINT"),
-                pa.array(owner_index, pa.int64()),
-            ),
-        ),
-    )
-    owners = _records_table("owner", owner_ids, ())
     series_items = [item_ids[row // SERIES_EVENTS] for row in range(population)]
     ticks = [row % SERIES_EVENTS + 1 for row in range(population)]
-    history = _working_table(
-        "history",
-        "fixed",
-        (
-            (column_spec("fork_path", "VARCHAR"), pa.array([_FORK_PATH] * population)),
-            (column_spec("kind", "VARCHAR"), pa.array(["item"] * population)),
-            (column_spec("record_id", "VARCHAR"), pa.array(series_items)),
-            (column_spec("property", "VARCHAR"), pa.array(["level"] * population)),
-            (column_spec("sim_time", "BIGINT"), pa.array(ticks, pa.int64())),
-            (
-                column_spec("value", "VARCHAR"),
-                pa.array([f"{item}-{tick}" for item, tick in zip(series_items, ticks)]),
-            ),
-        ),
-    )
     timeline_items = [
         item_ids[row // INTERVALS_PER_TIMELINE] for row in range(population)
     ]
     joined = [
         10 * (2 * (row % INTERVALS_PER_TIMELINE) + 1) for row in range(population)
     ]
-    membership = _working_table(
-        _MEMBERSHIP,
-        "membership",
-        (
-            (column_spec("fork_path", "VARCHAR"), pa.array([_FORK_PATH] * population)),
-            (column_spec("record_id", "VARCHAR"), pa.array(timeline_items)),
-            (
-                column_spec("join_index", "BIGINT"),
-                pa.array(
-                    [row % INTERVALS_PER_TIMELINE for row in range(population)],
-                    pa.int64(),
-                ),
+    arrays: dict[str, Mapping[str, pa.Array]] = {
+        "history": {
+            "fork_path": pa.array([_FORK_PATH] * population, pa.string()),
+            "kind": pa.array(["item"] * population, pa.string()),
+            "record_id": pa.array(series_items, pa.string()),
+            "property": pa.array(["level"] * population, pa.string()),
+            "sim_time": pa.array(ticks, pa.int64()),
+            "value": pa.array(
+                [f"{item}-{tick}" for item, tick in zip(series_items, ticks)],
+                pa.string(),
             ),
-            (column_spec("joined_sim_time", "BIGINT"), pa.array(joined, pa.int64())),
-            (
-                column_spec("left_sim_time", "BIGINT"),
-                pa.array([tick + 10 for tick in joined], pa.int64()),
+        },
+        "records__engine__queue": _structural([]),
+        _ITEMS: {
+            **_structural(item_ids),
+            "prop__capacity__units": pa.nulls(population, pa.int64()),
+            "prop__capacity__allocated": pa.nulls(population, pa.int64()),
+            "prop__capacity__retiring": pa.nulls(population, pa.bool_()),
+            "prop__capacity__queue": pa.nulls(population, pa.string()),
+            "ref_index__capacity__queue": pa.nulls(population, pa.int64()),
+            "prop__level": pa.array(
+                [f"{item}-{SERIES_EVENTS}" for item in item_ids], pa.string()
             ),
-            (column_spec("elem__role", "VARCHAR"), pa.array(["crew"] * population)),
-            (
-                column_spec("member__owner__kind", "VARCHAR"),
-                pa.array(["owner"] * population),
+            "prop__name": pa.array([f"name {item}" for item in item_ids], pa.string()),
+            "prop__owner": pa.array(
+                [owner_ids[index] for index in owner_index], pa.string()
             ),
-            (
-                column_spec("member__owner__id", "VARCHAR"),
-                pa.array(
-                    [
-                        owner_ids[(row // INTERVALS_PER_TIMELINE) % len(owner_ids)]
-                        for row in range(population)
-                    ]
-                ),
+            "ref_index__owner": pa.array(owner_index, pa.int64()),
+        },
+        "records__owner": _structural(owner_ids),
+        _MEMBERSHIP: {
+            "fork_path": pa.array([_FORK_PATH] * population, pa.string()),
+            "record_id": pa.array(timeline_items, pa.string()),
+            "joined_sim_time": pa.array(joined, pa.int64()),
+            "left_sim_time": pa.array([tick + 10 for tick in joined], pa.int64()),
+            "join_index": pa.array(
+                [row % INTERVALS_PER_TIMELINE for row in range(population)],
+                pa.int64(),
             ),
-        ),
-        record_kind="item",
-        property_="crew",
-    )
-    tables = {table.spec.name: table for table in (items, owners, history, membership)}
-    trunk = BranchEntry(fork_path=_FORK_PATH, parent=None, slice_at=SERIES_EVENTS)
-    return World(
-        tables=tables,
-        sidecar=sidecar(
-            tuple(table.spec for table in tables.values()), branches=(trunk,)
-        ),
-    )
+            "elem__role": pa.array(["crew"] * population, pa.string()),
+            "member__owner__kind": pa.array(["owner"] * population, pa.string()),
+            "member__owner__id": pa.array(
+                [
+                    owner_ids[(row // INTERVALS_PER_TIMELINE) % len(owner_ids)]
+                    for row in range(population)
+                ],
+                pa.string(),
+            ),
+        },
+    }
+    tables = {
+        spec.name: _working_table(spec, arrays[spec.name])
+        for spec in world_sidecar.tables()
+    }
+    return World(tables=tables, sidecar=world_sidecar)
 
 
 def measure_peak(
@@ -516,15 +509,15 @@ def warm_up(worlds: Sequence[World], operation: CorruptOperation) -> int:
 
 
 @pytest.fixture(scope="module")
-def small_world() -> World:
+def small_world(tmp_path_factory: pytest.TempPathFactory) -> World:
     """The SMALL_POPULATION working set."""
-    return build_world(SMALL_POPULATION)
+    return build_world(SMALL_POPULATION, tmp_path_factory.mktemp("small_world"))
 
 
 @pytest.fixture(scope="module")
-def large_world() -> World:
+def large_world(tmp_path_factory: pytest.TempPathFactory) -> World:
     """The LARGE_POPULATION working set."""
-    return build_world(LARGE_POPULATION)
+    return build_world(LARGE_POPULATION, tmp_path_factory.mktemp("large_world"))
 
 
 @pytest.mark.parametrize(

@@ -68,6 +68,7 @@ def test_declared_sidecar_parses_the_declared_registries(tmp_path: Path) -> None
         lifecycles=(_HANDLING,),
         engine_kinds=(_QUEUE,),
         extra=None,
+        slice_at=0,
     )
 
     # Assert
@@ -89,6 +90,7 @@ def test_declared_sidecar_derives_empty_tables_with_declared_columns(
         lifecycles=(_HANDLING,),
         engine_kinds=(),
         extra=None,
+        slice_at=0,
     )
 
     # Assert
@@ -117,6 +119,7 @@ def test_declared_sidecar_carries_extra_blocks(tmp_path: Path) -> None:
             "pinned_ids": {"ticket": {"first": "t-1"}},
             "enum_domains": {"ticket": {"prop__priority": enum_options("hi", "lo")}},
         },
+        slice_at=0,
     )
 
     # Assert
@@ -136,8 +139,28 @@ def test_declared_sidecar_without_extra_has_no_pins_or_domains_beyond_derived(
         lifecycles=(),
         engine_kinds=(),
         extra=None,
+        slice_at=0,
     )
 
     # Assert
     assert sidecar.pinned_ids() == {}
     assert sidecar.enum_domains() == {}
+
+
+def test_declared_sidecar_writes_slice_at_into_its_trunk_branch(
+    tmp_path: Path,
+) -> None:
+    """`slice_at` becomes the sole trunk branch's declared `slice_at`."""
+    # Act
+    sidecar = declared_sidecar(
+        tmp_path,
+        types=(_TICKET,),
+        lifecycles=(_HANDLING,),
+        engine_kinds=(),
+        extra=None,
+        slice_at=42,
+    )
+
+    # Assert
+    (trunk,) = sidecar.branches()
+    assert (trunk.fork_path, trunk.parent, trunk.slice_at) == ("trunk", None, 42)

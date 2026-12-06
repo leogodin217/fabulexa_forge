@@ -199,6 +199,7 @@ def _sidecar(
         lifecycles=(),
         engine_kinds=(_WARD,),
         extra=None if pinned_ids is None else {"pinned_ids": pinned_ids},
+        slice_at=_SLICE_AT,
     )
 
 

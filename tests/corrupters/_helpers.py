@@ -15,9 +15,8 @@ from typing import TYPE_CHECKING, Iterable, Mapping, Sequence, TypeVar, cast
 import pyarrow as pa
 from _support.sidecar_builder import prop_column, write_emit
 
-from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.corrupters.state import WorkingTable
-from fabulexa_forge.reader.sidecar import BranchEntry, ColumnSpec, Sidecar, TableSpec
+from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -173,44 +172,6 @@ def working_table(
     return WorkingTable(spec=spec, data=data)
 
 
-def sidecar(
-    tables: tuple[TableSpec, ...],
-    *,
-    enum_domains: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None,
-    pinned_ids: Mapping[str, Mapping[str, str]] | None = None,
-    branches: tuple[BranchEntry, ...] = (),
-) -> Sidecar:
-    """Build a Sidecar directly from TableSpecs (no base.json round-trip).
-
-    Args:
-        tables: The tables this sidecar declares.
-        enum_domains: The closed-domain registry, for enum_domains discriminator
-            tests; empty when omitted.
-        pinned_ids: The pin surface {kind: {label: id}}, for C9 tests; empty
-            when omitted.
-        branches: The declared branches; empty when omitted (tests that never
-            resolve a branch's slice_at don't need one).
-
-    Returns:
-        A Sidecar exposing exactly `tables`, `branches`, `enum_domains`, and
-        `pinned_ids`.
-    """
-    return Sidecar(
-        raw={},
-        base_format_version=SUPPORTED_BASE_FORMAT_VERSION,
-        branches=branches,
-        tables=tables,
-        runtime=None,
-        pinned_ids=pinned_ids or {},
-        enum_domains=enum_domains or {},
-        types={},
-        lifecycles={},
-        engine_kinds={},
-        presentation_keys_raw=None,
-        row_census=None,
-    )
-
-
 def declared_sidecar(
     dest: Path,
     *,
@@ -218,6 +179,7 @@ def declared_sidecar(
     lifecycles: Sequence[LifecycleDecl],
     engine_kinds: Sequence[EngineKindDecl],
     extra: Mapping[str, object] | None,
+    slice_at: int,
 ) -> Sidecar:
     """A declaration-backed Sidecar: writes an emit with no rows through
     `_support.sidecar_builder.write_emit` into `dest` and parses its base.json with
@@ -230,6 +192,7 @@ def declared_sidecar(
         lifecycles: The declared lifecycles.
         engine_kinds: The engine kinds.
         extra: Further top-level blocks (pinned_ids, enum_domains), or None.
+        slice_at: The single trunk branch's `slice_at`.
 
     Returns:
         The parsed Sidecar.
@@ -240,6 +203,14 @@ def declared_sidecar(
         lifecycles=lifecycles,
         engine_kinds=engine_kinds,
         rows={},
+        branches=(
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": slice_at,
+                "replication": "",
+            },
+        ),
         extra=extra,
     )
     return Sidecar.from_raw(json.loads((dest / "base.json").read_text()))

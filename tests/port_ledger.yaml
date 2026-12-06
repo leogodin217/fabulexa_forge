@@ -172,9 +172,6 @@ corrupters:
   - "tests/corrupters/test_agreement.py::test_family_e_containment_holds[distort_left_before_join]"
   - "tests/corrupters/test_agreement.py::test_family_e_containment_holds[distort_mixed_three_modes]"
   - "tests/corrupters/test_agreement.py::test_family_e_containment_holds[distort_overlap_and_gap]"
-  - "tests/corrupters/test_validate_config.py::test_claim_35_drift_of_an_enum_domained_column_is_not_refused[kind_type-drop]"
-  - "tests/corrupters/test_validate_config.py::test_claim_35_drift_of_an_enum_domained_column_is_not_refused[kind_type-rename]"
-  - "tests/corrupters/test_validate_config.py::test_claim_35_drift_of_an_enum_domained_column_is_not_refused[kind_type-retype]"
 recipes:
   - "tests/recipes/test_corrupt_recipes.py::test_corrupt_recipe_agreement_set_equality[half-null-pair]"
   - "tests/recipes/test_corrupt_recipes.py::test_corrupt_recipe_agreement_set_equality[interval-overlap-and-gap]"

@@ -3,18 +3,30 @@ and the evolved-schema simulation across operations."""
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.emit_rows import member_columns
+from _support.sidecar_builder import (
+    Defect,
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
+    enum_options,
+    prop_column,
+    reference_columns,
+    write_emit,
+)
 from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.config.models import CorruptConfig
 from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.errors import CorruptValidationError
 from fabulexa_forge.reader.emit import open_emit
-from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
+from fabulexa_forge.reader.sidecar import Sidecar
 
-from ._helpers import column_spec, sidecar, table_spec
+from ._helpers import declared_sidecar
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -24,82 +36,106 @@ if TYPE_CHECKING:
 # Sidecar fixture
 # ---------------------------------------------------------------------------
 
+_WARD = "membership__patient__capacity__holders"
+"""The patient's engine-written membership collection."""
 
-def _records_patient() -> TableSpec:
-    return table_spec(
-        "records__patient",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("presentation_id", "VARCHAR"),
-            column_spec("created_sim_time", "BIGINT"),
-            column_spec("active", "BOOLEAN"),
-            column_spec("deactivated_at", "BIGINT"),
-            column_spec("last_mutation_sim_time", "BIGINT"),
-            column_spec("prop__name", "VARCHAR"),
-            column_spec("prop__age", "BIGINT"),
-            column_spec("prop__doctor_id", "VARCHAR", references="doctor"),
-            column_spec("prop__patient_type", "VARCHAR"),
-            column_spec("prop__weight_kg", "DOUBLE"),
-            column_spec("prop__legacy_score", "INTEGER"),
+
+def _tracked(name: str, duckdb_type: str) -> dict[str, object]:
+    return prop_column(
+        name, duckdb_type, history_tracked=True, temporal_class="tracked"
+    )
+
+
+_PATIENT = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    presentation_id_type="VARCHAR",
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    properties=(
+        _tracked("prop__name", "VARCHAR"),
+        _tracked("prop__age", "BIGINT"),
+        *reference_columns(
+            "doctor_id", "doctor", history_tracked=True, temporal_class="tracked"
         ),
-        record_kind="patient",
+        _tracked("prop__patient_type", "VARCHAR"),
+        _tracked("prop__weight_kg", "DOUBLE"),
+        _tracked("prop__legacy_score", "INTEGER"),
+    ),
+    element_columns={
+        "capacity__holders": (
+            {"name": "elem__slot", "type": "VARCHAR"},
+            {"name": "elem__weight", "type": "BIGINT"},
+            *member_columns("consultant", ("doctor",)),
+        )
+    },
+)
+
+_DOCTOR = TypeDecl(
+    name="doctor",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(_tracked("prop__specialty", "VARCHAR"),),
+)
+
+_QUEUE = EngineKindDecl(
+    name="engine__queue", role="dimension", description="A wait line.", columns=()
+)
+
+
+def _declared(dest: Path) -> Sidecar:
+    """The declared sidecar written into `dest`: patient (a doctor reference,
+    the enum-domained `prop__patient_type`, and a capacity__holders collection
+    naming doctors), doctor, and the patient's queue."""
+    return declared_sidecar(
+        dest,
+        types=(_PATIENT, _DOCTOR),
+        lifecycles=(),
+        engine_kinds=(_QUEUE,),
+        extra={
+            "enum_domains": {
+                "patient": {"patient_type": enum_options("adult", "minor")}
+            }
+        },
+        slice_at=0,
     )
 
 
-def _records_doctor() -> TableSpec:
-    return table_spec(
-        "records__doctor",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("prop__specialty", "VARCHAR"),
+@pytest.fixture(scope="module")
+def sc(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
+    """The module's declared sidecar."""
+    return _declared(tmp_path_factory.mktemp("validate_config_emit"))
+
+
+def _widget_without_record_id(dest: Path) -> Sidecar:
+    """A declared `widget` type (one `prop__val`) whose sidecar entry has had
+    `record_id` removed -- the one defect the entity_scoped rule refuses."""
+
+    def drop_record_id(raw: dict[str, object]) -> dict[str, object]:
+        tables = raw["tables"]
+        assert isinstance(tables, list)
+        for table in tables:
+            if table["name"] == "records__widget":
+                table["columns"] = [
+                    c for c in table["columns"] if c["name"] != "record_id"
+                ]
+        return raw
+
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="widget",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                properties=(_tracked("prop__val", "VARCHAR"),),
+            ),
         ),
-        record_kind="doctor",
+        rows={},
+        defect=Defect("records__widget lacks record_id", sidecar=drop_record_id),
     )
-
-
-def _membership_ward() -> TableSpec:
-    return table_spec(
-        "membership__patient__ward",
-        "membership",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("joined_sim_time", "BIGINT"),
-            column_spec("left_sim_time", "BIGINT"),
-            column_spec("elem__slot", "VARCHAR"),
-            column_spec("elem__weight", "BIGINT"),
-            column_spec("member__consultant__kind", "VARCHAR"),
-            column_spec("member__consultant__id", "VARCHAR"),
-        ),
-        record_kind="patient",
-        property_="ward",
-    )
-
-
-def _history() -> TableSpec:
-    return table_spec(
-        "history",
-        "fixed",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("kind", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("property", "VARCHAR"),
-            column_spec("sim_time", "BIGINT"),
-            column_spec("value", "VARCHAR"),
-        ),
-    )
-
-
-def _sidecar() -> Sidecar:
-    return sidecar(
-        (_records_patient(), _records_doctor(), _membership_ward(), _history()),
-        enum_domains={"patient": {"patient_type": ("adult", "minor")}},
-    )
+    return Sidecar.from_raw(json.loads((dest / "base.json").read_text()))
 
 
 # ---------------------------------------------------------------------------
@@ -323,30 +359,30 @@ def _config(*operations: dict[str, object]) -> CorruptConfig:
 # ---------------------------------------------------------------------------
 
 
-def test_table_exists_rejects_unknown_table() -> None:
+def test_table_exists_rejects_unknown_table(sc: Sidecar) -> None:
     config = _config(_null_cells("records__nope", ["prop__name"]))
     with pytest.raises(
         CorruptValidationError, match=r"operation\[0\].*not in this emit"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_column_entries_match_rejects_unknown_column() -> None:
+def test_column_entries_match_rejects_unknown_column(sc: Sidecar) -> None:
     config = _config(_null_cells("records__patient", ["prop__nope"]))
     with pytest.raises(
         CorruptValidationError, match=r"operation\[0\].*matches no eligible column"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_where_columns_exist_rejects_unknown_column() -> None:
+def test_where_columns_exist_rejects_unknown_column(sc: Sidecar) -> None:
     config = _config(
         _null_cells("records__patient", ["prop__name"], where={"prop__nope": "x"})
     )
     with pytest.raises(
         CorruptValidationError, match=r"operation\[0\].*where names unknown column"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
 # ---------------------------------------------------------------------------
@@ -354,7 +390,7 @@ def test_where_columns_exist_rejects_unknown_column() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_selector_resolves_rejects_tables_entry_absent_from_emit() -> None:
+def test_selector_resolves_rejects_tables_entry_absent_from_emit(sc: Sidecar) -> None:
     config = _config(
         _null_cells_target(
             {"tables": ["records__patient", "records__nope"]}, ["prop__name"]
@@ -364,18 +400,18 @@ def test_selector_resolves_rejects_tables_entry_absent_from_emit() -> None:
         CorruptValidationError,
         match=r"operation\[0\].*'records__nope'.*not in this emit",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_selector_resolves_rejects_zero_match_glob() -> None:
+def test_selector_resolves_rejects_zero_match_glob(sc: Sidecar) -> None:
     config = _config(_null_cells_target({"glob": "no_such__*"}, ["prop__name"]))
     with pytest.raises(
         CorruptValidationError, match=r"operation\[0\].*matches no table in this emit"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_selector_resolves_rejects_zero_match_record_kind() -> None:
+def test_selector_resolves_rejects_zero_match_record_kind(sc: Sidecar) -> None:
     config = _config(
         _null_cells_target({"record_kind": "no_such_kind"}, ["prop__name"])
     )
@@ -383,7 +419,7 @@ def test_selector_resolves_rejects_zero_match_record_kind() -> None:
         CorruptValidationError,
         match=r"operation\[0\].*matches no table in this emit",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
 # ---------------------------------------------------------------------------
@@ -391,22 +427,24 @@ def test_selector_resolves_rejects_zero_match_record_kind() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_column_entries_match_passes_when_entry_matches_in_one_of_several_tables() -> (
-    None
-):
+def test_column_entries_match_passes_when_entry_matches_in_one_of_several_tables(
+    sc: Sidecar,
+) -> None:
     """prop__name exists only on records__patient, not records__doctor; the
     category selector resolves both, and the entry still passes."""
     config = _config(_null_cells_target({"category": "records"}, ["prop__name"]))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_column_entries_match_rejects_when_entry_matches_in_no_resolved_table() -> None:
+def test_column_entries_match_rejects_when_entry_matches_in_no_resolved_table(
+    sc: Sidecar,
+) -> None:
     config = _config(_null_cells_target({"category": "records"}, ["prop__nonexistent"]))
     with pytest.raises(
         CorruptValidationError,
         match=r"operation\[0\].*'prop__nonexistent'.*matches no eligible column",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
 # ---------------------------------------------------------------------------
@@ -414,19 +452,21 @@ def test_column_entries_match_rejects_when_entry_matches_in_no_resolved_table() 
 # ---------------------------------------------------------------------------
 
 
-def test_where_columns_exist_generalized_passes_when_key_in_one_of_several_tables() -> (
-    None
-):
+def test_where_columns_exist_generalized_passes_when_key_in_one_of_several_tables(
+    sc: Sidecar,
+) -> None:
     """prop__specialty exists only on records__doctor, not records__patient."""
     config = _config(
         _null_cells_target(
             {"category": "records"}, ["prop__name"], where={"prop__specialty": "x"}
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_where_columns_exist_generalized_rejects_when_key_in_no_table() -> None:
+def test_where_columns_exist_generalized_rejects_when_key_in_no_table(
+    sc: Sidecar,
+) -> None:
     config = _config(
         _null_cells_target(
             {"category": "records"}, ["prop__name"], where={"prop__nope": "x"}
@@ -435,7 +475,7 @@ def test_where_columns_exist_generalized_rejects_when_key_in_no_table() -> None:
     with pytest.raises(
         CorruptValidationError, match=r"operation\[0\].*where names unknown column"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
 # ---------------------------------------------------------------------------
@@ -443,15 +483,15 @@ def test_where_columns_exist_generalized_rejects_when_key_in_no_table() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_nullable_columns_rejects_structural_column() -> None:
+def test_nullable_columns_rejects_structural_column(sc: Sidecar) -> None:
     config = _config(_null_cells("records__patient", ["record_id"]))
     with pytest.raises(CorruptValidationError, match=r"matches no eligible column"):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_nullable_columns_accepts_value_columns() -> None:
+def test_nullable_columns_accepts_value_columns(sc: Sidecar) -> None:
     config = _config(_null_cells("records__patient", ["prop__name", "deactivated_at"]))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -459,85 +499,91 @@ def test_nullable_columns_accepts_value_columns() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_reference_columns_rejects_non_reference_column() -> None:
+def test_reference_columns_rejects_non_reference_column(sc: Sidecar) -> None:
     config = _config(_dangle_reference("records__patient", ["prop__name"]))
     with pytest.raises(CorruptValidationError, match=r"matches no eligible column"):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_reference_columns_glob_excludes_non_reference_columns() -> None:
+def test_reference_columns_glob_excludes_non_reference_columns(sc: Sidecar) -> None:
     """A glob matching only existing-but-ineligible columns is still a dead entry."""
-    config = _config(_dangle_reference("membership__patient__ward", ["elem__*"]))
-    with pytest.raises(CorruptValidationError, match=r"matches no eligible column"):
-        validate_corrupt_config(config, _sidecar())
-
-
-def test_reference_columns_accepts_membership_member_id() -> None:
     config = _config(
-        _dangle_reference("membership__patient__ward", ["member__consultant__id"])
+        _dangle_reference("membership__patient__capacity__holders", ["elem__*"])
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    with pytest.raises(CorruptValidationError, match=r"matches no eligible column"):
+        validate_corrupt_config(config, sc)
 
 
-def test_column_entries_match_domain_is_reference_columns_for_dangle_reference() -> (
-    None
-):
+def test_reference_columns_accepts_membership_member_id(sc: Sidecar) -> None:
+    config = _config(
+        _dangle_reference(
+            "membership__patient__capacity__holders", ["member__consultant__id"]
+        )
+    )
+    validate_corrupt_config(config, sc)  # does not raise
+
+
+def test_column_entries_match_domain_is_reference_columns_for_dangle_reference(
+    sc: Sidecar,
+) -> None:
     """The match domain for dangle_reference is reference columns only, even
     when the selector resolves a whole category."""
     config = _config(
         _dangle_reference_target({"category": "membership"}, ["member__*"])
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_reference_columns_accepts_records_prop_reference_for_dangle_reference() -> (
-    None
-):
+def test_reference_columns_accepts_records_prop_reference_for_dangle_reference(
+    sc: Sidecar,
+) -> None:
     """A records prop__ column with references set is eligible for
     dangle_reference too -- the same ReferenceColumns branch
     mispoint_reference routes through."""
     config = _config(_dangle_reference("records__patient", ["prop__doctor_id"]))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_reference_columns_rejects_non_reference_column_for_mispoint_reference() -> (
-    None
-):
+def test_reference_columns_rejects_non_reference_column_for_mispoint_reference(
+    sc: Sidecar,
+) -> None:
     """The ReferenceColumns rule extends unchanged to mispoint_reference."""
     config = _config(_mispoint_reference("records__patient", ["prop__name"]))
     with pytest.raises(CorruptValidationError, match=r"matches no eligible column"):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_reference_columns_accepts_membership_member_id_for_mispoint_reference() -> (
-    None
-):
+def test_reference_columns_accepts_membership_member_id_for_mispoint_reference(
+    sc: Sidecar,
+) -> None:
     config = _config(
-        _mispoint_reference("membership__patient__ward", ["member__consultant__id"])
+        _mispoint_reference(
+            "membership__patient__capacity__holders", ["member__consultant__id"]
+        )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_reference_columns_accepts_records_prop_reference_for_mispoint_reference() -> (
-    None
-):
+def test_reference_columns_accepts_records_prop_reference_for_mispoint_reference(
+    sc: Sidecar,
+) -> None:
     """A records prop__ column with references set is eligible."""
     config = _config(_mispoint_reference("records__patient", ["prop__doctor_id"]))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_column_entries_match_domain_is_reference_columns_for_mispoint_reference() -> (
-    None
-):
+def test_column_entries_match_domain_is_reference_columns_for_mispoint_reference(
+    sc: Sidecar,
+) -> None:
     """A glob entry matches only reference-eligible columns, even when the
     selector resolves a whole category."""
     config = _config(
         _mispoint_reference_target({"category": "membership"}, ["member__*"])
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_mispoint_reference_where_extends_unchanged() -> None:
+def test_mispoint_reference_where_extends_unchanged(sc: Sidecar) -> None:
     """WhereColumnsExist extends unchanged over mispoint_reference."""
     config = _config(
         _mispoint_reference_target(
@@ -545,10 +591,10 @@ def test_mispoint_reference_where_extends_unchanged() -> None:
             ["prop__doctor_id"],
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_mispoint_reference_placement_extends_unchanged() -> None:
+def test_mispoint_reference_placement_extends_unchanged(sc: Sidecar) -> None:
     """PlacementColumnExists extends unchanged over mispoint_reference."""
     config = _config(
         _mispoint_reference_placement(
@@ -557,7 +603,7 @@ def test_mispoint_reference_placement_extends_unchanged() -> None:
             {"kind": "correlated", "column": "prop__age", "value": "10", "weight": 2.0},
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -565,28 +611,31 @@ def test_mispoint_reference_placement_extends_unchanged() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_drift_columns_non_structural_rejects_structural_prefix() -> None:
+def test_drift_columns_non_structural_rejects_structural_prefix(sc: Sidecar) -> None:
     config = _config(_schema_drift("records__patient", drop=["record_id"]))
     with pytest.raises(CorruptValidationError, match=r"not a drift-eligible payload"):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_drift_columns_non_structural_rejects_history_column() -> None:
+def test_drift_columns_non_structural_rejects_history_column(sc: Sidecar) -> None:
     config = _config(_schema_drift("history", drop=["value"]))
     with pytest.raises(CorruptValidationError, match=r"not a drift-eligible payload"):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_drift_columns_non_structural_rejects_reference_column() -> None:
+def test_drift_columns_non_structural_rejects_reference_column(sc: Sidecar) -> None:
     config = _config(_schema_drift("records__patient", drop=["prop__doctor_id"]))
     with pytest.raises(CorruptValidationError, match=r"not a drift-eligible payload"):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_drift_columns_non_structural_rejects_enum_domains_discriminator() -> None:
+def test_drift_columns_non_structural_accepts_enum_domained_kind_type_column(
+    sc: Sidecar,
+) -> None:
+    """Decision 17 removed the discriminator exclusion: dropping the
+    enum-domained `prop__patient_type` is a drift-eligible payload change."""
     config = _config(_schema_drift("records__patient", drop=["prop__patient_type"]))
-    with pytest.raises(CorruptValidationError, match=r"not a drift-eligible payload"):
-        validate_corrupt_config(config, _sidecar())
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 def _bed_world_sidecar(dest: Path) -> Sidecar:
@@ -611,7 +660,7 @@ def _bed_world_sidecar(dest: Path) -> Sidecar:
             _bed_world_sidecar, "records__patient", "prop__status", id="status"
         ),
         pytest.param(
-            lambda _dest: _sidecar(),
+            _declared,
             "records__patient",
             "prop__patient_type",
             id="kind_type",
@@ -641,11 +690,11 @@ def test_claim_35_drift_of_an_enum_domained_column_is_not_refused(
     validate_corrupt_config(_config(operation), enum_sidecar(tmp_path))
 
 
-def test_drift_columns_non_structural_accepts_payload_columns() -> None:
+def test_drift_columns_non_structural_accepts_payload_columns(sc: Sidecar) -> None:
     config = _config(
         _schema_drift("records__patient", rename_to={"prop__name": "prop__full_name"})
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -653,12 +702,14 @@ def test_drift_columns_non_structural_accepts_payload_columns() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_drift_rename_preserves_category_rejects_cross_category_rename() -> None:
+def test_drift_rename_preserves_category_rejects_cross_category_rename(
+    sc: Sidecar,
+) -> None:
     config = _config(
         _schema_drift("records__patient", rename_to={"prop__name": "elem__name"})
     )
     with pytest.raises(CorruptValidationError, match=r"changes .* column category"):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
 # ---------------------------------------------------------------------------
@@ -666,7 +717,9 @@ def test_drift_rename_preserves_category_rejects_cross_category_rename() -> None
 # ---------------------------------------------------------------------------
 
 
-def test_drift_no_target_collision_rejects_two_sources_sharing_a_target() -> None:
+def test_drift_no_target_collision_rejects_two_sources_sharing_a_target(
+    sc: Sidecar,
+) -> None:
     config = _config(
         _schema_drift(
             "records__patient",
@@ -676,20 +729,22 @@ def test_drift_no_target_collision_rejects_two_sources_sharing_a_target() -> Non
     with pytest.raises(
         CorruptValidationError, match=r"operation\[0\].*colliding column name"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_drift_no_target_collision_rejects_target_colliding_with_survivor() -> None:
+def test_drift_no_target_collision_rejects_target_colliding_with_survivor(
+    sc: Sidecar,
+) -> None:
     config = _config(
         _schema_drift("records__patient", rename_to={"prop__name": "prop__age"})
     )
     with pytest.raises(
         CorruptValidationError, match=r"operation\[0\].*colliding column name"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_drift_rename_onto_simultaneously_dropped_column_accepted() -> None:
+def test_drift_rename_onto_simultaneously_dropped_column_accepted(sc: Sidecar) -> None:
     """Atomic set semantics: the drop removes prop__age before the rename's
     target lands, so the evolved catalog carries no duplicate."""
     config = _config(
@@ -699,7 +754,7 @@ def test_drift_rename_onto_simultaneously_dropped_column_accepted() -> None:
             drop=["prop__age"],
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -707,23 +762,25 @@ def test_drift_rename_onto_simultaneously_dropped_column_accepted() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_jitter_columns_numeric_rejects_varchar_payload() -> None:
+def test_jitter_columns_numeric_rejects_varchar_payload(sc: Sidecar) -> None:
     config = _config(_duplicate_rows_jitter("records__patient", ["prop__name"]))
     with pytest.raises(CorruptValidationError, match=r"matches no eligible column"):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_jitter_columns_numeric_rejects_sim_time_column() -> None:
+def test_jitter_columns_numeric_rejects_sim_time_column(sc: Sidecar) -> None:
     config = _config(
-        _duplicate_rows_jitter("membership__patient__ward", ["left_sim_time"])
+        _duplicate_rows_jitter(
+            "membership__patient__capacity__holders", ["left_sim_time"]
+        )
     )
     with pytest.raises(CorruptValidationError, match=r"matches no eligible column"):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_jitter_columns_numeric_accepts_numeric_payload() -> None:
+def test_jitter_columns_numeric_accepts_numeric_payload(sc: Sidecar) -> None:
     config = _config(_duplicate_rows_jitter("records__patient", ["prop__age"]))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -767,7 +824,7 @@ def _mutate_cells_placement(
     }
 
 
-def test_mutable_columns_rejects_reference_prop_column() -> None:
+def test_mutable_columns_rejects_reference_prop_column(sc: Sidecar) -> None:
     """sentinel (any-type gate) still excludes prop__doctor_id: is_mutable_column
     requires references unset."""
     config = _config(
@@ -780,10 +837,10 @@ def test_mutable_columns_rejects_reference_prop_column() -> None:
             r"matches no sentinel-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_mutable_columns_case_rejects_bigint_column_type_gate() -> None:
+def test_mutable_columns_case_rejects_bigint_column_type_gate(sc: Sidecar) -> None:
     """prop__age is BIGINT; case's type gate is VARCHAR-only."""
     config = _config(_mutate_cells("records__patient", ["prop__age"], _CASE_MUTATION))
     with pytest.raises(
@@ -793,20 +850,22 @@ def test_mutable_columns_case_rejects_bigint_column_type_gate() -> None:
             r"matches no case-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_mutable_columns_accepts_history_value_for_varchar_gated_kind() -> None:
+def test_mutable_columns_accepts_history_value_for_varchar_gated_kind(
+    sc: Sidecar,
+) -> None:
     """history.value is VARCHAR: sentinel (any-type gate) admits it -- the
     fixed-category branch of MutableColumns."""
     config = _config(_mutate_cells("history", ["value"], _SENTINEL_MUTATION))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
     config_case = _config(_mutate_cells("history", ["value"], _CASE_MUTATION))
-    validate_corrupt_config(config_case, _sidecar())  # does not raise
+    validate_corrupt_config(config_case, sc)  # does not raise
 
 
-def test_mutable_columns_out_of_domain_rejects_history_value() -> None:
+def test_mutable_columns_out_of_domain_rejects_history_value(sc: Sidecar) -> None:
     """out_of_domain requires a records prop__<p> enum-domain pair; history.value
     is ineligible per the matrix regardless of its VARCHAR type."""
     config = _config(_mutate_cells("history", ["value"], _OUT_OF_DOMAIN_MUTATION))
@@ -817,13 +876,15 @@ def test_mutable_columns_out_of_domain_rejects_history_value() -> None:
             r"matches no out_of_domain-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
 @pytest.mark.parametrize(
     "column", ["sim_time", "property", "kind", "record_id", "fork_path"]
 )
-def test_mutable_columns_rejects_structural_history_columns(column: str) -> None:
+def test_mutable_columns_rejects_structural_history_columns(
+    column: str, sc: Sidecar
+) -> None:
     """Only history.value is name-class-eligible; every other structural
     history column stays ineligible even under sentinel's any-type gate."""
     config = _config(_mutate_cells("history", [column], _SENTINEL_MUTATION))
@@ -834,29 +895,33 @@ def test_mutable_columns_rejects_structural_history_columns(column: str) -> None
             r"matches no sentinel-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_mutable_columns_pattern_entry_matches_eligible_set() -> None:
+def test_mutable_columns_pattern_entry_matches_eligible_set(sc: Sidecar) -> None:
     config = _config(_mutate_cells("records__patient", ["prop__na*"], _CASE_MUTATION))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_mutable_columns_accepts_presentation_id() -> None:
+def test_mutable_columns_accepts_presentation_id(sc: Sidecar) -> None:
     config = _config(
         _mutate_cells("records__patient", ["presentation_id"], _SENTINEL_MUTATION)
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_mutable_columns_accepts_membership_elem() -> None:
+def test_mutable_columns_accepts_membership_elem(sc: Sidecar) -> None:
     config = _config(
-        _mutate_cells("membership__patient__ward", ["elem__slot"], _CASE_MUTATION)
+        _mutate_cells(
+            "membership__patient__capacity__holders", ["elem__slot"], _CASE_MUTATION
+        )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_mutable_columns_precision_drop_rejects_bigint_column_type_gate() -> None:
+def test_mutable_columns_precision_drop_rejects_bigint_column_type_gate(
+    sc: Sidecar,
+) -> None:
     """prop__age is BIGINT; precision_drop's type gate is DOUBLE-only."""
     config = _config(
         _mutate_cells("records__patient", ["prop__age"], _PRECISION_DROP_MUTATION)
@@ -868,22 +933,22 @@ def test_mutable_columns_precision_drop_rejects_bigint_column_type_gate() -> Non
             r"matches no precision_drop-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_mutable_columns_scale_accepts_bigint_and_double() -> None:
+def test_mutable_columns_scale_accepts_bigint_and_double(sc: Sidecar) -> None:
     config_bigint = _config(
         _mutate_cells("records__patient", ["prop__age"], _SCALE_MUTATION)
     )
-    validate_corrupt_config(config_bigint, _sidecar())  # does not raise
+    validate_corrupt_config(config_bigint, sc)  # does not raise
 
     config_double = _config(
         _mutate_cells("records__patient", ["prop__weight_kg"], _SCALE_MUTATION)
     )
-    validate_corrupt_config(config_double, _sidecar())  # does not raise
+    validate_corrupt_config(config_double, sc)  # does not raise
 
 
-def test_mutable_columns_scale_rejects_varchar_column_type_gate() -> None:
+def test_mutable_columns_scale_rejects_varchar_column_type_gate(sc: Sidecar) -> None:
     config = _config(_mutate_cells("records__patient", ["prop__name"], _SCALE_MUTATION))
     with pytest.raises(
         CorruptValidationError,
@@ -892,10 +957,12 @@ def test_mutable_columns_scale_rejects_varchar_column_type_gate() -> None:
             r"matches no scale-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_mutable_columns_deviant_integer_type_ineligible_for_typed_kinds() -> None:
+def test_mutable_columns_deviant_integer_type_ineligible_for_typed_kinds(
+    sc: Sidecar,
+) -> None:
     """prop__legacy_score is INTEGER (not BIGINT): a deviant type is a dead
     entry for every typed kind, never a silent skip."""
     config = _config(
@@ -908,22 +975,22 @@ def test_mutable_columns_deviant_integer_type_ineligible_for_typed_kinds() -> No
             r"matches no scale-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_mutable_columns_typo_accepts_varchar_and_bigint() -> None:
+def test_mutable_columns_typo_accepts_varchar_and_bigint(sc: Sidecar) -> None:
     config_varchar = _config(
         _mutate_cells("records__patient", ["prop__name"], _TYPO_MUTATION)
     )
-    validate_corrupt_config(config_varchar, _sidecar())  # does not raise
+    validate_corrupt_config(config_varchar, sc)  # does not raise
 
     config_bigint = _config(
         _mutate_cells("records__patient", ["prop__age"], _TYPO_MUTATION)
     )
-    validate_corrupt_config(config_bigint, _sidecar())  # does not raise
+    validate_corrupt_config(config_bigint, sc)  # does not raise
 
 
-def test_mutable_columns_typo_rejects_double_column_type_gate() -> None:
+def test_mutable_columns_typo_rejects_double_column_type_gate(sc: Sidecar) -> None:
     config = _config(
         _mutate_cells("records__patient", ["prop__weight_kg"], _TYPO_MUTATION)
     )
@@ -934,18 +1001,20 @@ def test_mutable_columns_typo_rejects_double_column_type_gate() -> None:
             r"matches no typo-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_mutable_columns_resample_accepts_any_type() -> None:
+def test_mutable_columns_resample_accepts_any_type(sc: Sidecar) -> None:
     for column in ("prop__name", "prop__age", "prop__weight_kg"):
         config = _config(
             _mutate_cells("records__patient", [column], _RESAMPLE_MUTATION)
         )
-        validate_corrupt_config(config, _sidecar())  # does not raise
+        validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_mutable_columns_out_of_domain_accepts_declared_enum_domain() -> None:
+def test_mutable_columns_out_of_domain_accepts_declared_enum_domain(
+    sc: Sidecar,
+) -> None:
     """prop__patient_type is VARCHAR and the sidecar declares
     enum_domains['patient']['patient_type']."""
     config = _config(
@@ -953,10 +1022,12 @@ def test_mutable_columns_out_of_domain_accepts_declared_enum_domain() -> None:
             "records__patient", ["prop__patient_type"], _OUT_OF_DOMAIN_MUTATION
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_mutable_columns_out_of_domain_rejects_varchar_without_enum_domain() -> None:
+def test_mutable_columns_out_of_domain_rejects_varchar_without_enum_domain(
+    sc: Sidecar,
+) -> None:
     """prop__name is VARCHAR but the sidecar declares no enum_domains entry
     for it: the enum-domain gate rejects it as a dead entry."""
     config = _config(
@@ -969,10 +1040,10 @@ def test_mutable_columns_out_of_domain_rejects_varchar_without_enum_domain() -> 
             r"matches no out_of_domain-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_mutable_columns_out_of_domain_rejects_presentation_id() -> None:
+def test_mutable_columns_out_of_domain_rejects_presentation_id(sc: Sidecar) -> None:
     config = _config(
         _mutate_cells("records__patient", ["presentation_id"], _OUT_OF_DOMAIN_MUTATION)
     )
@@ -983,13 +1054,15 @@ def test_mutable_columns_out_of_domain_rejects_presentation_id() -> None:
             r"matches no out_of_domain-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_mutable_columns_out_of_domain_rejects_membership_elem() -> None:
+def test_mutable_columns_out_of_domain_rejects_membership_elem(sc: Sidecar) -> None:
     config = _config(
         _mutate_cells(
-            "membership__patient__ward", ["elem__slot"], _OUT_OF_DOMAIN_MUTATION
+            "membership__patient__capacity__holders",
+            ["elem__slot"],
+            _OUT_OF_DOMAIN_MUTATION,
         )
     )
     with pytest.raises(
@@ -999,20 +1072,20 @@ def test_mutable_columns_out_of_domain_rejects_membership_elem() -> None:
             r"matches no out_of_domain-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_mutable_columns_retyped_column_moves_across_type_gates() -> None:
+def test_mutable_columns_retyped_column_moves_across_type_gates(sc: Sidecar) -> None:
     """An earlier schema_drift retype moves a column across mutate_cells type
     gates, exactly as it does for JitterColumnsNumeric."""
     config = _config(
         _schema_drift("records__patient", retype_to={"prop__age": "DOUBLE"}),
         _mutate_cells("records__patient", ["prop__age"], _PRECISION_DROP_MUTATION),
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_mutate_cells_placement_extends_unchanged_and_passes() -> None:
+def test_mutate_cells_placement_extends_unchanged_and_passes(sc: Sidecar) -> None:
     """PlacementColumnExists extends over mutate_cells unchanged."""
     config = _config(
         _mutate_cells_placement(
@@ -1022,10 +1095,12 @@ def test_mutate_cells_placement_extends_unchanged_and_passes() -> None:
             {"kind": "correlated", "column": "prop__age", "value": "10", "weight": 2.0},
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_mutate_cells_placement_extends_unchanged_and_rejects_missing_column() -> None:
+def test_mutate_cells_placement_extends_unchanged_and_rejects_missing_column(
+    sc: Sidecar,
+) -> None:
     config = _config(
         _mutate_cells_placement(
             {"table": "records__patient"},
@@ -1038,7 +1113,7 @@ def test_mutate_cells_placement_extends_unchanged_and_rejects_missing_column() -
         CorruptValidationError,
         match=r"operation\[0\].*placement column 'prop__nope'",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
 # ---------------------------------------------------------------------------
@@ -1057,7 +1132,7 @@ def _duplicate_rows_mutation(
     }
 
 
-def test_conflict_mutable_columns_rejects_history_only_target() -> None:
+def test_conflict_mutable_columns_rejects_history_only_target(sc: Sidecar) -> None:
     """history.value is deliberately excluded from conflict-eligible columns
     (design doc § Semantics, the mutation mode): a history-only target is a
     dead entry."""
@@ -1069,10 +1144,10 @@ def test_conflict_mutable_columns_rejects_history_only_target() -> None:
             r"matches no sentinel-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_conflict_mutable_columns_rejects_type_gated_mismatch() -> None:
+def test_conflict_mutable_columns_rejects_type_gated_mismatch(sc: Sidecar) -> None:
     """prop__age is BIGINT; case's type gate is VARCHAR-only."""
     config = _config(
         _duplicate_rows_mutation("records__patient", ["prop__age"], _CASE_MUTATION)
@@ -1084,10 +1159,12 @@ def test_conflict_mutable_columns_rejects_type_gated_mismatch() -> None:
             r"matches no case-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_conflict_mutable_columns_rejects_out_of_domain_without_enum_domain() -> None:
+def test_conflict_mutable_columns_rejects_out_of_domain_without_enum_domain(
+    sc: Sidecar,
+) -> None:
     """prop__name is VARCHAR but the sidecar declares no enum_domains entry
     for it: the enum-domain gate rejects it as a dead entry."""
     config = _config(
@@ -1102,16 +1179,16 @@ def test_conflict_mutable_columns_rejects_out_of_domain_without_enum_domain() ->
             r"matches no out_of_domain-eligible column"
         ),
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_conflict_mutable_columns_accepts_membership_elem() -> None:
+def test_conflict_mutable_columns_accepts_membership_elem(sc: Sidecar) -> None:
     config = _config(
         _duplicate_rows_mutation(
-            "membership__patient__ward", ["elem__slot"], _CASE_MUTATION
+            "membership__patient__capacity__holders", ["elem__slot"], _CASE_MUTATION
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -1119,7 +1196,7 @@ def test_conflict_mutable_columns_accepts_membership_elem() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_evolved_schema_rename_hides_old_name_exposes_new_name() -> None:
+def test_evolved_schema_rename_hides_old_name_exposes_new_name(sc: Sidecar) -> None:
     old_name_config = _config(
         _schema_drift("records__patient", rename_to={"prop__name": "prop__full_name"}),
         _null_cells("records__patient", ["prop__name"]),
@@ -1127,16 +1204,16 @@ def test_evolved_schema_rename_hides_old_name_exposes_new_name() -> None:
     with pytest.raises(
         CorruptValidationError, match=r"operation\[1\].*matches no eligible column"
     ):
-        validate_corrupt_config(old_name_config, _sidecar())
+        validate_corrupt_config(old_name_config, sc)
 
     new_name_config = _config(
         _schema_drift("records__patient", rename_to={"prop__name": "prop__full_name"}),
         _null_cells("records__patient", ["prop__full_name"]),
     )
-    validate_corrupt_config(new_name_config, _sidecar())  # does not raise
+    validate_corrupt_config(new_name_config, sc)  # does not raise
 
 
-def test_evolved_schema_drop_hides_dropped_column() -> None:
+def test_evolved_schema_drop_hides_dropped_column(sc: Sidecar) -> None:
     config = _config(
         _schema_drift("records__patient", drop=["prop__name"]),
         _null_cells("records__patient", ["prop__name"]),
@@ -1144,10 +1221,10 @@ def test_evolved_schema_drop_hides_dropped_column() -> None:
     with pytest.raises(
         CorruptValidationError, match=r"operation\[1\].*matches no eligible column"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_evolved_schema_retype_changes_jitter_eligibility() -> None:
+def test_evolved_schema_retype_changes_jitter_eligibility(sc: Sidecar) -> None:
     config = _config(
         _schema_drift("records__patient", retype_to={"prop__age": "VARCHAR"}),
         _duplicate_rows_jitter("records__patient", ["prop__age"]),
@@ -1156,10 +1233,12 @@ def test_evolved_schema_retype_changes_jitter_eligibility() -> None:
         CorruptValidationError,
         match=r"operation\[1\].*matches no eligible column",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_evolved_schema_pattern_no_longer_matches_renamed_away_column() -> None:
+def test_evolved_schema_pattern_no_longer_matches_renamed_away_column(
+    sc: Sidecar,
+) -> None:
     """A columns pattern loses its match when an earlier schema_drift renames
     the matching column away."""
     config = _config(
@@ -1169,20 +1248,22 @@ def test_evolved_schema_pattern_no_longer_matches_renamed_away_column() -> None:
     with pytest.raises(
         CorruptValidationError, match=r"operation\[1\].*matches no eligible column"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_evolved_schema_pattern_matches_column_renamed_into_range() -> None:
+def test_evolved_schema_pattern_matches_column_renamed_into_range(sc: Sidecar) -> None:
     """A columns pattern gains a match when an earlier schema_drift renames a
     column into its range."""
     config = _config(
         _schema_drift("records__patient", rename_to={"prop__age": "prop__full_name"}),
         _null_cells_target({"table": "records__patient"}, ["prop__full*"]),
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_evolved_schema_two_drifts_on_same_table_fold_in_operation_order() -> None:
+def test_evolved_schema_two_drifts_on_same_table_fold_in_operation_order(
+    sc: Sidecar,
+) -> None:
     """A rename then a later retype (addressed by the *new* name) fold in
     operation order: the retype moves the renamed column out of the jitter
     type gate, so a following jitter target on that name is a dead entry."""
@@ -1194,10 +1275,12 @@ def test_evolved_schema_two_drifts_on_same_table_fold_in_operation_order() -> No
     with pytest.raises(
         CorruptValidationError, match=r"operation\[2\].*matches no eligible column"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_evolved_schema_second_drift_must_address_first_drifts_new_name() -> None:
+def test_evolved_schema_second_drift_must_address_first_drifts_new_name(
+    sc: Sidecar,
+) -> None:
     """A second schema_drift on the same table still naming the pre-rename
     column fails ColumnsExist -- the old name no longer exists in the schema
     as of that position."""
@@ -1206,10 +1289,10 @@ def test_evolved_schema_second_drift_must_address_first_drifts_new_name() -> Non
         _schema_drift("records__patient", retype_to={"prop__age": "VARCHAR"}),
     )
     with pytest.raises(CorruptValidationError, match=r"operation\[1\].*has no column"):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_evolved_schema_rename_then_rename_chains() -> None:
+def test_evolved_schema_rename_then_rename_chains(sc: Sidecar) -> None:
     """Two renames chain: the second addresses the first's target, and a
     following operation sees only the final name."""
     config = _config(
@@ -1217,7 +1300,7 @@ def test_evolved_schema_rename_then_rename_chains() -> None:
         _schema_drift("records__patient", rename_to={"prop__nm": "prop__name_v2"}),
         _null_cells("records__patient", ["prop__name_v2"]),
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
     intermediate_name_config = _config(
         _schema_drift("records__patient", rename_to={"prop__name": "prop__nm"}),
@@ -1227,7 +1310,7 @@ def test_evolved_schema_rename_then_rename_chains() -> None:
     with pytest.raises(
         CorruptValidationError, match=r"operation\[2\].*matches no eligible column"
     ):
-        validate_corrupt_config(intermediate_name_config, _sidecar())
+        validate_corrupt_config(intermediate_name_config, sc)
 
 
 # ---------------------------------------------------------------------------
@@ -1235,33 +1318,29 @@ def test_evolved_schema_rename_then_rename_chains() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _placement_sidecar_bigint_mismatch() -> Sidecar:
-    table_a = table_spec(
-        "records__sensor_a",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("ts", "BIGINT"),
-            column_spec("prop__val", "VARCHAR"),
-        ),
-        record_kind="sensor_a",
+def _sensor(name: str, ts_type: str) -> TypeDecl:
+    return TypeDecl(
+        name=name,
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(_tracked("prop__ts", ts_type), _tracked("prop__val", "VARCHAR")),
     )
-    table_b = table_spec(
-        "records__sensor_b",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("ts", "VARCHAR"),
-            column_spec("prop__val", "VARCHAR"),
-        ),
-        record_kind="sensor_b",
-    )
-    return sidecar((table_a, table_b))
 
 
-def test_placement_column_exists_passes_when_in_one_of_several_tables() -> None:
+def _placement_sidecar_bigint_mismatch(dest: Path) -> Sidecar:
+    return declared_sidecar(
+        dest,
+        types=(_sensor("sensor_a", "BIGINT"), _sensor("sensor_b", "VARCHAR")),
+        lifecycles=(),
+        engine_kinds=(),
+        extra=None,
+        slice_at=0,
+    )
+
+
+def test_placement_column_exists_passes_when_in_one_of_several_tables(
+    sc: Sidecar,
+) -> None:
     """prop__age exists only on records__patient, not records__doctor; the
     category selector resolves both, and the placement column still passes."""
     config = _config(
@@ -1271,10 +1350,10 @@ def test_placement_column_exists_passes_when_in_one_of_several_tables() -> None:
             {"kind": "correlated", "column": "prop__age", "value": "10", "weight": 2.0},
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_placement_column_exists_rejects_when_in_no_resolved_table() -> None:
+def test_placement_column_exists_rejects_when_in_no_resolved_table(sc: Sidecar) -> None:
     config = _config(
         _null_cells_placement(
             {"category": "records"},
@@ -1291,24 +1370,31 @@ def test_placement_column_exists_rejects_when_in_no_resolved_table() -> None:
         CorruptValidationError,
         match=r"operation\[0\].*placement column 'prop__nonexistent'",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_placement_column_exists_clustered_temporal_bigint_mismatch_raises() -> None:
-    """`ts` is BIGINT on records__sensor_a but VARCHAR on records__sensor_b;
+def test_placement_column_exists_clustered_temporal_bigint_mismatch_raises(
+    tmp_path: Path,
+) -> None:
+    """`prop__ts` is BIGINT on records__sensor_a but VARCHAR on records__sensor_b;
     the category selector resolves both and the mismatch fails."""
     config = _config(
         _null_cells_placement(
             {"category": "records"},
             ["prop__val"],
-            {"kind": "clustered_temporal", "column": "ts", "clusters": 1, "width": 10},
+            {
+                "kind": "clustered_temporal",
+                "column": "prop__ts",
+                "clusters": 1,
+                "width": 10,
+            },
         )
     )
     with pytest.raises(CorruptValidationError, match=r"operation\[0\].*must be BIGINT"):
-        validate_corrupt_config(config, _placement_sidecar_bigint_mismatch())
+        validate_corrupt_config(config, _placement_sidecar_bigint_mismatch(tmp_path))
 
 
-def test_placement_column_checked_against_evolved_schema() -> None:
+def test_placement_column_checked_against_evolved_schema(sc: Sidecar) -> None:
     """A column dropped by an earlier schema_drift no longer satisfies
     PlacementColumnExists."""
     config = _config(
@@ -1322,7 +1408,7 @@ def test_placement_column_checked_against_evolved_schema() -> None:
     with pytest.raises(
         CorruptValidationError, match=r"operation\[1\].*placement column 'prop__age'"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
 # ---------------------------------------------------------------------------
@@ -1330,7 +1416,9 @@ def test_placement_column_checked_against_evolved_schema() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_entity_scoped_record_id_passes_on_records_and_membership_targets() -> None:
+def test_entity_scoped_record_id_passes_on_records_and_membership_targets(
+    sc: Sidecar,
+) -> None:
     config = _config(
         _null_cells_placement(
             {"table": "records__patient"},
@@ -1338,20 +1426,13 @@ def test_entity_scoped_record_id_passes_on_records_and_membership_targets() -> N
             {"kind": "entity_scoped", "entities": {"count": 1}},
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_entity_scoped_record_id_rejects_table_lacking_record_id() -> None:
-    table_without_record_id = table_spec(
-        "records__widget",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("prop__val", "VARCHAR"),
-        ),
-        record_kind="widget",
-    )
-    local_sidecar = sidecar((table_without_record_id,))
+def test_entity_scoped_record_id_rejects_table_lacking_record_id(
+    tmp_path: Path,
+) -> None:
+    local_sidecar = _widget_without_record_id(tmp_path)
     config = _config(
         _null_cells_placement(
             {"table": "records__widget"},
@@ -1379,56 +1460,58 @@ _FAMILY_C_BUILDERS = {
 
 
 @pytest.mark.parametrize("kind", ["drop_events", "freeze_series", "shift_sim_time"])
-def test_history_only_target_rejects_records_table(kind: str) -> None:
+def test_history_only_target_rejects_records_table(kind: str, sc: Sidecar) -> None:
     config = _config(_FAMILY_C_BUILDERS[kind]({"table": "records__patient"}))
     with pytest.raises(
         CorruptValidationError,
         match=rf"operation 0 \({kind}\).*history table only.*records__patient",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_history_only_target_rejects_glob_matching_history_plus_another_table() -> None:
-    history_extra = table_spec(
-        "history_extra", "fixed", (column_spec("fork_path", "VARCHAR"),)
-    )
-    local_sidecar = sidecar((_history(), history_extra))
-    config = _config(_drop_events({"glob": "h*"}))
+def test_history_only_target_rejects_glob_matching_history_plus_another_table(
+    sc: Sidecar,
+) -> None:
+    config = _config(_drop_events({"glob": "*"}))
     with pytest.raises(
         CorruptValidationError,
         match=r"operation 0 \(drop_events\).*history table only",
     ):
-        validate_corrupt_config(config, local_sidecar)
+        validate_corrupt_config(config, sc)
 
 
-def test_history_only_target_passes_for_concrete_history_table() -> None:
+def test_history_only_target_passes_for_concrete_history_table(sc: Sidecar) -> None:
     config = _config(_drop_events({"table": "history"}))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_history_only_target_passes_for_glob_matching_only_history() -> None:
+def test_history_only_target_passes_for_glob_matching_only_history(sc: Sidecar) -> None:
     config = _config(_drop_events({"glob": "hist*"}))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 @pytest.mark.parametrize("kind", ["drop_events", "freeze_series", "shift_sim_time"])
-def test_history_only_target_passes_for_family_c_on_history(kind: str) -> None:
+def test_history_only_target_passes_for_family_c_on_history(
+    kind: str, sc: Sidecar
+) -> None:
     config = _config(_FAMILY_C_BUILDERS[kind]({"table": "history"}))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 @pytest.mark.parametrize("kind", ["drop_events", "freeze_series", "shift_sim_time"])
-def test_family_c_where_columns_exist_over_history_columns(kind: str) -> None:
+def test_family_c_where_columns_exist_over_history_columns(
+    kind: str, sc: Sidecar
+) -> None:
     config = _config(
         _FAMILY_C_BUILDERS[kind]({"table": "history", "where": {"nope": "x"}})
     )
     with pytest.raises(
         CorruptValidationError, match=r"operation\[0\].*where names unknown column"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_drop_events_clustered_temporal_on_sim_time_passes() -> None:
+def test_drop_events_clustered_temporal_on_sim_time_passes(sc: Sidecar) -> None:
     placement = {
         "kind": "clustered_temporal",
         "column": "sim_time",
@@ -1436,19 +1519,19 @@ def test_drop_events_clustered_temporal_on_sim_time_passes() -> None:
         "width": 10,
     }
     config = _config(_drop_events_placement({"table": "history"}, placement))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_drop_events_entity_scoped_legal_over_history() -> None:
+def test_drop_events_entity_scoped_legal_over_history(sc: Sidecar) -> None:
     config = _config(
         _drop_events_placement(
             {"table": "history"}, {"kind": "entity_scoped", "entities": {"count": 1}}
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_shift_sim_time_offset_passes_with_history_target() -> None:
+def test_shift_sim_time_offset_passes_with_history_target(sc: Sidecar) -> None:
     config = _config(
         _shift_sim_time(
             {"table": "history"},
@@ -1458,7 +1541,7 @@ def test_shift_sim_time_offset_passes_with_history_target() -> None:
             },
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -1466,91 +1549,91 @@ def test_shift_sim_time_offset_passes_with_history_target() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_non_history_target_rejects_direct_history_table() -> None:
+def test_non_history_target_rejects_direct_history_table(sc: Sidecar) -> None:
     config = _config(_delete_rows({"table": "history"}))
     with pytest.raises(
         CorruptValidationError,
         match=r"operation\[0\].*delete_rows target resolves to fixed-category"
         r" table 'history'",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_non_history_target_rejects_category_fixed() -> None:
+def test_non_history_target_rejects_category_fixed(sc: Sidecar) -> None:
     config = _config(_delete_rows({"category": "fixed"}))
     with pytest.raises(
         CorruptValidationError,
         match=r"operation\[0\].*delete_rows target resolves to fixed-category",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_non_history_target_rejects_glob_that_includes_history() -> None:
-    history_extra = table_spec(
-        "history_extra", "fixed", (column_spec("fork_path", "VARCHAR"),)
-    )
-    local_sidecar = sidecar((_history(), history_extra))
-    config = _config(_delete_rows({"glob": "h*"}))
+def test_non_history_target_rejects_glob_that_includes_history(sc: Sidecar) -> None:
+    config = _config(_delete_rows({"glob": "*"}))
     with pytest.raises(
         CorruptValidationError,
         match=r"operation\[0\].*delete_rows target resolves to fixed-category",
     ):
-        validate_corrupt_config(config, local_sidecar)
+        validate_corrupt_config(config, sc)
 
 
-def test_non_history_target_passes_for_records_only() -> None:
+def test_non_history_target_passes_for_records_only(sc: Sidecar) -> None:
     config = _config(_delete_rows({"table": "records__patient"}))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_non_history_target_passes_for_membership_only() -> None:
-    config = _config(_delete_rows({"table": "membership__patient__ward"}))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+def test_non_history_target_passes_for_membership_only(sc: Sidecar) -> None:
+    config = _config(_delete_rows({"table": "membership__patient__capacity__holders"}))
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_non_history_target_passes_for_mixed_records_and_membership() -> None:
+def test_non_history_target_passes_for_mixed_records_and_membership(
+    sc: Sidecar,
+) -> None:
     config = _config(
-        _delete_rows({"tables": ["records__patient", "membership__patient__ward"]})
+        _delete_rows(
+            {"tables": ["records__patient", "membership__patient__capacity__holders"]}
+        )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_delete_rows_selector_resolves_rejects_unknown_table() -> None:
+def test_delete_rows_selector_resolves_rejects_unknown_table(sc: Sidecar) -> None:
     config = _config(_delete_rows({"table": "records__nope"}))
     with pytest.raises(
         CorruptValidationError, match=r"operation\[0\].*not in this emit"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_delete_rows_where_columns_exist_rejects_unknown_column() -> None:
+def test_delete_rows_where_columns_exist_rejects_unknown_column(sc: Sidecar) -> None:
     config = _config(
         _delete_rows({"table": "records__patient", "where": {"prop__nope": "x"}})
     )
     with pytest.raises(
         CorruptValidationError, match=r"operation\[0\].*where names unknown column"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_delete_rows_placement_column_exists_extends_unchanged() -> None:
+def test_delete_rows_placement_column_exists_extends_unchanged(sc: Sidecar) -> None:
     config = _config(
         _delete_rows_placement(
             {"table": "records__patient"},
             {"kind": "correlated", "column": "prop__age", "value": "10", "weight": 2.0},
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_delete_rows_entity_scoped_placement_extends_unchanged() -> None:
+def test_delete_rows_entity_scoped_placement_extends_unchanged(sc: Sidecar) -> None:
     config = _config(
         _delete_rows_placement(
             {"table": "records__patient"},
             {"kind": "entity_scoped", "entities": {"count": 1}},
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -1558,29 +1641,29 @@ def test_delete_rows_entity_scoped_placement_extends_unchanged() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_records_category_target_rejects_history_table() -> None:
+def test_records_category_target_rejects_history_table(sc: Sidecar) -> None:
     config = _config(_insert_rows("history"))
     with pytest.raises(
         CorruptValidationError,
         match=r"operation\[0\].*insert_rows target resolves to"
         r" non-records-category table 'history'",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_records_category_target_rejects_membership_table() -> None:
-    config = _config(_insert_rows("membership__patient__ward"))
+def test_records_category_target_rejects_membership_table(sc: Sidecar) -> None:
+    config = _config(_insert_rows("membership__patient__capacity__holders"))
     with pytest.raises(
         CorruptValidationError,
         match=r"operation\[0\].*insert_rows target resolves to"
-        r" non-records-category table 'membership__patient__ward'",
+        r" non-records-category table 'membership__patient__capacity__holders'",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_records_category_target_passes_for_records_only() -> None:
+def test_records_category_target_passes_for_records_only(sc: Sidecar) -> None:
     config = _config(_insert_rows("records__patient"))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -1588,40 +1671,42 @@ def test_records_category_target_passes_for_records_only() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_phantom_resample_columns_rejects_reference_prop_column() -> None:
+def test_phantom_resample_columns_rejects_reference_prop_column(sc: Sidecar) -> None:
     config = _config(_insert_rows("records__patient", ["prop__doctor_id"]))
     with pytest.raises(
         CorruptValidationError, match=r"matches no insert-eligible column"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_phantom_resample_columns_rejects_structural_column() -> None:
+def test_phantom_resample_columns_rejects_structural_column(sc: Sidecar) -> None:
     config = _config(_insert_rows("records__patient", ["record_id"]))
     with pytest.raises(
         CorruptValidationError, match=r"matches no insert-eligible column"
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_phantom_resample_columns_passes_when_entry_matches_in_one_of_several_tables() -> (
-    None
-):
+def test_phantom_resample_columns_passes_when_entry_matches_in_one_of_several_tables(
+    sc: Sidecar,
+) -> None:
     """prop__specialty exists only on records__doctor, not records__patient;
     the category selector resolves both, and the entry still passes."""
     config = _config(_insert_rows_target({"category": "records"}, ["prop__specialty"]))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_phantom_resample_columns_accepts_presentation_id() -> None:
+def test_phantom_resample_columns_accepts_presentation_id(sc: Sidecar) -> None:
     config = _config(_insert_rows("records__patient", ["presentation_id"]))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_phantom_resample_columns_absent_target_columns_skips_check() -> None:
+def test_phantom_resample_columns_absent_target_columns_skips_check(
+    sc: Sidecar,
+) -> None:
     """No target.columns at all: PhantomResampleColumns is never invoked."""
     config = _config(_insert_rows("records__patient"))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -1629,58 +1714,56 @@ def test_phantom_resample_columns_absent_target_columns_skips_check() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_membership_only_target_rejects_history_table() -> None:
+def test_membership_only_target_rejects_history_table(sc: Sidecar) -> None:
     config = _config(_distort_intervals({"table": "history"}))
     with pytest.raises(
         CorruptValidationError,
         match=r"operation 0 \(distort_intervals\): target must resolve to"
         r" membership-category tables only; got 'history'",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_membership_only_target_rejects_records_category_table() -> None:
+def test_membership_only_target_rejects_records_category_table(sc: Sidecar) -> None:
     config = _config(_distort_intervals({"table": "records__patient"}))
     with pytest.raises(
         CorruptValidationError,
         match=r"operation 0 \(distort_intervals\): target must resolve to"
         r" membership-category tables only; got 'records__patient'",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_membership_only_target_rejects_glob_resolving_to_membership_plus_records() -> (
-    None
-):
-    """A glob matching both the membership table and a records table sharing
-    its name prefix -- the mixed-category resolution rejects on the
-    records-category member."""
-    membership_shadow = table_spec(
-        "membership_shadow", "records", (column_spec("fork_path", "VARCHAR"),)
-    )
-    local_sidecar = sidecar((_membership_ward(), membership_shadow))
-    config = _config(_distort_intervals({"glob": "membership*"}))
+def test_membership_only_target_rejects_glob_resolving_to_membership_plus_records(
+    sc: Sidecar,
+) -> None:
+    """A glob matching both the patient's membership table and its records
+    table -- the mixed-category resolution rejects on the records-category
+    member."""
+    config = _config(_distort_intervals({"glob": "*patient*"}))
     with pytest.raises(
         CorruptValidationError,
         match=r"operation 0 \(distort_intervals\): target must resolve to"
         r" membership-category tables only",
     ):
-        validate_corrupt_config(config, local_sidecar)
+        validate_corrupt_config(config, sc)
 
 
-def test_membership_only_target_passes_for_category_membership() -> None:
+def test_membership_only_target_passes_for_category_membership(sc: Sidecar) -> None:
     config = _config(_distort_intervals({"category": "membership"}))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_membership_only_target_passes_for_membership_glob() -> None:
+def test_membership_only_target_passes_for_membership_glob(sc: Sidecar) -> None:
     config = _config(_distort_intervals({"glob": "membership__*"}))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_membership_only_target_passes_for_exact_membership_table() -> None:
-    config = _config(_distort_intervals({"table": "membership__patient__ward"}))
-    validate_corrupt_config(config, _sidecar())  # does not raise
+def test_membership_only_target_passes_for_exact_membership_table(sc: Sidecar) -> None:
+    config = _config(
+        _distort_intervals({"table": "membership__patient__capacity__holders"})
+    )
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -1688,7 +1771,7 @@ def test_membership_only_target_passes_for_exact_membership_table() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_insert_rows_placement_column_exists_extends_unchanged() -> None:
+def test_insert_rows_placement_column_exists_extends_unchanged(sc: Sidecar) -> None:
     """PlacementColumnExists extends unchanged over insert_rows."""
     config = _config(
         _insert_rows_placement(
@@ -1696,10 +1779,12 @@ def test_insert_rows_placement_column_exists_extends_unchanged() -> None:
             {"kind": "correlated", "column": "prop__age", "value": "10", "weight": 2.0},
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_insert_rows_placement_column_exists_rejects_missing_column() -> None:
+def test_insert_rows_placement_column_exists_rejects_missing_column(
+    sc: Sidecar,
+) -> None:
     config = _config(
         _insert_rows_placement(
             {"table": "records__patient"},
@@ -1710,10 +1795,10 @@ def test_insert_rows_placement_column_exists_rejects_missing_column() -> None:
         CorruptValidationError,
         match=r"operation\[0\].*placement column 'prop__nope'",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_insert_rows_entity_scoped_placement_extends_unchanged() -> None:
+def test_insert_rows_entity_scoped_placement_extends_unchanged(sc: Sidecar) -> None:
     """EntityScopedRecordId extends unchanged over insert_rows."""
     config = _config(
         _insert_rows_placement(
@@ -1721,20 +1806,13 @@ def test_insert_rows_entity_scoped_placement_extends_unchanged() -> None:
             {"kind": "entity_scoped", "entities": {"count": 1}},
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_insert_rows_entity_scoped_rejects_table_lacking_record_id() -> None:
-    table_without_record_id = table_spec(
-        "records__widget",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("prop__val", "VARCHAR"),
-        ),
-        record_kind="widget",
-    )
-    local_sidecar = sidecar((table_without_record_id,))
+def test_insert_rows_entity_scoped_rejects_table_lacking_record_id(
+    tmp_path: Path,
+) -> None:
+    local_sidecar = _widget_without_record_id(tmp_path)
     config = _config(
         _insert_rows_placement(
             {"table": "records__widget"},
@@ -1748,21 +1826,25 @@ def test_insert_rows_entity_scoped_rejects_table_lacking_record_id() -> None:
         validate_corrupt_config(config, local_sidecar)
 
 
-def test_distort_intervals_placement_column_exists_extends_unchanged() -> None:
+def test_distort_intervals_placement_column_exists_extends_unchanged(
+    sc: Sidecar,
+) -> None:
     """PlacementColumnExists extends unchanged over distort_intervals."""
     config = _config(
         _distort_intervals_placement(
-            {"table": "membership__patient__ward"},
+            {"table": "membership__patient__capacity__holders"},
             {"kind": "correlated", "column": "elem__slot", "value": "x", "weight": 2.0},
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
-def test_distort_intervals_placement_column_exists_rejects_missing_column() -> None:
+def test_distort_intervals_placement_column_exists_rejects_missing_column(
+    sc: Sidecar,
+) -> None:
     config = _config(
         _distort_intervals_placement(
-            {"table": "membership__patient__ward"},
+            {"table": "membership__patient__capacity__holders"},
             {"kind": "correlated", "column": "elem__nope", "value": "x", "weight": 2.0},
         )
     )
@@ -1770,18 +1852,20 @@ def test_distort_intervals_placement_column_exists_rejects_missing_column() -> N
         CorruptValidationError,
         match=r"operation\[0\].*placement column 'elem__nope'",
     ):
-        validate_corrupt_config(config, _sidecar())
+        validate_corrupt_config(config, sc)
 
 
-def test_distort_intervals_entity_scoped_placement_extends_unchanged() -> None:
+def test_distort_intervals_entity_scoped_placement_extends_unchanged(
+    sc: Sidecar,
+) -> None:
     """EntityScopedRecordId extends unchanged over distort_intervals."""
     config = _config(
         _distort_intervals_placement(
-            {"table": "membership__patient__ward"},
+            {"table": "membership__patient__capacity__holders"},
             {"kind": "entity_scoped", "entities": {"count": 1}},
         )
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise
 
 
 # ---------------------------------------------------------------------------
@@ -1789,14 +1873,16 @@ def test_distort_intervals_entity_scoped_placement_extends_unchanged() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_fully_valid_multi_operation_config_returns_none() -> None:
+def test_fully_valid_multi_operation_config_returns_none(sc: Sidecar) -> None:
     config = _config(
         _null_cells("records__patient", ["prop__name"]),
-        _duplicate_rows_exact("membership__patient__ward"),
+        _duplicate_rows_exact("membership__patient__capacity__holders"),
         _schema_drift("records__patient", rename_to={"prop__name": "prop__full_name"}),
-        _dangle_reference("membership__patient__ward", ["member__consultant__id"]),
+        _dangle_reference(
+            "membership__patient__capacity__holders", ["member__consultant__id"]
+        ),
         _drop_events({"table": "history"}),
         _freeze_series({"table": "history"}),
         _shift_sim_time({"table": "history"}),
     )
-    validate_corrupt_config(config, _sidecar())  # does not raise
+    validate_corrupt_config(config, sc)  # does not raise

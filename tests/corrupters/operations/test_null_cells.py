@@ -101,6 +101,7 @@ def sc(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
         lifecycles=(),
         engine_kinds=(_QUEUE,),
         extra=None,
+        slice_at=0,
     )
 
 
