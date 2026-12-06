@@ -1154,9 +1154,12 @@ def cmd_corrupt(emit_dir: Path, config_path: Path, out_dir: Path) -> int:
     """`fabulexa-forge corrupt` — apply a corrupter config to an emit.
 
     Opens the source emit, loads the corrupter config, and runs `corrupt_emit`,
-    which writes a structurally-conformant, semantically-broken `run.duckdb` +
-    `base.json` plus the deterministic `defects.json` ground-truth manifest into
-    `out_dir` — every run writes the manifest; there is no flag to suppress it.
+    which writes a broken `run.duckdb` + `base.json` plus the deterministic
+    `defects.json` ground-truth manifest into `out_dir` — every break,
+    structural or semantic, is declared; every run that passes the self-check
+    writes the manifest; there is no flag to suppress it. A self-check failure
+    (a check no defect declares — a forge defect) is a CorruptError: exit 1,
+    `run.duckdb` + `base.json` written, no `defects.json`.
 
     Args:
         emit_dir: Directory holding run.duckdb + base.json (the source emit).

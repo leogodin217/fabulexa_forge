@@ -12,20 +12,16 @@ Four gates:
                     spot-checked defects).
 3. corpus guard   : corpus is non-empty; every folder contains exactly the two
                     expected files.
-4. set equality   : validate's failing-check set, scoped to the manifest's
-                    C1-C13 + C16-C20 impact vocabulary, == manifest impact union minus
-                    the sentinels ('contract-only', 'none') -- the recipes are curated so every declared
-                    code fires (no heals, no skip-guard cases). Containment alone
-                    is asserted more broadly in tests/corrupters/test_agreement.py.
-                    The C1-C13 + C16-C20 scoping keeps a sentinel-labeled C14 break
-                    accurate, not false: C14 (a sidecar-only sub-type check) is outside the
-                    manifest's ImpactCode vocabulary entirely, and no corrupter can
-                    break it.
+4. set equality   : validate's whole failing set, structural checks included,
+                    == manifest impact union minus the sentinels ('contract-only',
+                    'none') -- the recipes are curated so every declared code fires
+                    (no heals, no skip-guard cases), and no structural check but
+                    C3 and C12 may fail. Containment alone is asserted more broadly
+                    in tests/corrupters/test_agreement.py.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -33,7 +29,6 @@ from reader._fixtures_build import build_membership_intervals
 
 from fabulexa_forge.config.loader import load_corrupt_config
 from fabulexa_forge.corrupters.engine import corrupt_emit
-from fabulexa_forge.reader import conformance
 from fabulexa_forge.reader.emit import open_emit
 
 from ._harness import (
@@ -41,7 +36,7 @@ from ._harness import (
     RecipeFolder,
     assert_corrupt_output,
     discover_recipes,
-    failing_checks_in_manifest_vocabulary,
+    failing_and_declared,
     load_corrupt_expectation,
 )
 
@@ -144,8 +139,7 @@ def test_corrupt_recipe_folder_well_formed(recipe: RecipeFolder) -> None:
 def test_corrupt_recipe_agreement_set_equality(
     recipe: RecipeFolder, corrupt_recipe_emit_dir: Path, tmp_path: Path
 ) -> None:
-    """validate's vocabulary-scoped failing-check set == manifest impact union minus
-    the sentinels.
+    """validate's whole failing set == manifest impact union minus the sentinels.
 
     Curated recipes avoid heals and skip-guard cases, so containment tightens to
     strict set equality here.
@@ -155,15 +149,5 @@ def test_corrupt_recipe_agreement_set_equality(
     with open_emit(corrupt_recipe_emit_dir) as emit:
         corrupt_emit(emit, config, out_dir)
 
-    with open_emit(out_dir) as corrupted:
-        report = conformance.validate(corrupted)
-    failing = failing_checks_in_manifest_vocabulary(report)
-
-    manifest = json.loads((out_dir / "defects.json").read_text(encoding="utf-8"))
-    impact_union = {
-        code
-        for defect in manifest["defects"]
-        for code in defect["impact"]
-        if code not in IMPACT_SENTINELS
-    }
-    assert failing == impact_union
+    failing, declared = failing_and_declared(out_dir)
+    assert failing == declared - IMPACT_SENTINELS

@@ -4,7 +4,8 @@ Guards single-branch, enforces the conformant-source precondition, checks the
 emit-dependent business rules, materializes the working set, threads the
 operations over it with per-operation seeded RNG sub-streams, resolves each
 operation's impact from its drafts, hands the result
-to the base-emit writer, and assembles + writes the defect manifest. See
+to the base-emit writer, assembles the defect manifest, self-checks the written
+emit against it, and writes the manifest. See
 `docs/architecture/corrupters.md` § Operations apply in order over a shared working
 set, § Determinism, canonical ordering, and the config fingerprint.
 """
@@ -28,6 +29,7 @@ from fabulexa_forge.corrupters.manifest_build import (
     write_defect_manifest,
 )
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
+from fabulexa_forge.corrupters.self_check import check_output_against_manifest
 from fabulexa_forge.corrupters.state import (
     CorruptReport,
     CorruptState,
@@ -197,10 +199,13 @@ def corrupt_emit(
     manifest provenance (source sidecar SHA-256 + base_format_version, the
     config fingerprint via fingerprint_config, and the code version), calls
     build_defect_manifest with the source sidecar's table registry (each name
-    with its RowRef category), and writes defects.json beside run.duckdb +
-    base.json via write_defect_manifest. Every corrupt run writes the
-    manifest. The output is a structurally-conformant (C1-C5, C8) base emit
-    that intentionally fails the semantic checks its operations targeted.
+    with its RowRef category), runs the self-check
+    (check_output_against_manifest: validate over the written emit, every
+    failing check declared), and writes defects.json beside run.duckdb +
+    base.json via write_defect_manifest. Every corrupt run that passes the
+    self-check writes the manifest. The output is a base emit that fails the
+    checks its operations break -- every break, structural or semantic, is
+    declared.
 
     out_dir is created if absent; if it already holds a run.duckdb or base.json the
     run refuses rather than overwrite (a corrupt run never clobbers an existing emit,
@@ -228,7 +233,11 @@ def corrupt_emit(
         RunDatabaseError: Reading a source table via Emit.query_arrow fails (the
             reader failure domain), or a DuckDB statement of the operations or
             the base-emit write runs out of memory (carrying the reader's
-            sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT).
+            sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT), or reading the
+            written emit during the self-check fails.
+        CorruptError: The self-check finds a failing check, structural or
+            semantic, that no defect declares (a forge defect); run.duckdb and
+            base.json stay written in out_dir, defects.json is not written.
         RuntimeEnvironmentError: A FABULEXA_FORGE_DUCKDB_* variable carries a
             value the reader refuses (the working and output connections open
             under the reader's settings).
@@ -297,6 +306,7 @@ def corrupt_emit(
             spec.name: row_category_for_table(spec) for spec in emit.sidecar.tables()
         },
     )
+    check_output_against_manifest(out_dir, manifest)
     write_defect_manifest(manifest, out_dir)
 
     return CorruptReport(outcomes=tuple(outcomes))

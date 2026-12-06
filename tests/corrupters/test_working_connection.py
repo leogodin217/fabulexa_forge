@@ -1,14 +1,17 @@
 """Tests for the corrupt run's working connection and output connection.
 
 Verifies (claim 3): every DuckDB connection a `corrupt_emit` run opens reports the
-reader's `threads` and `memory_limit` and spills into its own subdirectory of the
-process spill directory, and FABULEXA_FORGE_DUCKDB_THREADS reaches both the working
-and the output connection; no `duckdb.connect(` call remains in the corrupters
-package; relations registered on the working connection never collide and are
-unregistered after use; `CorruptState.close` is idempotent and `corrupt_emit`
-closes the state when an operation raises; an out-of-memory error in the base-emit
-writer, or in a `sentinel` / `schema_drift` retype cast, surfaces as a
-RunDatabaseError carrying the reader's sentence.
+reader's `threads` and `memory_limit` -- the working and the output connection
+spilling into their own subdirectories of the process spill directory, the
+self-check's `open_emit` of the output into that directory itself, as the emit
+connection does -- and FABULEXA_FORGE_DUCKDB_THREADS reaches the working
+connection, the output connection and the self-check's read of the output; no
+`duckdb.connect(` call remains in the corrupters package; relations registered on
+the working connection never collide and are unregistered after use;
+`CorruptState.close` is idempotent and `corrupt_emit` closes the state when an
+operation raises; an out-of-memory error in the base-emit writer, or in a
+`sentinel` / `schema_drift` retype cast, surfaces as a RunDatabaseError carrying
+the reader's sentence.
 """
 
 from __future__ import annotations
@@ -123,34 +126,40 @@ def run_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunRecord:
 def test_every_connection_carries_the_reader_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The run opens the working and the output connection; each reports the
-    emit connection's `threads` and `memory_limit` and spills into its own
-    subdirectory of the emit connection's spill directory."""
+    """The run opens the working connection, the output connection and the
+    self-check's connection to the written output. The working and the output
+    connection report the emit connection's `threads` and `memory_limit` and
+    spill into their own subdirectories of the emit connection's spill
+    directory; the self-check opens the output through `open_emit`, so its
+    connection reports exactly the emit connection's three settings."""
     monkeypatch.delenv(THREADS_ENV, raising=False)
     monkeypatch.delenv(MEMORY_LIMIT_ENV, raising=False)
     monkeypatch.setenv(TEMP_DIR_ENV, str(tmp_path / "spill"))
     record = run_recorded(tmp_path, monkeypatch)
     emit_threads, emit_memory_limit, process_spill_dir = record.emit_settings
-    assert [conn.database for conn in record.opened] == [
-        ":memory:",
-        str(record.out_dir / "run.duckdb"),
-    ]
-    for conn in record.opened:
+    output = str(record.out_dir / "run.duckdb")
+    assert [conn.database for conn in record.opened] == [":memory:", output, output]
+    working, written, self_check = record.opened
+    for conn in (working, written):
         assert (conn.threads, conn.memory_limit) == (emit_threads, emit_memory_limit)
         assert conn.temp_directory.parent == process_spill_dir
-    spill_dirs = [conn.temp_directory for conn in record.opened]
-    assert len(set(spill_dirs)) == len(spill_dirs)
+    assert working.temp_directory != written.temp_directory
+    assert (
+        self_check.threads,
+        self_check.memory_limit,
+        self_check.temp_directory,
+    ) == record.emit_settings
 
 
 def test_thread_variable_reaches_working_and_output_connections(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Under FABULEXA_FORGE_DUCKDB_THREADS=2 the working and the output
-    connection both run 2 threads."""
+    """Under FABULEXA_FORGE_DUCKDB_THREADS=2 the working connection, the output
+    connection and the self-check's connection all run 2 threads."""
     monkeypatch.setenv(THREADS_ENV, "2")
     monkeypatch.setenv(TEMP_DIR_ENV, str(tmp_path / "spill"))
     record = run_recorded(tmp_path, monkeypatch)
-    assert [conn.threads for conn in record.opened] == [2, 2]
+    assert [conn.threads for conn in record.opened] == [2, 2, 2]
 
 
 def test_no_direct_duckdb_connect_in_corrupters() -> None:

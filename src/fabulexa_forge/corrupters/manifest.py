@@ -29,7 +29,8 @@ structural, from `schema_drift`; the rest semantic), or a sentinel when no
 check fires -- `contract-only` (a contract rule the conformance procedure does
 not check is broken) or `none` (the stored values are legal and wrong). A
 defect's impact is a non-empty set of check codes or exactly one sentinel;
-normalize_impact rejects a mix."""
+normalize_impact rejects a mix. Every break, structural or semantic, is
+declared: the self-check refuses an output failing a code no defect names."""
 
 _CHECK_CODES: frozenset[str] = frozenset(get_args(CheckCode))
 _SENTINEL_ORDER: tuple[str, ...] = get_args(Sentinel)

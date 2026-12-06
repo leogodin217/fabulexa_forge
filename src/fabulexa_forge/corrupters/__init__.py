@@ -1,8 +1,9 @@
 """Corrupter engine + defect manifest subsystem.
 
-Reads a conformant base-layer emit and writes a structurally-conformant,
-semantically-broken base emit plus `defects.json` — the deterministic,
-label-grade ground-truth manifest of every injected defect. See
+Reads a conformant base-layer emit and writes a broken base emit plus
+`defects.json` — the deterministic, label-grade ground-truth manifest of every
+injected defect. Every break, structural or semantic, is declared: the engine's
+self-check refuses a corrupted emit that fails a check no defect declares. See
 `docs/architecture/corrupters.md`.
 """
 

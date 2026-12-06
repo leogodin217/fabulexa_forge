@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from reader._fixtures_build import (
@@ -12,6 +13,7 @@ from reader._fixtures_build import (
     build_history_series,
     build_spanning,
 )
+from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION, __version__
 from fabulexa_forge.config.models import (
@@ -35,11 +37,16 @@ from fabulexa_forge.config.models import (
     SchemaDrift,
     Target,
 )
+from fabulexa_forge.corrupters import engine
 from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.corrupters.fingerprint import fingerprint_config
-from fabulexa_forge.errors import CorruptValidationError
+from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.errors import CorruptError, CorruptValidationError
 from fabulexa_forge.reader import conformance
 from fabulexa_forge.reader.emit import open_emit
+
+if TYPE_CHECKING:
+    from fabulexa_forge.corrupters.impact.drafts import ResolutionScope
 
 
 def _four_operation_config(seed: int = 42) -> CorruptConfig:
@@ -1432,3 +1439,50 @@ def test_duplicate_rows_mutation_after_mutate_cells_clones_then_transforms(
         ).to_pylist()
     values = sorted(row["prop__name"] for row in rows)
     assert values == ["N/A", "n/a"]
+
+
+def test_claim_11_undeclared_code_refuses_before_defects_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Claim 11: a resolver double that drops C17 from one draft makes the
+    self-check refuse -- CorruptError naming C17, run.duckdb and base.json
+    written, no defects.json."""
+    emit_dir = tmp_path / "bed_world"
+    emit_dir.mkdir()
+    build_recipe_emit(emit_dir)
+    out_dir = tmp_path / "out"
+    config = CorruptConfig(
+        seed=7,
+        operations=[
+            DangleReference(
+                kind="dangle_reference",
+                target=Target(table="records__patient", columns=["prop__doctor_id"]),
+                amount=Amount(count=1),
+            )
+        ],
+    )
+    real_resolve = engine.resolve_impacts
+
+    def drop_c17(scope: ResolutionScope) -> list[DefectRecord]:
+        records = list(real_resolve(scope))
+        (index,) = [i for i, record in enumerate(records) if "C17" in record.impact]
+        rest = [code for code in records[index].impact if code != "C17"] or ["none"]
+        records[index] = DefectRecord.model_validate(
+            {**records[index].model_dump(), "impact": rest}
+        )
+        return records
+
+    monkeypatch.setattr(engine, "resolve_impacts", drop_c17)
+
+    with open_emit(emit_dir) as emit:
+        with pytest.raises(CorruptError) as excinfo:
+            corrupt_emit(emit, config, out_dir)
+
+    assert str(excinfo.value) == (
+        "corrupted emit fails C17 but defects.json would not declare them; this is"
+        f" a forge defect (run.duckdb and base.json were written to {out_dir},"
+        " defects.json was not)"
+    )
+    assert (out_dir / "run.duckdb").exists()
+    assert (out_dir / "base.json").exists()
+    assert not (out_dir / "defects.json").exists()
