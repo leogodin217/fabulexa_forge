@@ -25,9 +25,10 @@ from fabulexa_forge.corrupters.impact.touched import (
     act_identities,
     column_is,
     draft_acts,
+    edge_table,
+    identity_keys,
+    naming_rows,
 )
-from fabulexa_forge.corrupters.manifest import ROW_REF_KEYS
-from fabulexa_forge.corrupters.operations._impact import row_category_for_table
 from fabulexa_forge.reader.conformance import _reference_groups
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
@@ -37,8 +38,11 @@ if TYPE_CHECKING:
     from fabulexa_forge.corrupters.impact.drafts import CheckCode, ResolutionScope
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 
-_ROW = "m"
+ROW_ALIAS = "m"
 """The alias a row clause's SQL reads its table's row through."""
+
+SAME_FORK = '{alias}."fork_path" = m."fork_path"'
+"""A row of alias `{alias}` on the clause row's fork_path."""
 
 _TIMING_COLUMNS = ("joined_sim_time", "left_sim_time")
 """A membership row's timing cells, which C10's interval clause reads."""
@@ -46,7 +50,7 @@ _TIMING_COLUMNS = ("joined_sim_time", "left_sim_time")
 _PIN_COLUMNS = frozenset({"fork_path", "record_id", "created_sim_time"})
 """The records cells C9 reads of a pinned id's rows."""
 
-_IDENTITY_COLUMNS = frozenset({"fork_path", "record_id"})
+IDENTITY_COLUMNS = frozenset({"fork_path", "record_id"})
 """The records cells a member pair resolves against (C10)."""
 
 
@@ -65,15 +69,15 @@ class RowClause:
     """Other working-set tables the expression reads."""
 
 
-def _quoted(column: str) -> str:
+def quoted(column: str) -> str:
     """`column` on the row alias, quoted."""
-    return f"{_ROW}.{quote_identifier(column)}"
+    return f"{ROW_ALIAS}.{quote_identifier(column)}"
 
 
 def null_group_clause(columns: "Sequence[str]") -> RowClause:
     """C7's NULL all-or-none clause over `columns` (`_check_null_group`)."""
-    all_null = " AND ".join(f"{_quoted(c)} IS NULL" for c in columns)
-    all_set = " AND ".join(f"{_quoted(c)} IS NOT NULL" for c in columns)
+    all_null = " AND ".join(f"{quoted(c)} IS NULL" for c in columns)
+    all_set = " AND ".join(f"{quoted(c)} IS NOT NULL" for c in columns)
     return RowClause(
         columns=tuple(columns),
         failing_sql=f"NOT (({all_null}) OR ({all_set}))",
@@ -115,7 +119,7 @@ def c7_clauses(working: "WorkingTable") -> tuple[RowClause, ...]:
         return ()
     clauses: list[RowClause] = []
     if {"active", "deactivated_at"} <= names:
-        active, deactivated = _quoted("active"), _quoted("deactivated_at")
+        active, deactivated = quoted("active"), quoted("deactivated_at")
         clauses.append(
             RowClause(
                 columns=("active", "deactivated_at"),
@@ -158,7 +162,7 @@ def c16_clauses(
         column = PROP_PREFIX + property_name
         if column not in names:
             continue
-        cell = _quoted(column)
+        cell = quoted(column)
         clauses.append(
             RowClause(
                 columns=(column,),
@@ -173,16 +177,29 @@ def c16_clauses(
     return tuple(clauses)
 
 
+def carries(working: "WorkingTable", columns: "Iterable[str]") -> bool:
+    """Whether `working` carries every one of `columns`: the working-set
+    mirror of a check's catalog probe (`_catalog_ready`), which skips a table
+    lacking a column it reads.
+
+    Args:
+        working: A working-set table, as of after the operation.
+        columns: The columns a check reads.
+
+    Returns:
+        True iff the check reads the table.
+    """
+    return set(columns) <= set(working.data.schema.names)
+
+
 def _resolvable_kinds(state: "CorruptState") -> list[str]:
     """The kinds whose `records__<kind>` table `_check_c10` resolves member
     ids against: present, with `record_id` and `fork_path` columns."""
-    kinds: list[str] = []
-    for name, working in state.tables.items():
-        if name.startswith("records__") and _IDENTITY_COLUMNS <= set(
-            working.data.schema.names
-        ):
-            kinds.append(name[len("records__") :])
-    return sorted(kinds)
+    return sorted(
+        name[len("records__") :]
+        for name, working in state.tables.items()
+        if name.startswith("records__") and carries(working, IDENTITY_COLUMNS)
+    )
 
 
 def c10_clause(working: "WorkingTable", state: "CorruptState") -> RowClause | None:
@@ -204,17 +221,17 @@ def c10_clause(working: "WorkingTable", state: "CorruptState") -> RowClause | No
     params: list[object] = []
     if set(_TIMING_COLUMNS) <= names:
         columns.extend(_TIMING_COLUMNS)
-        joined, left = (_quoted(c) for c in _TIMING_COLUMNS)
+        joined, left = (quoted(c) for c in _TIMING_COLUMNS)
         failing.append(f"({left} IS NOT NULL AND {left} < {joined})")
     kinds = _resolvable_kinds(state)
     for kind_column, id_column in _member_pairs(names):
         columns.extend((kind_column, id_column))
-        member_kind, member_id = _quoted(kind_column), _quoted(id_column)
+        member_kind, member_id = quoted(kind_column), quoted(id_column)
         for position, kind in enumerate(kinds):
             failing.append(
                 f"({member_kind} = ? AND {member_id} IS NOT NULL AND NOT EXISTS"
                 f" (SELECT 1 FROM {{{position}}} AS r WHERE"
-                f' r."fork_path" = {_ROW}."fork_path"'
+                f' r."fork_path" = {ROW_ALIAS}."fork_path"'
                 f' AND r."record_id" = {member_id}))'
             )
             params.append(kind)
@@ -226,11 +243,6 @@ def c10_clause(working: "WorkingTable", state: "CorruptState") -> RowClause | No
         params=tuple(params),
         reads=tuple(f"records__{kind}" for kind in kinds),
     )
-
-
-def _identity_keys(working: "WorkingTable") -> tuple[str, ...]:
-    """A table's RowRef identity columns."""
-    return ROW_REF_KEYS[row_category_for_table(working.spec)]
 
 
 def failing_rows(
@@ -254,8 +266,8 @@ def failing_rows(
         clauses.
     """
     working = state.tables[table]
-    keys = _identity_keys(working)
-    key_list = ", ".join(_quoted(key) for key in keys)
+    keys = identity_keys(working)
+    key_list = ", ".join(quoted(key) for key in keys)
     with ExitStack() as stack:
         relation = stack.enter_context(state.register_relation(working.data))
         flags: list[str] = []
@@ -275,7 +287,7 @@ def failing_rows(
                 state.register_relation(touched.select(list(keys)))
             )
             match = " AND ".join(
-                f"t.{quote_identifier(key)} = {_quoted(key)}" for key in keys
+                f"t.{quote_identifier(key)} = {quoted(key)}" for key in keys
             )
             restriction = (
                 f" WHERE EXISTS (SELECT 1 FROM {touched_relation} AS t WHERE {match})"
@@ -283,7 +295,7 @@ def failing_rows(
         any_flag = " OR ".join(f"f{index}" for index in range(len(clauses)))
         sql = (
             f"SELECT * FROM (SELECT {key_list}, {', '.join(flags)}"
-            f" FROM {relation} AS {_ROW}{restriction}) WHERE {any_flag}"
+            f" FROM {relation} AS {ROW_ALIAS}{restriction}) WHERE {any_flag}"
         )
         rows = state.connection.execute(sql, params).fetchall()
     return {
@@ -298,7 +310,7 @@ def _identity_table(
     working: "WorkingTable", identities: "Iterable[tuple[object, ...]]"
 ) -> pa.Table:
     """Row identities of `working` as an Arrow table typed as its data."""
-    keys = _identity_keys(working)
+    keys = identity_keys(working)
     return pa.Table.from_pylist(
         [dict(zip(keys, identity)) for identity in identities],
         schema=pa.schema([working.data.schema.field(key) for key in keys]),
@@ -311,7 +323,7 @@ def _cell_touches(
     """`act_cells`' rows on `table` whose column is in `read`, as
     `(draft, row identity, column)`."""
     cells = act_cells(scope, table)
-    keys = _identity_keys(scope.state.tables[table])
+    keys = identity_keys(scope.state.tables[table])
     touches = zip(
         cells.column("draft").to_pylist(),
         zip(*(cells.column(key).to_pylist() for key in keys)),
@@ -325,11 +337,13 @@ def row_clause_drafts(
     table: str,
     clauses: "Sequence[RowClause]",
     naming: "Mapping[tuple[object, ...], Set[int]]",
+    table_reach: "Set[int]" = frozenset(),
 ) -> frozenset[int]:
     """The drafts participating in a failing row of `table`: an act writing a
     cell a clause reads on a row failing that clause, a column act on a
-    column a failing clause reads (every row), or a draft `naming` maps a
-    failing row to. No statement when no act reaches the clauses' rows.
+    column a failing clause reads (every row), a draft `naming` maps a
+    failing row to, or a draft of `table_reach` when any row fails. No
+    statement when no act reaches the clauses' rows.
 
     Args:
         scope: The operation's resolution scope.
@@ -337,6 +351,8 @@ def row_clause_drafts(
         clauses: The table's clauses for one check.
         naming: Further rows each draft reaches as a whole (row identity ->
             drafts), whatever the clause it fails.
+        table_reach: Drafts reaching every row of `table` through another
+            table a clause reads (a column act on a column it reads there).
 
     Returns:
         Indices into scope.drafts.
@@ -348,11 +364,11 @@ def row_clause_drafts(
         for draft, act in draft_acts(scope, ColumnAct)
         if act.table == table and act.column_after in read
     ]
-    if not touches and not columns and not naming:
+    if not touches and not columns and not naming and not table_reach:
         return frozenset()
     touched = (
         None
-        if columns
+        if columns or table_reach
         else _identity_table(
             scope.state.tables[table],
             {identity for _draft, identity, _column in touches} | naming.keys(),
@@ -374,10 +390,12 @@ def row_clause_drafts(
     for identity, drafts in naming.items():
         if identity in failing:
             declaring.update(drafts)
+    if failing:
+        declaring.update(table_reach)
     return frozenset(declaring)
 
 
-def _touched_tables(scope: "ResolutionScope") -> list[str]:
+def touched_tables(scope: "ResolutionScope") -> list[str]:
     """Every working-set table an act of scope.drafts names, sorted."""
     return sorted(
         {act.table for draft in scope.drafts for act in draft.acts}
@@ -396,7 +414,7 @@ def c7_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
         Indices into scope.drafts.
     """
     declaring: set[int] = set()
-    for table in _touched_tables(scope):
+    for table in touched_tables(scope):
         clauses = c7_clauses(scope.state.tables[table])
         if clauses:
             declaring |= row_clause_drafts(scope, table, clauses, {})
@@ -415,7 +433,7 @@ def c16_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     """
     enum_domains = scope.sidecar.enum_domains()
     declaring: set[int] = set()
-    for table in _touched_tables(scope):
+    for table in touched_tables(scope):
         clauses = c16_clauses(scope.state.tables[table], enum_domains)
         if clauses:
             declaring |= row_clause_drafts(scope, table, clauses, {})
@@ -426,8 +444,7 @@ def _naming_rows(
     working: "WorkingTable", identities: pa.Table
 ) -> dict[tuple[object, ...], set[int]]:
     """The membership rows a member pair of which names a records identity of
-    `identities` on the row's fork_path, with the drafts touching it; joined
-    in Arrow, one Python entry per naming row.
+    `identities` on the row's fork_path, with the drafts touching it.
 
     Args:
         working: A membership-category working-set table.
@@ -436,26 +453,13 @@ def _naming_rows(
     Returns:
         Each naming row's RowRef identity -> the drafts whose identity it names.
     """
-    keys = list(_identity_keys(working))
-    named = ["kind", "fork_path", "record_id"]
-    naming: dict[tuple[object, ...], set[int]] = {}
-    for kind_column, id_column in _member_pairs(working.data.schema.names):
-        pairs = pa.table(
-            {
-                **{f"row_{key}": working.data.column(key) for key in keys},
-                "kind": working.data.column(kind_column).cast(pa.string()),
-                "fork_path": working.data.column("fork_path").cast(pa.string()),
-                "record_id": working.data.column(id_column).cast(pa.string()),
-            }
-        )
-        joined = pairs.join(identities, keys=named, join_type="inner")
-        rows = zip(
-            zip(*(joined.column(f"row_{key}").to_pylist() for key in keys)),
-            joined.column("draft").to_pylist(),
-        )
-        for identity, draft in rows:
-            naming.setdefault(identity, set()).add(draft)
-    return naming
+    keys = identity_keys(working)
+    data = working.data
+    edges = [
+        edge_table(data, keys, data.column(kind_column), data.column(id_column))
+        for kind_column, id_column in _member_pairs(data.schema.names)
+    ]
+    return naming_rows(edges, keys, identities)
 
 
 def c10_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
@@ -471,7 +475,7 @@ def c10_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     """
     state = scope.state
     identities = act_identities(
-        scope, added=False, removed=True, columns=_IDENTITY_COLUMNS
+        scope, added=False, removed=True, columns=IDENTITY_COLUMNS
     )
     membership = [
         name
@@ -484,7 +488,7 @@ def c10_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
         clause = c10_clause(working, state)
         if clause is None:
             continue
-        naming = _naming_rows(working, identities) if identities.num_rows else {}
+        naming = _naming_rows(working, identities)
         declaring |= row_clause_drafts(scope, table, (clause,), naming)
     return frozenset(declaring)
 

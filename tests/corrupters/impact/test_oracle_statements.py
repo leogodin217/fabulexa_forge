@@ -7,10 +7,19 @@ pinned kind (`item`, 1,000 records with their genesis rows) beside `tag`,
 whose one untracked cell no oracle reads. C10 reads membership rows, which
 the synthetic emit lacks: it is counted on the spanning fixture's holders.
 C9 reads in Arrow and issues no statement at all.
+
+The six oracles of C3, C12 and C17 to C20, and `contract_rule_drafts` over
+every draft as a candidate, are counted on the spanning fixture, which
+carries every read set they have: one draft carrying every act of the
+whole-emit draft set with its column probes, against 1,000 drafts (that one
+and the first 999 of the set, cycled), and one draft writing ward
+`prop__name`, which none of them reads. C3 and C12 read the post-operation
+specs and issue no statement at all.
 """
 
 from __future__ import annotations
 
+from itertools import cycle, islice
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -23,18 +32,31 @@ from _support.sidecar_builder import (
     write_emit,
 )
 
+from fabulexa_forge.corrupters.impact.contract_rules import contract_rule_drafts
 from fabulexa_forge.corrupters.impact.oracles_rows import C10Oracle
 from fabulexa_forge.reader.emit import open_emit
 
-from ._working import ORACLES, StatementCounter, Working, draft, probe
+from ._working import (
+    NEW_ORACLES,
+    ORACLES,
+    StatementCounter,
+    Working,
+    draft,
+    probe,
+    whole_emit_column_drafts,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     import duckdb
 
-    from fabulexa_forge.corrupters.impact.drafts import CheckOracle, DefectDraft
+    from fabulexa_forge.corrupters.impact.drafts import (
+        CheckOracle,
+        DefectDraft,
+        ResolutionScope,
+    )
 
 _SCALE = 1000
 _ARROW_ONLY = frozenset({"C9"})
@@ -144,13 +166,14 @@ def _scale_drafts(opened: Working) -> tuple[DefectDraft, ...]:
 
 
 def _statements(
-    oracle: CheckOracle,
+    run: Callable[[ResolutionScope], object],
     opened: Working,
     counter: StatementCounter,
     drafts: tuple[DefectDraft, ...],
 ) -> int:
+    """The statements `run` issues resolving `drafts`."""
     counter.count = 0
-    oracle.declaring_drafts(opened.scope(*drafts))
+    run(opened.scope(*drafts))
     return counter.count
 
 
@@ -163,8 +186,8 @@ def test_statements_equal_for_one_and_many_drafts(
     opened, counter = scale
     drafts = _scale_drafts(opened)
 
-    at_one = _statements(oracle, opened, counter, drafts[:1])
-    at_many = _statements(oracle, opened, counter, drafts)
+    at_one = _statements(oracle.declaring_drafts, opened, counter, drafts[:1])
+    at_many = _statements(oracle.declaring_drafts, opened, counter, drafts)
 
     assert at_one == at_many
     assert (at_one > 0) == (oracle.code not in _ARROW_ONLY | _NO_MEMBERSHIP)
@@ -180,7 +203,10 @@ def test_no_statement_when_no_act_reaches_the_read_set(
 
     assert (
         _statements(
-            oracle, opened, counter, (probe("records__tag", tag, "prop__label"),)
+            oracle.declaring_drafts,
+            opened,
+            counter,
+            (probe("records__tag", tag, "prop__label"),),
         )
         == 0
     )
@@ -200,7 +226,64 @@ def test_c10_statements_equal_for_one_and_many_drafts(working: Working) -> None:
         for n in range(_SCALE)
     )
 
-    at_one = _statements(C10Oracle(), working, counter, drafts[:1])
-    at_many = _statements(C10Oracle(), working, counter, drafts)
+    at_one = _statements(C10Oracle().declaring_drafts, working, counter, drafts[:1])
+    at_many = _statements(C10Oracle().declaring_drafts, working, counter, drafts)
 
     assert at_one == at_many > 0
+
+
+def _every_candidate(scope: ResolutionScope) -> frozenset[int]:
+    """`contract_rule_drafts` with every draft of `scope` a candidate."""
+    return contract_rule_drafts(scope, frozenset(range(len(scope.drafts))))
+
+
+_SPEC_ONLY = frozenset({"C3", "C12"})
+"""Oracles reading the post-operation specs, with no statement."""
+
+_SPANNING_RUNS: tuple[tuple[Callable[[ResolutionScope], object], str], ...] = (
+    *((o.declaring_drafts, o.code) for o in NEW_ORACLES),
+    (_every_candidate, "R1-R8"),
+)
+"""(the resolution counted, its label)."""
+
+
+@pytest.mark.parametrize(
+    ("run", "issues"),
+    [
+        pytest.param(run, code not in _SPEC_ONLY, id=code)
+        for run, code in _SPANNING_RUNS
+    ],
+)
+def test_spanning_statements_equal_for_one_and_many_drafts(
+    working: Working, run: Callable[[ResolutionScope], object], issues: bool
+) -> None:
+    """One draft reaching every subject and 1,000 drafts issue the same
+    number of statements, non-zero exactly for a statement-reading one."""
+    counter = _counted(working)
+    probes = whole_emit_column_drafts(working.state)
+    whole = draft(*(act for one in probes for act in one.acts))
+    many = (whole, *islice(cycle(probes), _SCALE - 1))
+
+    at_one = _statements(run, working, counter, (whole,))
+    at_many = _statements(run, working, counter, many)
+
+    assert at_one == at_many
+    assert (at_one > 0) == issues
+
+
+@pytest.mark.parametrize(
+    "run", [pytest.param(run, id=code) for run, code in _SPANNING_RUNS]
+)
+def test_spanning_no_statement_when_no_act_reaches_the_read_set(
+    working: Working, run: Callable[[ResolutionScope], object]
+) -> None:
+    """A draft writing only ward `prop__name` issues no statement."""
+    counter = _counted(working)
+    ward = working.row("records__ward", {"record_id": "b01"})
+
+    assert (
+        _statements(
+            run, working, counter, (probe("records__ward", ward, "prop__name"),)
+        )
+        == 0
+    )

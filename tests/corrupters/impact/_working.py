@@ -6,18 +6,21 @@ one operation on it: each `write`, `remove`, `add`, `rename`, `retype` or
 returns the act that reports it, so a test states the acts
 and the post-operation state together. `begin` marks operation start (damage
 done before it is an earlier operation's). `probe` drafts write a cell's own
-value back, the differential's whole-emit draft set; `StatementCounter` is the
-claim-5 recording proxy (`tests/corrupters/test_mirrors.py`'s pattern).
+value back, the differential's whole-emit draft set; `verdicts` and
+`drifted_verdicts` pair `validate`'s verdict with the oracles' (claim 6);
+`StatementCounter` is the claim-5 recording proxy
+(`tests/corrupters/test_mirrors.py`'s pattern).
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pyarrow as pa
 
 from fabulexa_forge._sql import quote_identifier
+from fabulexa_forge.corrupters.base_writer import write_base_emit
 from fabulexa_forge.corrupters.impact.drafts import (
     CellAct,
     ColumnAct,
@@ -31,19 +34,22 @@ from fabulexa_forge.corrupters.impact.oracles_history import (
     C11Oracle,
     C13Oracle,
 )
+from fabulexa_forge.corrupters.impact.oracles_identity import C19Oracle, C20Oracle
+from fabulexa_forge.corrupters.impact.oracles_references import C17Oracle, C18Oracle
 from fabulexa_forge.corrupters.impact.oracles_rows import (
     C7Oracle,
     C9Oracle,
     C10Oracle,
     C16Oracle,
 )
+from fabulexa_forge.corrupters.impact.oracles_structural import C3Oracle, C12Oracle
 from fabulexa_forge.corrupters.manifest import ColumnLocator
 from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 from fabulexa_forge.reader.conformance import validate
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
     import duckdb
@@ -65,6 +71,19 @@ ORACLES: tuple[CheckOracle, ...] = (
 
 CODES = frozenset(oracle.code for oracle in ORACLES)
 """The seven checks the oracles declare."""
+
+NEW_ORACLES: tuple[CheckOracle, ...] = (
+    C3Oracle(),
+    C12Oracle(),
+    C17Oracle(),
+    C18Oracle(),
+    C19Oracle(),
+    C20Oracle(),
+)
+"""One oracle per check whose subjects include table entries or groups."""
+
+NEW_CODES = frozenset(oracle.code for oracle in NEW_ORACLES)
+"""The six checks the new oracles declare."""
 
 
 def materialise(emit: Emit) -> CorruptState:
@@ -129,22 +148,82 @@ def whole_emit_drafts(state: CorruptState) -> tuple[DefectDraft, ...]:
     return tuple(drafts)
 
 
-def verdicts(emit_dir: Path) -> tuple[frozenset[str], frozenset[str]]:
-    """`validate`'s failing checks and the oracles' declared checks on one
-    emit under its whole-emit draft set, each restricted to `CODES`."""
+def column_probe(table: str, column: str) -> DefectDraft:
+    """One draft whose one act retypes `column` to its own type."""
+    return draft(
+        ColumnAct(
+            table=table, change="retype", column_before=column, column_after=column
+        )
+    )
+
+
+def whole_emit_column_drafts(state: CorruptState) -> tuple[DefectDraft, ...]:
+    """`whole_emit_drafts`, then one column probe per column of every
+    working-set table: the whole-emit draft set of a check whose subjects
+    include table entries."""
+    return whole_emit_drafts(state) + tuple(
+        column_probe(name, column.name)
+        for name, working in state.tables.items()
+        for column in working.spec.columns
+    )
+
+
+def verdicts(
+    emit_dir: Path,
+    oracles: Sequence[CheckOracle] = ORACLES,
+    drafts: Callable[[CorruptState], tuple[DefectDraft, ...]] = whole_emit_drafts,
+) -> tuple[frozenset[str], frozenset[str]]:
+    """`validate`'s failing checks and `oracles`' declared checks on one emit
+    under its whole-emit draft set (`drafts`), each restricted to the
+    oracles' codes."""
+    codes = frozenset(oracle.code for oracle in oracles)
     with open_emit(emit_dir) as emit:
         failing = frozenset(
             result.check for result in validate(emit).results if not result.passed
         )
         state = materialise(emit)
         try:
-            scope = scope_of(emit, state, whole_emit_drafts(state), {})
+            scope = scope_of(emit, state, drafts(state), {})
             declared = frozenset(
-                oracle.code for oracle in ORACLES if oracle.declaring_drafts(scope)
+                oracle.code for oracle in oracles if oracle.declaring_drafts(scope)
             )
         finally:
             state.close()
-    return failing & CODES, declared
+    return failing & codes, declared
+
+
+def drifted_verdicts(
+    source: Path,
+    output: Path,
+    change: Literal["rename", "drop"],
+    table: str,
+    column: str,
+) -> tuple[frozenset[str], frozenset[str]]:
+    """One schema drift of the emit at `source` as one draft (`column` of
+    `table` renamed to `<column>_v2`, or dropped), the drifted working set
+    written to `output` with the base-emit writer: `validate`'s failing
+    checks on the output and `NEW_ORACLES`' declared checks, each
+    restricted to `NEW_CODES`."""
+    with open_emit(source) as emit:
+        working = Working(emit)
+        try:
+            act = (
+                working.rename(table, column, f"{column}_v2")
+                if change == "rename"
+                else working.drop(table, column)
+            )
+            scope = working.scope(draft(act))
+            declared = frozenset(
+                oracle.code for oracle in NEW_ORACLES if oracle.declaring_drafts(scope)
+            )
+            write_base_emit(working.state, emit.sidecar.raw, output)
+        finally:
+            working.close()
+    with open_emit(output) as written:
+        failing = frozenset(
+            result.check for result in validate(written).results if not result.passed
+        )
+    return failing & NEW_CODES, declared
 
 
 def _matches(row: Mapping[str, object], match: Mapping[str, object]) -> bool:

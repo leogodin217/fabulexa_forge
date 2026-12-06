@@ -5,8 +5,12 @@ series an act touches, with how the act reaches it; `act_series` is its
 `(draft, series)` projection. `act_cells` keys the cells an act touches by
 row identity (the row-local checks' read sets, a copy counting only the cells
 it transformed), and `act_identities` keys the records identities an act
-touches. See `docs/architecture/pending/corrupters-over-declared-types.md`
-§ The impact model.
+touches. `act_images` lists the row images an act touches on one table
+(the group subjects key them), `column_act_drafts` the drafts whose column
+act reaches a table entry's column list, and `edge_table` / `naming_rows`
+the rows whose reference names a touched identity. See
+`docs/architecture/pending/corrupters-over-declared-types.md` § The impact
+model.
 """
 
 from __future__ import annotations
@@ -28,11 +32,12 @@ from fabulexa_forge.corrupters.operations._impact import row_category_for_table
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterator, Mapping
+    from collections.abc import Collection, Iterator, Mapping, Sequence
 
     import numpy.typing as npt
 
     from fabulexa_forge.corrupters.impact.drafts import DefectAct, ResolutionScope
+    from fabulexa_forge.corrupters.state import WorkingTable
     from fabulexa_forge.reader.sidecar import TableSpec
 
 _Act = TypeVar("_Act", CellAct, RowAddedAct, RowRemovedAct, ColumnAct)
@@ -143,6 +148,31 @@ def tracked_series_cells(spec: "TableSpec") -> dict[str, tuple[str, ...]]:
         else:
             cells[property_name] = (col.name,)
     return cells
+
+
+def identity_keys(working: "WorkingTable") -> tuple[str, ...]:
+    """A table's RowRef identity columns."""
+    return ROW_REF_KEYS[row_category_for_table(working.spec)]
+
+
+def constant_column(value: str, rows: int) -> pa.Array:
+    """`value` repeated once per row, as a string array: the kind of an edge
+    whose kind is fixed (a fixed reference, an owner)."""
+    return pa.repeat(pa.scalar(value, pa.string()), rows)
+
+
+def written_specs(scope: "ResolutionScope") -> tuple["TableSpec", ...]:
+    """The table entries the writer will write, in its order: each
+    working-set table's post-operation spec (`write_base_emit` rebuilds each
+    entry from its spec and copies every registry verbatim).
+
+    Args:
+        scope: The operation's resolution scope.
+
+    Returns:
+        The post-operation specs, in working-set order.
+    """
+    return tuple(working.spec for working in scope.state.tables.values())
 
 
 def _records_kind(spec: "TableSpec") -> str | None:
@@ -359,7 +389,7 @@ def act_cells(scope: "ResolutionScope", table: str) -> pa.Table:
         Columns draft, the table's RowRef identity columns, column; one row
         per (draft, row, column).
     """
-    keys = ROW_REF_KEYS[row_category_for_table(scope.state.tables[table].spec)]
+    keys = identity_keys(scope.state.tables[table])
     rows: list[dict[str, object]] = []
     for draft, draft_value in enumerate(scope.drafts):
         for act in draft_value.acts:
@@ -378,6 +408,54 @@ def act_cells(scope: "ResolutionScope", table: str) -> pa.Table:
     if not rows:
         return pa.table({name: pa.nulls(0) for name in ("draft", *keys, "column")})
     return pa.Table.from_pylist(rows)
+
+
+def _act_images(
+    act: "DefectAct", *, added: bool, removed: bool, columns: "Collection[str]"
+) -> "tuple[Mapping[str, object], ...]":
+    """The row images one act touches: an added row when `added`, a removed
+    row when `removed`, a written row before and after when the CellAct's
+    column is in `columns`; none for a column act."""
+    if isinstance(act, CellAct) and act.column in columns:
+        return ({**act.row, act.column: act.before}, act.row)
+    if (isinstance(act, RowAddedAct) and added) or (
+        isinstance(act, RowRemovedAct) and removed
+    ):
+        return (act.row,)
+    return ()
+
+
+def act_images(
+    scope: "ResolutionScope",
+    table: str,
+    *,
+    added: bool,
+    removed: bool,
+    columns: "Collection[str]",
+) -> "list[tuple[int, Mapping[str, object]]]":
+    """Every row image of `table` an act touches, with its draft's index: a
+    RowAddedAct's row when `added`, a RowRemovedAct's when `removed`, a
+    CellAct's row before and after the write when its column is in
+    `columns`. The group subjects (an origin group, an owner's join order, a
+    series' or a table's sequence) key these images.
+
+    Args:
+        scope: The operation's resolution scope.
+        table: A working-set table name.
+        added: Whether an added row touches.
+        removed: Whether a removed row touches.
+        columns: The columns whose write touches the row.
+
+    Returns:
+        `(draft, row image)` pairs, in draft then act order.
+    """
+    return [
+        (draft, image)
+        for draft, draft_value in enumerate(scope.drafts)
+        for act in draft_value.acts
+        if act.table == table
+        for image in _act_images(act, added=added, removed=removed, columns=columns)
+    ]
 
 
 def act_identities(
@@ -410,13 +488,6 @@ def act_identities(
             kind = _records_kind(scope.state.tables[act.table].spec)
             if kind is None:
                 continue
-            images: tuple[Mapping[str, object], ...] = ()
-            if isinstance(act, CellAct) and act.column in columns:
-                images = ({**act.row, act.column: act.before}, act.row)
-            elif (isinstance(act, RowAddedAct) and added) or (
-                isinstance(act, RowRemovedAct) and removed
-            ):
-                images = (act.row,)
             rows.extend(
                 {
                     "draft": draft,
@@ -424,6 +495,124 @@ def act_identities(
                     "fork_path": image["fork_path"],
                     "record_id": image["record_id"],
                 }
-                for image in images
+                for image in _act_images(
+                    act, added=added, removed=removed, columns=columns
+                )
             )
     return pa.Table.from_pylist(rows, schema=IDENTITY_SCHEMA)
+
+
+def column_act_drafts(
+    scope: "ResolutionScope", table: str, columns: "Collection[str] | None"
+) -> frozenset[int]:
+    """The drafts with a column act on `table` that changes one of `columns`
+    (its name before or after), or any column when `columns` is None: the
+    participants in a subject whose read set is a table entry's column list.
+
+    Args:
+        scope: The operation's resolution scope.
+        table: A working-set table name.
+        columns: The column names the subject reads, or None for every one.
+
+    Returns:
+        Indices into scope.drafts.
+    """
+    return frozenset(
+        draft
+        for draft, act in draft_acts(scope, ColumnAct)
+        if act.table == table
+        and (
+            columns is None
+            or act.column_before in columns
+            or act.column_after in columns
+        )
+    )
+
+
+def edge_table(
+    rows: pa.Table,
+    keys: "Sequence[str]",
+    kind: "pa.Array | pa.ChunkedArray",
+    record_id: "pa.Array | pa.ChunkedArray",
+) -> pa.Table:
+    """One edge per row of `rows`: the row's identity (`keys`, as `row_<key>`)
+    and the records identity `(kind, the row's fork_path, record_id)` it
+    names, for `naming_rows`.
+
+    Args:
+        rows: Rows carrying `keys` and `fork_path`.
+        keys: The rows' RowRef identity columns.
+        kind: The named kind, one value per row.
+        record_id: The named record id, one value per row.
+
+    Returns:
+        Columns `row_<key>`..., kind, fork_path, record_id (named ones as
+        strings).
+    """
+    return pa.table(
+        {
+            **{f"row_{key}": rows.column(key) for key in keys},
+            "kind": kind.cast(pa.string()),
+            "fork_path": rows.column("fork_path").cast(pa.string()),
+            "record_id": record_id.cast(pa.string()),
+        }
+    )
+
+
+def naming_rows(
+    edges: "Sequence[pa.Table]", keys: "Sequence[str]", identities: pa.Table
+) -> dict[tuple[object, ...], set[int]]:
+    """The rows whose edge names a records identity of `identities`, with
+    the drafts touching it; joined in Arrow, one Python entry per naming row.
+
+    Args:
+        edges: `edge_table` results over one table's rows.
+        keys: That table's RowRef identity columns.
+        identities: `act_identities` rows.
+
+    Returns:
+        Each naming row's RowRef identity -> the drafts whose identity it
+        names; empty when there are no edges or identities.
+    """
+    if not edges or identities.num_rows == 0:
+        return {}
+    joined = pa.concat_tables(edges).join(
+        identities, keys=["kind", "fork_path", "record_id"], join_type="inner"
+    )
+    naming: dict[tuple[object, ...], set[int]] = {}
+    rows = zip(
+        zip(*(joined.column(f"row_{key}").to_pylist() for key in keys)),
+        joined.column("draft").to_pylist(),
+    )
+    for identity, draft in rows:
+        naming.setdefault(identity, set()).add(draft)
+    return naming
+
+
+def holder_naming(
+    scope: "ResolutionScope",
+    working: "WorkingTable",
+    kinds: "pa.Array | pa.ChunkedArray",
+    ids: "pa.Array | pa.ChunkedArray",
+    columns: "Collection[str]",
+) -> dict[tuple[object, ...], set[int]]:
+    """The rows of `working` whose record (`kinds`, `ids`, on the row's
+    fork_path: an owner, a subject, a target) an act touches: added,
+    removed, or a write to one of `columns` (its identity columns included).
+
+    Args:
+        scope: The operation's resolution scope.
+        working: A working-set table.
+        kinds: The kind each row names.
+        ids: The record id each row names.
+        columns: The records cells whose write touches the named record.
+
+    Returns:
+        Each naming row's RowRef identity -> the drafts touching its record.
+    """
+    keys = identity_keys(working)
+    return naming_rows(
+        [edge_table(working.data, keys, kinds, ids)],
+        keys,
+        act_identities(scope, added=True, removed=True, columns=columns),
+    )
