@@ -1,5 +1,5 @@
-"""The corrupter goldens: every golden case's captured output equals the files
-captured from the corrupter engine before the corrupt-at-scale sprint
+"""The corrupter goldens: every golden case's `corrupt_emit` capture
+(`run.jsonl`, `base.json`, `defects.json`) equals its committed files
 (`golden/<case>/`), byte for byte, and capturing a case twice in one process
 gives identical output, so a later flake is never read as a change.
 

@@ -1,3 +1,0 @@
-{"table": "membership__engine__queue__waiters", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__subject__kind", "string"], ["member__subject__id", "string"], ["elem__priority", "string"]]}
-["trunk", "q002", 86400000000000, 172800000000000, 0, "patient", null, "2"]
-["trunk", "q002", 172800000000000, null, 1, "patient", "p002", "1"]

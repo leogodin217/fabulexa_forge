@@ -1,2 +1,0 @@
-{"table": "records__engine__decision", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__lifecycle", "string"], ["prop__run", "int64"], ["prop__subject", "string"], ["ref_kind__subject", "string"], ["ref_index__subject", "int64"]]}
-["trunk", "d01", 30, true, null, 30, 0, "engine", null, "care", 2, null, "patient", 2]

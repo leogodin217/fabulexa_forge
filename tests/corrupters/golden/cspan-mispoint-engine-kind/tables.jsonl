@@ -1,3 +1,0 @@
-{"table": "records__engine__queue", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__ward", "string"], ["ref_index__ward", "int64"], ["prop__head", "string"], ["ref_kind__head", "string"], ["ref_index__head", "int64"], ["prop__serves", "string"]]}
-["trunk", "c01", 0, true, null, 30, 0, "engine", null, "b02", 1, "a03", "patient", 2, "ward"]
-["trunk", "c02", 0, true, null, 0, 1, "engine", null, "b01", 0, null, null, null, "ward"]

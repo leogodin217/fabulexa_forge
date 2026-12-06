@@ -23,6 +23,7 @@ import pyarrow as pa
 
 from fabulexa_forge._sql import render_typed_literal
 from fabulexa_forge.corrupters.manifest import (
+    ROW_REF_KEYS,
     CellLocator,
     ColumnLocator,
     RowLocator,
@@ -59,14 +60,8 @@ _EligibleUnit = TypeVar("_EligibleUnit", bound="_PooledUnit")
 
 _ROW_ID_COLUMN = "__rowid__"
 
-_ROW_REF_KEYS: dict[str, tuple[str, ...]] = {
-    "records": ("fork_path", "record_id"),
-    "history": ("fork_path", "kind", "record_id", "property", "sim_time"),
-    "membership": ("fork_path", "record_id", "joined_sim_time"),
-}
-
 _HISTORY_CONTRACT_COLUMNS: tuple[str, ...] = (
-    *_ROW_REF_KEYS["history"],
+    *ROW_REF_KEYS["history"],
     "value",
 )
 """The six contract-pinned `history` columns (base-format.md § history)."""
@@ -631,7 +626,7 @@ def build_row_ref(
     columns_by_name = {col.name: col for col in spec.columns}
     keys = tuple(
         (name, to_csv_text(row[name], columns_by_name[name].type))
-        for name in _ROW_REF_KEYS[category]
+        for name in ROW_REF_KEYS[category]
     )
     return RowRef(category=category, keys=keys)
 

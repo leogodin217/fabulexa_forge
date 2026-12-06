@@ -58,18 +58,18 @@ DEFECT_MANIFEST_VERSION = 1
 code constant stamped by build_defect_manifest -- never a caller input."""
 
 # A non-empty lower_snake_case identifier: a leading letter, single-underscore-
-# separated segments, no leading/trailing/double underscore. Shared by
-# defect_class (below) and, via manifest_build, the locator table-name segments
-# (the design doc's "same single-underscore snake_case ... unambiguous
-# delimiter").
+# separated segments, no leading/trailing/double underscore -- the defect_class
+# shape (below).
 IDENTIFIER_PATTERN = r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"
 _IDENTIFIER_RE = re.compile(rf"^{IDENTIFIER_PATTERN}$")
 
-_ROW_REF_PREFIXES: dict[RowCategory, tuple[str, ...]] = {
+ROW_REF_KEYS: dict[RowCategory, tuple[str, ...]] = {
     "records": ("fork_path", "record_id"),
     "history": ("fork_path", "kind", "record_id", "property", "sim_time"),
-    "membership": ("fork_path", "record_id", "joined_sim_time"),
+    "membership": ("fork_path", "record_id", "join_index"),
 }
+"""Each RowRef category's identity-prefix columns, in order -- the contract's row
+key per category (a membership row by its owner's `join_index`)."""
 
 
 def _normalize_impact(v: object) -> tuple[str, ...]:
@@ -115,8 +115,8 @@ class RowRef(StrictBaseModel):
         """RowRef.keys column names equal the category's identity prefix, in
         order: records -> (fork_path, record_id); history -> (fork_path,
         kind, record_id, property, sim_time); membership -> (fork_path,
-        record_id, joined_sim_time)."""
-        expected = _ROW_REF_PREFIXES[self.category]
+        record_id, join_index)."""
+        expected = ROW_REF_KEYS[self.category]
         actual = tuple(name for name, _ in self.keys)
         if actual != expected:
             raise ValueError(

@@ -131,16 +131,31 @@ def test_rowref_history_correct_prefix_valid() -> None:
 
 
 def test_rowref_membership_correct_prefix_valid() -> None:
-    """membership prefix is (fork_path, record_id, joined_sim_time)."""
+    """membership prefix is (fork_path, record_id, join_index) -- the owner's
+    join index, not a join time (claim 29's key half)."""
     ref = RowRef(
         category="membership",
         keys=(
             ("fork_path", "trunk"),
             ("record_id", "r1"),
-            ("joined_sim_time", "1"),
+            ("join_index", "0"),
         ),
     )
     assert ref.category == "membership"
+
+
+def test_rowref_membership_joined_sim_time_key_rejected() -> None:
+    """A membership RowRef keyed by joined_sim_time raises: a holder rejoining
+    at the same sim time would otherwise share one locator."""
+    with pytest.raises(ValidationError, match="join_index"):
+        RowRef(
+            category="membership",
+            keys=(
+                ("fork_path", "trunk"),
+                ("record_id", "r1"),
+                ("joined_sim_time", "1"),
+            ),
+        )
 
 
 def test_rowref_wrong_key_names_rejected() -> None:

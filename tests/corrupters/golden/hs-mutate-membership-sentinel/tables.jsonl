@@ -1,2 +1,0 @@
-{"table": "membership__actor__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__slot", "string"], ["member__doctor__kind", "string"], ["member__doctor__id", "string"]]}
-["trunk", "a001", 10, null, 0, "TBD", "doctor", "d001"]

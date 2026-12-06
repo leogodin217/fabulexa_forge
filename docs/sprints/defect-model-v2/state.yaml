@@ -2,7 +2,7 @@ sprint: defect-model-v2
 parent_branch: base-format-15
 baseline_sha: 49f85934b2d0119c056bfc5c6a1918a49ebd1547
 started: 2026-12-06
-current_phase: 2
+current_phase: 3
 capabilities:
   - reader: [C18 reads run values through TRY_CAST AS BIGINT (Decision 26)]
   - corrupters: [defects.json version 2 (registry locators, join_index keys, contract-only/none, C3 and C17-C20), acts and drafts, thirteen check oracles and the contract-rule oracle (R1-R8), the resolver, all twelve operations on drafts, the self-check, the widened agreement harness, Decision 17 drift eligibility, declaration-backed test sidecars]
@@ -37,7 +37,7 @@ phases:
           - "tests/corrupters/_golden_cases.py"
           - "tests/port_ledger.yaml"
   2:
-    status: pending
+    status: complete
     name: "Locators from the sidecar"
     demo: "docs/sprints/defect-model-v2/demos/phase_2_locators.py"
     gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # ~3.5 min"

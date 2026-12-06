@@ -1,3 +1,0 @@
-{"table": "membership__courier__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__holder__kind", "string"], ["member__holder__id", "string"], ["elem__claim", "string"]]}
-["trunk", "r01", 30, null, 0, "order", "o02", null]
-["trunk", "r01", 30, 60, 1, "order", "o01", null]

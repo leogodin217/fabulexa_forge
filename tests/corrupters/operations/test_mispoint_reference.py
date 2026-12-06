@@ -110,6 +110,7 @@ def _membership_spec() -> object:
             column_spec("fork_path", "VARCHAR"),
             column_spec("record_id", "VARCHAR"),
             column_spec("joined_sim_time", "BIGINT"),
+            column_spec("join_index", "BIGINT"),
             column_spec("member__doctor__kind", "VARCHAR"),
             column_spec("member__doctor__id", "VARCHAR"),
         ),
@@ -179,6 +180,7 @@ def _membership_row(
         "fork_path": _FORK_PATH,
         "record_id": record_id,
         "joined_sim_time": joined_sim_time,
+        "join_index": 0,
         "member__doctor__kind": kind,
         "member__doctor__id": id_,
     }
@@ -1060,7 +1062,7 @@ def test_membership_locator_is_cell_kind_row_ref_category_membership_excludes_me
     assert defect.location.column == "member__doctor__id"
     assert defect.location.row.category == "membership"
     key_names = {name for name, _ in defect.location.row.keys}
-    assert key_names == {"fork_path", "record_id", "joined_sim_time"}
+    assert key_names == {"fork_path", "record_id", "join_index"}
 
 
 # ---------------------------------------------------------------------------

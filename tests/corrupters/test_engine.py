@@ -42,11 +42,8 @@ from fabulexa_forge.reader import conformance
 from fabulexa_forge.reader.emit import open_emit
 
 
-def _four_operation_config(
-    seed: int = 42, membership_table: str = "membership__actor__appointments"
-) -> CorruptConfig:
-    """One of each operation kind, over the spanning fixture's tables by default;
-    `membership_table` re-targets the dangle_reference."""
+def _four_operation_config(seed: int = 42) -> CorruptConfig:
+    """One of each operation kind, over the history_series fixture's tables."""
     return CorruptConfig(
         seed=seed,
         operations=[
@@ -69,7 +66,7 @@ def _four_operation_config(
             DangleReference(
                 kind="dangle_reference",
                 target=Target(
-                    table=membership_table,
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -92,7 +89,7 @@ def _history_series_emit(tmp_path: Path) -> Path:
 
 
 def test_corrupt_emit_end_to_end(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = _four_operation_config()
 
@@ -128,7 +125,7 @@ def test_corrupt_emit_end_to_end(tmp_path: Path) -> None:
 
 
 def test_determinism_byte_identical_base_and_manifest(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     config = _four_operation_config()
 
     with open_emit(emit_dir) as emit:
@@ -145,7 +142,7 @@ def test_determinism_byte_identical_base_and_manifest(tmp_path: Path) -> None:
 
 
 def test_manifest_provenance(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = _four_operation_config()
 
@@ -211,9 +208,7 @@ def test_refuses_out_dir_holding_only_base_json(tmp_path: Path) -> None:
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     (out_dir / "base.json").write_text("{}", encoding="utf-8")
-    config = _four_operation_config(
-        membership_table="membership__actor__capacity__holders"
-    )
+    config = _four_operation_config()
 
     with open_emit(emit_dir) as emit:
         with pytest.raises(CorruptValidationError, match="refuses to overwrite"):
@@ -348,7 +343,7 @@ def test_class_targeted_config_determinism_byte_identical(tmp_path: Path) -> Non
 
 
 def _mixed_placement_config(seed: int = 5) -> CorruptConfig:
-    """One operation of each placement kind, over the spanning fixture."""
+    """One operation of each placement kind, over the history_series fixture."""
     return CorruptConfig(
         seed=seed,
         operations=[
@@ -369,7 +364,7 @@ def _mixed_placement_config(seed: int = 5) -> CorruptConfig:
             DangleReference(
                 kind="dangle_reference",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -385,7 +380,7 @@ def _mixed_placement_config(seed: int = 5) -> CorruptConfig:
 
 
 def test_mixed_placement_kinds_determinism_byte_identical(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     config = _mixed_placement_config()
 
     with open_emit(emit_dir) as emit:
@@ -700,7 +695,7 @@ def test_dangle_reference_then_mispoint_reference_heals_c10(tmp_path: Path) -> N
                 kind="dangle_reference",
                 name="dangle_appointment_doctor",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -709,7 +704,7 @@ def test_dangle_reference_then_mispoint_reference_heals_c10(tmp_path: Path) -> N
                 kind="mispoint_reference",
                 name="heal_appointment_doctor",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -732,7 +727,7 @@ def test_dangle_reference_then_mispoint_reference_heals_c10(tmp_path: Path) -> N
 
     with open_emit(out_dir) as corrupted:
         final_id = corrupted.query_arrow(
-            "SELECT member__doctor__id FROM membership__actor__appointments", ()
+            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
         ).to_pylist()[0]["member__doctor__id"]
         result = conformance.validate(corrupted)
     assert final_id in {"d001", "d002", "d003"}
@@ -754,7 +749,7 @@ def test_null_cells_then_mispoint_reference_filter1_excludes_nulled_id(
                 kind="null_cells",
                 name="null_member_id",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -763,7 +758,7 @@ def test_null_cells_then_mispoint_reference_filter1_excludes_nulled_id(
                 kind="mispoint_reference",
                 name="mispoint_member_id",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -796,7 +791,7 @@ def test_null_cells_then_mispoint_reference_filter2_excludes_nulled_partner_kind
                 kind="null_cells",
                 name="null_member_kind",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__kind"],
                 ),
                 amount=Amount(rate=1.0),
@@ -805,7 +800,7 @@ def test_null_cells_then_mispoint_reference_filter2_excludes_nulled_partner_kind
                 kind="mispoint_reference",
                 name="mispoint_member_id",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -845,7 +840,7 @@ def test_duplicate_rows_then_mispoint_reference_donor_universe_unchanged(
                 kind="mispoint_reference",
                 name="late_doctor_on_appointment",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(count=1),
@@ -866,7 +861,7 @@ def test_duplicate_rows_then_mispoint_reference_donor_universe_unchanged(
             "SELECT record_id FROM records__doctor", ()
         ).to_pylist()
         final_id = corrupted.query_arrow(
-            "SELECT member__doctor__id FROM membership__actor__appointments", ()
+            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
         ).to_pylist()[0]["member__doctor__id"]
     assert [row["record_id"] for row in doctor_rows].count("d001") == 2
     # d003 is the sole donor created strictly after the write anchor (10),
@@ -885,7 +880,7 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
     op = MispointReference(
         kind="mispoint_reference",
         target=Target(
-            table="membership__actor__appointments", columns=["member__doctor__id"]
+            table="membership__actor__capacity__holders", columns=["member__doctor__id"]
         ),
         amount=Amount(count=1),
     )
@@ -895,7 +890,7 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
         corrupt_emit(emit, solo_config, tmp_path / "solo")
     with open_emit(tmp_path / "solo") as solo_out:
         first_donor = solo_out.query_arrow(
-            "SELECT member__doctor__id FROM membership__actor__appointments", ()
+            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
         ).to_pylist()[0]["member__doctor__id"]
 
     twice_config = CorruptConfig(seed=7, operations=[op, op])
@@ -903,7 +898,7 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
         report = corrupt_emit(emit, twice_config, tmp_path / "twice")
     with open_emit(tmp_path / "twice") as twice_out:
         final_id = twice_out.query_arrow(
-            "SELECT member__doctor__id FROM membership__actor__appointments", ()
+            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
         ).to_pylist()[0]["member__doctor__id"]
 
     assert [o.kind for o in report.outcomes] == [
@@ -1199,7 +1194,7 @@ def test_delete_rows_removes_membership_row_earlier_dangle_reference_dangled(
                 kind="dangle_reference",
                 name="dangle_appointment_doctor",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -1207,7 +1202,7 @@ def test_delete_rows_removes_membership_row_earlier_dangle_reference_dangled(
             DeleteRows(
                 kind="delete_rows",
                 name="delete_dangled_membership_row",
-                target=Target(table="membership__actor__appointments"),
+                target=Target(table="membership__actor__capacity__holders"),
                 amount=Amount(rate=1.0),
             ),
         ],

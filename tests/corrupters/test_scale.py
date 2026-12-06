@@ -427,6 +427,13 @@ def build_world(population: int) -> World:
         (
             (column_spec("fork_path", "VARCHAR"), pa.array([_FORK_PATH] * population)),
             (column_spec("record_id", "VARCHAR"), pa.array(timeline_items)),
+            (
+                column_spec("join_index", "BIGINT"),
+                pa.array(
+                    [row % INTERVALS_PER_TIMELINE for row in range(population)],
+                    pa.int64(),
+                ),
+            ),
             (column_spec("joined_sim_time", "BIGINT"), pa.array(joined, pa.int64())),
             (
                 column_spec("left_sim_time", "BIGINT"),

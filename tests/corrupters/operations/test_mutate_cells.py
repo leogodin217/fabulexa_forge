@@ -97,6 +97,7 @@ def _membership_spec() -> TableSpec:
             column_spec("fork_path", "VARCHAR"),
             column_spec("record_id", "VARCHAR"),
             column_spec("joined_sim_time", "BIGINT"),
+            column_spec("join_index", "BIGINT"),
             column_spec("elem__slot", "VARCHAR"),
             column_spec("elem__weight_kg", "DOUBLE"),
         ),
@@ -161,6 +162,7 @@ def _membership_row(
         "fork_path": _FORK_PATH,
         "record_id": record_id,
         "joined_sim_time": joined_sim_time,
+        "join_index": 0,
         "elem__slot": slot,
         "elem__weight_kg": weight_kg,
     }

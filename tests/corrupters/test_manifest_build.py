@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -21,11 +22,23 @@ from fabulexa_forge.corrupters.manifest_build import (
 )
 from fabulexa_forge.errors import CorruptError
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from fabulexa_forge.corrupters.manifest import RowCategory
+
 _SOURCE = DefectSource(
     sidecar_sha256="a" * 64, base_format_version=SUPPORTED_BASE_FORMAT_VERSION
 )
 _CONFIG_FINGERPRINT = "b" * 64
 _CODE_VERSION = "0.0.1"
+_TABLES: dict[str, RowCategory] = {
+    "records__patient": "records",
+    "records__engine__decision": "records",
+    "membership__bed__capacity__holders": "membership",
+    "history": "history",
+}
+"""A source sidecar's table registry: each name with its RowRef category."""
 
 
 def _column_locator(
@@ -60,8 +73,16 @@ def _record(**overrides: object) -> DefectRecord:
     return DefectRecord.model_validate(kwargs)
 
 
-def _build(records: list[DefectRecord]) -> DefectManifest:
-    return build_defect_manifest(_SOURCE, _CONFIG_FINGERPRINT, _CODE_VERSION, records)
+def _build(
+    records: list[DefectRecord], tables: Mapping[str, RowCategory] = _TABLES
+) -> DefectManifest:
+    return build_defect_manifest(
+        source=_SOURCE,
+        config_fingerprint=_CONFIG_FINGERPRINT,
+        code_version=_CODE_VERSION,
+        records=records,
+        tables=tables,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -132,27 +153,46 @@ def test_derive_defect_id_deterministic() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_malformed_table_name_raises_corrupt_error() -> None:
-    """A malformed locator table name raises CorruptError, not ValueError."""
-    record = _record(location=_column_locator(table="not_a_valid_table!"))
-    with pytest.raises(CorruptError):
+def test_locator_naming_absent_table_raises_corrupt_error() -> None:
+    """KnownLocatorTable: a locator whose table is not a table of the source
+    sidecar is refused with CorruptError (claim 28's refusal half)."""
+    record = _record(location=_column_locator(table="records__ward"))
+    with pytest.raises(CorruptError, match="records__ward"):
         _build([record])
 
 
+@pytest.mark.parametrize(
+    "table", ["records__engine__decision", "membership__bed__capacity__holders"]
+)
+def test_double_underscore_table_names_accepted(table: str) -> None:
+    """KnownLocatorTable reads the registry, never parses the name: a
+    `__`-bearing table of the source sidecar is accepted."""
+    record = _record(location=_column_locator(table=table))
+    manifest = _build([record])
+    assert [d.location.table for d in manifest.defects] == [table]
+
+
 def test_rowref_category_table_mismatch_raises_corrupt_error() -> None:
-    """A RowRef.category disagreeing with its table's implied category
-    raises CorruptError, not ValueError. The RowRef's own keys are
-    self-consistent with its declared category (records); it is the
-    membership-shaped table name that disagrees."""
+    """RowRefCategoryMatchesTable: a membership RowRef on a records table is
+    refused with CorruptError. The RowRef's own keys are self-consistent with
+    its declared category; it is the table's sidecar category that differs."""
     record = _record(
         **{"class": "duplicate_row"},
         impact=["beyond-c1-c12"],
-        location=_row_locator(
-            table="membership__patient__assigned_ward",
-            category="records",
-        ),
+        location={
+            "kind": "row",
+            "table": "records__patient",
+            "row": {
+                "category": "membership",
+                "keys": [
+                    ["fork_path", "trunk"],
+                    ["record_id", "r1"],
+                    ["join_index", "0"],
+                ],
+            },
+        },
     )
-    with pytest.raises(CorruptError):
+    with pytest.raises(CorruptError, match="does not match table 'records__patient'"):
         _build([record])
 
 
@@ -175,8 +215,8 @@ def test_duplicate_defect_id_raises_corrupt_error(
         _build([_record(), _record()])
 
 
-def test_well_formed_records_table_accepted() -> None:
-    """A well-formed records__<kind> table with a matching category builds
+def test_known_records_table_accepted() -> None:
+    """A row locator on a known records table with a matching category builds
     cleanly."""
     record = _record(
         **{"class": "duplicate_row"},

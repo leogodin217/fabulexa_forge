@@ -50,8 +50,9 @@ _STRUCTURAL_COLUMNS: tuple[str, ...] = (
     "record_id",
     "joined_sim_time",
     "left_sim_time",
+    "join_index",
 )
-"""Every membership table's fixed identity/interval-boundary columns --
+"""Every membership table's fixed identity/interval-boundary/join-order columns --
 excluded from a member timeline's element-field identity, per § Member
 timelines and adjacency."""
 
@@ -71,7 +72,8 @@ def _require_membership_columns(working: pa.Table) -> None:
 
     Raises:
         CorruptError: `working` lacks fork_path, record_id, joined_sim_time,
-            or left_sim_time -- an engine-invariant breach, not a config error.
+            left_sim_time, or join_index -- an engine-invariant breach, not a
+            config error.
     """
     present = set(working.schema.names)
     missing = [name for name in _STRUCTURAL_COLUMNS if name not in present]
@@ -88,7 +90,7 @@ def member_timelines(
 
     A timeline is the rows sharing (record_id, every element-field value) on
     `fork_path` -- element-field columns are all columns other than fork_path,
-    record_id, joined_sim_time, left_sim_time, compared by typed equality on
+    record_id, joined_sim_time, left_sim_time, join_index, compared by typed equality on
     working values, NULL grouping with NULL. Within a timeline, rows order by
     joined_sim_time ascending, ties by canonical content order, byte-identical
     ties by physical index. Timelines order by their first row's canonical
@@ -110,7 +112,8 @@ def member_timelines(
 
     Raises:
         CorruptError: `working` lacks fork_path, record_id, joined_sim_time,
-            or left_sim_time -- an engine-invariant breach, not a config error.
+            left_sim_time, or join_index -- an engine-invariant breach, not a
+            config error.
     """
     _require_membership_columns(working)
     names = working.schema.names

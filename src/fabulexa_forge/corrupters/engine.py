@@ -24,6 +24,7 @@ from fabulexa_forge.corrupters.manifest_build import (
     write_defect_manifest,
 )
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
+from fabulexa_forge.corrupters.operations._impact import row_category_for_table
 from fabulexa_forge.corrupters.state import CorruptReport, CorruptState, WorkingTable
 from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.derivations.guard import require_single_branch
@@ -184,7 +185,8 @@ def corrupt_emit(
     (on failure too), then collects every operation's declared
     DefectRecords, computes the manifest provenance (source sidecar SHA-256 +
     base_format_version, the config fingerprint via fingerprint_config, and the code
-    version), calls build_defect_manifest, and writes defects.json beside run.duckdb
+    version), calls build_defect_manifest with the source sidecar's table registry
+    (each name with its RowRef category), and writes defects.json beside run.duckdb
     + base.json via write_defect_manifest. Every corrupt run writes the manifest. The
     output is a structurally-conformant (C1-C5, C8) base emit that intentionally
     fails the semantic checks its operations targeted.
@@ -261,6 +263,9 @@ def corrupt_emit(
         config_fingerprint=fingerprint_config(config),
         code_version=__version__,
         records=records,
+        tables={
+            spec.name: row_category_for_table(spec) for spec in emit.sidecar.tables()
+        },
     )
     write_defect_manifest(manifest, out_dir)
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pyarrow as pa
 import pytest
@@ -69,6 +69,7 @@ def _membership_spec() -> object:
             column_spec("record_id", "VARCHAR"),
             column_spec("joined_sim_time", "BIGINT"),
             column_spec("left_sim_time", "BIGINT"),
+            column_spec("join_index", "BIGINT"),
             column_spec("elem__tag", "VARCHAR"),
             column_spec("member__doctor__kind", "VARCHAR"),
             column_spec("member__doctor__id", "VARCHAR"),
@@ -98,8 +99,23 @@ def _row(
     }
 
 
+def _with_join_index(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """`rows` with each row's contract `join_index`: dense from 0 per
+    `(fork_path, record_id)`, by `joined_sim_time` then list position."""
+    in_join_order = sorted(
+        range(len(rows)), key=lambda i: cast("int", rows[i]["joined_sim_time"])
+    )
+    joins_so_far: dict[tuple[object, object], int] = {}
+    join_index: dict[int, int] = {}
+    for i in in_join_order:
+        owner = (rows[i]["fork_path"], rows[i]["record_id"])
+        join_index[i] = joins_so_far.get(owner, 0)
+        joins_so_far[owner] = join_index[i] + 1
+    return [{**row, "join_index": join_index[i]} for i, row in enumerate(rows)]
+
+
 def _table(rows: list[dict[str, object]]) -> "pa.Table":
-    return working_table(_membership_spec(), rows).data
+    return working_table(_membership_spec(), _with_join_index(rows)).data
 
 
 def _grouped_timelines(data: "pa.Table", fork_path: str) -> tuple[tuple[int, ...], ...]:
@@ -567,6 +583,7 @@ def _ward_spec() -> object:
             column_spec("record_id", "VARCHAR"),
             column_spec("joined_sim_time", "BIGINT"),
             column_spec("left_sim_time", "BIGINT"),
+            column_spec("join_index", "BIGINT"),
             column_spec("elem__tag", "VARCHAR"),
             column_spec("member__doctor__kind", "VARCHAR"),
             column_spec("member__doctor__id", "VARCHAR"),
@@ -585,7 +602,11 @@ def _handler_sidecar(*, slice_at: int = _SLICE_AT) -> Sidecar:
 
 def _state(rows: list[dict[str, object]]) -> CorruptState:
     return CorruptState(
-        tables={"membership__actor__oncall": working_table(_membership_spec(), rows)}
+        tables={
+            "membership__actor__oncall": working_table(
+                _membership_spec(), _with_join_index(rows)
+            )
+        }
     )
 
 
@@ -747,7 +768,7 @@ def test_left_before_join_swaps_values_and_declares_c10() -> None:
     assert defect.defect_class == "inverted_interval"
     assert defect.impact == ("C10",)
     assert defect.location.kind == "row"
-    assert dict(defect.location.row.keys)["joined_sim_time"] == "15"
+    assert dict(defect.location.row.keys)["join_index"] == "0"
 
 
 def test_left_before_join_exactly_counted_rows_violate_ordering() -> None:
@@ -916,9 +937,11 @@ def test_pooling_across_two_membership_tables_canonical_table_order() -> None:
     state = CorruptState(
         tables={
             "membership__actor__oncall": working_table(
-                _membership_spec(), [_row("a1", 10, 20)]
+                _membership_spec(), _with_join_index([_row("a1", 10, 20)])
             ),
-            "membership__actor__ward": working_table(ward_spec, [_row("b1", 10, 20)]),
+            "membership__actor__ward": working_table(
+                ward_spec, _with_join_index([_row("b1", 10, 20)])
+            ),
         }
     )
     sc = sidecar(

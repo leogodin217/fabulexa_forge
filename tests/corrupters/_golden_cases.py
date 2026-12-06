@@ -4,20 +4,10 @@ cases and the capture functions the corrupter goldens are compared against.
 The goldens under `golden/<case>/` were captured from the corrupter engine as it
 stood before the corrupt-at-scale sprint, except `cspan-shift-collide` (the
 regression golden for that sprint's fixed collide `TypeError`, captured after it);
-every later change must reproduce them byte for byte. Each case runs at one of
-two levels:
-
-  - **run**: every table the case's operations resolve is one today's defect
-    locator accepts (a type's `records__<K>` table or `history`).
-    `corrupt_emit` runs on the fixture; the capture is `run.jsonl` (every output
-    table in sidecar order, read through `open_emit`), `base.json` and
-    `defects.json`.
-  - **apply**: the case targets a membership table or an engine kind, which
-    today's locator refuses, so `corrupt_emit` cannot write the manifest. The
-    working state is built as `corrupt_emit` builds it and each operation's
-    `apply` runs with the engine's rule label and RNG sub-stream; the capture is
-    `tables.jsonl` (every table an apply replaced) and `outcomes.json` (each
-    `OperationOutcome`, its defects as their model JSON).
+every later change must reproduce them byte for byte. Every case runs at run
+level: `corrupt_emit` runs on the fixture; the capture is `run.jsonl` (every
+output table in sidecar order, read through `open_emit`), `base.json` and
+`defects.json`.
 
 Table content is canonical: one header line per table (name, then each
 column's name and Arrow type), then one JSON array per row, rows sorted by
@@ -29,22 +19,14 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from reader._fixtures_build import build_history_series, build_spanning
 from recipes._recipe_fixture import DAY, build_recipe_emit
 
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.config.models import CorruptConfig
-from fabulexa_forge.corrupters.engine import (
-    _materialize_state,
-    _operation_rng,
-    _resolve_rule,
-    corrupt_emit,
-)
-from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
-from fabulexa_forge.corrupters.validate import validate_corrupt_config
-from fabulexa_forge.derivations.guard import require_single_branch
+from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.reader.emit import open_emit
 
 from ._claims import write_dimensional_spanning
@@ -54,15 +36,7 @@ if TYPE_CHECKING:
 
     import pyarrow
 
-    from fabulexa_forge.corrupters.state import (
-        CorruptState,
-        OperationOutcome,
-        WorkingTable,
-    )
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import TableSpec
-
-Level = Literal["run", "apply"]
 
 GOLDEN_ROOT = Path(__file__).parent / "golden"
 """The committed golden directories, one per case."""
@@ -85,13 +59,12 @@ empty directory and is deterministic."""
 
 @dataclass(frozen=True)
 class GoldenCase:
-    """One (fixture, config) pair and the level its golden is captured at."""
+    """One (fixture, config) pair."""
 
     name: str
     """The case id; also its golden directory's name."""
     fixture: str
     """A `FIXTURE_BUILDERS` key."""
-    level: Level
     seed: int
     operations: tuple[Mapping[str, object], ...]
     """The config's operations, as an author writes them in YAML."""
@@ -111,14 +84,11 @@ class GoldenCase:
 def _case(
     name: str,
     fixture: str,
-    level: Level,
     *operations: Mapping[str, object],
     seed: int = 7,
 ) -> GoldenCase:
     """Build one GoldenCase from its operations."""
-    return GoldenCase(
-        name=name, fixture=fixture, level=level, seed=seed, operations=operations
-    )
+    return GoldenCase(name=name, fixture=fixture, seed=seed, operations=operations)
 
 
 def _operation(
@@ -172,13 +142,11 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "hs-null-rate",
             _HS,
-            "run",
             _operation(op, {**_HS_ACTOR, "columns": ["prop__name"]}, _ALL),
         ),
         _case(
             "hs-null-count",
             _HS,
-            "run",
             _operation(
                 op, {**_HS_DOCTOR, "columns": ["prop__name", "prop__specialty"]}, _TWO
             ),
@@ -186,7 +154,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "hs-null-entity-scoped",
             _HS,
-            "run",
             _operation(
                 op,
                 {"category": "records", "columns": ["prop__name"]},
@@ -197,7 +164,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "hs-null-correlated",
             _HS,
-            "run",
             _operation(
                 op,
                 {**_HS_DOCTOR, "columns": ["prop__name"]},
@@ -208,7 +174,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "hs-null-clustered",
             _HS,
-            "run",
             _operation(
                 op,
                 {**_HS_DOCTOR, "columns": ["prop__name"]},
@@ -219,7 +184,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "bed-null-rate",
             _BED,
-            "run",
             _operation(
                 op, {**_BED_PATIENT, "columns": ["prop__name", "prop__dob"]}, _HALF
             ),
@@ -227,7 +191,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "bed-null-tables-count",
             _BED,
-            "run",
             _operation(
                 op,
                 {
@@ -240,7 +203,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "bed-null-entity-scoped",
             _BED,
-            "run",
             _operation(
                 op,
                 {"record_kind": "patient", "columns": ["prop__name"]},
@@ -251,7 +213,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "bed-null-correlated",
             _BED,
-            "run",
             _operation(
                 op,
                 {**_BED_PATIENT, "columns": ["prop__name"]},
@@ -262,7 +223,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "bed-null-clustered",
             _BED,
-            "run",
             _operation(
                 op,
                 {**_BED_PATIENT, "columns": ["prop__name"]},
@@ -273,7 +233,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "cspan-null-rate",
             _CSPAN,
-            "run",
             _operation(
                 op,
                 {"table": "records__patient", "columns": ["prop__state__care"]},
@@ -283,13 +242,11 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "cspan-null-glob",
             _CSPAN,
-            "run",
             _operation(op, {"glob": "records__w*", "columns": ["prop__name"]}, _ONE),
         ),
         _case(
             "dspan-null-rate",
             _DSPAN,
-            "run",
             _operation(
                 op, {"table": "records__customer", "columns": ["prop__segment"]}, _ALL
             ),
@@ -297,7 +254,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "dspan-null-clustered",
             _DSPAN,
-            "run",
             _operation(
                 op,
                 {"table": "records__order", "columns": ["prop__customer"]},
@@ -308,7 +264,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "bed-null-membership-element",
             _BED,
-            "apply",
             _operation(
                 op,
                 {
@@ -321,7 +276,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "bed-null-membership-member",
             _BED,
-            "apply",
             _operation(
                 op,
                 {
@@ -334,7 +288,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "bed-null-engine-kind",
             _BED,
-            "apply",
             _operation(
                 op,
                 {"table": "records__engine__queue", "columns": ["prop__serves"]},
@@ -344,7 +297,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "cspan-null-engine-any-kind",
             _CSPAN,
-            "apply",
             _operation(
                 op,
                 {"table": "records__engine__decision", "columns": ["prop__subject"]},
@@ -354,7 +306,6 @@ def _null_cells_cases() -> list[GoldenCase]:
         _case(
             "dspan-null-membership-entity-scoped",
             _DSPAN,
-            "apply",
             _operation(
                 op,
                 {
@@ -371,7 +322,6 @@ def _null_cells_cases() -> list[GoldenCase]:
 def _mutate(
     name: str,
     fixture: str,
-    level: Level,
     target: Mapping[str, object],
     mutation: Mapping[str, object],
     amount: Mapping[str, object] = _ALL,
@@ -381,7 +331,6 @@ def _mutate(
     return _case(
         name,
         fixture,
-        level,
         _operation("mutate_cells", target, amount, mutation=mutation, **rest),
     )
 
@@ -396,46 +345,38 @@ def _mutate_cells_cases() -> list[GoldenCase]:
         _mutate(
             "hs-mutate-sentinel-varchar",
             _HS,
-            "run",
             doctor_name,
             {"kind": "sentinel", "value": "N/A"},
         ),
         _mutate(
             "hs-mutate-sentinel-bigint",
             _HS,
-            "run",
             wait,
             {"kind": "sentinel", "value": -1},
         ),
-        _mutate(
-            "hs-mutate-typo-varchar", _HS, "run", doctor_name, {"kind": "typo"}, _TWO
-        ),
-        _mutate("hs-mutate-typo-bigint", _HS, "run", wait, {"kind": "typo"}),
+        _mutate("hs-mutate-typo-varchar", _HS, doctor_name, {"kind": "typo"}, _TWO),
+        _mutate("hs-mutate-typo-bigint", _HS, wait, {"kind": "typo"}),
         _mutate(
             "hs-mutate-case-upper-history",
             _HS,
-            "run",
             {**_HISTORY, "where": {"property": "name"}, "columns": ["value"]},
             {"kind": "case", "form": "upper"},
         ),
         _mutate(
             "bed-mutate-case-lower",
             _BED,
-            "run",
             {**_BED_PATIENT, "columns": ["prop__name"]},
             {"kind": "case", "form": "lower"},
         ),
         _mutate(
             "bed-mutate-case-title",
             _BED,
-            "run",
             {"table": "records__staff", "columns": ["prop__staff_type"]},
             {"kind": "case", "form": "title"},
         ),
         _mutate(
             "hs-mutate-case-swap",
             _HS,
-            "run",
             {**_HS_DOCTOR, "columns": ["prop__specialty"]},
             {"kind": "case", "form": "swap"},
             _ONE,
@@ -443,73 +384,61 @@ def _mutate_cells_cases() -> list[GoldenCase]:
         _mutate(
             "hs-mutate-whitespace-leading",
             _HS,
-            "run",
             doctor_name,
             {"kind": "whitespace", "where": "leading"},
         ),
         _mutate(
             "bed-mutate-whitespace-trailing",
             _BED,
-            "run",
             {**_BED_PATIENT, "columns": ["prop__dob"]},
             {"kind": "whitespace", "where": "trailing"},
         ),
         _mutate(
             "hs-mutate-truncate",
             _HS,
-            "run",
             {**_HS_ACTOR, "columns": ["prop__status"]},
             {"kind": "truncate", "max_length": 3},
         ),
         _mutate(
             "hs-mutate-precision-drop",
             _HS,
-            "run",
             temperature,
             {"kind": "precision_drop", "digits": 1},
         ),
         _mutate(
             "hs-mutate-precision-drop-zero",
             _HS,
-            "run",
             temperature,
             {"kind": "precision_drop", "digits": 0},
         ),
         _mutate(
             "hs-mutate-scale-bigint",
             _HS,
-            "run",
             wait,
             {"kind": "scale", "factor": 1000},
         ),
         _mutate(
             "hs-mutate-scale-double",
             _HS,
-            "run",
             temperature,
             {"kind": "scale", "factor": 0.5},
         ),
         _mutate(
             "hs-mutate-mojibake",
             _HS,
-            "run",
             {**_HS_DOCTOR, "columns": ["prop__notes"]},
             {"kind": "mojibake"},
         ),
         _mutate(
             "hs-mutate-format-dirt",
             _HS,
-            "run",
             {**_HS_DOCTOR, "columns": ["prop__license_number"]},
             {"kind": "format_dirt"},
         ),
-        _mutate(
-            "hs-mutate-resample", _HS, "run", doctor_name, {"kind": "resample"}, _TWO
-        ),
+        _mutate("hs-mutate-resample", _HS, doctor_name, {"kind": "resample"}, _TWO),
         _mutate(
             "hs-mutate-resample-history",
             _HS,
-            "run",
             {
                 **_HISTORY,
                 "where": {"property": "name", "sim_time": "90"},
@@ -520,21 +449,18 @@ def _mutate_cells_cases() -> list[GoldenCase]:
         _mutate(
             "hs-mutate-out-of-domain",
             _HS,
-            "run",
             {**_HS_ACTOR, "columns": ["prop__actor_type"]},
             {"kind": "out_of_domain"},
         ),
         _mutate(
             "bed-mutate-out-of-domain",
             _BED,
-            "run",
             {**_BED_PATIENT, "columns": ["prop__status"]},
             {"kind": "out_of_domain"},
         ),
         _mutate(
             "hs-mutate-entity-scoped",
             _HS,
-            "run",
             {"category": "records", "columns": ["prop__name"]},
             {"kind": "case", "form": "upper"},
             placement=_ONE_ENTITY,
@@ -542,7 +468,6 @@ def _mutate_cells_cases() -> list[GoldenCase]:
         _mutate(
             "bed-mutate-correlated",
             _BED,
-            "run",
             {**_BED_PATIENT, "columns": ["prop__name"]},
             {"kind": "typo"},
             _ONE,
@@ -551,7 +476,6 @@ def _mutate_cells_cases() -> list[GoldenCase]:
         _mutate(
             "hs-mutate-clustered",
             _HS,
-            "run",
             {**_HISTORY, "columns": ["value"]},
             {"kind": "case", "form": "upper"},
             _TWO,
@@ -560,7 +484,6 @@ def _mutate_cells_cases() -> list[GoldenCase]:
         _mutate(
             "bed-mutate-count",
             _BED,
-            "run",
             {"table": "records__team", "columns": ["prop__name"]},
             {"kind": "sentinel", "value": "UNKNOWN"},
             _ONE,
@@ -568,14 +491,12 @@ def _mutate_cells_cases() -> list[GoldenCase]:
         _mutate(
             "dspan-mutate-out-of-domain",
             _DSPAN,
-            "run",
             {"table": "records__customer", "columns": ["prop__segment"]},
             {"kind": "out_of_domain"},
         ),
         _mutate(
             "cspan-mutate-whitespace",
             _CSPAN,
-            "run",
             {"table": "records__ward", "columns": ["prop__name"]},
             {"kind": "whitespace", "where": "trailing"},
             _HALF,
@@ -583,7 +504,6 @@ def _mutate_cells_cases() -> list[GoldenCase]:
         _mutate(
             "bed-mutate-membership-case",
             _BED,
-            "apply",
             {
                 "table": "membership__team__capacity__holders",
                 "columns": ["elem__claim"],
@@ -593,14 +513,12 @@ def _mutate_cells_cases() -> list[GoldenCase]:
         _mutate(
             "bed-mutate-engine-kind-out-of-domain",
             _BED,
-            "apply",
             {"table": "records__engine__queue", "columns": ["prop__serves"]},
             {"kind": "out_of_domain"},
         ),
         _mutate(
             "dspan-mutate-membership-resample",
             _DSPAN,
-            "apply",
             {
                 "table": "membership__courier__capacity__holders",
                 "columns": ["elem__claim"],
@@ -610,7 +528,6 @@ def _mutate_cells_cases() -> list[GoldenCase]:
         _mutate(
             "hs-mutate-membership-sentinel",
             _HS,
-            "apply",
             {
                 "table": "membership__actor__capacity__holders",
                 "columns": ["elem__slot"],
@@ -625,18 +542,16 @@ def _duplicate_rows_cases() -> list[GoldenCase]:
     operation tests use; entity_scoped; membership and engine-kind targets."""
     op = "duplicate_rows"
     return [
-        _case("hs-duplicate-exact", _HS, "run", _operation(op, _HS_DOCTOR, _ONE)),
-        _case("hs-duplicate-exact-history", _HS, "run", _operation(op, _HISTORY, _TWO)),
+        _case("hs-duplicate-exact", _HS, _operation(op, _HS_DOCTOR, _ONE)),
+        _case("hs-duplicate-exact-history", _HS, _operation(op, _HISTORY, _TWO)),
         _case(
             "hs-duplicate-exact-pinned",
             _HS,
-            "run",
             _operation(op, {**_HS_ACTOR, "where": {"record_id": "a001"}}, _ONE),
         ),
         _case(
             "hs-duplicate-jitter-uniform",
             _HS,
-            "run",
             _operation(
                 op,
                 {**_HS_ACTOR, "columns": ["prop__wait_minutes"]},
@@ -647,7 +562,6 @@ def _duplicate_rows_cases() -> list[GoldenCase]:
         _case(
             "hs-duplicate-jitter-normal",
             _HS,
-            "run",
             _operation(
                 op,
                 {**_HS_ACTOR, "columns": ["prop__temperature_c"]},
@@ -658,7 +572,6 @@ def _duplicate_rows_cases() -> list[GoldenCase]:
         _case(
             "hs-duplicate-mutation-sentinel",
             _HS,
-            "run",
             _operation(
                 op,
                 {**_HS_DOCTOR, "columns": ["prop__name"]},
@@ -669,7 +582,6 @@ def _duplicate_rows_cases() -> list[GoldenCase]:
         _case(
             "hs-duplicate-mutation-typo",
             _HS,
-            "run",
             _operation(
                 op,
                 {**_HS_ACTOR, "columns": ["prop__name"]},
@@ -680,7 +592,6 @@ def _duplicate_rows_cases() -> list[GoldenCase]:
         _case(
             "bed-duplicate-mutation-case",
             _BED,
-            "run",
             _operation(
                 op,
                 {**_BED_PATIENT, "columns": ["prop__name"]},
@@ -691,7 +602,6 @@ def _duplicate_rows_cases() -> list[GoldenCase]:
         _case(
             "hs-duplicate-mutation-resample",
             _HS,
-            "run",
             _operation(
                 op,
                 {**_HS_DOCTOR, "columns": ["prop__specialty"]},
@@ -702,32 +612,27 @@ def _duplicate_rows_cases() -> list[GoldenCase]:
         _case(
             "hs-duplicate-entity-scoped",
             _HS,
-            "run",
             _operation(op, {"category": "records"}, _TWO, placement=_ONE_ENTITY),
         ),
-        _case("bed-duplicate-rate", _BED, "run", _operation(op, _BED_PATIENT, _HALF)),
+        _case("bed-duplicate-rate", _BED, _operation(op, _BED_PATIENT, _HALF)),
         _case(
             "dspan-duplicate-exact",
             _DSPAN,
-            "run",
             _operation(op, {"table": "records__order"}, _ONE),
         ),
         _case(
             "bed-duplicate-membership",
             _BED,
-            "apply",
             _operation(op, {"table": "membership__team__capacity__holders"}, _ONE),
         ),
         _case(
             "bed-duplicate-engine-kind",
             _BED,
-            "apply",
             _operation(op, {"table": "records__engine__queue"}, _ONE),
         ),
         _case(
             "cspan-duplicate-membership",
             _CSPAN,
-            "apply",
             _operation(op, {"table": "membership__patient__presence__claims"}, _ALL),
         ),
     ]
@@ -741,46 +646,39 @@ def _delete_rows_cases() -> list[GoldenCase]:
         _case(
             "hs-delete-referenced",
             _HS,
-            "run",
             _operation(op, {**_HS_DOCTOR, "where": {"record_id": "d001"}}, _ONE),
         ),
-        _case("hs-delete-count", _HS, "run", _operation(op, _HS_DOCTOR, _TWO)),
-        _case("hs-delete-pinned", _HS, "run", _operation(op, _HS_ACTOR, _ONE)),
+        _case("hs-delete-count", _HS, _operation(op, _HS_DOCTOR, _TWO)),
+        _case("hs-delete-pinned", _HS, _operation(op, _HS_ACTOR, _ONE)),
         _case(
             "hs-delete-entity-scoped",
             _HS,
-            "run",
             _operation(op, {"category": "records"}, _ONE, placement=_ONE_ENTITY),
         ),
-        _case("bed-delete-patient", _BED, "run", _operation(op, _BED_PATIENT, _ONE)),
+        _case("bed-delete-patient", _BED, _operation(op, _BED_PATIENT, _ONE)),
         _case(
             "dspan-delete-customer",
             _DSPAN,
-            "run",
             _operation(op, {"table": "records__customer"}, _ONE),
         ),
         _case(
             "cspan-delete-ward",
             _CSPAN,
-            "run",
             _operation(op, {"table": "records__ward"}, _ONE),
         ),
         _case(
             "bed-delete-membership",
             _BED,
-            "apply",
             _operation(op, {"table": "membership__engine__queue__waiters"}, _ONE),
         ),
         _case(
             "bed-delete-engine-kind",
             _BED,
-            "apply",
             _operation(op, {"table": "records__engine__queue"}, _ONE),
         ),
         _case(
             "hs-delete-membership",
             _HS,
-            "apply",
             _operation(op, {"table": "membership__actor__capacity__holders"}, _ALL),
         ),
     ]
@@ -794,35 +692,29 @@ def _insert_rows_cases() -> list[GoldenCase]:
         _case(
             "hs-insert-resample",
             _HS,
-            "run",
             _operation(op, {**_HS_DOCTOR, "columns": ["prop__name"]}, _TWO),
         ),
-        _case("hs-insert-rate", _HS, "run", _operation(op, _HS_DOCTOR, _HALF)),
-        _case("hs-insert-tracked", _HS, "run", _operation(op, _HS_ACTOR, _ONE)),
-        _case("bed-insert-patient", _BED, "run", _operation(op, _BED_PATIENT, _ONE)),
+        _case("hs-insert-rate", _HS, _operation(op, _HS_DOCTOR, _HALF)),
+        _case("hs-insert-tracked", _HS, _operation(op, _HS_ACTOR, _ONE)),
+        _case("bed-insert-patient", _BED, _operation(op, _BED_PATIENT, _ONE)),
         _case(
             "dspan-insert-customer",
             _DSPAN,
-            "run",
             _operation(op, {"table": "records__customer"}, _TWO),
         ),
         _case(
             "bed-insert-engine-kind",
             _BED,
-            "apply",
             _operation(op, {"table": "records__engine__queue"}, _ONE),
         ),
     ]
 
 
-def _drift(
-    name: str, fixture: str, level: Level, table: str, **actions: object
-) -> GoldenCase:
+def _drift(name: str, fixture: str, table: str, **actions: object) -> GoldenCase:
     """One single-operation schema_drift case on `table`."""
     return _case(
         name,
         fixture,
-        level,
         {"kind": "schema_drift", "target": {"table": table}, **actions},
     )
 
@@ -834,29 +726,25 @@ def _schema_drift_cases() -> list[GoldenCase]:
         _drift(
             "hs-drift-rename",
             _HS,
-            "run",
             actor,
             rename_to={"prop__status": "prop__account_status"},
         ),
         _drift(
             "hs-drift-retype",
             _HS,
-            "run",
             actor,
             retype_to={"prop__wait_minutes": "DOUBLE"},
         ),
-        _drift("hs-drift-drop", _HS, "run", actor, drop=["prop__status"]),
+        _drift("hs-drift-drop", _HS, actor, drop=["prop__status"]),
         _drift(
             "hs-drift-retype-to-bigint",
             _HS,
-            "run",
             "records__doctor",
             retype_to={"prop__license_number": "BIGINT"},
         ),
         _drift(
             "hs-drift-all-three",
             _HS,
-            "run",
             actor,
             rename_to={"prop__name": "prop__full_name"},
             retype_to={"prop__wait_minutes": "VARCHAR"},
@@ -865,28 +753,24 @@ def _schema_drift_cases() -> list[GoldenCase]:
         _drift(
             "bed-drift-rename",
             _BED,
-            "run",
             "records__patient",
             rename_to={"prop__dob": "prop__birth_date"},
         ),
         _drift(
             "dspan-drift-drop",
             _DSPAN,
-            "run",
             "records__customer",
             drop=["prop__segment"],
         ),
         _drift(
             "bed-drift-membership-rename",
             _BED,
-            "apply",
             "membership__bed__capacity__holders",
             rename_to={"elem__claim": "elem__claim_type"},
         ),
         _drift(
             "bed-drift-engine-kind-rename",
             _BED,
-            "apply",
             "records__engine__queue",
             rename_to={"prop__serves": "prop__serving"},
         ),
@@ -901,13 +785,11 @@ def _dangle_reference_cases() -> list[GoldenCase]:
         _case(
             "hs-dangle-rate",
             _HS,
-            "run",
             _operation(op, {**_HS_ACTOR, "columns": ["prop__doctor_id"]}, _ALL),
         ),
         _case(
             "bed-dangle-count",
             _BED,
-            "run",
             _operation(
                 op,
                 {
@@ -920,7 +802,6 @@ def _dangle_reference_cases() -> list[GoldenCase]:
         _case(
             "bed-dangle-clustered",
             _BED,
-            "run",
             _operation(
                 op,
                 {**_BED_PATIENT, "columns": ["prop__backup_staff_id"]},
@@ -931,7 +812,6 @@ def _dangle_reference_cases() -> list[GoldenCase]:
         _case(
             "bed-dangle-queue-reference",
             _BED,
-            "run",
             _operation(
                 op,
                 {"table": "records__bed", "columns": ["prop__capacity__queue"]},
@@ -941,7 +821,6 @@ def _dangle_reference_cases() -> list[GoldenCase]:
         _case(
             "dspan-dangle-order",
             _DSPAN,
-            "run",
             _operation(
                 op,
                 {
@@ -954,7 +833,6 @@ def _dangle_reference_cases() -> list[GoldenCase]:
         _case(
             "dspan-dangle-parcel",
             _DSPAN,
-            "run",
             _operation(
                 op, {"table": "records__parcel", "columns": ["prop__shipment"]}, _ONE
             ),
@@ -962,7 +840,6 @@ def _dangle_reference_cases() -> list[GoldenCase]:
         _case(
             "cspan-dangle-patient",
             _CSPAN,
-            "run",
             _operation(
                 op,
                 {
@@ -975,7 +852,6 @@ def _dangle_reference_cases() -> list[GoldenCase]:
         _case(
             "bed-dangle-membership",
             _BED,
-            "apply",
             _operation(
                 op,
                 {
@@ -988,7 +864,6 @@ def _dangle_reference_cases() -> list[GoldenCase]:
         _case(
             "hs-dangle-membership",
             _HS,
-            "apply",
             _operation(
                 op,
                 {
@@ -1001,7 +876,6 @@ def _dangle_reference_cases() -> list[GoldenCase]:
         _case(
             "cspan-dangle-engine-kind",
             _CSPAN,
-            "apply",
             _operation(
                 op, {"table": "records__engine__queue", "columns": ["prop__ward"]}, _ALL
             ),
@@ -1009,7 +883,6 @@ def _dangle_reference_cases() -> list[GoldenCase]:
         _case(
             "dspan-dangle-engine-fixed",
             _DSPAN,
-            "apply",
             _operation(
                 op,
                 {"table": "records__engine__queue", "columns": ["prop__courier"]},
@@ -1022,14 +895,13 @@ def _dangle_reference_cases() -> list[GoldenCase]:
 def _mispoint(
     name: str,
     fixture: str,
-    level: Level,
     target: Mapping[str, object],
     amount: Mapping[str, object] = _ALL,
     **rest: object,
 ) -> GoldenCase:
     """One single-operation mispoint_reference case."""
     return _case(
-        name, fixture, level, _operation("mispoint_reference", target, amount, **rest)
+        name, fixture, _operation("mispoint_reference", target, amount, **rest)
     )
 
 
@@ -1045,18 +917,16 @@ def _mispoint_reference_cases() -> list[GoldenCase]:
         "columns": ["member__doctor__id"],
     }
     return [
-        _mispoint("hs-mispoint-unconstrained", _HS, "run", actor_doctor),
+        _mispoint("hs-mispoint-unconstrained", _HS, actor_doctor),
         _mispoint(
             "hs-mispoint-constrained",
             _HS,
-            "run",
             actor_doctor,
             constraint=_AFTER_REFERENCE,
         ),
         _mispoint(
             "bed-mispoint-correlated",
             _BED,
-            "run",
             {**_BED_PATIENT, "columns": ["prop__primary_staff_id"]},
             _ONE,
             placement=_correlated("prop__status", "discharged"),
@@ -1064,35 +934,30 @@ def _mispoint_reference_cases() -> list[GoldenCase]:
         _mispoint(
             "dspan-mispoint-unconstrained",
             _DSPAN,
-            "run",
             {"table": "records__order", "columns": ["prop__courier"]},
         ),
         _mispoint(
             "dspan-mispoint-constrained",
             _DSPAN,
-            "run",
             {"table": "records__order", "columns": ["prop__customer"]},
             constraint=_AFTER_REFERENCE,
         ),
         _mispoint(
             "cspan-mispoint-count",
             _CSPAN,
-            "run",
             {"table": "records__patient", "columns": ["prop__ward"]},
             _TWO,
         ),
-        _mispoint("hs-mispoint-membership", _HS, "apply", holders_doctor),
+        _mispoint("hs-mispoint-membership", _HS, holders_doctor),
         _mispoint(
             "hs-mispoint-membership-constrained",
             _HS,
-            "apply",
             holders_doctor,
             constraint=_AFTER_REFERENCE,
         ),
         _mispoint(
             "bed-mispoint-membership",
             _BED,
-            "apply",
             {
                 "table": "membership__team__capacity__holders",
                 "columns": ["member__subject__id"],
@@ -1101,7 +966,6 @@ def _mispoint_reference_cases() -> list[GoldenCase]:
         _mispoint(
             "cspan-mispoint-engine-kind",
             _CSPAN,
-            "apply",
             {"table": "records__engine__queue", "columns": ["prop__ward"]},
         ),
     ]
@@ -1112,33 +976,26 @@ def _drop_events_cases() -> list[GoldenCase]:
     on every fixture's history."""
     op = "drop_events"
     return [
-        _case("hs-drop-count", _HS, "run", _operation(op, _HISTORY, _ONE)),
-        _case("hs-drop-rate", _HS, "run", _operation(op, _HISTORY, {"rate": 0.3})),
+        _case("hs-drop-count", _HS, _operation(op, _HISTORY, _ONE)),
+        _case("hs-drop-rate", _HS, _operation(op, _HISTORY, {"rate": 0.3})),
         _case(
             "hs-drop-where",
             _HS,
-            "run",
             _operation(op, {**_HISTORY, "where": {"property": "status"}}, _ALL),
         ),
         _case(
             "hs-drop-clustered",
             _HS,
-            "run",
             _operation(op, _HISTORY, _TWO, placement=_clustered("sim_time", 20)),
         ),
         _case(
             "hs-drop-entity-scoped",
             _HS,
-            "run",
             _operation(op, _HISTORY, _TWO, placement=_ONE_ENTITY),
         ),
-        _case("bed-drop-rate", _BED, "run", _operation(op, _HISTORY, _HALF)),
-        _case(
-            "cspan-drop-count", _CSPAN, "run", _operation(op, _HISTORY, {"count": 3})
-        ),
-        _case(
-            "dspan-drop-count", _DSPAN, "run", _operation(op, _HISTORY, {"count": 3})
-        ),
+        _case("bed-drop-rate", _BED, _operation(op, _HISTORY, _HALF)),
+        _case("cspan-drop-count", _CSPAN, _operation(op, _HISTORY, {"count": 3})),
+        _case("dspan-drop-count", _DSPAN, _operation(op, _HISTORY, {"count": 3})),
     ]
 
 
@@ -1149,22 +1006,17 @@ def _freeze_series_cases() -> list[GoldenCase]:
         _case(
             "hs-freeze-after-first",
             _HS,
-            "run",
             _operation(op, _HISTORY, _ALL, cut="after_first"),
         ),
-        _case(
-            "hs-freeze-random", _HS, "run", _operation(op, _HISTORY, _ALL, cut="random")
-        ),
+        _case("hs-freeze-random", _HS, _operation(op, _HISTORY, _ALL, cut="random")),
         _case(
             "hs-freeze-entity-scoped",
             _HS,
-            "run",
             _operation(op, _HISTORY, _ONE, cut="random", placement=_ONE_ENTITY),
         ),
         _case(
             "hs-freeze-clustered",
             _HS,
-            "run",
             _operation(
                 op,
                 _HISTORY,
@@ -1176,7 +1028,6 @@ def _freeze_series_cases() -> list[GoldenCase]:
         _case(
             "bed-freeze-where",
             _BED,
-            "run",
             _operation(
                 op,
                 {**_HISTORY, "where": {"property": "status"}},
@@ -1187,7 +1038,6 @@ def _freeze_series_cases() -> list[GoldenCase]:
         _case(
             "dspan-freeze-random",
             _DSPAN,
-            "run",
             _operation(op, _HISTORY, _TWO, cut="random"),
         ),
     ]
@@ -1203,7 +1053,6 @@ def _shift_sim_time_cases() -> list[GoldenCase]:
         _case(
             "hs-shift-offset-uniform",
             _HS,
-            "run",
             _operation(
                 op,
                 _HISTORY,
@@ -1217,7 +1066,6 @@ def _shift_sim_time_cases() -> list[GoldenCase]:
         _case(
             "hs-shift-offset-normal",
             _HS,
-            "run",
             _operation(
                 op,
                 _HISTORY,
@@ -1231,7 +1079,6 @@ def _shift_sim_time_cases() -> list[GoldenCase]:
         _case(
             "hs-shift-swap",
             _HS,
-            "run",
             _operation(
                 op,
                 {**_HISTORY, "where": {"property": "name", "sim_time": "90"}},
@@ -1242,19 +1089,16 @@ def _shift_sim_time_cases() -> list[GoldenCase]:
         _case(
             "hs-shift-swap-chained",
             _HS,
-            "run",
             _operation(op, _HISTORY, _ALL, shift=swap),
         ),
         _case(
             "hs-shift-collide",
             _HS,
-            "run",
             _operation(op, _HISTORY, _TWO, shift=collide),
         ),
         _case(
             "hs-shift-clustered",
             _HS,
-            "run",
             _operation(
                 op, _HISTORY, _TWO, shift=swap, placement=_clustered("sim_time", 40)
             ),
@@ -1262,7 +1106,6 @@ def _shift_sim_time_cases() -> list[GoldenCase]:
         _case(
             "bed-shift-offset",
             _BED,
-            "run",
             _operation(
                 op,
                 _HISTORY,
@@ -1280,13 +1123,11 @@ def _shift_sim_time_cases() -> list[GoldenCase]:
         _case(
             "cspan-shift-swap",
             _CSPAN,
-            "run",
             _operation(op, _HISTORY, _TWO, shift=swap),
         ),
         _case(
             "cspan-shift-collide",
             _CSPAN,
-            "run",
             _operation(op, _HISTORY, {"count": 5}, shift=collide),
             seed=2,
         ),
@@ -1301,12 +1142,10 @@ def _distort(
     amount: Mapping[str, object] = _ALL,
     **rest: object,
 ) -> GoldenCase:
-    """One single-operation distort_intervals case (always apply level: its
-    targets are membership tables)."""
+    """One single-operation distort_intervals case."""
     return _case(
         name,
         fixture,
-        "apply",
         _operation("distort_intervals", target, amount, mode=mode, **rest),
     )
 
@@ -1362,7 +1201,6 @@ def _composed_cases() -> list[GoldenCase]:
         _case(
             "hs-composed-canonical-order",
             _HS,
-            "run",
             _operation(
                 "null_cells",
                 {**_HS_ACTOR, "columns": ["prop__name"]},
@@ -1381,7 +1219,6 @@ def _composed_cases() -> list[GoldenCase]:
         _case(
             "hs-composed-heal",
             _HS,
-            "run",
             _operation(
                 "dangle_reference", actor_doctor, _ALL, name="dangle_actor_doctor"
             ),
@@ -1393,7 +1230,6 @@ def _composed_cases() -> list[GoldenCase]:
         _case(
             "hs-composed-cross-operation",
             _HS,
-            "run",
             _operation(
                 "delete_rows", {**_HS_DOCTOR, "where": {"record_id": "d002"}}, _ONE
             ),
@@ -1413,7 +1249,6 @@ def _composed_cases() -> list[GoldenCase]:
         _case(
             "hs-composed-tied-series",
             _HS,
-            "run",
             _operation("shift_sim_time", _HISTORY, _TWO, shift={"kind": "collide"}),
             _operation("drop_events", _HISTORY, _TWO),
             seed=5,
@@ -1512,19 +1347,21 @@ def _emit_tables(emit: Emit) -> list[tuple[str, pyarrow.Table]]:
     ]
 
 
-def capture_run(case: GoldenCase, emit_dir: Path, work_dir: Path) -> dict[str, bytes]:
-    """Run `corrupt_emit` for a run-level case and capture its output.
+def capture_case(
+    case: GoldenCase, emits: Mapping[str, Path], work_dir: Path
+) -> dict[str, bytes]:
+    """Run `corrupt_emit` for a case and capture its output.
 
     Args:
-        case: A run-level case.
-        emit_dir: The case fixture's emit directory.
+        case: The golden case.
+        emits: The fixture name -> emit directory mapping.
         work_dir: An empty scratch directory for the output emit.
 
     Returns:
         `run.jsonl`, `base.json` and `defects.json`, by file name.
     """
     out_dir = work_dir / "out"
-    with open_emit(emit_dir) as emit:
+    with open_emit(emits[case.fixture]) as emit:
         corrupt_emit(emit, case.config(), out_dir)
     with open_emit(out_dir) as corrupted:
         run_bytes = _tables_bytes(_emit_tables(corrupted))
@@ -1533,111 +1370,3 @@ def capture_run(case: GoldenCase, emit_dir: Path, work_dir: Path) -> dict[str, b
         "base.json": (out_dir / "base.json").read_bytes(),
         "defects.json": (out_dir / "defects.json").read_bytes(),
     }
-
-
-def _outcome_json(outcome: OperationOutcome) -> dict[str, object]:
-    """An OperationOutcome as JSON: kind, tables, units and every defect as
-    its model JSON, in declared order."""
-    return {
-        "kind": outcome.kind,
-        "tables": list(outcome.tables),
-        "units_selected": outcome.units_selected,
-        "units_affected": outcome.units_affected,
-        "defects": [
-            record.model_dump(mode="json", by_alias=True) for record in outcome.defects
-        ],
-    }
-
-
-_TableIdentity = tuple["WorkingTable", "TableSpec", "pyarrow.Table"]
-"""A working table's entry, spec and data objects, compared by identity."""
-
-
-def _table_identity(table: WorkingTable) -> _TableIdentity:
-    """The objects an apply replaces when it rewrites a table."""
-    return (table, table.spec, table.data)
-
-
-def _was_replaced(before: _TableIdentity | None, table: WorkingTable) -> bool:
-    """Whether an apply replaced a table's entry, spec or data."""
-    if before is None:
-        return True
-    return any(
-        current is not original
-        for current, original in zip(_table_identity(table), before, strict=True)
-    )
-
-
-def _apply_operations(
-    config: CorruptConfig, emit: Emit, state: CorruptState
-) -> list[OperationOutcome]:
-    """Thread every operation's `apply` over `state` with the engine's rule
-    label and RNG sub-stream, as `corrupt_emit` does."""
-    fork_path = require_single_branch(emit.sidecar)
-    outcomes: list[OperationOutcome] = []
-    for index, operation in enumerate(config.operations):
-        handler = CORRUPTER_REGISTRY[operation.kind]
-        outcomes.append(
-            handler.apply(
-                state,
-                operation,
-                _resolve_rule(operation, index),
-                _operation_rng(config.seed, index),
-                fork_path,
-                emit.sidecar,
-            )
-        )
-    return outcomes
-
-
-def capture_apply(case: GoldenCase, emit_dir: Path) -> dict[str, bytes]:
-    """Run an apply-level case's operations and capture what they replaced.
-
-    The config is validated and the working state built as `corrupt_emit`
-    validates and builds it; the operations then apply in order.
-
-    Args:
-        case: An apply-level case.
-        emit_dir: The case fixture's emit directory.
-
-    Returns:
-        `tables.jsonl` (the canonical content of every table an apply
-        replaced, in working-set order) and `outcomes.json`, by file name.
-    """
-    config = case.config()
-    with open_emit(emit_dir) as emit:
-        validate_corrupt_config(config, emit.sidecar)
-        state = _materialize_state(emit)
-        before = {name: _table_identity(table) for name, table in state.tables.items()}
-        outcomes = _apply_operations(config, emit, state)
-    replaced = [
-        (name, table.data)
-        for name, table in state.tables.items()
-        if _was_replaced(before.get(name), table)
-    ]
-    outcomes_text = json.dumps(
-        [_outcome_json(outcome) for outcome in outcomes], ensure_ascii=False, indent=2
-    )
-    return {
-        "tables.jsonl": _tables_bytes(replaced),
-        "outcomes.json": (outcomes_text + "\n").encode("utf-8"),
-    }
-
-
-def capture_case(
-    case: GoldenCase, emits: Mapping[str, Path], work_dir: Path
-) -> dict[str, bytes]:
-    """Capture one case's output at its level.
-
-    Args:
-        case: The golden case.
-        emits: The fixture name -> emit directory mapping.
-        work_dir: An empty scratch directory.
-
-    Returns:
-        Every captured file's bytes, by file name.
-    """
-    emit_dir = emits[case.fixture]
-    if case.level == "run":
-        return capture_run(case, emit_dir, work_dir)
-    return capture_apply(case, emit_dir)

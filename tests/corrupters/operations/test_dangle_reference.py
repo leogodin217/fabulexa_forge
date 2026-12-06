@@ -74,6 +74,7 @@ def _membership_spec() -> object:
             column_spec("fork_path", "VARCHAR"),
             column_spec("record_id", "VARCHAR"),
             column_spec("joined_sim_time", "BIGINT"),
+            column_spec("join_index", "BIGINT"),
             column_spec("member__doctor__kind", "VARCHAR"),
             column_spec("member__doctor__id", "VARCHAR"),
         ),
@@ -127,6 +128,7 @@ def _membership_state(pre_existing_sentinel: bool = False) -> CorruptState:
                 "fork_path": _FORK_PATH,
                 "record_id": "p1",
                 "joined_sim_time": 5,
+                "join_index": 0,
                 "member__doctor__kind": "doctor",
                 "member__doctor__id": "d1",
             }
@@ -185,6 +187,7 @@ def test_null_id_row_excluded_from_population() -> None:
                 "fork_path": _FORK_PATH,
                 "record_id": "p1",
                 "joined_sim_time": 5,
+                "join_index": 0,
                 "member__doctor__kind": "doctor",
                 "member__doctor__id": None,
             }
@@ -215,6 +218,7 @@ def test_null_partner_kind_excludes_row_from_population() -> None:
                 "fork_path": _FORK_PATH,
                 "record_id": "p1",
                 "joined_sim_time": 5,
+                "join_index": 0,
                 "member__doctor__kind": None,
                 "member__doctor__id": "d1",
             }
@@ -244,6 +248,7 @@ def test_absent_target_records_table_excludes_row_all_excluded_is_noop() -> None
                 "fork_path": _FORK_PATH,
                 "record_id": "p1",
                 "joined_sim_time": 5,
+                "join_index": 0,
                 "member__doctor__kind": "doctor",
                 "member__doctor__id": "d1",
             }
@@ -405,6 +410,7 @@ def test_mixed_kind_rows_dangle_against_different_records_tables() -> None:
                 "fork_path": _FORK_PATH,
                 "record_id": "p1",
                 "joined_sim_time": 5,
+                "join_index": 0,
                 "member__doctor__kind": "doctor",
                 "member__doctor__id": "d1",
             },
@@ -412,6 +418,7 @@ def test_mixed_kind_rows_dangle_against_different_records_tables() -> None:
                 "fork_path": _FORK_PATH,
                 "record_id": "p2",
                 "joined_sim_time": 6,
+                "join_index": 0,
                 "member__doctor__kind": "nurse",
                 "member__doctor__id": "n1",
             },
@@ -501,6 +508,7 @@ def test_pooled_dangle_over_two_tables_per_table_exclusions_still_apply() -> Non
                 "fork_path": _FORK_PATH,
                 "record_id": "p1",
                 "joined_sim_time": 5,
+                "join_index": 0,
                 "member__doctor__kind": "doctor",
                 "member__doctor__id": "d1",
             }
@@ -553,6 +561,7 @@ def test_clustered_temporal_dangled_rows_within_width_of_drawn_center() -> None:
                 "fork_path": _FORK_PATH,
                 "record_id": "p1",
                 "joined_sim_time": 10,
+                "join_index": 0,
                 "member__doctor__kind": "doctor",
                 "member__doctor__id": "d1",
             },
@@ -560,6 +569,7 @@ def test_clustered_temporal_dangled_rows_within_width_of_drawn_center() -> None:
                 "fork_path": _FORK_PATH,
                 "record_id": "p2",
                 "joined_sim_time": 12,
+                "join_index": 0,
                 "member__doctor__kind": "doctor",
                 "member__doctor__id": "d1",
             },
@@ -567,6 +577,7 @@ def test_clustered_temporal_dangled_rows_within_width_of_drawn_center() -> None:
                 "fork_path": _FORK_PATH,
                 "record_id": "p3",
                 "joined_sim_time": 50,
+                "join_index": 0,
                 "member__doctor__kind": "doctor",
                 "member__doctor__id": "d1",
             },
@@ -574,6 +585,7 @@ def test_clustered_temporal_dangled_rows_within_width_of_drawn_center() -> None:
                 "fork_path": _FORK_PATH,
                 "record_id": "p4",
                 "joined_sim_time": 100,
+                "join_index": 0,
                 "member__doctor__kind": "doctor",
                 "member__doctor__id": "d1",
             },
@@ -604,7 +616,8 @@ def test_clustered_temporal_dangled_rows_within_width_of_drawn_center() -> None:
     rng = FixedSampleRandom([10], seed=4)
     outcome = _HANDLER.apply(state, op, "rule#0", rng, _FORK_PATH, _sidecar())
     assert outcome.units_selected == 2
-    joined_times = {
-        int(dict(d.location.row.keys)["joined_sim_time"]) for d in outcome.defects
+    located = {d.location.row.keys for d in outcome.defects}
+    assert located == {
+        (("fork_path", _FORK_PATH), ("record_id", "p1"), ("join_index", "0")),
+        (("fork_path", _FORK_PATH), ("record_id", "p2"), ("join_index", "0")),
     }
-    assert joined_times == {10, 12}

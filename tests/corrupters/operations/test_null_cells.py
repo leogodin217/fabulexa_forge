@@ -77,6 +77,7 @@ def _membership_spec() -> "object":
             column_spec("record_id", "VARCHAR"),
             column_spec("joined_sim_time", "BIGINT"),
             column_spec("left_sim_time", "BIGINT"),
+            column_spec("join_index", "BIGINT"),
             column_spec("member__doctor__kind", "VARCHAR"),
             column_spec("member__doctor__id", "VARCHAR"),
         ),
@@ -254,6 +255,7 @@ def _state_with_membership() -> CorruptState:
                 "record_id": "p1",
                 "joined_sim_time": 5,
                 "left_sim_time": None,
+                "join_index": 0,
                 "member__doctor__kind": "doctor",
                 "member__doctor__id": "d1",
             }
@@ -309,6 +311,7 @@ def test_non_prop_non_membership_non_deactivated_column_declares_beyond_c1_c12()
                 "record_id": "p1",
                 "joined_sim_time": 5,
                 "left_sim_time": 20,
+                "join_index": 0,
                 "member__doctor__kind": "doctor",
                 "member__doctor__id": "d1",
             }
