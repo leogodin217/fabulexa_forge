@@ -98,7 +98,7 @@ phases:
           - "tests/corrupters/operations/test_impact.py"
           - "tests/corrupters/test_mirrors.py"
   6:
-    status: pending
+    status: complete
     name: "Measured on security-logs"
     demo: "docs/sprints/corrupt-at-scale/demos/phase_6_real_emit.py"
     gate: "kit selftest (3 mutants killed) -> drop_1pct, count50, every_op_1pct once each via ~/.claude/handoffs/control2/gate --exclusive -> compare count50 with ~/.cache/forge-control/doc6-triage/seclogs/corrupted  # no src change"
