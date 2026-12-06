@@ -1,6 +1,7 @@
 """Manifest / validate agreement invariant -- claim 7 on every case.
 
-For matrices of configs over the bed world and the history-series fixture --
+For matrices of configs over the bed world, the history-series fixture and the
+interval-timelines emit --
 including deliberate heals (a later operation un-breaking a check an earlier one
 declared) -- validate's whole failing set, structural checks included, is
 contained in the manifest's declared codes, and no structural check but C3 and
@@ -14,10 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from reader._fixtures_build import (
-    build_history_series,
-    build_membership_intervals,
-)
+from reader._fixtures_build import build_history_series
 from recipes._harness import IMPACT_SENTINELS, failing_and_declared
 from recipes._recipe_fixture import build_recipe_emit
 
@@ -47,6 +45,9 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.reader.emit import open_emit
+
+from ._claims import corrupt_and_validate
+from ._intervals import INTERVAL_TABLE, build_interval_timelines
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1010,84 +1011,55 @@ def test_heal_duplicate_then_delete_some_copies_demonstrates_sound_overapproxima
 
 
 # ---------------------------------------------------------------------------
-# Family-E matrix -- over the membership-intervals fixture
+# Family-E matrix -- over the interval-timelines emit
 # ---------------------------------------------------------------------------
 
 
+def _distort(
+    name: str, mode: str, where: dict[str, str] | None = None
+) -> DistortIntervals:
+    """`distort_intervals` in `mode` over every unit of the interval emit's holder
+    table, narrowed by `where` when given."""
+    return DistortIntervals(
+        kind="distort_intervals",
+        name=name,
+        mode=mode,
+        target=Target(table=INTERVAL_TABLE, where=where),
+        amount=Amount(rate=1.0),
+    )
+
+
 def _config_distort_overlap_and_gap() -> CorruptConfig:
-    """overlap + gap over membership__actor__oncall -- the declared set is
-    empty; validate stays fully green."""
+    """overlap + gap over the crew holders -- impact `none`: over-allocation and
+    a shortened interval break no rule."""
     return CorruptConfig(
         seed=601,
         operations=[
-            DistortIntervals(
-                kind="distort_intervals",
-                name="oncall_overlap",
-                mode="overlap",
-                target=Target(table="membership__actor__oncall"),
-                amount=Amount(rate=1.0),
-            ),
-            DistortIntervals(
-                kind="distort_intervals",
-                name="oncall_gap",
-                mode="gap",
-                target=Target(table="membership__actor__oncall"),
-                amount=Amount(rate=1.0),
-            ),
+            _distort("holders_overlap", "overlap"),
+            _distort("holders_gap", "gap"),
         ],
     )
 
 
 def _config_distort_left_before_join() -> CorruptConfig:
-    """left_before_join over membership__actor__oncall -- declares C10, and
-    validate fails it."""
+    """left_before_join over the crew holders -- declares C10, and validate
+    fails it."""
     return CorruptConfig(
         seed=602,
-        operations=[
-            DistortIntervals(
-                kind="distort_intervals",
-                name="oncall_invert",
-                mode="left_before_join",
-                target=Target(table="membership__actor__oncall"),
-                amount=Amount(rate=1.0),
-            )
-        ],
+        operations=[_distort("holders_invert", "left_before_join")],
     )
 
 
 def _config_distort_mixed_three_modes() -> CorruptConfig:
-    """One of each distort_intervals mode, where-scoped to distinct member
-    timelines so the three rewrites never touch the same physical row."""
+    """One of each distort_intervals mode, where-scoped to distinct owners (c001's
+    held-twice pair, c003's lone closed interval, c007's split pair) so the three
+    rewrites never touch the same physical row."""
     return CorruptConfig(
         seed=603,
         operations=[
-            DistortIntervals(
-                kind="distort_intervals",
-                name="oncall_overlap",
-                mode="overlap",
-                target=Target(
-                    table="membership__actor__oncall", where={"record_id": "a003"}
-                ),
-                amount=Amount(rate=1.0),
-            ),
-            DistortIntervals(
-                kind="distort_intervals",
-                name="oncall_gap",
-                mode="gap",
-                target=Target(
-                    table="membership__actor__oncall", where={"record_id": "a002"}
-                ),
-                amount=Amount(rate=1.0),
-            ),
-            DistortIntervals(
-                kind="distort_intervals",
-                name="oncall_invert",
-                mode="left_before_join",
-                target=Target(
-                    table="membership__actor__oncall", where={"record_id": "a004"}
-                ),
-                amount=Amount(rate=1.0),
-            ),
+            _distort("holders_overlap", "overlap", {"record_id": "c001"}),
+            _distort("holders_gap", "gap", {"record_id": "c003"}),
+            _distort("holders_invert", "left_before_join", {"record_id": "c007"}),
         ],
     )
 
@@ -1102,21 +1074,19 @@ _FAMILY_E_CONFIG_FACTORIES: dict[str, "Callable[[], CorruptConfig]"] = {
 @pytest.mark.parametrize("name", sorted(_FAMILY_E_CONFIG_FACTORIES), ids=lambda n: n)
 def test_family_e_containment_holds(name: str, tmp_path: Path) -> None:
     """Claim 7, and equality on every case built without healing, over the family-E
-    matrix (membership-intervals fixture)."""
+    matrix (interval-timelines emit)."""
     config = _FAMILY_E_CONFIG_FACTORIES[name]()
-    failing, declared = _agreement(config, tmp_path, build_membership_intervals)
+    failing, declared = _agreement(config, tmp_path, build_interval_timelines)
     _assert_equality_unless_healed(name, failing, declared)
 
 
 def test_distort_overlap_and_gap_validate_fully_passes(tmp_path: Path) -> None:
-    """overlap + gap: the declared set is empty and validate reports no
-    failing check at all."""
+    """overlap + gap: impact is `none` and validate reports no failing check
+    at all."""
     failing, declared = _agreement(
-        _config_distort_overlap_and_gap(),
-        tmp_path,
-        build_membership_intervals,
+        _config_distort_overlap_and_gap(), tmp_path, build_interval_timelines
     )
-    assert declared == set()
+    assert declared == {"none"}
     assert failing == set()
 
 
@@ -1124,9 +1094,42 @@ def test_distort_left_before_join_fails_c10(tmp_path: Path) -> None:
     """left_before_join: C10 is in the manifest impact union and in
     validate's failing set."""
     failing, declared = _agreement(
-        _config_distort_left_before_join(),
-        tmp_path,
-        build_membership_intervals,
+        _config_distort_left_before_join(), tmp_path, build_interval_timelines
     )
     assert "C10" in declared
     assert "C10" in failing
+
+
+@pytest.mark.parametrize(
+    ("build", "mode", "rewrites"),
+    [
+        (build_interval_timelines, "overlap", True),
+        (build_interval_timelines, "gap", True),
+        # The bed world holds no member twice, so `overlap` has no pair there.
+        (build_recipe_emit, "overlap", False),
+        (build_recipe_emit, "gap", True),
+    ],
+    ids=lambda value: getattr(value, "__name__", None),
+)
+def test_claim_56_overlap_and_gap_never_fail_c10_or_c20(
+    tmp_path: Path,
+    build: "Callable[[Path], None]",
+    mode: str,
+    rewrites: bool,
+) -> None:
+    """Claim 56: `overlap` and `gap` at `rate: 1.0` over every membership table of a
+    conformant source -- the interval emit and the bed world -- never make C10 or
+    C20 fail, and validate's failing set stays within the declared impacts."""
+    corrupted = corrupt_and_validate(
+        tmp_path,
+        build,
+        DistortIntervals(
+            kind="distort_intervals",
+            mode=mode,
+            target=Target(category="membership"),
+            amount=Amount(rate=1.0),
+        ),
+    )
+    assert bool(corrupted.defects) == rewrites
+    assert not corrupted.failing & {"C10", "C20"}
+    assert corrupted.failing <= set().union(*corrupted.impacts)

@@ -104,8 +104,8 @@ def _records_table(
     }
 
 
-def _membership_table(owner_kind: str, prop: str, rows: int = 1) -> dict[str, object]:
-    """Build a raw membership__<owner_kind>__<prop> table entry."""
+def _presence_claims_table(owner_kind: str) -> dict[str, object]:
+    """Build a raw membership__<owner_kind>__presence__claims collection entry."""
     cols = [
         _col("fork_path"),
         _col("record_id"),
@@ -113,12 +113,14 @@ def _membership_table(owner_kind: str, prop: str, rows: int = 1) -> dict[str, ob
         _col("left_sim_time", "BIGINT"),
     ]
     return {
-        "name": f"membership__{owner_kind}__{prop}",
+        "name": f"membership__{owner_kind}__presence__claims",
         "category": "membership",
+        "engine_owned": False,
+        "engine_written": "presence",
         "record_kind": owner_kind,
-        "property": prop,
+        "property": "presence__claims",
         "columns": cols,
-        "rows": rows,
+        "rows": 1,
     }
 
 
@@ -167,7 +169,7 @@ def _spanning_sidecar() -> Sidecar:
 
     - records__patient: one tracked, one constant property.
     - records__doctor: one constant property, carries presentation_id.
-    - membership__patient__visits: never a plan entry.
+    - membership__patient__presence__claims: never a plan entry.
     - history: never a plan entry.
     """
     patient_table = _records_table(
@@ -182,9 +184,9 @@ def _spanning_sidecar() -> Sidecar:
         [_col("prop__name", history_tracked=False, temporal_class="constant")],
         presentation_id=True,
     )
-    visits_membership = _membership_table("patient", "visits")
+    presence_claims = _presence_claims_table("patient")
     return _sidecar(
-        tables=[patient_table, doctor_table, visits_membership, _history_table()]
+        tables=[patient_table, doctor_table, presence_claims, _history_table()]
     )
 
 
@@ -327,7 +329,7 @@ def test_membership_and_fixed_tables_never_yield_a_spec() -> None:
     """No membership-category or fixed-category table ever produces a spec."""
     plan = build_base_plan(_spanning_sidecar(), None, discard_notice_sink)
     kinds = {t.kind for t in plan.tables}
-    assert "visits" not in kinds
+    assert "presence__claims" not in kinds
     assert "history" not in kinds
     assert len(plan.tables) == 2
 

@@ -25,7 +25,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from reader._fixtures_build import build_membership_intervals
+from reader._fixtures_build import build_history_series
 
 from fabulexa_forge.config.loader import load_corrupt_config
 from fabulexa_forge.corrupters.engine import corrupt_emit
@@ -52,25 +52,21 @@ _ALL_CORRUPT_RECIPES: list[RecipeFolder] = discover_recipes(_CORRUPT_RECIPES_ROO
 def corrupt_recipe_emit_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Session-scoped source emit for the corrupt recipe corpus.
 
-    Uses the base-reader "membership_intervals" fixture
-    (tests/reader/_fixtures_build.py) -- the family-E superset of
-    "history_series": identical history, records, and
-    membership__actor__appointments rows (so its `slice_at` (100) still sits
-    after each history series' latest pre-slice row, keeping the null_cells /
-    schema_drift C6 trip the curated recipes' strict manifest/validate
-    set-equality gate depends on), plus one added interval-rich membership
-    table, `membership__actor__oncall`, family E's recipes select over. The
-    records/membership rows `build_spanning` and `build_history_series` share
-    are identical here too, so the four exact-`table:` recipes predating this
-    sprint are unaffected; only `target-glob-and-record-kind`, whose
-    `record_kind: actor` selector pools every actor-kind table, now also pools
-    the added oncall rows (its expect.yaml is re-baselined for this).
+    Uses the base-reader "history_series" fixture
+    (tests/reader/_fixtures_build.py), whose `slice_at` (100) sits after each
+    history series' latest pre-slice row, keeping the null_cells / schema_drift
+    C6 trip the curated recipes' strict manifest/validate set-equality gate
+    depends on. The records/membership rows `build_spanning` and
+    `build_history_series` share are identical here, so the exact-`table:`
+    recipes are unaffected. The emit carries no interval-rich membership table,
+    so the three interval recipes stay ledgered until their recipes are
+    rewritten onto a format-15 collection.
 
     Returns:
         Path to the emit directory containing run.duckdb and base.json.
     """
     dest = tmp_path_factory.mktemp("corrupt_recipe_emit")
-    build_membership_intervals(dest)
+    build_history_series(dest)
     return dest
 
 

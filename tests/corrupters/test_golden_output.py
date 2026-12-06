@@ -49,7 +49,7 @@ class _FirstCaptures:
 
 @pytest.fixture(scope="module")
 def first_captures(tmp_path_factory: pytest.TempPathFactory) -> _FirstCaptures:
-    """The four golden fixtures, built once for the module, and the shared
+    """The five golden fixtures, built once for the module, and the shared
     first-capture cache over them."""
     emits = build_fixture_emits(tmp_path_factory.mktemp("golden_fixtures"))
     return _FirstCaptures(emits, tmp_path_factory.mktemp("golden_first"))

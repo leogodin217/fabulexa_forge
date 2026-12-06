@@ -164,14 +164,6 @@ playback:
   - "tests/playback/test_snapshot.py::TestSeek::test_position_events_equal_events_t_plus_1"
   - "tests/playback/test_snapshot.py::TestSeek::test_position_snapshot_equals_playback_snapshot"
   - "tests/playback/test_snapshot.py::TestTsRendering::test_ts_sibling_matches_shared_renderer"
-corrupters:
-  - "tests/corrupters/operations/test_distort_intervals.py::test_engine_end_to_end_preserves_rows_and_structural_conformance"
-  - "tests/corrupters/operations/test_distort_intervals.py::test_fixture_is_c1_c12_conformant_and_yields_documented_populations"
-  - "tests/corrupters/test_agreement.py::test_distort_left_before_join_fails_c10"
-  - "tests/corrupters/test_agreement.py::test_distort_overlap_and_gap_validate_fully_passes"
-  - "tests/corrupters/test_agreement.py::test_family_e_containment_holds[distort_left_before_join]"
-  - "tests/corrupters/test_agreement.py::test_family_e_containment_holds[distort_mixed_three_modes]"
-  - "tests/corrupters/test_agreement.py::test_family_e_containment_holds[distort_overlap_and_gap]"
 recipes:
   - "tests/recipes/test_corrupt_recipes.py::test_corrupt_recipe_agreement_set_equality[half-null-pair]"
   - "tests/recipes/test_corrupt_recipes.py::test_corrupt_recipe_agreement_set_equality[interval-overlap-and-gap]"

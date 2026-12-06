@@ -4,8 +4,8 @@
 spanning positive emit through `_support.sidecar_builder.write_emit` only;
 `build_spanning_variant` writes it with one `SpanningVariant`'s defect applied
 and `build_all_fixtures` builds the spanning emit plus every variant.
-`build_history_series` and `build_membership_intervals` write the corrupter
-fixtures through the same builder and stay out of `build_all_fixtures`.
+`build_history_series` writes the corrupter fixture through the same builder
+and stays out of `build_all_fixtures`.
 
 All builder functions are module-level so they can be tested independently.
 """
@@ -485,10 +485,10 @@ def _write_spanning(dest: Path, defect: Defect | None) -> None:
 
 
 # ---------------------------------------------------------------------------
-# The corrupter fixtures: history_series and membership_intervals
+# The corrupter fixture: history_series
 # ---------------------------------------------------------------------------
 #
-# Two pre-format-15 scenarios, rewritten onto declarations with the Doc 4/5
+# A pre-format-15 scenario, rewritten onto declarations with the Doc 4/5
 # triage mapping rules (docs/sprints/doc4-triage.md decision 1,
 # docs/sprints/doc5-triage.md decision 2). Every id, time and value is the old
 # scenario's; what the contract forced is:
@@ -504,12 +504,7 @@ def _write_spanning(dest: Path, defect: Defect | None) -> None:
 #   `engine__queue` is declared.
 # - The capacity block's three tracked columns get a creation-seed history row
 #   on a001 at its `created_sim_time` (10): the corrupter refuses a
-#   non-conformant source, so these emits must pass C11 and C13.
-# - `actor.oncall` cannot be a second collection on `actor` (a type's
-#   collections are the engine's, and `capacity__holders` is taken). Its
-#   owners (a002-a008) never had a records row, so its intervals move whole to
-#   the zero-record unit-capacity type `oncall`, collection
-#   `capacity__holders`, element columns verbatim.
+#   non-conformant source, so this emit must pass C11 and C13.
 # - `join_index` is dense per owner by `joined_sim_time`, ties in the order
 #   written (contract § Join order).
 
@@ -631,18 +626,6 @@ def _series_doctor() -> TypeDecl:
     )
 
 
-def _series_oncall() -> TypeDecl:
-    """`oncall`: the zero-record owner of the old `actor.oncall` intervals."""
-    return TypeDecl(
-        name="oncall",
-        role="dimension",
-        origins=(OriginDecl("listed", "listed"),),
-        capacity="units",
-        queue=_FIFO,
-        element_columns={"capacity__holders": _doctor_member("elem__note")},
-    )
-
-
 _SERIES_QUEUE = EngineKindDecl(
     name="engine__queue",
     role="dimension",
@@ -742,30 +725,6 @@ def _doctor_interval(
     )
 
 
-def _oncall_intervals() -> list[dict[str, object]]:
-    """Every family-E population case, one owner each.
-
-    a002: two adjacent closed intervals with identical elements (an `overlap`
-    pair with a closed B of duration 10). a003: a closed then an open interval
-    (B's boundary reads as slice_at). a004: one closed interval of duration 5.
-    a005: one closed interval with left == joined (in no population). a007: a
-    lone open interval (in no population). a008: two rows at one instant
-    differing only in a NULL vs non-NULL `elem__note` (distinct timelines).
-    The `gap` and `left_before_join` populations are {a002's B, a004}.
-    """
-    return [
-        _doctor_interval("a002", 10, 10, 0, ("elem__note", "day")),
-        _doctor_interval("a002", 15, 25, 1, ("elem__note", "day")),
-        _doctor_interval("a003", 10, 10, 0, ("elem__note", "night")),
-        _doctor_interval("a003", 15, None, 1, ("elem__note", "night")),
-        _doctor_interval("a004", 10, 15, 0, ("elem__note", "single")),
-        _doctor_interval("a005", 10, 10, 0, ("elem__note", "zero")),
-        _doctor_interval("a007", 50, None, 0, ("elem__note", "lone")),
-        _doctor_interval("a008", 40, 40, 0, ("elem__note", None)),
-        _doctor_interval("a008", 40, 40, 1, ("elem__note", "present")),
-    ]
-
-
 def _series_extra() -> dict[str, object]:
     """runtime, the `alice` pin on a001 and actor's two closed domains."""
     return {
@@ -783,25 +742,20 @@ def _series_extra() -> dict[str, object]:
     }
 
 
-def _write_series(dest: Path, *, with_oncall: bool) -> None:
-    """Write the history_series emit, with the oncall intervals when asked."""
+def _write_series(dest: Path) -> None:
+    """Write the history_series emit."""
     dest.mkdir(parents=True, exist_ok=True)
-    types = [_series_actor(), _series_doctor()]
-    rows: dict[str, list[dict[str, object]]] = {
-        "history": _series_history(),
-        **_series_records(),
-        "membership__actor__capacity__holders": [
-            _doctor_interval("a001", 10, None, 0, ("elem__slot", "morning"))
-        ],
-    }
-    if with_oncall:
-        types.append(_series_oncall())
-        rows["membership__oncall__capacity__holders"] = _oncall_intervals()
     write_emit(
         dest,
-        types=types,
+        types=[_series_actor(), _series_doctor()],
         engine_kinds=(_SERIES_QUEUE,),
-        rows=rows,
+        rows={
+            "history": _series_history(),
+            **_series_records(),
+            "membership__actor__capacity__holders": [
+                _doctor_interval("a001", 10, None, 0, ("elem__slot", "morning"))
+            ],
+        },
         branches=_SPANNING_TRUNK,
         extra=_series_extra(),
     )
@@ -820,22 +774,7 @@ def build_history_series(dest: Path) -> None:
     Args:
         dest: The emit directory; created when absent.
     """
-    _write_series(dest, with_oncall=False)
-
-
-def build_membership_intervals(dest: Path) -> None:
-    """Build build_history_series' emit plus the interval-rich oncall holders.
-
-    `membership__oncall__capacity__holders` (owner type `oncall`, no records
-    rows, as before) carries a `member__doctor__*` pair into records__doctor
-    and a nullable `elem__note`; its rows cover every family-E population
-    case (`_oncall_intervals`). Every timing value <= slice_at, and the emit
-    is conformant.
-
-    Args:
-        dest: The emit directory; created when absent.
-    """
-    _write_series(dest, with_oncall=True)
+    _write_series(dest)
 
 
 def build_all_fixtures(root: Path) -> dict[str, Path]:

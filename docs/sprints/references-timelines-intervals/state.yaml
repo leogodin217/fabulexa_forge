@@ -2,7 +2,7 @@ sprint: references-timelines-intervals
 parent_branch: base-format-15
 baseline_sha: b1cc5eee7f365bdade99c13de9fcb763bb36c36f
 started: 2026-12-06
-current_phase: 2
+current_phase: 3
 capabilities:
   - corrupters: [any-kind references as one edge (Decision 11), identity columns refused by every writing class (Decision 12), member timelines on identity finished (Decision 16), conformant corrupter fixtures (Decision 20), the distort_intervals overlap golden]
 gates:
@@ -20,7 +20,7 @@ phases:
     demo: "docs/sprints/references-timelines-intervals/demos/phase_1_history_series.py"
     gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # floor, ~7 min"
   2:
-    status: pending
+    status: complete
     name: "Member timelines on identity; the interval emit; membership_intervals and oncall retired"
     demo: "docs/sprints/references-timelines-intervals/demos/phase_2_identity_timelines.py"
     gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py tests/config/test_corrupt_config.py tests/exporters/base/test_plan.py -q  # floor + two renamed files, ~7.5 min"

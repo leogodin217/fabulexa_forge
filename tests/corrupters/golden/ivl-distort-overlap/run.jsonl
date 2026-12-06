@@ -1,0 +1,19 @@
+{"table": "history", "columns": [["fork_path", "string"], ["kind", "string"], ["record_id", "string"], ["property", "string"], ["sim_time", "int64"], ["value", "string"]]}
+{"table": "records__crew", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__capacity__units", "int64"], ["prop__capacity__allocated", "int64"], ["prop__capacity__retiring", "bool"], ["prop__capacity__queue", "string"], ["ref_index__capacity__queue", "int64"]]}
+{"table": "records__engine__queue", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"]]}
+{"table": "records__worker", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__name", "string"]]}
+["trunk", "w001", 1, true, null, 1, 0, "listed", null, "Ada"]
+["trunk", "w002", 1, true, null, 1, 1, "listed", null, "Bo"]
+{"table": "membership__crew__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__claim", "string"], ["member__worker__kind", "string"], ["member__worker__id", "string"]]}
+["trunk", "c001", 10, 35, 0, "day", "worker", "w001"]
+["trunk", "c001", 30, 40, 1, "day", "worker", "w001"]
+["trunk", "c002", 10, 65, 0, "night", "worker", "w001"]
+["trunk", "c002", 30, null, 1, "night", "worker", "w001"]
+["trunk", "c003", 10, 15, 0, "single", "worker", "w001"]
+["trunk", "c004", 50, null, 0, "lone", "worker", "w001"]
+["trunk", "c005", 20, 30, 0, "pair", "worker", "w001"]
+["trunk", "c005", 20, 30, 1, "pair", "worker", "w002"]
+["trunk", "c006", 40, 45, 0, null, "worker", "w001"]
+["trunk", "c006", 40, 45, 1, "present", "worker", "w001"]
+["trunk", "c007", 12, 70, 0, "split", "worker", "w002"]
+["trunk", "c007", 60, 80, 1, "split", "worker", "w002"]

@@ -1,0 +1,312 @@
+{
+  "base_format_version": 15,
+  "branches": [
+    {
+      "fork_path": "trunk",
+      "parent": null,
+      "replication": "",
+      "slice_at": 100
+    }
+  ],
+  "engine_kinds": {
+    "engine__queue": {
+      "collections": [],
+      "description": "A wait line; declared because capacity__queue references it.",
+      "machinery": false,
+      "role": "dimension"
+    }
+  },
+  "lifecycles": {},
+  "surface": "published",
+  "tables": [
+    {
+      "category": "fixed",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "kind",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "property",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "value",
+          "type": "VARCHAR"
+        }
+      ],
+      "name": "history",
+      "rows": 0
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": true,
+          "name": "prop__capacity__units",
+          "temporal_class": "tracked",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": true,
+          "name": "prop__capacity__allocated",
+          "temporal_class": "tracked",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": false,
+          "name": "prop__capacity__retiring",
+          "temporal_class": "slice_only",
+          "type": "BOOLEAN"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": true,
+          "name": "prop__capacity__queue",
+          "references": "engine__queue",
+          "temporal_class": "tracked",
+          "type": "VARCHAR"
+        },
+        {
+          "engine_written": "capacity",
+          "name": "ref_index__capacity__queue",
+          "type": "BIGINT"
+        }
+      ],
+      "engine_owned": false,
+      "name": "records__crew",
+      "record_kind": "crew",
+      "rows": 0
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        }
+      ],
+      "description": "A wait line; declared because capacity__queue references it.",
+      "engine_owned": true,
+      "name": "records__engine__queue",
+      "record_kind": "engine__queue",
+      "rows": 0
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__name",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        }
+      ],
+      "engine_owned": false,
+      "name": "records__worker",
+      "record_kind": "worker",
+      "rows": 2
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "elem__claim",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__worker__kind",
+          "references_kinds": [
+            "worker"
+          ],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__worker__id",
+          "type": "VARCHAR"
+        }
+      ],
+      "engine_owned": false,
+      "engine_written": "capacity",
+      "name": "membership__crew__capacity__holders",
+      "property": "capacity__holders",
+      "record_kind": "crew",
+      "rows": 12
+    }
+  ],
+  "types": {
+    "crew": {
+      "capacity": {
+        "form": "units",
+        "queue": {
+          "discipline": "fifo",
+          "on_full": "queue"
+        }
+      },
+      "collections": [
+        "capacity__holders"
+      ],
+      "key": "crew",
+      "lifecycles": [],
+      "origins": {
+        "listed": {
+          "form": "listed",
+          "position": 0
+        }
+      },
+      "role": "dimension"
+    },
+    "worker": {
+      "capacity": null,
+      "collections": [],
+      "key": "worker",
+      "lifecycles": [],
+      "origins": {
+        "listed": {
+          "form": "listed",
+          "position": 0
+        }
+      },
+      "role": "dimension"
+    }
+  }
+}

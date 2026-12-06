@@ -1,9 +1,11 @@
-"""The corrupter golden cases: the four synthetic fixtures, the (fixture, config)
+"""The corrupter golden cases: the five synthetic fixtures, the (fixture, config)
 cases and the capture functions the corrupter goldens are compared against.
 
 The goldens under `golden/<case>/` were captured from the corrupter engine as it
 stood before the corrupt-at-scale sprint, except `cspan-shift-collide` (the
-regression golden for that sprint's fixed collide `TypeError`, captured after it);
+regression golden for that sprint's fixed collide `TypeError`, captured after it)
+and `ivl-distort-overlap` (the `overlap` pair on the interval emit, which no other
+fixture holds, captured when its locator moved to the operation-start row);
 every later change must reproduce them byte for byte. Every case runs at run
 level: `corrupt_emit` runs on the fixture; the capture is `run.jsonl` (every
 output table in sidecar order, read through `open_emit`), `base.json` and
@@ -30,6 +32,7 @@ from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.reader.emit import open_emit
 
 from ._claims import write_dimensional_spanning
+from ._intervals import build_interval_timelines
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -45,6 +48,7 @@ HISTORY_SERIES = "history_series"
 BED_WORLD = "bed_world"
 CONFORMANCE_SPANNING = "conformance_spanning"
 DIMENSIONAL_SPANNING = "dimensional_spanning"
+INTERVALS = "interval_timelines"
 
 
 FIXTURE_BUILDERS: dict[str, Callable[[Path], None]] = {
@@ -52,6 +56,7 @@ FIXTURE_BUILDERS: dict[str, Callable[[Path], None]] = {
     BED_WORLD: build_recipe_emit,
     CONFORMANCE_SPANNING: build_spanning,
     DIMENSIONAL_SPANNING: write_dimensional_spanning,
+    INTERVALS: build_interval_timelines,
 }
 """Each golden fixture's builder, by fixture name; each writes into an existing,
 empty directory and is deterministic."""
@@ -1164,6 +1169,7 @@ def _distort_intervals_cases() -> list[GoldenCase]:
             "left_before_join",
         ),
         _distort("bed-distort-overlap", _BED, memberships, "overlap"),
+        _distort("ivl-distort-overlap", INTERVALS, memberships, "overlap"),
         _distort(
             "cspan-distort-gap-entity-scoped",
             _CSPAN,

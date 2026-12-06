@@ -358,14 +358,14 @@ def _written_cells(
 def _location(
     mutation: _Mutation, mode: str, table_name: str, spec: "TableSpec"
 ) -> "RowLocator | CellLocator":
-    """A counted mutation's locator -- `left_before_join` at row granularity
-    (carrying the post-corruption `joined_sim_time`), `overlap` / `gap` at
-    cell granularity on `left_sim_time` (DD § Defects, locators, and
-    impact)."""
+    """A counted mutation's locator, built from its operation-start row --
+    the row's identity (`fork_path`, `record_id`, `join_index`), which no mode
+    writes: `left_before_join` at row granularity, `overlap` / `gap` at cell
+    granularity on `left_sim_time` (DD § Defects, locators, and impact)."""
     if mode == "left_before_join":
-        return row_locator(table_name, "membership", spec, mutation.post_row)
+        return row_locator(table_name, "membership", spec, mutation.pre_row)
     return cell_locator(
-        table_name, "membership", spec, mutation.post_row, "left_sim_time"
+        table_name, "membership", spec, mutation.pre_row, "left_sim_time"
     )
 
 
@@ -393,9 +393,9 @@ class DistortIntervalsCorrupter:
         simultaneous set resolved against the operation-start state, and
         returns the applied operation with one DefectDraft per counted unit
         (`overlapping_interval` / `interval_gap` → cell locator on
-        `left_sim_time`; `inverted_interval` → row locator, post-corruption
-        coordinate), carrying a CellAct per timing cell the unit's rewrite
-        wrote.
+        `left_sim_time`; `inverted_interval` → row locator; each locator built
+        from the operation-start row's identity), carrying a CellAct per
+        timing cell the unit's rewrite wrote.
 
         See also `docs/architecture/corrupters.md` § distort_intervals: modes,
         populations, and rewrites, § Placement: weights over units.

@@ -828,7 +828,7 @@ def test_distort_intervals_parses_with_gap_and_left_before_join_modes() -> None:
     for mode in ("gap", "left_before_join"):
         op = DistortIntervals(
             kind="distort_intervals",
-            target=Target(table="membership__actor__oncall"),
+            target=Target(table="membership__team__capacity__holders"),
             amount=Amount(rate=0.2),
             mode=mode,
         )
@@ -840,7 +840,7 @@ def test_distort_intervals_unknown_mode_rejected() -> None:
         DistortIntervals.model_validate(
             {
                 "kind": "distort_intervals",
-                "target": {"table": "membership__actor__oncall"},
+                "target": {"table": "membership__team__capacity__holders"},
                 "amount": {"count": 1},
                 "mode": "not_a_real_mode",
             }
@@ -852,7 +852,7 @@ def test_distort_intervals_missing_mode_rejected() -> None:
         DistortIntervals.model_validate(
             {
                 "kind": "distort_intervals",
-                "target": {"table": "membership__actor__oncall"},
+                "target": {"table": "membership__team__capacity__holders"},
                 "amount": {"count": 1},
             }
         )
@@ -863,7 +863,9 @@ def test_distort_intervals_target_columns_rejected() -> None:
     with pytest.raises(ValidationError):
         DistortIntervals(
             kind="distort_intervals",
-            target=Target(table="membership__actor__oncall", columns=["left_sim_time"]),
+            target=Target(
+                table="membership__team__capacity__holders", columns=["left_sim_time"]
+            ),
             amount=Amount(count=1),
             mode="gap",
         )
@@ -875,7 +877,7 @@ def test_distort_intervals_unknown_field_rejected() -> None:
         DistortIntervals.model_validate(
             {
                 "kind": "distort_intervals",
-                "target": {"table": "membership__actor__oncall"},
+                "target": {"table": "membership__team__capacity__holders"},
                 "amount": {"count": 1},
                 "mode": "gap",
                 "bogus": "x",
@@ -887,7 +889,7 @@ def test_distort_intervals_name_and_placement_optional() -> None:
     op = DistortIntervals(
         kind="distort_intervals",
         name="my_distortion",
-        target=Target(table="membership__actor__oncall"),
+        target=Target(table="membership__team__capacity__holders"),
         amount=Amount(count=1),
         placement=ClusteredTemporal(
             kind="clustered_temporal", column="joined_sim_time", clusters=1, width=10
@@ -905,7 +907,7 @@ def test_distort_intervals_kind_accepted_by_corrupt_operation_union() -> None:
             "operations": [
                 {
                     "kind": "distort_intervals",
-                    "target": {"table": "membership__actor__oncall"},
+                    "target": {"table": "membership__team__capacity__holders"},
                     "amount": {"count": 5},
                     "mode": "left_before_join",
                 }
