@@ -44,7 +44,7 @@ phases:
           - "tests/config/test_corrupt_config.py"
           - "tests/exporters/base/test_plan.py"
   3:
-    status: pending
+    status: complete
     name: "Any-kind references as one edge; the identity columns named"
     demo: "docs/sprints/references-timelines-intervals/demos/phase_3_any_kind_edge.py"
     gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # floor, ~7.5 min"

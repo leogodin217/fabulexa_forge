@@ -4,16 +4,15 @@ See `docs/architecture/corrupters.md` § What each operation breaks, § Referenc
 pairs: one edge, two encodings for the three-filter population, per-row
 target-kind resolution, and sentinel-value rule this handler implements. Each
 dangled cell is one defect whose draft carries a `CellAct` per cell it wrote
-(the id and its co-written `ref_index__` sibling); the engine resolves its
-impact.
+(the id and its co-written `ref_index__` sibling; an any-kind reference's
+`ref_kind__` is kept, so the edge names a real kind and an absent id); the
+engine resolves its impact.
 """
 
 from __future__ import annotations
 
 from functools import partial
 from typing import TYPE_CHECKING
-
-import pyarrow as pa
 
 from fabulexa_forge._sql import render_typed_literal
 from fabulexa_forge.config.models import DangleReference
@@ -27,10 +26,9 @@ from fabulexa_forge.corrupters.operations._units import (
     PooledCells,
     cell_locator,
     draw_eligible_units,
-    is_membership_id_column,
-    membership_partner_column,
     placement_populations,
     records_reference_sibling,
+    reference_target_kind,
     resolve_pooled_populations,
     row_dict,
 )
@@ -47,43 +45,10 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.state import CorruptState
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
+    from fabulexa_forge.reader.sidecar import Sidecar
 
 DANGLING_ID_PREFIX = "__dangling__"
 """Fixed sentinel prefix a dangled reference id is rewritten to."""
-
-
-def _resolve_target_kind(
-    column: str, col_spec: "ColumnSpec", content: pa.Table, row_pos: int
-) -> str | None:
-    """The reference target kind for one row's cell, or None to filter it out.
-
-    Population filters (1) and (2): None when the id itself is NULL (an
-    absent reference cannot be dangled), or — for a membership id column —
-    when its partner `member__<f>__kind` is also NULL (an earlier null_cells
-    may have emptied it; the target kind is then unknown).
-
-    Args:
-        column: The reference column's current name.
-        col_spec: The column's current ColumnSpec.
-        content: The canonically-ordered population content.
-        row_pos: The row's 0-based canonical-order position.
-
-    Returns:
-        The row's target records kind, or None when population-filtered.
-    """
-    id_value = content.column(column)[row_pos].as_py()
-    if id_value is None:
-        return None
-    if is_membership_id_column(column):
-        partner = membership_partner_column(column)
-        kind_value = content.column(partner)[row_pos].as_py()
-        if kind_value is None:
-            return None
-        assert isinstance(kind_value, str)
-        return kind_value
-    assert col_spec.references is not None
-    return col_spec.references
 
 
 def _eligible_cells(
@@ -91,7 +56,7 @@ def _eligible_cells(
 ) -> "Iterator[tuple[int, int, str, str]]":
     """The pool's eligible cell units, `(table_index, row_pos, column,
     target_kind)`, in canonical table -> row -> column order (§ Selection is
-    faithful): population filters (1)+(2) via `_resolve_target_kind`, and (3)
+    faithful): population filters (1)+(2) via `reference_target_kind`, and (3)
     the target `records__<kind>` table present in the working set."""
     for unit in range(len(pool)):
         table_idx, row_pos, column = pool.locate(unit)
@@ -99,7 +64,7 @@ def _eligible_cells(
         col_spec = next(
             col for col in population.working_table.spec.columns if col.name == column
         )
-        target_kind = _resolve_target_kind(
+        target_kind = reference_target_kind(
             column, col_spec, population.content, row_pos
         )
         if target_kind is None or f"records__{target_kind}" not in state.tables:

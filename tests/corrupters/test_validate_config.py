@@ -18,6 +18,7 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
+from reader._fixtures_build import build_spanning
 from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.config.models import CorruptConfig
@@ -483,12 +484,6 @@ def test_where_columns_exist_generalized_rejects_when_key_in_no_table(
 # ---------------------------------------------------------------------------
 
 
-def test_nullable_columns_rejects_structural_column(sc: Sidecar) -> None:
-    config = _config(_null_cells("records__patient", ["record_id"]))
-    with pytest.raises(CorruptValidationError, match=r"matches no eligible column"):
-        validate_corrupt_config(config, sc)
-
-
 def test_nullable_columns_accepts_value_columns(sc: Sidecar) -> None:
     config = _config(_null_cells("records__patient", ["prop__name", "deactivated_at"]))
     validate_corrupt_config(config, sc)  # does not raise
@@ -609,12 +604,6 @@ def test_mispoint_reference_placement_extends_unchanged(sc: Sidecar) -> None:
 # ---------------------------------------------------------------------------
 # DriftColumnsNonStructural
 # ---------------------------------------------------------------------------
-
-
-def test_drift_columns_non_structural_rejects_structural_prefix(sc: Sidecar) -> None:
-    config = _config(_schema_drift("records__patient", drop=["record_id"]))
-    with pytest.raises(CorruptValidationError, match=r"not a drift-eligible payload"):
-        validate_corrupt_config(config, sc)
 
 
 def test_drift_columns_non_structural_rejects_history_column(sc: Sidecar) -> None:
@@ -1679,14 +1668,6 @@ def test_phantom_resample_columns_rejects_reference_prop_column(sc: Sidecar) -> 
         validate_corrupt_config(config, sc)
 
 
-def test_phantom_resample_columns_rejects_structural_column(sc: Sidecar) -> None:
-    config = _config(_insert_rows("records__patient", ["record_id"]))
-    with pytest.raises(
-        CorruptValidationError, match=r"matches no insert-eligible column"
-    ):
-        validate_corrupt_config(config, sc)
-
-
 def test_phantom_resample_columns_passes_when_entry_matches_in_one_of_several_tables(
     sc: Sidecar,
 ) -> None:
@@ -1886,3 +1867,210 @@ def test_fully_valid_multi_operation_config_returns_none(sc: Sidecar) -> None:
         _shift_sim_time({"table": "history"}),
     )
     validate_corrupt_config(config, sc)  # does not raise
+
+
+# ---------------------------------------------------------------------------
+# Claim 27: every identity column is refused by every writing class
+# ---------------------------------------------------------------------------
+
+_DECISION = "records__engine__decision"
+_ROLES_BOUND = "membership__patient__roles__bound"
+
+_IDENTITY_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    (_DECISION, "fork_path", "VARCHAR"),
+    (_DECISION, "record_id", "VARCHAR"),
+    (_DECISION, "record_index", "BIGINT"),
+    (_DECISION, "origin", "VARCHAR"),
+    (_DECISION, "origin_number", "BIGINT"),
+    (_DECISION, "ref_kind__subject", "VARCHAR"),
+    (_DECISION, "ref_index__subject", "BIGINT"),
+    (_ROLES_BOUND, "join_index", "BIGINT"),
+)
+"""(table, identity column, declared type) on the conformance spanning
+fixture: every records identity column on `engine__decision` (whose any-kind
+`subject` carries the `ref_kind__` / `ref_index__` pair), and a membership
+table's `join_index`."""
+
+_GATED_MUTATIONS: dict[str, tuple[dict[str, object], ...]] = {
+    "VARCHAR": (
+        _SENTINEL_MUTATION,
+        _TYPO_MUTATION,
+        _CASE_MUTATION,
+        {"kind": "whitespace", "where": "leading"},
+        {"kind": "truncate", "max_length": 1},
+        {"kind": "mojibake"},
+        {"kind": "format_dirt"},
+        _RESAMPLE_MUTATION,
+        _OUT_OF_DOMAIN_MUTATION,
+    ),
+    "BIGINT": (_SENTINEL_MUTATION, _TYPO_MUTATION, _SCALE_MUTATION, _RESAMPLE_MUTATION),
+}
+"""Each mutation kind whose type gate a declared type passes."""
+
+_RETYPE_TO = {"VARCHAR": "BIGINT", "BIGINT": "VARCHAR"}
+"""A retype target for each identity column type: a different scalar type."""
+
+
+def _identity_refusals(
+    table: str, column: str, column_type: str
+) -> list[tuple[str, dict[str, object], str]]:
+    """Every writing class's operation on one identity column, each with an
+    id suffix and the error the class refuses it with."""
+    no_eligible = rf"'{column}'.*matches no eligible column"
+    not_payload = rf"'{column}'.*not a drift-eligible payload"
+    mutate_cells = [
+        (
+            f"mutate_cells_{mutation['kind']}",
+            _mutate_cells(table, [column], mutation),
+            rf"operation 0 \(mutate_cells\): columns entry '{column}' "
+            rf"matches no {mutation['kind']}-eligible column",
+        )
+        for mutation in _GATED_MUTATIONS[column_type]
+    ]
+    insert_error = (
+        rf"'{column}'.*matches no insert-eligible column"
+        if table.startswith("records__")
+        else rf"insert_rows target resolves to non-records-category table '{table}'"
+    )
+    return [
+        ("null_cells", _null_cells(table, [column]), no_eligible),
+        *mutate_cells,
+        ("jitter", _duplicate_rows_jitter(table, [column]), no_eligible),
+        (
+            "conflict_mutation",
+            _duplicate_rows_mutation(table, [column], _SENTINEL_MUTATION),
+            rf"operation 0 \(duplicate_rows\): columns entry '{column}' "
+            r"matches no sentinel-eligible column",
+        ),
+        ("insert_resample", _insert_rows(table, [column]), insert_error),
+        (
+            "drift_rename",
+            _schema_drift(table, rename_to={column: f"{column}_v2"}),
+            not_payload,
+        ),
+        (
+            "drift_retype",
+            _schema_drift(table, retype_to={column: _RETYPE_TO[column_type]}),
+            not_payload,
+        ),
+        ("drift_drop", _schema_drift(table, drop=[column]), not_payload),
+    ]
+
+
+_IDENTITY_MATRIX = [
+    pytest.param(table, column, column_type, operation, error, id=f"{column}-{name}")
+    for table, column, column_type in _IDENTITY_COLUMNS
+    for name, operation, error in _identity_refusals(table, column, column_type)
+]
+"""Claim 27's (identity column x writing class) pairs."""
+
+
+def _spanning_sidecar(dest: Path) -> Sidecar:
+    """The conformance spanning fixture's sidecar, its emit written into `dest`."""
+    build_spanning(dest)
+    with open_emit(dest) as emit:
+        return emit.sidecar
+
+
+@pytest.fixture(scope="module")
+def spanning_sc(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
+    """The conformance spanning fixture's sidecar."""
+    return _spanning_sidecar(tmp_path_factory.mktemp("validate_config_spanning"))
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "column_type", "operation", "error"), _IDENTITY_MATRIX
+)
+def test_claim_27_identity_column_is_refused_by_every_writing_class(
+    table: str,
+    column: str,
+    column_type: str,
+    operation: dict[str, object],
+    error: str,
+    spanning_sc: Sidecar,
+) -> None:
+    """Claim 27 (Decision 12): `null_cells`, `mutate_cells` under each type
+    gate the column's type passes, `duplicate_rows` jitter and conflict
+    mutation, `insert_rows` resample and `schema_drift` rename, retype and
+    drop each refuse every identity column with the class's error."""
+    assert spanning_sc.column(table, column).type == column_type
+    with pytest.raises(CorruptValidationError, match=error):
+        validate_corrupt_config(_config(operation), spanning_sc)
+
+
+# ---------------------------------------------------------------------------
+# Claim 26: an any-kind reference is refused as payload, as a fixed one is
+# ---------------------------------------------------------------------------
+
+_ANY_KIND_VS_FIXED: tuple[tuple[str, str, str, str], ...] = (
+    (_DECISION, "prop__subject", "records__patient", "prop__ward"),
+    ("records__engine__queue", "prop__head", "records__engine__queue", "prop__ward"),
+)
+"""(any-kind table, any-kind column, fixed table, fixed reference column) on
+the conformance spanning fixture: decision's constant `subject`, the queue's
+tracked `head`, each beside a VARCHAR fixed reference to `ward`."""
+
+
+def _payload_refusals(table: str, column: str) -> list[tuple[str, dict[str, object]]]:
+    """Every payload class's operation on one VARCHAR reference column, each
+    with its id suffix: claim 27's writing classes but `null_cells`, which
+    writes a reference."""
+    return [
+        (name, operation)
+        for name, operation, _ in _identity_refusals(table, column, "VARCHAR")
+        if name != "null_cells"
+    ]
+
+
+_ANY_KIND_MATRIX = [
+    pytest.param(
+        table,
+        column,
+        operation,
+        fixed_column,
+        fixed_operation,
+        id=f"{column}-{name}",
+    )
+    for table, column, fixed_table, fixed_column in _ANY_KIND_VS_FIXED
+    for (name, operation), (_, fixed_operation) in zip(
+        _payload_refusals(table, column),
+        _payload_refusals(fixed_table, fixed_column),
+        strict=True,
+    )
+]
+"""Claim 26's (any-kind column x payload class) pairs, each with the same
+class's operation on a fixed reference column."""
+
+
+def _refusal(operation: dict[str, object], sidecar: Sidecar) -> str:
+    """The message `validate_corrupt_config` refuses `operation` with."""
+    with pytest.raises(CorruptValidationError) as refused:
+        validate_corrupt_config(_config(operation), sidecar)
+    return str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "operation", "fixed_column", "fixed_operation"),
+    _ANY_KIND_MATRIX,
+)
+def test_claim_26_any_kind_reference_is_refused_as_a_fixed_reference_is(
+    table: str,
+    column: str,
+    operation: dict[str, object],
+    fixed_column: str,
+    fixed_operation: dict[str, object],
+    spanning_sc: Sidecar,
+) -> None:
+    """Claim 26 (Decision 11): `mutate_cells` under each type gate a VARCHAR
+    passes, `duplicate_rows` jitter and conflict mutation, `insert_rows`
+    resample and `schema_drift` rename, retype and drop each refuse an
+    any-kind reference column with the error naming it that the class gives a
+    fixed reference column."""
+    any_kind = spanning_sc.column(table, column)
+    assert any_kind.type == "VARCHAR"
+    assert any_kind.references_kind_column is not None
+    message = _refusal(operation, spanning_sc)
+    assert f"'{column}'" in message
+    assert message == _refusal(fixed_operation, spanning_sc).replace(
+        f"'{fixed_column}'", f"'{column}'"
+    )

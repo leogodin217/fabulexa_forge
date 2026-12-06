@@ -16,6 +16,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
+    any_kind_reference_columns,
     prop_column,
     reference_columns,
 )
@@ -85,6 +86,19 @@ _QUEUE = EngineKindDecl(
     name="engine__queue", role="dimension", description="A wait line.", columns=()
 )
 
+_DECISIONS = "records__engine__decision"
+_DECISION = EngineKindDecl(
+    name="engine__decision",
+    role="fact",
+    description="A decision on a patient or a doctor.",
+    columns=any_kind_reference_columns(
+        "subject",
+        ("patient", "doctor"),
+        history_tracked=False,
+        temporal_class="constant",
+    ),
+)
+
 
 class _FixedRandomValues(random.Random):
     """A `random.Random` whose `.random()` returns a fixed sequence, cycling
@@ -112,13 +126,14 @@ class _FixedRandomValues(random.Random):
 def _sidecar() -> Sidecar:
     """The declared sidecar, its trunk sliced at `_SLICE_AT`: patient (a
     tracked and an untracked doctor reference, and a capacity__holders
-    collection naming doctors), doctor, and the patient's queue."""
+    collection naming doctors), doctor, the patient's queue, and decision (an
+    any-kind `subject` naming a patient or a doctor)."""
     with tempfile.TemporaryDirectory() as dest:
         return declared_sidecar(
             Path(dest),
             types=(_PATIENT, _DOCTOR),
             lifecycles=(),
-            engine_kinds=(_QUEUE,),
+            engine_kinds=(_QUEUE, _DECISION),
             extra=None,
             slice_at=_SLICE_AT,
         )
@@ -764,6 +779,87 @@ def test_two_selected_cells_may_draw_the_same_donor_not_shrunk_by_sibling() -> N
     assert len(outcome.drafts) == 2
     mutated = state.tables[_MEMBERSHIP].data
     assert mutated.column("member__doctor__id").to_pylist() == ["d2", "d2"]
+
+
+# ---------------------------------------------------------------------------
+# Any-kind records reference: the donor pool is the row's own kind
+# ---------------------------------------------------------------------------
+
+
+def _decisions(subjects: Sequence[tuple[str | None, str, int]]) -> object:
+    """A `records__engine__decision` working table, one row per (kind, id,
+    index) `subject` edge."""
+    return working_table(
+        _spec(_DECISIONS),
+        [
+            {
+                "fork_path": _FORK_PATH,
+                "record_id": f"e{i}",
+                "record_index": i,
+                "prop__subject": subject_id,
+                "ref_kind__subject": kind,
+                "ref_index__subject": subject_index,
+            }
+            for i, (kind, subject_id, subject_index) in enumerate(subjects)
+        ],
+    )
+
+
+def _patients(ids: Sequence[str]) -> object:
+    return working_table(
+        _patient_spec(),
+        [
+            {"fork_path": _FORK_PATH, "record_id": p, "record_index": i}
+            for i, p in enumerate(ids)
+        ],
+    )
+
+
+def test_any_kind_donor_pool_is_the_rows_kind() -> None:
+    """Each any-kind row draws from `records__<its ref_kind__>`: the doctor
+    row's sole donor is d2, the patient row's p2 -- deterministic regardless
+    of seed. The id and its `ref_index__` take the donor's; `ref_kind__` is
+    unchanged."""
+    state = CorruptState(
+        tables={
+            _DECISIONS: _decisions([("doctor", "d1", 0), ("patient", "p1", 0)]),
+            "records__doctor": _doctors(["d1", "d2"]),
+            "records__patient": _patients(["p1", "p2"]),
+        }
+    )
+    outcome = _apply(state, _DECISIONS, ["prop__subject"], count=2)
+    assert outcome.units_affected == 2
+    mutated = state.tables[_DECISIONS].data
+    assert mutated.column("prop__subject").to_pylist() == ["d2", "p2"]
+    assert mutated.column("ref_index__subject").to_pylist() == [1, 1]
+    assert mutated.column("ref_kind__subject").to_pylist() == ["doctor", "patient"]
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        pytest.param((None, "d1", 0), id="null_kind"),
+        pytest.param(("patient", "p1", 0), id="kind_table_absent"),
+    ],
+)
+def test_any_kind_row_with_unresolvable_kind_excluded_from_population(
+    subject: tuple[str | None, str, int],
+) -> None:
+    """An any-kind row whose `ref_kind__` is NULL, or names a kind whose
+    records table is absent from the working state (no `records__patient`),
+    is population-filtered: nothing is mispointed."""
+    state = CorruptState(
+        tables={
+            _DECISIONS: _decisions([subject]),
+            "records__doctor": _doctors(["d1", "d2"]),
+        }
+    )
+    outcome = _apply(state, _DECISIONS, ["prop__subject"], count=1)
+    assert outcome.units_selected == 0
+    assert outcome.drafts == ()
+    assert state.tables[_DECISIONS].data.column("prop__subject").to_pylist() == [
+        subject[1]
+    ]
 
 
 # ---------------------------------------------------------------------------

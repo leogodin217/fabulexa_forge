@@ -3,15 +3,15 @@
 Each test runs `corrupt_emit` on the fixture the claim names, reads the written
 `defects.json` and `validate`'s verdict on the corrupted emit. One test per
 claim of `docs/architecture/pending/corrupters-over-declared-types.md` § Claims,
-named `test_claim_<n>_...`; claim 20 is parametrized one id per S2 line of
-§ Engine kinds and engine-written columns' impact table (sprint decision 15:
-the reference lines are sprint 3's).
+named `test_claim_<n>_...`; claim 20 is parametrized one id per line of
+§ Engine kinds and engine-written columns' impact table.
 
 Fixtures: the conformance spanning fixture (`reader._fixtures_build.build_spanning`)
-for the lifecycle, decision, queue and waiter lines; the bed world
-(`recipes._recipe_fixture.build_recipe_emit`) for the capacity lines; the
-dimensional spanning fixture (`_support.spanning.write_spanning`) for Decision
-10's type drifts and the booking supply's never-NULL column.
+for the lifecycle, parent-link, decision, queue and waiter lines; the bed world
+(`recipes._recipe_fixture.build_recipe_emit`) for the capacity lines; a small
+`write_emit` emit for the parent link's mispoint C19 branch; the dimensional
+spanning fixture (`_support.spanning.write_spanning`) for Decision 10's type
+drifts and the booking supply's never-NULL column.
 """
 
 from __future__ import annotations
@@ -19,12 +19,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.emit_rows import structural_row
+from _support.sidecar_builder import OriginDecl, TypeDecl, write_emit
 from reader._fixtures_build import build_spanning
 from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.config.models import (
     Amount,
+    DangleReference,
     DuplicateRows,
+    MispointReference,
     MutateCells,
     MutationOutOfDomain,
     MutationResample,
@@ -87,6 +91,24 @@ def _null_cell(table: str, column: str, **where: object) -> NullCells:
     )
 
 
+def _dangle(table: str, column: str, **where: object) -> DangleReference:
+    """`dangle_reference` of `column` on every row of `table` matching `where`."""
+    return DangleReference(
+        kind="dangle_reference",
+        target=_column_target(table, column, **where),
+        amount=Amount(rate=1.0),
+    )
+
+
+def _mispoint(table: str, column: str, **where: object) -> MispointReference:
+    """`mispoint_reference` of `column` on every row of `table` matching `where`."""
+    return MispointReference(
+        kind="mispoint_reference",
+        target=_column_target(table, column, **where),
+        amount=Amount(rate=1.0),
+    )
+
+
 def _drift(table: str, **change: object) -> SchemaDrift:
     """`schema_drift` of `table`: one `rename_to`, `retype_to` or `drop`."""
     return SchemaDrift.model_validate(
@@ -103,13 +125,62 @@ _PATIENT = "records__patient"
 _ROLES_BOUND = "membership__patient__roles__bound"
 _WAITERS = "membership__engine__queue__waiters"
 _QUEUE = "records__engine__queue"
+_BED = "records__bed"
+_DECISION = "records__engine__decision"
 _SCALE_UP = MutationScale(kind="scale", factor=2.0)
 _TYPO = MutationTypo(kind="typo")
 _OUT_OF_DOMAIN = MutationOutOfDomain(kind="out_of_domain")
 
 
+def _child_row(
+    record_id: str, record_index: int, mother: str, mother_index: int
+) -> dict[str, object]:
+    """One `child` row, its cause's visit 0 under `mother`."""
+    return {
+        **structural_row(record_id, record_index, 0, 0, "made_by:child.birth", 0),
+        "prop__mother": mother,
+        "ref_index__mother": mother_index,
+    }
+
+
+def _write_colliding_link_emit(dest: Path) -> None:
+    """Two listed parents m1, m2 and two children made by them at visit 0: x1
+    of m1, x2 of m2. x2's link has one donor, m1, and mispointing it there
+    repeats x1's origin group `(origin, 0, m1)`."""
+    parent = TypeDecl(
+        name="parent", role="dimension", origins=(OriginDecl("listed", "listed"),)
+    )
+    child = TypeDecl(
+        name="child",
+        role="fact",
+        origins=(
+            OriginDecl(
+                "made_by:child.birth",
+                "made_by",
+                parent="parent",
+                link="mother",
+                step="birth",
+            ),
+        ),
+    )
+    write_emit(
+        dest,
+        types=(parent, child),
+        rows={
+            "records__parent": [
+                structural_row("m1", 0, 0, 0, "listed", None),
+                structural_row("m2", 1, 0, 0, "listed", None),
+            ],
+            "records__child": [
+                _child_row("x1", 0, "m1", 0),
+                _child_row("x2", 1, "m2", 1),
+            ],
+        },
+    )
+
+
 # ---------------------------------------------------------------------------
-# Claim 20: the engine-written impact table's S2 lines
+# Claim 20: the engine-written impact table's lines
 # ---------------------------------------------------------------------------
 
 
@@ -178,20 +249,68 @@ _OUT_OF_DOMAIN = MutationOutOfDomain(kind="out_of_domain")
         ),
         pytest.param(
             build_recipe_emit,
-            _cell("records__bed", "prop__capacity__units", _SCALE_UP, record_id="b001"),
+            _cell(_BED, "prop__capacity__units", _SCALE_UP, record_id="b001"),
             ["C6"],
             id="capacity_units",
         ),
         pytest.param(
             build_recipe_emit,
             _cell(
-                "records__bed",
+                _BED,
                 "prop__capacity__retiring",
                 MutationSentinel(kind="sentinel", value=True),
                 record_id="b001",
             ),
             ["none"],
             id="capacity_retiring",
+        ),
+        pytest.param(
+            build_recipe_emit,
+            _dangle(_BED, "prop__capacity__queue", record_id="b001"),
+            ["C6", "C17"],
+            id="capacity_queue_dangle",
+        ),
+        pytest.param(
+            build_recipe_emit,
+            _mispoint(_BED, "prop__capacity__queue", record_id="b001"),
+            ["C6"],
+            id="capacity_queue_mispoint",
+        ),
+        pytest.param(
+            build_spanning,
+            _null_cell(_PATIENT, "prop__mother", record_id="a04"),
+            ["C19"],
+            id="parent_link_null",
+        ),
+        pytest.param(
+            build_spanning,
+            _dangle(_PATIENT, "prop__mother", record_id="a04"),
+            ["C17"],
+            id="parent_link_dangle",
+        ),
+        pytest.param(
+            build_spanning,
+            _mispoint(_PATIENT, "prop__mother", record_id="a04"),
+            ["none"],
+            id="parent_link_mispoint",
+        ),
+        pytest.param(
+            _write_colliding_link_emit,
+            _mispoint("records__child", "prop__mother", record_id="x2"),
+            ["C19"],
+            id="parent_link_mispoint_collides",
+        ),
+        pytest.param(
+            build_spanning,
+            _dangle(_DECISION, "prop__subject", record_id="d01"),
+            ["C17", "C18"],
+            id="decision_subject_dangle",
+        ),
+        pytest.param(
+            build_spanning,
+            _null_cell(_DECISION, "prop__subject", record_id="d01"),
+            ["C18"],
+            id="decision_subject_null",
         ),
         pytest.param(
             build_spanning,
@@ -241,13 +360,17 @@ def test_claim_20_engine_written_line_declares(
     expected: list[str],
     tmp_path: Path,
 ) -> None:
-    """Claim 20: each S2 line of the engine-written impact table declares the
+    """Claim 20: each line of the engine-written impact table declares the
     codes it lists, and `validate` fails exactly those checks.
 
     The rows: patient a02 (`care` run 1, `admitted` at 15, the anchor of its
     state series); a03 (run 2, which its `roles__bound` row and decision d01
-    also carry, so halving it breaks both `≤` rules); queue c01, which ward
-    b01 references and whose waiter row carries `elem__eligible`.
+    also carry, so halving it breaks both `≤` rules); a04, the one row whose
+    parent link `mother` is set (to a02); decision d01, whose any-kind
+    `subject` names patient a03; queue c01, which ward b01 references
+    and whose waiter row carries `elem__eligible`; bed b001 and its tracked
+    `capacity__queue`; child x2, whose only link donor collides inside its
+    origin group.
     """
     run = corrupt_and_validate(tmp_path, build, operation)
     assert run.impacts == [expected]

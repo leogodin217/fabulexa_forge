@@ -8,12 +8,10 @@ See `docs/architecture/corrupters.md` § What each operation breaks
 pairs: one edge, two encodings for the population filters, donor-pool
 resolution and RNG discipline this handler implements. Each mispointed cell is
 one defect whose draft carries a `CellAct` per cell it wrote (the id and its
-co-written `ref_index__` sibling); the engine resolves its impact. Structurally a
-`dangle_reference` sibling (filters 1-3 verbatim); the membership-id-column
-test the two share lives in `_units.py` as `is_membership_id_column`.
-`_resolve_target_kind_and_id` below is this module's own -- it pairs the
-target kind with the cell's current id, which `dangle_reference`'s
-`_resolve_target_kind` does not need.
+co-written `ref_index__` sibling; an any-kind reference's `ref_kind__` is the
+row's own and stays unchanged); the engine resolves its impact. Structurally a
+`dangle_reference` sibling (filters 1-3 verbatim): the target-kind rule the two
+share lives in `_units.py` as `reference_target_kind`.
 """
 
 from __future__ import annotations
@@ -48,10 +46,10 @@ from fabulexa_forge.corrupters.operations._units import (
     cell_locator,
     draw_eligible_units,
     is_membership_id_column,
-    membership_partner_column,
     placement_populations,
     property_name_for_prop_column,
     records_reference_sibling,
+    reference_target_kind,
     resolve_pooled_populations,
     row_dict,
 )
@@ -71,37 +69,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.corrupters.operations._units import TablePopulation
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
-
-
-def _resolve_target_kind_and_id(
-    column: str, col_spec: "ColumnSpec", content: "pa.Table", row_pos: int
-) -> tuple[str, str] | None:
-    """Population filters (1)+(2), paired with the cell's current stored id.
-
-    Args:
-        column: The reference column's current name.
-        col_spec: The column's current ColumnSpec.
-        content: The canonically-ordered population content.
-        row_pos: The row's 0-based canonical-order position.
-
-    Returns:
-        `(target_kind, current_id)`, or None when population-filtered: the
-        id itself is NULL (filter 1), or -- for a membership id column --
-        its partner `member__<f>__kind` is also NULL (filter 2).
-    """
-    id_value = content.column(column)[row_pos].as_py()
-    if id_value is None:
-        return None
-    assert isinstance(id_value, str)
-    if is_membership_id_column(column):
-        partner = membership_partner_column(column)
-        kind_value = content.column(partner)[row_pos].as_py()
-        if kind_value is None:
-            return None
-        assert isinstance(kind_value, str)
-        return kind_value, id_value
-    assert col_spec.references is not None
-    return col_spec.references, id_value
 
 
 _AS_PY = methodcaller("as_py")
@@ -487,7 +454,7 @@ def _eligible_cells(
     """The pool's eligible cell units in canonical table -> row -> column
     order (§ Selection is faithful).
 
-    Population filters (1)+(2) via `_resolve_target_kind_and_id`, (3): the
+    Population filters (1)+(2) via `reference_target_kind`, (3): the
     target `records__<kind>` table present in the working set, (4): the
     cell's donor pool non-empty -- sized by `donor_pool_size` against the
     kind's universe, loaded once per kind into `universes` and never built
@@ -507,14 +474,13 @@ def _eligible_cells(
         col_spec = next(
             col for col in population.working_table.spec.columns if col.name == column
         )
-        resolved = _resolve_target_kind_and_id(
+        target_kind = reference_target_kind(
             column, col_spec, population.content, row_pos
         )
-        if resolved is None:
+        if target_kind is None or f"records__{target_kind}" not in state.tables:
             continue
-        target_kind, current_id = resolved
-        if f"records__{target_kind}" not in state.tables:
-            continue
+        current_id = population.content.column(column)[row_pos].as_py()
+        assert isinstance(current_id, str)
         minimum_created_sim_time: int | None = None
         if anchors is not None:
             tracked_anchor: int | None = None

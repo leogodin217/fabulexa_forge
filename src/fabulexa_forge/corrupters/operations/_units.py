@@ -39,6 +39,7 @@ from fabulexa_forge.corrupters.selection import (
     draw_weighted_sample,
 )
 from fabulexa_forge.corrupters.state import WorkingTable
+from fabulexa_forge.corrupters.validate import is_records_reference
 from fabulexa_forge.reader.conformance import to_csv_text
 from fabulexa_forge.reader.records_columns import ref_index_sibling
 
@@ -631,14 +632,68 @@ def records_reference_sibling(column: str, col_spec: "ColumnSpec") -> str | None
         col_spec: The column's current ColumnSpec.
 
     Returns:
-        The paired `ref_index__<name>` column name when `column` is a
-        records `prop__` reference (its `references` is set); None for a
+        The paired `ref_index__<name>` column name when `col_spec` is a fixed
+        or any-kind records reference (`is_records_reference`); None for a
         membership `member__<f>__id` reference or any non-reference column --
         neither carries a `ref_index__` analog.
     """
-    if not column.startswith("prop__") or col_spec.references is None:
+    if not is_records_reference(col_spec):
         return None
     return ref_index_sibling(column)
+
+
+def records_reference_kind_column(col_spec: "ColumnSpec") -> str | None:
+    """The `ref_kind__<name>` column of an any-kind reference edge.
+
+    Args:
+        col_spec: The reference column's current ColumnSpec.
+
+    Returns:
+        `col_spec.references_kind_column` for an any-kind `prop__<name>`; None
+        for a fixed reference, a membership column or a non-reference column.
+    """
+    if not col_spec.name.startswith("prop__"):
+        return None
+    return col_spec.references_kind_column
+
+
+def reference_target_kind(
+    column: str, col_spec: "ColumnSpec", content: pa.Table, row_pos: int
+) -> str | None:
+    """The records kind one row's reference cell points into, or None to
+    filter it out.
+
+    The one rule for the three edge shapes `dangle_reference` and
+    `mispoint_reference` share (population filters (1)+(2)). None when the id
+    is NULL. A `member__<f>__id` reads its `member__<f>__kind` partner; an
+    any-kind `prop__<name>` reads the row's `ref_kind__<name>` value; either
+    is None when that kind value is NULL (an unresolvable edge cannot be
+    dangled or mispointed). A fixed reference returns `col_spec.references`.
+
+    Args:
+        column: The reference column's current name.
+        col_spec: The column's current ColumnSpec.
+        content: The canonically ordered population content.
+        row_pos: The row's 0-based canonical-order position.
+
+    Returns:
+        The row's target records kind, or None when population-filtered.
+    """
+    if content.column(column)[row_pos].as_py() is None:
+        return None
+    kind_column = (
+        membership_partner_column(column)
+        if is_membership_id_column(column)
+        else records_reference_kind_column(col_spec)
+    )
+    if kind_column is None:
+        assert col_spec.references is not None
+        return col_spec.references
+    kind_value = content.column(kind_column)[row_pos].as_py()
+    if kind_value is None:
+        return None
+    assert isinstance(kind_value, str)
+    return kind_value
 
 
 def column_values_among(

@@ -12,6 +12,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
+    any_kind_reference_columns,
     prop_column,
     reference_columns,
 )
@@ -89,17 +90,30 @@ _QUEUE = EngineKindDecl(
     name="engine__queue", role="dimension", description="A wait line.", columns=()
 )
 
+_DECISION = EngineKindDecl(
+    name="engine__decision",
+    role="fact",
+    description="A decision on a patient or a doctor.",
+    columns=any_kind_reference_columns(
+        "subject",
+        ("patient", "doctor"),
+        history_tracked=False,
+        temporal_class="constant",
+    ),
+)
+
 
 @pytest.fixture(scope="module")
 def sc(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
     """The declaration-backed sidecar: patient (with a doctor reference),
-    doctor, clinic (a capacity__holders collection naming doctors), and the
-    clinic's queue."""
+    doctor, clinic (a capacity__holders collection naming doctors), the
+    clinic's queue, and decision (an any-kind `subject` naming a patient or a
+    doctor)."""
     return declared_sidecar(
         tmp_path_factory.mktemp("null_cells_emit"),
         types=(_PATIENT, _DOCTOR, _CLINIC),
         lifecycles=(),
-        engine_kinds=(_QUEUE,),
+        engine_kinds=(_QUEUE, _DECISION),
         extra=None,
         slice_at=0,
     )
@@ -450,6 +464,36 @@ def test_non_reference_prop_cell_leaves_unrelated_ref_index_column_untouched(
     mutated = state.tables["records__patient"].data
     assert mutated.column("prop__name").to_pylist() == [None]
     assert mutated.column("ref_index__doctor_id").to_pylist() == [0]
+
+
+def test_any_kind_reference_cell_conulls_its_kind_and_index_one_act_each(
+    sc: Sidecar,
+) -> None:
+    """An any-kind reference's defect writes the edge: `prop__subject`,
+    `ref_index__subject` and `ref_kind__subject` all NULL, one draft carrying
+    a `CellAct` per written cell, each recording the value it replaced."""
+    decision = _record_row(
+        "e1",
+        origin="engine",
+        origin_number=None,
+        prop__subject="d1",
+        ref_kind__subject="doctor",
+        ref_index__subject=0,
+    )
+    state = _state(sc, {"records__engine__decision": [decision]})
+    outcome = _apply(sc, state, "records__engine__decision", ["prop__subject"], 1)
+    (draft,) = outcome.drafts
+    assert draft.location.column == "prop__subject"
+    acts = [act for act in draft.acts if isinstance(act, CellAct)]
+    assert len(acts) == len(draft.acts)
+    assert [(act.column, act.before, act.after) for act in acts] == [
+        ("prop__subject", "d1", None),
+        ("ref_index__subject", 0, None),
+        ("ref_kind__subject", "doctor", None),
+    ]
+    mutated = state.tables["records__engine__decision"].data
+    for column in ("prop__subject", "ref_kind__subject", "ref_index__subject"):
+        assert mutated.column(column).to_pylist() == [None]
 
 
 def test_membership_member_id_cell_null_has_no_sibling_write(sc: Sidecar) -> None:

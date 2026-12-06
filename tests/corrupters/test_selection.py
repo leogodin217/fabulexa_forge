@@ -836,7 +836,7 @@ _IDENTITY_COLUMN_NAMES = ("record_index", "ref_index__doctor_id")
 
 def test_family_a_mutability_predicate_excludes_identity_columns() -> None:
     for name in _IDENTITY_COLUMN_NAMES:
-        assert is_mutable_column(name, "records", None) is False
+        assert is_mutable_column(column_spec(name, "VARCHAR"), "records") is False
 
 
 def test_schema_drift_eligibility_excludes_identity_columns() -> None:

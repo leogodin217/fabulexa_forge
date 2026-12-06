@@ -85,6 +85,25 @@ def is_nullable_column(name: str) -> bool:
     return name in _NULLABLE_EXPLICIT or name.startswith(_NULLABLE_PREFIXES)
 
 
+def is_records_reference(col: "ColumnSpec") -> bool:
+    """Whether `col` is a records reference edge's id column.
+
+    A records `prop__<name>` column whose sidecar entry carries `references` (a
+    fixed reference) or `references_kind_column` (an any-kind reference). The one
+    test every column class uses to tell an edge from payload (Decision 11).
+
+    Args:
+        col: The column's current (evolved) ColumnSpec.
+
+    Returns:
+        True iff `col.name` starts with `prop__` and `col.references` or
+        `col.references_kind_column` is set.
+    """
+    return col.name.startswith("prop__") and (
+        col.references is not None or col.references_kind_column is not None
+    )
+
+
 def is_reference_column(col: "ColumnSpec") -> bool:
     """ReferenceColumns: whether `col` is a reference column dangle_reference
     may target.
@@ -93,22 +112,22 @@ def is_reference_column(col: "ColumnSpec") -> bool:
         col: The column's current (evolved) ColumnSpec.
 
     Returns:
-        True iff `col` is a `member__<f>__id` membership column, or a records
-        `prop__` column whose `references` is set.
+        True iff `col` is a `member__<f>__id` membership column, or
+        `is_records_reference(col)` (a fixed or any-kind records reference).
     """
     if col.name.startswith("member__") and col.name.endswith("__id"):
         return True
-    return col.name.startswith("prop__") and col.references is not None
+    return is_records_reference(col)
 
 
 def _is_drift_eligible(col: "ColumnSpec") -> bool:
     """DriftColumnsNonStructural: whether `col` is a payload column
     schema_drift may rename/retype/drop.
 
-    Positively enumerated: a records `prop__*` column with `references` unset
-    (an enum-domained one included), or a membership `elem__*` column. Every
-    other column — the structural prefixes, all `history` columns, and every
-    reference column — is ineligible.
+    Positively enumerated: a records `prop__*` column that is not a reference,
+    fixed or any-kind (an enum-domained one included), or a membership `elem__*`
+    column. Every other column — the structural prefixes, all `history` columns,
+    and every reference column — is ineligible.
 
     Args:
         col: The column's current (evolved) ColumnSpec.
@@ -117,7 +136,7 @@ def _is_drift_eligible(col: "ColumnSpec") -> bool:
         True iff `col` is drift-eligible.
     """
     if col.name.startswith("prop__"):
-        return col.references is None
+        return not is_records_reference(col)
     return col.name.startswith("elem__")
 
 
@@ -147,41 +166,40 @@ def is_jitter_eligible(col: "ColumnSpec") -> bool:
 
     Returns:
         True iff `col` is a `prop__*` / `elem__*` column, is not a `*_sim_time`
-        lifecycle column, is not a records reference `prop__` column (declared
-        ineligible regardless of its DuckDB type -- never a numeric-type
-        coincidence), and its DuckDB type is BIGINT or DOUBLE.
+        lifecycle column, is not a records reference `prop__` column, fixed or
+        any-kind (declared ineligible regardless of its DuckDB type -- never a
+        numeric-type coincidence), and its DuckDB type is BIGINT or DOUBLE.
     """
     if col.name.endswith("_sim_time"):
         return False
-    if col.name.startswith("prop__") and col.references is not None:
+    if is_records_reference(col):
         return False
     if not (col.name.startswith("prop__") or col.name.startswith("elem__")):
         return False
     return col.type.upper() in _JITTER_NUMERIC_TYPES
 
 
-def is_mutable_column(name: str, category: str, references: str | None) -> bool:
+def is_mutable_column(col: "ColumnSpec", category: str) -> bool:
     """MutableColumns name class: whether a column is family-A-eligible by name.
 
     Args:
-        name: The column name (as of the operation's position).
+        col: The column's current (evolved) ColumnSpec.
         category: The table's category ("records" / "membership" / "fixed").
-        references: The column's current ColumnSpec.references (None when the
-            column is not a declared reference).
 
     Returns:
-        True iff the column is a records `prop__*` with `references` unset, a
-        records `presentation_id`, a membership `elem__*`, or the `value`
-        column of a fixed-category table -- that is exactly `history.value`,
-        since `history` is the contract's sole fixed-category table.
+        True iff the column is a records `prop__*` that is not
+        `is_records_reference` (fixed or any-kind), a records
+        `presentation_id`, a membership `elem__*`, or the `value` column of a
+        fixed-category table -- that is exactly `history.value`, since
+        `history` is the contract's sole fixed-category table.
     """
     if category == "records":
-        if name == "presentation_id":
+        if col.name == "presentation_id":
             return True
-        return name.startswith("prop__") and references is None
+        return col.name.startswith("prop__") and not is_records_reference(col)
     if category == "membership":
-        return name.startswith("elem__")
-    return name == "value"
+        return col.name.startswith("elem__")
+    return col.name == "value"
 
 
 def _is_out_of_domain_eligible(
@@ -232,7 +250,7 @@ def mutation_eligible_columns(
     eligible = [
         col.name
         for col in spec.columns
-        if is_mutable_column(col.name, spec.category, col.references)
+        if is_mutable_column(col, spec.category)
         and (gate is None or col.type.upper() in gate)
     ]
     if mutation.kind != "out_of_domain":
@@ -274,14 +292,11 @@ def insert_eligible_columns(spec: "TableSpec") -> list[str]:
 
     Returns:
         The insert-eligible column names in `spec` column order: records
-        `prop__*` columns with `references` unset, plus `presentation_id` --
+        `prop__*` columns that are not references (fixed or any-kind), plus
+        `presentation_id` --
         the match domain for `insert_rows.target.columns` entries.
     """
-    return [
-        col.name
-        for col in spec.columns
-        if is_mutable_column(col.name, spec.category, col.references)
-    ]
+    return [col.name for col in spec.columns if is_mutable_column(col, spec.category)]
 
 
 def _check_columns_exist(

@@ -11,6 +11,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
+    any_kind_reference_columns,
     prop_column,
     reference_columns,
 )
@@ -23,6 +24,7 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.corrupters.impact.drafts import (
     AppliedOperation,
+    CellAct,
     ResolutionScope,
 )
 from fabulexa_forge.corrupters.impact.resolve import resolve_impacts
@@ -35,6 +37,7 @@ from fabulexa_forge.corrupters.state import CorruptState
 from .._helpers import FixedSampleRandom, declared_sidecar, working_table
 
 if TYPE_CHECKING:
+    from fabulexa_forge.corrupters.state import WorkingTable
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 _FORK_PATH = "trunk"
@@ -85,17 +88,31 @@ _QUEUE = EngineKindDecl(
     name="engine__queue", role="dimension", description="A wait line.", columns=()
 )
 
+_DECISIONS = "records__engine__decision"
+_DECISION = EngineKindDecl(
+    name="engine__decision",
+    role="fact",
+    description="A decision on a doctor or a nurse.",
+    columns=any_kind_reference_columns(
+        "subject",
+        ("doctor", "nurse"),
+        history_tracked=False,
+        temporal_class="constant",
+    ),
+)
+
 
 @pytest.fixture(scope="module")
 def sc(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
     """The declaration-backed sidecar: patient (a tracked and an untracked
-    doctor reference), doctor, nurse, and clinic (a capacity__holders
-    collection naming doctors or nurses) with its queue."""
+    doctor reference), doctor, nurse, clinic (a capacity__holders collection
+    naming doctors or nurses) with its queue, and decision (an any-kind
+    `subject` naming a doctor or a nurse)."""
     return declared_sidecar(
         tmp_path_factory.mktemp("dangle_reference_emit"),
         types=(_PATIENT, _DOCTOR, _NURSE, _CLINIC),
         lifecycles=(),
-        engine_kinds=(_QUEUE,),
+        engine_kinds=(_QUEUE, _DECISION),
         extra=None,
         slice_at=_SLICE_AT,
     )
@@ -477,6 +494,136 @@ def test_mixed_kind_rows_dangle_against_different_records_tables(sc: Sidecar) ->
     assert set(ids) == {f"{DANGLING_ID_PREFIX}0"}
     kinds = mutated.column("member__doctor__kind").to_pylist()
     assert kinds == ["doctor", "nurse"]
+
+
+# ---------------------------------------------------------------------------
+# Any-kind records reference: one edge, its kind read per row
+# ---------------------------------------------------------------------------
+
+
+def _decision_row(
+    record_id: str, record_index: int, subject: tuple[str | None, str, int]
+) -> dict[str, object]:
+    """One decision row; `subject` is its (kind, id, index) edge."""
+    kind, subject_id, subject_index = subject
+    return {
+        "fork_path": _FORK_PATH,
+        "record_id": record_id,
+        "record_index": record_index,
+        "prop__subject": subject_id,
+        "ref_kind__subject": kind,
+        "ref_index__subject": subject_index,
+    }
+
+
+def _records(sc: Sidecar, table: str, ids: list[str]) -> WorkingTable:
+    """`table`'s working content: one row per id, record_index in list order."""
+    return working_table(
+        _spec(sc, table),
+        [
+            {"fork_path": _FORK_PATH, "record_id": record_id, "record_index": index}
+            for index, record_id in enumerate(ids)
+        ],
+    )
+
+
+def test_any_kind_and_fixed_columns_mint_n_per_target_kind(sc: Sidecar) -> None:
+    """A fixed (`prop__untracked_doctor_id`) and an any-kind
+    (`prop__subject`) column pointing into doctor share doctor's `n` (1, past
+    its existing sentinel 0); the any-kind row naming a nurse mints nurse's
+    own `n` (0). `ref_index__` carries `-(n+1)`; `ref_kind__` is unwritten."""
+    patients = working_table(
+        _spec(sc, "records__patient"),
+        [
+            {
+                "fork_path": _FORK_PATH,
+                "record_id": "p1",
+                "record_index": 0,
+                "prop__untracked_doctor_id": "d1",
+                "ref_index__untracked_doctor_id": 0,
+            }
+        ],
+    )
+    decisions = working_table(
+        _spec(sc, _DECISIONS),
+        [
+            _decision_row("e1", 0, ("doctor", "d1", 0)),
+            _decision_row("e2", 1, ("nurse", "n1", 0)),
+        ],
+    )
+    state = CorruptState(
+        tables={
+            "records__patient": patients,
+            _DECISIONS: decisions,
+            "records__doctor": _records(
+                sc, "records__doctor", ["d1", f"{DANGLING_ID_PREFIX}0"]
+            ),
+            "records__nurse": _records(sc, "records__nurse", ["n1"]),
+        }
+    )
+    op = DangleReference(
+        kind="dangle_reference",
+        target=Target(
+            tables=["records__patient", _DECISIONS],
+            columns=["prop__untracked_doctor_id", "prop__subject"],
+        ),
+        amount=Amount(rate=1.0),
+    )
+    outcome = _HANDLER.apply(state, op, "rule#0", random.Random(1), _FORK_PATH, sc)
+    assert outcome.units_affected == 3
+    patient = state.tables["records__patient"].data
+    assert patient.column("prop__untracked_doctor_id").to_pylist() == [
+        f"{DANGLING_ID_PREFIX}1"
+    ]
+    assert patient.column("ref_index__untracked_doctor_id").to_pylist() == [-2]
+    decision = state.tables[_DECISIONS].data
+    assert decision.column("prop__subject").to_pylist() == [
+        f"{DANGLING_ID_PREFIX}1",
+        f"{DANGLING_ID_PREFIX}0",
+    ]
+    assert decision.column("ref_index__subject").to_pylist() == [-2, -1]
+    assert decision.column("ref_kind__subject").to_pylist() == ["doctor", "nurse"]
+    written = {
+        act.column
+        for draft in outcome.drafts
+        for act in draft.acts
+        if isinstance(act, CellAct)
+    }
+    assert written == {
+        "prop__untracked_doctor_id",
+        "ref_index__untracked_doctor_id",
+        "prop__subject",
+        "ref_index__subject",
+    }
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        pytest.param((None, "d1", 0), id="null_kind"),
+        pytest.param(("nurse", "n1", 0), id="kind_table_absent"),
+    ],
+)
+def test_any_kind_row_with_unresolvable_kind_excluded_from_population(
+    sc: Sidecar, subject: tuple[str | None, str, int]
+) -> None:
+    """An any-kind row whose `ref_kind__` is NULL, or names a kind whose
+    records table is absent from the working state (no `records__nurse`), is
+    population-filtered: nothing is dangled."""
+    state = CorruptState(
+        tables={
+            _DECISIONS: working_table(
+                _spec(sc, _DECISIONS), [_decision_row("e1", 0, subject)]
+            ),
+            "records__doctor": _records(sc, "records__doctor", ["d1"]),
+        }
+    )
+    outcome = _apply(sc, state, _DECISIONS, ["prop__subject"], count=1)
+    assert outcome.units_selected == 0
+    assert outcome.drafts == ()
+    assert state.tables[_DECISIONS].data.column("prop__subject").to_pylist() == [
+        subject[1]
+    ]
 
 
 # ---------------------------------------------------------------------------

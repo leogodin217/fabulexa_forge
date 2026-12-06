@@ -1,6 +1,7 @@
 """`null_cells`: missing-value injection over a sampled set of value cells.
 
-Each nulled cell (with a records reference's co-nulled sibling) is reported as
+Each nulled cell (with a records reference's co-nulled edge: its `ref_index__`
+sibling and, for an any-kind reference, its `ref_kind__` column) is reported as
 one draft of `CellAct`s; the engine resolves its impact. See
 `docs/architecture/corrupters.md` § What each operation breaks.
 """
@@ -21,6 +22,7 @@ from fabulexa_forge.corrupters.operations._units import (
     cell_locator,
     current_value,
     placement_populations,
+    records_reference_kind_column,
     records_reference_sibling,
     resolve_pooled_populations,
     unit_row_weights,
@@ -113,10 +115,14 @@ class NullCellsCorrupter:
                 row,
                 column,
             )
+            col_spec = columns_by_name[column]
             nulled = [column]
-            sibling = records_reference_sibling(column, columns_by_name[column])
+            sibling = records_reference_sibling(column, col_spec)
             if sibling is not None:
                 nulled.append(sibling)
+            kind_column = records_reference_kind_column(col_spec)
+            if kind_column is not None:
+                nulled.append(kind_column)
             for name in nulled:
                 written[(row_pos, name)] = None
             drafts.append(
