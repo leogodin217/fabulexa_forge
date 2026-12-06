@@ -57,8 +57,9 @@ _SERIES_COLUMNS = '"kind", "record_id", "property"'
 _ROW_COLUMN = "__row__"
 """The physical-index tag a registered table carries through a statement."""
 
-_UNIT_COLUMN = "__unit__"
-"""Each input series' ordinal, ordering `series_timelines`' result."""
+UNIT_COLUMN = "__unit__"
+"""Each input series' (or unit's) ordinal scratch column, ordering a
+statement's result by input position (`series_timelines`, `freeze_series`)."""
 
 _relation_numbers = itertools.count()
 """Numbers each mirror relation's run-unique `m<n>` name."""
@@ -575,7 +576,7 @@ def series_timelines(
         timeline is rows `offsets[i]` to `offsets[i + 1]`.
     """
     tagged = with_ordinal_column(history.data, _ROW_COLUMN)
-    units = with_ordinal_column(series, _UNIT_COLUMN)
+    units = with_ordinal_column(series, UNIT_COLUMN)
     predicate = build_predicate_clause(history, fork_path, None)
     canonical = build_canonical_order_clause(history).removeprefix("ORDER BY ")
     with (
@@ -583,16 +584,16 @@ def series_timelines(
         _registered(conn, units) as units_relation,
     ):
         sql = (
-            f"SELECT * FROM (SELECT h.*, u.{_UNIT_COLUMN}"
+            f"SELECT * FROM (SELECT h.*, u.{UNIT_COLUMN}"
             f" FROM (SELECT * FROM {history_relation} {predicate}) AS h"
             f" JOIN {units_relation} AS u ON {_series_join('h', 'u')})"
-            f" ORDER BY {_UNIT_COLUMN}, {canonical}, {_ROW_COLUMN}"
+            f" ORDER BY {UNIT_COLUMN}, {canonical}, {_ROW_COLUMN}"
         )
         result = conn.execute(sql).fetch_arrow_table()
-    unit_numbers = result.column(_UNIT_COLUMN).to_numpy()
+    unit_numbers = result.column(UNIT_COLUMN).to_numpy()
     offsets = np.searchsorted(unit_numbers, np.arange(series.num_rows + 1))
     indices = result.column(_ROW_COLUMN).combine_chunks()
-    content = result.drop_columns([_ROW_COLUMN, _UNIT_COLUMN])
+    content = result.drop_columns([_ROW_COLUMN, UNIT_COLUMN])
     return content, indices, pa.array(offsets, type=pa.int64())
 
 

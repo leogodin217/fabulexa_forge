@@ -71,6 +71,9 @@ def cast_sentinel(
 
     Raises:
         CorruptValidationError: `value` does not cast into `target_type`.
+        duckdb.OutOfMemoryException: The cast runs out of memory; propagated
+            unwrapped so `corrupt_emit` attaches the reader's sentence naming
+            FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
     """
     import duckdb
 
@@ -78,6 +81,8 @@ def cast_sentinel(
         result = state.connection.execute(
             f"SELECT CAST(? AS {target_type})", [value]
         ).fetchone()
+    except duckdb.OutOfMemoryException:
+        raise
     except duckdb.Error as exc:
         raise CorruptValidationError(
             f"{operation_label} ({rule}): sentinel value {value!r} does not"

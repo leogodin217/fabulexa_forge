@@ -3,8 +3,9 @@
 Verifies: a configured connection's `threads` and `memory_limit` equal the emit
 connection's, unset and set, and its `temp_directory` is a fresh `conn-<n>-*`
 subdirectory of the emit connection's (the process spill directory), never shared
-by two connections and registered for removal at exit; an environment value
-`open_emit` refuses is refused with the same error and message; a database file
+by two connections and registered for removal at exit; a spill subdirectory that
+cannot be created is refused naming FABULEXA_FORGE_DUCKDB_TEMP_DIR; an environment
+value `open_emit` refuses is refused with the same error and message; a database file
 is created and opened read-write; `run_database_error` appends the sentence the
 emit connection's out-of-memory error carries.
 """
@@ -12,6 +13,8 @@ emit connection's out-of-memory error carries.
 from __future__ import annotations
 
 import atexit
+import os
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -184,6 +187,34 @@ def test_subdirectory_is_registered_for_removal_at_exit(
     registration.func(*registration.args, **registration.kwargs)
     assert not spill_dir.exists()
     assert spill.is_dir()
+
+
+@pytest.mark.skipif(
+    os.geteuid() == 0, reason="root creates entries in a read-only directory"
+)
+def test_uncreatable_spill_subdirectory_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A process spill directory that exists but admits no new entry refuses
+    the connection's own spill subdirectory with a RuntimeEnvironmentError
+    naming the subdirectory, the directory, and FABULEXA_FORGE_DUCKDB_TEMP_DIR."""
+    spill = tmp_path / "spill"
+    spill.mkdir()
+    monkeypatch.setenv(TEMP_DIR_ENV, str(spill))
+    spill.chmod(0o500)
+    try:
+        with pytest.raises(RuntimeEnvironmentError) as excinfo:
+            connect_configured(":memory:")
+    finally:
+        spill.chmod(0o700)
+    assert re.fullmatch(
+        rf"DuckDB spill subdirectory conn-\d+-\* under {re.escape(repr(str(spill)))}"
+        rf" could not be created \(set {TEMP_DIR_ENV} to a writable directory\):"
+        r" \[Errno 13\] Permission denied: .+",
+        str(excinfo.value),
+    )
+    assert isinstance(excinfo.value.__cause__, PermissionError)
+    assert list(spill.iterdir()) == []
 
 
 def blocked_temp_dir(tmp_path: Path) -> str:

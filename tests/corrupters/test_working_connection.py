@@ -7,7 +7,8 @@ and the output connection; no `duckdb.connect(` call remains in the corrupters
 package; relations registered on the working connection never collide and are
 unregistered after use; `CorruptState.close` is idempotent and `corrupt_emit`
 closes the state when an operation raises; an out-of-memory error in the base-emit
-writer surfaces as a RunDatabaseError carrying the reader's sentence.
+writer, or in a `sentinel` / `schema_drift` retype cast, surfaces as a
+RunDatabaseError carrying the reader's sentence.
 """
 
 from __future__ import annotations
@@ -29,13 +30,17 @@ from fabulexa_forge.config.models import (
     CorruptConfig,
     DropEvents,
     EntityScoped,
+    MutateCells,
+    MutationSentinel,
     NullCells,
+    SchemaDrift,
     Target,
 )
 from fabulexa_forge.corrupters import base_writer
 from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
 from fabulexa_forge.corrupters.state import CorruptState
+from fabulexa_forge.errors import CorruptValidationError
 from fabulexa_forge.reader import RunDatabaseError, open_emit
 from fabulexa_forge.reader.emit import _OUT_OF_MEMORY_SENTENCE
 
@@ -280,3 +285,71 @@ def test_writer_out_of_memory_carries_the_reader_sentence(
     assert str(excinfo.value).splitlines()[-1] == _OUT_OF_MEMORY_SENTENCE
     assert "could not allocate block" in str(excinfo.value)
     assert not (tmp_path / "out" / "run.duckdb").exists()
+
+
+class CastOutOfMemoryConnection:
+    """A working-connection stand-in whose retype casts run out of memory;
+    every other statement, and every other attribute, reaches the real one."""
+
+    def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
+        self._conn = conn
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._conn, name)
+
+    def execute(self, sql: str, *args: object) -> duckdb.DuckDBPyConnection:
+        if sql.startswith("SELECT CAST("):
+            raise duckdb.OutOfMemoryException("could not allocate block")
+        return self._conn.execute(sql, *args)
+
+
+def run_cast_out_of_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: CorruptConfig
+) -> None:
+    """Corrupt the history_series fixture under `config`, the working
+    connection's retype casts running out of memory."""
+    monkeypatch.setenv(TEMP_DIR_ENV, str(tmp_path / "spill"))
+    emit_dir = tmp_path / "emit"
+    build_history_series(emit_dir)
+    real_connect = duckdb.connect
+
+    def connect(database: str, *args: object, **kwargs: object) -> object:
+        conn = real_connect(database, *args, **kwargs)
+        return CastOutOfMemoryConnection(conn) if database == ":memory:" else conn
+
+    with open_emit(emit_dir) as emit:
+        monkeypatch.setattr(duckdb, "connect", connect)
+        corrupt_emit(emit, config, tmp_path / "out")
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        MutateCells(
+            kind="mutate_cells",
+            target=Target(table="records__actor", columns=["prop__name"]),
+            amount=Amount(count=1),
+            mutation=MutationSentinel(kind="sentinel", value="UNKNOWN"),
+        ),
+        SchemaDrift(
+            kind="schema_drift",
+            target=Target(table="records__actor"),
+            retype_to={"prop__name": "VARCHAR(64)"},
+        ),
+    ],
+    ids=["sentinel", "schema_drift"],
+)
+def test_retype_cast_out_of_memory_carries_the_reader_sentence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: MutateCells | SchemaDrift,
+) -> None:
+    """An out-of-memory error in a retype cast surfaces as a RunDatabaseError
+    ending in the reader's sentence -- never as the cast's
+    CorruptValidationError (a config error)."""
+    config = CorruptConfig(seed=7, operations=[operation])
+    with pytest.raises(RunDatabaseError) as excinfo:
+        run_cast_out_of_memory(tmp_path, monkeypatch, config)
+    assert not isinstance(excinfo.value, CorruptValidationError)
+    assert str(excinfo.value).splitlines()[-1] == _OUT_OF_MEMORY_SENTENCE
+    assert "could not allocate block" in str(excinfo.value)

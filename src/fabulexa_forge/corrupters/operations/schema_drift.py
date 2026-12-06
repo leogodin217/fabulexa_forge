@@ -102,6 +102,9 @@ def _cast_column(
     Raises:
         CorruptValidationError: `target_type` is not a recognized DuckDB type,
             or the cast is impossible for some value in `column`.
+        duckdb.OutOfMemoryException: The cast runs out of memory; propagated
+            unwrapped so `corrupt_emit` attaches the reader's sentence naming
+            FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
     """
     import duckdb
 
@@ -116,6 +119,8 @@ def _cast_column(
         sql = f"SELECT CAST({cq} AS {target_type}) AS {cq} FROM {relation}"
         try:
             result = state.connection.execute(sql).fetch_arrow_table()
+        except duckdb.OutOfMemoryException:
+            raise
         except duckdb.Error as exc:
             raise CorruptValidationError(
                 f"schema_drift on {table_name!r}: cannot retype {column!r} to"

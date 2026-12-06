@@ -14,6 +14,7 @@ from fabulexa_forge.config.models import (
     DuplicateRows,
     EntityScoped,
     MutationCase,
+    MutationOutOfDomain,
     MutationResample,
     MutationSentinel,
     MutationTypo,
@@ -895,6 +896,56 @@ def test_mutation_without_registry_declares_no_c16() -> None:
         MutationSentinel(kind="sentinel", value="ghost"), enum_domains=None
     )
     assert impact == ("beyond-c1-c12",)
+
+
+def test_mutation_out_of_domain_rewrites_each_copy_outside_the_declared_domain() -> (
+    None
+):
+    """`out_of_domain` on an enum-domained `prop__` (the per-(table, column)
+    domain cache): each copy's non-null cell leaves the declared domain, a null
+    stays null; C16 for every out-of-domain copy, joined by C6 where the record
+    has a history series. Values pinned to the pre-sprint implementation's
+    output for this seed."""
+    state = CorruptState(
+        tables={
+            "records__actor": working_table(
+                _conflict_actor_spec(),
+                [
+                    _conflict_actor_row("a1", "doctor"),
+                    _conflict_actor_row("a2", "nurse"),
+                    _conflict_actor_row("a3", None),
+                ],
+            ),
+            "history": working_table(
+                _conflict_history_spec(),
+                [_conflict_history_row("a1", "actor_type", "doctor", kind="actor")],
+            ),
+        }
+    )
+    sc = _conflict_sidecar((_conflict_actor_spec(),), enum_domains=_ACTOR_TYPE_DOMAIN)
+    op = _mutation_op(
+        "records__actor",
+        ["prop__actor_type"],
+        MutationOutOfDomain(kind="out_of_domain"),
+        amount=Amount(count=3),
+    )
+    outcome = _apply_conflict(state, op, sc, seed=5)
+    data = state.tables["records__actor"].data
+    assert data.column("record_id").to_pylist() == ["a1", "a2", "a3", "a1", "a2", "a3"]
+    assert data.column("prop__actor_type").to_pylist() == [
+        "doctor",
+        "nurse",
+        None,
+        "docotr",
+        "nures",
+        None,
+    ]
+    assert [defect.impact for defect in outcome.defects] == [
+        ("C16", "C6"),
+        ("C16",),
+        ("beyond-c1-c12",),
+    ]
+    assert (outcome.units_selected, outcome.units_affected) == (3, 3)
 
 
 def test_mutation_seeded_kind_draws_once_per_row_per_resolved_column_in_order() -> None:

@@ -15,6 +15,7 @@ import pyarrow as pa
 from fabulexa_forge.config.models import FreezeSeries
 from fabulexa_forge.corrupters.manifest import DefectRecord
 from fabulexa_forge.corrupters.mirrors import (
+    UNIT_COLUMN,
     anchors_by_series,
     round_trip_failures,
     series_anchors,
@@ -60,10 +61,9 @@ only; `_series_key` is the sole boundary that reorders a unit into the
 shared `SeriesKey` order (`_impact.py`) for the anchor/round-trip calls."""
 
 
-_UNIT_COLUMN = "__unit__"
 _RANK_COLUMN = "__rank__"
-"""`_series_terminal_rows`' scratch columns: each unit's ordinal and each row's
-rank within its series under reversed canonical order."""
+"""`_series_terminal_rows`' scratch column: each row's rank within its series
+under reversed canonical order."""
 
 
 def _series_key(unit: _SeriesUnit) -> SeriesKey:
@@ -103,7 +103,7 @@ def _series_terminal_rows(
     )
     columns = ", ".join(f'h."{name}"' for name in history_table.data.schema.names)
     predicate = build_predicate_clause(history_table, fork_path, None)
-    units = with_ordinal_column(pool.series, _UNIT_COLUMN)
+    units = with_ordinal_column(pool.series, UNIT_COLUMN)
     with (
         state.register_relation(history_table.data) as history,
         state.register_relation(units) as unit_relation,
@@ -114,7 +114,7 @@ def _series_terminal_rows(
             f" FROM {history} {predicate}) AS h"
             f" JOIN {unit_relation} AS u ON h.kind = u.kind"
             " AND h.record_id = u.record_id AND h.property = u.property"
-            f" WHERE h.{_RANK_COLUMN} = 1 ORDER BY u.{_UNIT_COLUMN}"
+            f" WHERE h.{_RANK_COLUMN} = 1 ORDER BY u.{UNIT_COLUMN}"
         )
         terminal_rows = state.connection.execute(sql).fetch_arrow_table()
     return terminal_rows.cast(history_table.data.schema)
