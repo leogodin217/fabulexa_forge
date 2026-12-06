@@ -14,20 +14,25 @@ import pyarrow as pa
 
 from fabulexa_forge.config.models import FreezeSeries
 from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.corrupters.mirrors import (
+    anchors_by_series,
+    round_trip_failures,
+    series_anchors,
+    series_key_set,
+    series_table,
+    timelines_by_series,
+)
 from fabulexa_forge.corrupters.operations._impact import (
     PooledSeries,
     SeriesKey,
     anchor_participant_impact,
     branch_slice_at,
     pool_series_units,
-    resolve_c6_anchor,
     resolve_pooled_populations,
     row_category_for_table,
     row_dict,
     row_locator,
     series_key,
-    series_round_trip_fails,
-    series_timeline,
     with_ordinal_column,
     without_physical_rows,
 )
@@ -158,19 +163,14 @@ class FreezeSeriesCorrupter:
             )
 
         slice_at = branch_slice_at(sidecar, fork_path)
-        selected_units = [pool.locate(i) for i in sorted(drawn)]
-        selected_keys = [_series_key(unit) for unit in selected_units]
+        selected_keys = [_series_key(pool.locate(i)) for i in sorted(drawn)]
 
-        pre_anchor: dict[SeriesKey, tuple[int, str] | None] = {}
-        timelines: dict[SeriesKey, tuple[pa.Table, pa.Int64Array]] = {}
-        for unit, key in zip(selected_units, selected_keys):
-            kind, record_id, property_name = unit
-            pre_anchor[key] = resolve_c6_anchor(
-                history_table.data, fork_path, slice_at, *key
-            )
-            timelines[key] = series_timeline(
-                state, history_table, fork_path, kind, record_id, property_name
-            )
+        conn = state.connection
+        touched = series_table(selected_keys)
+        pre_anchor = anchors_by_series(
+            series_anchors(conn, history_table.data, fork_path, slice_at, touched)
+        )
+        timelines = timelines_by_series(conn, history_table, fork_path, selected_keys)
 
         removed: list[tuple[int, dict[str, object]]] = []
         for key in selected_keys:
@@ -185,17 +185,16 @@ class FreezeSeriesCorrupter:
         )
         state.tables["history"] = WorkingTable(spec=history_table.spec, data=new_data)
 
-        round_trip_fails = {
-            key: series_round_trip_fails(state, fork_path, slice_at, *key)
-            for key in selected_keys
-        }
+        round_trip_fails = series_key_set(
+            round_trip_failures(conn, state, fork_path, slice_at, touched)
+        )
 
         row_category = row_category_for_table(history_table.spec)
         defects: list[DefectRecord] = []
         for _physical_row, row in removed:
             key = series_key(row)
             impact = anchor_participant_impact(
-                row, pre_anchor[key], round_trip_fails[key]
+                row, pre_anchor.get(key), key in round_trip_fails
             )
             defects.append(
                 DefectRecord.model_validate(

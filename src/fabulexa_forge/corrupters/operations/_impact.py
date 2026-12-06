@@ -891,7 +891,7 @@ def is_pinned_record_id(sidecar: "Sidecar", kind: str, record_id: str) -> bool:
     return record_id in sidecar.pinned_ids().get(kind, {}).values()
 
 
-def _require_history_columns(table: pa.Table) -> None:
+def require_history_columns(table: pa.Table) -> None:
     """Raise unless `table` carries every contract-pinned `history` column.
 
     Args:
@@ -943,7 +943,7 @@ def resolve_c6_anchor(
         CorruptError: `history` lacks any of the six contract-pinned history
             columns -- an engine-invariant breach, not a config error.
     """
-    _require_history_columns(history)
+    require_history_columns(history)
     fork_paths = history.column("fork_path")
     kinds = history.column("kind")
     record_ids = history.column("record_id")
@@ -1384,8 +1384,8 @@ def pool_series_units(
         CorruptError: Either table lacks any of the six contract-pinned
             history columns -- an engine-invariant breach, not a config error.
     """
-    _require_history_columns(population)
-    _require_history_columns(timeline_source)
+    require_history_columns(population)
+    require_history_columns(timeline_source)
     keys = '"kind", "record_id", "property"'
     with (
         state.register_relation(population) as narrowed,

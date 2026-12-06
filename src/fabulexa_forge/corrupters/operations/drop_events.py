@@ -17,22 +17,29 @@ from typing import TYPE_CHECKING
 
 from fabulexa_forge.config.models import DropEvents
 from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.corrupters.mirrors import (
+    anchors_by_series,
+    c11_converse_broken,
+    genesis_missing,
+    pair_key_set,
+    pair_table,
+    round_trip_failures,
+    series_anchors,
+    series_key_set,
+    series_table,
+)
 from fabulexa_forge.corrupters.operations._impact import (
     PairKey,
     PooledRows,
     SeriesKey,
     anchor_participant_impact,
     branch_slice_at,
-    c11_converse_broken,
     draw_pooled_rows,
-    resolve_c6_anchor,
     resolve_pooled_populations,
     row_category_for_table,
     row_dict,
     row_locator,
     series_key,
-    series_missing_genesis_row,
-    series_round_trip_fails,
     with_c13,
     without_physical_rows,
 )
@@ -92,10 +99,11 @@ class DropEventsCorrupter:
             selected.append((physical_row, row))
             series_keys.add(series_key(row))
 
-        pre_anchor = {
-            key: resolve_c6_anchor(history_table.data, fork_path, slice_at, *key)
-            for key in series_keys
-        }
+        conn = state.connection
+        touched = series_table(sorted(series_keys))
+        pre_anchor = anchors_by_series(
+            series_anchors(conn, history_table.data, fork_path, slice_at, touched)
+        )
 
         new_data = without_physical_rows(
             history_table.data, (physical_row for physical_row, _row in selected)
@@ -105,33 +113,30 @@ class DropEventsCorrupter:
         pair_keys: set[PairKey] = {
             (kind, prop) for kind, prop, _record_id in series_keys
         }
-        pair_emptied = {
-            pair: c11_converse_broken(state, new_data, *pair) for pair in pair_keys
-        }
-
-        round_trip_fails = {
-            key: series_round_trip_fails(state, fork_path, slice_at, *key)
-            for key in series_keys
-        }
+        pairs_emptied = pair_key_set(
+            c11_converse_broken(conn, state, new_data, pair_table(sorted(pair_keys)))
+        )
+        round_trip_fails = series_key_set(
+            round_trip_failures(conn, state, fork_path, slice_at, touched)
+        )
         # C13: dropping a series' genesis tick (its row at the record's own
         # created_sim_time) leaves that record without a genesis history row.
-        missing_genesis = {
-            key: series_missing_genesis_row(state, fork_path, *key)
-            for key in series_keys
-        }
+        missing_genesis = series_key_set(
+            genesis_missing(conn, state, fork_path, touched)
+        )
 
         row_category = row_category_for_table(history_table.spec)
         defects: list[DefectRecord] = []
         for _physical_row, row in selected:
             key = series_key(row)
             base: tuple["ImpactCode", ...]
-            if pair_emptied[(key[0], key[1])]:
+            if (key[0], key[1]) in pairs_emptied:
                 base = ("C11",)
             else:
                 base = anchor_participant_impact(
-                    row, pre_anchor[key], round_trip_fails[key]
+                    row, pre_anchor.get(key), key in round_trip_fails
                 )
-            impact = with_c13(base, missing_genesis[key])
+            impact = with_c13(base, key in missing_genesis)
             defects.append(
                 DefectRecord.model_validate(
                     {

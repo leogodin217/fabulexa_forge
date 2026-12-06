@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
 
-import pyarrow as pa
-
 from fabulexa_forge.config.models import (
     ShiftCollide,
     ShiftOffset,
@@ -20,6 +18,15 @@ from fabulexa_forge.config.models import (
     ShiftSwap,
 )
 from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.corrupters.mirrors import (
+    anchors_by_series,
+    genesis_missing,
+    round_trip_failures,
+    series_anchors,
+    series_key_set,
+    series_table,
+    timelines_by_series,
+)
 from fabulexa_forge.corrupters.operations._impact import (
     PooledRows,
     SeriesKey,
@@ -27,15 +34,11 @@ from fabulexa_forge.corrupters.operations._impact import (
     branch_slice_at,
     draw_delta,
     draw_pooled_rows,
-    resolve_c6_anchor,
     resolve_pooled_populations,
     row_category_for_table,
     row_dict,
     row_locator,
     series_key,
-    series_missing_genesis_row,
-    series_round_trip_fails,
-    series_timeline,
     splice_cells,
     with_c13,
     with_ordinal_column,
@@ -48,6 +51,9 @@ from fabulexa_forge.corrupters.state import OperationOutcome, WorkingTable
 
 if TYPE_CHECKING:
     import random
+    from collections.abc import Collection, Mapping
+
+    import pyarrow as pa
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.manifest import ImpactCode
@@ -70,22 +76,6 @@ class _Mutation(NamedTuple):
     post_row: dict[str, object]
     series: SeriesKey
     defect_class: str
-
-
-def _cached_timeline(
-    state: "CorruptState",
-    cache: dict[SeriesKey, tuple[pa.Table, pa.Int64Array]],
-    history_table: "WorkingTable",
-    fork_path: str,
-    key: SeriesKey,
-) -> tuple[pa.Table, pa.Int64Array]:
-    """`series_timeline`, memoized per series key for one operation's apply."""
-    if key not in cache:
-        kind, property_name, record_id = key
-        cache[key] = series_timeline(
-            state, history_table, fork_path, kind, record_id, property_name
-        )
-    return cache[key]
 
 
 def _predecessor_tick(timeline_sim_times: list[int], sim_time: int) -> int | None:
@@ -172,11 +162,8 @@ def _resolve_offset(
 
 
 def _resolve_collide(
-    state: "CorruptState",
-    history_table: "WorkingTable",
-    fork_path: str,
     selected_rows: list[tuple[int, dict[str, object]]],
-    cache: dict[SeriesKey, tuple[pa.Table, pa.Int64Array]],
+    timelines: "Mapping[SeriesKey, tuple[pa.Table, pa.Int64Array]]",
 ) -> list[_Mutation]:
     """Every selected event's sim_time becomes its predecessor tick -- always
     a real mutation (the predecessor tick is strictly less than the event's
@@ -184,9 +171,7 @@ def _resolve_collide(
     mutations: list[_Mutation] = []
     for physical_row, row in selected_rows:
         key = series_key(row)
-        timeline, _indices = _cached_timeline(
-            state, cache, history_table, fork_path, key
-        )
+        timeline, _indices = timelines[key]
         sim_time = row["sim_time"]
         assert isinstance(sim_time, int)
         sim_times = timeline.column("sim_time").to_pylist()
@@ -199,11 +184,8 @@ def _resolve_collide(
 
 
 def _resolve_swap(
-    state: "CorruptState",
-    history_table: "WorkingTable",
-    fork_path: str,
     selected_rows: list[tuple[int, dict[str, object]]],
-    cache: dict[SeriesKey, tuple[pa.Table, pa.Int64Array]],
+    timelines: "Mapping[SeriesKey, tuple[pa.Table, pa.Int64Array]]",
 ) -> list[_Mutation]:
     """Exchange each selected event's sim_time with its predecessor-tick
     partner's, in ascending selected-unit order. An equal-value pair (the
@@ -214,9 +196,7 @@ def _resolve_swap(
     used_physical_rows: set[int] = set()
     for physical_row, row in selected_rows:
         key = series_key(row)
-        timeline, indices = _cached_timeline(
-            state, cache, history_table, fork_path, key
-        )
+        timeline, indices = timelines[key]
         sim_time = row["sim_time"]
         assert isinstance(sim_time, int)
         sim_times = timeline.column("sim_time").to_pylist()
@@ -276,9 +256,9 @@ def _apply_mutations(
 
 def _shift_impact(
     mutation: _Mutation,
-    pre_anchor: dict[SeriesKey, tuple[int, str] | None],
-    post_anchor: dict[SeriesKey, tuple[int, str] | None],
-    round_trip_fails: dict[SeriesKey, bool],
+    pre_anchor: "Mapping[SeriesKey, tuple[int, str]]",
+    post_anchor: "Mapping[SeriesKey, tuple[int, str]]",
+    round_trip_fails: "Collection[SeriesKey]",
 ) -> tuple["ImpactCode", ...]:
     """The anchor-participant impact rule for one shift_sim_time mutation (§
     The impact rule -- the anchor-participant rule): a moved row participates
@@ -287,11 +267,10 @@ def _shift_impact(
     `beyond-c1-c12` otherwise."""
     pre_pair = (mutation.pre_row["sim_time"], mutation.pre_row["value"])
     post_pair = (mutation.post_row["sim_time"], mutation.post_row["value"])
-    participant = (
-        pre_pair == pre_anchor[mutation.series]
-        or post_pair == post_anchor[mutation.series]
-    )
-    if participant and round_trip_fails[mutation.series]:
+    participant = pre_pair == pre_anchor.get(
+        mutation.series
+    ) or post_pair == post_anchor.get(mutation.series)
+    if participant and mutation.series in round_trip_fails:
         return ("C6",)
     return ("beyond-c1-c12",)
 
@@ -318,7 +297,6 @@ class ShiftSimTimeCorrupter:
         history_population = populations[0]
         history_table = history_population.working_table
         shift = operation.shift
-        timeline_cache: dict[SeriesKey, tuple[pa.Table, pa.Int64Array]] = {}
 
         if isinstance(shift, ShiftOffset):
             unit_population = history_population
@@ -352,17 +330,21 @@ class ShiftSimTimeCorrupter:
             for _table_idx, row_pos in drawn
         ]
 
+        conn = state.connection
         if isinstance(shift, ShiftOffset):
             mutations = _resolve_offset(shift, selected_rows, rng)
-        elif isinstance(shift, ShiftCollide):
-            mutations = _resolve_collide(
-                state, history_table, fork_path, selected_rows, timeline_cache
-            )
         else:
-            assert isinstance(shift, ShiftSwap)
-            mutations = _resolve_swap(
-                state, history_table, fork_path, selected_rows, timeline_cache
+            timelines = timelines_by_series(
+                conn,
+                history_table,
+                fork_path,
+                sorted({series_key(row) for _physical_row, row in selected_rows}),
             )
+            if isinstance(shift, ShiftCollide):
+                mutations = _resolve_collide(selected_rows, timelines)
+            else:
+                assert isinstance(shift, ShiftSwap)
+                mutations = _resolve_swap(selected_rows, timelines)
 
         if not mutations:
             return OperationOutcome(
@@ -374,35 +356,32 @@ class ShiftSimTimeCorrupter:
             )
 
         slice_at = branch_slice_at(sidecar, fork_path)
-        involved = {mutation.series for mutation in mutations}
-        pre_anchor = {
-            key: resolve_c6_anchor(history_table.data, fork_path, slice_at, *key)
-            for key in involved
-        }
+        involved = series_table(sorted({mutation.series for mutation in mutations}))
+        pre_anchor = anchors_by_series(
+            series_anchors(conn, history_table.data, fork_path, slice_at, involved)
+        )
 
         new_working_table = _apply_mutations(history_table, mutations)
         state.tables["history"] = new_working_table
 
-        post_anchor = {
-            key: resolve_c6_anchor(new_working_table.data, fork_path, slice_at, *key)
-            for key in involved
-        }
-        round_trip_fails = {
-            key: series_round_trip_fails(state, fork_path, slice_at, *key)
-            for key in involved
-        }
+        post_anchor = anchors_by_series(
+            series_anchors(conn, new_working_table.data, fork_path, slice_at, involved)
+        )
+        round_trip_fails = series_key_set(
+            round_trip_failures(conn, state, fork_path, slice_at, involved)
+        )
         # C13: `offset` draws from an unfiltered population, so it can move a
         # series' genesis tick off its record's created_sim_time (collide / swap
         # pre-filter to rows with a strict predecessor and never touch it).
-        missing_genesis = {
-            key: series_missing_genesis_row(state, fork_path, *key) for key in involved
-        }
+        missing_genesis = series_key_set(
+            genesis_missing(conn, state, fork_path, involved)
+        )
 
         row_category = row_category_for_table(history_table.spec)
         defects: list[DefectRecord] = []
         for mutation in mutations:
             base = _shift_impact(mutation, pre_anchor, post_anchor, round_trip_fails)
-            impact = with_c13(base, missing_genesis[mutation.series])
+            impact = with_c13(base, mutation.series in missing_genesis)
             defects.append(
                 DefectRecord.model_validate(
                     {

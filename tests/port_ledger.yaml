@@ -199,7 +199,6 @@ corrupters:
   - "tests/corrupters/test_engine.py::test_mixed_placement_kinds_determinism_byte_identical"
   - "tests/corrupters/test_engine.py::test_null_cells_then_mispoint_reference_filter1_excludes_nulled_id"
   - "tests/corrupters/test_engine.py::test_null_cells_then_mispoint_reference_filter2_excludes_nulled_partner_kind"
-  - "tests/corrupters/test_scale.py::test_drop_events_cost_does_not_scale_with_count"
 recipes:
   - "tests/recipes/test_corrupt_recipes.py::test_corrupt_recipe_agreement_set_equality[half-null-pair]"
   - "tests/recipes/test_corrupt_recipes.py::test_corrupt_recipe_agreement_set_equality[hard-deleted-parents]"

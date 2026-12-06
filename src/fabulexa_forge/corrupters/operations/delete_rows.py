@@ -10,6 +10,11 @@ from typing import TYPE_CHECKING
 
 from fabulexa_forge.config.models import DeleteRows
 from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.corrupters.mirrors import (
+    round_trip_failures,
+    series_key_set,
+    series_table,
+)
 from fabulexa_forge.corrupters.operations._impact import (
     PooledRows,
     branch_slice_at,
@@ -17,11 +22,11 @@ from fabulexa_forge.corrupters.operations._impact import (
     draw_pooled_rows,
     is_pinned_record_id,
     membership_referenced_ids,
+    property_name_for_prop_column,
     resolve_pooled_populations,
     row_category_for_table,
     row_dict,
     row_locator,
-    series_round_trip_fails,
     without_physical_rows,
 )
 from fabulexa_forge.corrupters.selection import resolve_target_tables
@@ -29,7 +34,7 @@ from fabulexa_forge.corrupters.state import OperationOutcome, WorkingTable
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.manifest import ImpactCode
@@ -116,52 +121,59 @@ def _remove_selected_rows(
         )
 
 
-def _history_properties(
-    state: "CorruptState", fork_path: str, kind: str, record_id: str
-) -> set[str]:
-    """Every distinct `property` the working `history` table carries for
-    `(fork_path, kind, record_id)`.
+def _round_trip_broken_records(
+    state: "CorruptState",
+    fork_path: str,
+    slice_at: int,
+    gone: "Iterable[tuple[str, str]]",
+) -> set[tuple[str, str]]:
+    """The `(kind, record_id)` records of `gone` some series of which C6 fails
+    on the post-operation working state -- one `round_trip_failures` call.
+
+    A series can fail only through a `prop__<property>` column of
+    `records__<kind>`'s current spec (a `history` property without one never
+    fails, and a column without `history` rows has no anchor), so the series
+    checked are each record's spec properties.
 
     Args:
-        state: The working set, as of the point this is called.
+        state: The working set, after this operation's removals.
         fork_path: The sole branch's fork_path.
-        kind: The series' record kind.
-        record_id: The series' record id.
+        slice_at: The sole branch's slice_at.
+        gone: The deleted records no `records__<K>` row carries any more, as
+            `(kind, record_id)`.
 
     Returns:
-        The distinct `property` values of matching working `history` rows.
+        The records of `gone` whose removal breaks a series' C6 round-trip.
     """
-    history_working = state.tables.get("history")
-    if history_working is None:
+    if "history" not in state.tables:
         return set()
-    data = history_working.data
-    fork_paths = data.column("fork_path")
-    kinds = data.column("kind")
-    record_ids = data.column("record_id")
-    properties = data.column("property")
-    result: set[str] = set()
-    for i in range(data.num_rows):
-        if (
-            fork_paths[i].as_py() == fork_path
-            and kinds[i].as_py() == kind
-            and record_ids[i].as_py() == record_id
-        ):
-            value = properties[i].as_py()
-            assert isinstance(value, str)
-            result.add(value)
-    return result
+    keys: list[tuple[str, str, str]] = []
+    for kind, record_id in sorted(gone):
+        records_working = state.tables.get(f"records__{kind}")
+        if records_working is None:
+            continue
+        keys.extend(
+            (kind, property_name_for_prop_column(col.name), record_id)
+            for col in records_working.spec.columns
+            if col.name.startswith("prop__")
+        )
+    failures = round_trip_failures(
+        state.connection, state, fork_path, slice_at, series_table(keys)
+    )
+    return {
+        (kind, record_id) for kind, _property, record_id in series_key_set(failures)
+    }
 
 
 def _delete_wake_impact(
     state: "CorruptState",
     sidecar: "Sidecar",
-    fork_path: str,
-    slice_at: int,
     table_name: str,
     kind: str,
     record_id: str,
     zero_survivors: bool,
     membership_referenced: bool,
+    round_trip_broken: bool,
 ) -> tuple["ImpactCode", ...]:
     """The wake impact for one deleted `records__<K>` row, evaluated against
     the post-operation working state (design doc § Semantics, `delete_rows` --
@@ -170,8 +182,6 @@ def _delete_wake_impact(
     Args:
         state: The working set, after this operation's removals.
         sidecar: The source sidecar, for the pinned-id lookup.
-        fork_path: The sole branch's fork_path.
-        slice_at: The sole branch's slice_at.
         table_name: The deleted row's `records__<K>` table name.
         kind: The deleted row's record kind (`K`).
         record_id: The deleted row's record id (`R`).
@@ -179,6 +189,8 @@ def _delete_wake_impact(
             post-operation.
         membership_referenced: Whether a surviving membership row's member
             pair resolves to `(K, R)`, post-operation.
+        round_trip_broken: Whether some series of `(K, R)` fails C6's
+            round-trip, post-operation.
 
     Returns:
         The union of tripped codes, or the lone `beyond-c1-c12` sentinel when
@@ -192,13 +204,8 @@ def _delete_wake_impact(
         and is_pinned_record_id(sidecar, kind, record_id)
     ):
         codes.add("C9")
-    if zero_survivors:
-        for property_name in _history_properties(state, fork_path, kind, record_id):
-            if series_round_trip_fails(
-                state, fork_path, slice_at, kind, property_name, record_id
-            ):
-                codes.add("C6")
-                break
+    if zero_survivors and round_trip_broken:
+        codes.add("C6")
     if zero_survivors and membership_referenced:
         codes.add("C10")
     if not codes:
@@ -257,6 +264,7 @@ def _build_defects(
     slice_at = branch_slice_at(sidecar, fork_path)
     survivors: dict[int, set[str]] = {}
     referenced: dict[int, set[str]] = {}
+    gone: set[tuple[str, str]] = set()
     for table_idx, ids in _deleted_ids_by_table(populations, selected).items():
         population = populations[table_idx]
         kind = population.working_table.spec.record_kind
@@ -265,6 +273,8 @@ def _build_defects(
             state, state.tables[population.table_name], "record_id", ids
         )
         referenced[table_idx] = membership_referenced_ids(state, kind, ids)
+        gone.update((kind, record_id) for record_id in ids - survivors[table_idx])
+    round_trip_broken = _round_trip_broken_records(state, fork_path, slice_at, gone)
     defects: list[DefectRecord] = []
     for table_idx, _physical_row, row in selected:
         population = populations[table_idx]
@@ -278,13 +288,12 @@ def _build_defects(
             impact = _delete_wake_impact(
                 state,
                 sidecar,
-                fork_path,
-                slice_at,
                 population.table_name,
                 kind,
                 record_id,
                 record_id not in survivors[table_idx],
                 record_id in referenced[table_idx],
+                (kind, record_id) in round_trip_broken,
             )
         else:
             impact = ("beyond-c1-c12",)
