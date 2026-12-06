@@ -167,7 +167,7 @@ phases:
           - "tests/corrupters/_helpers.py"
           - "tests/port_ledger.yaml"
   8:
-    status: pending
+    status: complete
     name: "Measured on security-logs"
     demo: "docs/sprints/defect-model-v2/demos/phase_8_measured.py"
     gate: "~/.claude/handoffs/corrupters/measure/selftest.sh, then run.sh drop_1pct.yaml and every_op_1pct.yaml once each (each forge call through ~/.claude/handoffs/control2/gate --exclusive); exit 0, < 120 s, < 4 GiB, THP recorded  # ~10 min with waits"
