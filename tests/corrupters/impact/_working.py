@@ -45,6 +45,7 @@ from fabulexa_forge.corrupters.impact.oracles_rows import (
 from fabulexa_forge.corrupters.impact.oracles_structural import C3Oracle, C12Oracle
 from fabulexa_forge.corrupters.manifest import ColumnLocator
 from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
+from fabulexa_forge.reader import CorruptionMark
 from fabulexa_forge.reader.conformance import validate
 from fabulexa_forge.reader.emit import open_emit
 
@@ -216,7 +217,13 @@ def drifted_verdicts(
             declared = frozenset(
                 oracle.code for oracle in NEW_ORACLES if oracle.declaring_drafts(scope)
             )
-            write_base_emit(working.state, emit.sidecar.raw, output)
+            write_base_emit(
+                working.state,
+                emit.sidecar.raw,
+                output,
+                marks=(CorruptionMark("test", "test"),),
+                census_branch=None,
+            )
         finally:
             working.close()
     with open_emit(output) as written:

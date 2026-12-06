@@ -61,6 +61,12 @@
       ]
     }
   },
+  "forge_corruption": [
+    {
+      "code_version": "0.0.1",
+      "config_fingerprint": "0d419a92670072a14e51d5e40889ea245655c6171ceed65fa3e56967570d0495"
+    }
+  ],
   "lifecycles": {},
   "pinned_ids": {
     "patient": {

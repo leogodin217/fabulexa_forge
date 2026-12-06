@@ -874,6 +874,53 @@ def _parse_row_census(raw: object, fork_path: str) -> BranchCensus | None:
 
 
 @dataclass(frozen=True)
+class CorruptionMark:
+    """One corrupt run that produced this bundle, as base.json's forge_corruption
+    records it."""
+
+    code_version: str
+    """The forge package version of that run; equal to its defects.json code_version."""
+    config_fingerprint: str
+    """Equal to that run's defects.json config_fingerprint."""
+
+
+def _parse_forge_corruption(
+    sidecar_raw: Mapping[str, object],
+) -> tuple[CorruptionMark, ...]:
+    """Parse the forge_corruption member: a list of {code_version, config_fingerprint}.
+
+    Args:
+        sidecar_raw: The whole parsed base.json mapping.
+
+    Returns:
+        The marks in list order (oldest first); empty when the member is absent.
+        An entry's members other than the two are ignored.
+
+    Raises:
+        SidecarStructureError: The member is present but is not a list, an entry
+            is not an object, or an entry's code_version or config_fingerprint
+            is missing or not a string.
+    """
+    if "forge_corruption" not in sidecar_raw:
+        return ()
+    raw = sidecar_raw["forge_corruption"]
+    if not isinstance(raw, list):
+        raise SidecarStructureError("forge_corruption is not a list")
+    marks: list[CorruptionMark] = []
+    for index, entry in enumerate(raw):
+        where = f"forge_corruption entry {index}"
+        if not isinstance(entry, dict):
+            raise SidecarStructureError(f"{where} is not an object")
+        marks.append(
+            CorruptionMark(
+                code_version=_floor_str(entry, "code_version", where),
+                config_fingerprint=_floor_str(entry, "config_fingerprint", where),
+            )
+        )
+    return tuple(marks)
+
+
+@dataclass(frozen=True)
 class Gaps:
     """A digit-rendered minting declaration's seeded-gap policy, verbatim from
     the sidecar.
@@ -1385,6 +1432,25 @@ class Sidecar:
         so a consumer reads it as evidence and must have a defined path for None.
         """
         return self._row_census
+
+    @property
+    def forge_corruption(self) -> tuple[CorruptionMark, ...]:
+        """The bundle's forge_corruption entries, oldest first; empty when the
+        member is absent. A bundle is marked when this is non-empty.
+
+        Parsed from `raw` on each access, never at `from_raw`: `validate`,
+        `corrupt`'s source gate and every export whose config names only present
+        columns never parse it, as the contract asks of a reader meeting an
+        unknown top-level member. The truncated tape's sidecar shares `raw`, so a
+        windowed compile sees the same marks. An entry's members other than the
+        two are ignored.
+
+        Raises:
+            SidecarStructureError: The member is present but is not a list of
+                objects each carrying a string code_version and a string
+                config_fingerprint.
+        """
+        return _parse_forge_corruption(self._raw)
 
     @property
     def raw(self) -> Mapping[str, object]:

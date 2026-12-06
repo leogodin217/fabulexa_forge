@@ -68,6 +68,12 @@
       ]
     }
   },
+  "forge_corruption": [
+    {
+      "code_version": "0.0.1",
+      "config_fingerprint": "3d466e2c01f8bf1b59948368b7ac946e5a99a6044ffc244d664931a21db88953"
+    }
+  ],
   "lifecycles": {
     "fulfilment": {
       "initial_state": "placed",

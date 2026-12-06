@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from fabulexa_forge._sql import quote_identifier
+from fabulexa_forge.corrupters.impact.touched import HISTORY_TABLE
 from fabulexa_forge.corrupters.selection import build_canonical_order_clause
 from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.reader import connect_configured
@@ -23,9 +24,14 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
+    import duckdb
     import pyarrow
 
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
+    from fabulexa_forge.reader import CorruptionMark
+
+_HistorySeriesCounts = dict[str, dict[str, dict[str, int]]]
+"""A census `history_series` sub-block: {kind: {property: {"rows", "records"}}}."""
 
 
 @dataclass(frozen=True)
@@ -36,6 +42,54 @@ class _WrittenTable:
     """(column_name, duckdb_type) pairs, in the written catalog's own order."""
     rows: int
     """The row count actually written."""
+
+
+def _count_history_series(conn: "duckdb.DuckDBPyConnection") -> _HistorySeriesCounts:
+    """Count the written `history` table's rows and distinct `record_id`s per
+    `(kind, property)` series, by the contract's `row_census` derivation.
+
+    Only observed series appear (a series with zero rows is absent); `kind`,
+    `record_id` and `property` are the contract's pinned `history` columns.
+
+    Args:
+        conn: The output connection, after every table is written.
+
+    Returns:
+        {kind: {property: {"records", "rows"}}}, keys in sorted order.
+    """
+    counted = conn.execute(
+        "SELECT kind, property, count(*), count(DISTINCT record_id)"
+        f" FROM {quote_identifier(HISTORY_TABLE)}"
+        " GROUP BY kind, property ORDER BY kind, property"
+    ).fetchall()
+    series: _HistorySeriesCounts = {}
+    for kind, prop, rows, records in counted:
+        series.setdefault(kind, {})[prop] = {"records": records, "rows": rows}
+    return series
+
+
+def _build_row_census(
+    census_branch: str,
+    written: dict[str, _WrittenTable],
+    history_series: _HistorySeriesCounts,
+) -> dict[str, object]:
+    """The output's `row_census` block, describing the rows just written.
+
+    Args:
+        census_branch: The sole branch's fork_path, the block's one key.
+        written: Every written table's catalog + row count.
+        history_series: The written history's series counts.
+
+    Returns:
+        {census_branch: {"history_series": ..., "table_rows": {table: rows}}},
+        keys sorted at every level.
+    """
+    return {
+        census_branch: {
+            "history_series": history_series,
+            "table_rows": {name: written[name].rows for name in sorted(written)},
+        }
+    }
 
 
 def _canonical_rows(
@@ -86,8 +140,8 @@ def _remove_partial_output(out_dir: "Path") -> None:
 
 
 def _write_run_duckdb(
-    state: "CorruptState", out_dir: "Path"
-) -> dict[str, _WrittenTable]:
+    state: "CorruptState", out_dir: "Path", census_branch: str | None
+) -> tuple[dict[str, _WrittenTable], dict[str, object] | None]:
     """Write every working table into a fresh `out_dir/run.duckdb`.
 
     Tables are written in `state.tables`' own order (the engine's
@@ -100,14 +154,20 @@ def _write_run_duckdb(
     the partial `run.duckdb` is removed (best-effort) before the error
     propagates, so a retry into the same `out_dir` is not blocked by the
     engine's refuses-to-overwrite guard on a file no valid emit produced.
+    When `census_branch` is set, the output's `row_census` is built from what
+    was written, its history series counted on the same connection once every
+    table is written.
 
     Args:
         state: The final working set after all operations.
         out_dir: Destination directory (already created by the caller).
+        census_branch: The `row_census` key (the sole branch's fork_path), or
+            None when the output carries no census.
 
     Returns:
         Per-table name, the catalog + row count read back from what was just
-        written.
+        written; and the output's `row_census` block (`_build_row_census`), or
+        None when `census_branch` is None.
 
     Raises:
         ExportRuntimeError: Opening or writing the output DuckDB fails -- the
@@ -148,12 +208,25 @@ def _write_run_duckdb(
                     columns=tuple((row[0], row[1]) for row in described),
                     rows=canonical.num_rows,
                 )
+            row_census: dict[str, object] | None = None
+            if census_branch is not None:
+                try:
+                    row_census = _build_row_census(
+                        census_branch, written, _count_history_series(conn)
+                    )
+                except duckdb.OutOfMemoryException:
+                    raise
+                except Exception as exc:
+                    raise ExportRuntimeError(
+                        "failed to count the written history series in"
+                        f" {db_path}: {exc}"
+                    ) from exc
         finally:
             conn.close()
     except BaseException:
         _remove_partial_output(out_dir)
         raise
-    return written
+    return written, row_census
 
 
 _COLUMN_ATTRIBUTES: tuple[str, ...] = (
@@ -246,6 +319,8 @@ def write_base_emit(
     state: "CorruptState",
     source_sidecar_raw: "Mapping[str, object]",
     out_dir: "Path",
+    marks: "tuple[CorruptionMark, ...]",
+    census_branch: str | None,
 ) -> None:
     """Serialize the working set to run.duckdb + a regenerated base.json.
 
@@ -262,9 +337,17 @@ def write_base_emit(
     `references_kind_column` / `ids_of_kind_in` read from each column's
     `WorkingTable.spec` `ColumnSpec` (joined to the written catalog by post-drift
     name, so they follow a rename and drop with a drop) -- never re-looked-up from
-    the source sidecar by name. Every other
-    top-level sidecar field -- including `enum_domains` and the `types` registry --
-    is copied verbatim from `source_sidecar_raw`. Regenerating the sidecar from the
+    the source sidecar by name. Two further top-level members are not copied
+    from the source: `forge_corruption`, `marks` rendered as a list of
+    {code_version, config_fingerprint} objects in tuple order; and `row_census`,
+    recomputed from the database just written when `census_branch` is not None
+    ({census_branch: {"table_rows": {table: rows} for every written table,
+    "history_series": {kind: {property: {"rows", "records"}}} over the written
+    history's rows and distinct record_ids per (kind, property), series with zero
+    rows absent}}, keys sorted at every level) and absent when it is None. Every
+    other top-level sidecar field -- including `enum_domains` and the `types`
+    registry -- is copied verbatim from `source_sidecar_raw`. Regenerating the
+    sidecar from the
     written catalog makes C2 hold by construction; untouched structural columns make
     C3/C4/C5 hold; the copied `branches` makes C8 hold. On any failure after output
     files start being written, the partial `run.duckdb` / `base.json` are removed
@@ -276,6 +359,9 @@ def write_base_emit(
         source_sidecar_raw: The source sidecar's raw mapping (Sidecar.raw), for the
             verbatim top-level fields.
         out_dir: Destination directory (created if absent).
+        marks: Every corrupt run that produced the output, oldest first; non-empty.
+        census_branch: The sole branch's fork_path when the source carries a
+            row_census; None when it carries none.
 
     Raises:
         ExportRuntimeError: Opening or writing the output run.duckdb / base.json fails
@@ -291,7 +377,7 @@ def write_base_emit(
             f"failed to create output directory {out_dir}: {exc}"
         ) from exc
 
-    written = _write_run_duckdb(state, out_dir)
+    written, row_census = _write_run_duckdb(state, out_dir, census_branch)
 
     try:
         tables_entries = [
@@ -300,6 +386,16 @@ def write_base_emit(
         ]
         sidecar = dict(source_sidecar_raw)
         sidecar["tables"] = tables_entries
+        sidecar["forge_corruption"] = [
+            {
+                "code_version": mark.code_version,
+                "config_fingerprint": mark.config_fingerprint,
+            }
+            for mark in marks
+        ]
+        sidecar.pop("row_census", None)
+        if row_census is not None:
+            sidecar["row_census"] = row_census
 
         base_json_path = out_dir / "base.json"
         try:

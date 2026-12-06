@@ -39,7 +39,7 @@ from fabulexa_forge.corrupters.state import (
 from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.errors import CorruptValidationError
-from fabulexa_forge.reader import run_database_error
+from fabulexa_forge.reader import CorruptionMark, run_database_error
 from fabulexa_forge.reader.conformance import validate as run_conformance
 
 if TYPE_CHECKING:
@@ -185,7 +185,9 @@ def corrupt_emit(
     """Apply a corrupter config to an open emit and write the broken emit + defect
     manifest.
 
-    Guards single-branch, verifies the source emit is C1-C20 conformant
+    Guards single-branch, reads the source's forge_corruption marks (a
+    malformed member refuses before any other work), verifies the source emit
+    is C1-C20 conformant
     (conformance.validate; a corrupter refuses to interpret a non-conformant input --
     the agreement invariant's precondition), runs the emit-dependent business rules,
     materializes every source table into a CorruptState, threads the operations in
@@ -194,7 +196,10 @@ def corrupt_emit(
     resolve_impacts (over a ResolutionScope of the operation's replaced
     tables, the working state, the source sidecar, fork_path and the branch's
     slice_at) and builds its OperationOutcome, hands the result to
-    write_base_emit, closes the working set's connection (on failure too),
+    write_base_emit (with the source's marks followed by this run's mark --
+    `__version__` and the config fingerprint, computed once and shared with
+    the manifest -- and the fork_path as census branch when the source
+    carries a row_census), closes the working set's connection (on failure too),
     then collects every operation's resolved DefectRecords, computes the
     manifest provenance (source sidecar SHA-256 + base_format_version, the
     config fingerprint via fingerprint_config, and the code version), calls
@@ -225,6 +230,8 @@ def corrupt_emit(
     Raises:
         ExportError: The emit is not single-branch (trunk-only stage; from
             require_single_branch).
+        SidecarStructureError: The source's forge_corruption member is
+            malformed (before out_dir is touched).
         CorruptValidationError: The source emit fails a C1-C20 check, a business
             rule fails (checked against the per-operation evolved schema), a
             retype cast is impossible, out_dir already holds an emit, or the
@@ -248,11 +255,13 @@ def corrupt_emit(
     import duckdb
 
     fork_path = require_single_branch(emit.sidecar)
+    source_marks = emit.sidecar.forge_corruption
     slice_at = emit.sidecar.branches()[0].slice_at
     _check_source_conformant(emit)
     validate_corrupt_config(config, emit.sidecar)
     _check_out_dir_available(out_dir)
 
+    fingerprint = fingerprint_config(config)
     state = _materialize_state(emit)
 
     outcomes: list[OperationOutcome] = []
@@ -287,7 +296,13 @@ def corrupt_emit(
             records.extend(defects)
 
         _check_not_totally_erased(state)
-        write_base_emit(state, emit.sidecar.raw, out_dir)
+        write_base_emit(
+            state,
+            emit.sidecar.raw,
+            out_dir,
+            marks=(*source_marks, CorruptionMark(__version__, fingerprint)),
+            census_branch=fork_path if emit.sidecar.row_census is not None else None,
+        )
     except duckdb.OutOfMemoryException as exc:
         raise run_database_error("corrupt failed", exc) from exc
     finally:
@@ -299,7 +314,7 @@ def corrupt_emit(
     )
     manifest = build_defect_manifest(
         source=source,
-        config_fingerprint=fingerprint_config(config),
+        config_fingerprint=fingerprint,
         code_version=__version__,
         records=records,
         tables={

@@ -53,6 +53,12 @@
       ]
     }
   },
+  "forge_corruption": [
+    {
+      "code_version": "0.0.1",
+      "config_fingerprint": "0eaef198107e6ae6c41a7b284b00434cb704aa38dd49d352cadf77a23ce21b04"
+    }
+  ],
   "lifecycles": {
     "care": {
       "description": "A patient's stay",

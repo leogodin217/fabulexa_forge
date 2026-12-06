@@ -22,13 +22,19 @@ from fabulexa_forge.corrupters.base_writer import write_base_emit
 from fabulexa_forge.corrupters.engine import _materialize_state
 from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 from fabulexa_forge.errors import ExportRuntimeError
-from fabulexa_forge.reader import conformance
+from fabulexa_forge.reader import CorruptionMark, conformance
 from fabulexa_forge.reader.emit import open_emit
 
 from ._helpers import column_spec, table_spec, working_table
 
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import ColumnSpec
+
+_MARKS = (
+    CorruptionMark(code_version="0.1.0", config_fingerprint="a" * 64),
+    CorruptionMark(code_version="0.2.0", config_fingerprint="b" * 64),
+)
+"""Two marks, oldest first, for every write in this file."""
 
 
 def _source_sidecar(tmp_path: Path) -> dict[str, object]:
@@ -111,7 +117,7 @@ def test_writes_run_duckdb_and_base_json(tmp_path: Path) -> None:
     state = _one_table_state()
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     assert (out_dir / "run.duckdb").exists()
     assert (out_dir / "base.json").exists()
@@ -144,7 +150,7 @@ def test_identity_columns_round_trip_as_bare_name_and_type_entries(
     state = _one_table_state()
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     columns_by_name = {c["name"]: c for c in sidecar["tables"][0]["columns"]}
@@ -158,18 +164,64 @@ def test_identity_columns_round_trip_as_bare_name_and_type_entries(
     }
 
 
+def _without(sidecar: dict[str, object], *members: str) -> dict[str, object]:
+    """`sidecar` with the named top-level members removed."""
+    return {key: value for key, value in sidecar.items() if key not in members}
+
+
 def test_verbatim_top_level_fields(tmp_path: Path) -> None:
+    """Every top-level member other than `tables` equals the source's, except
+    `forge_corruption`, which renders `marks` in tuple order."""
     state = _one_table_state()
     source_sidecar = _source_sidecar(tmp_path)
+    assert "forge_corruption" not in source_sidecar
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
-    assert sidecar["base_format_version"] == source_sidecar["base_format_version"]
-    assert sidecar["branches"] == source_sidecar["branches"]
-    assert sidecar["runtime"] == source_sidecar["runtime"]
-    assert sidecar["pinned_ids"] == source_sidecar["pinned_ids"]
-    assert sidecar["enum_domains"] == source_sidecar["enum_domains"]
+    assert _without(sidecar, "tables", "forge_corruption") == _without(
+        source_sidecar, "tables"
+    )
+    assert sidecar["forge_corruption"] == [
+        {"code_version": "0.1.0", "config_fingerprint": "a" * 64},
+        {"code_version": "0.2.0", "config_fingerprint": "b" * 64},
+    ]
+
+
+def test_source_forge_corruption_is_replaced_not_copied(tmp_path: Path) -> None:
+    """A source `forge_corruption` member is never copied: the output carries
+    exactly `marks` (the caller passes the source's marks first)."""
+    source_sidecar = _source_sidecar(tmp_path)
+    source_sidecar["forge_corruption"] = [
+        {"code_version": "stale", "config_fingerprint": "stale"}
+    ]
+    out_dir = tmp_path / "out"
+    write_base_emit(
+        _one_table_state(),
+        source_sidecar,
+        out_dir,
+        marks=_MARKS[:1],
+        census_branch=None,
+    )
+
+    sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
+    assert sidecar["forge_corruption"] == [
+        {"code_version": "0.1.0", "config_fingerprint": "a" * 64}
+    ]
+
+
+def test_census_branch_none_writes_no_row_census(tmp_path: Path) -> None:
+    """With `census_branch` None the output carries no `row_census`, even when
+    the source mapping holds one the reader does not read for its branch."""
+    source_sidecar = _source_sidecar(tmp_path)
+    source_sidecar["row_census"] = {"other": {"history_series": {}, "table_rows": {}}}
+    out_dir = tmp_path / "out"
+    write_base_emit(
+        _one_table_state(), source_sidecar, out_dir, marks=_MARKS, census_branch=None
+    )
+
+    sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
+    assert "row_census" not in sidecar
 
 
 def test_canonical_row_order(tmp_path: Path) -> None:
@@ -177,7 +229,7 @@ def test_canonical_row_order(tmp_path: Path) -> None:
     state = _one_table_state()
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     import duckdb
 
@@ -216,7 +268,7 @@ def test_duplicate_row_lands_adjacent_to_original(tmp_path: Path) -> None:
     state = CorruptState(tables={"records__actor": wt})
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     import duckdb
 
@@ -256,7 +308,7 @@ def test_untouched_column_types_survive_round_trip(tmp_path: Path) -> None:
     state = CorruptState(tables={"records__actor": wt})
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     columns_by_name = {c["name"]: c for c in sidecar["tables"][0]["columns"]}
@@ -299,7 +351,7 @@ def test_renamed_column_carries_history_tracked_dropped_column_absent(
     state = CorruptState(tables={"records__actor": wt})
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     columns_by_name = {c["name"]: c for c in sidecar["tables"][0]["columns"]}
@@ -350,7 +402,7 @@ def test_all_temporal_class_values_round_trip(tmp_path: Path) -> None:
     state = CorruptState(tables={"records__actor": wt})
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     columns_by_name = {c["name"]: c for c in sidecar["tables"][0]["columns"]}
@@ -404,7 +456,7 @@ def test_documented_attributes_round_trip_verbatim(tmp_path: Path) -> None:
     state = CorruptState(tables={"records__actor": wt})
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     table = sidecar["tables"][0]
@@ -437,7 +489,7 @@ def test_table_description_absent_stays_absent(tmp_path: Path) -> None:
     state = _one_table_state()
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     assert "description" not in sidecar["tables"][0]
@@ -456,7 +508,7 @@ def test_table_description_forwards_per_surviving_table(tmp_path: Path) -> None:
     )
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     tables_by_name = {t["name"]: t for t in sidecar["tables"]}
@@ -502,7 +554,7 @@ def test_renamed_column_carries_documentation_attributes_under_new_name(
     state = CorruptState(tables={"records__actor": wt})
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     columns_by_name = {c["name"]: c for c in sidecar["tables"][0]["columns"]}
@@ -547,7 +599,7 @@ def test_retyped_column_keeps_description_and_unit(tmp_path: Path) -> None:
     state = CorruptState(tables={"records__actor": wt})
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     balance = next(
@@ -565,7 +617,7 @@ def test_structural_columns_carry_no_documentation_attributes(tmp_path: Path) ->
     state = _one_table_state()
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     columns_by_name = {c["name"]: c for c in sidecar["tables"][0]["columns"]}
@@ -629,7 +681,7 @@ def test_attributes_never_re_looked_up_from_source_sidecar(tmp_path: Path) -> No
     )
     state = CorruptState(tables={"records__actor": wt})
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     columns_by_name = {c["name"]: c for c in sidecar["tables"][0]["columns"]}
@@ -732,7 +784,9 @@ def test_documented_fixture_output_passes_structural_conformance(
     with open_emit(src_dir) as source:
         state = _materialize_state(source)
         state.tables["records__actor"] = _drift_actor(state.tables["records__actor"])
-        write_base_emit(state, source.sidecar.raw, out_dir)
+        write_base_emit(
+            state, source.sidecar.raw, out_dir, marks=_MARKS, census_branch=None
+        )
 
     with open_emit(out_dir) as emit:
         result = conformance.validate(emit)
@@ -792,7 +846,7 @@ def test_fixed_category_table_entry_omits_record_kind_and_property(
     state = CorruptState(tables={"history": wt})
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     (table,) = sidecar["tables"]
@@ -817,8 +871,8 @@ def test_determinism_byte_identical(tmp_path: Path) -> None:
     source_sidecar = _source_sidecar(tmp_path)
     out_dir1 = tmp_path / "out1"
     out_dir2 = tmp_path / "out2"
-    write_base_emit(state1, source_sidecar, out_dir1)
-    write_base_emit(state2, source_sidecar, out_dir2)
+    write_base_emit(state1, source_sidecar, out_dir1, marks=_MARKS, census_branch=None)
+    write_base_emit(state2, source_sidecar, out_dir2, marks=_MARKS, census_branch=None)
 
     assert (out_dir1 / "base.json").read_bytes() == (
         out_dir2 / "base.json"
@@ -834,7 +888,9 @@ def test_write_failure_surfaces_export_runtime_error(tmp_path: Path) -> None:
     state = _one_table_state()
     source_sidecar = _source_sidecar(tmp_path)
     with pytest.raises(ExportRuntimeError):
-        write_base_emit(state, source_sidecar, out_dir)
+        write_base_emit(
+            state, source_sidecar, out_dir, marks=_MARKS, census_branch=None
+        )
 
 
 def _two_table_state() -> CorruptState:
@@ -882,12 +938,16 @@ def test_mid_write_failure_removes_partial_run_duckdb_and_retry_succeeds(
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
     with pytest.raises(ExportRuntimeError, match="disk full"):
-        write_base_emit(state, source_sidecar, out_dir)
+        write_base_emit(
+            state, source_sidecar, out_dir, marks=_MARKS, census_branch=None
+        )
     assert not (out_dir / "run.duckdb").exists()
     assert not (out_dir / "base.json").exists()
 
     monkeypatch.undo()
-    write_base_emit(state, source_sidecar, out_dir)  # retry is not blocked
+    write_base_emit(
+        state, source_sidecar, out_dir, marks=_MARKS, census_branch=None
+    )  # retry is not blocked
     assert (out_dir / "run.duckdb").exists()
     assert (out_dir / "base.json").exists()
 
@@ -903,7 +963,9 @@ def test_base_json_write_failure_removes_run_duckdb(tmp_path: Path) -> None:
     state = _one_table_state()
     source_sidecar = _source_sidecar(tmp_path)
     with pytest.raises(ExportRuntimeError, match="base.json"):
-        write_base_emit(state, source_sidecar, out_dir)
+        write_base_emit(
+            state, source_sidecar, out_dir, marks=_MARKS, census_branch=None
+        )
     assert not (out_dir / "run.duckdb").exists()
 
 
@@ -931,7 +993,7 @@ def test_bundle_sourced_table_name_with_embedded_quote_is_written_safely(
     source_sidecar = _source_sidecar(tmp_path)
     out_dir = tmp_path / "out"
 
-    write_base_emit(state, source_sidecar, out_dir)
+    write_base_emit(state, source_sidecar, out_dir, marks=_MARKS, census_branch=None)
 
     import duckdb
 
@@ -959,7 +1021,13 @@ def _write_spanning_through_engine(tmp_path: Path) -> tuple[Path, Path]:
     build_spanning(src_dir)
     out_dir = tmp_path / "out"
     with open_emit(src_dir) as source:
-        write_base_emit(_materialize_state(source), source.sidecar.raw, out_dir)
+        write_base_emit(
+            _materialize_state(source),
+            source.sidecar.raw,
+            out_dir,
+            marks=_MARKS,
+            census_branch=None,
+        )
     return src_dir, out_dir
 
 
@@ -1032,7 +1100,9 @@ def _carriage_state(
 def _written_table(tmp_path: Path, state: CorruptState) -> dict[str, Any]:
     """Write `state` and return its one `tables[]` entry."""
     out_dir = tmp_path / "out"
-    write_base_emit(state, _source_sidecar(tmp_path), out_dir)
+    write_base_emit(
+        state, _source_sidecar(tmp_path), out_dir, marks=_MARKS, census_branch=None
+    )
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     (table,) = sidecar["tables"]
     entry: dict[str, Any] = table

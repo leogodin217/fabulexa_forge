@@ -2,7 +2,7 @@ sprint: structural-breaks-downstream
 parent_branch: base-format-15
 baseline_sha: 10b7909a68dbf9243bee009b0df3de825a1693d9
 started: 2026-12-06
-current_phase: 2
+current_phase: 3
 capabilities:
   - corrupters: [forge_corruption member written by the base-emit writer (Decision 25), row_census recomputed from the written rows (Decision 18)]
   - reader: [Sidecar.forge_corruption and CorruptionMark]
@@ -27,7 +27,7 @@ phases:
     demo: "docs/sprints/structural-breaks-downstream/demos/phase_1_carried_in.py"
     gate: "uv run pytest tests/corrupters/test_any_kind_references.py tests/test_retired_format13_names.py -q  # ~1 min; no shared surface, no full check"
   2:
-    status: pending
+    status: complete
     name: "The marker and the census"
     demo: "docs/sprints/structural-breaks-downstream/demos/phase_2_marker_census.py"
     areas: "uv run pytest tests/reader tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # ~12 min on 10b7909 (reader 2.1, corrupter floor 9.7)"

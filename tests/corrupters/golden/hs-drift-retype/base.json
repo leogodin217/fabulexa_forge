@@ -41,6 +41,12 @@
       ]
     }
   },
+  "forge_corruption": [
+    {
+      "code_version": "0.0.1",
+      "config_fingerprint": "75ab832e793096e5cf0f57e869d905445ce6ae616bf2636bc48e4d3cc69d727b"
+    }
+  ],
   "lifecycles": {},
   "pinned_ids": {
     "actor": {
