@@ -15,13 +15,16 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pyarrow as pa
 
+from fabulexa_forge.corrupters._shapes import is_round_trippable_type
 from fabulexa_forge.corrupters.impact.touched import (
     HISTORY_TABLE,
     PHASE_END,
     PHASE_START,
+    REACH_CELL,
     REACH_HISTORY,
     REACH_ROW,
     SERIES_KEYS,
+    act_identities,
     column_is,
     series_reach,
 )
@@ -33,7 +36,6 @@ from fabulexa_forge.corrupters.mirrors import (
     pairs_present,
     series_anchors,
 )
-from fabulexa_forge.corrupters.operations._impact import is_round_trippable_type
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 if TYPE_CHECKING:
@@ -41,6 +43,9 @@ if TYPE_CHECKING:
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 
 _PAIR_KEYS = ["kind", "property"]
+
+_C13_RECORDS_CELLS = ("record_id", "created_sim_time")
+"""The records cells `_check_c13`'s genesis clause reads."""
 
 _IMAGE_KEYS = [*SERIES_KEYS, "phase", "sim_time", "value", "value_is_null"]
 """A history row image's join keys: NULL-safe on `value` (an Arrow join
@@ -237,13 +242,37 @@ def c11_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     )
 
 
+def _c13_reach(scope: "ResolutionScope") -> pa.Table:
+    """`series_reach` narrowed to C13's read set: a records-row reach
+    (`cell` or `row`) only where the draft added or removed the record's row
+    or wrote one of `_C13_RECORDS_CELLS`; column and `history` reach whole."""
+    reach = series_reach(scope)
+    on_row = column_is(reach, "reach", REACH_CELL) | column_is(
+        reach, "reach", REACH_ROW
+    )
+    if not on_row.any():
+        return reach
+    keys = ["draft", "kind", "record_id"]
+    touched = act_identities(
+        scope, added=True, removed=True, columns=_C13_RECORDS_CELLS
+    ).select(keys)
+    read = reach.filter(pa.array(on_row)).join(
+        touched, keys=keys, join_type="left semi"
+    )
+    return pa.concat_tables(
+        [reach.filter(pa.array(~on_row)), read.select(reach.schema.names)]
+    )
+
+
 def c13_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     """The drafts declaring C13: those reaching a record's genesis row that
     `_check_c13`'s genesis clause finds missing on the post-operation state.
 
-    A draft participates through the record's records row (`cell` or `row`),
-    the property's column (`column`), or a `history` row of the series at the
-    failing records row's `created_sim_time` (start or end image).
+    A draft participates through the record's records row when it added or
+    removed the row or wrote its `record_id` or `created_sim_time` (writing
+    another cell of the row is outside C13's read set), through the
+    property's column (`column`), or through a `history` row of the series
+    at the failing records row's `created_sim_time` (start or end image).
 
     Args:
         scope: The operation's resolution scope.
@@ -251,7 +280,7 @@ def c13_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     Returns:
         Indices into scope.drafts.
     """
-    reach = series_reach(scope)
+    reach = _c13_reach(scope)
     if reach.num_rows == 0:
         return frozenset()
     state = scope.state

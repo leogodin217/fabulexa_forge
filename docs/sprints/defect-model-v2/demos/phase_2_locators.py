@@ -56,6 +56,9 @@ from corrupters._golden_cases import (  # noqa: E402
 
 from fabulexa_forge._sql import quote_identifier  # noqa: E402
 from fabulexa_forge.config.models import CorruptConfig  # noqa: E402
+from fabulexa_forge.corrupters._shapes import (  # noqa: E402
+    row_category_for_table,
+)
 from fabulexa_forge.corrupters.engine import corrupt_emit  # noqa: E402
 from fabulexa_forge.corrupters.manifest import (  # noqa: E402
     DefectManifest,
@@ -64,9 +67,6 @@ from fabulexa_forge.corrupters.manifest import (  # noqa: E402
 )
 from fabulexa_forge.corrupters.manifest_build import (  # noqa: E402
     build_defect_manifest,
-)
-from fabulexa_forge.corrupters.operations._impact import (  # noqa: E402
-    row_category_for_table,
 )
 from fabulexa_forge.reader.emit import open_emit  # noqa: E402
 

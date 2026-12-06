@@ -3,7 +3,7 @@
 
 Pure per-kind transforms, seeded-position machinery, the `resample`
 donor-pool contract, the per-kind transform dispatcher, and the sentinel
-apply-time cast oracle -- the `operations/_impact.py` precedent (underscore
+apply-time cast oracle -- the `operations/_units.py` precedent (underscore
 module, underscore-free member names, package-internal). See
 `docs/architecture/corrupters.md` § What mutate_cells does and
 § `duplicate_rows` -- the `mutation` mode.
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from fabulexa_forge.config.models import MutationSpec
-    from fabulexa_forge.corrupters.operations._impact import TablePopulation
+    from fabulexa_forge.corrupters.operations._units import TablePopulation
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 
 INT64_MIN = -(2**63)

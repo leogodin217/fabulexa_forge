@@ -119,7 +119,7 @@ def test_corrupt_emit_end_to_end(tmp_path: Path) -> None:
         code
         for defect in manifest["defects"]
         for code in defect["impact"]
-        if code != "beyond-c1-c12"
+        if code not in {"contract-only", "none"}
     }
     assert failing <= impact_union  # soundness: containment holds
 
@@ -1057,12 +1057,14 @@ def test_delete_rows_then_sampling_excludes_removed_rows(tmp_path: Path) -> None
     assert null_outcome.units_affected == 2
 
 
-def test_duplicate_then_delete_all_copies_of_pinned_id_declares_c9_each(
+def test_duplicate_then_delete_all_copies_of_pinned_id_declares_c6_each(
     tmp_path: Path,
 ) -> None:
     """duplicate_rows raises the pinned actor's row count to two; deleting
     both copies (with a bystander phantom keeping the table non-empty)
-    declares C9 on each of the two deletions."""
+    declares C6 on each of the two deletions -- the actor's history series
+    loses its records row -- and never C9 (a deletion leaves no second row
+    of the pinned id)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -1097,7 +1099,7 @@ def test_duplicate_then_delete_all_copies_of_pinned_id_declares_c9_each(
         d for d in manifest["defects"] if d["rule"] == "delete_all_pinned_copies"
     ]
     assert len(delete_defects) == 2
-    assert all(set(d["impact"]) == {"C6", "C9"} for d in delete_defects)
+    assert all(d["impact"] == ["C6"] for d in delete_defects)
 
 
 def test_duplicate_then_delete_some_copies_of_pinned_id_declares_nothing(
@@ -1105,7 +1107,7 @@ def test_duplicate_then_delete_some_copies_of_pinned_id_declares_nothing(
 ) -> None:
     """duplicate_rows raises the pinned actor's row count to two; deleting
     only one copy restores single-copy survival -- the deletion declares
-    beyond-c1-c12 (a sound over-declaration is left on the duplicate)."""
+    none (a sound over-declaration, C9, is left on the duplicate)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -1131,7 +1133,7 @@ def test_duplicate_then_delete_some_copies_of_pinned_id_declares_nothing(
 
     _duplicate_outcome, delete_outcome = report.outcomes
     (defect,) = delete_outcome.defects
-    assert defect.impact == ("beyond-c1-c12",)
+    assert defect.impact == ("none",)
 
     with open_emit(out_dir) as corrupted:
         actor_ids = corrupted.query_arrow(
@@ -1183,7 +1185,7 @@ def test_delete_rows_removes_membership_row_earlier_dangle_reference_dangled(
 ) -> None:
     """A membership row an earlier dangle_reference dangled (declaring C10)
     is then removed entirely by delete_rows -- the delete's own removal
-    always declares beyond-c1-c12 for a membership row, and the earlier C10
+    declares none for a membership row, and the earlier C10
     stands as a sound over-declaration once the row is gone."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
@@ -1215,7 +1217,7 @@ def test_delete_rows_removes_membership_row_earlier_dangle_reference_dangled(
     (dangle_defect,) = dangle_outcome.defects
     (delete_defect,) = delete_outcome.defects
     assert dangle_defect.impact == ("C10",)
-    assert delete_defect.impact == ("beyond-c1-c12",)
+    assert delete_defect.impact == ("none",)
 
     with open_emit(out_dir) as corrupted:
         result = conformance.validate(corrupted)
@@ -1227,7 +1229,7 @@ def test_insert_rows_then_delete_rows_phantom_ordinarily_deletable(
     tmp_path: Path,
 ) -> None:
     """A phantom is an ordinary deletable row -- deleting it declares
-    beyond-c1-c12 (no pin, no series, no inbound reference)."""
+    none (no pin, no series, no inbound reference)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -1261,7 +1263,7 @@ def test_insert_rows_then_delete_rows_phantom_ordinarily_deletable(
         if dict(d.location.row.keys)["record_id"] == phantom_id
     ]
     (phantom_delete_defect,) = phantom_delete_defects
-    assert phantom_delete_defect.impact == ("beyond-c1-c12",)
+    assert phantom_delete_defect.impact == ("none",)
 
 
 def test_insert_rows_after_delete_rows_same_kind_no_resurrection(
@@ -1347,7 +1349,7 @@ def test_family_c_after_delete_rows_orphaned_series_declares_joint_c6(
     """family C still selects a history series whose owning records row an
     earlier delete_rows removed; the C6-mirror oracle fails the round-trip
     (no records row), so the participating family-C operation declares C6
-    beside the delete's own C6 declaration."""
+    beside the delete's own C6 declaration (a deletion never declares C9)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -1381,7 +1383,7 @@ def test_family_c_after_delete_rows_orphaned_series_declares_joint_c6(
     _bystander_outcome, delete_outcome, freeze_outcome = report.outcomes
     (delete_defect,) = delete_outcome.defects
     (freeze_defect,) = freeze_outcome.defects
-    assert delete_defect.impact == ("C6", "C9")
+    assert delete_defect.impact == ("C6",)
     assert freeze_defect.impact == ("C6",)
 
 

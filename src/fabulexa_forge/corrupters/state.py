@@ -188,10 +188,12 @@ class OperationOutcome:
     chained swap) changed nothing in stored state, so it is not counted in
     units_affected and emits no defect. A performed swap counts as one unit
     while emitting two defects, one per rewritten row. defects are the
-    label-grade DefectRecords this operation declares — the single seam:
-    corrupt_emit collects them across all operations and passes them to
-    build_defect_manifest. The driver never infers defects by diffing;
-    operations are the sole source of truth.
+    resolved DefectRecords, one per draft the operation reported, in draft
+    order: corrupt_emit builds the outcome from the applied operation and
+    resolve_impacts, collects the records across all operations and passes
+    them to build_defect_manifest. The driver never infers defects by
+    diffing; the operations' drafts are the sole source of which defects
+    exist, the oracles of what each one breaks.
     """
 
     kind: str

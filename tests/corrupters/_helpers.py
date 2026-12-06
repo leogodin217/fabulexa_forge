@@ -8,15 +8,28 @@ pytest never collects it.
 
 from __future__ import annotations
 
+import json
 import random
-from typing import Mapping, Sequence
+from typing import TYPE_CHECKING, Iterable, Mapping, Sequence, TypeVar, cast
 
 import pyarrow as pa
-from _support.sidecar_builder import prop_column
+from _support.sidecar_builder import prop_column, write_emit
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.corrupters.state import WorkingTable
 from fabulexa_forge.reader.sidecar import BranchEntry, ColumnSpec, Sidecar, TableSpec
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from _support.sidecar_builder import (
+        EngineKindDecl,
+        LifecycleDecl,
+        TemporalClass,
+        TypeDecl,
+    )
+
+_T = TypeVar("_T")
 
 _PA_TYPES: dict[str, pa.DataType] = {
     "BIGINT": pa.int64(),
@@ -32,7 +45,7 @@ def column_spec(
     *,
     references: str | None = None,
     history_tracked: bool | None = None,
-    temporal_class: str | None = None,
+    temporal_class: TemporalClass | None = None,
     description: str | None = None,
     unit: str | None = None,
     min: float | int | None = None,
@@ -198,6 +211,40 @@ def sidecar(
     )
 
 
+def declared_sidecar(
+    dest: Path,
+    *,
+    types: Sequence[TypeDecl],
+    lifecycles: Sequence[LifecycleDecl],
+    engine_kinds: Sequence[EngineKindDecl],
+    extra: Mapping[str, object] | None,
+) -> Sidecar:
+    """A declaration-backed Sidecar: writes an emit with no rows through
+    `_support.sidecar_builder.write_emit` into `dest` and parses its base.json with
+    `Sidecar.from_raw`, so registries, engine-written columns and reference
+    declarations come from the one fixture authority (decision 10).
+
+    Args:
+        dest: An empty directory the emit is written into.
+        types: The declared types.
+        lifecycles: The declared lifecycles.
+        engine_kinds: The engine kinds.
+        extra: Further top-level blocks (pinned_ids, enum_domains), or None.
+
+    Returns:
+        The parsed Sidecar.
+    """
+    write_emit(
+        dest,
+        types=types,
+        lifecycles=lifecycles,
+        engine_kinds=engine_kinds,
+        rows={},
+        extra=extra,
+    )
+    return Sidecar.from_raw(json.loads((dest / "base.json").read_text()))
+
+
 class FixedSampleRandom(random.Random):
     """A `random.Random` whose `.sample()` deterministically returns a fixed
     subsequence; every other draw (`.random()`, `.uniform()`, ...) uses the
@@ -215,9 +262,13 @@ class FixedSampleRandom(random.Random):
         self._chosen = list(chosen)
 
     def sample(
-        self, population: Sequence[object], k: int, *, counts: object = None
-    ) -> list[object]:
-        return list(self._chosen)
+        self,
+        population: Sequence[_T],
+        k: int,
+        *,
+        counts: Iterable[int] | None = None,
+    ) -> list[_T]:
+        return cast("list[_T]", list(self._chosen))
 
 
 class CallOrderRandom(random.Random):
@@ -236,8 +287,12 @@ class CallOrderRandom(random.Random):
         self.randrange_calls: list[tuple[int, int]] = []
 
     def sample(
-        self, population: Sequence[object], k: int, *, counts: object = None
-    ) -> list[object]:
+        self,
+        population: Sequence[_T],
+        k: int,
+        *,
+        counts: Iterable[int] | None = None,
+    ) -> list[_T]:
         self.calls.append("sample")
         return super().sample(population, k, counts=counts)
 

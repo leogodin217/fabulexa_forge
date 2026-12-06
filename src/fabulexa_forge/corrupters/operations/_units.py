@@ -4,13 +4,11 @@ Canonical-order population resolution paired with each row's physical index
 (so a handler can mutate the exact working row it selected), pooled
 multi-table population resolution and the positional unit pools (canonical
 table order for the sampling handlers), the shared additive delta-draw
-primitive, RowRef/locator construction from a working row, C7 group-shape
-recognition (`member__<f>__kind`/`__id` pairs, `deactivated_at`), pinned-id
-membership, and the impact rule tables that consume the set-based mirrors'
-answers (`corrupters/mirrors.py`). See
-`docs/architecture/corrupters.md` § What each operation breaks, and the impact it
-declares, § Locators, `RowRef`, and `impact`, § The pooled population and unit
-enumeration, and § Family-C's impact rule: mirroring C6.
+primitive, RowRef/locator construction from a working row, and C7 group-shape
+recognition (`member__<f>__kind`/`__id` pairs). The shape facts the mirrors
+and impact oracles share with the handlers live in `corrupters/_shapes.py`.
+See `docs/architecture/corrupters.md` § Locators, `RowRef`, and `impact`, and
+§ The pooled population and unit enumeration.
 """
 
 from __future__ import annotations
@@ -22,6 +20,10 @@ from typing import TYPE_CHECKING, TypeVar
 import pyarrow as pa
 
 from fabulexa_forge._sql import render_typed_literal
+from fabulexa_forge.corrupters._shapes import (
+    require_history_columns,
+    with_ordinal_column,
+)
 from fabulexa_forge.corrupters.manifest import (
     ROW_REF_KEYS,
     CellLocator,
@@ -37,8 +39,7 @@ from fabulexa_forge.corrupters.selection import (
     draw_weighted_sample,
 )
 from fabulexa_forge.corrupters.state import WorkingTable
-from fabulexa_forge.errors import CorruptError
-from fabulexa_forge.reader.conformance import _ROUND_TRIPPABLE_TYPES, to_csv_text
+from fabulexa_forge.reader.conformance import to_csv_text
 from fabulexa_forge.reader.records_columns import ref_index_sibling
 
 if TYPE_CHECKING:
@@ -46,7 +47,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
     from fabulexa_forge.config.models import Amount, Distribution, Placement
-    from fabulexa_forge.corrupters.manifest import ImpactCode, RowCategory
+    from fabulexa_forge.corrupters._shapes import SeriesKey
+    from fabulexa_forge.corrupters.manifest import RowCategory
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
@@ -59,40 +61,6 @@ if TYPE_CHECKING:
 _EligibleUnit = TypeVar("_EligibleUnit", bound="_PooledUnit")
 
 _ROW_ID_COLUMN = "__rowid__"
-
-_HISTORY_CONTRACT_COLUMNS: tuple[str, ...] = (
-    *ROW_REF_KEYS["history"],
-    "value",
-)
-"""The six contract-pinned `history` columns (base-format.md § history)."""
-
-SeriesKey = tuple[str, str, str]
-"""A series' `(kind, property, record_id)` identity triple -- the key the
-operations collect their touched series under and read the mirrors' answers
-by (`mirrors.series_table` / `series_key_set` convert)."""
-
-PairKey = tuple[str, str]
-"""A `(kind, property)` pair identity -- C11's converse grain, coarser than
-`SeriesKey` (no `record_id`). Shared by `drop_events`' emptied-series clause."""
-
-
-def is_round_trippable_type(type_string: str) -> bool:
-    """Whether `type_string` names a C6 round-trippable column type.
-
-    The one normalization every C6-mirroring gate shares — `.upper().strip()`
-    against `_ROUND_TRIPPABLE_TYPES`, exactly the real `_check_c6`'s own
-    comparison. A `schema_drift` retype stores the author's raw type literal
-    verbatim on the working spec, so incidental whitespace must not change
-    the verdict.
-
-    Args:
-        type_string: A DuckDB type literal, as carried on a ColumnSpec or an
-            author's `retype_to` value.
-
-    Returns:
-        True iff the normalized type is one C6 round-trips.
-    """
-    return type_string.upper().strip() in _ROUND_TRIPPABLE_TYPES
 
 
 def series_key(row: "Mapping[str, object]") -> SeriesKey:
@@ -125,38 +93,6 @@ def draw_delta(distribution: "Distribution", rng: "random.Random") -> float:
         return rng.uniform(distribution.low, distribution.high)
     assert distribution.mean is not None and distribution.stddev is not None
     return rng.gauss(distribution.mean, distribution.stddev)
-
-
-def row_category_for_table(spec: "TableSpec") -> "RowCategory":
-    """The RowRef category `spec`'s rows use.
-
-    Args:
-        spec: The table's current (evolving) TableSpec.
-
-    Returns:
-        "records" / "membership" for those categories; "history" for a
-        `fixed`-category table (the base contract's sole fixed-category table).
-    """
-    if spec.category == "records":
-        return "records"
-    if spec.category == "membership":
-        return "membership"
-    return "history"
-
-
-def with_ordinal_column(table: pa.Table, name: str) -> pa.Table:
-    """`table` with column `name` appended, holding each row's 0-based
-    position -- the physical-index tag a statement carries through its
-    filters and sorts. Built in Arrow, never as a Python list.
-
-    Args:
-        table: The Arrow table to tag.
-        name: The appended column's name.
-
-    Returns:
-        `table` plus the BIGINT ordinal column.
-    """
-    return table.append_column(name, pa.array(range(table.num_rows), type=pa.int64()))
 
 
 def resolve_population_with_indices(
@@ -656,14 +592,6 @@ def column_locator(table: str, column: str) -> ColumnLocator:
     return ColumnLocator(kind="column", table=table, column=column)
 
 
-def is_membership_ref_column(name: str) -> bool:
-    """Whether `name` is one half of a membership reference pair
-    (`member__<f>__kind` / `member__<f>__id`)."""
-    return name.startswith("member__") and (
-        name.endswith("__kind") or name.endswith("__id")
-    )
-
-
 def is_membership_id_column(column: str) -> bool:
     """Whether `column` is a membership `member__<f>__id` reference column.
 
@@ -796,37 +724,9 @@ def membership_referenced_ids(
     return found
 
 
-def is_deactivated_at_column(name: str) -> bool:
-    """Whether `name` is the C7-gated records `deactivated_at` column."""
-    return name == "deactivated_at"
-
-
 def property_name_for_prop_column(name: str) -> str:
     """The history `property` value backing a records `prop__<property>` column."""
     return name[len("prop__") :]
-
-
-def is_pinned_record_id(sidecar: "Sidecar", kind: str, record_id: str) -> bool:
-    """Whether `record_id` is one of `kind`'s pinned ids in `sidecar`."""
-    return record_id in sidecar.pinned_ids().get(kind, {}).values()
-
-
-def require_history_columns(table: pa.Table) -> None:
-    """Raise unless `table` carries every contract-pinned `history` column.
-
-    Args:
-        table: A `history`-shaped Arrow table.
-
-    Raises:
-        CorruptError: `table` lacks one or more of the six contract-pinned
-            history columns — an engine-invariant breach, not a config error.
-    """
-    present = set(table.schema.names)
-    missing = [c for c in _HISTORY_CONTRACT_COLUMNS if c not in present]
-    if missing:
-        raise CorruptError(
-            f"history table missing contract-pinned column(s): {', '.join(missing)}"
-        )
 
 
 def branch_slice_at(sidecar: "Sidecar", fork_path: str) -> int:
@@ -840,95 +740,6 @@ def branch_slice_at(sidecar: "Sidecar", fork_path: str) -> int:
         That branch's sidecar-declared `slice_at`.
     """
     return next(b.slice_at for b in sidecar.branches() if b.fork_path == fork_path)
-
-
-def anchor_participant_impact(
-    row: "Mapping[str, object]",
-    pre_anchor: "tuple[int, str] | None",
-    round_trip_fails: bool,
-) -> tuple["ImpactCode", ...]:
-    """The shared anchor-participant impact rule for one removed history row.
-
-    Used by both `drop_events` (dropped rows) and `freeze_series` (frozen /
-    removed tail rows), per § The impact rule (normative). A removed row can
-    only satisfy the anchor-participant rule's first disjunct: its (sim_time,
-    value) pair equalled its series' anchor *before* this operation. `C6` iff
-    that participation holds and the series' C6 round-trip fails on the
-    post-operation state; `beyond-c1-c12` otherwise (a mid-series removal, an
-    anchor removal whose codec text is unchanged, or a removal that empties
-    the series' C6 view entirely).
-
-    Args:
-        row: The removed row's `{column: value}` content (at minimum
-            `sim_time` and `value`).
-        pre_anchor: The series' (sim_time, value) anchor pair *before* this
-            operation, or None when the series' C6 view was already empty.
-        round_trip_fails: Whether the series' C6 round-trip fails on the
-            post-operation working state.
-
-    Returns:
-        `("C6",)` when the anchor participated and the round-trip now fails;
-        `("beyond-c1-c12",)` otherwise.
-    """
-    is_anchor_participant = (
-        pre_anchor is not None and (row["sim_time"], row["value"]) == pre_anchor
-    )
-    if is_anchor_participant and round_trip_fails:
-        return ("C6",)
-    return ("beyond-c1-c12",)
-
-
-def with_c13(
-    base: tuple["ImpactCode", ...], missing_genesis: bool
-) -> tuple["ImpactCode", ...]:
-    """Fold a C13 genesis break into a base impact tuple.
-
-    C13 is a real conformance code, so it is mutually exclusive with the
-    `beyond-c1-c12` sentinel (`_normalize_impact` rejects the mix): when the
-    genesis break joins a base that is only the sentinel, C13 replaces it; when it
-    joins real codes, C13 is added alongside. A no-op when `missing_genesis` is
-    False. Shared by every operation whose C13 impact composes with another code
-    (`schema_drift`'s C11, `shift_sim_time` / `drop_events`' C6, and
-    `insert_rows`' sentinel-or-C13 base).
-
-    Args:
-        base: The operation's non-C13 impact tuple (real codes or the sentinel).
-        missing_genesis: Whether the mutation leaves a record without its
-            genesis history row (a C13 break).
-
-    Returns:
-        `base` unchanged when `missing_genesis` is False; otherwise `base` with
-        the sentinel stripped and `"C13"` appended.
-    """
-    if not missing_genesis:
-        return base
-    codes: list[ImpactCode] = [c for c in base if c != "beyond-c1-c12"]
-    codes.append("C13")
-    return tuple(codes)
-
-
-def kind_has_tracked_genesis_property(records_working: "WorkingTable") -> bool:
-    """Whether `records_working`'s kind carries a C13 genesis obligation.
-
-    True iff some `prop__` column is `history_tracked: true` with a
-    round-trippable type -- exactly the flagged-column set `_check_c13_genesis`
-    iterates. A record of such a kind that carries no `history` row (an
-    `insert_rows` phantom) therefore lacks its genesis row for that property, so
-    the phantom breaks C13.
-
-    Args:
-        records_working: A working records-category table.
-
-    Returns:
-        True iff the kind has at least one history_tracked, round-trippable
-        `prop__` column.
-    """
-    return any(
-        col.name.startswith("prop__")
-        and col.history_tracked is True
-        and is_round_trippable_type(col.type)
-        for col in records_working.spec.columns
-    )
 
 
 def pool_series_units(
@@ -976,34 +787,3 @@ def pool_series_units(
         )
         series = state.connection.execute(sql, [fork_path]).fetch_arrow_table()
     return PooledSeries(series)
-
-
-def enum_value_undeclared(
-    sidecar: "Sidecar", kind: str, column: str, post_value: object
-) -> bool:
-    """The C16 predicate for one mutated records cell.
-
-    Mirrors `_check_c16`'s domain-closure clause: True iff `column` is a
-    prop__<p> whose (kind, <p>) has an enum_domains entry and `post_value` is
-    a non-NULL string outside the declared option list. False when
-    enum_domains is absent, the (kind, property) is unregistered, the value is
-    None, or the value is not a string (the registry declares string domains;
-    a non-string post value on a registered column is unreachable through the
-    type-preserving transforms).
-
-    Args:
-        sidecar: The source emit's sidecar.
-        kind: The mutated cell's records kind.
-        column: The mutated cell's column name (prop__-prefixed).
-        post_value: The cell's post-mutation stored value.
-
-    Returns:
-        True iff C16, run on an emit written from this state, would report
-        this value as outside its declared domain.
-    """
-    if not column.startswith("prop__") or not isinstance(post_value, str):
-        return False
-    options = (
-        sidecar.enum_domains().get(kind, {}).get(property_name_for_prop_column(column))
-    )
-    return options is not None and post_value not in options

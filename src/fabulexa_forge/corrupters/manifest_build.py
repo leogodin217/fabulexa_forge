@@ -26,6 +26,7 @@ from fabulexa_forge.corrupters.manifest import (
     ManifestDefect,
     RowLocator,
     RowRef,
+    impact_rank,
 )
 from fabulexa_forge.errors import CorruptError, ExportRuntimeError
 
@@ -96,13 +97,16 @@ def _locator_column(location: Locator) -> str:
 
 def canonical_sort_key(
     record: DefectRecord,
-) -> tuple[str, int, tuple[tuple[str, str], ...], str, str, str, tuple[str, ...]]:
+) -> tuple[
+    str, int, tuple[tuple[str, str], ...], str, str, str, tuple[tuple[int, int], ...]
+]:
     """The canonical total order key for one defect record.
 
     `(table, locator-kind rank [column < row < cell], RowRef.keys tuple,
     column-or-empty, class, rule, impact)` -- impact compares as its
-    normalized (sorted, deduplicated) code sequence, so it is a stable final
-    discriminator.
+    normalized sequence in impact order (check codes by number, then the
+    sentinels, `contract-only` before `none`; `impact_rank`), so it is a
+    stable final discriminator.
 
     Args:
         record: The defect record (pre-id).
@@ -121,7 +125,7 @@ def canonical_sort_key(
         _locator_column(location),
         record.defect_class,
         record.rule,
-        record.impact,
+        tuple(impact_rank(code) for code in record.impact),
     )
 
 

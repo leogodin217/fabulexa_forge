@@ -9,12 +9,13 @@ from collections.abc import Sequence
 import pytest
 
 from fabulexa_forge.config.models import Amount, Correlated, MispointReference, Target
-from fabulexa_forge.corrupters.mirrors import (
-    round_trip_failures,
-    series_key_set,
-    series_table,
+from fabulexa_forge.corrupters.impact.drafts import (
+    AppliedOperation,
+    ResolutionScope,
 )
-from fabulexa_forge.corrupters.operations._impact import (
+from fabulexa_forge.corrupters.impact.resolve import resolve_impacts
+from fabulexa_forge.corrupters.mirrors import c6_failures, series_table
+from fabulexa_forge.corrupters.operations._units import (
     PooledCells,
     resolve_pooled_populations,
 )
@@ -25,7 +26,6 @@ from fabulexa_forge.corrupters.operations.mispoint_reference import (
     donor_pool_size,
     is_tracked_reference,
     load_donor_universe,
-    mispoint_impact,
     resolve_reference_write_anchor,
     tracked_reference_anchors,
 )
@@ -136,7 +136,7 @@ def _history_spec() -> object:
 
 def _sidecar(*, slice_at: int = _SLICE_AT) -> Sidecar:
     return sidecar(
-        (_patient_spec(), _doctor_spec(), _membership_spec()),
+        (_patient_spec(), _doctor_spec(), _membership_spec(), _history_spec()),
         branches=(BranchEntry(fork_path=_FORK_PATH, parent=None, slice_at=slice_at),),
     )
 
@@ -188,7 +188,7 @@ def _membership_row(
 
 def _apply(
     state: CorruptState, table: str, columns: list[str], count: int, seed: int = 1
-) -> object:
+) -> AppliedOperation:
     op = MispointReference(
         kind="mispoint_reference",
         target=Target(table=table, columns=columns),
@@ -197,6 +197,19 @@ def _apply(
     return _HANDLER.apply(
         state, op, "rule#0", random.Random(seed), _FORK_PATH, _sidecar()
     )
+
+
+def _impacts(state: CorruptState, applied: AppliedOperation) -> list[tuple[str, ...]]:
+    """Each draft's resolved impact, in draft order."""
+    scope = ResolutionScope(
+        before=applied.before,
+        state=state,
+        drafts=applied.drafts,
+        sidecar=_sidecar(),
+        fork_path=_FORK_PATH,
+        slice_at=_SLICE_AT,
+    )
+    return [tuple(record.impact) for record in resolve_impacts(scope)]
 
 
 def _pool(
@@ -519,7 +532,7 @@ def test_null_id_row_excluded_from_population() -> None:
     )
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_null_partner_kind_excludes_row_from_population() -> None:
@@ -536,7 +549,7 @@ def test_null_partner_kind_excludes_row_from_population() -> None:
         state, "membership__patient__visits", ["member__doctor__id"], count=1
     )
     assert outcome.units_selected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_absent_target_records_table_excludes_row_all_excluded_is_noop() -> None:
@@ -547,7 +560,7 @@ def test_absent_target_records_table_excludes_row_all_excluded_is_noop() -> None
     )
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_no_other_donor_excludes_row_new_filter() -> None:
@@ -565,7 +578,7 @@ def test_no_other_donor_excludes_row_new_filter() -> None:
     )
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_all_units_filtered_out_across_all_four_filters_is_noop() -> None:
@@ -591,7 +604,7 @@ def test_all_units_filtered_out_across_all_four_filters_is_noop() -> None:
     )
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 # ---------------------------------------------------------------------------
@@ -760,7 +773,7 @@ def test_two_selected_cells_may_draw_the_same_donor_not_shrunk_by_sibling() -> N
     )
     assert outcome.units_selected == 2
     assert outcome.units_affected == 2
-    assert len(outcome.defects) == 2
+    assert len(outcome.drafts) == 2
     mutated = state.tables["membership__patient__visits"].data
     assert mutated.column("member__doctor__id").to_pylist() == ["d2", "d2"]
 
@@ -799,34 +812,14 @@ def _patient_state(
     return CorruptState(tables=tables)
 
 
-def _impact(
-    state: CorruptState, column: str, col_spec: object, table: object
-) -> tuple[str, ...]:
-    """`mispoint_impact` for `p1`'s cell, its post-write round-trip verdict
-    read as the operation reads it (`round_trip_failures`, tracked cells
-    only)."""
-    fails = False
-    if is_tracked_reference(table, col_spec):
-        key = ("patient", column.removeprefix("prop__"), "p1")
-        fails = key in series_key_set(
-            round_trip_failures(
-                state.connection, state, _FORK_PATH, _SLICE_AT, series_table([key])
-            )
-        )
-    return mispoint_impact(column, col_spec, table, fails)
-
-
-def test_membership_id_declares_beyond_c1_c12() -> None:
-    """The membership path never reads `history` and cannot raise -- an
-    empty state (no tables at all) proves it."""
-    state = CorruptState(tables={})
-    impact = _impact(
-        state,
-        "member__doctor__id",
-        column_spec("member__doctor__id", "VARCHAR"),
-        _membership_spec(),
+def _c6_fails(state: CorruptState) -> bool:
+    """Whether `p1`'s `doctor_id` series fails C6 on the post-write state,
+    read through the validate-exact mirror (`c6_failures`)."""
+    key = ("patient", "doctor_id", "p1")
+    failing = c6_failures(
+        state.connection, state, _FORK_PATH, _SLICE_AT, series_table([key])
     )
-    assert impact == ("beyond-c1-c12",)
+    return failing.num_rows > 0
 
 
 def test_tracked_prop_reference_post_write_round_trip_fails_declares_c6() -> None:
@@ -845,17 +838,10 @@ def test_tracked_prop_reference_post_write_round_trip_fails_declares_c6() -> Non
             }
         ],
     )
-    columns_by_name = {col.name: col for col in _patient_spec().columns}
-    impact = _impact(
-        state,
-        "prop__doctor_id",
-        columns_by_name["prop__doctor_id"],
-        _patient_spec(),
-    )
-    assert impact == ("C6",)
+    assert _c6_fails(state)
 
 
-def test_donor_equal_to_anchor_declares_beyond_c1_c12_heal_case() -> None:
+def test_donor_equal_to_anchor_is_not_c6_heal_case() -> None:
     """The donor coincidentally equals the series' anchor value -- the
     post-write round trip succeeds (actual-divergence stance): not C6."""
     state = _patient_state(
@@ -871,40 +857,7 @@ def test_donor_equal_to_anchor_declares_beyond_c1_c12_heal_case() -> None:
             }
         ],
     )
-    columns_by_name = {col.name: col for col in _patient_spec().columns}
-    impact = _impact(
-        state,
-        "prop__doctor_id",
-        columns_by_name["prop__doctor_id"],
-        _patient_spec(),
-    )
-    assert impact == ("beyond-c1-c12",)
-
-
-def test_untracked_prop_reference_declares_beyond_c1_c12() -> None:
-    """The untracked path never reads `history` and cannot raise -- no
-    `history` table in the state proves it."""
-    state = _patient_state("d2", history_rows=None)
-    columns_by_name = {col.name: col for col in _patient_spec().columns}
-    impact = _impact(
-        state,
-        "prop__untracked_doctor_id",
-        columns_by_name["prop__untracked_doctor_id"],
-        _patient_spec(),
-    )
-    assert impact == ("beyond-c1-c12",)
-
-
-def test_tracked_prop_reference_missing_history_table_raises_corrupt_error() -> None:
-    state = _patient_state("d2", history_rows=None)
-    columns_by_name = {col.name: col for col in _patient_spec().columns}
-    with pytest.raises(CorruptError, match="history"):
-        _impact(
-            state,
-            "prop__doctor_id",
-            columns_by_name["prop__doctor_id"],
-            _patient_spec(),
-        )
+    assert not _c6_fails(state)
 
 
 # ---------------------------------------------------------------------------
@@ -923,7 +876,7 @@ def test_units_affected_equals_units_selected_equals_len_defects() -> None:
     outcome = _apply(
         state, "membership__patient__visits", ["member__doctor__id"], count=1
     )
-    assert outcome.units_selected == outcome.units_affected == len(outcome.defects)
+    assert outcome.units_selected == outcome.units_affected == len(outcome.drafts)
 
 
 def test_rerun_with_same_seed_is_identical() -> None:
@@ -946,7 +899,7 @@ def test_rerun_with_same_seed_is_identical() -> None:
     outcome_b = _apply(
         state_b, "membership__patient__visits", ["member__doctor__id"], count=2, seed=9
     )
-    assert outcome_a.defects == outcome_b.defects
+    assert outcome_a.drafts == outcome_b.drafts
     assert state_a.tables["membership__patient__visits"].data.equals(
         state_b.tables["membership__patient__visits"].data
     )
@@ -994,7 +947,7 @@ def test_correlated_placement_weights_the_draw() -> None:
         state, op, "rule#0", _FixedRandomValues([0.5, 0.5]), _FORK_PATH, _sidecar()
     )
     assert outcome.units_selected == 1
-    row_keys = dict(outcome.defects[0].location.row.keys)
+    row_keys = dict(outcome.drafts[0].location.row.keys)
     assert row_keys["record_id"] == "p2"
     mutated = state.tables["records__patient"].data
     doctor_ids = dict(
@@ -1030,7 +983,7 @@ def test_where_narrows_the_population() -> None:
         state, op, "rule#0", random.Random(1), _FORK_PATH, _sidecar()
     )
     assert outcome.units_selected == 1
-    row_keys = dict(outcome.defects[0].location.row.keys)
+    row_keys = dict(outcome.drafts[0].location.row.keys)
     assert row_keys["record_id"] == "p1"
     mutated = state.tables["membership__patient__visits"].data
     ids = dict(
@@ -1055,7 +1008,7 @@ def test_membership_locator_is_cell_kind_row_ref_category_membership_excludes_me
     outcome = _apply(
         state, "membership__patient__visits", ["member__doctor__id"], count=1
     )
-    defect = outcome.defects[0]
+    defect = outcome.drafts[0]
     assert defect.defect_class == "mispointed_reference"
     assert defect.location.kind == "cell"
     assert defect.location.table == "membership__patient__visits"
@@ -1095,13 +1048,13 @@ def test_constrained_empty_pool_filters_unit_noop() -> None:
     )
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
-def test_constrained_membership_mispoint_declares_point_in_time_class_and_beyond_c1_c12() -> (
+def test_constrained_membership_mispoint_declares_point_in_time_class_and_none() -> (
     None
 ):
-    """A constrained membership mis-point still declares `beyond-c1-c12`
+    """A constrained membership mis-point still resolves to `none`
     (impact unchanged by the constraint), but the defect class flips."""
     membership = working_table(
         _membership_spec(), [_membership_row("p1", id_="d1", joined_sim_time=5)]
@@ -1124,9 +1077,9 @@ def test_constrained_membership_mispoint_declares_point_in_time_class_and_beyond
         state, op, "rule#0", random.Random(1), _FORK_PATH, _sidecar()
     )
     assert outcome.units_affected == 1
-    defect = outcome.defects[0]
+    defect = outcome.drafts[0]
     assert defect.defect_class == "point_in_time_dangling_reference"
-    assert defect.impact == ("beyond-c1-c12",)
+    assert _impacts(state, outcome) == [("none",)]
     rewritten = (
         state.tables["membership__patient__visits"]
         .data.column("member__doctor__id")[0]
@@ -1182,9 +1135,9 @@ def test_constrained_tracked_records_mispoint_declares_c6_on_actual_divergence()
         state, op, "rule#0", random.Random(1), _FORK_PATH, _sidecar()
     )
     assert outcome.units_affected == 1
-    defect = outcome.defects[0]
+    defect = outcome.drafts[0]
     assert defect.defect_class == "point_in_time_dangling_reference"
-    assert defect.impact == ("C6",)
+    assert _impacts(state, outcome) == [("C6",)]
 
 
 def test_constraint_does_not_change_slot_three_rng_order() -> None:
@@ -1262,7 +1215,7 @@ def test_rerun_with_mixed_constrained_and_unconstrained_operations_is_identical(
         outcome_b = _HANDLER.apply(
             state, op_constrained, "rule#1", random.Random(7), _FORK_PATH, _sidecar()
         )
-        return state, (outcome_a.defects, outcome_b.defects)
+        return state, (outcome_a.drafts, outcome_b.drafts)
 
     state_a, defects_a = _run()
     state_b, defects_b = _run()

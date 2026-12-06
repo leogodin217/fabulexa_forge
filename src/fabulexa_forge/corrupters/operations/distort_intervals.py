@@ -6,10 +6,10 @@ within-timeline adjacency (`member_timelines`), and the three modes' unit
 populations (`interval_units`); and
 `DistortIntervalsCorrupter`, the handler that pools those units across the
 resolved membership tables, draws a sample, and rewrites the drawn units'
-timing cells. See `docs/architecture/corrupters.md` § Member timelines and
-adjacency, § distort_intervals: modes, populations, and rewrites, § What each
-operation breaks, and the impact it declares, § Placement: weights over units
-(normative).
+timing cells, one draft per rewritten unit carrying a `CellAct` per timing
+cell it wrote. See `docs/architecture/corrupters.md` § Member timelines and
+adjacency, § distort_intervals: modes, populations, and rewrites, § Placement:
+weights over units (normative).
 """
 
 from __future__ import annotations
@@ -19,8 +19,13 @@ from typing import TYPE_CHECKING, NamedTuple
 import pyarrow as pa
 
 from fabulexa_forge.config.models import DistortIntervals
-from fabulexa_forge.corrupters.manifest import DefectRecord
-from fabulexa_forge.corrupters.operations._impact import (
+from fabulexa_forge.corrupters._shapes import with_ordinal_column
+from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
+from fabulexa_forge.corrupters.operations._acts import (
+    write_back_cells,
+    written_cell_acts,
+)
+from fabulexa_forge.corrupters.operations._units import (
     PooledRows,
     TablePopulation,
     branch_slice_at,
@@ -29,11 +34,8 @@ from fabulexa_forge.corrupters.operations._impact import (
     resolve_pooled_populations,
     row_dict,
     row_locator,
-    with_ordinal_column,
-    write_back_written_cells,
 )
 from fabulexa_forge.corrupters.selection import resolve_target_tables
-from fabulexa_forge.corrupters.state import OperationOutcome
 from fabulexa_forge.errors import CorruptError
 
 if TYPE_CHECKING:
@@ -236,14 +238,6 @@ _DEFECT_CLASSES: dict[str, str] = {
     "left_before_join": "inverted_interval",
 }
 
-_IMPACTS: dict[str, tuple[str, ...]] = {
-    "overlap": ("beyond-c1-c12",),
-    "gap": ("beyond-c1-c12",),
-    "left_before_join": ("C10",),
-}
-"""Each mode's unconditional declared impact -- closed by construction, per
-DD § Defects, locators, and impact."""
-
 
 class _Mutation(NamedTuple):
     """One performed timing rewrite: the pooled table it belongs to, its
@@ -361,31 +355,17 @@ def _written_cells(
     return written
 
 
-def _build_defect(
-    mutation: _Mutation,
-    mode: str,
-    table_name: str,
-    spec: "TableSpec",
-    rule: str,
-) -> DefectRecord:
-    """One DefectRecord for a counted mutation -- `left_before_join` at row
-    granularity (carrying the post-corruption `joined_sim_time`), `overlap` /
-    `gap` at cell granularity on `left_sim_time` (DD § Defects, locators, and
+def _location(
+    mutation: _Mutation, mode: str, table_name: str, spec: "TableSpec"
+) -> "RowLocator | CellLocator":
+    """A counted mutation's locator -- `left_before_join` at row granularity
+    (carrying the post-corruption `joined_sim_time`), `overlap` / `gap` at
+    cell granularity on `left_sim_time` (DD § Defects, locators, and
     impact)."""
-    location: RowLocator | CellLocator
     if mode == "left_before_join":
-        location = row_locator(table_name, "membership", spec, mutation.post_row)
-    else:
-        location = cell_locator(
-            table_name, "membership", spec, mutation.post_row, "left_sim_time"
-        )
-    return DefectRecord.model_validate(
-        {
-            "class": _DEFECT_CLASSES[mode],
-            "rule": rule,
-            "impact": _IMPACTS[mode],
-            "location": location,
-        }
+        return row_locator(table_name, "membership", spec, mutation.post_row)
+    return cell_locator(
+        table_name, "membership", spec, mutation.post_row, "left_sim_time"
     )
 
 
@@ -402,7 +382,7 @@ class DistortIntervalsCorrupter:
         rng: "random.Random",
         fork_path: str,
         sidecar: "Sidecar",
-    ) -> OperationOutcome:
+    ) -> AppliedOperation:
         """Apply one distort_intervals operation to the working set, in place.
 
         Resolves member timelines and the mode's unit population over the
@@ -411,19 +391,19 @@ class DistortIntervalsCorrupter:
         order, draws from `rng` (placement setup then unit draw; the mode
         step draws nothing), rewrites the drawn units' timing cells as one
         simultaneous set resolved against the operation-start state, and
-        returns the outcome with one DefectRecord per counted unit
+        returns the applied operation with one DefectDraft per counted unit
         (`overlapping_interval` / `interval_gap` → cell locator on
-        `left_sim_time`, impact `beyond-c1-c12`; `inverted_interval` → row
-        locator, post-corruption coordinate, impact `C10`).
+        `left_sim_time`; `inverted_interval` → row locator, post-corruption
+        coordinate), carrying a CellAct per timing cell the unit's rewrite
+        wrote.
 
         See also `docs/architecture/corrupters.md` § distort_intervals: modes,
-        populations, and rewrites, § What each operation breaks, and the
-        impact it declares, § Placement: weights over units.
+        populations, and rewrites, § Placement: weights over units.
 
         Args:
             state: The shared working set; the touched entries are replaced.
             operation: The `DistortIntervals` config model.
-            rule: The label stamped on each emitted DefectRecord.
+            rule: The label stamped on each DefectDraft.
             rng: The operation's deterministic RNG sub-stream.
             fork_path: The sole branch's fork_path.
             sidecar: The source sidecar -- `slice_at` (the open-interval
@@ -431,8 +411,9 @@ class DistortIntervalsCorrupter:
                 schema is read from `WorkingTable.spec`.
 
         Returns:
-            The outcome: units selected vs affected (the no-mutation rule may
-            drop `overlap` units), plus the declared DefectRecords.
+            The applied operation: units selected vs affected (the
+            no-mutation rule may drop `overlap` units), one draft per counted
+            unit, and the operation-start content of every written table.
 
         Raises:
             CorruptError: A resolved working table lacks a structural
@@ -463,12 +444,13 @@ class DistortIntervalsCorrupter:
         )
         units_selected = len(drawn)
         if not drawn:
-            return OperationOutcome(
+            return AppliedOperation(
                 kind="distort_intervals",
                 tables=tuple(table_names),
                 units_selected=0,
                 units_affected=0,
-                defects=(),
+                drafts=(),
+                before={},
             )
 
         mutations: list[_Mutation] = []
@@ -488,35 +470,45 @@ class DistortIntervalsCorrupter:
                 mutations.append(mutation)
 
         if not mutations:
-            return OperationOutcome(
+            return AppliedOperation(
                 kind="distort_intervals",
                 tables=tuple(table_names),
                 units_selected=units_selected,
                 units_affected=0,
-                defects=(),
+                drafts=(),
+                before={},
             )
 
-        write_back_written_cells(
-            state,
-            unit_populations,
-            _written_cells(operation.mode, len(unit_populations), mutations),
+        written_by_table = _written_cells(
+            operation.mode, len(unit_populations), mutations
         )
+        before = write_back_cells(state, unit_populations, written_by_table)
 
-        defects = tuple(
-            _build_defect(
-                mutation,
-                operation.mode,
-                populations[mutation.table_idx].table_name,
-                populations[mutation.table_idx].working_table.spec,
-                rule,
+        drafts = tuple(
+            DefectDraft(
+                defect_class=_DEFECT_CLASSES[operation.mode],
+                rule=rule,
+                location=_location(
+                    mutation,
+                    operation.mode,
+                    populations[mutation.table_idx].table_name,
+                    populations[mutation.table_idx].working_table.spec,
+                ),
+                acts=written_cell_acts(
+                    unit_populations[mutation.table_idx],
+                    written_by_table[mutation.table_idx],
+                    mutation.row_pos,
+                    _TOUCHED_COLUMNS[operation.mode],
+                ),
             )
             for mutation in mutations
         )
 
-        return OperationOutcome(
+        return AppliedOperation(
             kind="distort_intervals",
             tables=tuple(table_names),
             units_selected=units_selected,
             units_affected=len(mutations),
-            defects=defects,
+            drafts=drafts,
+            before=before,
         )

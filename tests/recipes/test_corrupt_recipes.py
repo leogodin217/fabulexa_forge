@@ -13,11 +13,11 @@ Four gates:
 3. corpus guard   : corpus is non-empty; every folder contains exactly the two
                     expected files.
 4. set equality   : validate's failing-check set, scoped to the manifest's
-                    C1-C13 + C16 impact vocabulary, == manifest impact union minus
-                    'beyond-c1-c12' -- the recipes are curated so every declared
+                    C1-C13 + C16-C20 impact vocabulary, == manifest impact union minus
+                    the sentinels ('contract-only', 'none') -- the recipes are curated so every declared
                     code fires (no heals, no skip-guard cases). Containment alone
                     is asserted more broadly in tests/corrupters/test_agreement.py.
-                    The C1-C13 + C16 scoping keeps a sentinel-labeled C14 break
+                    The C1-C13 + C16-C20 scoping keeps a sentinel-labeled C14 break
                     accurate, not false: C14 (a sidecar-only sub-type check) is outside the
                     manifest's ImpactCode vocabulary entirely, and no corrupter can
                     break it.
@@ -37,6 +37,7 @@ from fabulexa_forge.reader import conformance
 from fabulexa_forge.reader.emit import open_emit
 
 from ._harness import (
+    IMPACT_SENTINELS,
     RecipeFolder,
     assert_corrupt_output,
     discover_recipes,
@@ -143,8 +144,8 @@ def test_corrupt_recipe_folder_well_formed(recipe: RecipeFolder) -> None:
 def test_corrupt_recipe_agreement_set_equality(
     recipe: RecipeFolder, corrupt_recipe_emit_dir: Path, tmp_path: Path
 ) -> None:
-    """validate's C1-C12-scoped failing-check set == manifest impact union minus
-    'beyond-c1-c12'.
+    """validate's vocabulary-scoped failing-check set == manifest impact union minus
+    the sentinels.
 
     Curated recipes avoid heals and skip-guard cases, so containment tightens to
     strict set equality here.
@@ -163,6 +164,6 @@ def test_corrupt_recipe_agreement_set_equality(
         code
         for defect in manifest["defects"]
         for code in defect["impact"]
-        if code != "beyond-c1-c12"
+        if code not in IMPACT_SENTINELS
     }
     assert failing == impact_union

@@ -49,7 +49,11 @@ from fabulexa_forge.corrupters.impact.touched import (
     written_specs,
 )
 from fabulexa_forge.reader.conformance import (
+    _PS_ENGINE_RUN_COLUMN,
+    _PS_LIFECYCLE_ENGINE_KINDS,
     _PS_PARENT_LINK,
+    _PS_ROLE_COLLECTIONS,
+    _PS_ROLE_RUN_COLUMN,
     _normalize_type,
     _records_by_kind,
 )
@@ -87,6 +91,10 @@ _ENGINE_COLUMN_CONTRACT: dict[str, tuple[str, bool]] = {
 """§ Engine-written columns: each capacity and booking-supply column's type
 and whether its emitted values are never NULL."""
 
+_RUN_KINDS = frozenset(kind for kind, _ in _PS_LIFECYCLE_ENGINE_KINDS)
+"""The engine kinds whose `prop__run` names a lifecycle run (C18's run
+cast)."""
+
 _INDEX_COLUMNS = frozenset({"fork_path", "record_index", "created_sim_time"})
 """The records cells R5 reads: the index sequence and the creation order it
 follows."""
@@ -95,17 +103,36 @@ _IDENTITY_KEYS = ("fork_path", "record_id")
 """A records identity's key within its table (R4's group)."""
 
 
-def engine_column_contract(column: "ColumnSpec") -> tuple[str, bool] | None:
+def engine_column_contract(
+    table: "TableSpec", column: "ColumnSpec"
+) -> tuple[str, bool] | None:
     """The contract type of an engine-written column and whether its values
     are never NULL (§ Engine-written columns).
 
+    A roles binding's `elem__run` and an `engine__decision` or
+    `engine__waiter` row's `prop__run` carry no `engine_written` tag; each
+    holds a `run__<L>` value (§ Lifecycle columns), so it takes that
+    column's type. Its values are C18's to hold, so no never-NULL contract.
+
     Args:
-        column: A column entry.
+        table: The column's table entry.
+        column: A column entry of `table`.
 
     Returns:
         `(type, never NULL)`, or None for a column the table does not cover
-        (no `engine_written`, or a renamed capacity or booking column).
+        (an author column, or a renamed capacity or booking column).
     """
+    run_type = _ENGINE_TAG_CONTRACT["lifecycle_run"][0]
+    if (
+        table.category == "membership"
+        and table.property in _PS_ROLE_COLLECTIONS
+        and column.name == _PS_ROLE_RUN_COLUMN
+    ) or (
+        table.category == "records"
+        and table.record_kind in _RUN_KINDS
+        and column.name == _PS_ENGINE_RUN_COLUMN
+    ):
+        return run_type, False
     tag = column.engine_written
     if tag is None:
         return None
@@ -123,6 +150,8 @@ def _series_drafts(scope: "ResolutionScope") -> frozenset[int]:
     past `slice_at`, after the operation."""
     reach = series_reach(scope)
     reach = reach.filter(pa.array(column_is(reach, "reach", REACH_HISTORY)))
+    if reach.num_rows == 0 or HISTORY_TABLE not in scope.state.tables:
+        return frozenset()
     touches = [
         (draft, tuple(key))
         for draft, *key in zip(
@@ -206,7 +235,7 @@ def cell_clauses(spec: "TableSpec") -> tuple[RowClause, ...]:
     clauses: list[RowClause] = []
     for column in spec.columns:
         cell = quoted(column.name)
-        contract = engine_column_contract(column)
+        contract = engine_column_contract(spec, column)
         terms: list[str] = []
         params: list[object] = []
         if column.required is True or (contract is not None and contract[1]):
@@ -281,7 +310,7 @@ def _retype_drafts(scope: "ResolutionScope") -> frozenset[int]:
             continue
         spec = scope.state.tables[act.table].spec
         (column,) = (c for c in spec.columns if c.name == act.column_after)
-        contract = engine_column_contract(column)
+        contract = engine_column_contract(spec, column)
         if contract is not None and _normalize_type(column.type) != contract[0]:
             declaring.add(draft)
     return frozenset(declaring)

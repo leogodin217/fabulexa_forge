@@ -2,7 +2,8 @@
 
 Guards single-branch, enforces the conformant-source precondition, checks the
 emit-dependent business rules, materializes the working set, threads the
-operations over it with per-operation seeded RNG sub-streams, hands the result
+operations over it with per-operation seeded RNG sub-streams, resolves each
+operation's impact from its drafts, hands the result
 to the base-emit writer, and assembles + writes the defect manifest. See
 `docs/architecture/corrupters.md` § Operations apply in order over a shared working
 set, § Determinism, canonical ordering, and the config fingerprint.
@@ -16,16 +17,23 @@ from typing import TYPE_CHECKING
 
 from fabulexa_forge import __version__
 from fabulexa_forge._sql import quote_identifier
+from fabulexa_forge.corrupters._shapes import row_category_for_table
 from fabulexa_forge.corrupters.base_writer import write_base_emit
 from fabulexa_forge.corrupters.fingerprint import fingerprint_config
+from fabulexa_forge.corrupters.impact.drafts import ResolutionScope
+from fabulexa_forge.corrupters.impact.resolve import resolve_impacts
 from fabulexa_forge.corrupters.manifest import DefectSource
 from fabulexa_forge.corrupters.manifest_build import (
     build_defect_manifest,
     write_defect_manifest,
 )
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
-from fabulexa_forge.corrupters.operations._impact import row_category_for_table
-from fabulexa_forge.corrupters.state import CorruptReport, CorruptState, WorkingTable
+from fabulexa_forge.corrupters.state import (
+    CorruptReport,
+    CorruptState,
+    OperationOutcome,
+    WorkingTable,
+)
 from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.errors import CorruptValidationError
@@ -37,7 +45,6 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import CorruptConfig, CorruptOperation
     from fabulexa_forge.corrupters.manifest import DefectRecord
-    from fabulexa_forge.corrupters.state import OperationOutcome
     from fabulexa_forge.reader.emit import Emit
 
 
@@ -181,15 +188,19 @@ def corrupt_emit(
     the agreement invariant's precondition), runs the emit-dependent business rules,
     materializes every source table into a CorruptState, threads the operations in
     list order (each with its own seeded RNG sub-stream and resolved `rule` label),
-    hands the result to write_base_emit, closes the working set's connection
-    (on failure too), then collects every operation's declared
-    DefectRecords, computes the manifest provenance (source sidecar SHA-256 +
-    base_format_version, the config fingerprint via fingerprint_config, and the code
-    version), calls build_defect_manifest with the source sidecar's table registry
-    (each name with its RowRef category), and writes defects.json beside run.duckdb
-    + base.json via write_defect_manifest. Every corrupt run writes the manifest. The
-    output is a structurally-conformant (C1-C5, C8) base emit that intentionally
-    fails the semantic checks its operations targeted.
+    resolves each applied operation's drafts into DefectRecords through
+    resolve_impacts (over a ResolutionScope of the operation's replaced
+    tables, the working state, the source sidecar, fork_path and the branch's
+    slice_at) and builds its OperationOutcome, hands the result to
+    write_base_emit, closes the working set's connection (on failure too),
+    then collects every operation's resolved DefectRecords, computes the
+    manifest provenance (source sidecar SHA-256 + base_format_version, the
+    config fingerprint via fingerprint_config, and the code version), calls
+    build_defect_manifest with the source sidecar's table registry (each name
+    with its RowRef category), and writes defects.json beside run.duckdb +
+    base.json via write_defect_manifest. Every corrupt run writes the
+    manifest. The output is a structurally-conformant (C1-C5, C8) base emit
+    that intentionally fails the semantic checks its operations targeted.
 
     out_dir is created if absent; if it already holds a run.duckdb or base.json the
     run refuses rather than overwrite (a corrupt run never clobbers an existing emit,
@@ -228,6 +239,7 @@ def corrupt_emit(
     import duckdb
 
     fork_path = require_single_branch(emit.sidecar)
+    slice_at = emit.sidecar.branches()[0].slice_at
     _check_source_conformant(emit)
     validate_corrupt_config(config, emit.sidecar)
     _check_out_dir_available(out_dir)
@@ -241,11 +253,29 @@ def corrupt_emit(
             rule = _resolve_rule(operation, index)
             rng = _operation_rng(config.seed, index)
             handler = CORRUPTER_REGISTRY[operation.kind]
-            outcome = handler.apply(
+            applied = handler.apply(
                 state, operation, rule, rng, fork_path, emit.sidecar
             )
-            outcomes.append(outcome)
-            records.extend(outcome.defects)
+            defects = resolve_impacts(
+                ResolutionScope(
+                    before=applied.before,
+                    state=state,
+                    drafts=applied.drafts,
+                    sidecar=emit.sidecar,
+                    fork_path=fork_path,
+                    slice_at=slice_at,
+                )
+            )
+            outcomes.append(
+                OperationOutcome(
+                    kind=applied.kind,
+                    tables=applied.tables,
+                    units_selected=applied.units_selected,
+                    units_affected=applied.units_affected,
+                    defects=defects,
+                )
+            )
+            records.extend(defects)
 
         _check_not_totally_erased(state)
         write_base_emit(state, emit.sidecar.raw, out_dir)

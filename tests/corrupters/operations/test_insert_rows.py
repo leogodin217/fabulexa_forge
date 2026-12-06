@@ -6,6 +6,7 @@ import random
 from collections.abc import Sequence
 
 from fabulexa_forge.config.models import Amount, DeleteRows, InsertRows, Target
+from fabulexa_forge.corrupters.impact.drafts import RowAddedAct
 from fabulexa_forge.corrupters.operations._mutations import swap_adjacent
 from fabulexa_forge.corrupters.operations.dangle_reference import DANGLING_ID_PREFIX
 from fabulexa_forge.corrupters.operations.delete_rows import DeleteRowsCorrupter
@@ -636,7 +637,7 @@ def test_amount_zero_donor_population_is_a_data_dependent_no_op() -> None:
     )
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
     assert state.tables["records__doctor"].data.num_rows == 0
 
 
@@ -755,18 +756,22 @@ def test_phantom_ref_index_cell_clones_donor_verbatim() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_defect_class_beyond_c1_c12_and_post_corruption_locator() -> None:
+def test_defect_class_acts_and_post_corruption_locator() -> None:
     state = _state(doctors=[_doctor_row("d1")])
     sc = _sidecar()
     outcome = _apply(
         state, _op("records__doctor", Amount(count=1)), sc, random.Random(1)
     )
-    assert outcome.units_selected == outcome.units_affected == len(outcome.defects) == 1
-    defect = outcome.defects[0]
-    assert defect.defect_class == "phantom_row"
-    assert defect.impact == ("beyond-c1-c12",)
-    assert defect.location.table == "records__doctor"
-    keys = dict(defect.location.row.keys)
+    assert outcome.units_selected == outcome.units_affected == len(outcome.drafts) == 1
+    draft = outcome.drafts[0]
+    assert draft.defect_class == "phantom_row"
+    (act,) = draft.acts
+    assert isinstance(act, RowAddedAct)
+    assert act.table == "records__doctor"
+    assert set(act.transformed) == {"record_id", "record_index"}
+    assert act.row["record_id"] != "d1"
+    assert draft.location.table == "records__doctor"
+    keys = dict(draft.location.row.keys)
     assert keys["record_id"] != "d1"  # the fresh phantom id, not the donor's
 
 

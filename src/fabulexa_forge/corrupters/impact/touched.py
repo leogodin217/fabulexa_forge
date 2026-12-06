@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, TypeVar
 import numpy as np
 import pyarrow as pa
 
+from fabulexa_forge.corrupters._shapes import row_category_for_table
 from fabulexa_forge.corrupters.impact.drafts import (
     CellAct,
     ColumnAct,
@@ -28,7 +29,6 @@ from fabulexa_forge.corrupters.impact.drafts import (
 )
 from fabulexa_forge.corrupters.manifest import ROW_REF_KEYS
 from fabulexa_forge.corrupters.mirrors import record_series
-from fabulexa_forge.corrupters.operations._impact import row_category_for_table
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 
 if TYPE_CHECKING:

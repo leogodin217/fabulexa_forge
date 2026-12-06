@@ -10,6 +10,11 @@ from fabulexa_forge.config.models import (
     DangleReference,
     Target,
 )
+from fabulexa_forge.corrupters.impact.drafts import (
+    AppliedOperation,
+    ResolutionScope,
+)
+from fabulexa_forge.corrupters.impact.resolve import resolve_impacts
 from fabulexa_forge.corrupters.operations.dangle_reference import (
     DANGLING_ID_PREFIX,
     DangleReferenceCorrupter,
@@ -26,6 +31,7 @@ from .._helpers import (
 )
 
 _FORK_PATH = "trunk"
+_SLICE_AT = 1_000
 _HANDLER = DangleReferenceCorrupter()
 
 
@@ -61,6 +67,7 @@ def _doctor_spec() -> object:
         (
             column_spec("fork_path", "VARCHAR"),
             column_spec("record_id", "VARCHAR"),
+            column_spec("record_index", "BIGINT"),
         ),
         record_kind="doctor",
     )
@@ -99,12 +106,14 @@ def _history_spec() -> object:
 
 
 def _sidecar() -> Sidecar:
-    return sidecar((_patient_spec(), _doctor_spec(), _membership_spec()))
+    return sidecar(
+        (_patient_spec(), _doctor_spec(), _membership_spec(), _history_spec())
+    )
 
 
 def _apply(
     state: CorruptState, table: str, columns: list[str], count: int, seed: int = 1
-) -> object:
+) -> AppliedOperation:
     op = DangleReference(
         kind="dangle_reference",
         target=Target(table=table, columns=columns),
@@ -113,6 +122,19 @@ def _apply(
     return _HANDLER.apply(
         state, op, "rule#0", random.Random(seed), _FORK_PATH, _sidecar()
     )
+
+
+def _impacts(state: CorruptState, applied: AppliedOperation) -> list[tuple[str, ...]]:
+    """Each draft's resolved impact, in draft order."""
+    scope = ResolutionScope(
+        before=applied.before,
+        state=state,
+        drafts=applied.drafts,
+        sidecar=_sidecar(),
+        fork_path=_FORK_PATH,
+        slice_at=_SLICE_AT,
+    )
+    return [tuple(record.impact) for record in resolve_impacts(scope)]
 
 
 # ---------------------------------------------------------------------------
@@ -134,10 +156,16 @@ def _membership_state(pre_existing_sentinel: bool = False) -> CorruptState:
             }
         ],
     )
-    doctor_rows = [{"fork_path": _FORK_PATH, "record_id": "d1"}]
+    doctor_rows: list[dict[str, object]] = [
+        {"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}
+    ]
     if pre_existing_sentinel:
         doctor_rows.append(
-            {"fork_path": _FORK_PATH, "record_id": f"{DANGLING_ID_PREFIX}0"}
+            {
+                "fork_path": _FORK_PATH,
+                "record_id": f"{DANGLING_ID_PREFIX}0",
+                "record_index": 1,
+            }
         )
     doctors = working_table(_doctor_spec(), doctor_rows)
     return CorruptState(
@@ -155,9 +183,9 @@ def test_membership_id_dangled_declares_c10_with_sentinel() -> None:
     )
     assert outcome.units_selected == 1
     assert outcome.units_affected == 1
-    defect = outcome.defects[0]
-    assert defect.defect_class == "dangling_reference"
-    assert defect.impact == ("C10",)
+    draft = outcome.drafts[0]
+    assert draft.defect_class == "dangling_reference"
+    assert _impacts(state, outcome) == [("C10",)]
     mutated = state.tables["membership__patient__visits"].data
     assert mutated.column("member__doctor__id").to_pylist() == [
         f"{DANGLING_ID_PREFIX}0"
@@ -194,7 +222,8 @@ def test_null_id_row_excluded_from_population() -> None:
         ],
     )
     doctors = working_table(
-        _doctor_spec(), [{"fork_path": _FORK_PATH, "record_id": "d1"}]
+        _doctor_spec(),
+        [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
     state = CorruptState(
         tables={
@@ -207,7 +236,7 @@ def test_null_id_row_excluded_from_population() -> None:
     )
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_null_partner_kind_excludes_row_from_population() -> None:
@@ -225,7 +254,8 @@ def test_null_partner_kind_excludes_row_from_population() -> None:
         ],
     )
     doctors = working_table(
-        _doctor_spec(), [{"fork_path": _FORK_PATH, "record_id": "d1"}]
+        _doctor_spec(),
+        [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
     state = CorruptState(
         tables={
@@ -237,7 +267,7 @@ def test_null_partner_kind_excludes_row_from_population() -> None:
         state, "membership__patient__visits", ["member__doctor__id"], count=1
     )
     assert outcome.units_selected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_absent_target_records_table_excludes_row_all_excluded_is_noop() -> None:
@@ -260,7 +290,7 @@ def test_absent_target_records_table_excludes_row_all_excluded_is_noop() -> None
     )
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_units_selected_equals_units_affected() -> None:
@@ -272,7 +302,7 @@ def test_units_selected_equals_units_affected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Records prop__ reference: C6 vs beyond-c1-c12
+# Records prop__ reference: C6 + C17 vs C17
 # ---------------------------------------------------------------------------
 
 
@@ -290,7 +320,8 @@ def _patient_state_with_history(history_rows: list[dict[str, object]]) -> Corrup
         ],
     )
     doctors = working_table(
-        _doctor_spec(), [{"fork_path": _FORK_PATH, "record_id": "d1"}]
+        _doctor_spec(),
+        [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
     history = working_table(_history_spec(), history_rows)
     return CorruptState(
@@ -302,7 +333,7 @@ def _patient_state_with_history(history_rows: list[dict[str, object]]) -> Corrup
     )
 
 
-def test_tracked_prop_reference_with_series_declares_c6() -> None:
+def test_tracked_prop_reference_with_series_declares_c6_and_c17() -> None:
     state = _patient_state_with_history(
         [
             {
@@ -316,13 +347,13 @@ def test_tracked_prop_reference_with_series_declares_c6() -> None:
         ]
     )
     outcome = _apply(state, "records__patient", ["prop__doctor_id"], count=1)
-    assert outcome.defects[0].impact == ("C6",)
+    assert _impacts(state, outcome) == [("C6", "C17")]
 
 
-def test_untracked_prop_reference_declares_beyond_c1_c12() -> None:
+def test_untracked_prop_reference_declares_c17() -> None:
     state = _patient_state_with_history([])
     outcome = _apply(state, "records__patient", ["prop__untracked_doctor_id"], count=1)
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _impacts(state, outcome) == [("C17",)]
 
 
 # ---------------------------------------------------------------------------
@@ -335,8 +366,8 @@ def test_records_reference_prop_cell_codangles_ref_index_sibling() -> None:
     state = _patient_state_with_history([])
     outcome = _apply(state, "records__patient", ["prop__doctor_id"], count=1)
     assert outcome.units_affected == 1
-    assert len(outcome.defects) == 1
-    assert outcome.defects[0].location.column == "prop__doctor_id"
+    assert len(outcome.drafts) == 1
+    assert outcome.drafts[0].location.column == "prop__doctor_id"
     mutated = state.tables["records__patient"].data
     assert mutated.column("prop__doctor_id").to_pylist() == [f"{DANGLING_ID_PREFIX}0"]
     assert mutated.column("ref_index__doctor_id").to_pylist() == [-1]
@@ -363,7 +394,8 @@ def test_codangle_pair_shares_the_same_suffix_across_rows_of_the_same_kind() -> 
         ],
     )
     doctors = working_table(
-        _doctor_spec(), [{"fork_path": _FORK_PATH, "record_id": "d1"}]
+        _doctor_spec(),
+        [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
     history = working_table(_history_spec(), [])
     state = CorruptState(
@@ -425,7 +457,8 @@ def test_mixed_kind_rows_dangle_against_different_records_tables() -> None:
         ],
     )
     doctors = working_table(
-        _doctor_spec(), [{"fork_path": _FORK_PATH, "record_id": "d1"}]
+        _doctor_spec(),
+        [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
     nurse_spec = table_spec(
         "records__nurse",
@@ -476,7 +509,7 @@ def test_rerun_with_same_seed_is_identical() -> None:
     outcome_b = _apply(
         state_b, "membership__patient__visits", ["member__doctor__id"], count=1, seed=9
     )
-    assert outcome_a.defects == outcome_b.defects
+    assert outcome_a.drafts == outcome_b.drafts
     assert state_a.tables["membership__patient__visits"].data.equals(
         state_b.tables["membership__patient__visits"].data
     )
@@ -515,7 +548,8 @@ def test_pooled_dangle_over_two_tables_per_table_exclusions_still_apply() -> Non
         ],
     )
     doctors = working_table(
-        _doctor_spec(), [{"fork_path": _FORK_PATH, "record_id": "d1"}]
+        _doctor_spec(),
+        [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
     state = CorruptState(
         tables={
@@ -544,7 +578,7 @@ def test_pooled_dangle_over_two_tables_per_table_exclusions_still_apply() -> Non
     # population; the other two eligible cells (one per table) are dangled.
     assert outcome.units_selected == 2
     assert outcome.units_affected == 2
-    by_table = {d.location.table for d in outcome.defects}
+    by_table = {d.location.table for d in outcome.drafts}
     assert by_table == {"membership__patient__visits", "records__patient"}
 
 
@@ -592,7 +626,8 @@ def test_clustered_temporal_dangled_rows_within_width_of_drawn_center() -> None:
         ],
     )
     doctors = working_table(
-        _doctor_spec(), [{"fork_path": _FORK_PATH, "record_id": "d1"}]
+        _doctor_spec(),
+        [{"fork_path": _FORK_PATH, "record_id": "d1", "record_index": 0}],
     )
     state = CorruptState(
         tables={
@@ -616,7 +651,7 @@ def test_clustered_temporal_dangled_rows_within_width_of_drawn_center() -> None:
     rng = FixedSampleRandom([10], seed=4)
     outcome = _HANDLER.apply(state, op, "rule#0", rng, _FORK_PATH, _sidecar())
     assert outcome.units_selected == 2
-    located = {d.location.row.keys for d in outcome.defects}
+    located = {d.location.row.keys for d in outcome.drafts}
     assert located == {
         (("fork_path", _FORK_PATH), ("record_id", "p1"), ("join_index", "0")),
         (("fork_path", _FORK_PATH), ("record_id", "p2"), ("join_index", "0")),

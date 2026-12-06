@@ -6,8 +6,8 @@ operations:
   # latest pre-slice value is the text "12" (history.value is always VARCHAR).
   # Casting the column to DOUBLE re-encodes the stored 12 as 12.0, whose
   # to_csv_text round-trip is "12.0" -- it no longer matches the series'
-  # anchor text "12", so the retype genuinely trips C6 (not just a
-  # beyond-c1-c12 sentinel from an unrelated/non-tracked column -- every
+  # anchor text "12", so the retype genuinely trips C6 (not a `none` from an
+  # unrelated/non-tracked column, whose stored values stay legal -- every
   # eligible reference column, e.g. prop__doctor_id, is ineligible for
   # schema_drift in the first place per DriftColumnsNonStructural).
   #

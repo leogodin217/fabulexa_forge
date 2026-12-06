@@ -3,13 +3,14 @@ reference cells -- rewrite each selected cell's id to a wrong-but-real donor
 drawn from the same target table, so the cell keeps resolving (green RI) while
 pointing at the wrong row.
 
-See `docs/architecture/corrupters.md` § What each operation breaks, and the
-impact it declares (`mispoint_reference`: its four filters, donor pool, draw and
-impact), § Reference pairs: one edge, two encodings for the population
-filters, donor-pool resolution, RNG discipline, and impact rule this handler
-implements. Structurally a
+See `docs/architecture/corrupters.md` § What each operation breaks
+(`mispoint_reference`: its four filters, donor pool and draw), § Reference
+pairs: one edge, two encodings for the population filters, donor-pool
+resolution and RNG discipline this handler implements. Each mispointed cell is
+one defect whose draft carries a `CellAct` per cell it wrote (the id and its
+co-written `ref_index__` sibling); the engine resolves its impact. Structurally a
 `dangle_reference` sibling (filters 1-3 verbatim); the membership-id-column
-test the two share lives in `_impact.py` as `is_membership_id_column`.
+test the two share lives in `_units.py` as `is_membership_id_column`.
 `_resolve_target_kind_and_id` below is this module's own -- it pairs the
 target kind with the cell's current id, which `dangle_reference`'s
 `_resolve_target_kind` does not need.
@@ -27,16 +28,21 @@ import pyarrow as pa
 
 from fabulexa_forge._sql import render_typed_literal
 from fabulexa_forge.config.models import MispointReference
-from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.corrupters._shapes import (
+    row_category_for_table,
+    with_ordinal_column,
+)
+from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
 from fabulexa_forge.corrupters.mirrors import (
     latest_rows_by_record,
     record_series,
-    round_trip_failures,
     series_anchors,
-    series_key_set,
-    series_table,
 )
-from fabulexa_forge.corrupters.operations._impact import (
+from fabulexa_forge.corrupters.operations._acts import (
+    write_back_cells,
+    written_cell_acts,
+)
+from fabulexa_forge.corrupters.operations._units import (
     PooledCells,
     branch_slice_at,
     cell_locator,
@@ -47,17 +53,13 @@ from fabulexa_forge.corrupters.operations._impact import (
     property_name_for_prop_column,
     records_reference_sibling,
     resolve_pooled_populations,
-    row_category_for_table,
     row_dict,
-    with_ordinal_column,
-    write_back_written_cells,
 )
 from fabulexa_forge.corrupters.selection import (
     derive_row_weights,
     match_column_entries,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.state import OperationOutcome
 from fabulexa_forge.corrupters.validate import is_reference_column
 from fabulexa_forge.errors import CorruptError
 
@@ -66,11 +68,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
     from fabulexa_forge.config.models import CorruptOperation
-    from fabulexa_forge.corrupters.manifest import ImpactCode
-    from fabulexa_forge.corrupters.operations._impact import (
-        SeriesKey,
-        TablePopulation,
-    )
+    from fabulexa_forge.corrupters.operations._units import TablePopulation
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
@@ -467,41 +465,6 @@ def resolve_reference_write_anchor(
     return _row_sim_time(row, "last_mutation_sim_time")
 
 
-def mispoint_impact(
-    column: str,
-    col_spec: "ColumnSpec",
-    table_spec: "TableSpec",
-    round_trip_fails: bool,
-) -> tuple["ImpactCode", ...]:
-    """The impact rule for one mis-pointed reference cell.
-
-    A membership `member__<f>__id` declares ("beyond-c1-c12",) -- the donor
-    resolves by construction. A records `prop__` reference declares ("C6",)
-    iff the column is history_tracked, the table has a record_kind, and its
-    series' C6 round-trip fails on the post-write state (the
-    actual-divergence stance); ("beyond-c1-c12",) otherwise.
-
-    Args:
-        column: The reference column's current name.
-        col_spec: The column's current ColumnSpec.
-        table_spec: The referencing table's current working spec.
-        round_trip_fails: Whether the cell's series fails C6's round-trip on
-            the post-write state (`round_trip_failures`).
-
-    Returns:
-        The normalized impact tuple -- ("C6",) or ("beyond-c1-c12",).
-    """
-    if is_membership_id_column(column):
-        return ("beyond-c1-c12",)
-    if (
-        col_spec.history_tracked
-        and table_spec.record_kind is not None
-        and round_trip_fails
-    ):
-        return ("C6",)
-    return ("beyond-c1-c12",)
-
-
 class _EligibleCell(NamedTuple):
     """One eligible cell unit: its pool position, its target kind, its
     current stored id and its donor-creation bound (None unconstrained)."""
@@ -618,15 +581,15 @@ def _draw_donors(
     return mispoints
 
 
-def _write_mispoints(
+def _mispoint_writes(
     state: "CorruptState",
     populations: "Sequence[TablePopulation]",
     mispoints: "Sequence[_Mispoint]",
-) -> None:
-    """Write each mispoint's donor -- and, for a records reference, its
-    sibling `ref_index__` cell the donor's `record_index` (one
-    `donor_record_indices` statement per target kind) -- back into
-    `state.tables`."""
+) -> list[dict[tuple[int, str], object]]:
+    """Each population's `{(row_pos, column): value}` writes: each mispoint's
+    donor and, for a records reference, its sibling `ref_index__` cell the
+    donor's `record_index` (one `donor_record_indices` statement per target
+    kind), read from the operation-start state."""
     donors_by_kind: dict[str, set[str]] = {}
     written_by_table: list[dict[tuple[int, str], object]] = [{} for _ in populations]
     for mispoint in mispoints:
@@ -645,7 +608,7 @@ def _write_mispoints(
             written_by_table[mispoint.table_idx][(mispoint.row_pos, sibling)] = (
                 record_indices[mispoint.target_kind][mispoint.donor]
             )
-    write_back_written_cells(state, populations, written_by_table)
+    return written_by_table
 
 
 def _column_spec(
@@ -665,53 +628,6 @@ def _sibling(
     )
 
 
-def _tracked_series(
-    populations: "Sequence[TablePopulation]", mispoint: _Mispoint
-) -> "SeriesKey | None":
-    """The mispointed cell's `(kind, property, record_id)` series when its
-    column `is_tracked_reference`, else None."""
-    population = populations[mispoint.table_idx]
-    table_spec = population.working_table.spec
-    if not is_tracked_reference(table_spec, _column_spec(populations, mispoint)):
-        return None
-    assert table_spec.record_kind is not None
-    record_id = population.content.column("record_id")[mispoint.row_pos].as_py()
-    assert isinstance(record_id, str)
-    return (
-        table_spec.record_kind,
-        property_name_for_prop_column(mispoint.column),
-        record_id,
-    )
-
-
-def _round_trip_broken(
-    state: "CorruptState",
-    populations: "Sequence[TablePopulation]",
-    mispoints: "Sequence[_Mispoint]",
-    fork_path: str,
-    slice_at: int,
-) -> set["SeriesKey"]:
-    """The tracked mispointed cells' series whose C6 round-trip fails on the
-    post-write state -- one `round_trip_failures` call.
-
-    Raises:
-        CorruptError: A tracked cell was mispointed but the working set
-            carries no `history` table -- an engine-invariant breach.
-    """
-    keys = {
-        key
-        for mispoint in mispoints
-        if (key := _tracked_series(populations, mispoint)) is not None
-    }
-    if not keys:
-        return set()
-    return series_key_set(
-        round_trip_failures(
-            state.connection, state, fork_path, slice_at, series_table(sorted(keys))
-        )
-    )
-
-
 class MispointReferenceCorrupter:
     """Corrupter for `kind: mispoint_reference` -- rewrites reference ids to
     wrong-but-real target ids drawn from a per-cell donor pool."""
@@ -724,25 +640,25 @@ class MispointReferenceCorrupter:
         rng: "random.Random",
         fork_path: str,
         sidecar: "Sidecar",
-    ) -> OperationOutcome:
+    ) -> AppliedOperation:
         """Apply one mispoint_reference operation to the working set.
 
         Resolves the pooled reference-cell population (four filters), draws
         units (uniform or placed), draws one donor per selected unit, writes
-        the donors back, and declares one DefectRecord per unit with the
-        post-write impact rule.
+        the donors back, and reports one DefectDraft per unit carrying the
+        cells it wrote.
 
         Args:
             state: The shared working set; mutated in place.
             operation: The validated MispointReference model.
-            rule: The defect `rule` label ("name" or "mispoint_reference#<i>").
+            rule: The draft `rule` label ("name" or "mispoint_reference#<i>").
             rng: The operation's seeded RNG sub-stream.
             fork_path: The sole branch's fork_path.
             sidecar: The source sidecar (selector resolution; slice_at).
 
         Returns:
-            OperationOutcome with kind "mispoint_reference",
-            units_affected == units_selected == len(defects).
+            The applied operation, kind "mispoint_reference",
+            units_affected == units_selected == len(drafts).
 
         Raises:
             CorruptError: An engine-invariant breach (absent working
@@ -802,49 +718,48 @@ class MispointReferenceCorrupter:
         units_selected = len(drawn)
 
         mispoints = _draw_donors(drawn, universes, rng)
-        _write_mispoints(state, populations, mispoints)
+        written_by_table = _mispoint_writes(state, populations, mispoints)
+        before = write_back_cells(state, populations, written_by_table)
 
         defect_class = (
             "point_in_time_dangling_reference"
             if constrained
             else "mispointed_reference"
         )
-        round_trip_fails = _round_trip_broken(
-            state, populations, mispoints, fork_path, slice_at
-        )
-        defects: list[DefectRecord] = []
+        drafts: list[DefectDraft] = []
         for mispoint in mispoints:
             population = populations[mispoint.table_idx]
             table_spec = population.working_table.spec
-            row = row_dict(population.content, mispoint.row_pos)
-            impact = mispoint_impact(
-                mispoint.column,
-                _column_spec(populations, mispoint),
-                table_spec,
-                _tracked_series(populations, mispoint) in round_trip_fails,
-            )
-            row_category = row_category_for_table(table_spec)
-            defects.append(
-                DefectRecord.model_validate(
-                    {
-                        "class": defect_class,
-                        "rule": rule,
-                        "impact": impact,
-                        "location": cell_locator(
-                            population.table_name,
-                            row_category,
-                            table_spec,
-                            row,
-                            mispoint.column,
+            sibling = _sibling(populations, mispoint)
+            drafts.append(
+                DefectDraft(
+                    defect_class=defect_class,
+                    rule=rule,
+                    location=cell_locator(
+                        population.table_name,
+                        row_category_for_table(table_spec),
+                        table_spec,
+                        row_dict(population.content, mispoint.row_pos),
+                        mispoint.column,
+                    ),
+                    acts=written_cell_acts(
+                        population,
+                        written_by_table[mispoint.table_idx],
+                        mispoint.row_pos,
+                        (
+                            (mispoint.column,)
+                            if sibling is None
+                            else (mispoint.column, sibling)
                         ),
-                    }
+                    ),
                 )
             )
 
-        return OperationOutcome(
+        return AppliedOperation(
             kind="mispoint_reference",
             tables=tuple(table_names),
             units_selected=units_selected,
-            units_affected=len(defects),
-            defects=tuple(defects),
+            units_affected=len(drafts),
+            drafts=tuple(drafts),
+            before=before,
         )

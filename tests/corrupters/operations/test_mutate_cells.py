@@ -26,10 +26,17 @@ from fabulexa_forge.config.models import (
     MutationWhitespace,
     Target,
 )
+from fabulexa_forge.corrupters.impact.drafts import (
+    AppliedOperation,
+    CellAct,
+    ResolutionScope,
+)
+from fabulexa_forge.corrupters.impact.resolve import resolve_impacts
+from fabulexa_forge.corrupters.manifest import ImpactCode
 from fabulexa_forge.corrupters.operations.mutate_cells import MutateCellsCorrupter
-from fabulexa_forge.corrupters.state import CorruptState, OperationOutcome
-from fabulexa_forge.errors import CorruptError, CorruptValidationError
-from fabulexa_forge.reader.sidecar import BranchEntry, Sidecar, TableSpec
+from fabulexa_forge.corrupters.state import CorruptState
+from fabulexa_forge.errors import CorruptValidationError
+from fabulexa_forge.reader.sidecar import BranchEntry, ColumnSpec, Sidecar, TableSpec
 
 from .._helpers import column_spec, table_spec, working_table
 
@@ -59,7 +66,18 @@ class _FixedRandomValues(random.Random):
 # ---------------------------------------------------------------------------
 
 
-def _patient_spec() -> TableSpec:
+def _prop(property_: str, duckdb_type: str, tracked: frozenset[str]) -> ColumnSpec:
+    """`prop__<property_>`, flagged `history_tracked` iff `property_` is in
+    `tracked` (the properties the fixture's `history` carries a series of)."""
+    name = f"prop__{property_}"
+    if property_ in tracked:
+        return column_spec(
+            name, duckdb_type, history_tracked=True, temporal_class="tracked"
+        )
+    return column_spec(name, duckdb_type)
+
+
+def _patient_spec(tracked: frozenset[str] = frozenset()) -> TableSpec:
     return table_spec(
         "records__patient",
         "records",
@@ -67,23 +85,23 @@ def _patient_spec() -> TableSpec:
             column_spec("fork_path", "VARCHAR"),
             column_spec("record_id", "VARCHAR"),
             column_spec("presentation_id", "VARCHAR"),
-            column_spec("prop__name", "VARCHAR"),
-            column_spec("prop__dob", "VARCHAR"),
-            column_spec("prop__age", "BIGINT"),
-            column_spec("prop__weight_kg", "DOUBLE"),
+            _prop("name", "VARCHAR", tracked),
+            _prop("dob", "VARCHAR", tracked),
+            _prop("age", "BIGINT", tracked),
+            _prop("weight_kg", "DOUBLE", tracked),
         ),
         record_kind="patient",
     )
 
 
-def _actor_spec() -> TableSpec:
+def _actor_spec(tracked: frozenset[str] = frozenset()) -> TableSpec:
     return table_spec(
         "records__actor",
         "records",
         (
             column_spec("fork_path", "VARCHAR"),
             column_spec("record_id", "VARCHAR"),
-            column_spec("prop__actor_type", "VARCHAR"),
+            _prop("actor_type", "VARCHAR", tracked),
         ),
         record_kind="actor",
     )
@@ -208,10 +226,22 @@ def _state(
     membership_rows: Sequence[dict[str, object]] = (),
     history_rows: Sequence[dict[str, object]] = (),
 ) -> CorruptState:
+    """The working set; a records property is `history_tracked` iff
+    `history_rows` carry a series of it, so the fixture passes C11."""
+
+    def tracked(kind: str) -> frozenset[str]:
+        return frozenset(
+            str(row["property"]) for row in history_rows if row["kind"] == kind
+        )
+
     return CorruptState(
         tables={
-            "records__patient": working_table(_patient_spec(), list(patient_rows)),
-            "records__actor": working_table(_actor_spec(), list(actor_rows)),
+            "records__patient": working_table(
+                _patient_spec(tracked("patient")), list(patient_rows)
+            ),
+            "records__actor": working_table(
+                _actor_spec(tracked("actor")), list(actor_rows)
+            ),
             "membership__patient__ward": working_table(
                 _membership_spec(), list(membership_rows)
             ),
@@ -232,7 +262,7 @@ def _apply(
     placement: Correlated | None = None,
     rng: random.Random | None = None,
     sidecar_obj: Sidecar | None = None,
-) -> OperationOutcome:
+) -> AppliedOperation:
     op = MutateCells(
         kind="mutate_cells",
         target=Target(table=table, columns=columns, where=where),
@@ -248,6 +278,27 @@ def _apply(
         _FORK_PATH,
         sidecar_obj if sidecar_obj is not None else _sidecar(),
     )
+
+
+def _impacts(
+    state: CorruptState,
+    applied: AppliedOperation,
+    *,
+    sidecar_obj: Sidecar | None = None,
+) -> tuple[tuple[ImpactCode, ...], ...]:
+    """Each of `applied`'s drafts' impact, resolved over `state` as the engine
+    resolves it."""
+    records = resolve_impacts(
+        ResolutionScope(
+            before=applied.before,
+            state=state,
+            drafts=applied.drafts,
+            sidecar=sidecar_obj if sidecar_obj is not None else _sidecar(),
+            fork_path=_FORK_PATH,
+            slice_at=_SLICE_AT,
+        )
+    )
+    return tuple(record.impact for record in records)
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +325,16 @@ def test_sentinel_replaces_and_renders_into_column_type() -> None:
     mutation = MutationSentinel(kind="sentinel", value=-1)
     outcome = _apply(state, "records__patient", ["prop__age"], mutation)
     assert outcome.units_affected == 1
-    assert outcome.defects[0].defect_class == "sentinel_value"
+    assert outcome.drafts[0].defect_class == "sentinel_value"
+    assert outcome.drafts[0].acts == (
+        CellAct(
+            table="records__patient",
+            row=_patient_row(age=-1),
+            column="prop__age",
+            before=30,
+            after=-1,
+        ),
+    )
     assert state.tables["records__patient"].data.column("prop__age").to_pylist() == [-1]
 
 
@@ -284,7 +344,7 @@ def test_sentinel_equal_to_stored_value_is_no_mutation() -> None:
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_selected == 1
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_case_upper_on_already_upper_is_no_mutation() -> None:
@@ -292,7 +352,7 @@ def test_case_upper_on_already_upper_is_no_mutation() -> None:
     mutation = MutationCase(kind="case", form="upper")
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_case_upper_mutates_lower_string() -> None:
@@ -300,7 +360,7 @@ def test_case_upper_mutates_lower_string() -> None:
     mutation = MutationCase(kind="case", form="upper")
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_affected == 1
-    assert outcome.defects[0].defect_class == "case_drift"
+    assert outcome.drafts[0].defect_class == "case_drift"
     assert state.tables["records__patient"].data.column("prop__name").to_pylist() == [
         "ALICE"
     ]
@@ -311,7 +371,7 @@ def test_whitespace_always_mutates_present_string() -> None:
     mutation = MutationWhitespace(kind="whitespace", where="trailing")
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_affected == 1
-    assert outcome.defects[0].defect_class == "whitespace_pad"
+    assert outcome.drafts[0].defect_class == "whitespace_pad"
     assert state.tables["records__patient"].data.column("prop__name").to_pylist() == [
         "Alice "
     ]
@@ -332,7 +392,7 @@ def test_truncate_no_mutation_when_length_within_max() -> None:
     mutation = MutationTruncate(kind="truncate", max_length=5)
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_truncate_keeps_prefix_when_length_exceeds_max() -> None:
@@ -340,7 +400,7 @@ def test_truncate_keeps_prefix_when_length_exceeds_max() -> None:
     mutation = MutationTruncate(kind="truncate", max_length=4)
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_affected == 1
-    assert outcome.defects[0].defect_class == "truncated_value"
+    assert outcome.drafts[0].defect_class == "truncated_value"
     assert state.tables["records__patient"].data.column("prop__name").to_pylist() == [
         "Alex"
     ]
@@ -356,7 +416,7 @@ def test_precision_drop_rounds_half_to_even() -> None:
     mutation = MutationPrecisionDrop(kind="precision_drop", digits=0)
     outcome = _apply(state, "records__patient", ["prop__weight_kg"], mutation)
     assert outcome.units_affected == 1
-    assert outcome.defects[0].defect_class == "precision_drop"
+    assert outcome.drafts[0].defect_class == "precision_drop"
     assert state.tables["records__patient"].data.column(
         "prop__weight_kg"
     ).to_pylist() == [2.0]
@@ -367,7 +427,7 @@ def test_precision_drop_no_mutation_when_already_equal_at_precision() -> None:
     mutation = MutationPrecisionDrop(kind="precision_drop", digits=0)
     outcome = _apply(state, "records__patient", ["prop__weight_kg"], mutation)
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_scale_on_double_stores_the_product() -> None:
@@ -375,7 +435,7 @@ def test_scale_on_double_stores_the_product() -> None:
     mutation = MutationScale(kind="scale", factor=1000.0)
     outcome = _apply(state, "records__patient", ["prop__weight_kg"], mutation)
     assert outcome.units_affected == 1
-    assert outcome.defects[0].defect_class == "scaled_value"
+    assert outcome.drafts[0].defect_class == "scaled_value"
     assert state.tables["records__patient"].data.column(
         "prop__weight_kg"
     ).to_pylist() == [2500.0]
@@ -402,7 +462,7 @@ def test_scale_of_zero_cell_is_no_mutation() -> None:
     mutation = MutationScale(kind="scale", factor=1000.0)
     outcome = _apply(state, "records__patient", ["prop__age"], mutation)
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_mojibake_maps_cafe_to_mojibake() -> None:
@@ -410,7 +470,7 @@ def test_mojibake_maps_cafe_to_mojibake() -> None:
     mutation = MutationMojibake(kind="mojibake")
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_affected == 1
-    assert outcome.defects[0].defect_class == "mojibake_value"
+    assert outcome.drafts[0].defect_class == "mojibake_value"
     assert state.tables["records__patient"].data.column("prop__name").to_pylist() == [
         "cafÃ©"
     ]
@@ -421,7 +481,7 @@ def test_mojibake_is_no_mutation_for_pure_ascii() -> None:
     mutation = MutationMojibake(kind="mojibake")
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_format_dirt_inserts_separators_into_all_digit_string() -> None:
@@ -429,7 +489,7 @@ def test_format_dirt_inserts_separators_into_all_digit_string() -> None:
     mutation = MutationFormatDirt(kind="format_dirt")
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_affected == 1
-    assert outcome.defects[0].defect_class == "format_dirt"
+    assert outcome.drafts[0].defect_class == "format_dirt"
     assert state.tables["records__patient"].data.column("prop__name").to_pylist() == [
         "12,345"
     ]
@@ -440,7 +500,7 @@ def test_format_dirt_no_mutation_below_four_digits() -> None:
     mutation = MutationFormatDirt(kind="format_dirt")
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_format_dirt_no_mutation_for_non_digit_string() -> None:
@@ -448,7 +508,7 @@ def test_format_dirt_no_mutation_for_non_digit_string() -> None:
     mutation = MutationFormatDirt(kind="format_dirt")
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 # ---------------------------------------------------------------------------
@@ -462,7 +522,7 @@ def test_null_cell_enumerated_but_never_mutated() -> None:
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
     assert outcome.units_selected == 1
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
     assert state.tables["records__patient"].data.column("prop__name").to_pylist() == [
         None
     ]
@@ -488,14 +548,14 @@ def test_tracked_prop_with_matching_series_declares_c6_after_mutation() -> None:
     )
     mutation = MutationSentinel(kind="sentinel", value="1900-01-01")
     outcome = _apply(state, "records__patient", ["prop__dob"], mutation)
-    assert outcome.defects[0].impact == ("C6",)
+    assert _impacts(state, outcome)[0] == ("C6",)
 
 
-def test_untracked_prop_declares_beyond_c1_c12() -> None:
+def test_untracked_prop_declares_none() -> None:
     state = _state(patient_rows=[_patient_row(record_id="p1", dob="1980-01-01")])
     mutation = MutationSentinel(kind="sentinel", value="1900-01-01")
     outcome = _apply(state, "records__patient", ["prop__dob"], mutation)
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _impacts(state, outcome)[0] == ("none",)
 
 
 _ACTOR_TYPE_DOMAIN = {"actor": {"actor_type": ("doctor", "nurse")}}
@@ -510,7 +570,9 @@ def test_truncate_enum_domained_untracked_value_declares_c16() -> None:
         MutationTruncate(kind="truncate", max_length=3),
         sidecar_obj=_sidecar(enum_domains=_ACTOR_TYPE_DOMAIN),
     )
-    assert outcome.defects[0].impact == ("C16",)
+    assert _impacts(
+        state, outcome, sidecar_obj=_sidecar(enum_domains=_ACTOR_TYPE_DOMAIN)
+    )[0] == ("C16",)
 
 
 def test_truncate_enum_domained_tracked_value_declares_c6_and_c16() -> None:
@@ -533,7 +595,11 @@ def test_truncate_enum_domained_tracked_value_declares_c6_and_c16() -> None:
         MutationTruncate(kind="truncate", max_length=3),
         sidecar_obj=_sidecar(enum_domains=_ACTOR_TYPE_DOMAIN),
     )
-    assert set(outcome.defects[0].impact) == {"C6", "C16"}
+    assert set(
+        _impacts(state, outcome, sidecar_obj=_sidecar(enum_domains=_ACTOR_TYPE_DOMAIN))[
+            0
+        ]
+    ) == {"C6", "C16"}
 
 
 def test_declared_value_on_enum_domained_prop_declares_no_c16() -> None:
@@ -545,7 +611,9 @@ def test_declared_value_on_enum_domained_prop_declares_no_c16() -> None:
         MutationSentinel(kind="sentinel", value="nurse"),
         sidecar_obj=_sidecar(enum_domains=_ACTOR_TYPE_DOMAIN),
     )
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _impacts(
+        state, outcome, sidecar_obj=_sidecar(enum_domains=_ACTOR_TYPE_DOMAIN)
+    )[0] == ("none",)
 
 
 def test_unregistered_column_declares_no_c16() -> None:
@@ -557,21 +625,23 @@ def test_unregistered_column_declares_no_c16() -> None:
         MutationSentinel(kind="sentinel", value="ghost"),
         sidecar_obj=_sidecar(enum_domains=_ACTOR_TYPE_DOMAIN),
     )
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _impacts(
+        state, outcome, sidecar_obj=_sidecar(enum_domains=_ACTOR_TYPE_DOMAIN)
+    )[0] == ("none",)
 
 
 def test_presentation_id_never_declares_c6_or_c12() -> None:
     state = _state(patient_rows=[_patient_row(record_id="p1", presentation_id="OLD")])
     mutation = MutationSentinel(kind="sentinel", value="NEW")
     outcome = _apply(state, "records__patient", ["presentation_id"], mutation)
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _impacts(state, outcome)[0] == ("none",)
 
 
 def test_elem_column_never_declares_c6_or_c12() -> None:
     state = _state(membership_rows=[_membership_row(record_id="p1", slot="a")])
     mutation = MutationCase(kind="case", form="upper")
     outcome = _apply(state, "membership__patient__ward", ["elem__slot"], mutation)
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _impacts(state, outcome)[0] == ("none",)
 
 
 def test_scale_on_tracked_numeric_prop_declares_c6() -> None:
@@ -589,7 +659,7 @@ def test_scale_on_tracked_numeric_prop_declares_c6() -> None:
     )
     mutation = MutationScale(kind="scale", factor=1000.0)
     outcome = _apply(state, "records__patient", ["prop__weight_kg"], mutation)
-    assert outcome.defects[0].impact == ("C6",)
+    assert _impacts(state, outcome)[0] == ("C6",)
 
 
 @pytest.mark.parametrize(
@@ -605,14 +675,14 @@ def test_scale_on_tracked_numeric_prop_declares_c6() -> None:
         ("elem__slot", "1234", MutationFormatDirt(kind="format_dirt")),
     ],
 )
-def test_phase_2_kinds_on_elem_column_declare_beyond_c1_c12(
+def test_phase_2_kinds_on_elem_column_declare_none(
     column: str, slot: str, mutation: MutationSpec
 ) -> None:
     state = _state(
         membership_rows=[_membership_row(record_id="p1", slot=slot, weight_kg=2.5)]
     )
     outcome = _apply(state, "membership__patient__ward", [column], mutation)
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _impacts(state, outcome)[0] == ("none",)
 
 
 # ---------------------------------------------------------------------------
@@ -629,7 +699,7 @@ def test_units_affected_equals_len_defects() -> None:
     )
     mutation = MutationCase(kind="case", form="upper")
     outcome = _apply(state, "records__patient", ["prop__name"], mutation, count=2)
-    assert outcome.units_affected == len(outcome.defects)
+    assert outcome.units_affected == len(outcome.drafts)
     # p2 is already upper (no-mutation); only p1 mutates.
     assert outcome.units_affected == 1
 
@@ -648,7 +718,7 @@ def test_rerun_with_same_seed_is_identical() -> None:
     outcome_b = _apply(
         state_b, "records__patient", ["prop__name"], mutation, count=1, seed=7
     )
-    assert outcome_a.defects == outcome_b.defects
+    assert outcome_a.drafts == outcome_b.drafts
     assert state_a.tables["records__patient"].data.equals(
         state_b.tables["records__patient"].data
     )
@@ -713,14 +783,14 @@ def test_correlated_placement_weights_the_draw() -> None:
         rng=_FixedRandomValues([0.5, 0.5]),
     )
     assert outcome.units_selected == 1
-    assert dict(outcome.defects[0].location.row.keys)["record_id"] == "p2"
+    assert dict(outcome.drafts[0].location.row.keys)["record_id"] == "p2"
 
 
 def test_locator_is_cell_kind_with_row_ref() -> None:
     state = _state(patient_rows=[_patient_row(record_id="p1", name="alice")])
     mutation = MutationCase(kind="case", form="upper")
     outcome = _apply(state, "records__patient", ["prop__name"], mutation)
-    loc = outcome.defects[0].location
+    loc = outcome.drafts[0].location
     assert loc.kind == "cell"
     assert loc.table == "records__patient"
     assert loc.column == "prop__name"
@@ -745,7 +815,7 @@ def test_where_narrows_population() -> None:
         where={"presentation_id": "X"},
     )
     assert outcome.units_selected == 1
-    assert dict(outcome.defects[0].location.row.keys)["record_id"] == "p1"
+    assert dict(outcome.drafts[0].location.row.keys)["record_id"] == "p1"
 
 
 # ---------------------------------------------------------------------------
@@ -875,7 +945,7 @@ def test_typo_str_exchanges_adjacent_chars_at_seeded_position() -> None:
         rng=_FixedSeed(0.0),
     )
     assert outcome.units_affected == 1
-    assert outcome.defects[0].defect_class == "typo_value"
+    assert outcome.drafts[0].defect_class == "typo_value"
     assert state.tables["records__patient"].data.column("prop__name").to_pylist() == [
         "bacdef"
     ]
@@ -891,7 +961,7 @@ def test_typo_str_single_char_is_cannot_apply() -> None:
         rng=_FixedSeed(0.0),
     )
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_typo_str_equal_neighbors_is_no_mutation() -> None:
@@ -904,7 +974,7 @@ def test_typo_str_equal_neighbors_is_no_mutation() -> None:
         rng=_FixedSeed(0.0),
     )
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_typo_bigint_preserves_sign() -> None:
@@ -949,7 +1019,7 @@ def test_typo_bigint_19_digit_overflow_is_cannot_apply() -> None:
         rng=_FixedSeed(0.95),
     )
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
     assert state.tables["records__patient"].data.equals(original)
 
 
@@ -1017,7 +1087,7 @@ def test_resample_empty_donor_pool_is_no_mutation() -> None:
         rng=_FixedSeed(0.0),
     )
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 # ---------------------------------------------------------------------------
@@ -1074,7 +1144,7 @@ def test_out_of_domain_empty_value_is_no_mutation() -> None:
         sidecar_obj=sidecar_obj,
     )
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 # ---------------------------------------------------------------------------
@@ -1082,11 +1152,11 @@ def test_out_of_domain_empty_value_is_no_mutation() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_resample_drawing_back_a_prior_corruption_heals_to_beyond_c1_c12() -> None:
+def test_resample_drawing_back_a_prior_corruption_heals_to_none() -> None:
     """p1's dob is tracked; an earlier sentinel corrupts it away from the
     history anchor (C6). A later resample draws p1's pre-corruption value
     back (present via p2's real value); the round-trip now passes, so the
-    resample's own defect is `beyond-c1-c12` -- the healing stance."""
+    resample's own defect is `none` -- the healing stance."""
     state = _state(
         patient_rows=[
             _patient_row(record_id="p1", dob="1980-01-01"),
@@ -1109,7 +1179,7 @@ def test_resample_drawing_back_a_prior_corruption_heals_to_beyond_c1_c12() -> No
         MutationSentinel(kind="sentinel", value="1900-01-01"),
         where={"record_id": "p1"},
     )
-    assert first.defects[0].impact == ("C6",)
+    assert _impacts(state, first)[0] == ("C6",)
 
     second = _apply(
         state,
@@ -1124,7 +1194,7 @@ def test_resample_drawing_back_a_prior_corruption_heals_to_beyond_c1_c12() -> No
         state.tables["records__patient"].data.column("prop__dob").to_pylist()[0]
         == "1980-01-01"
     )
-    assert second.defects[0].impact == ("beyond-c1-c12",)
+    assert _impacts(state, second)[0] == ("none",)
 
 
 # ---------------------------------------------------------------------------
@@ -1220,7 +1290,7 @@ def test_history_value_installation_via_tie_break_declares_c6_when_round_trip_fa
         where={"value": "Aaron"},
     )
     assert outcome.units_affected == 1
-    assert outcome.defects[0].impact == ("C6",)
+    assert _impacts(state, outcome)[0] == ("C6",)
 
 
 def test_history_value_demotion_of_anchor_declares_c6_when_round_trip_fails() -> None:
@@ -1255,14 +1325,12 @@ def test_history_value_demotion_of_anchor_declares_c6_when_round_trip_fails() ->
         where={"value": "Alice"},
     )
     assert outcome.units_affected == 1
-    assert outcome.defects[0].impact == ("C6",)
+    assert _impacts(state, outcome)[0] == ("C6",)
 
 
-def test_history_value_mutation_restoring_anchor_codec_text_heals_to_beyond_c1_c12() -> (
-    None
-):
+def test_history_value_mutation_restoring_anchor_codec_text_heals_to_none() -> None:
     """A mutation whose result equals the anchor's would-be codec text passes
-    the round-trip -- `beyond-c1-c12`, even though the row held the
+    the round-trip -- `none`, even though the row held the
     (round-trip-broken) anchor before this operation."""
     state = _state(
         patient_rows=[_patient_row(record_id="p1", name="Alice")],
@@ -1280,14 +1348,15 @@ def test_history_value_mutation_restoring_anchor_codec_text_heals_to_beyond_c1_c
         state, "history", ["value"], MutationSentinel(kind="sentinel", value="Alice")
     )
     assert outcome.units_affected == 1
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _impacts(state, outcome)[0] == ("none",)
 
 
 def test_history_value_post_slice_row_never_participates_in_anchor() -> None:
     """A post-slice_at row can never equal a valid anchor pair
     (`series_anchors` excludes rows past `slice_at`): even when the
     series' round-trip fails via the anchor row's own mutation in the same
-    operation, the post-slice row's own defect stays `beyond-c1-c12`."""
+    operation, the post-slice row's own defect never declares C6 -- it is
+    `contract-only` (a series row past `slice_at` breaks a contract rule)."""
     state = _state(
         patient_rows=[_patient_row(record_id="p1", name="Alice")],
         history_rows=[
@@ -1316,10 +1385,11 @@ def test_history_value_post_slice_row_never_participates_in_anchor() -> None:
     )
     assert outcome.units_affected == 2
     by_sim_time = {
-        dict(d.location.row.keys)["sim_time"]: d.impact for d in outcome.defects
+        dict(d.location.row.keys)["sim_time"]: impact
+        for d, impact in zip(outcome.drafts, _impacts(state, outcome), strict=True)
     }
     assert by_sim_time["40"] == ("C6",)
-    assert by_sim_time["150"] == ("beyond-c1-c12",)
+    assert by_sim_time["150"] == ("contract-only",)
 
 
 def test_mutated_history_value_participates_in_later_operations_anchor_resolution() -> (
@@ -1342,7 +1412,7 @@ def test_mutated_history_value_participates_in_later_operations_anchor_resolutio
     first = _apply(
         state, "history", ["value"], MutationSentinel(kind="sentinel", value="Carol")
     )
-    assert first.defects[0].impact == ("C6",)
+    assert _impacts(state, first)[0] == ("C6",)
 
     second = _apply(
         state,
@@ -1350,14 +1420,4 @@ def test_mutated_history_value_participates_in_later_operations_anchor_resolutio
         ["prop__name"],
         MutationSentinel(kind="sentinel", value="Carol"),
     )
-    assert second.defects[0].impact == ("beyond-c1-c12",)
-
-
-def test_history_value_impact_raises_when_working_history_absent() -> None:
-    """`CorruptError` when the working `history` table is absent from the
-    state during impact resolution -- an engine-invariant breach."""
-    state = _state(patient_rows=[_patient_row(record_id="p1", dob="1980-01-01")])
-    del state.tables["history"]
-    mutation = MutationSentinel(kind="sentinel", value="1900-01-01")
-    with pytest.raises(CorruptError, match="working set carries no 'history' table"):
-        _apply(state, "records__patient", ["prop__dob"], mutation)
+    assert _impacts(state, second)[0] == ("none",)

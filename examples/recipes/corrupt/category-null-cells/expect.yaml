@@ -13,6 +13,6 @@ contains_defects:
 
   - class: missing_value
     rule: null_all_records_names
-    impact: [beyond-c1-c12]
+    impact: [none]
     location.table: records__doctor
     location.column: prop__name

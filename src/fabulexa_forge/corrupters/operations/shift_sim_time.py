@@ -2,9 +2,10 @@
 collide, or reorder.
 
 See `docs/architecture/corrupters.md` § What freeze_series, drop_events, and
-shift_sim_time do, § Family-C's impact rule: mirroring C6 for the offset /
-collide / swap semantics, the family no-mutation rule, the chained-swap skip
-rule, and the anchor-participant impact rule this handler implements.
+shift_sim_time do for the offset / collide / swap semantics, the family
+no-mutation rule and the chained-swap skip rule this handler implements. Each
+rewritten row is one defect whose draft carries its `sim_time` `CellAct`; the
+engine resolves its impact.
 """
 
 from __future__ import annotations
@@ -17,46 +18,41 @@ from fabulexa_forge.config.models import (
     ShiftSimTime,
     ShiftSwap,
 )
-from fabulexa_forge.corrupters.manifest import DefectRecord
-from fabulexa_forge.corrupters.mirrors import (
-    anchors_by_series,
-    genesis_missing,
-    round_trip_failures,
-    series_anchors,
-    series_key_set,
-    series_table,
-    timelines_by_series,
+from fabulexa_forge.corrupters._shapes import (
+    row_category_for_table,
+    with_ordinal_column,
 )
-from fabulexa_forge.corrupters.operations._impact import (
+from fabulexa_forge.corrupters.impact.drafts import (
+    AppliedOperation,
+    CellAct,
+    DefectDraft,
+)
+from fabulexa_forge.corrupters.mirrors import timelines_by_series
+from fabulexa_forge.corrupters.operations._units import (
     PooledRows,
-    SeriesKey,
     TablePopulation,
-    branch_slice_at,
     draw_delta,
     draw_pooled_rows,
     resolve_pooled_populations,
-    row_category_for_table,
     row_dict,
     row_locator,
     series_key,
     splice_cells,
-    with_c13,
-    with_ordinal_column,
 )
 from fabulexa_forge.corrupters.selection import (
     build_predicate_clause,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.state import OperationOutcome, WorkingTable
+from fabulexa_forge.corrupters.state import WorkingTable
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Collection, Mapping
+    from collections.abc import Mapping
 
     import pyarrow as pa
 
     from fabulexa_forge.config.models import CorruptOperation
-    from fabulexa_forge.corrupters.manifest import ImpactCode
+    from fabulexa_forge.corrupters._shapes import SeriesKey
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -68,13 +64,11 @@ canonical-order position."""
 
 class _Mutation(NamedTuple):
     """One performed sim_time rewrite: the physical row touched, its content
-    before and after, the series it belongs to, and the defect class its
-    record carries."""
+    before and after, and the defect class its draft carries."""
 
     physical_row: int
     pre_row: dict[str, object]
     post_row: dict[str, object]
-    series: SeriesKey
     defect_class: str
 
 
@@ -153,11 +147,7 @@ def _resolve_offset(
         assert isinstance(sim_time, int)
         post_row = dict(row)
         post_row["sim_time"] = sim_time + rounded
-        mutations.append(
-            _Mutation(
-                physical_row, row, post_row, series_key(row), "shifted_event_time"
-            )
-        )
+        mutations.append(_Mutation(physical_row, row, post_row, "shifted_event_time"))
     return mutations
 
 
@@ -179,7 +169,7 @@ def _resolve_collide(
         assert predecessor is not None  # the population was pre-filtered
         post_row = dict(row)
         post_row["sim_time"] = predecessor
-        mutations.append(_Mutation(physical_row, row, post_row, key, "tick_collision"))
+        mutations.append(_Mutation(physical_row, row, post_row, "tick_collision"))
     return mutations
 
 
@@ -218,12 +208,10 @@ def _resolve_swap(
         partner_post = dict(partner_row)
         partner_post["sim_time"] = sim_time
 
-        mutations.append(
-            _Mutation(physical_row, row, event_post, key, "reordered_event")
-        )
+        mutations.append(_Mutation(physical_row, row, event_post, "reordered_event"))
         mutations.append(
             _Mutation(
-                partner_physical_row, partner_row, partner_post, key, "reordered_event"
+                partner_physical_row, partner_row, partner_post, "reordered_event"
             )
         )
         used_physical_rows.add(physical_row)
@@ -254,27 +242,6 @@ def _apply_mutations(
     return WorkingTable(spec=history_table.spec, data=new_data)
 
 
-def _shift_impact(
-    mutation: _Mutation,
-    pre_anchor: "Mapping[SeriesKey, tuple[int, str]]",
-    post_anchor: "Mapping[SeriesKey, tuple[int, str]]",
-    round_trip_fails: "Collection[SeriesKey]",
-) -> tuple["ImpactCode", ...]:
-    """The anchor-participant impact rule for one shift_sim_time mutation (§
-    The impact rule -- the anchor-participant rule): a moved row participates
-    if it *was* its series' anchor before this operation or *becomes* it
-    after. `C6` iff a participant and the post-operation round-trip fails;
-    `beyond-c1-c12` otherwise."""
-    pre_pair = (mutation.pre_row["sim_time"], mutation.pre_row["value"])
-    post_pair = (mutation.post_row["sim_time"], mutation.post_row["value"])
-    participant = pre_pair == pre_anchor.get(
-        mutation.series
-    ) or post_pair == post_anchor.get(mutation.series)
-    if participant and mutation.series in round_trip_fails:
-        return ("C6",)
-    return ("beyond-c1-c12",)
-
-
 class ShiftSimTimeCorrupter:
     """Corrupter for `kind: shift_sim_time` -- rewrites sampled history
     events' sim_time: additive skew (offset), predecessor-tick collision
@@ -288,7 +255,7 @@ class ShiftSimTimeCorrupter:
         rng: "random.Random",
         fork_path: str,
         sidecar: "Sidecar",
-    ) -> OperationOutcome:
+    ) -> AppliedOperation:
         assert isinstance(operation, ShiftSimTime)
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
@@ -314,12 +281,13 @@ class ShiftSimTimeCorrupter:
         )
         units_selected = len(drawn)
         if not drawn:
-            return OperationOutcome(
+            return AppliedOperation(
                 kind="shift_sim_time",
                 tables=tuple(table_names),
                 units_selected=0,
                 units_affected=0,
-                defects=(),
+                drafts=(),
+                before={},
             )
 
         selected_rows = [
@@ -330,12 +298,11 @@ class ShiftSimTimeCorrupter:
             for _table_idx, row_pos in drawn
         ]
 
-        conn = state.connection
         if isinstance(shift, ShiftOffset):
             mutations = _resolve_offset(shift, selected_rows, rng)
         else:
             timelines = timelines_by_series(
-                conn,
+                state.connection,
                 history_table,
                 fork_path,
                 sorted({series_key(row) for _physical_row, row in selected_rows}),
@@ -347,65 +314,50 @@ class ShiftSimTimeCorrupter:
                 mutations = _resolve_swap(selected_rows, timelines)
 
         if not mutations:
-            return OperationOutcome(
+            return AppliedOperation(
                 kind="shift_sim_time",
                 tables=tuple(table_names),
                 units_selected=units_selected,
                 units_affected=0,
-                defects=(),
+                drafts=(),
+                before={},
             )
 
-        slice_at = branch_slice_at(sidecar, fork_path)
-        involved = series_table(sorted({mutation.series for mutation in mutations}))
-        pre_anchor = anchors_by_series(
-            series_anchors(conn, history_table.data, fork_path, slice_at, involved)
-        )
-
-        new_working_table = _apply_mutations(history_table, mutations)
-        state.tables["history"] = new_working_table
-
-        post_anchor = anchors_by_series(
-            series_anchors(conn, new_working_table.data, fork_path, slice_at, involved)
-        )
-        round_trip_fails = series_key_set(
-            round_trip_failures(conn, state, fork_path, slice_at, involved)
-        )
-        # C13: `offset` draws from an unfiltered population, so it can move a
-        # series' genesis tick off its record's created_sim_time (collide / swap
-        # pre-filter to rows with a strict predecessor and never touch it).
-        missing_genesis = series_key_set(
-            genesis_missing(conn, state, fork_path, involved)
-        )
+        state.tables["history"] = _apply_mutations(history_table, mutations)
 
         row_category = row_category_for_table(history_table.spec)
-        defects: list[DefectRecord] = []
-        for mutation in mutations:
-            base = _shift_impact(mutation, pre_anchor, post_anchor, round_trip_fails)
-            impact = with_c13(base, mutation.series in missing_genesis)
-            defects.append(
-                DefectRecord.model_validate(
-                    {
-                        "class": mutation.defect_class,
-                        "rule": rule,
-                        "impact": impact,
-                        "location": row_locator(
-                            history_population.table_name,
-                            row_category,
-                            history_table.spec,
-                            mutation.post_row,
-                        ),
-                    }
-                )
+        drafts = tuple(
+            DefectDraft(
+                defect_class=mutation.defect_class,
+                rule=rule,
+                location=row_locator(
+                    history_population.table_name,
+                    row_category,
+                    history_table.spec,
+                    mutation.post_row,
+                ),
+                acts=(
+                    CellAct(
+                        table=history_population.table_name,
+                        row=mutation.post_row,
+                        column="sim_time",
+                        before=mutation.pre_row["sim_time"],
+                        after=mutation.post_row["sim_time"],
+                    ),
+                ),
             )
+            for mutation in mutations
+        )
 
         units_affected = (
             len(mutations) // 2 if isinstance(shift, ShiftSwap) else len(mutations)
         )
 
-        return OperationOutcome(
+        return AppliedOperation(
             kind="shift_sim_time",
             tables=tuple(table_names),
             units_selected=units_selected,
             units_affected=units_affected,
-            defects=tuple(defects),
+            drafts=drafts,
+            before={"history": history_table.data},
         )

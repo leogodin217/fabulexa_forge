@@ -38,6 +38,7 @@ _PATIENTS = "records__patient"
 _WARDS = "records__ward"
 _DECISIONS = "records__engine__decision"
 _CLAIMS = "membership__patient__presence__claims"
+_ROLES_BOUND = "membership__patient__roles__bound"
 _A02 = {"record_id": "a02"}
 _A03 = {"record_id": "a03"}
 _A04 = {"record_id": "a04"}
@@ -110,6 +111,19 @@ def test_series_touch_off_the_broken_series_is_not_returned(working: Working) ->
     records = draft(working.write(_PATIENTS, _A02, "prop__state__care", "waiting"))
 
     assert _returned(working, other, records) == frozenset()
+
+
+def test_no_history_table_returns_no_series_draft(working: Working) -> None:
+    """A working set carrying no `history` table (an engine-invariant edge)
+    reads no series: a02's tracked state written returns nothing, and the
+    other rule families still resolve (a02's required run nulled breaks
+    R6)."""
+    del working.state.tables[_HISTORY]
+    working.begin()
+    state = draft(working.write(_PATIENTS, _A02, "prop__state__care", "waiting"))
+    required = draft(working.write(_PATIENTS, _A02, "prop__run__care", None))
+
+    assert _returned(working, state, required) == {1}
 
 
 # ---------------------------------------------------------------------------
@@ -334,6 +348,28 @@ def test_owner_touch_off_the_broken_row_is_not_returned(working: Working) -> Non
             _PATIENTS, "prop__state__care", "VARCHAR", pa.string(), False, id="state"
         ),
         pytest.param(_WARDS, "prop__name", "VARCHAR", pa.string(), False, id="author"),
+        pytest.param(
+            _ROLES_BOUND, "elem__run", "VARCHAR", pa.string(), True, id="roles_run"
+        ),
+        pytest.param(
+            _DECISIONS, "prop__run", "VARCHAR", pa.string(), True, id="decision_run"
+        ),
+        pytest.param(
+            _ROLES_BOUND,
+            "elem__run",
+            "bigint",
+            pa.int64(),
+            False,
+            id="roles_run_contract_type",
+        ),
+        pytest.param(
+            _DECISIONS,
+            "prop__run",
+            "bigint",
+            pa.int64(),
+            False,
+            id="decision_run_contract_type",
+        ),
     ],
 )
 def test_r8_engine_column_retyped_off_its_contract_breaks(
@@ -345,7 +381,10 @@ def test_r8_engine_column_retyped_off_its_contract_breaks(
     breaks: bool,
 ) -> None:
     """A retype breaks R8 exactly when it leaves an engine-written column
-    with a type other than its contract type."""
+    with a type other than its contract type. The run columns no
+    `engine_written` tag marks (a roles `elem__run`, a decision `prop__run`)
+    are covered; retyped to their contract type in another spelling they do
+    not break, so an R8 flagging every retype of them fails."""
     retyped = draft(working.retype(table, column, type_name, arrow_type))
 
     assert _returned(working, retyped) == (frozenset({0}) if breaks else frozenset())

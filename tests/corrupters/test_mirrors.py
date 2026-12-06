@@ -2,11 +2,10 @@
 
 Each mirror is decided on one hand-built working set whose keys cover both
 verdicts: ties at the C6 anchor broken by `value DESC`, a row after `slice_at`,
-a series with no row at or before `slice_at`, rows on another fork, records with
-and without their genesis row, an emptied `(kind, property)` pair for C11, and
-`history` absent. Every case asserts the mirror's answer against a verdict
-written out by hand. The single-series cases of `series_anchors` and
-`round_trip_failures` each build their own small working set.
+a series with no row at or before `slice_at`, rows on another fork, and records
+with and without their genesis row. Every case asserts the mirror's answer
+against a verdict written out by hand. The single-series cases of
+`series_anchors` and `c6_failures` each build their own small working set.
 
 Claim 5: through a recording proxy around the working connection, each mirror
 issues the same statements for 1 key as for 1,000 keys, and each cell and row
@@ -30,16 +29,10 @@ from fabulexa_forge.config.loader import load_corrupt_config
 from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.corrupters.mirrors import (
     c6_failures,
-    c11_converse_broken,
     c13_genesis_failures,
-    genesis_missing,
     pair_table,
     pairs_present,
-    properties_missing_genesis,
-    round_trip_failures,
     series_anchors,
-    series_latest,
-    series_present,
     series_table,
     series_timelines,
 )
@@ -58,9 +51,9 @@ if TYPE_CHECKING:
     import duckdb
 
     from fabulexa_forge.config.models import CorruptOperation
+    from fabulexa_forge.corrupters._shapes import SeriesKey
+    from fabulexa_forge.corrupters.impact.drafts import AppliedOperation
     from fabulexa_forge.corrupters.operations import Corrupter
-    from fabulexa_forge.corrupters.operations._impact import PairKey, SeriesKey
-    from fabulexa_forge.corrupters.state import OperationOutcome
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
 _FORK_PATH = "trunk"
@@ -269,26 +262,12 @@ def _records_tables() -> dict[str, WorkingTable]:
     }
 
 
-def _decision_state(*, with_history: bool) -> CorruptState:
-    """The decision fixture's working set, with or without `history`."""
-    tables = _records_tables()
-    if with_history:
-        tables["history"] = working_table(_history_spec(), _HISTORY_ROWS)
-    return CorruptState(tables=tables)
-
-
 @pytest.fixture
 def state() -> Iterator[CorruptState]:
-    """The decision working set, `history` present."""
-    corrupt_state = _decision_state(with_history=True)
-    yield corrupt_state
-    corrupt_state.close()
-
-
-@pytest.fixture
-def historyless_state() -> Iterator[CorruptState]:
-    """The decision working set without a `history` table."""
-    corrupt_state = _decision_state(with_history=False)
+    """The decision working set: its records tables and `history`."""
+    tables = _records_tables()
+    tables["history"] = working_table(_history_spec(), _HISTORY_ROWS)
+    corrupt_state = CorruptState(tables=tables)
     yield corrupt_state
     corrupt_state.close()
 
@@ -444,74 +423,16 @@ def test_series_anchors_missing_contract_pinned_column_raises() -> None:
 
 
 # ---------------------------------------------------------------------------
-# series_latest
-# ---------------------------------------------------------------------------
-
-_LATEST_THROUGH_HISTORY = [
-    ("actor", "a001", "ghost", 10, "v"),
-    ("actor", "a003", "status", 20, "x"),
-    ("actor", "a004", "status", 10, "q"),
-    ("actor", "a005", "status", 10, "n"),
-    ("actor", "a006", "status", 40, "m"),
-    ("doctor", "d001", "grade", 5, "7"),
-    ("doctor", "d002", "grade", 8, "8"),
-    ("nurse", "n001", "status", 10, "k"),
-]
-"""The series whose latest row is at or before `slice_at` in the decision
-fixture, whichever `history` content `series_latest` reads."""
-
-
-@pytest.mark.parametrize(
-    ("through_slice", "expected"),
-    [
-        pytest.param(
-            False,
-            sorted(
-                [
-                    *_LATEST_THROUGH_HISTORY,
-                    ("actor", "a001", "status", 150, "future"),
-                    ("actor", "a002", "status", 150, "late"),
-                ]
-            ),
-            id="whole-history",
-        ),
-        pytest.param(
-            True,
-            sorted([*_LATEST_THROUGH_HISTORY, ("actor", "a001", "status", 30, "z")]),
-            id="rows-after-slice-removed",
-        ),
-    ],
-)
-def test_series_latest_decides_each_series(
-    state: CorruptState, through_slice: bool, expected: list[tuple[object, ...]]
-) -> None:
-    """The latest row is unbounded by `slice_at` (a001 at 150, a002 present);
-    ties go to `value DESC` (a001's three rows at 30 once the later rows are
-    gone); rows on another fork are ignored (a003, a007); a repeated input
-    series answers once."""
-    history = _history_data(state)
-    if through_slice:
-        through = [t <= _SLICE_AT for t in history.column("sim_time").to_pylist()]
-        history = history.filter(pa.array(through, type=pa.bool_()))
-    answer = _rows(
-        series_latest(
-            state.connection, history, _FORK_PATH, _series_input(_SERIES + _SERIES)
-        )
-    )
-    assert answer == expected
-
-
-# ---------------------------------------------------------------------------
-# round_trip_failures
+# c6_failures: the round-trip cases
 # ---------------------------------------------------------------------------
 
 
-def test_round_trip_failures_decides_each_series(state: CorruptState) -> None:
+def test_c6_failures_decides_every_decision_series(state: CorruptState) -> None:
     """A mismatched cell, a missing trunk records row, a NULL cell and one
     mismatched duplicate fail; a matching cell (VARCHAR and BIGINT), no
     anchor, an absent prop column and an absent records table do not."""
     answer = _rows(
-        round_trip_failures(
+        c6_failures(
             state.connection, state, _FORK_PATH, _SLICE_AT, _series_input(_SERIES)
         )
     )
@@ -554,26 +475,23 @@ def _round_trip_state(
     *,
     records_spec: TableSpec | None = _RECORDS_ACTOR_SPEC,
     records_rows: Sequence[Mapping[str, object]] = (),
-    include_history: bool = True,
 ) -> CorruptState:
-    """A working set of `history` (unless excluded) and `records__actor`
-    (unless `records_spec` is None)."""
-    tables: dict[str, WorkingTable] = {}
-    if include_history:
-        tables["history"] = working_table(_history_spec(), history_rows)
+    """A working set of `history` and `records__actor` (unless `records_spec`
+    is None)."""
+    tables = {"history": working_table(_history_spec(), history_rows)}
     if records_spec is not None:
         tables["records__actor"] = working_table(records_spec, records_rows)
     return CorruptState(tables=tables)
 
 
-def _a001_round_trip_failures(
+def _a001_c6_failures(
     state: CorruptState, property_name: str = "status"
 ) -> list[tuple[object, ...]]:
-    """`round_trip_failures`' answer for `actor`/`a001`/`property_name` alone;
-    closes `state`."""
+    """`c6_failures`' answer for `actor`/`a001`/`property_name` alone; closes
+    `state`."""
     try:
         return _rows(
-            round_trip_failures(
+            c6_failures(
                 state.connection,
                 state,
                 _FORK_PATH,
@@ -593,96 +511,88 @@ def _a001_cell(prop_status: object) -> dict[str, object]:
 _A001_ROW = {"fork_path": _FORK_PATH, "record_id": "a001"}
 
 
-def test_round_trip_failures_empty_c6_view_cannot_fail() -> None:
+def test_c6_failures_empty_c6_view_cannot_fail() -> None:
     state = _round_trip_state([], records_rows=[_A001_ROW])
-    assert _a001_round_trip_failures(state) == []
+    assert _a001_c6_failures(state) == []
 
 
-def test_round_trip_failures_records_table_absent_cannot_fail() -> None:
+def test_c6_failures_records_table_absent_cannot_fail() -> None:
     state = _round_trip_state([_series_row(10, "active")], records_spec=None)
-    assert _a001_round_trip_failures(state) == []
+    assert _a001_c6_failures(state) == []
 
 
-def test_round_trip_failures_prop_column_absent_from_working_spec_cannot_fail() -> None:
+def test_c6_failures_prop_column_absent_from_working_spec_cannot_fail() -> None:
     state = _round_trip_state(
         [_series_row(10, "active")],
         records_spec=_records_actor_spec(prop_status_present=False),
         records_rows=[_A001_ROW],
     )
-    assert _a001_round_trip_failures(state) == []
+    assert _a001_c6_failures(state) == []
 
 
-def test_round_trip_failures_non_round_trippable_type_cannot_fail() -> None:
+def test_c6_failures_non_round_trippable_type_cannot_fail() -> None:
     state = _round_trip_state(
         [_series_row(10, "active")],
         records_spec=_records_actor_spec(prop_status_type="TIMESTAMP"),
         records_rows=[_a001_cell("active")],
     )
-    assert _a001_round_trip_failures(state) == []
+    assert _a001_c6_failures(state) == []
 
 
-def test_round_trip_failures_missing_records_row_fails() -> None:
+def test_c6_failures_missing_records_row_fails() -> None:
     state = _round_trip_state([_series_row(10, "active")], records_rows=[])
-    assert _a001_round_trip_failures(state) == [_A001_STATUS]
+    assert _a001_c6_failures(state) == [_A001_STATUS]
 
 
-def test_round_trip_failures_null_records_cell_fails() -> None:
+def test_c6_failures_null_records_cell_fails() -> None:
     state = _round_trip_state(
         [_series_row(10, "active")], records_rows=[_a001_cell(None)]
     )
-    assert _a001_round_trip_failures(state) == [_A001_STATUS]
+    assert _a001_c6_failures(state) == [_A001_STATUS]
 
 
-def test_round_trip_failures_mismatched_value_fails() -> None:
+def test_c6_failures_mismatched_value_fails() -> None:
     state = _round_trip_state(
         [_series_row(10, "active")], records_rows=[_a001_cell("pending")]
     )
-    assert _a001_round_trip_failures(state) == [_A001_STATUS]
+    assert _a001_c6_failures(state) == [_A001_STATUS]
 
 
-def test_round_trip_failures_matching_value_passes() -> None:
+def test_c6_failures_matching_value_passes() -> None:
     state = _round_trip_state(
         [_series_row(10, "active")], records_rows=[_a001_cell("active")]
     )
-    assert _a001_round_trip_failures(state) == []
+    assert _a001_c6_failures(state) == []
 
 
-def test_round_trip_failures_bigint_cell_encodes_through_same_codec() -> None:
+def test_c6_failures_bigint_cell_encodes_through_same_codec() -> None:
     state = _round_trip_state(
         [_series_row(10, "42", property_name="count")],
         records_spec=_actor_prop_spec("prop__count", "BIGINT"),
         records_rows=[{**_A001_ROW, "prop__count": 42}],
     )
-    assert _a001_round_trip_failures(state, "count") == []
+    assert _a001_c6_failures(state, "count") == []
 
 
-def test_round_trip_failures_double_cell_encodes_via_repr_float() -> None:
+def test_c6_failures_double_cell_encodes_via_repr_float() -> None:
     state = _round_trip_state(
         [_series_row(10, repr(3.14), property_name="score")],
         records_spec=_actor_prop_spec("prop__score", "DOUBLE"),
         records_rows=[{**_A001_ROW, "prop__score": 3.14}],
     )
-    assert _a001_round_trip_failures(state, "score") == []
+    assert _a001_c6_failures(state, "score") == []
 
 
-def test_round_trip_failures_boolean_cell_encodes_lowercase() -> None:
+def test_c6_failures_boolean_cell_encodes_lowercase() -> None:
     state = _round_trip_state(
         [_series_row(10, "true", property_name="flag")],
         records_spec=_actor_prop_spec("prop__flag", "BOOLEAN"),
         records_rows=[{**_A001_ROW, "prop__flag": True}],
     )
-    assert _a001_round_trip_failures(state, "flag") == []
+    assert _a001_c6_failures(state, "flag") == []
 
 
-def test_round_trip_failures_working_history_table_absent_raises() -> None:
-    state = _round_trip_state([], include_history=False)
-    with pytest.raises(CorruptError):
-        _a001_round_trip_failures(state)
-
-
-def test_round_trip_failures_conflicting_duplicate_after_matching_original_fails() -> (
-    None
-):
+def test_c6_failures_conflicting_duplicate_after_matching_original_fails() -> None:
     """Every (fork_path, record_id) match is evaluated -- the real check's
     LEFT JOIN fans the anchor out over a `duplicate_rows` conflicting
     duplicate; the matching original must not mask it."""
@@ -690,40 +600,34 @@ def test_round_trip_failures_conflicting_duplicate_after_matching_original_fails
         [_series_row(10, "active")],
         records_rows=[_a001_cell("active"), _a001_cell("pending")],
     )
-    assert _a001_round_trip_failures(state) == [_A001_STATUS]
+    assert _a001_c6_failures(state) == [_A001_STATUS]
 
 
-def test_round_trip_failures_conflicting_duplicate_before_matching_original_fails() -> (
-    None
-):
+def test_c6_failures_conflicting_duplicate_before_matching_original_fails() -> None:
     state = _round_trip_state(
         [_series_row(10, "active")],
         records_rows=[_a001_cell("pending"), _a001_cell("active")],
     )
-    assert _a001_round_trip_failures(state) == [_A001_STATUS]
+    assert _a001_c6_failures(state) == [_A001_STATUS]
 
 
-def test_round_trip_failures_null_cell_duplicate_after_matching_original_fails() -> (
-    None
-):
+def test_c6_failures_null_cell_duplicate_after_matching_original_fails() -> None:
     state = _round_trip_state(
         [_series_row(10, "active")],
         records_rows=[_a001_cell("active"), _a001_cell(None)],
     )
-    assert _a001_round_trip_failures(state) == [_A001_STATUS]
+    assert _a001_c6_failures(state) == [_A001_STATUS]
 
 
-def test_round_trip_failures_byte_identical_matching_duplicates_pass() -> None:
+def test_c6_failures_byte_identical_matching_duplicates_pass() -> None:
     state = _round_trip_state(
         [_series_row(10, "active")],
         records_rows=[_a001_cell("active"), _a001_cell("active")],
     )
-    assert _a001_round_trip_failures(state) == []
+    assert _a001_c6_failures(state) == []
 
 
-def test_round_trip_failures_prop_type_with_incidental_whitespace_still_evaluated() -> (
-    None
-):
+def test_c6_failures_prop_type_with_incidental_whitespace_still_evaluated() -> None:
     """The round-trippable gate strips the type literal (a `schema_drift`
     retype stores it verbatim), matching the real `_check_c6`."""
     state = _round_trip_state(
@@ -731,185 +635,7 @@ def test_round_trip_failures_prop_type_with_incidental_whitespace_still_evaluate
         records_spec=_records_actor_spec(prop_status_type=" varchar "),
         records_rows=[_a001_cell("pending")],
     )
-    assert _a001_round_trip_failures(state) == [_A001_STATUS]
-
-
-# ---------------------------------------------------------------------------
-# series_present
-# ---------------------------------------------------------------------------
-
-
-def test_series_present_decides_each_series(state: CorruptState) -> None:
-    """Presence is unbounded by `slice_at` (a002) and narrowed to the fork
-    (a007's only row is on another fork)."""
-    history = _history_data(state)
-    answer = _rows(
-        series_present(state.connection, history, _FORK_PATH, _series_input(_SERIES))
-    )
-    assert answer == [
-        ("actor", "a001", "ghost"),
-        ("actor", "a001", "status"),
-        ("actor", "a002", "status"),
-        ("actor", "a003", "status"),
-        ("actor", "a004", "status"),
-        ("actor", "a005", "status"),
-        ("actor", "a006", "status"),
-        ("doctor", "d001", "grade"),
-        ("doctor", "d002", "grade"),
-        ("nurse", "n001", "status"),
-    ]
-
-
-def test_series_present_without_history_is_empty(state: CorruptState) -> None:
-    """With `history` absent no series is present."""
-    answer = _rows(
-        series_present(state.connection, None, _FORK_PATH, _series_input(_SERIES))
-    )
-    assert answer == []
-
-
-# ---------------------------------------------------------------------------
-# genesis_missing
-# ---------------------------------------------------------------------------
-
-
-def test_genesis_missing_decides_each_series(state: CorruptState) -> None:
-    """Only a003 lacks its genesis row: a006's created_sim_time is its first
-    trunk row's; a NULL created_sim_time, an off-trunk record, an untracked
-    property, a table without created_sim_time and an absent record cannot
-    fail."""
-    answer = _rows(
-        genesis_missing(state.connection, state, _FORK_PATH, _series_input(_SERIES))
-    )
-    assert answer == [("actor", "a003", "status")]
-
-
-def test_genesis_missing_without_history(historyless_state: CorruptState) -> None:
-    """With `history` absent every checked series whose trunk record has a
-    created_sim_time lacks its genesis row."""
-    state = historyless_state
-    answer = _rows(
-        genesis_missing(state.connection, state, _FORK_PATH, _series_input(_SERIES))
-    )
-    assert answer == [
-        ("actor", "a001", "status"),
-        ("actor", "a002", "status"),
-        ("actor", "a003", "status"),
-        ("actor", "a006", "status"),
-        ("doctor", "d001", "grade"),
-        ("doctor", "d002", "grade"),
-    ]
-
-
-# ---------------------------------------------------------------------------
-# properties_missing_genesis
-# ---------------------------------------------------------------------------
-
-_GENESIS_PAIRS: tuple[PairKey, ...] = (
-    ("actor", "status"),
-    ("actor", "note"),
-    ("doctor", "grade"),
-    ("doctor", "rank"),
-    ("nurse", "status"),
-    ("ward", "name"),
-)
-"""The pairs `properties_missing_genesis` is asked about (no flagged-column
-gate: `note` is untracked, `rank` has no column)."""
-
-
-@pytest.mark.parametrize(
-    ("with_history", "expected"),
-    [
-        pytest.param(
-            True,
-            [("actor", "note"), ("actor", "status"), ("doctor", "rank")],
-            id="history-present",
-        ),
-        pytest.param(
-            False,
-            [
-                ("actor", "note"),
-                ("actor", "status"),
-                ("doctor", "grade"),
-                ("doctor", "rank"),
-            ],
-            id="history-absent",
-        ),
-    ],
-)
-def test_properties_missing_genesis_decides_each_pair(
-    with_history: bool, expected: list[tuple[object, ...]]
-) -> None:
-    """A pair fails when any trunk record lacks its genesis row (off-trunk
-    d003 does not count); a table without created_sim_time or without rows
-    cannot fail."""
-    state = _decision_state(with_history=with_history)
-    try:
-        answer = _rows(
-            properties_missing_genesis(
-                state.connection, state, _FORK_PATH, pair_table(_GENESIS_PAIRS)
-            )
-        )
-        assert answer == expected
-    finally:
-        state.close()
-
-
-# ---------------------------------------------------------------------------
-# c11_converse_broken
-# ---------------------------------------------------------------------------
-
-_C11_PAIRS: tuple[PairKey, ...] = (
-    ("actor", "status"),
-    ("actor", "gone"),
-    ("actor", "legacy"),
-    ("doctor", "grade"),
-    ("nurse", "gone"),
-    ("ward", "name"),
-    ("clinic", "status"),
-)
-"""The pairs `c11_converse_broken` is asked about."""
-
-
-def _without_pair(history: pa.Table, kind: str, property_name: str) -> pa.Table:
-    """`history` with every `(kind, property)` row removed."""
-    keep = [
-        not (row_kind == kind and row_property == property_name)
-        for row_kind, row_property in zip(
-            history.column("kind").to_pylist(), history.column("property").to_pylist()
-        )
-    ]
-    return history.filter(pa.array(keep, type=pa.bool_()))
-
-
-@pytest.mark.parametrize(
-    ("emptied", "expected"),
-    [
-        pytest.param(
-            None, [("actor", "gone"), ("nurse", "gone")], id="nothing-emptied"
-        ),
-        pytest.param(
-            ("doctor", "grade"),
-            [("actor", "gone"), ("doctor", "grade"), ("nurse", "gone")],
-            id="doctor-grade-emptied",
-        ),
-    ],
-)
-def test_c11_converse_broken_decides_each_pair(
-    state: CorruptState,
-    emptied: PairKey | None,
-    expected: list[tuple[object, ...]],
-) -> None:
-    """A pair breaks when its populated kind keeps no `history` row on any
-    fork (actor/legacy survives on another fork); an empty records table and
-    an absent one cannot break."""
-    history = _history_data(state)
-    if emptied is not None:
-        history = _without_pair(history, *emptied)
-    answer = _rows(
-        c11_converse_broken(state.connection, state, history, pair_table(_C11_PAIRS))
-    )
-    assert answer == expected
+    assert _a001_c6_failures(state) == [_A001_STATUS]
 
 
 # ---------------------------------------------------------------------------
@@ -1036,40 +762,22 @@ def _run_series_anchors(
     )
 
 
-def _run_series_latest(
+def _run_c6_failures(
     conn: duckdb.DuckDBPyConnection, state: CorruptState, count: int
 ) -> object:
-    return series_latest(conn, _history_data(state), _FORK_PATH, _scale_series(count))
+    return c6_failures(conn, state, _FORK_PATH, _SLICE_AT, _scale_series(count))
 
 
-def _run_round_trip_failures(
+def _run_c13_genesis_failures(
     conn: duckdb.DuckDBPyConnection, state: CorruptState, count: int
 ) -> object:
-    return round_trip_failures(conn, state, _FORK_PATH, _SLICE_AT, _scale_series(count))
+    return c13_genesis_failures(conn, state, _scale_series(count))
 
 
-def _run_series_present(
+def _run_pairs_present(
     conn: duckdb.DuckDBPyConnection, state: CorruptState, count: int
 ) -> object:
-    return series_present(conn, _history_data(state), _FORK_PATH, _scale_series(count))
-
-
-def _run_genesis_missing(
-    conn: duckdb.DuckDBPyConnection, state: CorruptState, count: int
-) -> object:
-    return genesis_missing(conn, state, _FORK_PATH, _scale_series(count))
-
-
-def _run_properties_missing_genesis(
-    conn: duckdb.DuckDBPyConnection, state: CorruptState, count: int
-) -> object:
-    return properties_missing_genesis(conn, state, _FORK_PATH, _scale_pairs(count))
-
-
-def _run_c11_converse_broken(
-    conn: duckdb.DuckDBPyConnection, state: CorruptState, count: int
-) -> object:
-    return c11_converse_broken(conn, state, _history_data(state), _scale_pairs(count))
+    return pairs_present(conn, _history_data(state), _scale_pairs(count))
 
 
 def _run_series_timelines(
@@ -1084,12 +792,9 @@ _MIRROR_RUNS: Mapping[
     str, Callable[[duckdb.DuckDBPyConnection, CorruptState, int], object]
 ] = {
     "series_anchors": _run_series_anchors,
-    "series_latest": _run_series_latest,
-    "round_trip_failures": _run_round_trip_failures,
-    "series_present": _run_series_present,
-    "genesis_missing": _run_genesis_missing,
-    "properties_missing_genesis": _run_properties_missing_genesis,
-    "c11_converse_broken": _run_c11_converse_broken,
+    "c6_failures": _run_c6_failures,
+    "c13_genesis_failures": _run_c13_genesis_failures,
+    "pairs_present": _run_pairs_present,
     "series_timelines": _run_series_timelines,
 }
 """Each mirror's claim-5 invocation over the first `count` scale keys."""
@@ -1198,12 +903,12 @@ class StatementCountingCorrupter:
         rng: random.Random,
         fork_path: str,
         sidecar: Sidecar,
-    ) -> OperationOutcome:
+    ) -> AppliedOperation:
         recorder = cast("RecordingConnection", state.connection)
         before = len(recorder.statements)
-        outcome = self._handler.apply(state, operation, rule, rng, fork_path, sidecar)
-        self._statements[outcome.kind] += len(recorder.statements) - before
-        return outcome
+        applied = self._handler.apply(state, operation, rule, rng, fork_path, sidecar)
+        self._statements[applied.kind] += len(recorder.statements) - before
+        return applied
 
 
 def operation_statements(
@@ -1299,6 +1004,24 @@ def test_c13_genesis_failures_decides_each_series(state: CorruptState) -> None:
     series = _series_input([("actor", "a001", "status"), ("actor", "a003", "status")])
     answer = _rows(c13_genesis_failures(state.connection, state, series))
     assert answer == [("actor", "a003", "status", 15)]
+
+
+def test_c13_genesis_failures_decides_every_decision_series(
+    state: CorruptState,
+) -> None:
+    """a003 (created 15), a005 (NULL created_sim_time matches no row) and
+    a006's second row (created 41) lack their genesis row; a004's off-trunk
+    row has its genesis row; an untracked property, an absent prop column, a
+    table without created_sim_time, an empty or absent records table and an
+    absent record cannot fail."""
+    answer = _rows(
+        c13_genesis_failures(state.connection, state, _series_input(_SERIES))
+    )
+    assert answer == [
+        ("actor", "a003", "status", 15),
+        ("actor", "a005", "status", None),
+        ("actor", "a006", "status", 41),
+    ]
 
 
 def test_pairs_present_decides_each_pair(state: CorruptState) -> None:

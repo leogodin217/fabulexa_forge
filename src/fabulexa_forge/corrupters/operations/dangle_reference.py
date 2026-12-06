@@ -1,9 +1,11 @@
 """`dangle_reference`: referential breakage over a sampled set of reference cells.
 
-See `docs/architecture/corrupters.md` § What each operation breaks, and the
-impact it declares, § Reference pairs: one edge, two encodings for the
-three-filter population, per-row target-kind resolution,
-and sentinel-value rule this handler implements.
+See `docs/architecture/corrupters.md` § What each operation breaks, § Reference
+pairs: one edge, two encodings for the three-filter population, per-row
+target-kind resolution, and sentinel-value rule this handler implements. Each
+dangled cell is one defect whose draft carries a `CellAct` per cell it wrote
+(the id and its co-written `ref_index__` sibling); the engine resolves its
+impact.
 """
 
 from __future__ import annotations
@@ -15,28 +17,28 @@ import pyarrow as pa
 
 from fabulexa_forge._sql import render_typed_literal
 from fabulexa_forge.config.models import DangleReference
-from fabulexa_forge.corrupters.manifest import DefectRecord
-from fabulexa_forge.corrupters.mirrors import present_series_keys
-from fabulexa_forge.corrupters.operations._impact import (
+from fabulexa_forge.corrupters._shapes import row_category_for_table
+from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
+from fabulexa_forge.corrupters.operations._acts import (
+    write_back_cells,
+    written_cell_acts,
+)
+from fabulexa_forge.corrupters.operations._units import (
     PooledCells,
     cell_locator,
     draw_eligible_units,
     is_membership_id_column,
     membership_partner_column,
     placement_populations,
-    property_name_for_prop_column,
     records_reference_sibling,
     resolve_pooled_populations,
-    row_category_for_table,
     row_dict,
-    write_back_written_cells,
 )
 from fabulexa_forge.corrupters.selection import (
     derive_row_weights,
     match_column_entries,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.state import OperationOutcome
 from fabulexa_forge.corrupters.validate import is_reference_column
 
 if TYPE_CHECKING:
@@ -44,11 +46,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from fabulexa_forge.config.models import CorruptOperation
-    from fabulexa_forge.corrupters.manifest import ImpactCode
-    from fabulexa_forge.corrupters.operations._impact import (
-        SeriesKey,
-        TablePopulation,
-    )
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
@@ -150,45 +147,6 @@ def _sentinel_ref_index(sentinel: str) -> int:
     return -(n + 1)
 
 
-def _tracked_series(
-    population: "TablePopulation", column: str, row_pos: int
-) -> "SeriesKey | None":
-    """A dangled cell's `(kind, property, record_id)` series when its column
-    is a history_tracked records `prop__` reference on a `record_kind`-bearing
-    table -- the only cells whose C6 verdict needs a `history` lookup; None
-    otherwise."""
-    table_spec = population.working_table.spec
-    col_spec = next(col for col in table_spec.columns if col.name == column)
-    if (
-        is_membership_id_column(column)
-        or not col_spec.history_tracked
-        or table_spec.record_kind is None
-    ):
-        return None
-    record_id = population.content.column("record_id")[row_pos].as_py()
-    assert isinstance(record_id, str)
-    return (table_spec.record_kind, property_name_for_prop_column(column), record_id)
-
-
-def _dangle_impact(
-    column: str, tracked_series_present: bool
-) -> tuple["ImpactCode", ...]:
-    """The impact rule for one dangled reference cell.
-
-    A membership `member__<f>__id` always trips C10 (its referential check).
-    A records `prop__` reference has no referential C-check of its own, but
-    still trips C6 when it is history_tracked and the dangled row's
-    (kind, record_id, property) carries a working history series
-    (`tracked_series_present`) -- the sentinel never round-trips to that
-    series' latest value.
-    """
-    if is_membership_id_column(column):
-        return ("C10",)
-    if tracked_series_present:
-        return ("C6",)
-    return ("beyond-c1-c12",)
-
-
 class DangleReferenceCorrupter:
     """Corrupter for `kind: dangle_reference` — rewrites reference ids to
     values guaranteed absent from their target records table."""
@@ -201,7 +159,7 @@ class DangleReferenceCorrupter:
         rng: "random.Random",
         fork_path: str,
         sidecar: "Sidecar",
-    ) -> OperationOutcome:
+    ) -> AppliedOperation:
         assert isinstance(operation, DangleReference)
         entries = operation.target.columns
         assert entries is not None
@@ -242,57 +200,60 @@ class DangleReferenceCorrupter:
             for kind in {target_kind for _t, _r, _c, target_kind in drawn}
         }
 
-        present = present_series_keys(
-            state,
-            fork_path,
-            (
-                key
-                for table_idx, row_pos, column, _kind in drawn
-                if (key := _tracked_series(populations[table_idx], column, row_pos))
-                is not None
-            ),
-        )
-
         written_by_table: list[dict[tuple[int, str], object]] = [
             {} for _ in populations
         ]
-        defects: list[DefectRecord] = []
+        dangled: list[tuple[int, int, tuple[str, ...]]] = []
         for table_idx, row_pos, column, target_kind in drawn:
             population = populations[table_idx]
-            table_spec = population.working_table.spec
-            columns_by_name = {col.name: col for col in table_spec.columns}
             written = written_by_table[table_idx]
             sentinel = sentinel_by_kind[target_kind]
 
             written[(row_pos, column)] = sentinel
-            sibling = records_reference_sibling(column, columns_by_name[column])
+            col_spec = next(
+                col
+                for col in population.working_table.spec.columns
+                if col.name == column
+            )
+            sibling = records_reference_sibling(column, col_spec)
             if sibling is not None:
                 written[(row_pos, sibling)] = _sentinel_ref_index(sentinel)
-
-            row = row_dict(population.content, row_pos)
-            impact = _dangle_impact(
-                column, _tracked_series(population, column, row_pos) in present
-            )
-            row_category = row_category_for_table(table_spec)
-            defects.append(
-                DefectRecord.model_validate(
-                    {
-                        "class": "dangling_reference",
-                        "rule": rule,
-                        "impact": impact,
-                        "location": cell_locator(
-                            population.table_name, row_category, table_spec, row, column
-                        ),
-                    }
+            dangled.append(
+                (
+                    table_idx,
+                    row_pos,
+                    (column,) if sibling is None else (column, sibling),
                 )
             )
 
-        write_back_written_cells(state, populations, written_by_table)
+        before = write_back_cells(state, populations, written_by_table)
 
-        return OperationOutcome(
+        drafts: list[DefectDraft] = []
+        for table_idx, row_pos, columns in dangled:
+            population = populations[table_idx]
+            table_spec = population.working_table.spec
+            drafts.append(
+                DefectDraft(
+                    defect_class="dangling_reference",
+                    rule=rule,
+                    location=cell_locator(
+                        population.table_name,
+                        row_category_for_table(table_spec),
+                        table_spec,
+                        row_dict(population.content, row_pos),
+                        columns[0],
+                    ),
+                    acts=written_cell_acts(
+                        population, written_by_table[table_idx], row_pos, columns
+                    ),
+                )
+            )
+
+        return AppliedOperation(
             kind="dangle_reference",
             tables=tuple(table_names),
             units_selected=units_selected,
-            units_affected=len(defects),
-            defects=tuple(defects),
+            units_affected=len(drafts),
+            drafts=tuple(drafts),
+            before=before,
         )

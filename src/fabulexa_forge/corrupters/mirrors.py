@@ -1,19 +1,17 @@
-"""Set-based mirrors of the impact predicates the corrupter operations evaluate.
+"""Set-based mirrors of the checks the corrupter impact oracles evaluate.
 
 Each mirror takes the keys of every subject one operation touched, as an Arrow
 table, and answers for all of them with a fixed number of statements on the
 run's working connection, whatever the key count: the C6 anchor of each series
-(and its latest row, unbounded by `slice_at`), its round-trip verdict, its
-presence in `history`, its genesis row (C13), and the converse C11 count of
-each `(kind, property)` pair. The operations' rule tables consume the answers
-per key. `c6_failures`, `c13_genesis_failures` and `pairs_present` are the
-check-exact predicates the impact oracles (`corrupters/impact/`) build on:
-each answers as `validate` does, skips and NULL handling included. See
+and the series' timelines. `c6_failures`, `c13_genesis_failures` and
+`pairs_present` are the check-exact predicates the impact oracles
+(`corrupters/impact/`) build on: each answers as `validate` does, skips and
+NULL handling included. See
 `docs/architecture/pending/corrupters-over-declared-types.md` § Corrupt at scale
 (Decision 3).
 
-The key adapters at the end of the module convert between the operations'
-Python keys (`SeriesKey`, `PairKey`, O(touched)) and the mirrors' Arrow tables.
+The key adapters at the end of the module convert between Python keys
+(`SeriesKey`, `PairKey`, O(touched)) and the mirrors' Arrow tables.
 """
 
 from __future__ import annotations
@@ -25,7 +23,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pyarrow as pa
 
-from fabulexa_forge.corrupters.operations._impact import (
+from fabulexa_forge.corrupters._shapes import (
     is_round_trippable_type,
     require_history_columns,
     with_ordinal_column,
@@ -34,7 +32,6 @@ from fabulexa_forge.corrupters.selection import (
     build_canonical_order_clause,
     build_predicate_clause,
 )
-from fabulexa_forge.errors import CorruptError
 from fabulexa_forge.reader.conformance import to_csv_text
 from fabulexa_forge.reader.records_columns import REF_KIND_PREFIX
 
@@ -43,7 +40,7 @@ if TYPE_CHECKING:
 
     import duckdb
 
-    from fabulexa_forge.corrupters.operations._impact import PairKey, SeriesKey
+    from fabulexa_forge.corrupters._shapes import PairKey, SeriesKey
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
     from fabulexa_forge.reader.sidecar import ColumnSpec
 
@@ -87,12 +84,10 @@ def _series_join(left: str, right: str) -> str:
     )
 
 
-def _latest_row_sql(history: str, series: str, up_to_slice: bool) -> str:
-    """The latest row of each series of relation `series` over relation
-    `history` on `fork_path = ?`: the greatest `sim_time` -- at or before
-    `slice_at` when `up_to_slice` (C6's anchor) -- ties by `value DESC`.
-    Parameters: fork_path, then slice_at when `up_to_slice`."""
-    bound = ' AND h."sim_time" <= ?' if up_to_slice else ""
+def _anchor_sql(history: str, series: str) -> str:
+    """The C6 anchor of each series of relation `series` over relation
+    `history` on `fork_path = ?`: the greatest `sim_time` at or before
+    `slice_at`, ties by `value DESC`. Parameters: fork_path, slice_at."""
     return (
         f'SELECT {_SERIES_COLUMNS}, "sim_time", "value" FROM ('
         f' SELECT h."kind", h."record_id", h."property", h."sim_time", h."value",'
@@ -101,15 +96,9 @@ def _latest_row_sql(history: str, series: str, up_to_slice: bool) -> str:
         f" FROM {history} AS h"
         f" JOIN (SELECT DISTINCT {_SERIES_COLUMNS} FROM {series}) AS s"
         f" ON {_series_join('h', 's')}"
-        f' WHERE h."fork_path" = ?{bound}'
+        ' WHERE h."fork_path" = ? AND h."sim_time" <= ?'
         ") WHERE rank_ = 1"
     )
-
-
-def _anchor_sql(history: str, series: str) -> str:
-    """The C6 anchor of each series of relation `series` over relation
-    `history`. Parameters: fork_path, slice_at."""
-    return _latest_row_sql(history, series, up_to_slice=True)
 
 
 def series_anchors(
@@ -145,40 +134,6 @@ def series_anchors(
         sql = _anchor_sql(history_relation, series_relation)
         anchors: pa.Table = conn.execute(sql, [fork_path, slice_at]).fetch_arrow_table()
     return anchors
-
-
-def series_latest(
-    conn: "duckdb.DuckDBPyConnection",
-    history: pa.Table,
-    fork_path: str,
-    series: pa.Table,
-) -> pa.Table:
-    """Each series' latest `history` row: the greatest sim_time, ties by value
-    DESC, never bounded by `slice_at` (`schema_drift`'s retype comparison, a
-    sound over-declaration).
-
-    Args:
-        conn: The working connection.
-        history: The `history` content to read.
-        fork_path: The sole branch.
-        series: Columns kind, record_id, property; duplicates allowed.
-
-    Returns:
-        Columns kind, record_id, property, sim_time, value; one row per
-        distinct input series with any row on `fork_path`.
-
-    Raises:
-        CorruptError: `history` lacks any of the six contract-pinned history
-            columns -- an engine-invariant breach, not a config error.
-    """
-    require_history_columns(history)
-    with (
-        _registered(conn, history) as history_relation,
-        _registered(conn, series) as series_relation,
-    ):
-        sql = _latest_row_sql(history_relation, series_relation, up_to_slice=False)
-        latest: pa.Table = conn.execute(sql, [fork_path]).fetch_arrow_table()
-    return latest
 
 
 def _prop_spec(
@@ -276,68 +231,6 @@ def _anchored_records_rows(
     return rows
 
 
-def round_trip_failures(
-    conn: "duckdb.DuckDBPyConnection",
-    state: "CorruptState",
-    fork_path: str,
-    slice_at: int,
-    series: pa.Table,
-) -> pa.Table:
-    """The input series C6 fails on the current working state, mirroring
-    `_check_c6` gate for gate: kind, record_id, property.
-
-    A series can fail only when `records__<kind>` carries a round-trippable
-    `prop__<property>` column (per the current spec) and the series has an
-    anchor; it then fails when no records row carries its record_id, or when
-    any such row's cell is NULL or does not re-encode to the anchor's value.
-    One statement: each checked series' anchor joined to every matching
-    records row's physical index; the cells are re-encoded with C6's codec.
-
-    Args:
-        conn: The working connection.
-        state: The working set, as of after the calling operation.
-        fork_path: The sole branch.
-        slice_at: The branch's slice instant.
-        series: Columns kind, record_id, property; one row per series.
-
-    Returns:
-        The failing series' kind, record_id, property.
-
-    Raises:
-        CorruptError: The working set carries no `history` table -- an
-            engine-invariant breach, not a config error.
-    """
-    history_working = state.tables.get("history")
-    if history_working is None:
-        raise CorruptError(
-            "round_trip_failures: working set carries no 'history' table"
-        )
-    require_history_columns(history_working.data)
-    specs: dict[tuple[str, str], ColumnSpec] = {}
-    for kind, _record_id, property_name in _series_rows(series):
-        col_spec = _prop_spec(state, kind, property_name)
-        if col_spec is not None and is_round_trippable_type(col_spec.type):
-            specs[(kind, property_name)] = col_spec
-    checked = _series_of_pairs(series, specs.keys())
-    if checked.num_rows == 0:
-        return _SERIES_SCHEMA.empty_table()
-    failed: set[tuple[str, str, str]] = set()
-    rows = _anchored_records_rows(conn, state, fork_path, slice_at, checked)
-    for kind, record_id, property_name, anchor_value, records_row in rows:
-        if records_row is None:
-            failed.add((kind, record_id, property_name))
-            continue
-        col_spec = specs[(kind, property_name)]
-        cell: object = (
-            state.tables[f"records__{kind}"]
-            .data.column(col_spec.name)[records_row]
-            .as_py()
-        )
-        if cell is None or anchor_value != to_csv_text(cell, col_spec.type):
-            failed.add((kind, record_id, property_name))
-    return _series_table_of_rows(sorted(failed))
-
-
 def _c6_cells(
     state: "CorruptState", kind: str, property_name: str
 ) -> tuple[tuple[str, ...], str] | None:
@@ -433,203 +326,11 @@ def c6_failures(
     return _series_table_of_rows(sorted(failed))
 
 
-def series_present(
-    conn: "duckdb.DuckDBPyConnection",
-    history: pa.Table | None,
-    fork_path: str,
-    series: pa.Table,
-) -> pa.Table:
-    """The input series with at least one `history` row; empty when history
-    is None.
-
-    Existence only, never bounded by `slice_at`.
-
-    Args:
-        conn: The working connection.
-        history: The working `history` content, or None when the emit carries
-            no `history` table.
-        fork_path: The sole branch.
-        series: Columns kind, record_id, property; one row per series.
-
-    Returns:
-        The present series' kind, record_id, property.
-    """
-    if history is None:
-        return _SERIES_SCHEMA.empty_table()
-    with (
-        _registered(conn, history) as history_relation,
-        _registered(conn, series) as series_relation,
-    ):
-        sql = (
-            f"SELECT DISTINCT {_SERIES_COLUMNS} FROM {series_relation} AS s"
-            f" WHERE EXISTS (SELECT 1 FROM {history_relation} AS h"
-            f' WHERE h."fork_path" = ? AND {_series_join("h", "s")})'
-            f" ORDER BY {_SERIES_COLUMNS}"
-        )
-        present: pa.Table = conn.execute(sql, [fork_path]).fetch_arrow_table()
-    return present
-
-
 def _carries_genesis_columns(records_data: pa.Table) -> bool:
     """Whether a records table carries `record_id` and `created_sim_time` --
     the columns `_check_c13_genesis` skips (not fails) a table without."""
     names = set(records_data.schema.names)
     return "record_id" in names and "created_sim_time" in names
-
-
-def _genesis_row_absent_sql(history: str | None, outer: str, records: str) -> str:
-    """The condition that `history` carries no row for `outer`'s kind and
-    property and `records`' record_id at the record's `created_sim_time`; TRUE
-    when there is no `history`. Parameter (when `history` is set): fork_path."""
-    if history is None:
-        return "TRUE"
-    return (
-        f"NOT EXISTS (SELECT 1 FROM {history} AS h"
-        f' WHERE h."fork_path" = ? AND h."kind" = {outer}."kind"'
-        f' AND h."property" = {outer}."property"'
-        f' AND h."record_id" = {records}."record_id"'
-        f' AND h."sim_time" = {records}."created_sim_time")'
-    )
-
-
-def genesis_missing(
-    conn: "duckdb.DuckDBPyConnection",
-    state: "CorruptState",
-    fork_path: str,
-    series: pa.Table,
-) -> pa.Table:
-    """The input series whose record lacks its genesis row, mirroring
-    `_check_c13_genesis` per series: kind, record_id, property.
-
-    A series is checked only when `records__<kind>` carries a
-    `history_tracked: true`, round-trippable `prop__<property>` column (per the
-    current spec) and the `record_id` / `created_sim_time` columns; its record's
-    `created_sim_time` is its first records row's on `fork_path` in physical
-    order, and a record that is absent or whose `created_sim_time` is NULL
-    cannot fail. One statement.
-
-    Args:
-        conn: The working connection.
-        state: The working set, as of after the calling operation.
-        fork_path: The sole branch.
-        series: Columns kind, record_id, property; one row per series.
-
-    Returns:
-        The series lacking their genesis history row.
-    """
-    eligible: set[tuple[str, str]] = set()
-    for kind, _record_id, property_name in _series_rows(series):
-        col_spec = _prop_spec(state, kind, property_name)
-        if (
-            col_spec is not None
-            and col_spec.history_tracked is True
-            and is_round_trippable_type(col_spec.type)
-            and _carries_genesis_columns(state.tables[f"records__{kind}"].data)
-        ):
-            eligible.add((kind, property_name))
-    checked = _series_of_pairs(series, eligible)
-    if checked.num_rows == 0:
-        return _SERIES_SCHEMA.empty_table()
-    history_working = state.tables.get("history")
-    with ExitStack() as stack:
-        history_relation = (
-            None
-            if history_working is None
-            else stack.enter_context(_registered(conn, history_working.data))
-        )
-        series_relation = stack.enter_context(_registered(conn, checked))
-        branches: list[str] = []
-        params: list[object] = []
-        for kind in sorted({kind for kind, _property in eligible}):
-            records_relation = stack.enter_context(
-                _registered(
-                    conn,
-                    with_ordinal_column(
-                        state.tables[f"records__{kind}"].data, _ROW_COLUMN
-                    ),
-                )
-            )
-            branches.append(
-                f'SELECT s."kind", s."record_id", s."property"'
-                f" FROM {series_relation} AS s"
-                ' JOIN (SELECT "record_id", "created_sim_time" FROM'
-                ' (SELECT "record_id", "created_sim_time", row_number() OVER'
-                f' (PARTITION BY "record_id" ORDER BY {_ROW_COLUMN}) AS rank_'
-                f' FROM {records_relation} WHERE "fork_path" = ?) WHERE rank_ = 1)'
-                ' AS c ON c."record_id" = s."record_id"'
-                ' WHERE s."kind" = ? AND c."created_sim_time" IS NOT NULL'
-                f" AND {_genesis_row_absent_sql(history_relation, 's', 'c')}"
-            )
-            params.extend([fork_path, kind])
-            if history_relation is not None:
-                params.append(fork_path)
-        sql = (
-            f"SELECT DISTINCT * FROM ({' UNION ALL '.join(branches)})"
-            f" ORDER BY {_SERIES_COLUMNS}"
-        )
-        missing: pa.Table = conn.execute(sql, params).fetch_arrow_table()
-    return missing
-
-
-def properties_missing_genesis(
-    conn: "duckdb.DuckDBPyConnection",
-    state: "CorruptState",
-    fork_path: str,
-    pairs: pa.Table,
-) -> pa.Table:
-    """The input (kind, property) pairs with any record lacking its genesis
-    row -- C13's genesis clause over a whole `(kind, property)`.
-
-    Reads `records__<kind>` and `history` from `state`; applies no
-    flagged-column gate (the caller does, as today). A pair whose records table
-    lacks `record_id` / `created_sim_time` cannot fail. One statement.
-
-    Args:
-        conn: The working connection.
-        state: The working set; carries `records__<kind>` for every input kind.
-        fork_path: The sole branch.
-        pairs: Columns kind, property; one row per pair.
-
-    Returns:
-        The pairs some `fork_path` record of whose kind has no `history` row for
-        the property at its own `created_sim_time`: kind, property.
-    """
-    kinds = sorted(
-        kind
-        for kind in set(pairs.column("kind").to_pylist())
-        if _carries_genesis_columns(state.tables[f"records__{kind}"].data)
-    )
-    if not kinds:
-        return _PAIR_SCHEMA.empty_table()
-    history_working = state.tables.get("history")
-    with ExitStack() as stack:
-        history_relation = (
-            None
-            if history_working is None
-            else stack.enter_context(_registered(conn, history_working.data))
-        )
-        pairs_relation = stack.enter_context(_registered(conn, pairs))
-        branches: list[str] = []
-        params: list[object] = []
-        for kind in kinds:
-            records_relation = stack.enter_context(
-                _registered(conn, state.tables[f"records__{kind}"].data)
-            )
-            branches.append(
-                f'SELECT p."kind", p."property" FROM {pairs_relation} AS p'
-                f' WHERE p."kind" = ? AND EXISTS (SELECT 1 FROM {records_relation}'
-                ' AS r WHERE r."fork_path" = ?'
-                f" AND {_genesis_row_absent_sql(history_relation, 'p', 'r')})"
-            )
-            params.extend([kind, fork_path])
-            if history_relation is not None:
-                params.append(fork_path)
-        sql = (
-            f"SELECT DISTINCT * FROM ({' UNION ALL '.join(branches)})"
-            ' ORDER BY "kind", "property"'
-        )
-        missing: pa.Table = conn.execute(sql, params).fetch_arrow_table()
-    return missing
 
 
 _GENESIS_HISTORY_COLUMNS = ("kind", "property", "record_id", "sim_time")
@@ -745,51 +446,6 @@ def pairs_present(
     return present
 
 
-def c11_converse_broken(
-    conn: "duckdb.DuckDBPyConnection",
-    state: "CorruptState",
-    history: pa.Table,
-    pairs: pa.Table,
-) -> pa.Table:
-    """The input (kind, property) pairs whose C11 converse the removal broke --
-    `drop_events`' emptied-series clause, at C11's `(kind, property)` grain.
-
-    A pair is broken when `records__<kind>` has at least one row while
-    `history` carries none for `(kind, property)` on any fork_path. One
-    statement.
-
-    Args:
-        conn: The working connection.
-        state: The working set, for each kind's records table.
-        history: The post-removal `history` content.
-        pairs: Columns kind, property; one row per pair.
-
-    Returns:
-        The broken pairs' kind, property.
-    """
-    populated = sorted(
-        kind
-        for kind in set(pairs.column("kind").to_pylist())
-        if f"records__{kind}" in state.tables
-        and state.tables[f"records__{kind}"].data.num_rows > 0
-    )
-    if not populated:
-        return _PAIR_SCHEMA.empty_table()
-    with (
-        _registered(conn, history) as history_relation,
-        _registered(conn, pairs) as pairs_relation,
-    ):
-        sql = (
-            f'SELECT DISTINCT p."kind", p."property" FROM {pairs_relation} AS p'
-            ' WHERE list_contains(?, p."kind") AND NOT EXISTS'
-            f" (SELECT 1 FROM {history_relation} AS h"
-            ' WHERE h."kind" = p."kind" AND h."property" = p."property")'
-            ' ORDER BY "kind", "property"'
-        )
-        broken: pa.Table = conn.execute(sql, [populated]).fetch_arrow_table()
-    return broken
-
-
 def series_timelines(
     conn: "duckdb.DuckDBPyConnection",
     history: "WorkingTable",
@@ -895,7 +551,7 @@ def latest_rows_by_record(
     property_name: str,
     record_ids: "pa.Array | pa.ChunkedArray",
 ) -> pa.Table:
-    """A `series_anchors` / `series_latest` answer aligned to `record_ids`:
+    """A `series_anchors` answer aligned to `record_ids`:
     each record's `(kind, property)` series' sim_time and value, NULL for a
     record whose series the answer lacks. Joined in Arrow.
 
@@ -914,51 +570,6 @@ def latest_rows_by_record(
     )
     joined = rows.join(answer, list(_SERIES_SCHEMA.names), join_type="left outer")
     return joined.sort_by(_ROW_COLUMN).select(["sim_time", "value"])
-
-
-def series_key_set(series: pa.Table) -> set["SeriesKey"]:
-    """A mirror's series answer as `SeriesKey`s, `(kind, property, record_id)`."""
-    return {
-        (kind, property_name, record_id)
-        for kind, record_id, property_name in _series_rows(series)
-    }
-
-
-def present_series_keys(
-    state: "CorruptState", fork_path: str, keys: "Iterable[SeriesKey]"
-) -> set["SeriesKey"]:
-    """The `keys` whose series the working `history` carries -- one
-    `series_present` call on the state's connection; empty when the working
-    set has no `history` table.
-
-    Args:
-        state: The working set, whose `history` is read as it stands.
-        fork_path: The sole branch.
-        keys: `SeriesKey`s, `(kind, property, record_id)`; repeats allowed.
-
-    Returns:
-        The present keys.
-    """
-    history_working = state.tables.get("history")
-    return series_key_set(
-        series_present(
-            state.connection,
-            history_working.data if history_working is not None else None,
-            fork_path,
-            series_table(sorted(set(keys))),
-        )
-    )
-
-
-def anchors_by_series(anchors: pa.Table) -> dict["SeriesKey", tuple[int, str]]:
-    """`series_anchors`' answer as each series' `(sim_time, value)` anchor pair,
-    by `SeriesKey`; a series with no anchor is absent."""
-    return {
-        (kind, property_name, record_id): (sim_time, value)
-        for kind, record_id, property_name, sim_time, value in zip(
-            *(anchors.column(name).to_pylist() for name in anchors.schema.names)
-        )
-    }
 
 
 def pair_table(pairs: "Iterable[PairKey]") -> pa.Table:

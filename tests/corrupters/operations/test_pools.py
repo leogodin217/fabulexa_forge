@@ -16,7 +16,7 @@ import pyarrow.compute as pc
 import pytest
 
 from fabulexa_forge.config.models import Amount
-from fabulexa_forge.corrupters.operations._impact import (
+from fabulexa_forge.corrupters.operations._units import (
     PooledCells,
     PooledRows,
     TablePopulation,

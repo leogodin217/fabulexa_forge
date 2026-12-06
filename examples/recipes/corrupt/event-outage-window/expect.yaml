@@ -6,5 +6,5 @@ impact_union: []
 contains_defects:
   - class: dropped_event
     rule: drop_name_events
-    impact: [beyond-c1-c12]
+    impact: [contract-only]
     location.table: history

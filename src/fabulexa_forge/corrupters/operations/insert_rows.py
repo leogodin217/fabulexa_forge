@@ -1,7 +1,9 @@
 """`insert_rows`: phantom-row injection into records-category tables.
 
-See `docs/architecture/corrupters.md` § `insert_rows` for the population/unit,
-id-universe, phantom-assembly, and impact rule this handler implements.
+Each phantom is reported as one draft of one `RowAddedAct` naming its fresh
+identity columns and resampled cells; the engine resolves its impact. See
+`docs/architecture/corrupters.md` § `insert_rows` for the population/unit,
+id-universe and phantom-assembly rules this handler implements.
 """
 
 from __future__ import annotations
@@ -12,33 +14,33 @@ from functools import partial
 from itertools import islice
 from typing import TYPE_CHECKING
 
-import pyarrow as pa
-
 from fabulexa_forge.config.models import InsertRows
-from fabulexa_forge.corrupters.manifest import DefectRecord
-from fabulexa_forge.corrupters.operations._impact import (
-    PooledRows,
-    column_values_among,
-    draw_pooled_rows,
-    kind_has_tracked_genesis_property,
-    membership_referenced_ids,
-    resolve_pooled_populations,
-    row_category_for_table,
-    row_dict,
-    row_locator,
-    with_c13,
+from fabulexa_forge.corrupters._shapes import row_category_for_table
+from fabulexa_forge.corrupters.impact.drafts import (
+    AppliedOperation,
+    DefectDraft,
+    RowAddedAct,
 )
+from fabulexa_forge.corrupters.operations._acts import append_rows
 from fabulexa_forge.corrupters.operations._mutations import (
     apply_resample,
     resample_donor_pool,
     rotation,
     swap_adjacent,
 )
+from fabulexa_forge.corrupters.operations._units import (
+    PooledRows,
+    column_values_among,
+    draw_pooled_rows,
+    membership_referenced_ids,
+    resolve_pooled_populations,
+    row_dict,
+    row_locator,
+)
 from fabulexa_forge.corrupters.selection import (
     match_column_entries,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.state import OperationOutcome, WorkingTable
 from fabulexa_forge.corrupters.validate import insert_eligible_columns
 
 if TYPE_CHECKING:
@@ -46,7 +48,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Sequence
 
     from fabulexa_forge.config.models import CorruptOperation
-    from fabulexa_forge.corrupters.operations._impact import TablePopulation
+    from fabulexa_forge.corrupters.operations._units import TablePopulation
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -223,7 +225,7 @@ class InsertRowsCorrupter:
         rng: "random.Random",
         fork_path: str,
         sidecar: "Sidecar",
-    ) -> OperationOutcome:
+    ) -> AppliedOperation:
         assert isinstance(operation, InsertRows)
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
@@ -246,19 +248,19 @@ class InsertRowsCorrupter:
         )
         units_selected = len(drawn)
         if not drawn:
-            return OperationOutcome(
+            return AppliedOperation(
                 kind="insert_rows",
                 tables=tuple(table_names),
                 units_selected=0,
                 units_affected=0,
-                defects=(),
+                drafts=(),
+                before={},
             )
 
         known_ids = _known_ids_by_kind(state, sidecar, populations, drawn)
-        c13_by_kind: dict[str, bool] = {}
         donor_pool_cache: dict[tuple[int, str], list[object]] = {}
         new_rows_by_table: list[list[dict[str, object]]] = [[] for _ in populations]
-        defects: list[DefectRecord] = []
+        drafts: list[DefectDraft] = []
         for table_idx, row_pos in drawn:
             population = populations[table_idx]
             table_spec = population.working_table.spec
@@ -282,6 +284,7 @@ class InsertRowsCorrupter:
             phantom = dict(donor)
             phantom["record_id"] = phantom_id
             phantom["record_index"] = state.mint_record_index(population.table_name)
+            resampled: list[str] = []
             for column in per_table_columns[table_idx]:
                 seed = rng.random()
                 current = donor[column]
@@ -295,45 +298,37 @@ class InsertRowsCorrupter:
                 phantom[column] = apply_resample(
                     current, seed, donor_pool_cache[cache_key]
                 )
+                if phantom[column] != current:
+                    resampled.append(column)
 
             new_rows_by_table[table_idx].append(phantom)
-            # C13: a phantom carries no history, so it lacks its genesis row for
-            # every history_tracked, round-trippable prop of its kind. When the
-            # kind has no such property the phantom breaks no conformance code.
-            if kind not in c13_by_kind:
-                c13_by_kind[kind] = kind_has_tracked_genesis_property(
-                    population.working_table
-                )
-            impact = with_c13(("beyond-c1-c12",), c13_by_kind[kind])
-            row_category = row_category_for_table(table_spec)
-            defects.append(
-                DefectRecord.model_validate(
-                    {
-                        "class": "phantom_row",
-                        "rule": rule,
-                        "impact": impact,
-                        "location": row_locator(
-                            population.table_name, row_category, table_spec, phantom
+            drafts.append(
+                DefectDraft(
+                    defect_class="phantom_row",
+                    rule=rule,
+                    location=row_locator(
+                        population.table_name,
+                        row_category_for_table(table_spec),
+                        table_spec,
+                        phantom,
+                    ),
+                    acts=(
+                        RowAddedAct(
+                            table=population.table_name,
+                            row=phantom,
+                            transformed=("record_id", "record_index", *resampled),
                         ),
-                    }
+                    ),
                 )
             )
 
-        for table_idx, population in enumerate(populations):
-            new_rows = new_rows_by_table[table_idx]
-            if not new_rows:
-                continue
-            schema = population.working_table.data.schema
-            new_rows_table = pa.Table.from_pylist(new_rows, schema=schema)
-            new_data = pa.concat_tables([population.working_table.data, new_rows_table])
-            state.tables[population.table_name] = WorkingTable(
-                spec=population.working_table.spec, data=new_data
-            )
+        before = append_rows(state, populations, new_rows_by_table)
 
-        return OperationOutcome(
+        return AppliedOperation(
             kind="insert_rows",
             tables=tuple(table_names),
             units_selected=units_selected,
-            units_affected=len(defects),
-            defects=tuple(defects),
+            units_affected=len(drafts),
+            drafts=tuple(drafts),
+            before=before,
         )

@@ -1,6 +1,6 @@
 """Tests for `member_timelines` / `interval_units`, the
 `build_membership_intervals` fixture (Phase 1), and `DistortIntervalsCorrupter`
-(Phase 2: per-mode rewrites, defects, locators, impacts, placement, pooling,
+(Phase 2: per-mode rewrites, drafts, locators, impacts, placement, pooling,
 determinism, and the engine end-to-end)."""
 
 from __future__ import annotations
@@ -29,6 +29,8 @@ from fabulexa_forge.config.models import (
     Target,
 )
 from fabulexa_forge.corrupters.engine import corrupt_emit
+from fabulexa_forge.corrupters.impact.drafts import CellAct, ResolutionScope
+from fabulexa_forge.corrupters.impact.resolve import resolve_impacts
 from fabulexa_forge.corrupters.operations.delete_rows import DeleteRowsCorrupter
 from fabulexa_forge.corrupters.operations.distort_intervals import (
     DistortIntervalsCorrupter,
@@ -54,7 +56,8 @@ from .._helpers import (
 )
 
 if TYPE_CHECKING:
-    from fabulexa_forge.corrupters.state import OperationOutcome
+    from fabulexa_forge.corrupters.impact.drafts import AppliedOperation
+    from fabulexa_forge.corrupters.manifest import DefectRecord
 
 _FORK_PATH = "trunk"
 _SLICE_AT = 100
@@ -621,7 +624,7 @@ def _apply(
     placement: object = None,
     rng: random.Random | None = None,
     slice_at: int = _SLICE_AT,
-) -> "OperationOutcome":
+) -> "AppliedOperation":
     amount = Amount(count=count) if count is not None else Amount(rate=rate)
     op = DistortIntervals(
         kind="distort_intervals",
@@ -637,6 +640,23 @@ def _apply(
         rng if rng is not None else random.Random(seed),
         _FORK_PATH,
         _handler_sidecar(slice_at=slice_at),
+    )
+
+
+def _resolve(
+    state: CorruptState, applied: "AppliedOperation", *, slice_at: int = _SLICE_AT
+) -> "tuple[DefectRecord, ...]":
+    """The applied operation's drafts resolved into defect records, as the
+    engine resolves them."""
+    return resolve_impacts(
+        ResolutionScope(
+            before=applied.before,
+            state=state,
+            drafts=applied.drafts,
+            sidecar=_handler_sidecar(slice_at=slice_at),
+            fork_path=_FORK_PATH,
+            slice_at=slice_at,
+        )
     )
 
 
@@ -659,11 +679,15 @@ def test_overlap_rewrite_computes_midpoint_and_stays_c10_green() -> None:
     assert lefts == [30, 35]  # 25 + floor((35 - 25) / 2) == 30
     assert lefts[0] > 25  # A.left' overlaps B.joined
     assert lefts[0] >= 10  # A stays C10-green
-    (defect,) = outcome.defects
-    assert defect.defect_class == "overlapping_interval"
-    assert defect.impact == ("beyond-c1-c12",)
-    assert defect.location.kind == "cell"
-    assert defect.location.column == "left_sim_time"
+    (draft,) = outcome.drafts
+    assert draft.defect_class == "overlapping_interval"
+    (act,) = draft.acts
+    assert isinstance(act, CellAct)
+    assert (act.column, act.before, act.after) == ("left_sim_time", 20, 30)
+    assert draft.location.kind == "cell"
+    assert draft.location.column == "left_sim_time"
+    (defect,) = _resolve(state, outcome)
+    assert defect.impact == ("none",)
 
 
 def test_overlap_open_b_uses_slice_at_as_rewrite_boundary() -> None:
@@ -690,8 +714,8 @@ def test_overlap_one_defect_per_counted_unit() -> None:
     outcome = _apply(state, "overlap", rate=1.0)
     assert outcome.units_selected == 2
     assert outcome.units_affected == 2
-    assert len(outcome.defects) == 2
-    assert {d.defect_class for d in outcome.defects} == {"overlapping_interval"}
+    assert len(outcome.drafts) == 2
+    assert {d.defect_class for d in outcome.drafts} == {"overlapping_interval"}
 
 
 def test_overlap_no_mutation_selected_but_not_counted() -> None:
@@ -701,7 +725,7 @@ def test_overlap_no_mutation_selected_but_not_counted() -> None:
     outcome = _apply(state, "overlap", count=1)
     assert outcome.units_selected == 1
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
     lefts = (
         state.tables["membership__actor__oncall"]
         .data.column("left_sim_time")
@@ -745,11 +769,15 @@ def test_gap_rewrite_strict_shrink() -> None:
     )
     assert lefts == [15]  # 10 + floor((20 - 10) / 2) == 15
     assert 10 <= lefts[0] < 20
-    (defect,) = outcome.defects
-    assert defect.defect_class == "interval_gap"
-    assert defect.impact == ("beyond-c1-c12",)
-    assert defect.location.kind == "cell"
-    assert defect.location.column == "left_sim_time"
+    (draft,) = outcome.drafts
+    assert draft.defect_class == "interval_gap"
+    (act,) = draft.acts
+    assert isinstance(act, CellAct)
+    assert (act.column, act.before, act.after) == ("left_sim_time", 20, 15)
+    assert draft.location.kind == "cell"
+    assert draft.location.column == "left_sim_time"
+    (defect,) = _resolve(state, outcome)
+    assert defect.impact == ("none",)
 
 
 # ---------------------------------------------------------------------------
@@ -764,11 +792,18 @@ def test_left_before_join_swaps_values_and_declares_c10() -> None:
     data = state.tables["membership__actor__oncall"].data
     assert data.column("joined_sim_time").to_pylist() == [15]
     assert data.column("left_sim_time").to_pylist() == [10]
-    (defect,) = outcome.defects
-    assert defect.defect_class == "inverted_interval"
+    (draft,) = outcome.drafts
+    assert draft.defect_class == "inverted_interval"
+    assert {
+        (act.column, act.before, act.after)
+        for act in draft.acts
+        if isinstance(act, CellAct)
+    } == {("joined_sim_time", 10, 15), ("left_sim_time", 15, 10)}
+    assert len(draft.acts) == 2
+    assert draft.location.kind == "row"
+    assert dict(draft.location.row.keys)["join_index"] == "0"
+    (defect,) = _resolve(state, outcome)
     assert defect.impact == ("C10",)
-    assert defect.location.kind == "row"
-    assert dict(defect.location.row.keys)["join_index"] == "0"
 
 
 def test_left_before_join_exactly_counted_rows_violate_ordering() -> None:
@@ -1004,7 +1039,7 @@ def test_rerun_with_same_seed_is_identical() -> None:
     state_b = _state(rows)
     outcome_a = _apply(state_a, "overlap", rate=1.0, seed=9)
     outcome_b = _apply(state_b, "overlap", rate=1.0, seed=9)
-    assert outcome_a.defects == outcome_b.defects
+    assert outcome_a.drafts == outcome_b.drafts
     assert state_a.tables["membership__actor__oncall"].data.equals(
         state_b.tables["membership__actor__oncall"].data
     )
@@ -1022,7 +1057,7 @@ def test_zero_unit_population_is_noop_not_error() -> None:
     outcome = _apply(state, "overlap", rate=1.0)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 # ---------------------------------------------------------------------------
@@ -1149,7 +1184,7 @@ def test_mutate_cells_then_overlap_regroups_by_evolved_element_value() -> None:
     outcome = _apply(state, "overlap", rate=1.0)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
 
 
 def test_delete_rows_then_overlap_pairs_the_flanking_survivors() -> None:
@@ -1227,8 +1262,9 @@ def test_left_before_join_then_overlap_heals_inversion_as_a() -> None:
         state, "left_before_join", rate=1.0, where={"joined_sim_time": "10"}
     )
     assert invert_outcome.units_affected == 1
-    (invert_defect,) = invert_outcome.defects
-    assert invert_defect.defect_class == "inverted_interval"
+    (invert_draft,) = invert_outcome.drafts
+    assert invert_draft.defect_class == "inverted_interval"
+    (invert_defect,) = _resolve(state, invert_outcome)
     assert invert_defect.impact == ("C10",)
     joined = (
         state.tables["membership__actor__oncall"]

@@ -35,7 +35,8 @@ if TYPE_CHECKING:
     import random
 
     from fabulexa_forge.config.models import CorruptOperation
-    from fabulexa_forge.corrupters.state import CorruptState, OperationOutcome
+    from fabulexa_forge.corrupters.impact.drafts import AppliedOperation
+    from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import Sidecar
 
 
@@ -50,8 +51,9 @@ class Corrupter(Protocol):
         rng: "random.Random",
         fork_path: str,
         sidecar: "Sidecar",
-    ) -> "OperationOutcome":
-        """Apply this operation to the working set, in place, and declare its defects.
+    ) -> "AppliedOperation":
+        """Apply this operation to the working set, in place, and report each
+        injected defect as a draft.
 
         Resolves the operation's population over the **current** `WorkingTable` in
         `state.tables` (its evolving Arrow and `WorkingTable.spec`, never the immutable
@@ -59,19 +61,18 @@ class Corrupter(Protocol):
         predicate evaluated via DuckDB over the registered working Arrow, reusing
         `render_typed_literal`'s coercion — see § *Selection is faithful*), imposes the
         canonical content order, draws the sampled units from `rng`, replaces the
-        touched `WorkingTable` with the mutated table, and returns the
-        OperationOutcome carrying one DefectRecord per atomic injection — each tagged
-        with `rule`, its class, and its complete declared impact (the set of semantic
-        codes it trips, derived per-defect from target metadata, config, and the
-        working state the handler reads as of this operation; see § *The impact
-        rule*, § What each operation breaks). Changes only cells/rows/columns named
-        by the operation's target; every other table and column keeps identical
-        content.
+        touched `WorkingTable` with the mutated table, and returns the applied
+        operation: one DefectDraft per atomic injection, tagged with `rule`, its
+        class and locator, and carrying exactly the acts its rewrite performed (an
+        edge's co-written cells as separate CellActs). No operation names an impact
+        code; the engine resolves each draft's impact from its acts. Changes only
+        cells/rows/columns named by the operation's target; every other table and
+        column keeps identical content.
 
         Args:
             state: The shared working set; the handler replaces the entry it touches.
             operation: The config model for this operation (its own kind).
-            rule: The label to stamp on each emitted DefectRecord (operation.name or
+            rule: The label to stamp on each DefectDraft (operation.name or
                 fallback).
             rng: The operation's deterministic RNG sub-stream.
             fork_path: The sole branch's fork_path from the single-branch guard.
@@ -81,7 +82,8 @@ class Corrupter(Protocol):
                 `WorkingTable.spec`, not from here.
 
         Returns:
-            The outcome (units selected vs affected, plus the declared DefectRecords).
+            The applied operation: units selected vs affected, one draft per
+            defect, and the operation-start content of every replaced table.
 
         Raises:
             CorruptValidationError: A `retype_to` cast is impossible or names an

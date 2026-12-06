@@ -20,7 +20,10 @@ from reader._fixtures_build import (
     build_membership_intervals,
     build_spanning,
 )
-from recipes._harness import failing_checks_in_manifest_vocabulary
+from recipes._harness import (
+    IMPACT_SENTINELS,
+    failing_checks_in_manifest_vocabulary,
+)
 
 from fabulexa_forge.config.models import (
     Amount,
@@ -349,7 +352,7 @@ def _run_and_agreement_sets(
         code
         for defect in manifest["defects"]
         for code in defect["impact"]
-        if code != "beyond-c1-c12"
+        if code not in IMPACT_SENTINELS
     }
     return failing, impact_union
 

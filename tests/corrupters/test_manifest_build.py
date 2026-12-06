@@ -98,6 +98,35 @@ def test_canonical_order_by_impact_when_otherwise_identical() -> None:
     assert [d.impact for d in manifest.defects] == [("C6",), ("C7",)]
 
 
+def test_canonical_order_compares_impacts_as_sequences() -> None:
+    """Impacts compare as sequences in impact order: check codes by number (C6
+    before C10 before C17, a prefix before its extension), then the sentinels
+    after every code, `contract-only` before `none`."""
+    impacts = [["none"], ["C17"], ["contract-only"], ["C6", "C10"], ["C10"], ["C6"]]
+    manifest = _build([_record(impact=impact) for impact in impacts])
+    assert [d.impact for d in manifest.defects] == [
+        ("C6",),
+        ("C6", "C10"),
+        ("C10",),
+        ("C17",),
+        ("contract-only",),
+        ("none",),
+    ]
+
+
+def test_impact_sequence_order_places_c6_before_c6_c10() -> None:
+    """The doc's swap case: of two defects sharing (class, rule, locator),
+    `{C6}` takes ordinal 0 and `{C6, C10}` ordinal 1 -- version 1's text order
+    put `("C10", "C6")` first, so their defect_ids swap between versions."""
+    with_c10 = _record(impact=["C6", "C10"])
+    c6_only = _record(impact=["C6"])
+    manifest = _build([with_c10, c6_only])
+    ids_by_impact = {d.impact: d.defect_id for d in manifest.defects}
+    assert [d.impact for d in manifest.defects] == [("C6",), ("C6", "C10")]
+    assert ids_by_impact[("C6",)] == derive_defect_id(c6_only, 0)
+    assert ids_by_impact[("C6", "C10")] == derive_defect_id(with_c10, 1)
+
+
 def test_identical_records_get_sequential_ordinals_and_distinct_ids() -> None:
     """N identical records get ordinals 0..N-1 and distinct defect_ids."""
     records = [_record() for _ in range(3)]
@@ -178,7 +207,7 @@ def test_rowref_category_table_mismatch_raises_corrupt_error() -> None:
     its declared category; it is the table's sidecar category that differs."""
     record = _record(
         **{"class": "duplicate_row"},
-        impact=["beyond-c1-c12"],
+        impact=["contract-only"],
         location={
             "kind": "row",
             "table": "records__patient",
@@ -220,7 +249,7 @@ def test_known_records_table_accepted() -> None:
     cleanly."""
     record = _record(
         **{"class": "duplicate_row"},
-        impact=["beyond-c1-c12"],
+        impact=["contract-only"],
         location=_row_locator(table="records__patient", category="records"),
     )
     manifest = _build([record])

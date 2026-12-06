@@ -61,7 +61,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fabulexa_forge.config.models import CorruptOperation
-    from fabulexa_forge.corrupters.state import OperationOutcome
+    from fabulexa_forge.corrupters.impact.drafts import AppliedOperation
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 RECORDS = 1_000
@@ -469,7 +469,7 @@ def build_world(population: int) -> World:
 
 def measure_peak(
     world: World, operation: CorruptOperation
-) -> tuple[int, OperationOutcome]:
+) -> tuple[int, AppliedOperation]:
     """Apply `operation` to a fresh state over `world` and trace its peak.
 
     The state, RNG and rule label are built before tracing starts; only the
@@ -480,7 +480,7 @@ def measure_peak(
         operation: The operation to apply.
 
     Returns:
-        The traced Python peak in bytes, and the operation's outcome.
+        The traced Python peak in bytes, and the applied operation.
     """
     state = CorruptState(tables=dict(world.tables))
     handler = CORRUPTER_REGISTRY[operation.kind]
@@ -510,9 +510,9 @@ def warm_up(worlds: Sequence[World], operation: CorruptOperation) -> int:
         operation: The operation to warm.
 
     Returns:
-        The defects the warm-up runs declared, in total.
+        The defects the warm-up runs drafted, in total.
     """
-    return sum(len(measure_peak(world, operation)[1].defects) for world in worlds)
+    return sum(len(measure_peak(world, operation)[1].drafts) for world in worlds)
 
 
 @pytest.fixture(scope="module")

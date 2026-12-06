@@ -13,7 +13,7 @@ Provides:
   - assert_stream_output — compare <kind>.jsonl output against a StreamRecipeExpectation
   - assert_corrupt_output — compare defects.json against a CorruptRecipeExpectation
   - failing_checks_in_manifest_vocabulary — scope validate()'s failing checks to
-    the manifest's C1-C12 impact vocabulary, for manifest/validate agreement tests
+    the manifest's impact vocabulary, for manifest/validate agreement tests
   - RecipeCorpusError / RecipeExpectationError — test-only exceptions
 """
 
@@ -22,11 +22,13 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 import duckdb
 import yaml
 from pydantic import BaseModel, ValidationError
+
+from fabulexa_forge.corrupters.impact.drafts import Sentinel
 
 if TYPE_CHECKING:
     from fabulexa_forge.reader.conformance import ConformanceReport
@@ -48,15 +50,17 @@ class RecipeExpectationError(Exception):
 # Manifest / validate agreement scoping
 # ---------------------------------------------------------------------------
 
-# fabulexa_forge.corrupters.manifest.ImpactCode's vocabulary: C6, C7, C9-C13, C16,
-# or the 'beyond-c1-c12' sentinel. C13's genesis clause is breakable and declarable
-# (insert_rows, schema_drift rename, shift_sim_time offset, drop_events), so it is
-# inside the comparison vocabulary, as is C16 (the cell-mutation operations).
-# C14 and C15 stay outside it entirely -- a sidecar-only check and a surface-only
-# check no corrupter can break -- so a manifest impact union never carries them
-# and validate()'s failing set is scoped to exclude them.
+IMPACT_SENTINELS: frozenset[str] = frozenset(get_args(Sentinel))
+"""The impact sentinels ('contract-only', 'none'): a defect's impact when no
+check fires, so never part of an impact union."""
+
+# fabulexa_forge.corrupters.manifest.ImpactCode's check codes: C3, C6, C7, C9-C13,
+# C16-C20 (a sentinel names no check). The comparison vocabulary is C1-C13 and
+# C16-C20. C14 and C15 stay outside it entirely -- a sidecar-only check and a
+# surface-only check no corrupter can break -- so a manifest impact union never
+# carries them and validate()'s failing set is scoped to exclude them.
 _MANIFEST_VOCABULARY: frozenset[str] = frozenset(
-    {*(f"C{i}" for i in range(1, 14)), "C16"}
+    {*(f"C{i}" for i in range(1, 14)), *(f"C{i}" for i in range(16, 21))}
 )
 
 
@@ -67,7 +71,7 @@ def failing_checks_in_manifest_vocabulary(report: "ConformanceReport") -> set[st
         report: A ConformanceReport from conformance.validate().
 
     Returns:
-        The failing check ids intersected with C1-C13 and C16. C14 and C15
+        The failing check ids intersected with C1-C13 and C16-C20. C14 and C15
         are excluded: the manifest's ImpactCode vocabulary cannot express them (no
         corrupter can break a sidecar-only sub-type check or a surface-only check),
         so a C14/C15 break stays outside both sides of a manifest/validate
@@ -496,7 +500,7 @@ class CorruptRecipeExpectation(BaseModel):
     """Expected ``counts.by_class`` mapping — exact match against defects.json."""
     impact_union: list[str]
     """Expected non-sentinel impact-code set (order-insensitive): every real
-    ImpactCode the manifest's defects union to, excluding 'beyond-c1-c12'."""
+    ImpactCode the manifest's defects union to, excluding the sentinels."""
     contains_defects: list[dict[str, Any]] = []
     """Each entry must match at least one manifest defect.
 
@@ -598,7 +602,7 @@ def assert_corrupt_output(
         code
         for defect in manifest["defects"]
         for code in defect["impact"]
-        if code != "beyond-c1-c12"
+        if code not in IMPACT_SENTINELS
     }
     expected_impact_union = set(expectation.impact_union)
     if actual_impact_union != expected_impact_union:

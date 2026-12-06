@@ -4,19 +4,19 @@ defect_counts:
 
 impact_union:
   - C6
-  - C9
   - C10
   - C13
+  - C17
 
 contains_defects:
   - class: deleted_row
     rule: hard_delete_referenced_doctor
-    impact: [C6, C10]
+    impact: [C6, C10, C17]
     location.table: records__doctor
 
   - class: deleted_row
     rule: hard_delete_pinned_actor
-    impact: [C6, C9]
+    impact: [C6]
     location.table: records__actor
 
   - class: phantom_row

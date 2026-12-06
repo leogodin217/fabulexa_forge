@@ -217,14 +217,31 @@ def test_c13_removed_genesis_row_declares(working: Working) -> None:
 def test_c13_moved_created_sim_time_declares_through_the_records_row(
     working: Working,
 ) -> None:
-    """Moving a04's created_sim_time off its genesis rows declares, and so
-    does another write to that records row (C13 reads the whole row); a
-    write to a passing record's row does not."""
+    """Moving a04's created_sim_time off its genesis rows declares; a write
+    to a passing record's row does not."""
     moved = draft(working.write(_PATIENTS, _patient("a04"), "created_sim_time", 21))
-    same_row = draft(working.write(_PATIENTS, _patient("a04"), "prop__ward", "b02"))
     passing = probe(_PATIENTS, working.row(_PATIENTS, _patient("a02")), "prop__ward")
 
-    assert working.declared(C13Oracle(), moved, same_row, passing) == {0, 1}
+    assert working.declared(C13Oracle(), moved, passing) == {0}
+
+
+def test_c13_reads_only_record_id_and_created_sim_time_of_the_row(
+    working: Working,
+) -> None:
+    """An earlier operation moved a04's created_sim_time off its genesis
+    rows, so C13 already fails a04. Writing an unread cell of that row --
+    untracked `prop__ward`, or tracked `prop__state__care`'s own cell --
+    leaves C13's verdict unchanged and declares nothing; moving its
+    created_sim_time again declares."""
+    working.write(_PATIENTS, _patient("a04"), "created_sim_time", 21)
+    working.begin()
+    other_cell = draft(working.write(_PATIENTS, _patient("a04"), "prop__ward", "b02"))
+    tracked_cell = draft(
+        working.write(_PATIENTS, _patient("a04"), "prop__state__care", "bogus")
+    )
+    moved = draft(working.write(_PATIENTS, _patient("a04"), "created_sim_time", 22))
+
+    assert working.declared(C13Oracle(), other_cell, tracked_cell, moved) == {2}
 
 
 def test_c13_created_sim_time_kept_on_genesis_does_not_declare(
