@@ -1,0 +1,85 @@
+sprint: structural-breaks-downstream
+parent_branch: base-format-15
+baseline_sha: 10b7909a68dbf9243bee009b0df3de825a1693d9
+started: 2026-12-06
+current_phase: 1
+capabilities:
+  - corrupters: [forge_corruption member written by the base-emit writer (Decision 25), row_census recomputed from the written rows (Decision 18)]
+  - reader: [Sidecar.forge_corruption and CorruptionMark]
+  - notices: [column-absent-from-corrupted-bundle]
+  - dimensional: [a column a marked bundle lacks resolves as absent, the one-version type-2 rule, the omitted-table cascade]
+  - source: [a column a marked bundle lacks resolves as absent]
+  - base: [rename, descriptions and render entries for a column a marked bundle lacks dropped]
+  - streaming: [a column a marked bundle lacks resolves as absent; each eager-pass notice printed once]
+  - incremental: [a drip of a marked bundle equals its one-shot]
+gates:
+  # Tiered (RULES v2 § Gates). Phases 2-5 each change a shared surface (the reader; the
+  # exporters), so each runs its area suites (phases.<N>.areas, shuffled; never
+  # -p no:randomly) and then this full check. Phase 1 changes only tests and runs its own
+  # suites (phases.1.gate) instead. The sprint end runs this full check once more on the
+  # final committed tree: the port-ledger check and the acceptance gate.
+  tests:
+    - "~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: pending
+    name: "Carried in, and the identity baseline"
+    demo: "docs/sprints/structural-breaks-downstream/demos/phase_1_carried_in.py"
+    gate: "uv run pytest tests/corrupters/test_any_kind_references.py tests/test_retired_format13_names.py -q  # ~1 min; no shared surface, no full check"
+  2:
+    status: pending
+    name: "The marker and the census"
+    demo: "docs/sprints/structural-breaks-downstream/demos/phase_2_marker_census.py"
+    areas: "uv run pytest tests/reader tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # ~12 min on 10b7909 (reader 2.1, corrupter floor 9.7)"
+    gate: "~/.claude/handoffs/control2/gate make check  # ~19 min"
+    real_emit: "~/.claude/handoffs/control2/gate --exclusive  # drop_1pct on security-logs 5f64ab82 via ~/.claude/handoffs/corrupters/measure/ (COMMANDS.md), /usr/bin/time -v, THP recorded; after the gate passes (spec decision 12)"
+  3:
+    status: pending
+    name: "Dimensional on a marked bundle"
+    demo: "docs/sprints/structural-breaks-downstream/demos/phase_3_dimensional.py"
+    areas: "uv run pytest tests/exporters/dimensional tests/exporters/test_notices.py tests/recipes/test_recipes.py -q  # ~1 min on 10b7909 (dimensional + notices 0.7, recipes <0.1)"
+    gate: "~/.claude/handoffs/control2/gate make check  # ~19 min"
+    steps:
+      - kind: source
+        summary: "exporters/notices.py's code and column_absent_notice; the rule at every dimensional site (validation, fk, engine, scd, lookup, populations): omit, no-match, derived omission, the one-version type-2 rule, the omitted-table cascade; tests/exporters/_corrupted_bundles.py; the demo"
+      - kind: author
+        summary: "claims 48-50 (dimensional), 61, the marker-read-only-when-absent test with its mutant; the notice code in the registry test"
+        files:
+          - "tests/exporters/dimensional/test_corrupted_bundle.py"
+          - "tests/exporters/test_notices.py"
+  4:
+    status: pending
+    name: "Source and base on a marked bundle"
+    demo: "docs/sprints/structural-breaks-downstream/demos/phase_4_source_base.py"
+    areas: "uv run pytest tests/exporters/source tests/exporters/base tests/recipes/test_source_recipes.py tests/recipes/test_base_recipes.py -q  # ~1.2 min on 10b7909 (source + base 1.1, recipes <0.1)"
+    gate: "~/.claude/handoffs/control2/gate make check  # ~19 min"
+    steps:
+      - kind: source
+        summary: "the rule at every source plan site (columns, rename, descriptions, render, where, only/ignore, member-field rename) and base plan site (rename columns, descriptions, render keys); the demo"
+      - kind: author
+        summary: "claims 48-50 (source, base), 52, 60 (base and source halves)"
+        files:
+          - "tests/exporters/source/test_corrupted_bundle.py"
+          - "tests/exporters/base/test_corrupted_bundle.py"
+  5:
+    status: pending
+    name: "Streaming, incremental, and the CLI evidence"
+    demo: "docs/sprints/structural-breaks-downstream/demos/phase_5_streaming_incremental.py"
+    areas: "uv run pytest tests/exporters/streaming tests/incremental tests/test_cli_stream.py tests/test_cli_corrupted_bundle.py tests/recipes/test_stream_recipes.py tests/playback -q  # ~3 min on 10b7909 (streaming + cli_stream 0.9, incremental 1.5, playback 0.3); the new test files add to it"
+    gate: "~/.claude/handoffs/control2/gate make check  # ~19 min"
+    steps:
+      - kind: source
+        summary: "the rule at every streaming site (properties, fields, where, only/ignore, render, rename), the resolution carried to the fold so derivations see only present columns; driver.py's render pass takes a discarding sink; the dimensional start-horizon sink only if phase 5's probe finds doubled drip notices (spec decision 9); the demo"
+      - kind: author
+        summary: "claims 48-50 (streaming), 60 (stream half), the once-per-notice CLI test"
+        files:
+          - "tests/exporters/streaming/test_corrupted_bundle.py"
+      - kind: author
+        summary: "claim 51 for dimensional, source and base drips"
+        files:
+          - "tests/incremental/test_corrupted_drip.py"
+      - kind: author
+        summary: "the CLI evidence (export and stream, marked and unmarked, exact stderr lines) and the Kafka rig's marked case"
+        files:
+          - "tests/test_cli_corrupted_bundle.py"
+          - "tests/integration/kafka/test_kafka_cli.py"

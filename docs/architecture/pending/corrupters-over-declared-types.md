@@ -818,14 +818,20 @@ sidecar entry does not raise. The mode resolves the name as absent and emits one
 | an output column list (dimensional `columns`, source `columns`, a stream's `properties`) | the column is omitted from that output |
 | a row predicate (`where`, `filter`) | the predicate matches no row, as a comparison with an all-NULL column would |
 | a stream's change scope (`only`, `ignore`) | the property contributes no `u` event |
-| a dimensional type-2 table's versioning | the column is not a versioning column; a type-2 table left with none renders as type 1, and the notice says so |
+| a dimensional type-2 table's versioning | the column is not a versioning column; a type-2 table left with none keeps its declared columns and key with one version per record, from its creation, open-ended, and the notice says so (sprint 4 decision 5: `init` keys type-2 tables on `[id, valid_from]`, so rendering as type 1 would drop declared key columns; the one version is what the versioned relation yields for a record whose versioning columns never change) |
 | the input of a derived column | the derived column is omitted |
-| a per-column map entry: a `rename` or `descriptions` entry in any mode (base included), a source or stream `render` election, a domain-vocabulary entry | the entry is dropped; the rest of the map applies |
-| a site the output cannot be built without (a table's grain or natural key, a source log's `item_id` surface, a stream key) | that output (the table, log source or stream) is omitted, with the notice; every foreign key or reference column into an omitted table is omitted from its own output with its own notice, so no reference dangles (Principle 4). A join column is a reference or identity column, which no operation drops (Decisions 12, 17), so this row is reached only through a key built from a payload column |
+| a per-column map entry: a `rename` or `descriptions` entry in source, streaming or base (dimensional has neither map), a source, stream or base `render` entry, a domain-vocabulary entry | the entry is dropped; the rest of the map applies |
+| a site the output cannot be built without (a table's grain or natural key, a source log's `item_id` surface, a stream key) | that output (the table, log source or stream) is omitted, with the notice; every foreign key or reference column into an omitted table is omitted from its own output with its own notice, so no reference dangles (Principle 4). A join column is a reference or identity column, which no operation drops (Decisions 12, 17), so this row is reached only through a key built from a payload column: a dimensional `key` (sprint 4 decision 6). Source and streaming build every output on an election surface (`record_id`, `record_index`, `presentation_id`) or `item_id`, which no operation removes, so those sites stay strict on a marked bundle too, and source references translate against the target kind's records, not output tables, so source has no cascade |
 
-Notice text: `notice: table '<table>': column '<column>' is named by the config but absent
-from this corrupted bundle (forge_corruption marker); <result>`, where `<result>` is the
-row's result above. On an unmarked bundle every such name raises the error it raises
+Notice message (sprint 4 decision 4): `table '<table>': column '<column>' is named by
+<site> but is absent from this corrupted bundle (base.json carries forge_corruption: a
+corrupt run dropped or renamed it, or the config misspells it); <result>`, where `<site>`
+is the mode's label for the config site (an output table and column, a stream, a source
+table or events source, a base `rename` or `render`, with the config key in parentheses)
+and `<result>` is the row's result above, in the exact phrasings sprint 4's spec fixes. The
+CLI's notice renderer prefixes `notice: `, as for every notice; the message does not. The
+site is named because two outputs naming one column would otherwise print identical lines,
+and the cause clause tells a student what the marker means. On an unmarked bundle every such name raises the error it raises
 today.
 
 Options considered for scope:
@@ -1423,7 +1429,7 @@ and stays with it.
 | 1 | `corrupt-at-scale` | the identical-output goldens first; the reader's `connect_configured`; the working connection; positional units; the batched oracles for today's C6, C11, C13 and C16 mirrors; the ratio test and the settings test | full `make check` (it changes the reader) |
 | 2 | `defect-model-v2` | the reader's C18 run cast (Decision 26) first, before the self-check; manifest version 2; the vocabulary; the resolver with every check oracle and the contract-rule oracle (R1 to R8); the self-check; the widened agreement harness; `null_cells`, `mutate_cells`, `duplicate_rows`, `delete_rows`, `insert_rows` and `schema_drift` onto drafts (Decisions 14, 15, 17, and Decision 10 as control rules); `row_census`; each of those operations' `_helpers` files and ledgered tests | area suites per phase; full `make check` at the end |
 | 3 | `references-timelines-intervals` | `dangle_reference` and `mispoint_reference` with any-kind references, and Decision 11's eligibility predicates and `null_cells`' three-column write; `freeze_series`, `drop_events` and `shift_sim_time` onto drafts; `distort_intervals` (Decision 16); the identity invariant's negative tests; `history_series` without its post-slice row; `membership_intervals` and `oncall` retired; the remaining `_helpers` files and the `cli` and `integration` entries | area suites per phase; full `make check` at the end |
-| 4 | `structural-breaks-downstream` | the writer's `forge_corruption` entry and the reader's `Sidecar.forge_corruption`; dimensional, source, streaming and base resolving a column a marked bundle lacks per Decision 25 with the notice, the per-column-map row and the omitted-output cascade included; tests on the spanning fixture's four drifts and an author-column drift (each mode's clean-world config and its own `init` proposal), an incremental drip equal to its one-shot, and the same configs on the unmarked copies raising as today | full `make check` (it changes the reader and three exporters) |
+| 4 | `structural-breaks-downstream` | the writer's `forge_corruption` entry and the reader's `Sidecar.forge_corruption`; dimensional, source, streaming and base resolving a column a marked bundle lacks per Decision 25 with the notice, the per-column-map row and the omitted-output cascade included; tests on the spanning fixture's four drifts and an author-column drift (each mode's clean-world config and its own `init` proposal), an incremental drip equal to its one-shot, and the same configs on the unmarked copies raising as today | full `make check` (it changes the reader and four exporters) |
 | 5 | `fold-bed-world-recipes` | the fold (Decision 19, the repeated-rows ordinal) and source's ordinal-partitioned event log (Decision 27), identical-output tests on conformant emits first; the bed world's extensions with the named expectation changes; the 27 recipes and their expectations; the skill; the real-emit kit, self-tested on synthetic emits | full `make check` (the fold and the bed world are shared surfaces) |
 
 The cut (`docs/sprints/corrupters-over-declared-types-cut.md`) keeps this order and
@@ -1656,7 +1662,7 @@ class Sidecar:
 ```
 
 `column-absent-from-corrupted-bundle` joins the notice vocabulary (Decision 25's text).
-Dimensional, source and streaming config validation reads `Sidecar.forge_corruption`
+Dimensional, source, streaming and base config validation reads `Sidecar.forge_corruption`
 before raising a missing-column error. On a marked bundle the name resolves per Decision
 25's table; on an unmarked bundle every missing name raises as today.
 
@@ -1941,39 +1947,37 @@ def build_defect_manifest(
 ```python
 def write_base_emit(
     state: CorruptState,
-    source_raw: "Mapping[str, object]",
+    source_sidecar_raw: "Mapping[str, object]",
     out_dir: "Path",
-    mark: "CorruptionMark",
+    marks: "tuple[CorruptionMark, ...]",
+    census_branch: str | None,
 ) -> None:
     """Write run.duckdb and base.json from the final working set, as today, with the
-    output database opened through connect_configured, with row_census recomputed
-    from the written rows when source_raw carries one (absent otherwise), and with
-    `mark` appended to source_raw's forge_corruption list (a one-entry list when the
-    source has none). Every other top-level member is copied verbatim.
+    output database opened through connect_configured, with `forge_corruption` written
+    as `marks` in order (the caller passes the source's marks, read through
+    Sidecar.forge_corruption, followed by this run's), and with row_census recomputed
+    from the database just written when census_branch is not None (absent otherwise).
+    Every other top-level member is copied verbatim.
 
     Args:
         state: The final working set.
-        source_raw: The source sidecar's raw mapping.
+        source_sidecar_raw: The source sidecar's raw mapping.
         out_dir: The output directory.
-        mark: This run's code version and config fingerprint, the values its
-            defects.json records.
+        marks: Every corrupt run that produced the output, oldest first; non-empty.
+        census_branch: The sole branch's fork_path when the source carries a
+            row_census; None when it carries none.
 
     Raises:
         ExportRuntimeError: Opening or writing the output fails.
     """
-
-
-def derive_row_census(state: CorruptState, fork_path: str) -> dict[str, object]:
-    """The contract's row_census for the working set's rows.
-
-    Args:
-        state: The final working set.
-        fork_path: The sole branch.
-
-    Returns:
-        {fork_path: {"table_rows": {...}, "history_series": {...}}}, every key sorted.
-    """
 ```
+
+The census is counted from the written `run.duckdb` (each table's written rows; per
+`(kind, property)` the written `history` rows and distinct `record_id`s), so it describes the
+file it sits in; it is the writer's private step, not a public function (sprint 4 decision 7:
+the engine reads the source's marks through the accessor, so a malformed member refuses before
+any work, and the writer stays a serializer).
+
 
 ### Config eligibility predicates
 
@@ -2095,6 +2099,9 @@ Test-only: the `membership_intervals` fixture and the `oncall` type.
   from what it returns, no match in a predicate, one
   `column-absent-from-corrupted-bundle` notice, never a raise. Part 1 of
   vault finding `corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`.
+  Two playback paths already follow it from sprint 4 on, through shared code: shaped
+  playback (dimensional validation) and the `stream` CLI (the streaming eager pass, reached
+  through `playback/stream.py`). Playback's own selections stay Doc 7's.
   *Retirement trigger:* Doc 7 (playback), which ports playback's selection surface.
 - **Playback's order among a record's copies.** Playback reads the row-state-events
   fold in its own order, which ties a duplicated record's copies (Decision 19). Its
@@ -2134,6 +2141,7 @@ by this doc.
 | `docs/CAPABILITIES.md`, corrupters | "Break **semantic** conformance … while preserving **structural** conformance (C1–C5, C8, C12, C13's structural clauses, and C15); output stays base-shaped so any exporter can run downstream" |
 | `docs/architecture/source.md`, `corrupt → source` | "corrupter output is structurally-conformant base shape (C1–C5, C8 preserved)" |
 | `docs/architecture/playback.md`, totality, and invariant 6 | "every fold and every seam operation is a **total** function of structurally-conformant input"; "Every operation is total over structurally-conformant input" (with Decision 25 these hold over a declared C3 or C12 break too; Doc 7 restates them) |
+| `docs/architecture/notices.md` § Semantics, "Errors vs notices" and "Severity" | "Anything knowable as wrong at validation time is an error, never a notice"; "a notice never changes output data, table sets, or the exit code" (on a marked bundle a column the config names and the bundle lacks is a notice instead of an error, and the policy, not the notice, may omit an output column, table or foreign key; restate both) |
 | `docs/architecture/derivations.md`, the residents | "total over structurally-conformant input like the folds" (the folds read sidecar column lists, so they stay total over a declared C3 or C12 break) |
 | `docs/examples/nhs/corrupt.yaml`, `docs/examples/retail/corrupt.yaml`, `docs/examples/ride-sharing-marketplace/corrupt.yaml`, header comments | "The output is a structurally-conformant base emit; compose it with any export config" (section 5's demo presets; restated when section 5 ports them) |
 | `.claude/skills/corrupt-config/SKILL.md`, hard rules | "Structural conformance survives; semantic conformance is the point … If a config accidentally breaks C1–C5/C8, that is a bug" (rewritten in sprint 5 with the skill) |
@@ -2321,13 +2329,16 @@ Every rule above that a test or the real-emit check can decide.
     that column from its output.
 49. A `where` or `filter` on such a column matches no row, with the notice. A stream's
     change scope naming one adds no `u` event. A type-2 dimension whose only versioning
-    column vanished renders as type 1, with the notice. A table whose grain or natural
+    column vanished keeps its declared columns and key with one version per record, with
+    the notice. A table whose grain or natural
     key vanished is omitted, and so is every foreign key into it, each with its notice;
     the export has no dangling reference.
 50. The same configs on the same emits with the `forge_corruption` member removed raise
     the error they raise today; a misspelt column on an uncorrupted emit raises as
     today, and on a marked emit gives the notice.
-51. A windowed drip of a marked emit equals its one-shot export, notices included.
+51. A windowed drip of a marked emit equals its one-shot export, and each invocation's
+    `column-absent-from-corrupted-bundle` notices equal the one-shot's (other codes already
+    differ between a drip and a one-shot: the truncated tape carries no slice-only column).
 52. Base exports a drifted emit with the renamed column verbatim and `history`'s rows
     under the old property name, and writes no `forge_corruption` member into its output.
 
