@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import random
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import pyarrow as pa
 import pytest
+from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.config.models import (
     Amount,
@@ -35,9 +37,13 @@ from fabulexa_forge.corrupters.validate import (
     is_nullable_column,
 )
 from fabulexa_forge.errors import CorruptValidationError
+from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
 from ._helpers import column_spec, sidecar, table_spec, working_table
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _FORK_PATH = "trunk"
 _STATE = CorruptState(tables={})
@@ -384,6 +390,40 @@ def test_resolve_target_tables_order_independent_of_sidecar_declaration_order() 
     reversed_sidecar = sidecar(tuple(reversed(_selector_sidecar().tables())))
     result = resolve_target_tables(Target(category="records"), reversed_sidecar)
     assert result == ["records__actor", "records__doctor"]
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        pytest.param(
+            Target(category="records"),
+            [
+                "records__admission",
+                "records__bed",
+                "records__doctor",
+                "records__engine__queue",
+                "records__patient",
+                "records__staff",
+                "records__team",
+            ],
+            id="category_records",
+        ),
+        pytest.param(
+            Target(record_kind="engine__queue"),
+            ["membership__engine__queue__waiters", "records__engine__queue"],
+            id="record_kind_engine__queue",
+        ),
+    ],
+)
+def test_claim_19_selectors_pool_engine_kind_tables(
+    target: Target, expected: list[str], tmp_path: Path
+) -> None:
+    """Claim 19 (Decision 9): on the bed world, `category: records` resolves
+    `records__engine__queue` beside the types' tables, and `record_kind:
+    engine__queue` resolves the queue's records and waiters tables."""
+    build_recipe_emit(tmp_path)
+    with open_emit(tmp_path) as emit:
+        assert resolve_target_tables(target, emit.sidecar) == expected
 
 
 # ---------------------------------------------------------------------------

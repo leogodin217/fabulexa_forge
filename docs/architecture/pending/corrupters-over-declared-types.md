@@ -2321,8 +2321,9 @@ Every rule above that a test or the real-emit check can decide.
 
 **Review round 1 additions**
 
-53. On the conformance spanning fixture, `delete_rows` of the pinned `patient` that owns
-    the roles row declares C18; `delete_rows` of the `engine__queue` row that governs the
+53. On the conformance spanning fixture, `delete_rows` of a `patient` that owns a roles
+    row (`a02`, owner of the `roles__output` row; no pinned patient owns one) declares
+    C18; `delete_rows` of the `engine__queue` row that governs the
     waiter declares C17, and the C17 oracle's failing subjects include the waiter's
     `elem__eligible` cell beside the capacity owners' `prop__capacity__queue` cells.
 54. `insert_rows` on a type with a tracked property declares C13 on each phantom; on
@@ -2338,8 +2339,9 @@ Every rule above that a test or the real-emit check can decide.
 57. After `schema_drift` retypes each engine-written run column (`prop__run__<L>`, a
     roles `elem__run`, `engine__decision.prop__run`) to VARCHAR and to DOUBLE on the
     conformance spanning fixture, `validate` returns a report (no raise); a VARCHAR
-    retype whose values cast declares `contract-only` (R8); a `mutate_cells` `typo` on the
-    retyped VARCHAR column, leaving a value that does not cast, fails C18 and declares it
+    retype whose values cast declares `contract-only` (R8); a `mutate_cells` `sentinel`
+    (`n/a`) on the retyped VARCHAR column, leaving a value that does not cast, fails C18 and
+    declares it (a `typo`, an adjacent exchange, cannot change the fixture's one-digit runs)
     (Decision 26).
 58. `null_cells` on the bed world's `bed.prop__capacity__retiring` declares
     `contract-only` (R8), and `validate` passes.

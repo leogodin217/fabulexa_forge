@@ -375,7 +375,8 @@ claim it decides, and runs them with `--runxfail` to show each fails today.
   rename on the conformance spanning fixture declaring C3 and no C17, `validate`
   reporting C17 skipped; a parent link stays drift-ineligible); claim 22; claim 57's
   corrupt halves (a VARCHAR retype whose values cast declares `contract-only`; a
-  `mutate_cells` typo on it then fails and declares C18).
+  `mutate_cells` sentinel `n/a` on it then fails and declares C18; the doc's
+  `typo` was fixed in place: it cannot change a one-digit run).
 - *Selection and config*: claim 19 in `tests/corrupters/test_selection.py`;
   `test_engine.py::test_class_targeted_config_corrupts_every_resolved_table`
   re-expected to include `records__engine__queue` (Decision 9 says today's resolution is

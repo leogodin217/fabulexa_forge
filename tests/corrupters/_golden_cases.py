@@ -2,8 +2,10 @@
 cases and the capture functions the corrupter goldens are compared against.
 
 The goldens under `golden/<case>/` were captured from the corrupter engine as it
-stood before the corrupt-at-scale sprint; every later change must reproduce them
-byte for byte. Each case runs at one of two levels:
+stood before the corrupt-at-scale sprint, except `cspan-shift-collide` (the
+regression golden for that sprint's fixed collide `TypeError`, captured after it);
+every later change must reproduce them byte for byte. Each case runs at one of
+two levels:
 
   - **run**: every table the case's operations resolve is one today's defect
     locator accepts (a type's `records__<K>` table or `history`).
@@ -29,7 +31,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from _support.spanning import write_spanning
 from reader._fixtures_build import build_history_series, build_spanning
 from recipes._recipe_fixture import DAY, build_recipe_emit
 
@@ -45,6 +46,8 @@ from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
 from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.reader.emit import open_emit
+
+from ._claims import write_dimensional_spanning
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -70,16 +73,11 @@ CONFORMANCE_SPANNING = "conformance_spanning"
 DIMENSIONAL_SPANNING = "dimensional_spanning"
 
 
-def _write_dimensional_spanning(dest: Path) -> None:
-    """The dimensional spanning fixture, positive (no defect)."""
-    write_spanning(dest, None)
-
-
 FIXTURE_BUILDERS: dict[str, Callable[[Path], None]] = {
     HISTORY_SERIES: build_history_series,
     BED_WORLD: build_recipe_emit,
     CONFORMANCE_SPANNING: build_spanning,
-    DIMENSIONAL_SPANNING: _write_dimensional_spanning,
+    DIMENSIONAL_SPANNING: write_dimensional_spanning,
 }
 """Each golden fixture's builder, by fixture name; each writes into an existing,
 empty directory and is deterministic."""
@@ -1284,6 +1282,13 @@ def _shift_sim_time_cases() -> list[GoldenCase]:
             _CSPAN,
             "run",
             _operation(op, _HISTORY, _TWO, shift=swap),
+        ),
+        _case(
+            "cspan-shift-collide",
+            _CSPAN,
+            "run",
+            _operation(op, _HISTORY, {"count": 5}, shift=collide),
+            seed=2,
         ),
     ]
 

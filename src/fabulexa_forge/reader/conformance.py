@@ -3015,6 +3015,33 @@ def _check_c17(emit: "Emit") -> CheckResult:
     )
 
 
+def _run_sql(column_expr: str) -> str:
+    """A run value read as BIGINT: `column_expr` through TRY_CAST, so a run
+    column of any type compares numerically and a value that does not cast
+    reads NULL.
+
+    Args:
+        column_expr: The SQL expression of the run column.
+
+    Returns:
+        The cast expression.
+    """
+    return f"TRY_CAST({column_expr} AS BIGINT)"
+
+
+def _uncast_reason(column: str, raw: object) -> str:
+    """Why a non-NULL run value that does not cast to BIGINT fails C18.
+
+    Args:
+        column: The run column.
+        raw: The value as stored.
+
+    Returns:
+        The reason.
+    """
+    return f"{column} {raw!r} does not cast to BIGINT"
+
+
 def _run_bound_sql(
     emit: "Emit",
     catalog_tables: set[str],
@@ -3025,9 +3052,10 @@ def _run_bound_sql(
     skips: list[str],
 ) -> tuple[str, tuple[object, ...]] | None:
     """A SQL expression for the prop__run__<L> of `alias`'s row of `holder`,
-    where L is the value of `lifecycle_expr`; NULL for a lifecycle the type
-    does not run or whose run column the table does not declare (C12's
-    failure).
+    where L is the value of `lifecycle_expr`, read as BIGINT; NULL for a
+    lifecycle the type does not run or whose run column the table does not
+    declare (C12's failure), or for a run value that does not cast (the
+    holder's own row fails C18 for it).
 
     Args:
         emit: An open emit.
@@ -3059,7 +3087,7 @@ def _run_bound_sql(
     if not lifecycles:
         return "NULL", ()
     whens = " ".join(
-        f"WHEN ? THEN {alias}.{_quote_identifier(_PS_RUN_PREFIX + name)}"
+        f"WHEN ? THEN {_run_sql(f'{alias}.{_quote_identifier(_PS_RUN_PREFIX + name)}')}"
         for name in lifecycles
     )
     return f"CASE {lifecycle_expr} {whens} END", lifecycles
@@ -3067,19 +3095,23 @@ def _run_bound_sql(
 
 def _c18_run_reason(
     lifecycle: object,
+    raw: object,
     run: object,
     bound: object,
     lifecycles: tuple[str, ...],
     holder: str,
+    run_column: str,
 ) -> str:
     """Why a (lifecycle, run) pair fails its holder's run bound.
 
     Args:
         lifecycle: The row's lifecycle value.
-        run: The row's run value.
-        bound: The holder's prop__run__<lifecycle> value.
+        raw: The row's run value as stored.
+        run: The row's run value read as BIGINT (None when it does not cast).
+        bound: The holder's prop__run__<lifecycle> value, read as BIGINT.
         lifecycles: The holder type's lifecycles.
         holder: Who must run the lifecycle ("owner", "subject"), for the reason.
+        run_column: The row's run column, for the reason.
 
     Returns:
         The reason.
@@ -3088,7 +3120,9 @@ def _c18_run_reason(
         return (
             f"lifecycle not run by {holder} ({lifecycle!r} not in {list(lifecycles)!r})"
         )
-    return f"run {run!r} outside 1..{bound!r} ({holder}'s run__{lifecycle})"
+    if raw is not None and run is None:
+        return _uncast_reason(run_column, raw)
+    return f"run {raw!r} outside 1..{bound!r} ({holder}'s run__{lifecycle})"
 
 
 def _check_c18_lifecycle_rows(
@@ -3136,24 +3170,31 @@ def _check_c18_lifecycle_rows(
     sq, rq, eq = (_quote_identifier(c) for c in (state_col, run_col, entered_col))
     states = [state.name for state in lifecycle.states]
     rows = emit.query(
-        f'SELECT "record_id", {rq}, {sq}, {eq} '
-        f"FROM {_quote_identifier(table_spec.name)} "
-        f"WHERE {rq} IS NULL OR {rq} < 0 OR ({sq} IS NULL) <> ({rq} = 0) "
-        f"OR ({eq} IS NULL) <> ({rq} = 0) "
-        f"OR ({sq} IS NOT NULL AND NOT list_contains(?::VARCHAR[], {sq})) "
-        f'ORDER BY "record_id"',
+        f"SELECT * FROM ("
+        f'  SELECT "record_id" AS record_id, {rq} AS raw, {_run_sql(rq)} AS run, '
+        f"    {sq} AS state, {eq} AS entered "
+        f"  FROM {_quote_identifier(table_spec.name)}"
+        f") WHERE run IS NULL OR run < 0 OR (state IS NULL) <> (run = 0) "
+        f"OR (entered IS NULL) <> (run = 0) "
+        f"OR (state IS NOT NULL AND NOT list_contains(?::VARCHAR[], state)) "
+        f"ORDER BY record_id",
         (states,),
     )
-    for record_id, run, state, entered in rows:
+    for record_id, raw, run, state, entered in rows:
         reasons: list[str] = []
-        if not isinstance(run, int) or run < 0:
-            reasons.append(f"{run_col} {run!r} is not >= 0")
-        if (state is None) != (run == 0):
-            reasons.append(f"{state_col} {state!r} is not NULL exactly when run is 0")
-        if (entered is None) != (run == 0):
-            reasons.append(
-                f"{entered_col} {entered!r} is not NULL exactly when run is 0"
-            )
+        if raw is not None and run is None:
+            reasons.append(_uncast_reason(run_col, raw))
+        else:
+            if not isinstance(run, int) or run < 0:
+                reasons.append(f"{run_col} {raw!r} is not >= 0")
+            if (state is None) != (run == 0):
+                reasons.append(
+                    f"{state_col} {state!r} is not NULL exactly when run is 0"
+                )
+            if (entered is None) != (run == 0):
+                reasons.append(
+                    f"{entered_col} {entered!r} is not NULL exactly when run is 0"
+                )
         if state is not None and state not in states:
             reasons.append(
                 f"{state_col} {state!r} is not a state of {lifecycle.name!r}"
@@ -3243,10 +3284,11 @@ def _check_c18_roles(
     if bound_expr is None:
         return
     bound_sql, bound_params = bound_expr
+    run_q = f"m.{_quote_identifier(_PS_ROLE_RUN_COLUMN)}"
     rows = emit.query(
         f"SELECT * FROM ("
         f'  SELECT m."record_id" AS record_id, {lq} AS lifecycle, '
-        f"    m.{_quote_identifier(_PS_ROLE_RUN_COLUMN)} AS run, {bound_sql} AS bound "
+        f"    {run_q} AS raw, {_run_sql(run_q)} AS run, {bound_sql} AS bound "
         f"  FROM {_quote_identifier(membership.name)} m "
         f"  LEFT JOIN {_quote_identifier(owner.name)} o "
         f'  ON o."fork_path" = m."fork_path" AND o."record_id" = m."record_id"'
@@ -3255,14 +3297,22 @@ def _check_c18_roles(
         f"ORDER BY record_id",
         bound_params + (list(type_entry.lifecycles),),
     )
-    for record_id, lifecycle, run, bound in rows:
+    for record_id, lifecycle, raw, run, bound in rows:
         messages.append(
             _row_message(
                 "C18",
                 membership.name,
                 None,
                 record_id,
-                _c18_run_reason(lifecycle, run, bound, type_entry.lifecycles, "owner"),
+                _c18_run_reason(
+                    lifecycle,
+                    raw,
+                    run,
+                    bound,
+                    type_entry.lifecycles,
+                    "owner",
+                    _PS_ROLE_RUN_COLUMN,
+                ),
             )
         )
 
@@ -3357,7 +3407,8 @@ def _check_c18_engine_rows(
         rows = emit.query(
             f"SELECT * FROM ("
             f'  SELECT w."record_id" AS record_id, s."record_id" AS subject_id, '
-            f"    {lq} AS lifecycle, {rq} AS run, {bound_sql} AS bound "
+            f"    {lq} AS lifecycle, {rq} AS raw, {_run_sql(rq)} AS run, "
+            f"    {bound_sql} AS bound "
             f"  FROM {wq} w LEFT JOIN {_quote_identifier(subject_table.name)} s "
             f'  ON s."fork_path" = w."fork_path" AND s."record_id" = {sq} '
             f"  WHERE {kq} = ?{row_filter}"
@@ -3367,12 +3418,18 @@ def _check_c18_engine_rows(
             f"ORDER BY record_id",
             bound_params + (kind, list(subject.lifecycles)),
         )
-        for record_id, subject_id, lifecycle, run, bound in rows:
+        for record_id, subject_id, lifecycle, raw, run, bound in rows:
             reason = (
                 "subject row absent"
                 if subject_id is None
                 else _c18_run_reason(
-                    lifecycle, run, bound, subject.lifecycles, "subject"
+                    lifecycle,
+                    raw,
+                    run,
+                    bound,
+                    subject.lifecycles,
+                    "subject",
+                    _PS_ENGINE_RUN_COLUMN,
                 )
             )
             messages.append(
@@ -3395,7 +3452,10 @@ def _check_c18(emit: "Emit") -> CheckResult:
     ref_kind__subject fails naming table and column; a type's records table
     lacking a lifecycle column fails naming it. Absent engine tables pass
     with no skip. A lifecycle the registry does not declare is C12's failure
-    and is skipped here.
+    and is skipped here. Every run value (prop__run__<L>, a roles elem__run,
+    an engine row's prop__run) is read through TRY_CAST AS BIGINT, whatever
+    the column's type: a value that casts is judged as above; a non-NULL
+    value that does not cast fails at its row, naming the column.
 
     Args:
         emit: An open emit.

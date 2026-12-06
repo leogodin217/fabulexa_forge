@@ -296,7 +296,8 @@ def test_units_selected_and_affected(tmp_path: Path) -> None:
 
 
 def _class_targeted_config(seed: int = 1) -> CorruptConfig:
-    """A `category: records` null_cells, pooled over records__actor + records__doctor."""
+    """A `category: records` null_cells of `prop__name`, pooled over every
+    records table."""
     return CorruptConfig(
         seed=seed,
         operations=[
@@ -310,6 +311,9 @@ def _class_targeted_config(seed: int = 1) -> CorruptConfig:
 
 
 def test_class_targeted_config_corrupts_every_resolved_table(tmp_path: Path) -> None:
+    """`category: records` resolves every records table, the engine kinds'
+    included (Decision 9); only `records__ward` carries `prop__name`, so the
+    others contribute no units by the lenient column rule."""
     emit_dir = _spanning_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = _class_targeted_config()
@@ -318,9 +322,14 @@ def test_class_targeted_config_corrupts_every_resolved_table(tmp_path: Path) -> 
         report = corrupt_emit(emit, config, out_dir)
 
     (outcome,) = report.outcomes
-    assert outcome.tables == ("records__actor", "records__doctor")
+    assert outcome.tables == (
+        "records__engine__decision",
+        "records__engine__queue",
+        "records__patient",
+        "records__ward",
+    )
     defect_tables = {d.location.table for d in outcome.defects}
-    assert defect_tables == {"records__actor", "records__doctor"}
+    assert defect_tables == {"records__ward"}
     assert {d.rule for d in outcome.defects} == {"null_cells#0"}
 
 

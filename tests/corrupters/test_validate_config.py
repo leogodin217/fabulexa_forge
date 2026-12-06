@@ -3,14 +3,22 @@ and the evolved-schema simulation across operations."""
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
+from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.config.models import CorruptConfig
 from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.errors import CorruptValidationError
+from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 from ._helpers import column_spec, sidecar, table_spec
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Sidecar fixture
@@ -579,6 +587,58 @@ def test_drift_columns_non_structural_rejects_enum_domains_discriminator() -> No
     config = _config(_schema_drift("records__patient", drop=["prop__patient_type"]))
     with pytest.raises(CorruptValidationError, match=r"not a drift-eligible payload"):
         validate_corrupt_config(config, _sidecar())
+
+
+def _bed_world_sidecar(dest: Path) -> Sidecar:
+    """The bed world's sidecar, its emit written into `dest`."""
+    build_recipe_emit(dest)
+    with open_emit(dest) as emit:
+        return emit.sidecar
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param("rename_to", id="rename"),
+        pytest.param("retype_to", id="retype"),
+        pytest.param("drop", id="drop"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("enum_sidecar", "table", "column"),
+    [
+        pytest.param(
+            _bed_world_sidecar, "records__patient", "prop__status", id="status"
+        ),
+        pytest.param(
+            lambda _dest: _sidecar(),
+            "records__patient",
+            "prop__patient_type",
+            id="kind_type",
+        ),
+    ],
+)
+def test_claim_35_drift_of_an_enum_domained_column_is_not_refused(
+    enum_sidecar: Callable[[Path], Sidecar],
+    table: str,
+    column: str,
+    change: str,
+    tmp_path: Path,
+) -> None:
+    """Claim 35 (Decision 17): `schema_drift` may rename, retype or drop an
+    enum-domained `prop__*` column: the bed world's `prop__status`, and the
+    `prop__<kind>_type` column the deleted discriminator exclusion refused."""
+    changes: dict[str, object] = {
+        "rename_to": {column: f"{column}_v2"},
+        "retype_to": {column: "BIGINT"},
+        "drop": [column],
+    }
+    operation = {
+        "kind": "schema_drift",
+        "target": {"table": table},
+        change: changes[change],
+    }
+    validate_corrupt_config(_config(operation), enum_sidecar(tmp_path))
 
 
 def test_drift_columns_non_structural_accepts_payload_columns() -> None:
