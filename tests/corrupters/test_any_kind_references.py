@@ -1,11 +1,12 @@
 """Claims 23-25: an any-kind reference is one edge to `null_cells`,
 `dangle_reference` and `mispoint_reference`.
 
-Each test runs `corrupt_emit` on the conformance spanning fixture
+Each claim test runs `corrupt_emit` on the conformance spanning fixture
 (`reader._fixtures_build.build_spanning`) against decision d01's any-kind
 `subject` -- `prop__subject` a03, `ref_kind__subject` patient,
 `ref_index__subject` 2 -- and reads the written `defects.json`, `validate`'s
-verdict and the corrupted row's three encodings.
+verdict and the corrupted row's three encodings. The kind-alone NULL case
+cannot pass `corrupt`'s source gate, so it is tested at the eligibility rule.
 """
 
 from __future__ import annotations
@@ -13,7 +14,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from reader._fixtures_build import build_spanning
+from _support.sidecar_builder import Defect
+from reader._fixtures_build import build_spanning, build_spanning_variant
+from reader._spanning_variants import SpanningVariant
 
 from fabulexa_forge.config.models import (
     Amount,
@@ -22,13 +25,16 @@ from fabulexa_forge.config.models import (
     NullCells,
     Target,
 )
+from fabulexa_forge.corrupters.operations._units import reference_target_kind
 from fabulexa_forge.corrupters.operations.dangle_reference import DANGLING_ID_PREFIX
-from fabulexa_forge.reader import open_emit
+from fabulexa_forge.reader import open_emit, validate
 
 from ._claims import corrupt_and_validate
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import duckdb
 
     from fabulexa_forge.config.models import CorruptOperation
 
@@ -124,12 +130,73 @@ def test_claim_25_mispoint_draws_its_donor_from_the_rows_kind(
         pytest.param(_mispoint_subject(), id="mispoint"),
     ],
 )
-def test_null_kind_row_is_filtered_out_of_dangle_and_mispoint(
+def test_null_edge_row_is_filtered_out_of_dangle_and_mispoint(
     operation: CorruptOperation, tmp_path: Path
 ) -> None:
-    """A preceding `null_cells` leaves d01's `ref_kind__subject` NULL; the
-    reference operation that follows finds no eligible cell: only the null
-    defect is declared and the edge stays NULL."""
+    """A preceding `null_cells` writes d01's whole edge NULL (`prop__subject`,
+    `ref_kind__subject` and `ref_index__subject`), so this proves the NULL-id
+    filter, the one the eligibility rule reaches first: the reference
+    operation that follows finds no eligible cell, only the null defect is
+    declared and the edge stays NULL."""
     run = corrupt_and_validate(tmp_path, build_spanning, _null_subject(), operation)
     assert [defect["rule"] for defect in run.defects] == ["null_cells#0"]
     assert _subject_edge(run) == (None, None, None)
+
+
+def _null_subject_kind_alone(connection: duckdb.DuckDBPyConnection) -> None:
+    """Write d01's `ref_kind__subject` NULL, its id and index kept."""
+    connection.execute(
+        f"UPDATE {_DECISION} SET ref_kind__subject = NULL WHERE record_id = 'd01'"
+    )
+
+
+def _subject_target_kind(emit_dir: Path) -> str | None:
+    """`reference_target_kind` of d01's `prop__subject` in the emit at
+    `emit_dir`: the eligibility rule `dangle_reference` and
+    `mispoint_reference` share."""
+    with open_emit(emit_dir) as emit:
+        col_spec = next(
+            col
+            for col in emit.sidecar.table(_DECISION).columns
+            if col.name == "prop__subject"
+        )
+        content = emit.query_arrow(
+            f"SELECT prop__subject, ref_kind__subject FROM {_DECISION}"
+            " WHERE record_id = ?",
+            ("d01",),
+        )
+    return reference_target_kind("prop__subject", col_spec, content, 0)
+
+
+def test_null_kind_alone_row_is_not_eligible_for_dangle_or_mispoint(
+    tmp_path: Path,
+) -> None:
+    """A d01 whose `ref_kind__subject` alone is NULL (id present) is not
+    eligible for `dangle_reference` or `mispoint_reference`.
+
+    Tested at the eligibility rule both operations share
+    (`reference_target_kind`), not through `corrupt`: the row is a
+    `write_emit` copy of the spanning fixture's decision row, and C7 holds the
+    edge NULL together, so `corrupt`'s source gate refuses it. The same row
+    with its kind present is eligible, pointing into `patient`."""
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    build_spanning(clean)
+    kind_null = tmp_path / "kind_null"
+    kind_null.mkdir()
+    build_spanning_variant(
+        kind_null,
+        SpanningVariant(
+            defect=Defect(
+                name="c7_subject_kind_alone_null", database=_null_subject_kind_alone
+            ),
+            clause="an any-kind edge with its kind alone NULL",
+            fails=frozenset({"C7", "C17", "C18"}),
+        ),
+    )
+    with open_emit(kind_null) as emit:
+        failing = {r.check for r in validate(emit).results if not r.passed}
+
+    assert "C7" in failing
+    assert _subject_target_kind(clean) == "patient"
+    assert _subject_target_kind(kind_null) is None
