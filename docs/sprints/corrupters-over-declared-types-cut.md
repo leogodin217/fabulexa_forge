@@ -43,8 +43,8 @@ decided in parts.
 | Scale | 1–4; 5 for the mirrors sprint 1 adds | S1 |
 | Scale: statement counts for every oracle | 5 (rest) | S2 |
 | Impact model, vocabulary, gap rulings | 6, 7 (agreement cases), 9–16, 18 | S2 |
-| Engine kinds and engine-written columns | 19, 20 (cell, row and drift lines), 21, 22 | S2 |
-| Engine-written lines on references | 20 (reference lines) | S3 |
+| Engine kinds and engine-written columns | 19, 20 (the lines whose operation sprint 3 does not change: lifecycle `state`, `history.value`, `run`, `entered`, capacity `units` and `retiring`, roles, waiters, `prop__serves`, the engine-row duplicate, the never-NULL null), 21, 22 | S2 |
+| Engine-written lines on references | 20 (reference lines: `capacity__queue` dangle and mispoint; the parent link's null, dangle and mispoint; `engine__decision.prop__subject` dangle and null) | S3 |
 | Zero-width invariant; `overlap`/`gap` silent | 17, 56 | S3 |
 | Any-kind references and identity | 23–27 | S3 |
 | Manifest version 2 | 28, 29 (key half), 30 | S2 |
@@ -73,7 +73,7 @@ phase runs it with `--runxfail` before the change where it can pass on the old c
 | Sprint | Entries |
 |---|---|
 | S1 | corrupters 11 (`test_engine.py`: the 7 that pass once re-pointed to `history_series` and the 4 `test_refuses_non_conformant_source` variants renamed to today's); cli 2 (`test_cli_corrupt.py`); integration 1 (`test_corrupt_source.py`). All 14 were probed passing on today's code once re-pointed. The ratio test enters the ledger in phase 1 and leaves it in the phase that makes it pass |
-| S2 | corrupters 27: `test_engine.py` 11 (10 stop at the locator rule, 1 pools `records__engine__queue`, Decision 9) and `test_agreement.py` 16 (every agreement entry but the distort ones) |
+| S2 | corrupters 27: `test_engine.py` 11 (10 name the format-13 tables `records__actor` and `membership__actor__appointments`, so they stop at config validation today and at the locator rule once re-pointed; 1 pools `records__engine__queue`, Decision 9) and `test_agreement.py` 16 (every agreement entry but the distort ones; they too name the format-13 tables) |
 | S3 | corrupters 7: `test_distort_intervals.py` 2 and `test_agreement.py`'s 5 distort entries (`family_e` ×3, `distort_left_before_join_fails_c10`, `distort_overlap_and_gap_validate_fully_passes`). The `corrupters`, `cli` and `integration` areas are empty at S3's end |
 | S5 | recipes 18 (`test_corrupt_recipes.py`); the in-scope `recipes` entries are empty at S5's end |
 

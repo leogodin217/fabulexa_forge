@@ -1660,8 +1660,9 @@ class CorruptState:
 
     tables: dict[str, "WorkingTable"]
     """Every source table by name, as Arrow; operations replace the entries they touch."""
-    connection: "duckdb.DuckDBPyConnection"
-    """The run's one working connection (connect_configured(":memory:")); every DuckDB
+    connection: "duckdb.DuckDBPyConnection"  # field(init=False)
+    """The run's one working connection, opened by the state on construction
+    (connect_configured(":memory:")) and closed by its close(); every DuckDB
     statement of the run, selection to impact, executes here."""
     deleted_record_ids: dict[str, set[str]]
     """Tombstones, as today."""
@@ -1787,7 +1788,7 @@ class ResolutionScope:
 
 
 class CheckOracle(Protocol):
-    code: "ImpactCode"
+    code: "CheckCode"
     """One of C3, C6, C7, C9, C10, C11, C12, C13, C16, C17, C18, C19, C20. The C3 and
     C12 oracles read the sidecar the writer will write; their subject is a table entry
     and their read set its column list (Decision 10)."""
@@ -1810,7 +1811,7 @@ class CheckOracle(Protocol):
 
 
 def contract_rule_drafts(scope: ResolutionScope, candidates: frozenset[int]) -> frozenset[int]:
-    """The candidate drafts that break a contract rule (R1 to R7).
+    """The candidate drafts that break a contract rule (R1 to R8).
 
     Args:
         scope: The operation's resolution scope.
@@ -1865,11 +1866,15 @@ def check_output_against_manifest(out_dir: "Path", manifest: "DefectManifest") -
 ### Manifest
 
 ```python
-ImpactCode = Literal[
+CheckCode = Literal[
     "C3", "C6", "C7", "C9", "C10", "C11", "C12", "C13", "C16",
     "C17", "C18", "C19", "C20",
-    "contract-only", "none",
 ]
+"""A check an operation can break: what an oracle declares (never a sentinel)."""
+
+Sentinel = Literal["contract-only", "none"]
+
+ImpactCode = CheckCode | Sentinel
 
 DEFECT_MANIFEST_VERSION = 2
 
