@@ -12,6 +12,6 @@ contains_defects:
     location.table: history
 
   - class: tick_collision
-    rule: collide_future_name_event
+    rule: collide_name_event
     impact: [C6]
     location.table: history

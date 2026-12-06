@@ -655,7 +655,7 @@ _SERIES_QUEUE = EngineKindDecl(
 def _series_history() -> list[dict[str, object]]:
     """The multi-event history, with a001's capacity seeds.
 
-    a001: `name` (5 events, the last at 150, past slice_at=100), `status`
+    a001: `name` (4 events, the last at 90, before slice_at=100), `status`
     (2), `wait_minutes` and `temperature_c` (3 each, a NULL genesis row then
     two ticks), and the capacity block's three seeds. One genesis-only
     `specialty` row per doctor; d001's is the series `hard-deleted-parents`
@@ -666,7 +666,6 @@ def _series_history() -> list[dict[str, object]]:
         history_row("actor", "a001", "name", 30, "Alice-v1"),
         history_row("actor", "a001", "name", 60, "Alice-v2"),
         history_row("actor", "a001", "name", 90, "Alice"),
-        history_row("actor", "a001", "name", 150, "Alice-future"),
         history_row("actor", "a001", "status", 10, "pending"),
         history_row("actor", "a001", "status", 40, "active"),
         history_row("actor", "a001", "wait_minutes", 10, None),
@@ -812,8 +811,8 @@ def build_history_series(dest: Path) -> None:
     """Build the conformant emit whose history carries multi-event series.
 
     At least two series with >= 2 events, one with >= 4 (a real freeze-cut
-    range), distinct ticks within each series, one event past slice_at=100
-    (the C6 pre-slice gate), two numeric tracked series, one genesis-only
+    range), distinct ticks within each series, no row past slice_at=100,
+    two numeric tracked series, one genesis-only
     series per doctor, and every tracked records cell equal to its series'
     latest pre-slice value. The mapping from the pre-format-15 scenario is
     the section comment above.

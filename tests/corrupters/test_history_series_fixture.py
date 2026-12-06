@@ -1,8 +1,7 @@
 """Tests for the history_series fixture the corrupter and recipe tests consume.
 
-The fixture carries multi-event series for the freeze/cut operations; its
-format-15 design belongs to the corrupters port, so these tests are ledgered
-under `corrupters` until that port rebuilds it.
+The fixture carries multi-event series for the freeze/cut operations, every
+row at or before slice_at.
 """
 
 from __future__ import annotations
@@ -55,14 +54,14 @@ class TestHistorySeries:
         """At least one series carries >= 4 history rows (a real freeze-cut range)."""
         assert any(n >= 4 for n in _series_counts(history_series))
 
-    def test_at_least_one_event_past_slice_at(self, history_series: Path) -> None:
-        """At least one history row's sim_time exceeds the branch's slice_at."""
+    def test_no_history_row_past_slice_at(self, history_series: Path) -> None:
+        """No history row's sim_time exceeds the branch's slice_at (claim 40)."""
         with open_emit(history_series) as emit:
             slice_at = emit.sidecar.branches()[0].slice_at
             rows = emit.query(
                 "SELECT sim_time FROM history WHERE sim_time > ?", (slice_at,)
             )
-        assert len(rows) >= 1
+        assert rows == []
 
     def test_sidecar_rows_match_table_contents(self, history_series: Path) -> None:
         """Every sidecar `rows` count matches the table's actual row count."""

@@ -11,10 +11,10 @@ operations:
       distribution: { shape: uniform, low: 70, high: 70 }
 
   - kind: shift_sim_time
-    name: collide_future_name_event
+    name: collide_name_event
     target:
       table: history
-      where: { property: name, sim_time: "150" }
+      where: { property: name, sim_time: "90" }
     amount: { count: 1 }
     shift:
       kind: collide

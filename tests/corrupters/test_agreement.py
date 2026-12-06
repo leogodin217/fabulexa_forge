@@ -227,9 +227,9 @@ def _config_freeze_flips_c6() -> CorruptConfig:
     )
 
 
-def _config_drop_contract_only() -> CorruptConfig:
+def _config_drop_mid_series() -> CorruptConfig:
     """drop_events, clustered_temporal-placed to hit only a non-anchor
-    mid-series `name` event -> impact is `contract-only`."""
+    mid-series `name` event -> impact is `none`."""
     return CorruptConfig(
         seed=4,
         operations=[
@@ -305,7 +305,7 @@ def _config_schema_drift_then_freeze() -> CorruptConfig:
 
 _FAMILY_C_CONFIG_FACTORIES: dict[str, "Callable[[], CorruptConfig]"] = {
     "freeze_flips_c6": _config_freeze_flips_c6,
-    "drop_contract_only": _config_drop_contract_only,
+    "drop_mid_series": _config_drop_mid_series,
     "family_c_heal": _config_family_c_heal,
     "schema_drift_then_freeze_skip_gated": _config_schema_drift_then_freeze,
 }
@@ -414,14 +414,47 @@ def test_freeze_flips_c6_exactly(tmp_path: Path) -> None:
     assert failing == {"C6"}
 
 
-def test_drop_contract_only_validate_fully_passes(tmp_path: Path) -> None:
-    """The mid-series drop: impact is `contract-only` and validate reports no
-    failing check at all."""
+def test_drop_mid_series_declares_none_validate_fully_passes(tmp_path: Path) -> None:
+    """The mid-series drop: the series' anchor is untouched, so impact is `none`
+    and validate reports no failing check at all."""
     failing, declared = _agreement(
-        _config_drop_contract_only(), tmp_path, build_history_series
+        _config_drop_mid_series(), tmp_path, build_history_series
     )
-    assert declared == {"contract-only"}
+    assert declared == {"none"}
     assert failing == set()
+
+
+def _config_shift_past_slice_at() -> CorruptConfig:
+    """shift_sim_time moves a001's `name` anchor row (sim_time 90) to 110, past
+    slice_at=100: the latest pre-slice value is now the 60 row's -> C6."""
+    return CorruptConfig(
+        seed=10,
+        operations=[
+            ShiftSimTime(
+                kind="shift_sim_time",
+                name="shift_anchor_past_slice_at",
+                target=Target(
+                    table="history", where={"property": "name", "sim_time": "90"}
+                ),
+                amount=Amount(count=1),
+                shift=ShiftOffset(
+                    kind="offset",
+                    distribution=Distribution(shape="uniform", low=20, high=20),
+                ),
+            )
+        ],
+    )
+
+
+def test_shift_past_slice_at_trips_c6_pre_slice_gate(tmp_path: Path) -> None:
+    """A row shifted past slice_at leaves the C6 pre-slice gate: the records cell
+    no longer equals its series' latest pre-slice value, validate fails C6, the
+    manifest declares it, and failing equals declared (sentinels aside)."""
+    failing, declared = _agreement(
+        _config_shift_past_slice_at(), tmp_path, build_history_series
+    )
+    assert "C6" in failing
+    assert failing == declared - IMPACT_SENTINELS
 
 
 def test_family_c_heal_demonstrates_sound_overapproximation(tmp_path: Path) -> None:

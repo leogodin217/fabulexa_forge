@@ -1,5 +1,4 @@
 {"table": "history", "columns": [["fork_path", "string"], ["kind", "string"], ["record_id", "string"], ["property", "string"], ["sim_time", "int64"], ["value", "string"]]}
-["trunk", "actor", "a001", "capacity__allocated", 10, "0"]
 ["trunk", "actor", "a001", "capacity__queue", 10, null]
 ["trunk", "actor", "a001", "capacity__units", 10, "1"]
 ["trunk", "actor", "a001", "name", 10, "Alice-v0"]
@@ -11,7 +10,6 @@
 ["trunk", "actor", "a001", "temperature_c", 10, null]
 ["trunk", "actor", "a001", "temperature_c", 25, "36.5"]
 ["trunk", "actor", "a001", "temperature_c", 55, "37.256"]
-["trunk", "actor", "a001", "wait_minutes", 10, null]
 ["trunk", "actor", "a001", "wait_minutes", 20, "5"]
 ["trunk", "actor", "a001", "wait_minutes", 50, "12"]
 ["trunk", "doctor", "d001", "specialty", 5, "cardiology"]

@@ -6,7 +6,6 @@
 ["trunk", "actor", "a001", "name", 30, "Alice-v0"]
 ["trunk", "actor", "a001", "name", 60, "Alice"]
 ["trunk", "actor", "a001", "name", 90, "Alice-v2"]
-["trunk", "actor", "a001", "name", 150, "Alice-future"]
 ["trunk", "actor", "a001", "status", 10, "active"]
 ["trunk", "actor", "a001", "status", 40, "pending"]
 ["trunk", "actor", "a001", "temperature_c", 10, "36.5"]

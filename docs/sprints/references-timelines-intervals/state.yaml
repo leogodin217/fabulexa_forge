@@ -2,7 +2,7 @@ sprint: references-timelines-intervals
 parent_branch: base-format-15
 baseline_sha: b1cc5eee7f365bdade99c13de9fcb763bb36c36f
 started: 2026-12-06
-current_phase: 1
+current_phase: 2
 capabilities:
   - corrupters: [any-kind references as one edge (Decision 11), identity columns refused by every writing class (Decision 12), member timelines on identity finished (Decision 16), conformant corrupter fixtures (Decision 20), the distort_intervals overlap golden]
 gates:
@@ -15,7 +15,7 @@ gates:
     - "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q"
 phases:
   1:
-    status: pending
+    status: complete
     name: "history_series without its post-slice row"
     demo: "docs/sprints/references-timelines-intervals/demos/phase_1_history_series.py"
     gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # floor, ~7 min"
