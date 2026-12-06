@@ -6,8 +6,10 @@ id-universe, phantom-assembly, and impact rule this handler implements.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from functools import partial
+from itertools import islice
 from typing import TYPE_CHECKING
 
 import pyarrow as pa
@@ -41,7 +43,7 @@ from fabulexa_forge.corrupters.validate import insert_eligible_columns
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Callable, Collection, Sequence
+    from collections.abc import Callable, Collection, Iterator, Sequence
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.operations._impact import TablePopulation
@@ -107,8 +109,10 @@ def _known_ids_by_kind(
     populations: "Sequence[TablePopulation]",
     drawn: "Sequence[tuple[int, int]]",
 ) -> dict[str, _KnownIds]:
-    """Each drawn donor kind's universe, looked up for every transposition
-    of every drawn donor's id at once -- one statement set per kind.
+    """Each drawn donor kind's universe, looked up at once for every
+    candidate `_derive_phantom_id` can reach without colliding with the
+    universe: every transposition of every drawn donor's id, and as many of
+    its fallback ids as the id is drawn -- one statement set per kind.
 
     Args:
         state: The working set, as of this operation's start.
@@ -120,16 +124,22 @@ def _known_ids_by_kind(
     Returns:
         `{kind: _KnownIds}` for every kind a drawn donor belongs to.
     """
-    candidates_by_kind: dict[str, set[str]] = {}
+    draws_by_kind: dict[str, Counter[str]] = {}
     for table_idx, row_pos in drawn:
         population = populations[table_idx]
         kind = population.working_table.spec.record_kind
         assert kind is not None  # RecordsCategoryTarget confines to records
         donor_id = population.content.column("record_id")[row_pos].as_py()
         assert isinstance(donor_id, str)
-        candidates_by_kind.setdefault(kind, set()).update(
-            swap_adjacent(donor_id, pos) for pos in range(len(donor_id) - 1)
-        )
+        draws_by_kind.setdefault(kind, Counter())[donor_id] += 1
+    candidates_by_kind: dict[str, set[str]] = {}
+    for kind, draws in draws_by_kind.items():
+        candidates = candidates_by_kind.setdefault(kind, set())
+        for donor_id, times in draws.items():
+            candidates.update(
+                swap_adjacent(donor_id, pos) for pos in range(len(donor_id) - 1)
+            )
+            candidates.update(islice(_fallback_ids(donor_id), times))
     return {
         kind: _KnownIds(
             looked_up=candidates, taken=_taken_ids(state, sidecar, kind, candidates)
@@ -164,6 +174,16 @@ def _is_taken(
     return candidate in known.taken
 
 
+def _fallback_ids(donor_id: str) -> "Iterator[str]":
+    """`donor_id` with its final character (or `"0"`, when `donor_id` is
+    empty) appended once, twice, ... -- the phantom id's total fallback."""
+    filler = donor_id[-1] if donor_id else "0"
+    candidate = donor_id
+    while True:
+        candidate += filler
+        yield candidate
+
+
 def _derive_phantom_id(
     donor_id: str, seed: float, is_taken: "Callable[[str], bool]"
 ) -> str:
@@ -186,12 +206,9 @@ def _derive_phantom_id(
         candidate = swap_adjacent(donor_id, pos)
         if not is_taken(candidate):
             return candidate
-    filler = donor_id[-1] if donor_id else "0"
-    candidate = donor_id
-    while True:
-        candidate += filler
-        if not is_taken(candidate):
-            return candidate
+    return next(
+        candidate for candidate in _fallback_ids(donor_id) if not is_taken(candidate)
+    )
 
 
 class InsertRowsCorrupter:

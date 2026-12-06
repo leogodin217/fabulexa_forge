@@ -2,11 +2,11 @@
 
 Each mirror takes the keys of every subject one operation touched, as an Arrow
 table, and answers for all of them with a fixed number of statements on the
-run's working connection, whatever the key count: the C6 anchor of each series,
-its round-trip verdict, its presence in `history`, its genesis row (C13), and the
-converse C11 count of each `(kind, property)` pair. Each answers exactly what
-the per-key predicate in `operations/_impact.py` answers for each key; the
-operations' rule tables consume the answers unchanged. See
+run's working connection, whatever the key count: the C6 anchor of each series
+(and its latest row, unbounded by `slice_at`), its round-trip verdict, its
+presence in `history`, its genesis row (C13), and the converse C11 count of
+each `(kind, property)` pair. The operations' rule tables consume the answers
+per key. See
 `docs/architecture/pending/corrupters-over-declared-types.md` § Corrupt at scale
 (Decision 3).
 
@@ -83,11 +83,12 @@ def _series_join(left: str, right: str) -> str:
     )
 
 
-def _anchor_sql(history: str, series: str) -> str:
-    """The C6 anchor of each series of relation `series` over relation
-    `history`: the row with the greatest `sim_time <= ?` on `fork_path = ?`,
-    ties by `value DESC` (`resolve_c6_anchor`'s selection). Parameters:
-    fork_path, slice_at."""
+def _latest_row_sql(history: str, series: str, up_to_slice: bool) -> str:
+    """The latest row of each series of relation `series` over relation
+    `history` on `fork_path = ?`: the greatest `sim_time` -- at or before
+    `slice_at` when `up_to_slice` (C6's anchor) -- ties by `value DESC`.
+    Parameters: fork_path, then slice_at when `up_to_slice`."""
+    bound = ' AND h."sim_time" <= ?' if up_to_slice else ""
     return (
         f'SELECT {_SERIES_COLUMNS}, "sim_time", "value" FROM ('
         f' SELECT h."kind", h."record_id", h."property", h."sim_time", h."value",'
@@ -96,9 +97,15 @@ def _anchor_sql(history: str, series: str) -> str:
         f" FROM {history} AS h"
         f" JOIN (SELECT DISTINCT {_SERIES_COLUMNS} FROM {series}) AS s"
         f" ON {_series_join('h', 's')}"
-        f' WHERE h."fork_path" = ? AND h."sim_time" <= ?'
+        f' WHERE h."fork_path" = ?{bound}'
         ") WHERE rank_ = 1"
     )
+
+
+def _anchor_sql(history: str, series: str) -> str:
+    """The C6 anchor of each series of relation `series` over relation
+    `history`. Parameters: fork_path, slice_at."""
+    return _latest_row_sql(history, series, up_to_slice=True)
 
 
 def series_anchors(
@@ -109,7 +116,7 @@ def series_anchors(
     series: pa.Table,
 ) -> pa.Table:
     """C6's anchor of each series: the row with the greatest sim_time <= slice_at,
-    ties by value DESC (today's resolve_c6_anchor).
+    ties by value DESC -- `_check_c6`'s selection.
 
     Args:
         conn: The working connection.
@@ -134,6 +141,40 @@ def series_anchors(
         sql = _anchor_sql(history_relation, series_relation)
         anchors: pa.Table = conn.execute(sql, [fork_path, slice_at]).fetch_arrow_table()
     return anchors
+
+
+def series_latest(
+    conn: "duckdb.DuckDBPyConnection",
+    history: pa.Table,
+    fork_path: str,
+    series: pa.Table,
+) -> pa.Table:
+    """Each series' latest `history` row: the greatest sim_time, ties by value
+    DESC, never bounded by `slice_at` (`schema_drift`'s retype comparison, a
+    sound over-declaration).
+
+    Args:
+        conn: The working connection.
+        history: The `history` content to read.
+        fork_path: The sole branch.
+        series: Columns kind, record_id, property; duplicates allowed.
+
+    Returns:
+        Columns kind, record_id, property, sim_time, value; one row per
+        distinct input series with any row on `fork_path`.
+
+    Raises:
+        CorruptError: `history` lacks any of the six contract-pinned history
+            columns -- an engine-invariant breach, not a config error.
+    """
+    require_history_columns(history)
+    with (
+        _registered(conn, history) as history_relation,
+        _registered(conn, series) as series_relation,
+    ):
+        sql = _latest_row_sql(history_relation, series_relation, up_to_slice=False)
+        latest: pa.Table = conn.execute(sql, [fork_path]).fetch_arrow_table()
+    return latest
 
 
 def _prop_spec(
@@ -182,8 +223,8 @@ def round_trip_failures(
     slice_at: int,
     series: pa.Table,
 ) -> pa.Table:
-    """The input series C6 fails on the current working state (today's
-    series_round_trip_fails, row by row): kind, record_id, property.
+    """The input series C6 fails on the current working state, mirroring
+    `_check_c6` gate for gate: kind, record_id, property.
 
     A series can fail only when `records__<kind>` carries a round-trippable
     `prop__<property>` column (per the current spec) and the series has an
@@ -269,8 +310,8 @@ def series_present(
     fork_path: str,
     series: pa.Table,
 ) -> pa.Table:
-    """The input series with at least one `history` row (today's
-    history_series_exists); empty when history is None.
+    """The input series with at least one `history` row; empty when history
+    is None.
 
     Existence only, never bounded by `slice_at`.
 
@@ -328,8 +369,8 @@ def genesis_missing(
     fork_path: str,
     series: pa.Table,
 ) -> pa.Table:
-    """The input series whose record lacks its genesis row (today's
-    series_missing_genesis_row): kind, record_id, property.
+    """The input series whose record lacks its genesis row, mirroring
+    `_check_c13_genesis` per series: kind, record_id, property.
 
     A series is checked only when `records__<kind>` carries a
     `history_tracked: true`, round-trippable `prop__<property>` column (per the
@@ -407,8 +448,8 @@ def properties_missing_genesis(
     fork_path: str,
     pairs: pa.Table,
 ) -> pa.Table:
-    """The input (kind, property) pairs with any record lacking its genesis row
-    (today's records_missing_genesis_for_property, pair by pair).
+    """The input (kind, property) pairs with any record lacking its genesis
+    row -- C13's genesis clause over a whole `(kind, property)`.
 
     Reads `records__<kind>` and `history` from `state`; applies no
     flagged-column gate (the caller does, as today). A pair whose records table
@@ -468,8 +509,8 @@ def c11_converse_broken(
     history: pa.Table,
     pairs: pa.Table,
 ) -> pa.Table:
-    """The input (kind, property) pairs whose C11 converse the removal broke (today's
-    c11_converse_broken, pair by pair).
+    """The input (kind, property) pairs whose C11 converse the removal broke --
+    `drop_events`' emptied-series clause, at C11's `(kind, property)` grain.
 
     A pair is broken when `records__<kind>` has at least one row while
     `history` carries none for `(kind, property)` on any fork_path. One
@@ -514,9 +555,9 @@ def series_timelines(
     series: pa.Table,
 ) -> tuple[pa.Table, pa.Int64Array, pa.Int64Array]:
     """Every input series' timeline in one statement: content ordered by series (input
-    order), then sim_time, then canonical content order (today's series_timeline per
-    series), each row's physical index into history.data, and each series' start
-    offset into the content (len(series) + 1 offsets).
+    order), then sim_time, then canonical content order, each row's physical index
+    into history.data, and each series' start offset into the content
+    (len(series) + 1 offsets).
 
     Narrowed to `fork_path` and the series triple only, never by a target's
     `where` (timeline locality is series-scoped). Rows identical in content
@@ -581,12 +622,90 @@ def series_table(keys: "Iterable[SeriesKey]") -> pa.Table:
     )
 
 
+def record_series(
+    kind: str, property_name: str, record_ids: "pa.Array | pa.ChunkedArray"
+) -> pa.Table:
+    """The mirrors' series key table pairing each of `record_ids` with one
+    `(kind, property)`, built in Arrow (a whole records column's series).
+
+    Args:
+        kind: The series' record kind.
+        property_name: The series' property.
+        record_ids: The records' ids, any order; repeats allowed.
+
+    Returns:
+        Columns kind, record_id, property; one row per entry of `record_ids`.
+    """
+    rows = len(record_ids)
+    return pa.table(
+        [
+            pa.repeat(kind, rows).cast(pa.string()),
+            record_ids.cast(pa.string()),
+            pa.repeat(property_name, rows).cast(pa.string()),
+        ],
+        schema=_SERIES_SCHEMA,
+    )
+
+
+def latest_rows_by_record(
+    answer: pa.Table,
+    kind: str,
+    property_name: str,
+    record_ids: "pa.Array | pa.ChunkedArray",
+) -> pa.Table:
+    """A `series_anchors` / `series_latest` answer aligned to `record_ids`:
+    each record's `(kind, property)` series' sim_time and value, NULL for a
+    record whose series the answer lacks. Joined in Arrow.
+
+    Args:
+        answer: Columns kind, record_id, property, sim_time, value; at most
+            one row per series.
+        kind: The series' record kind.
+        property_name: The series' property.
+        record_ids: The records' ids, in the order to align to.
+
+    Returns:
+        Columns sim_time, value; row `i` is `record_ids[i]`'s.
+    """
+    rows = with_ordinal_column(
+        record_series(kind, property_name, record_ids), _ROW_COLUMN
+    )
+    joined = rows.join(answer, list(_SERIES_SCHEMA.names), join_type="left outer")
+    return joined.sort_by(_ROW_COLUMN).select(["sim_time", "value"])
+
+
 def series_key_set(series: pa.Table) -> set["SeriesKey"]:
     """A mirror's series answer as `SeriesKey`s, `(kind, property, record_id)`."""
     return {
         (kind, property_name, record_id)
         for kind, record_id, property_name in _series_rows(series)
     }
+
+
+def present_series_keys(
+    state: "CorruptState", fork_path: str, keys: "Iterable[SeriesKey]"
+) -> set["SeriesKey"]:
+    """The `keys` whose series the working `history` carries -- one
+    `series_present` call on the state's connection; empty when the working
+    set has no `history` table.
+
+    Args:
+        state: The working set, whose `history` is read as it stands.
+        fork_path: The sole branch.
+        keys: `SeriesKey`s, `(kind, property, record_id)`; repeats allowed.
+
+    Returns:
+        The present keys.
+    """
+    history_working = state.tables.get("history")
+    return series_key_set(
+        series_present(
+            state.connection,
+            history_working.data if history_working is not None else None,
+            fork_path,
+            series_table(sorted(set(keys))),
+        )
+    )
 
 
 def anchors_by_series(anchors: pa.Table) -> dict["SeriesKey", tuple[int, str]]:
@@ -633,7 +752,8 @@ def timelines_by_series(
         keys: Distinct `SeriesKey`s.
 
     Returns:
-        Each key's `(timeline, physical indices)`, as `series_timeline` gave.
+        Each key's `(timeline, physical indices)`: the series' rows on
+        `fork_path` by sim_time, ties by canonical content order.
     """
     content, indices, offsets = series_timelines(
         conn, history, fork_path, series_table(keys)

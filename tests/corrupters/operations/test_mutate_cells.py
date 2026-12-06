@@ -1283,7 +1283,7 @@ def test_history_value_mutation_restoring_anchor_codec_text_heals_to_beyond_c1_c
 
 def test_history_value_post_slice_row_never_participates_in_anchor() -> None:
     """A post-slice_at row can never equal a valid anchor pair
-    (`resolve_c6_anchor` excludes rows past `slice_at`): even when the
+    (`series_anchors` excludes rows past `slice_at`): even when the
     series' round-trip fails via the anchor row's own mutation in the same
     operation, the post-slice row's own defect stays `beyond-c1-c12`."""
     state = _state(

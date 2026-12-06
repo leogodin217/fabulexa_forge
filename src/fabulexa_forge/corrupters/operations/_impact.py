@@ -4,12 +4,10 @@ Canonical-order population resolution paired with each row's physical index
 (so a handler can mutate the exact working row it selected), pooled
 multi-table population resolution and the positional unit pools (canonical
 table order for the sampling handlers), the shared additive delta-draw
-primitive, RowRef/locator construction from a working row, history-series
-lookup (whether a records `prop__` has a tracked series in the working
-`history` table), C7 group-shape recognition (`member__<f>__kind`/`__id`
-pairs, `deactivated_at`), pinned-id membership, and the C6-mirror oracle
-(anchor resolution, round-trip evaluation, series-unit enumeration) family C's
-three handlers share. See
+primitive, RowRef/locator construction from a working row, C7 group-shape
+recognition (`member__<f>__kind`/`__id` pairs, `deactivated_at`), pinned-id
+membership, and the impact rule tables that consume the set-based mirrors'
+answers (`corrupters/mirrors.py`). See
 `docs/architecture/corrupters.md` § What each operation breaks, and the impact it
 declares, § Locators, `RowRef`, and `impact`, § The pooled population and unit
 enumeration, and § Family-C's impact rule: mirroring C6.
@@ -74,9 +72,9 @@ _HISTORY_CONTRACT_COLUMNS: tuple[str, ...] = (
 """The six contract-pinned `history` columns (base-format.md § history)."""
 
 SeriesKey = tuple[str, str, str]
-"""A series' `(kind, property, record_id)` identity triple -- the parameter
-order `resolve_c6_anchor` / `series_round_trip_fails` take, so a key unpacks
-directly into either call. Shared by `drop_events` and `shift_sim_time`."""
+"""A series' `(kind, property, record_id)` identity triple -- the key the
+operations collect their touched series under and read the mirrors' answers
+by (`mirrors.series_table` / `series_key_set` convert)."""
 
 PairKey = tuple[str, str]
 """A `(kind, property)` pair identity -- C11's converse grain, coarser than
@@ -202,37 +200,6 @@ def resolve_population_with_indices(
     indices = result.column(_ROW_ID_COLUMN).combine_chunks()
     content = result.drop_columns([_ROW_ID_COLUMN])
     return content, indices
-
-
-def series_timeline(
-    state: "CorruptState",
-    history_table: "WorkingTable",
-    fork_path: str,
-    kind: str,
-    record_id: str,
-    property_name: str,
-) -> tuple[pa.Table, pa.Int64Array]:
-    """A series' full timeline -- ordered by sim_time ascending, ties by
-    canonical content order -- and each row's physical index into
-    `history_table.data`. Narrowed to `fork_path` and the series triple only,
-    never by `target.where` (timeline locality is series-scoped, per § The
-    impact rule). Shared by `freeze_series` and `shift_sim_time`.
-
-    Args:
-        state: The run's working set, whose connection runs the statement.
-        history_table: The working `history` table, as of the operation's
-            start.
-        fork_path: The sole branch's fork_path.
-        kind: The series' record kind.
-        record_id: The series' record id.
-        property_name: The series' property.
-
-    Returns:
-        The timeline content and each row's physical index into
-        `history_table.data`, both in timeline order.
-    """
-    where = {"kind": kind, "record_id": record_id, "property": property_name}
-    return resolve_population_with_indices(state, history_table, fork_path, where)
 
 
 @dataclass(frozen=True)
@@ -844,48 +811,6 @@ def property_name_for_prop_column(name: str) -> str:
     return name[len("prop__") :]
 
 
-def history_series_exists(
-    history_data: "pa.Table | None",
-    fork_path: str,
-    kind: str,
-    record_id: str,
-    property_name: str,
-) -> bool:
-    """Whether the working `history` table carries any row for this series.
-
-    Existence only — not bounded by `slice_at` (a handler declares C6 even for
-    a series with no history row at or before slice_at; that is a sound
-    over-declaration, see § The impact rule).
-
-    Args:
-        history_data: The working `history` table's current Arrow, or None
-            when the emit carries no `history` table.
-        fork_path: The sole branch's fork_path.
-        kind: The owning record's kind.
-        record_id: The owning record's id.
-        property_name: The tracked property name.
-
-    Returns:
-        True iff at least one working `history` row matches
-        (fork_path, kind, record_id, property).
-    """
-    if history_data is None or history_data.num_rows == 0:
-        return False
-    fork_paths = history_data.column("fork_path")
-    kinds = history_data.column("kind")
-    record_ids = history_data.column("record_id")
-    properties = history_data.column("property")
-    for i in range(history_data.num_rows):
-        if (
-            fork_paths[i].as_py() == fork_path
-            and kinds[i].as_py() == kind
-            and record_ids[i].as_py() == record_id
-            and properties[i].as_py() == property_name
-        ):
-            return True
-    return False
-
-
 def is_pinned_record_id(sidecar: "Sidecar", kind: str, record_id: str) -> bool:
     """Whether `record_id` is one of `kind`'s pinned ids in `sidecar`."""
     return record_id in sidecar.pinned_ids().get(kind, {}).values()
@@ -907,144 +832,6 @@ def require_history_columns(table: pa.Table) -> None:
         raise CorruptError(
             f"history table missing contract-pinned column(s): {', '.join(missing)}"
         )
-
-
-def resolve_c6_anchor(
-    history: pa.Table,
-    fork_path: str,
-    slice_at: int,
-    kind: str,
-    property_name: str,
-    record_id: str,
-) -> tuple[int, str] | None:
-    """Resolve the (sim_time, value) pair C6 would select as a series' anchor.
-
-    Mirrors `_check_c6`'s selection exactly: over the given working history
-    rows narrowed to `fork_path` and the series triple, restricted to
-    `sim_time <= slice_at`, rank by `(sim_time DESC, value DESC)` and return
-    the rank-1 row's (sim_time, value) pair. Within a series the other four
-    history columns are constant, so the pair is unique even when
-    byte-identical duplicate rows tie completely -- which is what makes
-    anchor participation (§ The impact rule) content-decidable.
-
-    Args:
-        history: A working history Arrow table (pre- or post-mutation state).
-        fork_path: The sole branch's fork_path.
-        slice_at: The sole branch's slice_at (sidecar-sourced).
-        kind: The series' record kind.
-        property_name: The series' property.
-        record_id: The series' record id.
-
-    Returns:
-        The anchor (sim_time, value) pair, or None when the series' C6 view
-        is empty (no row at or before slice_at).
-
-    Raises:
-        CorruptError: `history` lacks any of the six contract-pinned history
-            columns -- an engine-invariant breach, not a config error.
-    """
-    require_history_columns(history)
-    fork_paths = history.column("fork_path")
-    kinds = history.column("kind")
-    record_ids = history.column("record_id")
-    properties = history.column("property")
-    sim_times = history.column("sim_time")
-    values = history.column("value")
-
-    best: tuple[int, str] | None = None
-    for i in range(history.num_rows):
-        if (
-            fork_paths[i].as_py() != fork_path
-            or kinds[i].as_py() != kind
-            or record_ids[i].as_py() != record_id
-            or properties[i].as_py() != property_name
-        ):
-            continue
-        sim_time = sim_times[i].as_py()
-        if sim_time > slice_at:
-            continue
-        value = values[i].as_py()
-        candidate = (sim_time, value)
-        if best is None or candidate > best:
-            best = candidate
-    return best
-
-
-def series_round_trip_fails(
-    state: "CorruptState",
-    fork_path: str,
-    slice_at: int,
-    kind: str,
-    property_name: str,
-    record_id: str,
-) -> bool:
-    """Decide whether C6 would fail this series on the current working state.
-
-    Mirrors `_check_c6` gate-for-gate against the working set: an empty C6
-    view, an absent `records__<kind>` working table, an absent or
-    non-round-trippable `prop__<property>` column (per the current
-    `WorkingTable.spec`, honoring earlier `schema_drift`) cannot fail; a
-    missing records row fails; otherwise EVERY records row matching
-    (fork_path, record_id) is evaluated — the real check's LEFT JOIN fans the
-    anchor out over duplicates (e.g. a `duplicate_rows` conflicting
-    duplicate), so one NULL cell or one `to_csv_text(records cell)` mismatch
-    (same codec, same `_ROUND_TRIPPABLE_TYPES` gate C6 uses) fails the
-    series even when another matching row round-trips.
-
-    Args:
-        state: The shared working set, as of after the calling operation.
-        fork_path: The sole branch's fork_path.
-        slice_at: The sole branch's slice_at (sidecar-sourced).
-        kind: The series' record kind.
-        property_name: The series' property.
-        record_id: The series' record id.
-
-    Returns:
-        True iff C6, run on an emit written from this state, would report
-        this series as failing.
-
-    Raises:
-        CorruptError: The working history table is absent from the state --
-            an engine-invariant breach, not a config error.
-    """
-    history_working = state.tables.get("history")
-    if history_working is None:
-        raise CorruptError(
-            "series_round_trip_fails: working set carries no 'history' table"
-        )
-    anchor = resolve_c6_anchor(
-        history_working.data, fork_path, slice_at, kind, property_name, record_id
-    )
-    if anchor is None:
-        return False
-
-    records_working = state.tables.get(f"records__{kind}")
-    if records_working is None:
-        return False
-
-    prop_col = f"prop__{property_name}"
-    columns_by_name = {col.name: col for col in records_working.spec.columns}
-    col_spec = columns_by_name.get(prop_col)
-    if col_spec is None:
-        return False
-    if not is_round_trippable_type(col_spec.type):
-        return False
-
-    records_data = records_working.data
-    fork_paths = records_data.column("fork_path")
-    record_ids = records_data.column("record_id")
-    cell_column = records_data.column(prop_col)
-    row_found = False
-    for i in range(records_data.num_rows):
-        if fork_paths[i].as_py() != fork_path or record_ids[i].as_py() != record_id:
-            continue
-        row_found = True
-        cell_value: object = cell_column[i].as_py()
-        if cell_value is None:
-            return True
-        if anchor[1] != to_csv_text(cell_value, col_spec.type):
-            return True
-    return not row_found
 
 
 def branch_slice_at(sidecar: "Sidecar", fork_path: str) -> int:
@@ -1147,211 +934,6 @@ def kind_has_tracked_genesis_property(records_working: "WorkingTable") -> bool:
         and is_round_trippable_type(col.type)
         for col in records_working.spec.columns
     )
-
-
-def _record_created_sim_time(
-    records_data: pa.Table, fork_path: str, record_id: str
-) -> object | None:
-    """`record_id`'s `created_sim_time` on `fork_path`, or None when absent.
-
-    Returns None when the table lacks `record_id`/`created_sim_time` -- the same
-    guard `_check_c13_genesis` uses to skip (not fail) a table missing the
-    genesis-check columns.
-    """
-    names = set(records_data.schema.names)
-    if "record_id" not in names or "created_sim_time" not in names:
-        return None
-    fork_paths = records_data.column("fork_path")
-    record_ids = records_data.column("record_id")
-    created = records_data.column("created_sim_time")
-    for i in range(records_data.num_rows):
-        if fork_paths[i].as_py() == fork_path and record_ids[i].as_py() == record_id:
-            value: object = created[i].as_py()
-            return value
-    return None
-
-
-def _history_has_genesis_row(
-    history_data: "pa.Table | None",
-    fork_path: str,
-    kind: str,
-    record_id: str,
-    property_name: str,
-    created_sim_time: object,
-) -> bool:
-    """Whether working `history` carries a row for this series at
-    `created_sim_time` -- the genesis-row match `_check_c13_genesis` makes."""
-    if history_data is None:
-        return False
-    fork_paths = history_data.column("fork_path")
-    kinds = history_data.column("kind")
-    record_ids = history_data.column("record_id")
-    properties = history_data.column("property")
-    sim_times = history_data.column("sim_time")
-    for i in range(history_data.num_rows):
-        if (
-            fork_paths[i].as_py() == fork_path
-            and kinds[i].as_py() == kind
-            and record_ids[i].as_py() == record_id
-            and properties[i].as_py() == property_name
-            and sim_times[i].as_py() == created_sim_time
-        ):
-            return True
-    return False
-
-
-def series_missing_genesis_row(
-    state: "CorruptState",
-    fork_path: str,
-    kind: str,
-    property_name: str,
-    record_id: str,
-) -> bool:
-    """Decide whether C13's genesis clause would fail this series on the working state.
-
-    Mirrors `_check_c13_genesis` for a single (kind, property, record_id): the
-    property must be `history_tracked: true` with a round-trippable type (per the
-    current `WorkingTable.spec`, honoring earlier `schema_drift`), the record must
-    exist (carry a `created_sim_time`), and working `history` must carry no row
-    for the series at that `created_sim_time`. An untracked / non-round-trippable
-    property, an absent `records__<kind>` table, or a missing records row cannot
-    fail (returns False) -- C13's genesis clause does not apply there. Shared by
-    `shift_sim_time` and `drop_events`, the operations that move or remove a
-    genesis tick (parameter order matches `SeriesKey`, so a key unpacks directly).
-
-    Args:
-        state: The shared working set, as of after the calling operation.
-        fork_path: The sole branch's fork_path.
-        kind: The series' record kind.
-        property_name: The series' property.
-        record_id: The series' record id.
-
-    Returns:
-        True iff C13, run on an emit written from this state, would report this
-        record as lacking its genesis history row for `property_name`.
-    """
-    records_working = state.tables.get(f"records__{kind}")
-    if records_working is None:
-        return False
-    col_spec = next(
-        (c for c in records_working.spec.columns if c.name == f"prop__{property_name}"),
-        None,
-    )
-    if col_spec is None or col_spec.history_tracked is not True:
-        return False
-    if not is_round_trippable_type(col_spec.type):
-        return False
-    created = _record_created_sim_time(records_working.data, fork_path, record_id)
-    if created is None:
-        return False
-    history_working = state.tables.get("history")
-    history_data = history_working.data if history_working is not None else None
-    return not _history_has_genesis_row(
-        history_data, fork_path, kind, record_id, property_name, created
-    )
-
-
-def records_missing_genesis_for_property(
-    history_data: "pa.Table | None",
-    records_data: pa.Table,
-    fork_path: str,
-    kind: str,
-    property_name: str,
-) -> bool:
-    """Whether any record of `kind` lacks its genesis history row for
-    `property_name` -- C13's genesis clause over a whole (kind, property).
-
-    Explicit-table form (records + history Arrow, no `state` spec lookup) for
-    `schema_drift`, whose rename evolves the spec after this is computed: a
-    tracked column renamed to a fresh `prop__<property_name>` has no matching
-    history rows (history keeps the old property name), so every record loses its
-    genesis -> C13. The caller applies the flagged-column gate (history_tracked +
-    round-trippable) before calling.
-
-    Args:
-        history_data: The working `history` Arrow, or None.
-        records_data: The working records Arrow for `kind` (carries `record_id`
-            and `created_sim_time`).
-        fork_path: The sole branch's fork_path.
-        kind: The record kind.
-        property_name: The property name (without its `prop__` prefix).
-
-    Returns:
-        True iff at least one `fork_path` record of `kind` has no history row for
-        `property_name` at its own `created_sim_time`. False when the records
-        table lacks `record_id`/`created_sim_time` -- the guard
-        `_check_c13_genesis` uses to skip (not fail) the genesis check.
-    """
-    names = set(records_data.schema.names)
-    if "record_id" not in names or "created_sim_time" not in names:
-        return False
-    fork_paths = records_data.column("fork_path")
-    record_ids = records_data.column("record_id")
-    created = records_data.column("created_sim_time")
-    for i in range(records_data.num_rows):
-        if fork_paths[i].as_py() != fork_path:
-            continue
-        if not _history_has_genesis_row(
-            history_data,
-            fork_path,
-            kind,
-            record_ids[i].as_py(),
-            property_name,
-            created[i].as_py(),
-        ):
-            return True
-    return False
-
-
-def history_pair_row_count(
-    history_data: pa.Table, kind: str, property_name: str
-) -> int:
-    """The number of `history` rows for a `(kind, property)` pair.
-
-    Args:
-        history_data: A working `history` table's current Arrow.
-        kind: The pair's record kind.
-        property_name: The pair's property.
-
-    Returns:
-        The count of rows matching (kind, property), across every record_id and
-        fork_path -- C11's converse grain (no series/fork narrowing).
-    """
-    kinds = history_data.column("kind")
-    properties = history_data.column("property")
-    return sum(
-        1
-        for i in range(history_data.num_rows)
-        if kinds[i].as_py() == kind and properties[i].as_py() == property_name
-    )
-
-
-def c11_converse_broken(
-    state: "CorruptState", history_data: pa.Table, kind: str, property_name: str
-) -> bool:
-    """Whether removing rows emptied a `(kind, property)` pair's C11 converse.
-
-    True iff `history_data` (the post-removal working `history` Arrow) carries
-    zero rows for `(kind, property)` while `records__<kind>` still has at least
-    one row -- the emptied-series clause's grain (§ Corrupters — behavioral
-    contracts, `drop_events` emptied-series clause). C11's converse is scoped to
-    the whole `(kind, property)` pair, coarser than `SeriesKey`: emptying one
-    record's series while a sibling keeps rows is not this clause.
-
-    Args:
-        state: The engine's current working set (records tables untouched by
-            `drop_events`, so their row counts are pre- and post-removal alike).
-        history_data: The post-removal working `history` Arrow.
-        kind: The pair's record kind.
-        property_name: The pair's property.
-
-    Returns:
-        True iff the emptied-series clause applies to this pair.
-    """
-    records_working = state.tables.get(f"records__{kind}")
-    if records_working is None or records_working.data.num_rows == 0:
-        return False
-    return history_pair_row_count(history_data, kind, property_name) == 0
 
 
 def pool_series_units(

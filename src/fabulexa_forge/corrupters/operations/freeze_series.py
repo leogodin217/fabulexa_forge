@@ -84,7 +84,7 @@ def _series_terminal_rows(
     """Each series' terminal row, one per unit of `pool`, in unit order -- the
     population a placement weight derivation runs over (§ Placement over the
     new units). A series' terminal row is its timeline's last row in
-    canonical content order (`series_timeline`'s order): the first under that
+    canonical content order (`series_timelines`' order): the first under that
     order reversed. One statement on the working connection.
 
     Args:

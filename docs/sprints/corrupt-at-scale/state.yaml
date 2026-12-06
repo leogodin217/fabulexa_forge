@@ -2,7 +2,7 @@ sprint: corrupt-at-scale
 parent_branch: base-format-15
 baseline_sha: 0ccbc8f6f2615871c47f0a80bb16ff2c60c0906d
 started: 2026-12-05
-current_phase: 5
+current_phase: 6
 capabilities:
   - reader: [connect_configured (any DuckDB database under the emit connection's settings, own spill subdirectory)]
   - corrupters: [one working connection per run, positional pooled units, set-based C6/C11/C13 and presence mirrors, writer output under the reader's settings]
@@ -85,7 +85,7 @@ phases:
           - "tests/corrupters/test_mirrors.py"
           - "tests/port_ledger.yaml"
   5:
-    status: pending
+    status: complete
     name: "Mirrors for the cell and row operations; the per-defect scanners deleted"
     demo: "docs/sprints/corrupt-at-scale/demos/phase_5_cell_row_mirrors.py"
     gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py -q  # ~3.5 min"

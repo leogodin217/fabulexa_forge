@@ -9,15 +9,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pyarrow as pa
-
 from fabulexa_forge.config.models import NullCells
 from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.corrupters.mirrors import present_series_keys
 from fabulexa_forge.corrupters.operations._impact import (
     PooledCells,
     cell_locator,
     current_value,
-    history_series_exists,
     is_deactivated_at_column,
     is_membership_ref_column,
     is_round_trippable_type,
@@ -42,47 +40,91 @@ from fabulexa_forge.corrupters.validate import is_nullable_column
 
 if TYPE_CHECKING:
     import random
+    from collections.abc import Iterable
+
+    import pyarrow as pa
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.manifest import ImpactCode
+    from fabulexa_forge.corrupters.operations._impact import SeriesKey
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
+
+
+def _tracked_series(
+    column_spec: "ColumnSpec", table_spec: "TableSpec", record_id: str
+) -> "SeriesKey | None":
+    """A nulled cell's `(kind, property, record_id)` series when its column is
+    a history_tracked, round-trippable records `prop__` -- the only cells
+    whose C6 verdict needs a `history` lookup; None otherwise."""
+    if (
+        column_spec.name.startswith("prop__")
+        and column_spec.history_tracked
+        and is_round_trippable_type(column_spec.type)
+        and table_spec.record_kind is not None
+    ):
+        return (
+            table_spec.record_kind,
+            property_name_for_prop_column(column_spec.name),
+            record_id,
+        )
+    return None
+
+
+def _present_series(
+    state: "CorruptState",
+    fork_path: str,
+    pool: PooledCells,
+    units: "Iterable[int]",
+) -> set["SeriesKey"]:
+    """The drawn tracked cells' series that the working `history` carries --
+    one `series_present` call for every drawn unit.
+
+    Args:
+        state: The working set, as of the operation's start.
+        fork_path: The sole branch's fork_path.
+        pool: The operation's pooled cells.
+        units: The drawn pooled units.
+
+    Returns:
+        The present series, as `SeriesKey`s.
+    """
+    keys: list[SeriesKey] = []
+    for unit in units:
+        table_idx, row_pos, column = pool.locate(unit)
+        population = pool.populations[table_idx]
+        table_spec = population.working_table.spec
+        column_spec = next(col for col in table_spec.columns if col.name == column)
+        record_id = population.content.column("record_id")[row_pos].as_py()
+        assert isinstance(record_id, str)
+        key = _tracked_series(column_spec, table_spec, record_id)
+        if key is not None:
+            keys.append(key)
+    return present_series_keys(state, fork_path, keys)
 
 
 def _cell_impact(
     column: str,
     column_spec: "ColumnSpec",
     table_spec: "TableSpec",
-    fork_path: str,
     record_id: str,
-    history_data: pa.Table | None,
+    present: "set[SeriesKey]",
     written: dict[tuple[int, str], object],
-    content: pa.Table,
+    content: "pa.Table",
     row_pos: int,
 ) -> tuple["ImpactCode", ...]:
     """The impact rule for one nulled cell, against the current working state.
 
     records `prop__`: C6 iff round-trippable-typed and its (kind, record_id,
-    property) has a history series. Membership `member__<f>__kind`/`__id`: C7
-    iff the null leaves the partner cell non-NULL (partly populated);
-    beyond-c1-c12 iff the partner is also NULL (completes an all-NULL pair,
-    healing C7). `deactivated_at`: always C7 (a non-NULL value marks an
-    inactive row; nulling it violates NULL-iff-active). Any other value
-    column: beyond-c1-c12.
+    property) has a history series (in `present`). Membership
+    `member__<f>__kind`/`__id`: C7 iff the null leaves the partner cell
+    non-NULL (partly populated); beyond-c1-c12 iff the partner is also NULL
+    (completes an all-NULL pair, healing C7). `deactivated_at`: always C7 (a
+    non-NULL value marks an inactive row; nulling it violates
+    NULL-iff-active). Any other value column: beyond-c1-c12.
     """
     if column.startswith("prop__"):
-        if (
-            column_spec.history_tracked
-            and is_round_trippable_type(column_spec.type)
-            and table_spec.record_kind is not None
-            and history_series_exists(
-                history_data,
-                fork_path,
-                table_spec.record_kind,
-                record_id,
-                property_name_for_prop_column(column),
-            )
-        ):
+        if _tracked_series(column_spec, table_spec, record_id) in present:
             return ("C6",)
         return ("beyond-c1-c12",)
     if is_membership_ref_column(column):
@@ -141,8 +183,7 @@ class NullCellsCorrupter:
             drawn = draw_sample(len(pool), operation.amount, rng)
         units_selected = len(drawn)
 
-        history_working = state.tables.get("history")
-        history_data = history_working.data if history_working is not None else None
+        present = _present_series(state, fork_path, pool, drawn)
 
         written_by_table: list[dict[tuple[int, str], object]] = [
             {} for _ in populations
@@ -165,9 +206,8 @@ class NullCellsCorrupter:
                 column,
                 columns_by_name[column],
                 table_spec,
-                fork_path,
                 record_id,
-                history_data,
+                present,
                 written,
                 content,
                 row_pos,

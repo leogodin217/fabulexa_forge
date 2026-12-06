@@ -100,7 +100,8 @@ out/
 | [`corrupters/state.py`](../../src/fabulexa_forge/corrupters/state.py) | `WorkingTable`, `CorruptState`, `OperationOutcome`, `CorruptReport` — the in-flight working set and the per-operation report |
 | [`corrupters/operations/__init__.py`](../../src/fabulexa_forge/corrupters/operations/__init__.py) | The `Corrupter` protocol and the `kind → Corrupter` dispatch registry |
 | [`corrupters/operations/`](../../src/fabulexa_forge/corrupters/operations/) (`null_cells.py`, `duplicate_rows.py`, `delete_rows.py`, `insert_rows.py`, `schema_drift.py`, `dangle_reference.py`, `mispoint_reference.py`, `freeze_series.py`, `drop_events.py`, `shift_sim_time.py`, `mutate_cells.py`, `distort_intervals.py`) | One handler per operation kind |
-| [`corrupters/operations/_impact.py`](../../src/fabulexa_forge/corrupters/operations/_impact.py) | Shared impact-declaration helpers the handlers read the working state through, including the family-C C6-mirror oracle (`resolve_c6_anchor`, `series_round_trip_fails`) `mispoint_reference` also reads for its records-reference impact rule, the series-unit pool (`pool_series_units`), and the C16 domain-closure predicate `mutate_cells` and `duplicate_rows` read (`enum_value_undeclared`) |
+| [`corrupters/operations/_impact.py`](../../src/fabulexa_forge/corrupters/operations/_impact.py) | Shared impact-declaration helpers the handlers read the working state through, including the series-unit pool (`pool_series_units`), and the C16 domain-closure predicate `mutate_cells` and `duplicate_rows` read (`enum_value_undeclared`) |
+| [`corrupters/mirrors.py`](../../src/fabulexa_forge/corrupters/mirrors.py) | The set-based impact mirrors every operation resolves its impact through, one fixed statement set per operation whatever its key count: the family-C C6-mirror oracle (`series_anchors`, `round_trip_failures`) `mispoint_reference` also reads for its records-reference impact rule, each series' latest row (`series_latest`), its presence (`series_present`), its genesis row (`genesis_missing`, `properties_missing_genesis`), the C11 converse (`c11_converse_broken`) and the series timelines (`series_timelines`) |
 | [`corrupters/engine.py`](../../src/fabulexa_forge/corrupters/engine.py) | `corrupt_emit` — the driver: guard single-branch, verify source conformance, validate the config, materialize the working set, thread the operations, write the output, assemble and write the manifest |
 | [`corrupters/base_writer.py`](../../src/fabulexa_forge/corrupters/base_writer.py) | `write_base_emit` — the base-emit writer; the one place in the package that writes base-format knowledge, deliberately kept out of the schema-agnostic `writers/` |
 | [`corrupters/manifest.py`](../../src/fabulexa_forge/corrupters/manifest.py) | The manifest value/model types — `ImpactCode`, `RowCategory`, `RowRef`, `Locator` (`ColumnLocator` / `RowLocator` / `CellLocator`), `DefectRecord`, `ManifestDefect`, `DefectSource`, `DefectCounts`, `DefectManifest` |
@@ -734,7 +735,7 @@ location vocabulary of any defect.
 | `dangle_reference`, membership `member__<f>__id` | `dangling_reference` | cell | `C10` |
 | `dangle_reference`, records `prop__` reference | `dangling_reference` | cell | `C6` iff the column is `history_tracked` and the dangled row's series exists; `beyond-c1-c12` otherwise |
 | `mispoint_reference`, membership `member__<f>__id` | `mispointed_reference` / `point_in_time_dangling_reference` (constrained) | cell | `beyond-c1-c12` always — the donor resolves in `records__<kind>` by construction, so C10 and C7 cannot fail |
-| `mispoint_reference`, records `prop__` reference | `mispointed_reference` / `point_in_time_dangling_reference` (constrained) | cell | `C6` iff the column is `history_tracked`, the table has a `record_kind`, and `series_round_trip_fails` on the post-write state; `beyond-c1-c12` otherwise. `constraint` changes the `class`, never the `impact` |
+| `mispoint_reference`, records `prop__` reference | `mispointed_reference` / `point_in_time_dangling_reference` (constrained) | cell | `C6` iff the column is `history_tracked`, the table has a `record_kind`, and `round_trip_failures` names its series on the post-write state; `beyond-c1-c12` otherwise. `constraint` changes the `class`, never the `impact` |
 | `mutate_cells`, records `prop__<p>` / `history.value` | one of eleven kinds (§ What mutate_cells does) | cell | `C6` and/or `C16` per the anchor-participant / domain-closure rules (§ mutate_cells' impact rule: mirroring C6 and C16); `beyond-c1-c12` otherwise |
 | `mutate_cells`, `presentation_id` / `elem__*` | one of eleven kinds | cell | `beyond-c1-c12` always |
 | `distort_intervals`, `overlap` | `overlapping_interval` | cell (`left_sim_time`) | `beyond-c1-c12` always |
@@ -825,7 +826,7 @@ written, read from the same operation-start working state as the pool:
 | Referencing cell | Write anchor |
 |---|---|
 | membership `member__<f>__id` | the row's `joined_sim_time` |
-| records `prop__` reference, `history_tracked`, with a resolvable C6 anchor (`resolve_c6_anchor`) | the C6 anchor's `sim_time` — the exact write time |
+| records `prop__` reference, `history_tracked`, with a resolvable C6 anchor (`series_anchors`) | the C6 anchor's `sim_time` — the exact write time |
 | records `prop__` reference otherwise (untracked, no `record_kind`, no series, or an empty C6 view) | the row's `last_mutation_sim_time` — no property write postdates it |
 
 Anchoring at `last_mutation_sim_time` rather than an unknowable exact write time keeps
@@ -1154,7 +1155,7 @@ The co-occurring **C13** break (zero rows implies no genesis row) now joins it �
 in the vocabulary too — so an emptied pair's rows declare `[C11, C13]` (§ What each
 operation breaks).
 
-**Round-trip evaluation** (`series_round_trip_fails`) for a series, on the working state
+**Round-trip evaluation** (`round_trip_failures`) for a series, on the working state
 after the calling operation, mirrors `_check_c6` gate-for-gate against the current
 working schema (`WorkingTable.spec`, so an earlier `schema_drift` on the records side is
 honored):
@@ -1176,7 +1177,7 @@ post-operation state (table above); (2) its row is an **anchor participant** —
 series' anchor in the state the operation began with, or it is the series' anchor after
 the operation (a removed row can only satisfy the first disjunct; for a `swap`, each of
 the two records tests its own row). **`C13` then joins that base** (`with_c13`) iff the
-mutation leaves the series without its genesis row — `series_missing_genesis_row` on the
+mutation leaves the series without its genesis row — `genesis_missing` on the
 post-operation state, i.e. `history` no longer carries a row at the record's own
 `created_sim_time`. An `offset` can move the genesis tick off `created_sim_time` and a
 `drop` can remove it; `collide` / `swap` pre-filter to rows with a strict predecessor and
@@ -1271,8 +1272,8 @@ only. Codes compose by set union; an empty union declares the lone sentinel
 
 | Mutated cell | `C6` ∈ impact iff | `C16` ∈ impact iff |
 |---|---|---|
-| records `prop__<p>` | `series_round_trip_fails` on the **post-operation** state for the cell's `(kind, p, record_id)` series — the oracle's own gates (empty C6 view, absent series, non-round-trippable type) apply | the sidecar's `enum_domains` declares `(kind, p)` and the post-mutation value is a non-NULL string outside its options (`enum_value_undeclared`) |
-| `history.value` | the mutated row holds the series' anchor in the **operation-start** state (`resolve_c6_anchor` on the state the operation began with) **or** its post-mutation `(sim_time, value)` pair equals the **post-operation** anchor — **and** `series_round_trip_fails` on the post-operation state. A rewrite is a removal plus an insertion: it can break the round-trip by being, becoming, or ceasing to be the anchor (only the `value DESC` tie-break can move ranking — `sim_time` is never touched) | never |
+| records `prop__<p>` | `round_trip_failures` on the **post-operation** state for the cell's `(kind, p, record_id)` series — the oracle's own gates (empty C6 view, absent series, non-round-trippable type) apply | the sidecar's `enum_domains` declares `(kind, p)` and the post-mutation value is a non-NULL string outside its options (`enum_value_undeclared`) |
+| `history.value` | the mutated row holds the series' anchor in the **operation-start** state (`series_anchors` on the state the operation began with) **or** its post-mutation `(sim_time, value)` pair equals the **post-operation** anchor — **and** `round_trip_failures` on the post-operation state. A rewrite is a removal plus an insertion: it can break the round-trip by being, becoming, or ceasing to be the anchor (only the `value DESC` tie-break can move ranking — `sim_time` is never touched) | never |
 | `presentation_id`, `elem__*` | never | never |
 
 Consequences worth stating:
@@ -1892,7 +1893,7 @@ corrupter family's tests assert directly against `validate`'s output.
   resolution preconditions (a donor-pool filter, an optional write-anchor constraint)
   belong with that operation, not duplicated here.
 - **The full C6 oracle, not a simpler heuristic.** `mutate_cells` reuses
-  `series_round_trip_fails` because it is exact and extends the impact-mirror-fidelity
+  `round_trip_failures` because it is exact and extends the impact-mirror-fidelity
   invariant — a mutation that coincidentally restores the anchor's codec text correctly
   declares `beyond-c1-c12` instead of a false `C6`.
 - **Anchor participation for `history.value` — operation-start or post-operation.** A

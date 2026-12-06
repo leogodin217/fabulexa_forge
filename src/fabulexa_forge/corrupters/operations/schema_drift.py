@@ -14,11 +14,18 @@ import pyarrow as pa
 from fabulexa_forge._sql import is_recognized_sql_type, quote_identifier
 from fabulexa_forge.config.models import SchemaDrift
 from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.corrupters.mirrors import (
+    latest_rows_by_record,
+    pair_key_set,
+    pair_table,
+    properties_missing_genesis,
+    record_series,
+    series_latest,
+)
 from fabulexa_forge.corrupters.operations._impact import (
     column_locator,
     is_round_trippable_type,
     property_name_for_prop_column,
-    records_missing_genesis_for_property,
     with_c13,
 )
 from fabulexa_forge.corrupters.state import OperationOutcome, WorkingTable
@@ -28,9 +35,11 @@ from fabulexa_forge.reader.conformance import to_csv_text
 
 if TYPE_CHECKING:
     import random
+    from collections.abc import Mapping
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.manifest import ImpactCode
+    from fabulexa_forge.corrupters.operations._impact import PairKey
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
@@ -115,109 +124,141 @@ def _cast_column(
     return result.column(column)
 
 
-def _latest_history_value(
-    history_data: "pa.Table | None",
-    fork_path: str,
-    kind: str,
-    record_id: str,
-    property_name: str,
+def _c6_checked_property(
+    col_spec: "ColumnSpec", table_spec: "TableSpec", target_type: str
 ) -> str | None:
-    """The most recent `history.value` for one working series, or None.
+    """The `history` property a retype of `col_spec` to `target_type` is
+    compared against, or None when the retype cannot break C6: the column is
+    not history_tracked, `target_type` is not round-trippable (never call
+    `to_csv_text` on such a target -- it would raise), or the table has no
+    record_kind."""
+    if (
+        not col_spec.history_tracked
+        or not is_round_trippable_type(target_type)
+        or table_spec.record_kind is None
+    ):
+        return None
+    return property_name_for_prop_column(col_spec.name)
 
-    "Most recent" is the row with the greatest `sim_time` (deterministic
-    value-descending tie-break, matching the reader's own C6 resolution) —
-    not bounded by `slice_at`; a sound over-declaration, same convention as
-    `history_series_exists`.
+
+def _latest_values(
+    state: "CorruptState",
+    fork_path: str,
+    table_spec: "TableSpec",
+    record_ids: "pa.ChunkedArray",
+    checked: "Mapping[str, str]",
+) -> dict[str, "pa.ChunkedArray"]:
+    """Each checked column's series' latest working `history.value`, aligned
+    to the table's rows -- one `series_latest` call for every checked column.
+
+    "Latest" is the row with the greatest `sim_time` (value-descending
+    tie-break, the reader's own C6 resolution), not bounded by `slice_at`: a
+    sound over-declaration.
 
     Args:
-        history_data: The working `history` table's current Arrow, or None
-            when the emit carries no `history` table.
+        state: The working set, as of the operation's start.
         fork_path: The sole branch's fork_path.
-        kind: The owning record's kind.
-        record_id: The owning record's id.
-        property_name: The tracked property name.
+        table_spec: The table's pre-drift TableSpec (record_kind set).
+        record_ids: Every row's `record_id`, in physical order.
+        checked: `{column: property}` for each column `_c6_checked_property`
+            keeps.
 
     Returns:
-        The series' latest value text, or None when no working `history` row
-        matches (fork_path, kind, record_id, property).
+        `{column: latest values}`, NULL for a row whose series has no
+        working `history` row; empty without a `history` table.
     """
-    if history_data is None or history_data.num_rows == 0:
-        return None
-    fork_paths = history_data.column("fork_path")
-    kinds = history_data.column("kind")
-    record_ids = history_data.column("record_id")
-    properties = history_data.column("property")
-    sim_times = history_data.column("sim_time")
-    values = history_data.column("value")
-    best: tuple[int, str] | None = None
-    for i in range(history_data.num_rows):
-        if not (
-            fork_paths[i].as_py() == fork_path
-            and kinds[i].as_py() == kind
-            and record_ids[i].as_py() == record_id
-            and properties[i].as_py() == property_name
-        ):
-            continue
-        candidate = (sim_times[i].as_py(), str(values[i].as_py()))
-        if best is None or candidate > best:
-            best = candidate
-    return best[1] if best is not None else None
+    history_working = state.tables.get("history")
+    kind = table_spec.record_kind
+    if history_working is None or not checked or kind is None:
+        return {}
+    latest = series_latest(
+        state.connection,
+        history_working.data,
+        fork_path,
+        pa.concat_tables(
+            record_series(kind, property_name, record_ids)
+            for property_name in checked.values()
+        ),
+    )
+    return {
+        column: latest_rows_by_record(latest, kind, property_name, record_ids).column(
+            "value"
+        )
+        for column, property_name in checked.items()
+    }
 
 
 def _retype_trips_c6(
-    column: str,
-    col_spec: "ColumnSpec",
-    table_spec: "TableSpec",
     target_type: str,
-    fork_path: str,
-    history_data: "pa.Table | None",
-    record_ids: "pa.ChunkedArray",
     cast_values: "pa.Array | pa.ChunkedArray",
+    latest_values: "pa.ChunkedArray",
 ) -> bool:
-    """Whether a retype of `column` to `target_type` breaks C6 for any row.
-
-    Gated first on `retype_to`'s round-trippability (never calls `to_csv_text`
-    on a non-round-trippable target — it would raise); only when that gate
-    passes does it compare each row's cast value against its series' latest
-    working `history.value`, for rows with a series at all.
+    """Whether a retype breaks C6 for any row: some row with a non-NULL cast
+    value and a working history series diverges from that series' latest
+    value under the new encoding.
 
     Args:
-        column: The retyped column's (pre-drift) name.
-        col_spec: The column's pre-drift ColumnSpec.
-        table_spec: The table's pre-drift TableSpec (for record_kind).
-        target_type: The DuckDB type literal `column` is cast to.
-        fork_path: The sole branch's fork_path.
-        history_data: The working `history` table's current Arrow, or None.
-        record_ids: Every row's `record_id`, in `cast_values`' row order.
-        cast_values: `column`'s cast values, in `data`'s row order; both
-            read one cell at a time, never as a Python list.
+        target_type: The DuckDB type literal the column is cast to
+            (round-trippable).
+        cast_values: The column's cast values, in physical row order.
+        latest_values: Each row's series' latest `history.value`, NULL when
+            it has none, in the same order; both read one cell at a time,
+            never as a Python list.
 
     Returns:
-        True iff `column` is history_tracked, `target_type` is
-        round-trippable, and at least one row with a working history series
-        diverges from that series' latest value under the new encoding.
+        True iff at least one row diverges.
     """
-    if not col_spec.history_tracked:
-        return False
-    if not is_round_trippable_type(target_type):
-        return False
-    if table_spec.record_kind is None:
-        return False
-    property_name = property_name_for_prop_column(column)
-    for record_id_cell, value_cell in zip(record_ids, cast_values):
+    for value_cell, latest_cell in zip(cast_values, latest_values):
         value = value_cell.as_py()
-        if value is None:
-            continue
-        record_id = record_id_cell.as_py()
-        assert isinstance(record_id, str)
-        latest = _latest_history_value(
-            history_data, fork_path, table_spec.record_kind, record_id, property_name
-        )
-        if latest is None:
+        latest = latest_cell.as_py()
+        if value is None or latest is None:
             continue
         if to_csv_text(value, target_type) != latest:
             return True
     return False
+
+
+def _renames_missing_genesis(
+    state: "CorruptState",
+    fork_path: str,
+    table_spec: "TableSpec",
+    rename_to: "Mapping[str, str]",
+) -> set["PairKey"]:
+    """The `(kind, new property)` pairs a rename leaves some record without
+    its genesis row for -- one `properties_missing_genesis` call.
+
+    Renaming a tracked, round-trippable records `prop__` column strands its
+    history under the old property name, so a record of the kind lacks its
+    genesis row for the new name unless `history` already carries one
+    (history is never renamed). Only a records table can fail: the genesis
+    check reads `records__<kind>`'s `created_sim_time`.
+
+    Args:
+        state: The working set, before the drift is folded in.
+        fork_path: The sole branch's fork_path.
+        table_spec: The table's pre-drift TableSpec.
+        rename_to: `{old column: new column}`.
+
+    Returns:
+        The pairs whose C13 genesis clause fails.
+    """
+    kind = table_spec.record_kind
+    if table_spec.category != "records" or kind is None:
+        return set()
+    columns_by_name = {col.name: col for col in table_spec.columns}
+    pairs = sorted(
+        (kind, property_name_for_prop_column(new_name))
+        for column, new_name in rename_to.items()
+        if columns_by_name[column].history_tracked is True
+        and is_round_trippable_type(columns_by_name[column].type)
+    )
+    if not pairs:
+        return set()
+    return pair_key_set(
+        properties_missing_genesis(
+            state.connection, state, fork_path, pair_table(pairs)
+        )
+    )
 
 
 class SchemaDriftCorrupter:
@@ -248,27 +289,33 @@ class SchemaDriftCorrupter:
         evolved_spec = _apply_drift_to_spec(spec, operation)
         _check_no_name_collisions(evolved_spec, table_name)
 
-        history_working = state.tables.get("history")
-        history_data = history_working.data if history_working is not None else None
         # DriftColumnsNonStructural confines retype_to to records prop__ / membership
         # elem__ columns, both of whose tables always carry record_id.
         record_ids = working_table.data.column("record_id")
 
         new_data = working_table.data
+        cast_arrays = {
+            column: _cast_column(state, new_data, column, retype_to[column], table_name)
+            for column in sorted(retype_to)
+        }
+        checked = {
+            column: property_name
+            for column in sorted(retype_to)
+            if (
+                property_name := _c6_checked_property(
+                    columns_by_name[column], spec, retype_to[column]
+                )
+            )
+            is not None
+        }
+        latest_values = _latest_values(state, fork_path, spec, record_ids, checked)
+        missing_genesis = _renames_missing_genesis(state, fork_path, spec, rename_to)
         defects: list[DefectRecord] = []
 
         for column in sorted(retype_to):
-            target_type = retype_to[column]
-            cast_array = _cast_column(state, new_data, column, target_type, table_name)
-            fires_c6 = _retype_trips_c6(
-                column,
-                columns_by_name[column],
-                spec,
-                target_type,
-                fork_path,
-                history_data,
-                record_ids,
-                cast_array,
+            cast_array = cast_arrays[column]
+            fires_c6 = column in latest_values and _retype_trips_c6(
+                retype_to[column], cast_array, latest_values[column]
             )
             impact: tuple["ImpactCode", ...] = (
                 ("C6",) if fires_c6 else ("beyond-c1-c12",)
@@ -294,19 +341,11 @@ class SchemaDriftCorrupter:
             # C13: renaming a tracked, round-trippable prop__ column strands its
             # history under the old property name, so every record of the kind
             # loses its genesis row for the new name (history is never renamed).
-            missing_genesis = (
-                col_spec.history_tracked is True
-                and is_round_trippable_type(col_spec.type)
-                and spec.record_kind is not None
-                and records_missing_genesis_for_property(
-                    history_data,
-                    working_table.data,
-                    fork_path,
-                    spec.record_kind,
-                    property_name_for_prop_column(rename_to[column]),
-                )
+            impact = with_c13(
+                base,
+                (spec.record_kind, property_name_for_prop_column(rename_to[column]))
+                in missing_genesis,
             )
-            impact = with_c13(base, missing_genesis)
             defects.append(
                 DefectRecord.model_validate(
                     {

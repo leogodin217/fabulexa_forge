@@ -16,11 +16,11 @@ import pyarrow as pa
 from fabulexa_forge._sql import render_typed_literal
 from fabulexa_forge.config.models import DangleReference
 from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.corrupters.mirrors import present_series_keys
 from fabulexa_forge.corrupters.operations._impact import (
     PooledCells,
     cell_locator,
     draw_eligible_units,
-    history_series_exists,
     is_membership_id_column,
     membership_partner_column,
     placement_populations,
@@ -45,8 +45,12 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.manifest import ImpactCode
+    from fabulexa_forge.corrupters.operations._impact import (
+        SeriesKey,
+        TablePopulation,
+    )
     from fabulexa_forge.corrupters.state import CorruptState
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 DANGLING_ID_PREFIX = "__dangling__"
 """Fixed sentinel prefix a dangled reference id is rewritten to."""
@@ -146,35 +150,41 @@ def _sentinel_ref_index(sentinel: str) -> int:
     return -(n + 1)
 
 
+def _tracked_series(
+    population: "TablePopulation", column: str, row_pos: int
+) -> "SeriesKey | None":
+    """A dangled cell's `(kind, property, record_id)` series when its column
+    is a history_tracked records `prop__` reference on a `record_kind`-bearing
+    table -- the only cells whose C6 verdict needs a `history` lookup; None
+    otherwise."""
+    table_spec = population.working_table.spec
+    col_spec = next(col for col in table_spec.columns if col.name == column)
+    if (
+        is_membership_id_column(column)
+        or not col_spec.history_tracked
+        or table_spec.record_kind is None
+    ):
+        return None
+    record_id = population.content.column("record_id")[row_pos].as_py()
+    assert isinstance(record_id, str)
+    return (table_spec.record_kind, property_name_for_prop_column(column), record_id)
+
+
 def _dangle_impact(
-    column: str,
-    col_spec: "ColumnSpec",
-    table_spec: "TableSpec",
-    fork_path: str,
-    record_id: str,
-    history_data: "pa.Table | None",
+    column: str, tracked_series_present: bool
 ) -> tuple["ImpactCode", ...]:
     """The impact rule for one dangled reference cell.
 
     A membership `member__<f>__id` always trips C10 (its referential check).
     A records `prop__` reference has no referential C-check of its own, but
     still trips C6 when it is history_tracked and the dangled row's
-    (kind, record_id, property) carries a working history series — the
-    sentinel never round-trips to that series' latest value.
+    (kind, record_id, property) carries a working history series
+    (`tracked_series_present`) -- the sentinel never round-trips to that
+    series' latest value.
     """
     if is_membership_id_column(column):
         return ("C10",)
-    if (
-        col_spec.history_tracked
-        and table_spec.record_kind is not None
-        and history_series_exists(
-            history_data,
-            fork_path,
-            table_spec.record_kind,
-            record_id,
-            property_name_for_prop_column(column),
-        )
-    ):
+    if tracked_series_present:
         return ("C6",)
     return ("beyond-c1-c12",)
 
@@ -232,8 +242,16 @@ class DangleReferenceCorrupter:
             for kind in {target_kind for _t, _r, _c, target_kind in drawn}
         }
 
-        history_working = state.tables.get("history")
-        history_data = history_working.data if history_working is not None else None
+        present = present_series_keys(
+            state,
+            fork_path,
+            (
+                key
+                for table_idx, row_pos, column, _kind in drawn
+                if (key := _tracked_series(populations[table_idx], column, row_pos))
+                is not None
+            ),
+        )
 
         written_by_table: list[dict[tuple[int, str], object]] = [
             {} for _ in populations
@@ -252,15 +270,8 @@ class DangleReferenceCorrupter:
                 written[(row_pos, sibling)] = _sentinel_ref_index(sentinel)
 
             row = row_dict(population.content, row_pos)
-            record_id = row["record_id"]
-            assert isinstance(record_id, str)
             impact = _dangle_impact(
-                column,
-                columns_by_name[column],
-                table_spec,
-                fork_path,
-                record_id,
-                history_data,
+                column, _tracked_series(population, column, row_pos) in present
             )
             row_category = row_category_for_table(table_spec)
             defects.append(

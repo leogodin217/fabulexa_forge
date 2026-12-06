@@ -9,13 +9,25 @@ from collections.abc import Sequence
 import pytest
 
 from fabulexa_forge.config.models import Amount, Correlated, MispointReference, Target
+from fabulexa_forge.corrupters.mirrors import (
+    round_trip_failures,
+    series_key_set,
+    series_table,
+)
+from fabulexa_forge.corrupters.operations._impact import (
+    PooledCells,
+    resolve_pooled_populations,
+)
 from fabulexa_forge.corrupters.operations.mispoint_reference import (
+    DonorUniverse,
     MispointReferenceCorrupter,
+    donor_at,
     donor_pool_size,
+    is_tracked_reference,
     load_donor_universe,
     mispoint_impact,
-    resolve_donor_pool,
     resolve_reference_write_anchor,
+    tracked_reference_anchors,
 )
 from fabulexa_forge.corrupters.state import CorruptState
 from fabulexa_forge.errors import CorruptError
@@ -185,6 +197,14 @@ def _apply(
     )
 
 
+def _pool(
+    universe: DonorUniverse, current_id: str, bound: int | None
+) -> tuple[str, ...]:
+    """A cell's whole sorted donor pool, read through `donor_at`."""
+    size = donor_pool_size(universe, current_id, bound)
+    return tuple(donor_at(universe, current_id, bound, k) for k in range(size))
+
+
 # ---------------------------------------------------------------------------
 # Donor pool
 # ---------------------------------------------------------------------------
@@ -192,21 +212,13 @@ def _apply(
 
 def test_donor_pool_lexicographically_sorted() -> None:
     state = CorruptState(tables={"records__doctor": _doctors(["d3", "d1", "d2"])})
-    pool = tuple(
-        resolve_donor_pool(
-            state, load_donor_universe(state, _FORK_PATH, "doctor", False), "d1", None
-        ).to_pylist()
-    )
+    pool = _pool(load_donor_universe(state, _FORK_PATH, "doctor", False), "d1", None)
     assert pool == ("d2", "d3")
 
 
 def test_donor_pool_excludes_current_stored_id() -> None:
     state = CorruptState(tables={"records__doctor": _doctors(["d1", "d2"])})
-    pool = tuple(
-        resolve_donor_pool(
-            state, load_donor_universe(state, _FORK_PATH, "doctor", False), "d1", None
-        ).to_pylist()
-    )
+    pool = _pool(load_donor_universe(state, _FORK_PATH, "doctor", False), "d1", None)
     assert pool == ("d2",)
 
 
@@ -215,13 +227,8 @@ def test_donor_pool_sentinel_id_trivially_excluded_when_current() -> None:
     trivially excluded from the pool -- only because it *is* current_id."""
     sentinel = "__dangling__0"
     state = CorruptState(tables={"records__doctor": _doctors(["d1", "d2", sentinel])})
-    pool = tuple(
-        resolve_donor_pool(
-            state,
-            load_donor_universe(state, _FORK_PATH, "doctor", False),
-            sentinel,
-            None,
-        ).to_pylist()
+    pool = _pool(
+        load_donor_universe(state, _FORK_PATH, "doctor", False), sentinel, None
     )
     assert pool == ("d1", "d2")
 
@@ -229,11 +236,7 @@ def test_donor_pool_sentinel_id_trivially_excluded_when_current() -> None:
 def test_donor_pool_sentinel_id_is_a_legitimate_donor_otherwise() -> None:
     sentinel = "__dangling__0"
     state = CorruptState(tables={"records__doctor": _doctors(["d1", "d2", sentinel])})
-    pool = tuple(
-        resolve_donor_pool(
-            state, load_donor_universe(state, _FORK_PATH, "doctor", False), "d1", None
-        ).to_pylist()
-    )
+    pool = _pool(load_donor_universe(state, _FORK_PATH, "doctor", False), "d1", None)
     assert sentinel in pool
 
 
@@ -258,11 +261,7 @@ def test_constrained_donor_pool_excludes_donor_created_at_or_before_anchor() -> 
             )
         }
     )
-    pool = tuple(
-        resolve_donor_pool(
-            state, load_donor_universe(state, _FORK_PATH, "doctor", True), "d1", 10
-        ).to_pylist()
-    )
+    pool = _pool(load_donor_universe(state, _FORK_PATH, "doctor", True), "d1", 10)
     assert pool == ("d3",)
 
 
@@ -276,11 +275,7 @@ def test_constrained_donor_pool_creation_time_is_minimum_among_duplicate_rows() 
             )
         }
     )
-    pool = tuple(
-        resolve_donor_pool(
-            state, load_donor_universe(state, _FORK_PATH, "doctor", True), "d1", 10
-        ).to_pylist()
-    )
+    pool = _pool(load_donor_universe(state, _FORK_PATH, "doctor", True), "d1", 10)
     assert pool == ("d3",)
 
 
@@ -288,36 +283,36 @@ def test_constrained_donor_pool_empty_when_no_donor_created_late_enough() -> Non
     state = CorruptState(
         tables={"records__doctor": _doctors_with_created([("d1", 0), ("d2", 5)])}
     )
-    pool = tuple(
-        resolve_donor_pool(
-            state, load_donor_universe(state, _FORK_PATH, "doctor", True), "d1", 100
-        ).to_pylist()
-    )
+    pool = _pool(load_donor_universe(state, _FORK_PATH, "doctor", True), "d1", 100)
     assert pool == ()
 
 
 @pytest.mark.parametrize("current_id", ["d1", "d2", "d4", "absent"])
 @pytest.mark.parametrize("bound", [None, -1, 0, 5, 10, 11, 12, 100])
-def test_donor_pool_size_equals_the_resolved_pool_length(
+def test_donor_pool_size_and_donors_equal_the_filtered_universe(
     current_id: str, bound: int | None
 ) -> None:
-    """`donor_pool_size` sizes the pool by binary search exactly as
-    `resolve_donor_pool` builds it, current id present or absent."""
+    """`donor_pool_size` and `donor_at` read the pool as the sorted universe
+    ids, `current_id` excluded, created strictly after `bound` (each id's
+    minimum `created_sim_time`), current id present or absent."""
     # Arrange
-    state = CorruptState(
-        tables={
-            "records__doctor": _doctors_with_created(
-                [("d3", 11), ("d1", 0), ("d2", 10), ("d2", 12), ("d4", 11)]
-            )
-        }
-    )
+    entries = [("d3", 11), ("d1", 0), ("d2", 10), ("d2", 12), ("d4", 11)]
+    state = CorruptState(tables={"records__doctor": _doctors_with_created(entries)})
     universe = load_donor_universe(state, _FORK_PATH, "doctor", bound is not None)
+    created: dict[str, int] = {}
+    for record_id, sim_time in entries:
+        created[record_id] = min(sim_time, created.get(record_id, sim_time))
+    expected = tuple(
+        record_id
+        for record_id in sorted(created)
+        if record_id != current_id and (bound is None or created[record_id] > bound)
+    )
 
     # Act
-    size = donor_pool_size(universe, current_id, bound)
+    pool = _pool(universe, current_id, bound)
 
     # Assert
-    assert size == len(resolve_donor_pool(state, universe, current_id, bound))
+    assert pool == expected
 
 
 # ---------------------------------------------------------------------------
@@ -325,16 +320,28 @@ def test_donor_pool_size_equals_the_resolved_pool_length(
 # ---------------------------------------------------------------------------
 
 
+def _write_anchor(
+    state: CorruptState, table: object, column: object, row: dict[str, object]
+) -> int:
+    """`resolve_reference_write_anchor` for one cell of `records__patient`'s
+    first population row, its tracked anchor read as the operation reads it
+    (`tracked_reference_anchors` over the pooled column)."""
+    tracked_anchor = None
+    if is_tracked_reference(table, column):
+        populations = resolve_pooled_populations(
+            state, ["records__patient"], _FORK_PATH, None
+        )
+        pool = PooledCells(tuple(populations), ((column.name,),))
+        anchors = tracked_reference_anchors(state, pool, _FORK_PATH, _SLICE_AT)
+        tracked_anchor = anchors[(0, column.name)][0].as_py()
+    return resolve_reference_write_anchor(column, row, tracked_anchor)
+
+
 def test_write_anchor_membership_id_uses_joined_sim_time() -> None:
     state = CorruptState(tables={})
     row = _membership_row("p1", id_="d1", joined_sim_time=42)
-    anchor = resolve_reference_write_anchor(
-        state,
-        _FORK_PATH,
-        _SLICE_AT,
-        _membership_spec(),
-        column_spec("member__doctor__id", "VARCHAR"),
-        row,
+    anchor = _write_anchor(
+        state, _membership_spec(), column_spec("member__doctor__id", "VARCHAR"), row
     )
     assert anchor == 42
 
@@ -365,13 +372,8 @@ def test_write_anchor_tracked_reference_uses_c6_anchor_sim_time() -> None:
         "prop__doctor_id": "d2",
         "prop__untracked_doctor_id": "d1",
     }
-    anchor = resolve_reference_write_anchor(
-        state,
-        _FORK_PATH,
-        _SLICE_AT,
-        _patient_spec(),
-        columns_by_name["prop__doctor_id"],
-        row,
+    anchor = _write_anchor(
+        state, _patient_spec(), columns_by_name["prop__doctor_id"], row
     )
     assert anchor == 10
 
@@ -387,13 +389,8 @@ def test_write_anchor_untracked_reference_uses_last_mutation_sim_time() -> None:
         "prop__doctor_id": "d1",
         "prop__untracked_doctor_id": "d2",
     }
-    anchor = resolve_reference_write_anchor(
-        state,
-        _FORK_PATH,
-        _SLICE_AT,
-        _patient_spec(),
-        columns_by_name["prop__untracked_doctor_id"],
-        row,
+    anchor = _write_anchor(
+        state, _patient_spec(), columns_by_name["prop__untracked_doctor_id"], row
     )
     assert anchor == 33
 
@@ -411,13 +408,8 @@ def test_write_anchor_tracked_reference_empty_c6_view_falls_back_to_last_mutatio
         "prop__doctor_id": "d2",
         "prop__untracked_doctor_id": "d1",
     }
-    anchor = resolve_reference_write_anchor(
-        state,
-        _FORK_PATH,
-        _SLICE_AT,
-        _patient_spec(),
-        columns_by_name["prop__doctor_id"],
-        row,
+    anchor = _write_anchor(
+        state, _patient_spec(), columns_by_name["prop__doctor_id"], row
     )
     assert anchor == 7
 
@@ -457,41 +449,27 @@ def test_write_anchor_reads_the_latest_pre_slice_working_history_row() -> None:
         "prop__doctor_id": "d2",
         "prop__untracked_doctor_id": "d1",
     }
-    anchor = resolve_reference_write_anchor(
-        state,
-        _FORK_PATH,
-        _SLICE_AT,
-        _patient_spec(),
-        columns_by_name["prop__doctor_id"],
-        row,
+    anchor = _write_anchor(
+        state, _patient_spec(), columns_by_name["prop__doctor_id"], row
     )
     assert anchor == 25
 
 
 def test_write_anchor_tracked_reference_missing_history_raises_corrupt_error() -> None:
+    """A constrained run over a tracked reference with no working `history`
+    table raises while resolving the cell's write anchor."""
     state = _patient_state("d2", history_rows=None)
-    columns_by_name = {col.name: col for col in _patient_spec().columns}
-    row = {
-        "fork_path": _FORK_PATH,
-        "record_id": "p1",
-        "last_mutation_sim_time": 7,
-        "prop__name": "Alice",
-        "prop__doctor_id": "d2",
-        "prop__untracked_doctor_id": "d1",
-    }
-    with pytest.raises(CorruptError, match="history"):
-        resolve_reference_write_anchor(
-            state,
-            _FORK_PATH,
-            _SLICE_AT,
-            _patient_spec(),
-            columns_by_name["prop__doctor_id"],
-            row,
-        )
+    op = MispointReference(
+        kind="mispoint_reference",
+        target=Target(table="records__patient", columns=["prop__doctor_id"]),
+        amount=Amount(count=1),
+        constraint="created_after_reference",
+    )
+    with pytest.raises(CorruptError, match="working set carries no 'history' table"):
+        _HANDLER.apply(state, op, "rule#0", random.Random(1), _FORK_PATH, _sidecar())
 
 
 def test_write_anchor_missing_lifecycle_column_raises_corrupt_error() -> None:
-    state = _patient_state("d2", history_rows=None)
     columns_by_name = {col.name: col for col in _patient_spec().columns}
     row = {
         "fork_path": _FORK_PATH,
@@ -503,17 +481,11 @@ def test_write_anchor_missing_lifecycle_column_raises_corrupt_error() -> None:
     }
     with pytest.raises(CorruptError, match="last_mutation_sim_time"):
         resolve_reference_write_anchor(
-            state,
-            _FORK_PATH,
-            _SLICE_AT,
-            _patient_spec(),
-            columns_by_name["prop__untracked_doctor_id"],
-            row,
+            columns_by_name["prop__untracked_doctor_id"], row, None
         )
 
 
 def test_write_anchor_membership_missing_joined_sim_time_raises_corrupt_error() -> None:
-    state = CorruptState(tables={})
     row = {
         "fork_path": _FORK_PATH,
         "record_id": "p1",
@@ -523,12 +495,7 @@ def test_write_anchor_membership_missing_joined_sim_time_raises_corrupt_error() 
     }
     with pytest.raises(CorruptError, match="joined_sim_time"):
         resolve_reference_write_anchor(
-            state,
-            _FORK_PATH,
-            _SLICE_AT,
-            _membership_spec(),
-            column_spec("member__doctor__id", "VARCHAR"),
-            row,
+            column_spec("member__doctor__id", "VARCHAR"), row, None
         )
 
 
@@ -830,18 +797,32 @@ def _patient_state(
     return CorruptState(tables=tables)
 
 
+def _impact(
+    state: CorruptState, column: str, col_spec: object, table: object
+) -> tuple[str, ...]:
+    """`mispoint_impact` for `p1`'s cell, its post-write round-trip verdict
+    read as the operation reads it (`round_trip_failures`, tracked cells
+    only)."""
+    fails = False
+    if is_tracked_reference(table, col_spec):
+        key = ("patient", column.removeprefix("prop__"), "p1")
+        fails = key in series_key_set(
+            round_trip_failures(
+                state.connection, state, _FORK_PATH, _SLICE_AT, series_table([key])
+            )
+        )
+    return mispoint_impact(column, col_spec, table, fails)
+
+
 def test_membership_id_declares_beyond_c1_c12() -> None:
     """The membership path never reads `history` and cannot raise -- an
     empty state (no tables at all) proves it."""
     state = CorruptState(tables={})
-    impact = mispoint_impact(
+    impact = _impact(
         state,
         "member__doctor__id",
         column_spec("member__doctor__id", "VARCHAR"),
         _membership_spec(),
-        _FORK_PATH,
-        _SLICE_AT,
-        "p1",
     )
     assert impact == ("beyond-c1-c12",)
 
@@ -863,14 +844,11 @@ def test_tracked_prop_reference_post_write_round_trip_fails_declares_c6() -> Non
         ],
     )
     columns_by_name = {col.name: col for col in _patient_spec().columns}
-    impact = mispoint_impact(
+    impact = _impact(
         state,
         "prop__doctor_id",
         columns_by_name["prop__doctor_id"],
         _patient_spec(),
-        _FORK_PATH,
-        _SLICE_AT,
-        "p1",
     )
     assert impact == ("C6",)
 
@@ -892,14 +870,11 @@ def test_donor_equal_to_anchor_declares_beyond_c1_c12_heal_case() -> None:
         ],
     )
     columns_by_name = {col.name: col for col in _patient_spec().columns}
-    impact = mispoint_impact(
+    impact = _impact(
         state,
         "prop__doctor_id",
         columns_by_name["prop__doctor_id"],
         _patient_spec(),
-        _FORK_PATH,
-        _SLICE_AT,
-        "p1",
     )
     assert impact == ("beyond-c1-c12",)
 
@@ -909,14 +884,11 @@ def test_untracked_prop_reference_declares_beyond_c1_c12() -> None:
     `history` table in the state proves it."""
     state = _patient_state("d2", history_rows=None)
     columns_by_name = {col.name: col for col in _patient_spec().columns}
-    impact = mispoint_impact(
+    impact = _impact(
         state,
         "prop__untracked_doctor_id",
         columns_by_name["prop__untracked_doctor_id"],
         _patient_spec(),
-        _FORK_PATH,
-        _SLICE_AT,
-        "p1",
     )
     assert impact == ("beyond-c1-c12",)
 
@@ -925,14 +897,11 @@ def test_tracked_prop_reference_missing_history_table_raises_corrupt_error() -> 
     state = _patient_state("d2", history_rows=None)
     columns_by_name = {col.name: col for col in _patient_spec().columns}
     with pytest.raises(CorruptError, match="history"):
-        mispoint_impact(
+        _impact(
             state,
             "prop__doctor_id",
             columns_by_name["prop__doctor_id"],
             _patient_spec(),
-            _FORK_PATH,
-            _SLICE_AT,
-            "p1",
         )
 
 

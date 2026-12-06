@@ -28,6 +28,14 @@ import pyarrow as pa
 from fabulexa_forge._sql import render_typed_literal
 from fabulexa_forge.config.models import MispointReference
 from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.corrupters.mirrors import (
+    latest_rows_by_record,
+    record_series,
+    round_trip_failures,
+    series_anchors,
+    series_key_set,
+    series_table,
+)
 from fabulexa_forge.corrupters.operations._impact import (
     PooledCells,
     branch_slice_at,
@@ -38,11 +46,10 @@ from fabulexa_forge.corrupters.operations._impact import (
     placement_populations,
     property_name_for_prop_column,
     records_reference_sibling,
-    resolve_c6_anchor,
     resolve_pooled_populations,
     row_category_for_table,
     row_dict,
-    series_round_trip_fails,
+    with_ordinal_column,
     write_back_written_cells,
 )
 from fabulexa_forge.corrupters.selection import (
@@ -56,10 +63,14 @@ from fabulexa_forge.errors import CorruptError
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Iterator
+    from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.manifest import ImpactCode
+    from fabulexa_forge.corrupters.operations._impact import (
+        SeriesKey,
+        TablePopulation,
+    )
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
@@ -168,10 +179,8 @@ def load_donor_universe(
     )
 
 
-def _universe_position(universe: DonorUniverse, record_id: str) -> int | None:
-    """`record_id`'s position in the universe's ascending ids, or None when
-    absent."""
-    ids = universe.donors.column("id")
+def _position_among(ids: "pa.Array | pa.ChunkedArray", record_id: str) -> int | None:
+    """`record_id`'s position in the ascending `ids`, or None when absent."""
     position = bisect_left(ids, record_id, key=_AS_PY)
     if position < len(ids) and ids[position].as_py() == record_id:
         return position
@@ -182,7 +191,7 @@ def donor_pool_size(
     universe: DonorUniverse, current_id: str, minimum_created_sim_time: int | None
 ) -> int:
     """The size of one reference cell's donor pool, by binary search over the
-    universe -- `len(resolve_donor_pool(...))` without building the pool.
+    universe, without building the pool (`donor_at` indexes it).
 
     Args:
         universe: The cell's target kind's donor universe.
@@ -194,7 +203,7 @@ def donor_pool_size(
     Returns:
         The number of donors the cell's pool holds.
     """
-    position = _universe_position(universe, current_id)
+    position = _position_among(universe.donors.column("id"), current_id)
     if minimum_created_sim_time is None:
         donor_count: int = universe.donors.num_rows
         return donor_count - (position is not None)
@@ -211,82 +220,108 @@ def donor_pool_size(
     return created_after - current_counted
 
 
-def resolve_donor_pool(
-    state: "CorruptState",
+def donor_at(
     universe: DonorUniverse,
     current_id: str,
     minimum_created_sim_time: int | None,
-) -> pa.Array:
-    """The sorted donor pool for one reference cell.
+    ordinal: int,
+) -> str:
+    """The donor at `ordinal` in one reference cell's sorted donor pool.
 
-    The universe's ids, excluding `current_id`, optionally restricted to
-    donors whose creation time is strictly greater than
-    `minimum_created_sim_time`. Lexicographically ascending -- the seeded
-    donor draw indexes this order.
+    The pool is the universe's ids, excluding `current_id`, optionally
+    restricted to donors whose creation time is strictly greater than
+    `minimum_created_sim_time`; lexicographically ascending -- the seeded
+    donor draw indexes this order. Resolved in Arrow, no statement: the
+    unconstrained pool is the universe itself, the constrained one a filter
+    of it; `current_id` is skipped by position.
 
     Args:
-        state: The run's working set, whose connection runs the filter.
         universe: The cell's target kind's donor universe.
         current_id: The cell's current stored id (excluded from the pool).
         minimum_created_sim_time: None for the unconstrained mode; otherwise
             the cell's write anchor -- an exclusive lower bound on donor
             creation time.
+        ordinal: The donor's 0-based position in the pool, below
+            `donor_pool_size(universe, current_id, minimum_created_sim_time)`.
 
     Returns:
-        The sorted donor ids, as an Arrow array; empty when no donor
-        qualifies (the cell is then population-filtered, never an error).
+        The donor id.
     """
-    predicate = f'"id" <> {render_typed_literal(current_id, universe.id_type)}'
+    ids = universe.donors.column("id")
     if minimum_created_sim_time is not None:
-        predicate += f' AND "created" > {minimum_created_sim_time:d}'
-    with state.register_relation(universe.donors) as relation:
-        sql = (
-            f'SELECT "id" FROM {relation} WHERE {predicate}'
-            f' ORDER BY "{_DONOR_POSITION_COLUMN}"'
-        )
-        pool = state.connection.execute(sql).fetch_arrow_table()
-    return pool.column("id").combine_chunks()
+        created = universe.donors.column("created").to_numpy()
+        ids = ids.filter(pa.array(created > minimum_created_sim_time))
+    position = _position_among(ids, current_id)
+    if position is not None and ordinal >= position:
+        ordinal += 1
+    donor = ids[ordinal].as_py()
+    assert isinstance(donor, str)
+    return donor
 
 
-def donor_record_index(state: "CorruptState", kind: str, donor_id: str) -> int:
-    """The donor's `record_index`, read from the same operation-start working
+def donor_record_indices(
+    state: "CorruptState", kind: str, donor_ids: "Collection[str]"
+) -> dict[str, int]:
+    """Each donor's `record_index`, read from the same operation-start working
     state `load_donor_universe` read the donors from -- the sibling
-    `ref_index__` cell's co-point value.
+    `ref_index__` cell's co-point value. One statement: each donor's first
+    `records__<kind>` row in physical order.
 
     Args:
         state: The shared working set; no table this operation writes has
             been written back yet, so this read sees the operation-start
             state regardless of self-reference.
-        kind: The donor's records kind.
-        donor_id: The donor's `record_id`, as drawn from the donor pool.
+        kind: The donors' records kind.
+        donor_ids: The donors' `record_id`s, as drawn from donor pools.
 
     Returns:
-        The donor row's `record_index`.
+        `{donor_id: record_index}` for every donor of `donor_ids`.
 
     Raises:
         CorruptError: `records__<kind>` is absent from the working set, or
-            carries no row for `donor_id` -- an engine-invariant breach (the
+            carries no row for some donor -- an engine-invariant breach (each
             donor was drawn from this same table), not a config error.
     """
     working = state.tables.get(f"records__{kind}")
     if working is None:
         raise CorruptError(
-            f"donor_record_index: working set carries no records__{kind} table"
+            f"donor_record_indices: working set carries no records__{kind} table"
         )
-    data = working.data
-    record_ids = data.column("record_id")
-    record_indices = data.column("record_index")
-    for i in range(data.num_rows):
-        if record_ids[i].as_py() == donor_id:
-            value = record_indices[i].as_py()
-            assert isinstance(value, int)
-            return value
-    raise CorruptError(
-        f"donor_record_index: no row for donor {donor_id!r} in records__{kind}"
-    )
+    tagged = with_ordinal_column(working.data, _DONOR_POSITION_COLUMN)
+    ids = pa.table({"id": pa.array(sorted(donor_ids), type=pa.string())})
+    with (
+        state.register_relation(tagged) as relation,
+        state.register_relation(ids) as ids_relation,
+    ):
+        sql = (
+            f'SELECT "record_id", arg_min("record_index", "{_DONOR_POSITION_COLUMN}")'
+            f' FROM {relation} WHERE "record_id" IN (SELECT "id" FROM {ids_relation})'
+            ' GROUP BY "record_id"'
+        )
+        indices: dict[str, int] = dict(state.connection.execute(sql).fetchall())
+    missing = sorted(set(donor_ids) - indices.keys())
+    if missing:
+        raise CorruptError(
+            f"donor_record_indices: no row for donor(s) {missing!r} in records__{kind}"
+        )
+    return indices
 
 
-def _row_sim_time(row: dict[str, object], key: str) -> int:
+_LIFECYCLE_COLUMNS = ("joined_sim_time", "last_mutation_sim_time")
+"""The contract-pinned lifecycle columns a write anchor falls back to."""
+
+
+def _lifecycle_cells(content: pa.Table, row_pos: int) -> dict[str, object]:
+    """One population row's `_LIFECYCLE_COLUMNS` cells, those its table
+    carries -- all `resolve_reference_write_anchor` reads of the row."""
+    return {
+        name: content.column(name)[row_pos].as_py()
+        for name in _LIFECYCLE_COLUMNS
+        if name in content.schema.names
+    }
+
+
+def _row_sim_time(row: "Mapping[str, object]", key: str) -> int:
     """A contract-pinned lifecycle `sim_time` column's value from `row`.
 
     Args:
@@ -312,117 +347,156 @@ def _row_sim_time(row: dict[str, object], key: str) -> int:
     return value
 
 
-def resolve_reference_write_anchor(
-    state: "CorruptState",
-    fork_path: str,
-    slice_at: int,
-    table_spec: "TableSpec",
-    column_spec: "ColumnSpec",
-    row: dict[str, object],
-) -> int:
-    """An upper bound on the sim_time at which this reference cell was written.
+def is_tracked_reference(table_spec: "TableSpec", column_spec: "ColumnSpec") -> bool:
+    """Whether a reference column's cells have a `history` series: a records
+    `prop__` reference, `history_tracked`, on a `record_kind`-bearing table
+    -- never a membership `member__<f>__id`."""
+    return (
+        not is_membership_id_column(column_spec.name)
+        and table_spec.record_kind is not None
+        and bool(column_spec.history_tracked)
+    )
 
-    Membership id column: the row's `joined_sim_time`. Records `prop__`
-    reference on a `record_kind`-bearing table, `history_tracked`, with a
-    resolvable C6 anchor in the working history (`resolve_c6_anchor`
-    non-None): that anchor's sim_time -- the exact write time of the current
-    value. Any other records reference (untracked, no `record_kind`, no
-    series, or empty C6 view): the row's `last_mutation_sim_time` -- no
-    property write postdates it, so the point-in-time label stays sound.
+
+def _pooled_column_specs(pool: PooledCells) -> "Iterator[tuple[int, ColumnSpec]]":
+    """Each pooled `(table_index, column spec)`, canonical pool order."""
+    for table_idx, (population, columns) in enumerate(
+        zip(pool.populations, pool.columns)
+    ):
+        specs = {col.name: col for col in population.working_table.spec.columns}
+        for column in columns:
+            yield table_idx, specs[column]
+
+
+def tracked_reference_anchors(
+    state: "CorruptState", pool: PooledCells, fork_path: str, slice_at: int
+) -> dict[tuple[int, str], pa.Array]:
+    """The C6 anchor sim_time of every pooled tracked reference cell's series,
+    as of the operation's start -- one `series_anchors` call for the whole
+    pool, never one scan per cell.
 
     Args:
         state: The shared working set, as of the operation's start.
+        pool: The operation's pooled reference cells.
         fork_path: The sole branch's fork_path.
         slice_at: The sole branch's slice_at (sidecar-sourced).
-        table_spec: The referencing table's current working spec.
+
+    Returns:
+        For each pooled `(table_index, column)` that `is_tracked_reference`
+        and has rows, the anchor sim_times aligned to the population's rows
+        (NULL for a row whose series has no row at or before slice_at). Empty
+        when the working set carries no `history` table.
+    """
+    history_working = state.tables.get("history")
+    if history_working is None:
+        return {}
+    tracked: list[tuple[int, str, str, str]] = []
+    for table_idx, col_spec in _pooled_column_specs(pool):
+        population = pool.populations[table_idx]
+        kind = population.working_table.spec.record_kind
+        if (
+            is_tracked_reference(population.working_table.spec, col_spec)
+            and population.content.num_rows > 0
+        ):
+            assert kind is not None
+            tracked.append(
+                (
+                    table_idx,
+                    col_spec.name,
+                    kind,
+                    property_name_for_prop_column(col_spec.name),
+                )
+            )
+    if not tracked:
+        return {}
+    record_ids = {
+        table_idx: pool.populations[table_idx].content.column("record_id")
+        for table_idx, _column, _kind, _property in tracked
+    }
+    anchors = series_anchors(
+        state.connection,
+        history_working.data,
+        fork_path,
+        slice_at,
+        pa.concat_tables(
+            record_series(kind, property_name, record_ids[table_idx])
+            for table_idx, _column, kind, property_name in tracked
+        ),
+    )
+    return {
+        (table_idx, column): latest_rows_by_record(
+            anchors, kind, property_name, record_ids[table_idx]
+        )
+        .column("sim_time")
+        .combine_chunks()
+        for table_idx, column, kind, property_name in tracked
+    }
+
+
+def resolve_reference_write_anchor(
+    column_spec: "ColumnSpec", row: "Mapping[str, object]", tracked_anchor: int | None
+) -> int:
+    """An upper bound on the sim_time at which this reference cell was written.
+
+    Membership id column: the row's `joined_sim_time`. A tracked records
+    reference (`is_tracked_reference`) whose series has a C6 anchor
+    (`tracked_anchor`, from `tracked_reference_anchors`): that anchor's
+    sim_time -- the exact write time of the current value. Any other records
+    reference (untracked, no `record_kind`, or empty C6 view): the row's
+    `last_mutation_sim_time` -- no property write postdates it, so the
+    point-in-time label stays sound.
+
+    Args:
         column_spec: The reference column's current ColumnSpec.
-        row: The referencing row (canonical population content).
+        row: The referencing row's cells (canonical population content), at
+            minimum its lifecycle columns.
+        tracked_anchor: The cell's series' C6 anchor sim_time, or None when
+            the cell is not a tracked reference or its C6 view is empty.
 
     Returns:
         The write anchor in sim_time ns.
 
     Raises:
-        CorruptError: The tracked-reference path -- the only path that reads
-            `history` -- finds the working history table absent from the
-            state, or a contract-pinned lifecycle column is missing from
-            `row` -- engine-invariant breaches, not config errors. The
-            membership and `last_mutation_sim_time` fallback paths never
-            read `history` and cannot raise the first.
+        CorruptError: A contract-pinned lifecycle column is missing from
+            `row` -- an engine-invariant breach, not a config error.
     """
     if is_membership_id_column(column_spec.name):
         return _row_sim_time(row, "joined_sim_time")
-
-    if table_spec.record_kind is not None and column_spec.history_tracked:
-        history_working = state.tables.get("history")
-        if history_working is None:
-            raise CorruptError(
-                "resolve_reference_write_anchor: working set carries no 'history' table"
-            )
-        record_id = row["record_id"]
-        assert isinstance(record_id, str)
-        anchor = resolve_c6_anchor(
-            history_working.data,
-            fork_path,
-            slice_at,
-            table_spec.record_kind,
-            property_name_for_prop_column(column_spec.name),
-            record_id,
-        )
-        if anchor is not None:
-            return anchor[0]
-
+    if tracked_anchor is not None:
+        return tracked_anchor
     return _row_sim_time(row, "last_mutation_sim_time")
 
 
 def mispoint_impact(
-    state: "CorruptState",
     column: str,
     col_spec: "ColumnSpec",
     table_spec: "TableSpec",
-    fork_path: str,
-    slice_at: int,
-    record_id: str,
+    round_trip_fails: bool,
 ) -> tuple["ImpactCode", ...]:
     """The impact rule for one mis-pointed reference cell.
 
     A membership `member__<f>__id` declares ("beyond-c1-c12",) -- the donor
     resolves by construction. A records `prop__` reference declares ("C6",)
-    iff the column is history_tracked, the table has a record_kind, and
-    `series_round_trip_fails` holds on the post-write state (the
+    iff the column is history_tracked, the table has a record_kind, and its
+    series' C6 round-trip fails on the post-write state (the
     actual-divergence stance); ("beyond-c1-c12",) otherwise.
 
     Args:
-        state: The shared working set, after this operation's write-back.
         column: The reference column's current name.
         col_spec: The column's current ColumnSpec.
         table_spec: The referencing table's current working spec.
-        fork_path: The sole branch's fork_path.
-        slice_at: The sole branch's slice_at (sidecar-sourced).
-        record_id: The referencing row's record_id.
+        round_trip_fails: Whether the cell's series fails C6's round-trip on
+            the post-write state (`round_trip_failures`).
 
     Returns:
         The normalized impact tuple -- ("C6",) or ("beyond-c1-c12",).
-
-    Raises:
-        CorruptError: The records tracked path consults
-            `series_round_trip_fails` and the working history table is
-            absent from the state -- an engine-invariant breach, not a
-            config error. The membership path never reads `history` and
-            cannot raise.
     """
     if is_membership_id_column(column):
         return ("beyond-c1-c12",)
     if (
         col_spec.history_tracked
         and table_spec.record_kind is not None
-        and series_round_trip_fails(
-            state,
-            fork_path,
-            slice_at,
-            table_spec.record_kind,
-            property_name_for_prop_column(column),
-            record_id,
-        )
+        and round_trip_fails
     ):
         return ("C6",)
     return ("beyond-c1-c12",)
@@ -445,8 +519,7 @@ def _eligible_cells(
     pool: PooledCells,
     universes: dict[str, DonorUniverse],
     fork_path: str,
-    slice_at: int,
-    constrained: bool,
+    anchors: "Mapping[tuple[int, str], pa.Array] | None",
 ) -> "Iterator[_EligibleCell]":
     """The pool's eligible cell units in canonical table -> row -> column
     order (§ Selection is faithful).
@@ -456,6 +529,14 @@ def _eligible_cells(
     cell's donor pool non-empty -- sized by `donor_pool_size` against the
     kind's universe, loaded once per kind into `universes` and never built
     per cell.
+
+    `anchors` is `tracked_reference_anchors`' answer in the constrained mode
+    (each cell's write anchor bounds its donors), None in the unconstrained.
+
+    Raises:
+        CorruptError: A constrained tracked reference cell is eligible but
+            the working set carries no `history` table -- an engine-invariant
+            breach, not a config error.
     """
     for unit in range(len(pool)):
         table_idx, row_pos, column = pool.locate(unit)
@@ -472,18 +553,20 @@ def _eligible_cells(
         if f"records__{target_kind}" not in state.tables:
             continue
         minimum_created_sim_time: int | None = None
-        if constrained:
+        if anchors is not None:
+            tracked_anchor: int | None = None
+            if is_tracked_reference(population.working_table.spec, col_spec):
+                if (table_idx, column) not in anchors:
+                    raise CorruptError(
+                        "mispoint_reference: working set carries no 'history' table"
+                    )
+                tracked_anchor = anchors[(table_idx, column)][row_pos].as_py()
             minimum_created_sim_time = resolve_reference_write_anchor(
-                state,
-                fork_path,
-                slice_at,
-                population.working_table.spec,
-                col_spec,
-                row_dict(population.content, row_pos),
+                col_spec, _lifecycle_cells(population.content, row_pos), tracked_anchor
             )
         if target_kind not in universes:
             universes[target_kind] = load_donor_universe(
-                state, fork_path, target_kind, constrained
+                state, fork_path, target_kind, anchors is not None
             )
         universe = universes[target_kind]
         if donor_pool_size(universe, current_id, minimum_created_sim_time) == 0:
@@ -499,13 +582,134 @@ def _eligible_cells(
 
 
 class _Mispoint(NamedTuple):
-    """One performed cell rewrite: which resolved table, its column, its
-    pre-write row content (for the locator/record_id), and its drawn donor."""
+    """One drawn cell rewrite: its pool position, its target kind and its
+    drawn donor."""
 
     table_idx: int
+    row_pos: int
     column: str
-    row: dict[str, object]
+    target_kind: str
     donor: str
+
+
+def _draw_donors(
+    drawn: "Iterable[_EligibleCell]",
+    universes: "Mapping[str, DonorUniverse]",
+    rng: "random.Random",
+) -> list[_Mispoint]:
+    """Slot (3): one donor draw per selected unit, ascending selected-unit
+    order, indexing the unit's sorted donor pool (sized by
+    `donor_pool_size`, read by `donor_at`)."""
+    mispoints: list[_Mispoint] = []
+    for cell in drawn:
+        universe = universes[cell.target_kind]
+        size = donor_pool_size(universe, cell.current_id, cell.minimum_created_sim_time)
+        donor = donor_at(
+            universe,
+            cell.current_id,
+            cell.minimum_created_sim_time,
+            rng.randrange(size),
+        )
+        mispoints.append(
+            _Mispoint(
+                cell.table_idx, cell.row_pos, cell.column, cell.target_kind, donor
+            )
+        )
+    return mispoints
+
+
+def _write_mispoints(
+    state: "CorruptState",
+    populations: "Sequence[TablePopulation]",
+    mispoints: "Sequence[_Mispoint]",
+) -> None:
+    """Write each mispoint's donor -- and, for a records reference, its
+    sibling `ref_index__` cell the donor's `record_index` (one
+    `donor_record_indices` statement per target kind) -- back into
+    `state.tables`."""
+    donors_by_kind: dict[str, set[str]] = {}
+    written_by_table: list[dict[tuple[int, str], object]] = [{} for _ in populations]
+    for mispoint in mispoints:
+        written_by_table[mispoint.table_idx][(mispoint.row_pos, mispoint.column)] = (
+            mispoint.donor
+        )
+        if _sibling(populations, mispoint) is not None:
+            donors_by_kind.setdefault(mispoint.target_kind, set()).add(mispoint.donor)
+    record_indices = {
+        kind: donor_record_indices(state, kind, donors)
+        for kind, donors in sorted(donors_by_kind.items())
+    }
+    for mispoint in mispoints:
+        sibling = _sibling(populations, mispoint)
+        if sibling is not None:
+            written_by_table[mispoint.table_idx][(mispoint.row_pos, sibling)] = (
+                record_indices[mispoint.target_kind][mispoint.donor]
+            )
+    write_back_written_cells(state, populations, written_by_table)
+
+
+def _column_spec(
+    populations: "Sequence[TablePopulation]", mispoint: _Mispoint
+) -> "ColumnSpec":
+    """The mispointed column's current ColumnSpec."""
+    spec = populations[mispoint.table_idx].working_table.spec
+    return next(col for col in spec.columns if col.name == mispoint.column)
+
+
+def _sibling(
+    populations: "Sequence[TablePopulation]", mispoint: _Mispoint
+) -> str | None:
+    """The mispointed cell's `ref_index__` sibling column, or None."""
+    return records_reference_sibling(
+        mispoint.column, _column_spec(populations, mispoint)
+    )
+
+
+def _tracked_series(
+    populations: "Sequence[TablePopulation]", mispoint: _Mispoint
+) -> "SeriesKey | None":
+    """The mispointed cell's `(kind, property, record_id)` series when its
+    column `is_tracked_reference`, else None."""
+    population = populations[mispoint.table_idx]
+    table_spec = population.working_table.spec
+    if not is_tracked_reference(table_spec, _column_spec(populations, mispoint)):
+        return None
+    assert table_spec.record_kind is not None
+    record_id = population.content.column("record_id")[mispoint.row_pos].as_py()
+    assert isinstance(record_id, str)
+    return (
+        table_spec.record_kind,
+        property_name_for_prop_column(mispoint.column),
+        record_id,
+    )
+
+
+def _round_trip_broken(
+    state: "CorruptState",
+    populations: "Sequence[TablePopulation]",
+    mispoints: "Sequence[_Mispoint]",
+    fork_path: str,
+    slice_at: int,
+) -> set["SeriesKey"]:
+    """The tracked mispointed cells' series whose C6 round-trip fails on the
+    post-write state -- one `round_trip_failures` call.
+
+    Raises:
+        CorruptError: A tracked cell was mispointed but the working set
+            carries no `history` table -- an engine-invariant breach.
+    """
+    keys = {
+        key
+        for mispoint in mispoints
+        if (key := _tracked_series(populations, mispoint)) is not None
+    }
+    if not keys:
+        return set()
+    return series_key_set(
+        round_trip_failures(
+            state.connection, state, fork_path, slice_at, series_table(sorted(keys))
+        )
+    )
 
 
 class MispointReferenceCorrupter:
@@ -585,8 +789,11 @@ class MispointReferenceCorrupter:
                 pool,
                 universes,
                 fork_path,
-                slice_at,
-                constrained,
+                (
+                    tracked_reference_anchors(state, pool, fork_path, slice_at)
+                    if constrained
+                    else None
+                ),
             ),
             row_weights,
             operation.amount,
@@ -594,61 +801,27 @@ class MispointReferenceCorrupter:
         )
         units_selected = len(drawn)
 
-        written_by_table: list[dict[tuple[int, str], object]] = [
-            {} for _ in populations
-        ]
-        mispoints: list[_Mispoint] = []
-        for cell in drawn:
-            population = populations[cell.table_idx]
-            columns_by_name = {
-                col.name: col for col in population.working_table.spec.columns
-            }
-            written = written_by_table[cell.table_idx]
-            # Slot (3): one donor draw per selected unit, ascending
-            # selected-unit order, indexing the unit's sorted donor pool.
-            donor_pool = resolve_donor_pool(
-                state,
-                universes[cell.target_kind],
-                cell.current_id,
-                cell.minimum_created_sim_time,
-            )
-            donor = donor_pool[rng.randrange(len(donor_pool))].as_py()
-            assert isinstance(donor, str)
-
-            written[(cell.row_pos, cell.column)] = donor
-            sibling = records_reference_sibling(
-                cell.column, columns_by_name[cell.column]
-            )
-            if sibling is not None:
-                written[(cell.row_pos, sibling)] = donor_record_index(
-                    state, cell.target_kind, donor
-                )
-
-            row = row_dict(population.content, cell.row_pos)
-            mispoints.append(_Mispoint(cell.table_idx, cell.column, row, donor))
-
-        write_back_written_cells(state, populations, written_by_table)
+        mispoints = _draw_donors(drawn, universes, rng)
+        _write_mispoints(state, populations, mispoints)
 
         defect_class = (
             "point_in_time_dangling_reference"
             if constrained
             else "mispointed_reference"
         )
+        round_trip_fails = _round_trip_broken(
+            state, populations, mispoints, fork_path, slice_at
+        )
         defects: list[DefectRecord] = []
         for mispoint in mispoints:
             population = populations[mispoint.table_idx]
             table_spec = population.working_table.spec
-            columns_by_name = {col.name: col for col in table_spec.columns}
-            record_id = mispoint.row["record_id"]
-            assert isinstance(record_id, str)
+            row = row_dict(population.content, mispoint.row_pos)
             impact = mispoint_impact(
-                state,
                 mispoint.column,
-                columns_by_name[mispoint.column],
+                _column_spec(populations, mispoint),
                 table_spec,
-                fork_path,
-                slice_at,
-                record_id,
+                _tracked_series(populations, mispoint) in round_trip_fails,
             )
             row_category = row_category_for_table(table_spec)
             defects.append(
@@ -661,7 +834,7 @@ class MispointReferenceCorrupter:
                             population.table_name,
                             row_category,
                             table_spec,
-                            mispoint.row,
+                            row,
                             mispoint.column,
                         ),
                     }

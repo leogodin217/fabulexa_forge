@@ -7,7 +7,7 @@ impact rules and perturbation semantics this handler implements.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import pyarrow as pa
 
@@ -19,16 +19,20 @@ from fabulexa_forge.config.models import (
     MutationTypo,
 )
 from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.corrupters.mirrors import (
+    anchors_by_series,
+    present_series_keys,
+    series_anchors,
+    series_table,
+)
 from fabulexa_forge.corrupters.operations._impact import (
     PooledRows,
     branch_slice_at,
     draw_delta,
     draw_pooled_rows,
     enum_value_undeclared,
-    history_series_exists,
     is_pinned_record_id,
     property_name_for_prop_column,
-    resolve_c6_anchor,
     resolve_pooled_populations,
     row_category_for_table,
     row_dict,
@@ -52,11 +56,18 @@ from fabulexa_forge.reader.conformance import _ROUND_TRIPPABLE_TYPES
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping, Sequence
 
-    from fabulexa_forge.config.models import CorruptOperation, MutationSpec
+    from fabulexa_forge.config.models import (
+        CorruptOperation,
+        Distribution,
+        MutationSpec,
+    )
     from fabulexa_forge.corrupters.manifest import ImpactCode
-    from fabulexa_forge.corrupters.operations._impact import TablePopulation
+    from fabulexa_forge.corrupters.operations._impact import (
+        SeriesKey,
+        TablePopulation,
+    )
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
@@ -92,20 +103,45 @@ def _exact_duplicate_impact(
     return ("beyond-c1-c12",)
 
 
+class _Copy(NamedTuple):
+    """One drawn copy: its resolved table, the copy's content, the source
+    row's record_id, and each transformed column's `(original, stored)`."""
+
+    table_idx: int
+    new_row: dict[str, object]
+    record_id: str
+    changed: dict[str, tuple[object, object]]
+
+
+def _changed_prop_series(
+    table_spec: "TableSpec",
+    record_id: str,
+    changed: "Mapping[str, tuple[object, object]]",
+) -> "Iterable[SeriesKey]":
+    """The `(kind, property, record_id)` series of each `prop__` column the
+    copy actually changed (`original != stored`) -- the series whose C6
+    verdict the near / conflict rules consult."""
+    kind = table_spec.record_kind
+    if kind is None:
+        return
+    for column, (original, stored) in changed.items():
+        if column.startswith("prop__") and original != stored:
+            yield (kind, property_name_for_prop_column(column), record_id)
+
+
 def _near_duplicate_impact(
     table_spec: "TableSpec",
     sidecar: "Sidecar",
-    fork_path: str,
     record_id: str,
-    history_data: pa.Table | None,
+    present: "set[SeriesKey]",
     perturbed: "Mapping[str, tuple[object, object]]",
 ) -> tuple["ImpactCode", ...]:
     """Recompute the firing set for a near-duplicate (never inherits the
     exact case's codes): C9 iff pinned (the same rule as exact), unioned with
     C6 iff a perturbed records `prop__` has a history series for its property
-    and the perturbation actually changed the stored value (actual-divergence
-    rule — a vanished delta never declares C6). beyond-c1-c12 iff that union
-    is empty.
+    (in `present`) and the perturbation actually changed the stored value
+    (actual-divergence rule — a vanished delta never declares C6).
+    beyond-c1-c12 iff that union is empty.
     """
     codes: set["ImpactCode"] = set()
     if (
@@ -114,18 +150,10 @@ def _near_duplicate_impact(
         and is_pinned_record_id(sidecar, table_spec.record_kind, record_id)
     ):
         codes.add("C9")
-    if table_spec.record_kind is not None:
-        for column, (original, stored) in perturbed.items():
-            if not column.startswith("prop__") or original == stored:
-                continue
-            if history_series_exists(
-                history_data,
-                fork_path,
-                table_spec.record_kind,
-                record_id,
-                property_name_for_prop_column(column),
-            ):
-                codes.add("C6")
+    if any(
+        key in present for key in _changed_prop_series(table_spec, record_id, perturbed)
+    ):
+        codes.add("C6")
     if not codes:
         return ("beyond-c1-c12",)
     return tuple(sorted(codes))
@@ -144,18 +172,16 @@ def _conflict_c6_eligible(col_spec: "ColumnSpec") -> bool:
 def _conflict_duplicate_impact(
     table_spec: "TableSpec",
     sidecar: "Sidecar",
-    fork_path: str,
-    slice_at: int,
     record_id: str,
-    history_data: pa.Table | None,
+    anchored: "set[SeriesKey]",
     mutated: "Mapping[str, tuple[object, object]]",
 ) -> tuple["ImpactCode", ...]:
     """Recompute the firing set for a conflicting duplicate (never inherits
     the exact/near cases' codes): C9 iff pinned (the shipped exact/near
     rule), unioned with C6 iff a mutated records `prop__` is
     `_conflict_c6_eligible` and the copy's record has a non-empty C6 view
-    (`resolve_c6_anchor` non-None) for that series and the mutation actually
-    changed the stored value, unioned with C16 iff a mutated
+    for that series (in `anchored`, the series with a C6 anchor) and the
+    mutation actually changed the stored value, unioned with C16 iff a mutated
     enum-domained `prop__` takes a value outside its declared options
     (`enum_value_undeclared`). beyond-c1-c12 iff that union is empty.
     """
@@ -173,17 +199,8 @@ def _conflict_duplicate_impact(
             continue
         if (
             kind is not None
-            and history_data is not None
             and _conflict_c6_eligible(columns_by_name[column])
-            and resolve_c6_anchor(
-                history_data,
-                fork_path,
-                slice_at,
-                kind,
-                property_name_for_prop_column(column),
-                record_id,
-            )
-            is not None
+            and (kind, property_name_for_prop_column(column), record_id) in anchored
         ):
             codes.add("C6")
         if kind is not None and enum_value_undeclared(sidecar, kind, column, stored):
@@ -251,6 +268,61 @@ def _duplicate_seed_inputs(
             )
         return None, donor_cache[key]
     return None, None
+
+
+def _series_verdicts(
+    state: "CorruptState",
+    sidecar: "Sidecar",
+    populations: "Sequence[TablePopulation]",
+    copies: "Sequence[_Copy]",
+    fork_path: str,
+    jitter: "Distribution | None",
+    mutation: "MutationSpec | None",
+) -> set["SeriesKey"]:
+    """The C6 series verdicts the copies' impact rules consult, for every
+    changed `prop__` series of every copy at once, against the working
+    `history` as of the operation's start: near-duplicates (`jitter`) --
+    the series `history` carries (one `series_present` call); conflicting
+    duplicates (`mutation`) -- the series with a C6 anchor (one
+    `series_anchors` call; none without a `history` table); exact
+    duplicates consult none.
+
+    Args:
+        state: The working set, as of the operation's start.
+        sidecar: The source sidecar, for the conflict mode's slice_at.
+        populations: The operation's resolved-table populations.
+        copies: The drawn copies, with their changed columns.
+        fork_path: The sole branch's fork_path.
+        jitter: The near-duplicate jitter, or None.
+        mutation: The conflicting-duplicate mutation, or None.
+
+    Returns:
+        The series satisfying the mode's C6 predicate.
+    """
+    touched = [
+        key
+        for copy in copies
+        for key in _changed_prop_series(
+            populations[copy.table_idx].working_table.spec,
+            copy.record_id,
+            copy.changed,
+        )
+    ]
+    if jitter is not None:
+        return present_series_keys(state, fork_path, touched)
+    history_working = state.tables.get("history")
+    if mutation is None or history_working is None:
+        return set()
+    # Only the mutation-mode C6 gate needs slice_at; exact/near modes never
+    # call branch_slice_at, so their tests need no branches entry.
+    anchors = series_anchors(
+        state.connection,
+        history_working.data,
+        fork_path,
+        branch_slice_at(sidecar, fork_path),
+        series_table(sorted(set(touched))),
+    )
+    return set(anchors_by_series(anchors))
 
 
 class DuplicateRowsCorrupter:
@@ -322,11 +394,6 @@ class DuplicateRowsCorrupter:
         domain_cache: dict[tuple[int, str], "frozenset[str]"] = {}
         donor_cache: dict[tuple[int, str], list[object]] = {}
 
-        history_working = state.tables.get("history")
-        history_data = history_working.data if history_working is not None else None
-        # Only the mutation-mode C6 gate needs slice_at; exact/near modes
-        # never call branch_slice_at, so their tests need no branches entry.
-        slice_at = branch_slice_at(sidecar, fork_path) if mutation is not None else 0
         if mutation is not None:
             defect_class = "conflicting_duplicate_row"
         elif jitter is not None:
@@ -334,18 +401,18 @@ class DuplicateRowsCorrupter:
         else:
             defect_class = "duplicate_row"
 
-        new_rows_by_table: list[list[dict[str, object]]] = [[] for _ in populations]
-        defects: list[DefectRecord] = []
+        copies: list[_Copy] = []
         for table_idx, row_pos in drawn:
             population = populations[table_idx]
-            table_spec = population.working_table.spec
-            columns_by_name = {col.name: col for col in table_spec.columns}
+            columns_by_name = {
+                col.name: col for col in population.working_table.spec.columns
+            }
             original = row_dict(population.content, row_pos)
             record_id = original["record_id"]
             assert isinstance(record_id, str)
             new_row = dict(original)
+            changed: dict[str, tuple[object, object]] = {}
             if jitter is not None:
-                perturbed: dict[str, tuple[object, object]] = {}
                 for column in per_table_columns[table_idx]:
                     value = original[column]
                     if value is None:
@@ -353,12 +420,8 @@ class DuplicateRowsCorrupter:
                     delta = draw_delta(jitter, rng)
                     stored = _perturb_value(value, delta, columns_by_name[column].type)
                     new_row[column] = stored
-                    perturbed[column] = (value, stored)
-                impact = _near_duplicate_impact(
-                    table_spec, sidecar, fork_path, record_id, history_data, perturbed
-                )
+                    changed[column] = (value, stored)
             elif mutation is not None:
-                mutated: dict[str, tuple[object, object]] = {}
                 for column in per_table_columns[table_idx]:
                     seed = rng.random() if is_seeded else None
                     value = original[column]
@@ -388,19 +451,28 @@ class DuplicateRowsCorrupter:
                     if stored == value:
                         continue
                     new_row[column] = stored
-                    mutated[column] = (value, stored)
+                    changed[column] = (value, stored)
+            copies.append(_Copy(table_idx, new_row, record_id, changed))
+
+        verdicts = _series_verdicts(
+            state, sidecar, populations, copies, fork_path, jitter, mutation
+        )
+        new_rows_by_table: list[list[dict[str, object]]] = [[] for _ in populations]
+        defects: list[DefectRecord] = []
+        for copy in copies:
+            population = populations[copy.table_idx]
+            table_spec = population.working_table.spec
+            if jitter is not None:
+                impact = _near_duplicate_impact(
+                    table_spec, sidecar, copy.record_id, verdicts, copy.changed
+                )
+            elif mutation is not None:
                 impact = _conflict_duplicate_impact(
-                    table_spec,
-                    sidecar,
-                    fork_path,
-                    slice_at,
-                    record_id,
-                    history_data,
-                    mutated,
+                    table_spec, sidecar, copy.record_id, verdicts, copy.changed
                 )
             else:
-                impact = _exact_duplicate_impact(table_spec, sidecar, record_id)
-            new_rows_by_table[table_idx].append(new_row)
+                impact = _exact_duplicate_impact(table_spec, sidecar, copy.record_id)
+            new_rows_by_table[copy.table_idx].append(copy.new_row)
             row_category = row_category_for_table(table_spec)
             defects.append(
                 DefectRecord.model_validate(
@@ -409,7 +481,10 @@ class DuplicateRowsCorrupter:
                         "rule": rule,
                         "impact": impact,
                         "location": row_locator(
-                            population.table_name, row_category, table_spec, new_row
+                            population.table_name,
+                            row_category,
+                            table_spec,
+                            copy.new_row,
                         ),
                     }
                 )
