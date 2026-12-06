@@ -545,9 +545,9 @@ def _series_actor() -> TypeDecl:
     jitter-eligible `prop__` column (`duplicate_rows` with `jitter`);
     `prop__temperature_c` (DOUBLE) is its only `mutate_cells @
     precision_drop`-eligible one. `prop__actor_type` is a constant,
-    enum-domained `prop__<kind>_type` column: the shape
-    `corrupters/validate.py::_is_enum_discriminator` excludes from
-    `schema_drift` (a forward constraint of the corrupters port).
+    enum-domained `prop__<kind>_type` column, drift-eligible like any other
+    `prop__` column (Decision 17: no `prop__<kind>_type` exclusion from
+    `schema_drift`).
     """
     return TypeDecl(
         name="actor",

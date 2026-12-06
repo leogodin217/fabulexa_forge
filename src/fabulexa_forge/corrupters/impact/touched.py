@@ -1,16 +1,15 @@
 """The subjects an operation's acts touch, one builder per key shape.
 
 `series_reach` is the one series-key builder of the corrupter: every history
-series an act touches, with how the act reaches it; `act_series` is its
-`(draft, series)` projection. `act_cells` keys the cells an act touches by
-row identity (the row-local checks' read sets, a copy counting only the cells
-it transformed), and `act_identities` keys the records identities an act
-touches. `act_images` lists the row images an act touches on one table
-(the group subjects key them), `column_act_drafts` the drafts whose column
-act reaches a table entry's column list, and `edge_table` / `naming_rows`
-the rows whose reference names a touched identity. See
-`docs/architecture/pending/corrupters-over-declared-types.md` § The impact
-model.
+series an act touches, with how the act reaches it. `act_cells` keys the cells
+an act touches by row identity (the row-local checks' read sets, a copy
+counting only the cells it transformed), and `act_identities` keys the
+records identities an act touches. `act_images` lists the row images an act
+touches on one table (the group subjects key them), `column_act_drafts` the
+drafts whose column act reaches a table entry's column list, and
+`edge_table` / `naming_rows` the rows whose reference names a touched
+identity. See `docs/architecture/pending/corrupters-over-declared-types.md`
+§ The impact model.
 """
 
 from __future__ import annotations
@@ -346,31 +345,6 @@ def series_reach(scope: "ResolutionScope") -> pa.Table:
                     )
     act_rows = pa.Table.from_pylist(rows, schema=SERIES_REACH_SCHEMA)
     return pa.concat_tables([act_rows, *column_parts])
-
-
-def act_series(scope: "ResolutionScope") -> pa.Table:
-    """Every history series an act of scope.drafts touches, with the index of
-    each draft that touches it: the one series-key builder of the corrupter.
-
-    A CellAct, RowAddedAct or RowRemovedAct on a records table of kind K
-    touches series (K, <property>, record_id) for each prop__<property> column
-    of the act's row that the table's spec marks history_tracked; on history
-    it touches the row's own (kind, record_id, property). A ColumnAct on a
-    tracked prop__ column touches every series of that (kind, property).
-    Which of these the C6, C11 and C13 checks then read is each oracle's
-    predicate, mirrored from validate; this function applies no other gate.
-
-    Args:
-        scope: The operation's resolution scope.
-
-    Returns:
-        Columns (draft, kind, record_id, property), one row per (draft,
-        series), sorted; built in Arrow, never a Python object per population
-        row.
-    """
-    keys = ["draft", *SERIES_KEYS]
-    distinct = series_reach(scope).select(keys).group_by(keys).aggregate([])
-    return distinct.select(keys).sort_by([(name, "ascending") for name in keys])
 
 
 def act_cells(scope: "ResolutionScope", table: str) -> pa.Table:

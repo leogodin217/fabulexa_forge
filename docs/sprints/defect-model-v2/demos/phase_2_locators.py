@@ -8,8 +8,10 @@ First corrupts `membership__bed__capacity__holders` (the bed world) and
 raised `CorruptError` ("malformed locator table") and wrote no `defects.json`. The
 membership locator is keyed `(fork_path, record_id, join_index)`.
 
-Then classifies every golden difference against the phase's start commit
-(57c61af). Each case must fall in exactly one named category:
+Then classifies every golden difference the phase made: its start commit
+(57c61af) against its own commit (b8b7a49), both read with `git show`, so later
+phases' golden changes do not reach it. Each case must fall in exactly one
+named category:
 
   - identical: every file byte-identical;
   - membership key: `run.jsonl` and `base.json` identical, and every
@@ -31,15 +33,18 @@ Phase: 2
 Run from the worktree root:
     uv run python docs/sprints/defect-model-v2/demos/phase_2_locators.py [GOLDEN_ROOT]
 
-GOLDEN_ROOT defaults to tests/corrupters/golden; pass another tree of case
-directories to classify a capture made elsewhere.
+GOLDEN_ROOT defaults to the goldens at the phase's commit (b8b7a49); pass a
+tree of case directories to classify a capture made elsewhere instead.
 """
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 from collections import Counter
 from pathlib import Path
@@ -62,11 +67,6 @@ from fabulexa_forge.corrupters._shapes import (  # noqa: E402
 from fabulexa_forge.corrupters.engine import corrupt_emit  # noqa: E402
 from fabulexa_forge.corrupters.manifest import (  # noqa: E402
     DefectManifest,
-    DefectRecord,
-    DefectSource,
-)
-from fabulexa_forge.corrupters.manifest_build import (  # noqa: E402
-    build_defect_manifest,
 )
 from fabulexa_forge.reader.emit import open_emit  # noqa: E402
 
@@ -76,6 +76,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.corrupters.manifest import RowCategory
 
 _START = "57c61af"
+_END = "b8b7a49"
 _OLD_ROOT = "tests/corrupters/golden"
 _OLD_KEY = "joined_sim_time"
 _NEW_KEY = "join_index"
@@ -133,10 +134,10 @@ def _run_end_to_end(emits: Mapping[str, Path], root: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _old_golden_files() -> dict[str, dict[str, bytes]]:
-    """Every golden file at the start commit, by case then file name."""
+def _committed_golden_files(commit: str) -> dict[str, dict[str, bytes]]:
+    """Every golden file at `commit`, by case then file name."""
     listing = subprocess.run(
-        ["git", "ls-tree", "-r", "--name-only", _START, "--", _OLD_ROOT],
+        ["git", "ls-tree", "-r", "--name-only", commit, "--", _OLD_ROOT],
         check=True,
         capture_output=True,
         text=True,
@@ -145,12 +146,12 @@ def _old_golden_files() -> dict[str, dict[str, bytes]]:
     for path in listing:
         case, name = Path(path).relative_to(_OLD_ROOT).parts
         files.setdefault(case, {})[name] = subprocess.run(
-            ["git", "show", f"{_START}:{path}"], check=True, capture_output=True
+            ["git", "show", f"{commit}:{path}"], check=True, capture_output=True
         ).stdout
     return files
 
 
-def _new_golden_files(root: Path) -> dict[str, dict[str, bytes]]:
+def _tree_golden_files(root: Path) -> dict[str, dict[str, bytes]]:
     """Every golden file under `root`, by case then file name."""
     return {
         case_dir.name: {path.name: path.read_bytes() for path in case_dir.iterdir()}
@@ -296,11 +297,23 @@ def _pair_defects(
     return problems
 
 
-def _rebuild_problems(
-    manifest_bytes: bytes, registry: Mapping[str, RowCategory]
-) -> list[str]:
-    """Whether `defects.json`'s ids and order are the ones its records derive."""
-    manifest = DefectManifest.model_validate_json(manifest_bytes)
+_REBUILD = """
+import json, sys
+from pathlib import Path
+
+import fabulexa_forge
+from fabulexa_forge.corrupters.manifest import (
+    DefectManifest,
+    DefectRecord,
+    DefectSource,
+)
+from fabulexa_forge.corrupters.manifest_build import build_defect_manifest
+
+code_file = fabulexa_forge.__file__
+assert Path(code_file).is_relative_to(sys.argv[1]), code_file
+failing = []
+for case, manifest_text, registry in json.load(sys.stdin):
+    manifest = DefectManifest.model_validate_json(manifest_text)
     rebuilt = build_defect_manifest(
         source=DefectSource.model_validate(manifest.source.model_dump()),
         config_fingerprint=manifest.config_fingerprint,
@@ -314,8 +327,42 @@ def _rebuild_problems(
         tables=registry,
     )
     if rebuilt != manifest:
-        return ["defects.json ids or order are not the ones its records derive"]
-    return []
+        failing.append(case)
+json.dump(failing, sys.stdout)
+"""
+"""Rebuilds each job's `defects.json` from its own records with the phase's
+`build_defect_manifest` and prints the cases whose ids or order differ."""
+
+
+def _rebuild_failures(
+    jobs: Sequence[tuple[str, bytes, Mapping[str, RowCategory]]], root: Path
+) -> list[str]:
+    """The cases whose `defects.json` ids or order are not the ones its records
+    derive, rebuilt by the code at the phase's commit (later phases changed the
+    manifest, so today's code cannot read the phase's captures)."""
+    archive = subprocess.run(
+        ["git", "archive", _END, "src"], check=True, capture_output=True
+    ).stdout
+    code_root = root / f"code-{_END}"
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(code_root, filter="data")
+    src = code_root / "src"
+    completed = subprocess.run(
+        [sys.executable, "-c", _REBUILD, str(src)],
+        input=json.dumps(
+            [
+                [case, manifest.decode("utf-8"), dict(registry)]
+                for case, manifest, registry in jobs
+            ]
+        ),
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "PYTHONPATH": str(src)},
+    )
+    failing = json.loads(completed.stdout)
+    assert isinstance(failing, list)
+    return [str(case) for case in failing]
 
 
 # ---------------------------------------------------------------------------
@@ -341,7 +388,6 @@ def _membership_key_problems(
     old: Mapping[str, bytes],
     new: Mapping[str, bytes],
     source: _Rows,
-    registry: Mapping[str, RowCategory],
 ) -> list[str]:
     """A run-level case that stayed run level: only membership keys may move."""
     problems = [
@@ -356,14 +402,13 @@ def _membership_key_problems(
         _defects_of(new["defects.json"]),
         (source, _rows_of(new["run.jsonl"])),
     )
-    return problems + _rebuild_problems(new["defects.json"], registry)
+    return problems
 
 
 def _apply_to_run_problems(
     old: Mapping[str, bytes],
     new: Mapping[str, bytes],
     source: _Rows,
-    registry: Mapping[str, RowCategory],
 ) -> list[str]:
     """A former apply-level case: its replaced tables and defects carried over."""
     new_blocks = _table_blocks(new["run.jsonl"])
@@ -382,14 +427,13 @@ def _apply_to_run_problems(
         _defects_of(new["defects.json"]),
         (source, _rows_of(new["run.jsonl"])),
     )
-    return problems + _rebuild_problems(new["defects.json"], registry)
+    return problems
 
 
 def _classify(
     old: Mapping[str, bytes] | None,
     new: Mapping[str, bytes] | None,
     source: _Rows,
-    registry: Mapping[str, RowCategory],
 ) -> tuple[str, list[str]]:
     """The case's category and, when it fits none, why."""
     if old is None or new is None:
@@ -399,30 +443,50 @@ def _classify(
     if old == new:
         return "identical", []
     if set(old) == _RUN_FILES:
-        return "membership key", _membership_key_problems(old, new, source, registry)
+        return "membership key", _membership_key_problems(old, new, source)
     if set(old) == _APPLY_FILES:
-        return "apply to run", _apply_to_run_problems(old, new, source, registry)
+        return "apply to run", _apply_to_run_problems(old, new, source)
     return "unclassified", [f"unknown old capture: {sorted(old)}"]
 
 
-def _classify_all(golden_root: Path, emits: Mapping[str, Path]) -> int:
+def _classify_all(
+    golden_root: Path | None, emits: Mapping[str, Path], root: Path
+) -> int:
     """Classify every case and print the tally; the number unclassified."""
-    print(f"\n== Golden diff against {_START}: {golden_root}")
-    old_files = _old_golden_files()
-    new_files = _new_golden_files(golden_root)
+    new_side = _END if golden_root is None else str(golden_root)
+    print(f"\n== Golden diff {_START} -> {new_side}")
+    old_files = _committed_golden_files(_START)
+    new_files = (
+        _committed_golden_files(_END)
+        if golden_root is None
+        else _tree_golden_files(golden_root)
+    )
     fixture_of = {case.name: case.fixture for case in GOLDEN_CASES}
     sources = {name: _source_rows(path) for name, path in emits.items()}
     registries = {name: _registry(path) for name, path in emits.items()}
-    tally: Counter[str] = Counter()
-    unclassified = 0
+    categories: dict[str, str] = {}
+    problems_of: dict[str, list[str]] = {}
+    jobs: list[tuple[str, bytes, Mapping[str, RowCategory]]] = []
     for case in sorted(set(old_files) | set(new_files)):
         fixture = fixture_of.get(case)
-        category, problems = _classify(
+        new = new_files.get(case)
+        categories[case], problems_of[case] = _classify(
             old_files.get(case),
-            new_files.get(case),
+            new,
             sources.get(fixture, {}) if fixture else {},
-            registries.get(fixture, {}) if fixture else {},
         )
+        if categories[case] in {"membership key", "apply to run"}:
+            assert new is not None
+            registry = registries.get(fixture, {}) if fixture else {}
+            jobs.append((case, new["defects.json"], registry))
+    for case in _rebuild_failures(jobs, root):
+        problems_of[case].append(
+            "defects.json ids or order are not the ones its records derive"
+        )
+    tally: Counter[str] = Counter()
+    unclassified = 0
+    for case, problems in problems_of.items():
+        category = categories[case]
         if problems:
             unclassified += 1
             print(f"  UNCLASSIFIED {case} ({category}):")
@@ -438,14 +502,14 @@ def _classify_all(golden_root: Path, emits: Mapping[str, Path]) -> int:
 
 def main() -> int:
     """Run the end-to-end corruptions, then classify the golden diff."""
-    golden_root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(_OLD_ROOT)
+    golden_root = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         fixtures = root / "fixtures"
         fixtures.mkdir()
         emits = build_fixture_emits(fixtures)
         _run_end_to_end(emits, root)
-        unclassified = _classify_all(golden_root, emits)
+        unclassified = _classify_all(golden_root, emits, root)
     if unclassified:
         print(f"FAIL: {unclassified} golden case(s) fit no named category")
         return 1
