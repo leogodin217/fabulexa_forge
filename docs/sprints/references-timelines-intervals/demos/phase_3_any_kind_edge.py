@@ -7,7 +7,8 @@ On the conformance spanning fixture, runs `null_cells`, `dangle_reference` and
 three encodings (`prop__subject`, `ref_kind__subject`, `ref_index__subject`) of
 each touched row before and after, each defect's impact and `validate`'s verdict
 on C7, C17 and C18. Shows `mutate_cells` on the same column refused with its
-class's error. Then classifies the golden diff against the phase start:
+class's error. Then classifies the golden diff between the phase's start and
+end commits, so it holds on any later tree:
 
 (a) only `cspan-null-engine-any-kind` differs, and no golden file is new;
 (b) its `base.json` is identical;
@@ -39,7 +40,6 @@ import yaml
 
 sys.path.insert(0, str(Path.cwd() / "tests"))
 
-from corrupters._golden_cases import GOLDEN_ROOT  # noqa: E402
 from reader._fixtures_build import build_spanning  # noqa: E402
 from recipes._harness import failing_and_declared  # noqa: E402
 
@@ -54,6 +54,9 @@ if TYPE_CHECKING:
 
 START = "d6c490e"
 """The phase's start commit."""
+
+END = "f7c11b0"
+"""Phase 3's own commit; the classification's "after" side."""
 
 GOLDEN_PREFIX = "tests/corrupters/golden/"
 CASE = "cspan-null-engine-any-kind"
@@ -252,7 +255,7 @@ def _classify_defects(old: str, new: str) -> None:
 
 
 def _classify_goldens() -> list[str]:
-    """Classify every golden difference against the phase start.
+    """Classify every golden difference between the phase's start and end.
 
     Returns:
         The changed golden paths, each classified.
@@ -260,10 +263,12 @@ def _classify_goldens() -> list[str]:
     Raises:
         DemoFailure: A difference no category explains.
     """
-    untracked = _git("ls-files", "--others", "--exclude-standard", GOLDEN_PREFIX)
-    if untracked.strip():
-        raise DemoFailure(f"(a) new golden files: {untracked.split()}")
-    changed = _git("diff", "--name-only", START, "--", GOLDEN_PREFIX).split()
+    new = _git(
+        "diff", "--name-only", "--diff-filter=A", START, END, "--", GOLDEN_PREFIX
+    )
+    if new.strip():
+        raise DemoFailure(f"(a) new golden files: {new.split()}")
+    changed = _git("diff", "--name-only", START, END, "--", GOLDEN_PREFIX).split()
     classifiers: Mapping[str, Callable[[str, str], None]] = {
         "run.jsonl": _classify_run,
         "defects.json": _classify_defects,
@@ -276,7 +281,7 @@ def _classify_goldens() -> list[str]:
             raise DemoFailure(f"(b) {path} differs")
         classifiers[file_name](
             _git("show", f"{START}:{path}"),
-            (GOLDEN_ROOT / CASE / file_name).read_text(),
+            _git("show", f"{END}:{path}"),
         )
     if sorted(changed) != sorted(
         f"{GOLDEN_PREFIX}{CASE}/{name}" for name in classifiers
@@ -291,7 +296,7 @@ def main() -> int:
             _run_operation(kind)
         print(f"mutate_cells on prop__subject refused: {_mutate_refusal()}")
         changed = _classify_goldens()
-        print(f"golden differences against {START}, each classified:")
+        print(f"golden differences {START}..{END}, each classified:")
         for path in changed:
             print(f"  {path}")
     except DemoFailure as failure:

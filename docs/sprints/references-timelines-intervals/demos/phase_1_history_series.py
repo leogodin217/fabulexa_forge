@@ -2,8 +2,9 @@
 """
 Demo: `history_series` without its post-slice row -- the golden move classified.
 
-Asserts `git diff <start> -- src` is empty (the phase changes no source), then
-classifies every golden difference against the phase start commit:
+Asserts `git diff <start> <end> -- src` is empty (the phase changes no source),
+then classifies every golden difference between the phase's start and end
+commits, so the classification holds on any later tree:
 
 (a) only `hs-*` cases differ;
 (b) each `hs-*` `base.json` differs only in `history`'s `rows` (one fewer);
@@ -42,7 +43,7 @@ import yaml
 
 sys.path.insert(0, str(Path.cwd() / "tests"))
 
-from corrupters._golden_cases import GOLDEN_CASES, GOLDEN_ROOT  # noqa: E402
+from corrupters._golden_cases import GOLDEN_CASES  # noqa: E402
 from reader._fixtures_build import build_history_series  # noqa: E402
 from recipes._harness import IMPACT_SENTINELS, failing_and_declared  # noqa: E402
 
@@ -55,6 +56,9 @@ if TYPE_CHECKING:
 
 START = "c9840d1"
 """The phase's start commit."""
+
+END = "99f6a0b"
+"""Phase 1's own commit; the classification's "after" side."""
 
 GOLDEN_PREFIX = "tests/corrupters/golden/"
 ALICE_FUTURE = '["trunk", "actor", "a001", "name", 150, "Alice-future"]'
@@ -93,9 +97,9 @@ def _git(*args: str) -> str:
     ).stdout
 
 
-def _start_text(path: str) -> str:
-    """`path`'s content at the phase start."""
-    return _git("show", f"{START}:{path}")
+def _text_at(commit: str, path: str) -> str:
+    """`path`'s content at `commit`."""
+    return _git("show", f"{commit}:{path}")
 
 
 def _targets_series(operations: tuple[Mapping[str, object], ...]) -> bool:
@@ -175,15 +179,17 @@ _CLASSIFIERS = {
 
 
 def _classify_goldens() -> Counter[str]:
-    """Classify every golden difference against the phase start.
+    """Classify every golden difference between the phase's start and end.
 
     Raises:
         DemoFailure: A difference no category explains.
     """
-    untracked = _git("ls-files", "--others", "--exclude-standard", GOLDEN_PREFIX)
-    if untracked.strip():
-        raise DemoFailure(f"new golden files: {untracked.split()}")
-    changed = _git("diff", "--name-only", START, "--", GOLDEN_PREFIX).split()
+    new = _git(
+        "diff", "--name-only", "--diff-filter=A", START, END, "--", GOLDEN_PREFIX
+    )
+    if new.strip():
+        raise DemoFailure(f"new golden files: {new.split()}")
+    changed = _git("diff", "--name-only", START, END, "--", GOLDEN_PREFIX).split()
     cases = {case.name: case for case in GOLDEN_CASES}
     counts: Counter[str] = Counter()
     by_case: dict[str, set[str]] = {}
@@ -192,9 +198,7 @@ def _classify_goldens() -> Counter[str]:
         if not case_name.startswith("hs-"):
             raise DemoFailure(f"(a) a non-hs golden differs: {path}")
         by_case.setdefault(case_name, set()).add(file_name)
-        category = _CLASSIFIERS[file_name](
-            _start_text(path), (GOLDEN_ROOT / case_name / file_name).read_text()
-        )
+        category = _CLASSIFIERS[file_name](_text_at(START, path), _text_at(END, path))
         if category == "e" and not _targets_series(cases[case_name].operations):
             raise DemoFailure(f"(e) without a series-targeting operation: {path}")
         counts[category] += 1
@@ -227,10 +231,10 @@ def _shift_past_slice_at() -> tuple[set[str], set[str]]:
 
 def main() -> int:
     try:
-        source_diff = _git("diff", START, "--", "src")
+        source_diff = _git("diff", START, END, "--", "src")
         if source_diff:
             raise DemoFailure("git diff against the phase start touches src")
-        print(f"src unchanged since {START}")
+        print(f"src unchanged from {START} to {END}")
         counts = _classify_goldens()
         print("golden differences by category:")
         for category, count in sorted(counts.items()):

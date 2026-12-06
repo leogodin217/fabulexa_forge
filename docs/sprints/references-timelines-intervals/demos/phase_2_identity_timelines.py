@@ -14,9 +14,10 @@ Demo: member timelines on identity -- the interval emit, the three modes, claim
 4. The mutant: an edited copy of `distort_intervals` with `join_index` put back
    into the element fields, loaded under another name -- on claim 33's emit the
    real module finds the `overlap` pair and the mutant finds none.
-5. Classifies the golden diff against the phase start: every existing golden
-   byte-identical; `ivl-distort-overlap` the only new case, declaring at least
-   one `overlapping_interval`.
+5. Classifies the golden diff between the phase's start and end commits, so
+   it holds on any later tree: every existing golden byte-identical;
+   `ivl-distort-overlap` the only new case, declaring at least one
+   `overlapping_interval`.
 6. Claim 40's search: no `membership_intervals`, `oncall` or format-13
    collection name under `tests`.
 
@@ -46,7 +47,6 @@ import yaml
 
 sys.path.insert(0, str(Path.cwd() / "tests"))
 
-from corrupters._golden_cases import GOLDEN_CASES, GOLDEN_ROOT  # noqa: E402
 from corrupters._intervals import (  # noqa: E402
     INTERVAL_TABLE,
     JOIN_ORDER_ROW_0,
@@ -68,6 +68,9 @@ if TYPE_CHECKING:
 
 START = "99f6a0b"
 """The phase's start commit."""
+
+END = "d6c490e"
+"""Phase 2's own commit; the classification's "after" side."""
 
 GOLDEN_PREFIX = "tests/corrupters/golden/"
 NEW_CASE = "ivl-distort-overlap"
@@ -312,8 +315,8 @@ def _run_mutant(data: pa.Table, scratch: Path) -> None:
 
 
 def _classify_goldens() -> int:
-    """Every existing golden byte-identical to the phase start; the new case's
-    three files the only addition, declaring an `overlapping_interval`.
+    """Every existing golden byte-identical from the phase's start to its end;
+    the new case's three files the only addition, declaring an `overlapping_interval`.
 
     Returns:
         The new case's `overlapping_interval` defect count.
@@ -322,35 +325,38 @@ def _classify_goldens() -> int:
         DemoFailure: An unclassified golden difference.
     """
     added: set[str] = set()
-    for line in _git("diff", "--name-status", START, "--", GOLDEN_PREFIX).splitlines():
+    diff = _git("diff", "--name-status", START, END, "--", GOLDEN_PREFIX)
+    for line in diff.splitlines():
         status, path = line.split("\t", 1)
         if status != "A":
             raise DemoFailure(f"existing golden differs ({status}): {path}")
         added.add(path)
-    added.update(
-        _git("ls-files", "--others", "--exclude-standard", GOLDEN_PREFIX).split()
-    )
     expected = {
         f"{GOLDEN_PREFIX}{NEW_CASE}/{name}"
         for name in ("base.json", "defects.json", "run.jsonl")
     }
     if added != expected:
         raise DemoFailure(f"golden additions {sorted(added ^ expected)} unclassified")
-    start_cases = {
-        path.removeprefix(GOLDEN_PREFIX).split("/")[0]
-        for path in _git("ls-tree", "-r", "--name-only", START, GOLDEN_PREFIX).split()
-    }
-    new_cases = {case.name for case in GOLDEN_CASES} - start_cases
+    start_cases, end_cases = (
+        {
+            path.removeprefix(GOLDEN_PREFIX).split("/")[0]
+            for path in _git(
+                "ls-tree", "-r", "--name-only", commit, GOLDEN_PREFIX
+            ).split()
+        }
+        for commit in (START, END)
+    )
+    new_cases = end_cases - start_cases
     if new_cases != {NEW_CASE}:
         raise DemoFailure(f"new cases {sorted(new_cases)}, not only {NEW_CASE}")
-    manifest = json.loads((GOLDEN_ROOT / NEW_CASE / "defects.json").read_text())
+    manifest = json.loads(_git("show", f"{END}:{GOLDEN_PREFIX}{NEW_CASE}/defects.json"))
     overlaps = sum(
         defect["class"] == "overlapping_interval" for defect in manifest["defects"]
     )
     if overlaps < 1:
         raise DemoFailure(f"{NEW_CASE} declares no overlapping_interval")
     print(
-        f"goldens: {len(start_cases)} existing cases byte-identical to {START};"
+        f"goldens: {len(start_cases)} existing cases byte-identical {START}..{END};"
         f" {NEW_CASE} new with {overlaps} overlapping_interval defect(s)"
     )
     return overlaps
