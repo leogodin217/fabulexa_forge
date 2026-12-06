@@ -11,6 +11,8 @@ import pytest
 from fabulexa_forge.config.models import Amount, Correlated, MispointReference, Target
 from fabulexa_forge.corrupters.operations.mispoint_reference import (
     MispointReferenceCorrupter,
+    donor_pool_size,
+    load_donor_universe,
     mispoint_impact,
     resolve_donor_pool,
     resolve_reference_write_anchor,
@@ -190,13 +192,21 @@ def _apply(
 
 def test_donor_pool_lexicographically_sorted() -> None:
     state = CorruptState(tables={"records__doctor": _doctors(["d3", "d1", "d2"])})
-    pool = resolve_donor_pool(state, _FORK_PATH, "doctor", "d1", None)
+    pool = tuple(
+        resolve_donor_pool(
+            state, load_donor_universe(state, _FORK_PATH, "doctor", False), "d1", None
+        ).to_pylist()
+    )
     assert pool == ("d2", "d3")
 
 
 def test_donor_pool_excludes_current_stored_id() -> None:
     state = CorruptState(tables={"records__doctor": _doctors(["d1", "d2"])})
-    pool = resolve_donor_pool(state, _FORK_PATH, "doctor", "d1", None)
+    pool = tuple(
+        resolve_donor_pool(
+            state, load_donor_universe(state, _FORK_PATH, "doctor", False), "d1", None
+        ).to_pylist()
+    )
     assert pool == ("d2",)
 
 
@@ -205,21 +215,32 @@ def test_donor_pool_sentinel_id_trivially_excluded_when_current() -> None:
     trivially excluded from the pool -- only because it *is* current_id."""
     sentinel = "__dangling__0"
     state = CorruptState(tables={"records__doctor": _doctors(["d1", "d2", sentinel])})
-    pool = resolve_donor_pool(state, _FORK_PATH, "doctor", sentinel, None)
+    pool = tuple(
+        resolve_donor_pool(
+            state,
+            load_donor_universe(state, _FORK_PATH, "doctor", False),
+            sentinel,
+            None,
+        ).to_pylist()
+    )
     assert pool == ("d1", "d2")
 
 
 def test_donor_pool_sentinel_id_is_a_legitimate_donor_otherwise() -> None:
     sentinel = "__dangling__0"
     state = CorruptState(tables={"records__doctor": _doctors(["d1", "d2", sentinel])})
-    pool = resolve_donor_pool(state, _FORK_PATH, "doctor", "d1", None)
+    pool = tuple(
+        resolve_donor_pool(
+            state, load_donor_universe(state, _FORK_PATH, "doctor", False), "d1", None
+        ).to_pylist()
+    )
     assert sentinel in pool
 
 
 def test_resolve_donor_pool_absent_target_table_raises_corrupt_error() -> None:
     state = CorruptState(tables={})
     with pytest.raises(CorruptError, match="records__doctor"):
-        resolve_donor_pool(state, _FORK_PATH, "doctor", "d1", None)
+        load_donor_universe(state, _FORK_PATH, "doctor", False)
 
 
 # ---------------------------------------------------------------------------
@@ -237,7 +258,11 @@ def test_constrained_donor_pool_excludes_donor_created_at_or_before_anchor() -> 
             )
         }
     )
-    pool = resolve_donor_pool(state, _FORK_PATH, "doctor", "d1", 10)
+    pool = tuple(
+        resolve_donor_pool(
+            state, load_donor_universe(state, _FORK_PATH, "doctor", True), "d1", 10
+        ).to_pylist()
+    )
     assert pool == ("d3",)
 
 
@@ -251,7 +276,11 @@ def test_constrained_donor_pool_creation_time_is_minimum_among_duplicate_rows() 
             )
         }
     )
-    pool = resolve_donor_pool(state, _FORK_PATH, "doctor", "d1", 10)
+    pool = tuple(
+        resolve_donor_pool(
+            state, load_donor_universe(state, _FORK_PATH, "doctor", True), "d1", 10
+        ).to_pylist()
+    )
     assert pool == ("d3",)
 
 
@@ -259,8 +288,36 @@ def test_constrained_donor_pool_empty_when_no_donor_created_late_enough() -> Non
     state = CorruptState(
         tables={"records__doctor": _doctors_with_created([("d1", 0), ("d2", 5)])}
     )
-    pool = resolve_donor_pool(state, _FORK_PATH, "doctor", "d1", 100)
+    pool = tuple(
+        resolve_donor_pool(
+            state, load_donor_universe(state, _FORK_PATH, "doctor", True), "d1", 100
+        ).to_pylist()
+    )
     assert pool == ()
+
+
+@pytest.mark.parametrize("current_id", ["d1", "d2", "d4", "absent"])
+@pytest.mark.parametrize("bound", [None, -1, 0, 5, 10, 11, 12, 100])
+def test_donor_pool_size_equals_the_resolved_pool_length(
+    current_id: str, bound: int | None
+) -> None:
+    """`donor_pool_size` sizes the pool by binary search exactly as
+    `resolve_donor_pool` builds it, current id present or absent."""
+    # Arrange
+    state = CorruptState(
+        tables={
+            "records__doctor": _doctors_with_created(
+                [("d3", 11), ("d1", 0), ("d2", 10), ("d2", 12), ("d4", 11)]
+            )
+        }
+    )
+    universe = load_donor_universe(state, _FORK_PATH, "doctor", bound is not None)
+
+    # Act
+    size = donor_pool_size(universe, current_id, bound)
+
+    # Assert
+    assert size == len(resolve_donor_pool(state, universe, current_id, bound))
 
 
 # ---------------------------------------------------------------------------

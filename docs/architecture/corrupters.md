@@ -100,7 +100,7 @@ out/
 | [`corrupters/state.py`](../../src/fabulexa_forge/corrupters/state.py) | `WorkingTable`, `CorruptState`, `OperationOutcome`, `CorruptReport` — the in-flight working set and the per-operation report |
 | [`corrupters/operations/__init__.py`](../../src/fabulexa_forge/corrupters/operations/__init__.py) | The `Corrupter` protocol and the `kind → Corrupter` dispatch registry |
 | [`corrupters/operations/`](../../src/fabulexa_forge/corrupters/operations/) (`null_cells.py`, `duplicate_rows.py`, `delete_rows.py`, `insert_rows.py`, `schema_drift.py`, `dangle_reference.py`, `mispoint_reference.py`, `freeze_series.py`, `drop_events.py`, `shift_sim_time.py`, `mutate_cells.py`, `distort_intervals.py`) | One handler per operation kind |
-| [`corrupters/operations/_impact.py`](../../src/fabulexa_forge/corrupters/operations/_impact.py) | Shared impact-declaration helpers the handlers read the working state through, including the family-C C6-mirror oracle (`resolve_c6_anchor`, `series_round_trip_fails`) `mispoint_reference` also reads for its records-reference impact rule, series enumeration (`enumerate_series_units`), and the C16 domain-closure predicate `mutate_cells` and `duplicate_rows` read (`enum_value_undeclared`) |
+| [`corrupters/operations/_impact.py`](../../src/fabulexa_forge/corrupters/operations/_impact.py) | Shared impact-declaration helpers the handlers read the working state through, including the family-C C6-mirror oracle (`resolve_c6_anchor`, `series_round_trip_fails`) `mispoint_reference` also reads for its records-reference impact rule, the series-unit pool (`pool_series_units`), and the C16 domain-closure predicate `mutate_cells` and `duplicate_rows` read (`enum_value_undeclared`) |
 | [`corrupters/engine.py`](../../src/fabulexa_forge/corrupters/engine.py) | `corrupt_emit` — the driver: guard single-branch, verify source conformance, validate the config, materialize the working set, thread the operations, write the output, assemble and write the manifest |
 | [`corrupters/base_writer.py`](../../src/fabulexa_forge/corrupters/base_writer.py) | `write_base_emit` — the base-emit writer; the one place in the package that writes base-format knowledge, deliberately kept out of the schema-agnostic `writers/` |
 | [`corrupters/manifest.py`](../../src/fabulexa_forge/corrupters/manifest.py) | The manifest value/model types — `ImpactCode`, `RowCategory`, `RowRef`, `Locator` (`ColumnLocator` / `RowLocator` / `CellLocator`), `DefectRecord`, `ManifestDefect`, `DefectSource`, `DefectCounts`, `DefectManifest` |
@@ -424,7 +424,7 @@ The three family-C operations (`freeze_series`, `drop_events`, `shift_sim_time`)
 | `drop_events` | event row | working `history` rows narrowed to `fork_path` + `where`, canonical content order |
 | `shift_sim_time`, `shift.kind: offset` | event row | same as `drop_events` |
 | `shift_sim_time`, `shift.kind: collide` / `swap` | event row | same, minus rows with no predecessor tick |
-| `freeze_series` | series | distinct `(kind, record_id, property)` triples among the narrowed rows whose timeline has ≥ 2 rows, ordered lexicographically ascending (`enumerate_series_units`) |
+| `freeze_series` | series | distinct `(kind, record_id, property)` triples among the narrowed rows whose timeline has ≥ 2 rows, ordered lexicographically ascending (`pool_series_units`) |
 
 For `freeze_series`, `where` decides series-universe *membership* (a series qualifies
 when at least one of its rows survives the narrowing), but a selected freeze acts on the

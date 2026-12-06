@@ -12,6 +12,7 @@ names and patterns, and § Selection is faithful; sampling is deterministic.
 from __future__ import annotations
 
 import fnmatch
+import heapq
 import math
 from typing import TYPE_CHECKING, cast
 
@@ -257,7 +258,9 @@ def draw_weighted_sample(
     included, so stream consumption depends only on N — keys positive-weight
     units by u ** (1.0 / w), selects the min(k, positive-weight count)
     largest keys, ties broken by lower index. Zero-weight units are never
-    chosen.
+    chosen. Only the k best keys are held -- a bounded min-heap whose root is
+    the worst kept key (the smallest; among equal keys, the higher index) --
+    so the draw holds O(k) keys, not one per unit.
 
     Args:
         weights: Per-unit weights in pooled canonical unit order; >= 0.
@@ -273,16 +276,17 @@ def draw_weighted_sample(
     if n == 0:
         return []
     k = _amount_k(amount, n)
-    keys: list[tuple[float, int]] = []
+    kept: list[tuple[float, int]] = []
     for index, weight in enumerate(weights):
         u = rng.random()
-        if weight > 0:
-            keys.append((u ** (1.0 / weight), index))
-    if not keys:
-        return []
-    k = min(k, len(keys))
-    keys.sort(key=lambda pair: (-pair[0], pair[1]))
-    return sorted(index for _key, index in keys[:k])
+        if weight <= 0 or k == 0:
+            continue
+        entry = (u ** (1.0 / weight), -index)
+        if len(kept) < k:
+            heapq.heappush(kept, entry)
+        elif entry > kept[0]:
+            heapq.heapreplace(kept, entry)
+    return sorted(-negated_index for _key, negated_index in kept)
 
 
 def _project_indexed(

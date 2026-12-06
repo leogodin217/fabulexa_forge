@@ -20,20 +20,19 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.corrupters.manifest import DefectRecord
 from fabulexa_forge.corrupters.operations._impact import (
+    PooledRows,
     branch_slice_at,
     draw_delta,
+    draw_pooled_rows,
     enum_value_undeclared,
-    enumerate_row_units,
     history_series_exists,
     is_pinned_record_id,
-    placement_populations,
     property_name_for_prop_column,
     resolve_c6_anchor,
     resolve_pooled_populations,
     row_category_for_table,
     row_dict,
     row_locator,
-    unit_row_weights,
 )
 from fabulexa_forge.corrupters.operations._mutations import (
     resample_donor_pool,
@@ -41,9 +40,6 @@ from fabulexa_forge.corrupters.operations._mutations import (
     transform,
 )
 from fabulexa_forge.corrupters.selection import (
-    derive_row_weights,
-    draw_sample,
-    draw_weighted_sample,
     match_column_entries,
     resolve_target_tables,
 )
@@ -309,15 +305,10 @@ class DuplicateRowsCorrupter:
             per_table_columns = [[] for _ in populations]
             table_included = [True for _ in populations]
 
-        row_units = enumerate_row_units(populations, table_included)
-        if operation.placement is not None:
-            row_weights = derive_row_weights(
-                state, operation.placement, placement_populations(populations), rng
-            )
-            weights = unit_row_weights(row_units, row_weights)
-            drawn = draw_weighted_sample(weights, operation.amount, rng)
-        else:
-            drawn = draw_sample(len(row_units), operation.amount, rng)
+        pool = PooledRows(tuple(populations), tuple(table_included))
+        drawn = draw_pooled_rows(
+            state, pool, operation.placement, operation.amount, rng
+        )
         units_selected = len(drawn)
 
         sentinel_cache: dict[tuple[str, str], object] = {}
@@ -345,8 +336,7 @@ class DuplicateRowsCorrupter:
 
         new_rows_by_table: list[list[dict[str, object]]] = [[] for _ in populations]
         defects: list[DefectRecord] = []
-        for unit_index in sorted(drawn):
-            table_idx, row_pos = row_units[unit_index]
+        for table_idx, row_pos in drawn:
             population = populations[table_idx]
             table_spec = population.working_table.spec
             columns_by_name = {col.name: col for col in table_spec.columns}

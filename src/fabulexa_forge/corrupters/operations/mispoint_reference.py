@@ -17,14 +17,22 @@ target kind with the cell's current id, which `dangle_reference`'s
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass
+from functools import partial
+from operator import methodcaller
 from typing import TYPE_CHECKING, NamedTuple
 
+import pyarrow as pa
+
+from fabulexa_forge._sql import render_typed_literal
 from fabulexa_forge.config.models import MispointReference
 from fabulexa_forge.corrupters.manifest import DefectRecord
 from fabulexa_forge.corrupters.operations._impact import (
+    PooledCells,
     branch_slice_at,
     cell_locator,
-    enumerate_cell_units,
+    draw_eligible_units,
     is_membership_id_column,
     membership_partner_column,
     placement_populations,
@@ -35,13 +43,10 @@ from fabulexa_forge.corrupters.operations._impact import (
     row_category_for_table,
     row_dict,
     series_round_trip_fails,
-    unit_row_weights,
-    write_back_pooled_columns,
+    write_back_written_cells,
 )
 from fabulexa_forge.corrupters.selection import (
     derive_row_weights,
-    draw_sample,
-    draw_weighted_sample,
     match_column_entries,
     resolve_target_tables,
 )
@@ -51,8 +56,7 @@ from fabulexa_forge.errors import CorruptError
 
 if TYPE_CHECKING:
     import random
-
-    import pyarrow as pa
+    from collections.abc import Iterator
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.manifest import ImpactCode
@@ -91,20 +95,34 @@ def _resolve_target_kind_and_id(
     return col_spec.references, id_value
 
 
-def resolve_donor_pool(
-    state: "CorruptState",
-    fork_path: str,
-    target_kind: str,
-    current_id: str,
-    minimum_created_sim_time: int | None,
-) -> tuple[str, ...]:
-    """The sorted donor pool for one reference cell.
+_AS_PY = methodcaller("as_py")
+"""An Arrow scalar's Python value -- the `bisect` key over an Arrow array."""
 
-    Distinct `record_id` values of the working `records__<target_kind>` table
-    on `fork_path`, excluding `current_id`, optionally restricted to donors
-    whose creation time (minimum `created_sim_time` among the donor's rows on
-    `fork_path`) is strictly greater than `minimum_created_sim_time`.
-    Lexicographically ascending -- the seeded donor draw indexes this order.
+
+_DONOR_POSITION_COLUMN = "__donor_position__"
+
+
+@dataclass(frozen=True)
+class DonorUniverse:
+    """One target kind's donor universe, held in Arrow: every distinct
+    `record_id` of the working `records__<kind>` table on `fork_path`,
+    ascending, and (for the constrained mode) each one's creation time."""
+
+    donors: pa.Table
+    """One row per distinct record id, ascending by `id`: `id`, its
+    0-based position, and (constrained mode only) `created`, the id's
+    minimum `created_sim_time` among its rows on `fork_path`."""
+    created_ascending: pa.Array | None
+    """The `created` column, sorted ascending; None for the unconstrained
+    mode."""
+    id_type: str
+    """The `record_id` column's declared type, for typed id literals."""
+
+
+def load_donor_universe(
+    state: "CorruptState", fork_path: str, target_kind: str, constrained: bool
+) -> DonorUniverse:
+    """Read one target kind's donor universe from the working set.
 
     Args:
         state: The shared working set, as of the operation's start.
@@ -112,15 +130,12 @@ def resolve_donor_pool(
             creation times read only rows carrying it. (Single-branch stage:
             every working row does, so the narrowing is definitionally a
             no-op -- stated so the contract says what the values mean.)
-        target_kind: The cell's resolved target records kind.
-        current_id: The cell's current stored id (excluded from the pool).
-        minimum_created_sim_time: None for the unconstrained mode; otherwise
-            the cell's write anchor -- an exclusive lower bound on donor
-            creation time.
+        target_kind: The resolved target records kind.
+        constrained: Whether to read creation times (the
+            `created_after_reference` mode).
 
     Returns:
-        The sorted donor ids; empty when no donor qualifies (the cell is
-        then population-filtered, never an error).
+        The kind's donor universe.
 
     Raises:
         CorruptError: `records__<target_kind>` is absent from the working
@@ -131,43 +146,111 @@ def resolve_donor_pool(
     working = state.tables.get(table_name)
     if working is None:
         raise CorruptError(
-            f"resolve_donor_pool: working set carries no {table_name!r} table"
+            f"load_donor_universe: working set carries no {table_name!r} table"
         )
-    data = working.data
-    fork_paths = data.column("fork_path")
-    record_ids = data.column("record_id")
-    if minimum_created_sim_time is None:
-        donors = {
-            record_id
-            for i in range(data.num_rows)
-            if fork_paths[i].as_py() == fork_path
-            and (record_id := record_ids[i].as_py()) != current_id
-        }
-        return tuple(sorted(donors))
+    column_types = {col.name: col.type for col in working.spec.columns}
+    fork_literal = render_typed_literal(fork_path, column_types["fork_path"])
+    created_select = ', min("created_sim_time") AS created' if constrained else ""
+    with state.register_relation(working.data) as relation:
+        sql = (
+            f'SELECT "record_id" AS id{created_select} FROM {relation}'
+            f' WHERE "fork_path" = {fork_literal} GROUP BY "record_id"'
+        )
+        donors = state.connection.execute(sql).fetch_arrow_table().sort_by("id")
+    donors = donors.append_column(
+        _DONOR_POSITION_COLUMN, pa.array(range(donors.num_rows), type=pa.int64())
+    )
+    created_ascending = donors.column("created").sort() if constrained else None
+    return DonorUniverse(
+        donors=donors,
+        created_ascending=created_ascending,
+        id_type=column_types["record_id"],
+    )
 
-    created_sim_times = data.column("created_sim_time")
-    creation_times: dict[str, int] = {}
-    for i in range(data.num_rows):
-        if fork_paths[i].as_py() != fork_path:
-            continue
-        record_id = record_ids[i].as_py()
-        if record_id == current_id:
-            continue
-        created = created_sim_times[i].as_py()
-        earliest = creation_times.get(record_id)
-        if earliest is None or created < earliest:
-            creation_times[record_id] = created
-    donors = {
-        record_id
-        for record_id, created in creation_times.items()
-        if created > minimum_created_sim_time
-    }
-    return tuple(sorted(donors))
+
+def _universe_position(universe: DonorUniverse, record_id: str) -> int | None:
+    """`record_id`'s position in the universe's ascending ids, or None when
+    absent."""
+    ids = universe.donors.column("id")
+    position = bisect_left(ids, record_id, key=_AS_PY)
+    if position < len(ids) and ids[position].as_py() == record_id:
+        return position
+    return None
+
+
+def donor_pool_size(
+    universe: DonorUniverse, current_id: str, minimum_created_sim_time: int | None
+) -> int:
+    """The size of one reference cell's donor pool, by binary search over the
+    universe -- `len(resolve_donor_pool(...))` without building the pool.
+
+    Args:
+        universe: The cell's target kind's donor universe.
+        current_id: The cell's current stored id (excluded from the pool).
+        minimum_created_sim_time: None for the unconstrained mode; otherwise
+            the cell's write anchor -- an exclusive lower bound on donor
+            creation time.
+
+    Returns:
+        The number of donors the cell's pool holds.
+    """
+    position = _universe_position(universe, current_id)
+    if minimum_created_sim_time is None:
+        donor_count: int = universe.donors.num_rows
+        return donor_count - (position is not None)
+    created_ascending = universe.created_ascending
+    assert created_ascending is not None
+    created_after = len(created_ascending) - bisect_right(
+        created_ascending, minimum_created_sim_time, key=_AS_PY
+    )
+    current_counted = (
+        position is not None
+        and universe.donors.column("created")[position].as_py()
+        > minimum_created_sim_time
+    )
+    return created_after - current_counted
+
+
+def resolve_donor_pool(
+    state: "CorruptState",
+    universe: DonorUniverse,
+    current_id: str,
+    minimum_created_sim_time: int | None,
+) -> pa.Array:
+    """The sorted donor pool for one reference cell.
+
+    The universe's ids, excluding `current_id`, optionally restricted to
+    donors whose creation time is strictly greater than
+    `minimum_created_sim_time`. Lexicographically ascending -- the seeded
+    donor draw indexes this order.
+
+    Args:
+        state: The run's working set, whose connection runs the filter.
+        universe: The cell's target kind's donor universe.
+        current_id: The cell's current stored id (excluded from the pool).
+        minimum_created_sim_time: None for the unconstrained mode; otherwise
+            the cell's write anchor -- an exclusive lower bound on donor
+            creation time.
+
+    Returns:
+        The sorted donor ids, as an Arrow array; empty when no donor
+        qualifies (the cell is then population-filtered, never an error).
+    """
+    predicate = f'"id" <> {render_typed_literal(current_id, universe.id_type)}'
+    if minimum_created_sim_time is not None:
+        predicate += f' AND "created" > {minimum_created_sim_time:d}'
+    with state.register_relation(universe.donors) as relation:
+        sql = (
+            f'SELECT "id" FROM {relation} WHERE {predicate}'
+            f' ORDER BY "{_DONOR_POSITION_COLUMN}"'
+        )
+        pool = state.connection.execute(sql).fetch_arrow_table()
+    return pool.column("id").combine_chunks()
 
 
 def donor_record_index(state: "CorruptState", kind: str, donor_id: str) -> int:
     """The donor's `record_index`, read from the same operation-start working
-    state `resolve_donor_pool` drew the pool from -- the sibling
+    state `load_donor_universe` read the donors from -- the sibling
     `ref_index__` cell's co-point value.
 
     Args:
@@ -345,6 +428,76 @@ def mispoint_impact(
     return ("beyond-c1-c12",)
 
 
+class _EligibleCell(NamedTuple):
+    """One eligible cell unit: its pool position, its target kind, its
+    current stored id and its donor-creation bound (None unconstrained)."""
+
+    table_idx: int
+    row_pos: int
+    column: str
+    target_kind: str
+    current_id: str
+    minimum_created_sim_time: int | None
+
+
+def _eligible_cells(
+    state: "CorruptState",
+    pool: PooledCells,
+    universes: dict[str, DonorUniverse],
+    fork_path: str,
+    slice_at: int,
+    constrained: bool,
+) -> "Iterator[_EligibleCell]":
+    """The pool's eligible cell units in canonical table -> row -> column
+    order (§ Selection is faithful).
+
+    Population filters (1)+(2) via `_resolve_target_kind_and_id`, (3): the
+    target `records__<kind>` table present in the working set, (4): the
+    cell's donor pool non-empty -- sized by `donor_pool_size` against the
+    kind's universe, loaded once per kind into `universes` and never built
+    per cell.
+    """
+    for unit in range(len(pool)):
+        table_idx, row_pos, column = pool.locate(unit)
+        population = pool.populations[table_idx]
+        col_spec = next(
+            col for col in population.working_table.spec.columns if col.name == column
+        )
+        resolved = _resolve_target_kind_and_id(
+            column, col_spec, population.content, row_pos
+        )
+        if resolved is None:
+            continue
+        target_kind, current_id = resolved
+        if f"records__{target_kind}" not in state.tables:
+            continue
+        minimum_created_sim_time: int | None = None
+        if constrained:
+            minimum_created_sim_time = resolve_reference_write_anchor(
+                state,
+                fork_path,
+                slice_at,
+                population.working_table.spec,
+                col_spec,
+                row_dict(population.content, row_pos),
+            )
+        if target_kind not in universes:
+            universes[target_kind] = load_donor_universe(
+                state, fork_path, target_kind, constrained
+            )
+        universe = universes[target_kind]
+        if donor_pool_size(universe, current_id, minimum_created_sim_time) == 0:
+            continue
+        yield _EligibleCell(
+            table_idx,
+            row_pos,
+            column,
+            target_kind,
+            current_id,
+            minimum_created_sim_time,
+        )
+
+
 class _Mispoint(NamedTuple):
     """One performed cell rewrite: which resolved table, its column, its
     pre-write row content (for the locator/record_id), and its drawn donor."""
@@ -399,105 +552,82 @@ class MispointReferenceCorrupter:
         populations = resolve_pooled_populations(
             state, table_names, fork_path, operation.target.where
         )
-        per_table_columns = [
-            match_column_entries(
-                entries,
-                [
-                    col.name
-                    for col in population.working_table.spec.columns
-                    if is_reference_column(col)
-                ],
-            )
-            for population in populations
-        ]
-        cell_units = enumerate_cell_units(populations, per_table_columns)
+        pool = PooledCells(
+            tuple(populations),
+            tuple(
+                tuple(
+                    match_column_entries(
+                        entries,
+                        [
+                            col.name
+                            for col in population.working_table.spec.columns
+                            if is_reference_column(col)
+                        ],
+                    )
+                )
+                for population in populations
+            ),
+        )
         slice_at = branch_slice_at(sidecar, fork_path)
         constrained = operation.constraint is not None
-
-        # Population filters (1)+(2) via _resolve_target_kind_and_id, (3):
-        # the target records__<kind> table must be present in the working
-        # set, (4, new): the donor pool must be non-empty. Cells enumerated
-        # in canonical table -> row -> column order (§ Selection is faithful).
-        # eligible_units/eligible_pools are parallel lists, so unit_row_weights
-        # sees the shipped (table_index, row_pos, column) cell-unit shape
-        # (its trailing target_kind element is ignored by that expansion).
-        eligible_units: list[tuple[int, int, str, str]] = []
-        eligible_pools: list[tuple[str, ...]] = []
-        for table_idx, row_pos, column in cell_units:
-            population = populations[table_idx]
-            columns_by_name = {
-                col.name: col for col in population.working_table.spec.columns
-            }
-            resolved = _resolve_target_kind_and_id(
-                column, columns_by_name[column], population.content, row_pos
-            )
-            if resolved is None:
-                continue
-            target_kind, current_id = resolved
-            if f"records__{target_kind}" not in state.tables:
-                continue
-            minimum_created_sim_time: int | None = None
-            if constrained:
-                minimum_created_sim_time = resolve_reference_write_anchor(
-                    state,
-                    fork_path,
-                    slice_at,
-                    population.working_table.spec,
-                    columns_by_name[column],
-                    row_dict(population.content, row_pos),
-                )
-            pool = resolve_donor_pool(
-                state, fork_path, target_kind, current_id, minimum_created_sim_time
-            )
-            if not pool:
-                continue
-            eligible_units.append((table_idx, row_pos, column, target_kind))
-            eligible_pools.append(pool)
-
-        if operation.placement is not None:
-            row_weights = derive_row_weights(
+        universes: dict[str, DonorUniverse] = {}
+        row_weights = (
+            derive_row_weights(
                 state, operation.placement, placement_populations(populations), rng
             )
-            weights = unit_row_weights(eligible_units, row_weights)
-            drawn = sorted(draw_weighted_sample(weights, operation.amount, rng))
-        else:
-            drawn = sorted(draw_sample(len(eligible_units), operation.amount, rng))
+            if operation.placement is not None
+            else None
+        )
+        drawn = draw_eligible_units(
+            partial(
+                _eligible_cells,
+                state,
+                pool,
+                universes,
+                fork_path,
+                slice_at,
+                constrained,
+            ),
+            row_weights,
+            operation.amount,
+            rng,
+        )
         units_selected = len(drawn)
 
-        py_columns_by_table: list[dict[str, list[object]]] = [{} for _ in populations]
+        written_by_table: list[dict[tuple[int, str], object]] = [
+            {} for _ in populations
+        ]
         mispoints: list[_Mispoint] = []
-        for idx in drawn:
-            table_idx, row_pos, column, target_kind = eligible_units[idx]
-            pool = eligible_pools[idx]
-            population = populations[table_idx]
+        for cell in drawn:
+            population = populations[cell.table_idx]
             columns_by_name = {
                 col.name: col for col in population.working_table.spec.columns
             }
-            py_columns = py_columns_by_table[table_idx]
-            physical_row = population.physical_indices[row_pos]
+            written = written_by_table[cell.table_idx]
             # Slot (3): one donor draw per selected unit, ascending
             # selected-unit order, indexing the unit's sorted donor pool.
-            donor = pool[rng.randrange(len(pool))]
+            donor_pool = resolve_donor_pool(
+                state,
+                universes[cell.target_kind],
+                cell.current_id,
+                cell.minimum_created_sim_time,
+            )
+            donor = donor_pool[rng.randrange(len(donor_pool))].as_py()
+            assert isinstance(donor, str)
 
-            if column not in py_columns:
-                py_columns[column] = population.working_table.data.column(
-                    column
-                ).to_pylist()
-            py_columns[column][physical_row] = donor
-
-            sibling = records_reference_sibling(column, columns_by_name[column])
+            written[(cell.row_pos, cell.column)] = donor
+            sibling = records_reference_sibling(
+                cell.column, columns_by_name[cell.column]
+            )
             if sibling is not None:
-                donor_index = donor_record_index(state, target_kind, donor)
-                if sibling not in py_columns:
-                    py_columns[sibling] = population.working_table.data.column(
-                        sibling
-                    ).to_pylist()
-                py_columns[sibling][physical_row] = donor_index
+                written[(cell.row_pos, sibling)] = donor_record_index(
+                    state, cell.target_kind, donor
+                )
 
-            row = row_dict(population.content, row_pos)
-            mispoints.append(_Mispoint(table_idx, column, row, donor))
+            row = row_dict(population.content, cell.row_pos)
+            mispoints.append(_Mispoint(cell.table_idx, cell.column, row, donor))
 
-        write_back_pooled_columns(state, populations, py_columns_by_table)
+        write_back_written_cells(state, populations, written_by_table)
 
         defect_class = (
             "point_in_time_dangling_reference"

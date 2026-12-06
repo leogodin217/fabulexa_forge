@@ -15,18 +15,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pyarrow as pa
-
 from fabulexa_forge.config.models import DropEvents
 from fabulexa_forge.corrupters.manifest import DefectRecord
 from fabulexa_forge.corrupters.operations._impact import (
     PairKey,
+    PooledRows,
     SeriesKey,
     anchor_participant_impact,
     branch_slice_at,
     c11_converse_broken,
-    enumerate_row_units,
-    placement_populations,
+    draw_pooled_rows,
     resolve_c6_anchor,
     resolve_pooled_populations,
     row_category_for_table,
@@ -35,15 +33,10 @@ from fabulexa_forge.corrupters.operations._impact import (
     series_key,
     series_missing_genesis_row,
     series_round_trip_fails,
-    unit_row_weights,
     with_c13,
+    without_physical_rows,
 )
-from fabulexa_forge.corrupters.selection import (
-    derive_row_weights,
-    draw_sample,
-    draw_weighted_sample,
-    resolve_target_tables,
-)
+from fabulexa_forge.corrupters.selection import resolve_target_tables
 from fabulexa_forge.corrupters.state import OperationOutcome, WorkingTable
 
 if TYPE_CHECKING:
@@ -72,15 +65,10 @@ class DropEventsCorrupter:
         populations = resolve_pooled_populations(
             state, table_names, fork_path, operation.target.where
         )
-        row_units = enumerate_row_units(populations, [True for _ in populations])
-        if operation.placement is not None:
-            row_weights = derive_row_weights(
-                state, operation.placement, placement_populations(populations), rng
-            )
-            weights = unit_row_weights(row_units, row_weights)
-            drawn = draw_weighted_sample(weights, operation.amount, rng)
-        else:
-            drawn = draw_sample(len(row_units), operation.amount, rng)
+        pool = PooledRows(tuple(populations), tuple(True for _ in populations))
+        drawn = draw_pooled_rows(
+            state, pool, operation.placement, operation.amount, rng
+        )
         units_selected = len(drawn)
         if not drawn:
             return OperationOutcome(
@@ -97,10 +85,9 @@ class DropEventsCorrupter:
 
         selected: list[tuple[int, dict[str, object]]] = []
         series_keys: set[SeriesKey] = set()
-        for unit_index in sorted(drawn):
-            table_idx, row_pos = row_units[unit_index]
+        for table_idx, row_pos in drawn:
             population = populations[table_idx]
-            physical_row = population.physical_indices[row_pos]
+            physical_row = population.physical_row(row_pos)
             row = row_dict(population.content, row_pos)
             selected.append((physical_row, row))
             series_keys.add(series_key(row))
@@ -110,11 +97,9 @@ class DropEventsCorrupter:
             for key in series_keys
         }
 
-        drop_positions = {physical_row for physical_row, _row in selected}
-        keep_indices = [
-            i for i in range(history_table.data.num_rows) if i not in drop_positions
-        ]
-        new_data = history_table.data.take(pa.array(keep_indices, type=pa.int64()))
+        new_data = without_physical_rows(
+            history_table.data, (physical_row for physical_row, _row in selected)
+        )
         state.tables["history"] = WorkingTable(spec=history_table.spec, data=new_data)
 
         pair_keys: set[PairKey] = {

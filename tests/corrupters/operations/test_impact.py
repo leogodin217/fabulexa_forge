@@ -1,4 +1,4 @@
-"""Tests for the family-C impact oracle and series enumeration (`_impact.py`)."""
+"""Tests for the family-C impact oracle and the series-unit pool (`_impact.py`)."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ import pytest
 
 from fabulexa_forge.corrupters.operations._impact import (
     enum_value_undeclared,
-    enumerate_series_units,
-    membership_kind_id_pairs,
+    membership_referenced_ids,
+    pool_series_units,
     resolve_c6_anchor,
     series_round_trip_fails,
 )
@@ -435,8 +435,20 @@ class TestSeriesRoundTripFails:
 
 
 # ---------------------------------------------------------------------------
-# enumerate_series_units
+# pool_series_units
 # ---------------------------------------------------------------------------
+
+
+def _series_units(
+    population: pa.Table, timeline_source: pa.Table, fork_path: str
+) -> tuple[tuple[str, str, str], ...]:
+    """`pool_series_units`' units, each located, in pool order."""
+    state = CorruptState(tables={})
+    try:
+        pool = pool_series_units(state, population, timeline_source, fork_path)
+    finally:
+        state.close()
+    return tuple(pool.locate(unit) for unit in range(len(pool)))
 
 
 class TestEnumerateSeriesUnits:
@@ -451,7 +463,7 @@ class TestEnumerateSeriesUnits:
                 _series_row(20, "b", record_id="a001", property_="status"),
             ]
         )
-        units = enumerate_series_units(timeline, timeline, _FORK_PATH)
+        units = _series_units(timeline, timeline, _FORK_PATH)
         assert units == (
             ("actor", "a001", "name"),
             ("actor", "a001", "status"),
@@ -466,7 +478,7 @@ class TestEnumerateSeriesUnits:
                 _series_row(20, "b", record_id="a002", property_="status"),
             ]
         )
-        units = enumerate_series_units(timeline, timeline, _FORK_PATH)
+        units = _series_units(timeline, timeline, _FORK_PATH)
         assert units == (("actor", "a002", "status"),)
 
     def test_population_narrowing_membership_timeline_full(self) -> None:
@@ -482,7 +494,7 @@ class TestEnumerateSeriesUnits:
         population = _history_table(
             [_series_row(10, "a", record_id="a001", property_="status")]
         )
-        units = enumerate_series_units(population, timeline, _FORK_PATH)
+        units = _series_units(population, timeline, _FORK_PATH)
         assert units == (("actor", "a001", "status"),)
 
     def test_timeline_source_other_fork_path_rows_not_counted(self) -> None:
@@ -501,12 +513,12 @@ class TestEnumerateSeriesUnits:
         population = _history_table(
             [_series_row(10, "a", record_id="a001", property_="status")]
         )
-        units = enumerate_series_units(population, timeline, _FORK_PATH)
+        units = _series_units(population, timeline, _FORK_PATH)
         assert units == ()
 
     def test_empty_when_nothing_qualifies(self) -> None:
         timeline = _history_table([])
-        units = enumerate_series_units(timeline, timeline, _FORK_PATH)
+        units = _series_units(timeline, timeline, _FORK_PATH)
         assert units == ()
 
     def test_missing_history_column_raises(self) -> None:
@@ -521,11 +533,11 @@ class TestEnumerateSeriesUnits:
             }
         )
         with pytest.raises(CorruptError):
-            enumerate_series_units(malformed, malformed, _FORK_PATH)
+            _series_units(malformed, malformed, _FORK_PATH)
 
 
 # ---------------------------------------------------------------------------
-# membership_kind_id_pairs
+# membership_referenced_ids
 # ---------------------------------------------------------------------------
 
 
@@ -545,7 +557,7 @@ def _ward_spec() -> object:
     )
 
 
-class TestMembershipKindIdPairs:
+class TestMembershipReferencedIds:
     def test_collects_non_null_pairs_excludes_null_pairs(self) -> None:
         state = CorruptState(
             tables={
@@ -570,7 +582,7 @@ class TestMembershipKindIdPairs:
                 )
             }
         )
-        assert membership_kind_id_pairs(state) == frozenset({("doctor", "d1")})
+        assert membership_referenced_ids(state, "doctor", {"d1", "d2"}) == {"d1"}
 
     def test_non_membership_tables_ignored(self) -> None:
         records_spec = table_spec(
@@ -589,7 +601,7 @@ class TestMembershipKindIdPairs:
                 )
             }
         )
-        assert membership_kind_id_pairs(state) == frozenset()
+        assert membership_referenced_ids(state, "doctor", {"d1"}) == set()
 
     def test_kind_column_without_partner_id_column_is_skipped(self) -> None:
         """A `member__<f>__kind` column whose partner `__id` column is absent
@@ -622,7 +634,7 @@ class TestMembershipKindIdPairs:
                 )
             }
         )
-        assert membership_kind_id_pairs(state) == frozenset()
+        assert membership_referenced_ids(state, "doctor", {"d1"}) == set()
 
 
 # ---------------------------------------------------------------------------

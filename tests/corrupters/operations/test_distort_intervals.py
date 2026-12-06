@@ -1,4 +1,4 @@
-"""Tests for `enumerate_member_timelines` / `enumerate_interval_units`, the
+"""Tests for `member_timelines` / `interval_units`, the
 `build_membership_intervals` fixture (Phase 1), and `DistortIntervalsCorrupter`
 (Phase 2: per-mode rewrites, defects, locators, impacts, placement, pooling,
 determinism, and the engine end-to-end)."""
@@ -9,6 +9,7 @@ import random
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pyarrow as pa
 import pytest
 from reader._fixtures_build import build_membership_intervals
 
@@ -31,8 +32,8 @@ from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.corrupters.operations.delete_rows import DeleteRowsCorrupter
 from fabulexa_forge.corrupters.operations.distort_intervals import (
     DistortIntervalsCorrupter,
-    enumerate_interval_units,
-    enumerate_member_timelines,
+    interval_units,
+    member_timelines,
 )
 from fabulexa_forge.corrupters.operations.duplicate_rows import DuplicateRowsCorrupter
 from fabulexa_forge.corrupters.operations.mutate_cells import MutateCellsCorrupter
@@ -53,8 +54,6 @@ from .._helpers import (
 )
 
 if TYPE_CHECKING:
-    import pyarrow as pa
-
     from fabulexa_forge.corrupters.state import OperationOutcome
 
 _FORK_PATH = "trunk"
@@ -103,8 +102,63 @@ def _table(rows: list[dict[str, object]]) -> "pa.Table":
     return working_table(_membership_spec(), rows).data
 
 
+def _grouped_timelines(data: "pa.Table", fork_path: str) -> tuple[tuple[int, ...], ...]:
+    """`member_timelines`' result grouped into one tuple of physical row
+    indices per timeline, in timeline order."""
+    state = CorruptState(tables={})
+    try:
+        timelines = member_timelines(state, data, fork_path)
+    finally:
+        state.close()
+    grouped: dict[int, list[int]] = {}
+    for row, timeline in zip(
+        timelines.column("row").to_pylist(), timelines.column("timeline").to_pylist()
+    ):
+        grouped.setdefault(timeline, []).append(row)
+    return tuple(tuple(rows) for _timeline, rows in sorted(grouped.items()))
+
+
+def _grouped_units(
+    mode: str,
+    timelines: tuple[tuple[int, ...], ...],
+    data: "pa.Table",
+    population: frozenset[int],
+    slice_at: int,
+) -> tuple[tuple[int, int | None], ...]:
+    """`interval_units` over grouped `timelines`, its units as
+    `(mutated, successor)` pairs."""
+    successors = [
+        timeline[position + 1] if position + 1 < len(timeline) else None
+        for timeline in timelines
+        for position in range(len(timeline))
+    ]
+    timeline_table = pa.table(
+        {
+            "row": pa.array(
+                [row for timeline in timelines for row in timeline], type=pa.int64()
+            ),
+            "successor": pa.array(successors, type=pa.int64()),
+        }
+    )
+    state = CorruptState(tables={})
+    try:
+        units = interval_units(
+            state,
+            mode,
+            timeline_table,
+            data,
+            pa.array(sorted(population), type=pa.int64()),
+            slice_at,
+        )
+    finally:
+        state.close()
+    return tuple(
+        zip(units.column("mutated").to_pylist(), units.column("successor").to_pylist())
+    )
+
+
 # ---------------------------------------------------------------------------
-# enumerate_member_timelines: identity, NULL grouping, ordering, fork_path
+# member_timelines: identity, NULL grouping, ordering, fork_path
 # ---------------------------------------------------------------------------
 
 
@@ -116,7 +170,7 @@ def test_timeline_identity_groups_by_record_and_all_elements() -> None:
             _row("a1", 30, 40),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     assert timelines == ((0, 1),)
 
 
@@ -127,7 +181,7 @@ def test_differing_elem_value_yields_distinct_timelines() -> None:
             _row("a1", 30, 40, tag="y"),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     assert len(timelines) == 2
     assert {t for t in timelines} == {(0,), (1,)}
 
@@ -139,7 +193,7 @@ def test_differing_member_id_yields_distinct_timelines() -> None:
             _row("a1", 30, 40, doctor_id="d2"),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     assert len(timelines) == 2
 
 
@@ -152,7 +206,7 @@ def test_null_in_same_elem_column_groups_together() -> None:
             _row("a1", 30, 40, tag=None),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     assert timelines == ((0, 1),)
 
 
@@ -163,7 +217,7 @@ def test_null_vs_non_null_elem_value_yields_distinct_timelines() -> None:
             _row("a1", 10, 20, tag="present"),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     assert len(timelines) == 2
 
 
@@ -174,7 +228,7 @@ def test_within_timeline_order_is_joined_ascending() -> None:
             _row("a1", 10, 20),
         ]
     )
-    (timeline,) = enumerate_member_timelines(data, _FORK_PATH)
+    (timeline,) = _grouped_timelines(data, _FORK_PATH)
     assert timeline == (1, 0)
 
 
@@ -187,7 +241,7 @@ def test_joined_tie_breaks_by_canonical_content_order() -> None:
             _row("a1", 10, 20),
         ]
     )
-    (timeline,) = enumerate_member_timelines(data, _FORK_PATH)
+    (timeline,) = _grouped_timelines(data, _FORK_PATH)
     assert timeline == (1, 0)  # left=20 sorts before left=25
 
 
@@ -198,8 +252,8 @@ def test_byte_identical_rows_order_deterministically_across_calls() -> None:
             _row("a1", 10, 20),
         ]
     )
-    first = enumerate_member_timelines(data, _FORK_PATH)
-    second = enumerate_member_timelines(data, _FORK_PATH)
+    first = _grouped_timelines(data, _FORK_PATH)
+    second = _grouped_timelines(data, _FORK_PATH)
     assert first == second
 
 
@@ -210,7 +264,7 @@ def test_timeline_order_is_first_row_canonical_content_order() -> None:
             _row("a1", 10, 20),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     assert timelines == ((1,), (0,))
 
 
@@ -221,7 +275,7 @@ def test_fork_path_narrows_out_other_branches() -> None:
             _row("a1", 10, 20, fork_path="trunk@fork"),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     assert timelines == ((0,),)
 
 
@@ -239,15 +293,15 @@ def test_missing_structural_column_raises() -> None:
     )
     data = working_table(spec, [{"fork_path": "trunk", "record_id": "a1"}]).data
     with pytest.raises(CorruptError):
-        enumerate_member_timelines(data, _FORK_PATH)
+        _grouped_timelines(data, _FORK_PATH)
 
 
 def test_empty_table_yields_empty_timelines() -> None:
-    assert enumerate_member_timelines(_table([]), _FORK_PATH) == ()
+    assert _grouped_timelines(_table([]), _FORK_PATH) == ()
 
 
 # ---------------------------------------------------------------------------
-# enumerate_interval_units: overlap
+# interval_units: overlap
 # ---------------------------------------------------------------------------
 
 
@@ -261,9 +315,9 @@ def test_overlap_pairs_adjacent_rows_keyed_on_a() -> None:
             _row("a1", 40, 50),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     population = frozenset(range(data.num_rows))
-    units = enumerate_interval_units("overlap", timelines, data, population, _SLICE_AT)
+    units = _grouped_units("overlap", timelines, data, population, _SLICE_AT)
     assert units == ((0, 1), (1, 2))
 
 
@@ -274,9 +328,9 @@ def test_overlap_excludes_a_with_null_left() -> None:
             _row("a1", 25, 35),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     population = frozenset(range(data.num_rows))
-    units = enumerate_interval_units("overlap", timelines, data, population, _SLICE_AT)
+    units = _grouped_units("overlap", timelines, data, population, _SLICE_AT)
     assert units == ()
 
 
@@ -287,9 +341,9 @@ def test_overlap_excludes_b_with_span_under_2() -> None:
             _row("a1", 25, 26),  # span 1
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     population = frozenset(range(data.num_rows))
-    units = enumerate_interval_units("overlap", timelines, data, population, _SLICE_AT)
+    units = _grouped_units("overlap", timelines, data, population, _SLICE_AT)
     assert units == ()
 
 
@@ -300,9 +354,9 @@ def test_overlap_open_b_uses_slice_at_as_boundary() -> None:
             _row("a1", 96, None),  # slice_at(100) - 96 = 4 >= 2
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     population = frozenset(range(data.num_rows))
-    units = enumerate_interval_units("overlap", timelines, data, population, _SLICE_AT)
+    units = _grouped_units("overlap", timelines, data, population, _SLICE_AT)
     assert units == ((0, 1),)
 
     data_close = _table(
@@ -311,16 +365,16 @@ def test_overlap_open_b_uses_slice_at_as_boundary() -> None:
             _row("a2", 99, None),  # slice_at(100) - 99 = 1 < 2
         ]
     )
-    timelines_close = enumerate_member_timelines(data_close, _FORK_PATH)
+    timelines_close = _grouped_timelines(data_close, _FORK_PATH)
     population_close = frozenset(range(data_close.num_rows))
-    units_close = enumerate_interval_units(
+    units_close = _grouped_units(
         "overlap", timelines_close, data_close, population_close, _SLICE_AT
     )
     assert units_close == ()
 
 
 # ---------------------------------------------------------------------------
-# enumerate_interval_units: gap
+# interval_units: gap
 # ---------------------------------------------------------------------------
 
 
@@ -333,9 +387,9 @@ def test_gap_requires_closed_span_at_least_2() -> None:
             _row("a4", 10, None),  # open -- excluded
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     population = frozenset(range(data.num_rows))
-    units = enumerate_interval_units("gap", timelines, data, population, _SLICE_AT)
+    units = _grouped_units("gap", timelines, data, population, _SLICE_AT)
     (row_index, successor) = units[0]
     assert len(units) == 1
     assert successor is None
@@ -343,7 +397,7 @@ def test_gap_requires_closed_span_at_least_2() -> None:
 
 
 # ---------------------------------------------------------------------------
-# enumerate_interval_units: left_before_join
+# interval_units: left_before_join
 # ---------------------------------------------------------------------------
 
 
@@ -355,11 +409,9 @@ def test_left_before_join_requires_strict_inversion_source() -> None:
             _row("a3", 10, None),  # open -- excluded
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     population = frozenset(range(data.num_rows))
-    units = enumerate_interval_units(
-        "left_before_join", timelines, data, population, _SLICE_AT
-    )
+    units = _grouped_units("left_before_join", timelines, data, population, _SLICE_AT)
     (row_index, successor) = units[0]
     assert len(units) == 1
     assert successor is None
@@ -378,9 +430,9 @@ def test_pair_qualifies_when_a_included_even_if_b_excluded() -> None:
             _row("a1", 25, 35),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     population = frozenset({0})
-    units = enumerate_interval_units("overlap", timelines, data, population, _SLICE_AT)
+    units = _grouped_units("overlap", timelines, data, population, _SLICE_AT)
     assert units == ((0, 1),)
 
 
@@ -391,19 +443,17 @@ def test_pair_excluded_when_a_excluded_even_if_b_included() -> None:
             _row("a1", 25, 35),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     population = frozenset({1})
-    units = enumerate_interval_units("overlap", timelines, data, population, _SLICE_AT)
+    units = _grouped_units("overlap", timelines, data, population, _SLICE_AT)
     assert units == ()
 
 
 def test_single_row_unit_qualifies_iff_included() -> None:
     data = _table([_row("a1", 10, 15)])
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
-    included = enumerate_interval_units(
-        "gap", timelines, data, frozenset({0}), _SLICE_AT
-    )
-    excluded = enumerate_interval_units("gap", timelines, data, frozenset(), _SLICE_AT)
+    timelines = _grouped_timelines(data, _FORK_PATH)
+    included = _grouped_units("gap", timelines, data, frozenset({0}), _SLICE_AT)
+    excluded = _grouped_units("gap", timelines, data, frozenset(), _SLICE_AT)
     assert included == ((0, None),)
     assert excluded == ()
 
@@ -415,13 +465,13 @@ def test_adjacency_identical_with_and_without_narrowing() -> None:
             _row("a1", 25, 35),
         ]
     )
-    timelines_full = enumerate_member_timelines(data, _FORK_PATH)
+    timelines_full = _grouped_timelines(data, _FORK_PATH)
     narrow_population = frozenset({0})
     full_population = frozenset(range(data.num_rows))
-    narrow_units = enumerate_interval_units(
+    narrow_units = _grouped_units(
         "overlap", timelines_full, data, narrow_population, _SLICE_AT
     )
-    full_units = enumerate_interval_units(
+    full_units = _grouped_units(
         "overlap", timelines_full, data, full_population, _SLICE_AT
     )
     assert narrow_units == full_units == ((0, 1),)
@@ -439,29 +489,27 @@ def test_unit_order_is_timeline_major_position_minor() -> None:
             _row("a1", 10, 15),
         ]
     )
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     population = frozenset(range(data.num_rows))
-    units = enumerate_interval_units("gap", timelines, data, population, _SLICE_AT)
+    units = _grouped_units("gap", timelines, data, population, _SLICE_AT)
     # a1 (index 1) orders first (canonical order), then b1 (index 0)
     assert units == ((1, None), (0, None))
 
 
 def test_unknown_mode_raises_corrupt_error() -> None:
     data = _table([_row("a1", 10, 20)])
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     population = frozenset(range(data.num_rows))
     with pytest.raises(CorruptError):
-        enumerate_interval_units("bogus", timelines, data, population, _SLICE_AT)
+        _grouped_units("bogus", timelines, data, population, _SLICE_AT)
 
 
 def test_no_qualifying_units_yields_empty_tuple() -> None:
     data = _table([_row("a1", 10, None)])  # lone open interval
-    timelines = enumerate_member_timelines(data, _FORK_PATH)
+    timelines = _grouped_timelines(data, _FORK_PATH)
     population = frozenset(range(data.num_rows))
     for mode in ("overlap", "gap", "left_before_join"):
-        assert (
-            enumerate_interval_units(mode, timelines, data, population, _SLICE_AT) == ()
-        )
+        assert _grouped_units(mode, timelines, data, population, _SLICE_AT) == ()
 
 
 # ---------------------------------------------------------------------------
@@ -485,21 +533,19 @@ def test_fixture_is_c1_c12_conformant_and_yields_documented_populations(
         branch = emit.sidecar.branches()[0]
 
     record_ids = working.column("record_id").to_pylist()
-    timelines = enumerate_member_timelines(working, branch.fork_path)
+    timelines = _grouped_timelines(working, branch.fork_path)
     assert len(timelines) == 7
 
     population = frozenset(range(working.num_rows))
 
-    overlap_units = enumerate_interval_units(
+    overlap_units = _grouped_units(
         "overlap", timelines, working, population, branch.slice_at
     )
     assert len(overlap_units) == 2
     assert {record_ids[a] for a, _b in overlap_units} == {"a002", "a003"}
 
     for mode in ("gap", "left_before_join"):
-        units = enumerate_interval_units(
-            mode, timelines, working, population, branch.slice_at
-        )
+        units = _grouped_units(mode, timelines, working, population, branch.slice_at)
         assert {record_ids[i] for i, _s in units} == {"a002", "a004"}
 
 
@@ -1262,6 +1308,6 @@ def test_schema_drift_rename_then_timelines_group_on_evolved_schema() -> None:
     assert "elem__renamed" in working.data.schema.names
     assert "elem__tag" not in working.data.schema.names
 
-    timelines = enumerate_member_timelines(working.data, _FORK_PATH)
+    timelines = _grouped_timelines(working.data, _FORK_PATH)
     assert len(timelines) == 2  # NULL vs "present" still group distinctly
     assert all(len(timeline) == 1 for timeline in timelines)

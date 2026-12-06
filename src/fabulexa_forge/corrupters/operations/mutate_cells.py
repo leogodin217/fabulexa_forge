@@ -18,11 +18,11 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.corrupters.manifest import DefectRecord
 from fabulexa_forge.corrupters.operations._impact import (
+    PooledCells,
     branch_slice_at,
     cell_locator,
     current_value,
     enum_value_undeclared,
-    enumerate_cell_units,
     placement_populations,
     property_name_for_prop_column,
     resolve_c6_anchor,
@@ -30,7 +30,7 @@ from fabulexa_forge.corrupters.operations._impact import (
     row_category_for_table,
     series_round_trip_fails,
     unit_row_weights,
-    write_back_pooled_columns,
+    write_back_written_cells,
 )
 from fabulexa_forge.corrupters.operations._mutations import (
     resample_donor_pool,
@@ -305,15 +305,17 @@ class MutateCellsCorrupter:
         populations = resolve_pooled_populations(
             state, table_names, fork_path, operation.target.where
         )
-        per_table_columns = [
-            match_column_entries(
-                entries,
-                mutation_eligible_columns(
-                    operation.mutation, population.working_table.spec, sidecar
-                ),
+        per_table_columns = tuple(
+            tuple(
+                match_column_entries(
+                    entries,
+                    mutation_eligible_columns(
+                        operation.mutation, population.working_table.spec, sidecar
+                    ),
+                )
             )
             for population in populations
-        ]
+        )
 
         sentinel_cache: dict[tuple[str, str], object] = {}
         if isinstance(operation.mutation, MutationSentinel):
@@ -326,33 +328,34 @@ class MutateCellsCorrupter:
                 "mutate_cells",
             )
 
-        pooled_units = enumerate_cell_units(populations, per_table_columns)
+        pool = PooledCells(tuple(populations), per_table_columns)
         if operation.placement is not None:
             row_weights = derive_row_weights(
                 state, operation.placement, placement_populations(populations), rng
             )
-            weights = unit_row_weights(pooled_units, row_weights)
+            weights = unit_row_weights(map(pool.locate, range(len(pool))), row_weights)
             drawn = draw_weighted_sample(weights, operation.amount, rng)
         else:
-            drawn = draw_sample(len(pooled_units), operation.amount, rng)
+            drawn = draw_sample(len(pool), operation.amount, rng)
         units_selected = len(drawn)
 
         is_seeded = operation.mutation.kind in _SEEDED_MUTATION_KINDS
         domain_cache: dict[tuple[int, str], "frozenset[str]"] = {}
         donor_cache: dict[tuple[int, str, str, str], list[object]] = {}
-        py_columns_by_table: list[dict[str, list[object]]] = [{} for _ in populations]
+        written_by_table: list[dict[tuple[int, str], object]] = [
+            {} for _ in populations
+        ]
         mutations: list[_Mutation] = []
         for unit_index in sorted(drawn):
-            table_idx, row_pos, column = pooled_units[unit_index]
+            table_idx, row_pos, column = pool.locate(unit_index)
             population = populations[table_idx]
             # Slot (3): one mode draw per selected unit for the seeded kinds,
             # consumed before the no-mutation gate (a fixed function of the
             # selected-unit count).
             seed = rng.random() if is_seeded else None
             content = population.content
-            py_columns = py_columns_by_table[table_idx]
-            physical_row = population.physical_indices[row_pos]
-            current = current_value(py_columns, content, row_pos, physical_row, column)
+            written = written_by_table[table_idx]
+            current = current_value(content, written, row_pos, column)
             if current is None:
                 continue  # NULL-invariance: never mutated
 
@@ -382,17 +385,13 @@ class MutateCellsCorrupter:
                 continue  # no-mutation unit: not counted, no defect
 
             pre_row = {
-                name: current_value(py_columns, content, row_pos, physical_row, name)
+                name: current_value(content, written, row_pos, name)
                 for name in content.schema.names
             }
             mutations.append(_Mutation(table_idx, column, pre_row, post_value))
-            if column not in py_columns:
-                py_columns[column] = population.working_table.data.column(
-                    column
-                ).to_pylist()
-            py_columns[column][physical_row] = post_value
+            written[(row_pos, column)] = post_value
 
-        write_back_pooled_columns(state, populations, py_columns_by_table)
+        write_back_written_cells(state, populations, written_by_table)
 
         slice_at = branch_slice_at(sidecar, fork_path)
         defect_class = _DEFECT_CLASS[operation.mutation.kind]

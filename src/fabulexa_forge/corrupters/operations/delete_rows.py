@@ -8,29 +8,23 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pyarrow as pa
-
 from fabulexa_forge.config.models import DeleteRows
 from fabulexa_forge.corrupters.manifest import DefectRecord
 from fabulexa_forge.corrupters.operations._impact import (
+    PooledRows,
     branch_slice_at,
-    enumerate_row_units,
+    column_values_among,
+    draw_pooled_rows,
     is_pinned_record_id,
-    membership_kind_id_pairs,
-    placement_populations,
+    membership_referenced_ids,
     resolve_pooled_populations,
     row_category_for_table,
     row_dict,
     row_locator,
     series_round_trip_fails,
-    unit_row_weights,
+    without_physical_rows,
 )
-from fabulexa_forge.corrupters.selection import (
-    derive_row_weights,
-    draw_sample,
-    draw_weighted_sample,
-    resolve_target_tables,
-)
+from fabulexa_forge.corrupters.selection import resolve_target_tables
 from fabulexa_forge.corrupters.state import OperationOutcome, WorkingTable
 
 if TYPE_CHECKING:
@@ -49,8 +43,7 @@ _SelectedRow = tuple[int, int, dict[str, object]]
 
 def _select_rows(
     populations: "Sequence[TablePopulation]",
-    row_units: "Sequence[tuple[int, int]]",
-    drawn: "Sequence[int]",
+    drawn: "Sequence[tuple[int, int]]",
 ) -> list[_SelectedRow]:
     """The drawn rows, resolved to their table index, physical index, and
     pre-removal content, in canonical pooled order.
@@ -58,18 +51,16 @@ def _select_rows(
     Args:
         populations: The operation's resolved-table populations, canonical
             table order.
-        row_units: The pooled `(table_index, row_pos)` row units, canonical
+        drawn: The drawn `(table_index, row_pos)` row units, ascending unit
             order.
-        drawn: The sampled unit indices into `row_units`.
 
     Returns:
         One entry per drawn unit, canonical-order (ascending unit index).
     """
     selected: list[_SelectedRow] = []
-    for unit_index in sorted(drawn):
-        table_idx, row_pos = row_units[unit_index]
+    for table_idx, row_pos in drawn:
         population = populations[table_idx]
-        physical_row = population.physical_indices[row_pos]
+        physical_row = population.physical_row(row_pos)
         row = row_dict(population.content, row_pos)
         selected.append((table_idx, physical_row, row))
     return selected
@@ -119,10 +110,7 @@ def _remove_selected_rows(
         drop_positions_by_table.setdefault(table_idx, set()).add(physical_row)
     for table_idx, positions in drop_positions_by_table.items():
         working_table = populations[table_idx].working_table
-        keep_indices = [
-            i for i in range(working_table.data.num_rows) if i not in positions
-        ]
-        new_data = working_table.data.take(pa.array(keep_indices, type=pa.int64()))
+        new_data = without_physical_rows(working_table.data, positions)
         state.tables[populations[table_idx].table_name] = WorkingTable(
             spec=working_table.spec, data=new_data
         )
@@ -172,7 +160,8 @@ def _delete_wake_impact(
     table_name: str,
     kind: str,
     record_id: str,
-    membership_pairs: frozenset[tuple[str, str]],
+    zero_survivors: bool,
+    membership_referenced: bool,
 ) -> tuple["ImpactCode", ...]:
     """The wake impact for one deleted `records__<K>` row, evaluated against
     the post-operation working state (design doc § Semantics, `delete_rows` --
@@ -186,16 +175,16 @@ def _delete_wake_impact(
         table_name: The deleted row's `records__<K>` table name.
         kind: The deleted row's record kind (`K`).
         record_id: The deleted row's record id (`R`).
-        membership_pairs: Every `(kind, record_id)` pair a surviving
-            membership row resolves to, post-operation.
+        zero_survivors: Whether no `records__<K>` row carries `R`,
+            post-operation.
+        membership_referenced: Whether a surviving membership row's member
+            pair resolves to `(K, R)`, post-operation.
 
     Returns:
         The union of tripped codes, or the lone `beyond-c1-c12` sentinel when
         the union is empty.
     """
     records_working = state.tables[table_name]
-    survivor_ids = set(records_working.data.column("record_id").to_pylist())
-    zero_survivors = record_id not in survivor_ids
     codes: set["ImpactCode"] = set()
     if (
         zero_survivors
@@ -210,11 +199,36 @@ def _delete_wake_impact(
             ):
                 codes.add("C6")
                 break
-    if zero_survivors and (kind, record_id) in membership_pairs:
+    if zero_survivors and membership_referenced:
         codes.add("C10")
     if not codes:
         return ("beyond-c1-c12",)
     return tuple(sorted(codes))
+
+
+def _deleted_ids_by_table(
+    populations: "Sequence[TablePopulation]", selected: "Sequence[_SelectedRow]"
+) -> dict[int, set[str]]:
+    """Each records-category table's removed `record_id`s, by table index --
+    O(selected); membership removals contribute nothing.
+
+    Args:
+        populations: The operation's resolved-table populations, canonical
+            table order.
+        selected: The drawn rows, canonical pooled order.
+
+    Returns:
+        `{table_index: removed record ids}` for every records table a drawn
+        row came from.
+    """
+    deleted: dict[int, set[str]] = {}
+    for table_idx, _physical_row, row in selected:
+        if populations[table_idx].working_table.spec.category != "records":
+            continue
+        record_id = row["record_id"]
+        assert isinstance(record_id, str)
+        deleted.setdefault(table_idx, set()).add(record_id)
+    return deleted
 
 
 def _build_defects(
@@ -241,7 +255,16 @@ def _build_defects(
         One `DefectRecord` per entry of `selected`, in the same order.
     """
     slice_at = branch_slice_at(sidecar, fork_path)
-    membership_pairs = membership_kind_id_pairs(state)
+    survivors: dict[int, set[str]] = {}
+    referenced: dict[int, set[str]] = {}
+    for table_idx, ids in _deleted_ids_by_table(populations, selected).items():
+        population = populations[table_idx]
+        kind = population.working_table.spec.record_kind
+        assert kind is not None
+        survivors[table_idx] = column_values_among(
+            state, state.tables[population.table_name], "record_id", ids
+        )
+        referenced[table_idx] = membership_referenced_ids(state, kind, ids)
     defects: list[DefectRecord] = []
     for table_idx, _physical_row, row in selected:
         population = populations[table_idx]
@@ -260,7 +283,8 @@ def _build_defects(
                 population.table_name,
                 kind,
                 record_id,
-                membership_pairs,
+                record_id not in survivors[table_idx],
+                record_id in referenced[table_idx],
             )
         else:
             impact = ("beyond-c1-c12",)
@@ -297,15 +321,10 @@ class DeleteRowsCorrupter:
         populations = resolve_pooled_populations(
             state, table_names, fork_path, operation.target.where
         )
-        row_units = enumerate_row_units(populations, [True for _ in populations])
-        if operation.placement is not None:
-            row_weights = derive_row_weights(
-                state, operation.placement, placement_populations(populations), rng
-            )
-            weights = unit_row_weights(row_units, row_weights)
-            drawn = draw_weighted_sample(weights, operation.amount, rng)
-        else:
-            drawn = draw_sample(len(row_units), operation.amount, rng)
+        pool = PooledRows(tuple(populations), tuple(True for _ in populations))
+        drawn = draw_pooled_rows(
+            state, pool, operation.placement, operation.amount, rng
+        )
         units_selected = len(drawn)
         if not drawn:
             return OperationOutcome(
@@ -316,7 +335,7 @@ class DeleteRowsCorrupter:
                 defects=(),
             )
 
-        selected = _select_rows(populations, row_units, drawn)
+        selected = _select_rows(populations, drawn)
         _record_tombstones(state, populations, selected)
         _remove_selected_rows(state, populations, selected)
         defects = _build_defects(state, sidecar, fork_path, populations, selected, rule)

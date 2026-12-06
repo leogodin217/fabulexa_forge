@@ -14,9 +14,9 @@ import pyarrow as pa
 from fabulexa_forge.config.models import NullCells
 from fabulexa_forge.corrupters.manifest import DefectRecord
 from fabulexa_forge.corrupters.operations._impact import (
+    PooledCells,
     cell_locator,
     current_value,
-    enumerate_cell_units,
     history_series_exists,
     is_deactivated_at_column,
     is_membership_ref_column,
@@ -28,7 +28,7 @@ from fabulexa_forge.corrupters.operations._impact import (
     resolve_pooled_populations,
     row_category_for_table,
     unit_row_weights,
-    write_back_pooled_columns,
+    write_back_written_cells,
 )
 from fabulexa_forge.corrupters.selection import (
     derive_row_weights,
@@ -56,10 +56,9 @@ def _cell_impact(
     fork_path: str,
     record_id: str,
     history_data: pa.Table | None,
-    py_columns: dict[str, list[object]],
+    written: dict[tuple[int, str], object],
     content: pa.Table,
     row_pos: int,
-    physical_row: int,
 ) -> tuple["ImpactCode", ...]:
     """The impact rule for one nulled cell, against the current working state.
 
@@ -88,9 +87,7 @@ def _cell_impact(
         return ("beyond-c1-c12",)
     if is_membership_ref_column(column):
         partner = membership_partner_column(column)
-        partner_value = current_value(
-            py_columns, content, row_pos, physical_row, partner
-        )
+        partner_value = current_value(content, written, row_pos, partner)
         if partner_value is None:
             return ("beyond-c1-c12",)
         return ("C7",)
@@ -118,42 +115,47 @@ class NullCellsCorrupter:
         populations = resolve_pooled_populations(
             state, table_names, fork_path, operation.target.where
         )
-        per_table_columns = [
-            match_column_entries(
-                entries,
-                [
-                    col.name
-                    for col in population.working_table.spec.columns
-                    if is_nullable_column(col.name)
-                ],
-            )
-            for population in populations
-        ]
-        pooled_units = enumerate_cell_units(populations, per_table_columns)
+        pool = PooledCells(
+            tuple(populations),
+            tuple(
+                tuple(
+                    match_column_entries(
+                        entries,
+                        [
+                            col.name
+                            for col in population.working_table.spec.columns
+                            if is_nullable_column(col.name)
+                        ],
+                    )
+                )
+                for population in populations
+            ),
+        )
         if operation.placement is not None:
             row_weights = derive_row_weights(
                 state, operation.placement, placement_populations(populations), rng
             )
-            weights = unit_row_weights(pooled_units, row_weights)
+            weights = unit_row_weights(map(pool.locate, range(len(pool))), row_weights)
             drawn = draw_weighted_sample(weights, operation.amount, rng)
         else:
-            drawn = draw_sample(len(pooled_units), operation.amount, rng)
+            drawn = draw_sample(len(pool), operation.amount, rng)
         units_selected = len(drawn)
 
         history_working = state.tables.get("history")
         history_data = history_working.data if history_working is not None else None
 
-        py_columns_by_table: list[dict[str, list[object]]] = [{} for _ in populations]
+        written_by_table: list[dict[tuple[int, str], object]] = [
+            {} for _ in populations
+        ]
         defects: list[DefectRecord] = []
         for unit_index in sorted(drawn):
-            table_idx, row_pos, column = pooled_units[unit_index]
+            table_idx, row_pos, column = pool.locate(unit_index)
             population = populations[table_idx]
             content = population.content
             table_spec = population.working_table.spec
             columns_by_name = {col.name: col for col in table_spec.columns}
-            py_columns = py_columns_by_table[table_idx]
-            physical_row = population.physical_indices[row_pos]
-            current = current_value(py_columns, content, row_pos, physical_row, column)
+            written = written_by_table[table_idx]
+            current = current_value(content, written, row_pos, column)
             if current is None:
                 continue
 
@@ -166,13 +168,12 @@ class NullCellsCorrupter:
                 fork_path,
                 record_id,
                 history_data,
-                py_columns,
+                written,
                 content,
                 row_pos,
-                physical_row,
             )
             row = {
-                name: current_value(py_columns, content, row_pos, physical_row, name)
+                name: current_value(content, written, row_pos, name)
                 for name in content.schema.names
             }
             row_category = row_category_for_table(table_spec)
@@ -188,21 +189,12 @@ class NullCellsCorrupter:
                     }
                 )
             )
-            if column not in py_columns:
-                py_columns[column] = population.working_table.data.column(
-                    column
-                ).to_pylist()
-            py_columns[column][physical_row] = None
-
+            written[(row_pos, column)] = None
             sibling = records_reference_sibling(column, columns_by_name[column])
             if sibling is not None:
-                if sibling not in py_columns:
-                    py_columns[sibling] = population.working_table.data.column(
-                        sibling
-                    ).to_pylist()
-                py_columns[sibling][physical_row] = None
+                written[(row_pos, sibling)] = None
 
-        write_back_pooled_columns(state, populations, py_columns_by_table)
+        write_back_written_cells(state, populations, written_by_table)
 
         return OperationOutcome(
             kind="null_cells",

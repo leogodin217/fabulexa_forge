@@ -21,12 +21,12 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.corrupters.manifest import DefectRecord
 from fabulexa_forge.corrupters.operations._impact import (
+    PooledRows,
     SeriesKey,
     TablePopulation,
     branch_slice_at,
     draw_delta,
-    enumerate_row_units,
-    placement_populations,
+    draw_pooled_rows,
     resolve_c6_anchor,
     resolve_pooled_populations,
     row_category_for_table,
@@ -36,13 +36,12 @@ from fabulexa_forge.corrupters.operations._impact import (
     series_missing_genesis_row,
     series_round_trip_fails,
     series_timeline,
-    unit_row_weights,
+    splice_cells,
     with_c13,
+    with_ordinal_column,
 )
 from fabulexa_forge.corrupters.selection import (
-    derive_row_weights,
-    draw_sample,
-    draw_weighted_sample,
+    build_predicate_clause,
     resolve_target_tables,
 )
 from fabulexa_forge.corrupters.state import OperationOutcome, WorkingTable
@@ -54,6 +53,11 @@ if TYPE_CHECKING:
     from fabulexa_forge.corrupters.manifest import ImpactCode
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import Sidecar
+
+
+_POSITION_COLUMN = "__position__"
+"""`_filter_predecessor_population`'s scratch column: each population row's
+canonical-order position."""
 
 
 class _Mutation(NamedTuple):
@@ -70,11 +74,11 @@ class _Mutation(NamedTuple):
 
 def _cached_timeline(
     state: "CorruptState",
-    cache: dict[SeriesKey, tuple[pa.Table, list[int]]],
+    cache: dict[SeriesKey, tuple[pa.Table, pa.Int64Array]],
     history_table: "WorkingTable",
     fork_path: str,
     key: SeriesKey,
-) -> tuple[pa.Table, list[int]]:
+) -> tuple[pa.Table, pa.Int64Array]:
     """`series_timeline`, memoized per series key for one operation's apply."""
     if key not in cache:
         kind, property_name, record_id = key
@@ -92,51 +96,52 @@ def _predecessor_tick(timeline_sim_times: list[int], sim_time: int) -> int | Non
     return max(candidates) if candidates else None
 
 
-def _has_predecessor(
-    state: "CorruptState",
-    history_table: "WorkingTable",
-    fork_path: str,
-    row: dict[str, object],
-    cache: dict[SeriesKey, tuple[pa.Table, list[int]]],
-) -> bool:
-    """Whether `row`'s series carries a strict predecessor tick -- the
-    `collide` / `swap` population exclusion (§ Populations and units)."""
-    timeline, _indices = _cached_timeline(
-        state, cache, history_table, fork_path, series_key(row)
-    )
-    sim_time = row["sim_time"]
-    assert isinstance(sim_time, int)
-    sim_times = timeline.column("sim_time").to_pylist()
-    return _predecessor_tick(sim_times, sim_time) is not None
-
-
 def _filter_predecessor_population(
     state: "CorruptState",
     history_table: "WorkingTable",
     fork_path: str,
     population: TablePopulation,
-    cache: dict[SeriesKey, tuple[pa.Table, list[int]]],
 ) -> TablePopulation:
     """Narrow `population` to rows whose series carries a strict predecessor
-    tick -- the `collide` / `swap` population (§ Populations and units)."""
-    keep_positions = [
-        row_pos
-        for row_pos in range(population.content.num_rows)
-        if _has_predecessor(
-            state,
-            history_table,
-            fork_path,
-            row_dict(population.content, row_pos),
-            cache,
+    tick -- the `collide` / `swap` population (§ Populations and units): a
+    row's sim_time exceeds its series' least tick on `fork_path`. One
+    statement on the working connection; canonical order is kept.
+
+    Args:
+        state: The run's working set, whose connection runs the statement.
+        history_table: The working `history` table, as of the operation's
+            start (the series' full timelines, never where-narrowed).
+        fork_path: The sole branch's fork_path.
+        population: The fork- and where-narrowed history population.
+
+    Returns:
+        The rows of `population` with a strict predecessor tick, in its order.
+    """
+    series = '"kind", "record_id", "property"'
+    predicate = build_predicate_clause(history_table, fork_path, None)
+    tagged = with_ordinal_column(population.content, _POSITION_COLUMN)
+    with (
+        state.register_relation(tagged) as rows,
+        state.register_relation(history_table.data) as history,
+    ):
+        sql = (
+            f"SELECT p.{_POSITION_COLUMN} FROM {rows} AS p JOIN"
+            f' (SELECT {series}, min("sim_time") AS least_tick FROM {history}'
+            f" {predicate} GROUP BY {series}) AS s"
+            f" USING ({series})"
+            f' WHERE p."sim_time" > s.least_tick ORDER BY p.{_POSITION_COLUMN}'
         )
-    ]
-    content = population.content.take(pa.array(keep_positions, type=pa.int64()))
-    physical_indices = [population.physical_indices[pos] for pos in keep_positions]
+        positions = (
+            state.connection.execute(sql)
+            .fetch_arrow_table()
+            .column(_POSITION_COLUMN)
+            .combine_chunks()
+        )
     return TablePopulation(
         table_name=population.table_name,
         working_table=population.working_table,
-        content=content,
-        physical_indices=physical_indices,
+        content=population.content.take(positions),
+        physical_indices=population.physical_indices.take(positions),
     )
 
 
@@ -171,7 +176,7 @@ def _resolve_collide(
     history_table: "WorkingTable",
     fork_path: str,
     selected_rows: list[tuple[int, dict[str, object]]],
-    cache: dict[SeriesKey, tuple[pa.Table, list[int]]],
+    cache: dict[SeriesKey, tuple[pa.Table, pa.Int64Array]],
 ) -> list[_Mutation]:
     """Every selected event's sim_time becomes its predecessor tick -- always
     a real mutation (the predecessor tick is strictly less than the event's
@@ -198,7 +203,7 @@ def _resolve_swap(
     history_table: "WorkingTable",
     fork_path: str,
     selected_rows: list[tuple[int, dict[str, object]]],
-    cache: dict[SeriesKey, tuple[pa.Table, list[int]]],
+    cache: dict[SeriesKey, tuple[pa.Table, pa.Int64Array]],
 ) -> list[_Mutation]:
     """Exchange each selected event's sim_time with its predecessor-tick
     partner's, in ascending selected-unit order. An equal-value pair (the
@@ -218,7 +223,7 @@ def _resolve_swap(
         predecessor = _predecessor_tick(sim_times, sim_time)
         assert predecessor is not None  # the population was pre-filtered
         partner_pos = sim_times.index(predecessor)
-        partner_physical_row = indices[partner_pos]
+        partner_physical_row = indices[partner_pos].as_py()
         if (
             physical_row in used_physical_rows
             or partner_physical_row in used_physical_rows
@@ -253,14 +258,18 @@ def _apply_mutations(
     Simultaneous rewrite). Builds the whole rewritten `sim_time` column
     before replacing it, so a BIGINT-overflowing sum fails loudly (an Arrow
     OverflowError) before any table is written -- never a silent wrap."""
-    sim_times = history_table.data.column("sim_time").to_pylist()
+    new_sim_times: dict[int, object] = {}
     for mutation in mutations:
         new_sim_time = mutation.post_row["sim_time"]
         assert isinstance(new_sim_time, int)
-        sim_times[mutation.physical_row] = new_sim_time
+        new_sim_times[mutation.physical_row] = new_sim_time
     field_index = history_table.data.schema.get_field_index("sim_time")
     new_data = history_table.data.set_column(
-        field_index, "sim_time", pa.array(sim_times, type=pa.int64())
+        field_index,
+        "sim_time",
+        splice_cells(
+            history_table.data.column(field_index), sorted(new_sim_times.items())
+        ),
     )
     return WorkingTable(spec=history_table.spec, data=new_data)
 
@@ -309,27 +318,22 @@ class ShiftSimTimeCorrupter:
         history_population = populations[0]
         history_table = history_population.working_table
         shift = operation.shift
-        timeline_cache: dict[SeriesKey, tuple[pa.Table, list[int]]] = {}
+        timeline_cache: dict[SeriesKey, tuple[pa.Table, pa.Int64Array]] = {}
 
         if isinstance(shift, ShiftOffset):
             unit_population = history_population
         else:
             unit_population = _filter_predecessor_population(
-                state, history_table, fork_path, history_population, timeline_cache
+                state, history_table, fork_path, history_population
             )
 
-        row_units = enumerate_row_units([unit_population], [True])
-        if operation.placement is not None:
-            row_weights = derive_row_weights(
-                state,
-                operation.placement,
-                placement_populations([unit_population]),
-                rng,
-            )
-            weights = unit_row_weights(row_units, row_weights)
-            drawn = draw_weighted_sample(weights, operation.amount, rng)
-        else:
-            drawn = draw_sample(len(row_units), operation.amount, rng)
+        drawn = draw_pooled_rows(
+            state,
+            PooledRows((unit_population,), (True,)),
+            operation.placement,
+            operation.amount,
+            rng,
+        )
         units_selected = len(drawn)
         if not drawn:
             return OperationOutcome(
@@ -342,10 +346,10 @@ class ShiftSimTimeCorrupter:
 
         selected_rows = [
             (
-                unit_population.physical_indices[row_units[i][1]],
-                row_dict(unit_population.content, row_units[i][1]),
+                unit_population.physical_row(row_pos),
+                row_dict(unit_population.content, row_pos),
             )
-            for i in sorted(drawn)
+            for _table_idx, row_pos in drawn
         ]
 
         if isinstance(shift, ShiftOffset):

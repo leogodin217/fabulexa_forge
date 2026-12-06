@@ -171,8 +171,8 @@ def _retype_trips_c6(
     target_type: str,
     fork_path: str,
     history_data: "pa.Table | None",
-    record_ids: list[object],
-    cast_values: list[object],
+    record_ids: "pa.ChunkedArray",
+    cast_values: "pa.Array | pa.ChunkedArray",
 ) -> bool:
     """Whether a retype of `column` to `target_type` breaks C6 for any row.
 
@@ -189,7 +189,8 @@ def _retype_trips_c6(
         fork_path: The sole branch's fork_path.
         history_data: The working `history` table's current Arrow, or None.
         record_ids: Every row's `record_id`, in `cast_values`' row order.
-        cast_values: `column`'s cast values, in `data`'s row order.
+        cast_values: `column`'s cast values, in `data`'s row order; both
+            read one cell at a time, never as a Python list.
 
     Returns:
         True iff `column` is history_tracked, `target_type` is
@@ -203,9 +204,11 @@ def _retype_trips_c6(
     if table_spec.record_kind is None:
         return False
     property_name = property_name_for_prop_column(column)
-    for record_id, value in zip(record_ids, cast_values):
+    for record_id_cell, value_cell in zip(record_ids, cast_values):
+        value = value_cell.as_py()
         if value is None:
             continue
+        record_id = record_id_cell.as_py()
         assert isinstance(record_id, str)
         latest = _latest_history_value(
             history_data, fork_path, table_spec.record_kind, record_id, property_name
@@ -249,7 +252,7 @@ class SchemaDriftCorrupter:
         history_data = history_working.data if history_working is not None else None
         # DriftColumnsNonStructural confines retype_to to records prop__ / membership
         # elem__ columns, both of whose tables always carry record_id.
-        record_ids: list[object] = working_table.data.column("record_id").to_pylist()
+        record_ids = working_table.data.column("record_id")
 
         new_data = working_table.data
         defects: list[DefectRecord] = []
@@ -265,7 +268,7 @@ class SchemaDriftCorrupter:
                 fork_path,
                 history_data,
                 record_ids,
-                cast_array.to_pylist(),
+                cast_array,
             )
             impact: tuple["ImpactCode", ...] = (
                 ("C6",) if fires_c6 else ("beyond-c1-c12",)
