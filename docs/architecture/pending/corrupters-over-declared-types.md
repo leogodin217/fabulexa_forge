@@ -1231,13 +1231,22 @@ tests move onto declaration-backed sidecars in that operation's phase.**
   ("Alice-future" at 150 with `slice_at` 100). The contract bounds `history` by
   `slice_at` (R3). The C6 pre-slice gate it exercised is exercised instead by a
   `shift_sim_time` offset that moves a row past `slice_at`, a shape an operation makes,
-  not one a fixture asserts.
+  not one a fixture asserts. Removing the row moves every golden on `history_series`
+  (its `history` row count, the sidecar hash, and the draws and series reads over
+  a001's `name`), and corrects a false `contract-only`: a drop in that series was
+  declared R3 because the source itself broke R3. The same drop declares `none` on the
+  conformant fixture (the agreement test and the `event-outage-window` recipe move to
+  it; `clock-skew-and-collisions`, which named the row, targets a pre-slice row).
 - **`membership_intervals` is retired**, and the `oncall` type with it (triage decision
   1's "what would change the call"). Its five zero-width rows break the join-order rule.
   Its scenarios split two ways. `distort_intervals`' unit tests build small
   declaration-backed emits through `write_emit`, one per edge case: a NULL successor
   read at `slice_at`, co-joining siblings, a byte-identical copy, a pair spanning a
-  `where` boundary. The recipes use the bed world.
+  `where` boundary. The agreement, end-to-end and golden tests share one conformant
+  emit carrying every such case, including a member held twice with equal elements (the
+  `overlap` pair claim 33 decides; its golden is the first `overlap` golden). The recipes
+  use the bed world from sprint 5; until then the recipe suite runs on `history_series`
+  and the interval recipes stay ledgered.
 - **`tests/corrupters/_helpers.py`** gains a declaration-backed sidecar constructor that
   fills the `types`, `lifecycles` and `engine_kinds` registries and reads
   `engine_written`, `references_kinds`, `references_kind_column` and `ids_of_kind_in`
@@ -2204,7 +2213,10 @@ Every rule above that a test or the real-emit check can decide.
 20. Each line of the engine-written impact table holds: the lifecycle, parent-link,
     decision, queue and waiter lines on the conformance spanning fixture
     (`tests/reader/_fixtures_build.build_spanning`, whose waiters carry `elem__eligible`
-    with `ids_of_kind_in: prop__serves`), the capacity lines on the bed world.
+    with `ids_of_kind_in: prop__serves`), the capacity lines on the bed world. The parent
+    link's mispoint C19 branch (a new link that collides inside its origin group) is
+    decided on a small unit-test emit: the spanning fixture's one linked row has no donor
+    that collides, so it decides only the `none` branch.
 21. On the dimensional spanning fixture (`tests/_support/spanning.py`), each of
     Decision 10's four type drifts declares exactly the codes the table lists, and the
     self-check passes. On the conformance spanning fixture, a rename of
