@@ -29,9 +29,12 @@ from reader._fixtures_build import build_history_series
 from fabulexa_forge.config.loader import load_corrupt_config
 from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.corrupters.mirrors import (
+    c6_failures,
     c11_converse_broken,
+    c13_genesis_failures,
     genesis_missing,
     pair_table,
+    pairs_present,
     properties_missing_genesis,
     round_trip_failures,
     series_anchors,
@@ -1267,3 +1270,47 @@ def test_operation_issues_same_statements_at_count_one_and_rate_one(
     assert one_statements > 0
     assert all_defects > one_defects > 0
     assert all_statements == one_statements
+
+
+# ---------------------------------------------------------------------------
+# The impact oracles' check-exact predicates
+# ---------------------------------------------------------------------------
+
+
+def test_c6_failures_decides_each_series(state: CorruptState) -> None:
+    """a003's cell `y` against its anchor `x` and a005's NULL cell against
+    anchor `n` fail; a001's `z` (the tie broken by `value DESC`) and d001's
+    BIGINT 7 against `7` pass."""
+    series = _series_input(
+        [
+            ("actor", "a001", "status"),
+            ("actor", "a003", "status"),
+            ("actor", "a005", "status"),
+            ("doctor", "d001", "grade"),
+        ]
+    )
+    answer = _rows(c6_failures(state.connection, state, _FORK_PATH, _SLICE_AT, series))
+    assert answer == [("actor", "a003", "status"), ("actor", "a005", "status")]
+
+
+def test_c13_genesis_failures_decides_each_series(state: CorruptState) -> None:
+    """a003 (created 15) has no history row at 15 and fails; a001 (created
+    10) has its genesis row and passes."""
+    series = _series_input([("actor", "a001", "status"), ("actor", "a003", "status")])
+    answer = _rows(c13_genesis_failures(state.connection, state, series))
+    assert answer == [("actor", "a003", "status", 15)]
+
+
+def test_pairs_present_decides_each_pair(state: CorruptState) -> None:
+    """`(actor, status)` and `(actor, legacy)` (on another fork) are in
+    `history`; `(ward, name)` is not; a repeated pair answers once."""
+    pairs = pair_table(
+        [
+            ("actor", "status"),
+            ("ward", "name"),
+            ("actor", "legacy"),
+            ("actor", "status"),
+        ]
+    )
+    answer = _rows(pairs_present(state.connection, _history_data(state), pairs))
+    assert answer == [("actor", "legacy"), ("actor", "status")]
