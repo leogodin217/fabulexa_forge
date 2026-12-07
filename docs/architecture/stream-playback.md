@@ -229,8 +229,10 @@ exactly as `open_stream_playback` does — the per-stream naming/schema state
 it builds presupposes that pass's resolutions — raising the pass's own gate
 identities and emitting the pass's notices through the required
 `NoticeSink`, so a render resolves with no head open. A caller composing
-head and render passes one sink to both and pays the eager pass twice (its
-notices twice with it); neither pass reads an emit row. On top of
+head and render pays the eager pass twice and receives the same notices from
+each; `stream` and `mixer` deliver the head's and drop the render's (`stream`
+first asserts the render's are a subset of the head's), so each notice
+reaches the author once. Neither pass reads an emit row. On top of
 the pass, resolution enforces the format's business rules at resolve time
 under their existing error identities: `debezium` with no resolved anchor is
 refused (the `ts_ms` epoch-milliseconds rule); `debezium` with no `debezium`

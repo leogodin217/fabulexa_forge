@@ -89,7 +89,7 @@ def _build_schema_map_kinds(
     Args:
         emit: The open emit.
         resolution: The pair's own eager-pass result.
-        streams: The config's kind-shaped stream declarations.
+        streams: The kind-shaped streams, as the eager pass resolved them.
         source_identity: The masquerade source identity.
         table_identity: 'source_table' or 'topic'.
 
@@ -132,7 +132,8 @@ def _build_schema_map_membership(
     Args:
         emit: The open emit.
         resolution: The pair's own eager-pass result.
-        streams: The config's membership-shaped stream declarations.
+        streams: The membership-shaped streams, as the eager pass resolved
+            them.
         source_identity: The masquerade source identity.
         table_identity: 'source_table' or 'topic'.
 
@@ -177,8 +178,10 @@ def _build_schema_map(
     """Build the run's full (topic, table-identity value) schema map.
 
     Dispatches on `config.content`; either content builds one entry per
-    declared stream — the (topic, leaf) keying that keeps overlapping streams
-    sharing one leaf from colliding.
+    declared stream, over the resolution's resolved streams (so a column a
+    marked bundle lacks is in no schema, as in no after-image) — the
+    (topic, leaf) keying that keeps overlapping streams sharing one leaf from
+    colliding.
 
     Args:
         emit: The open emit.
@@ -192,13 +195,15 @@ def _build_schema_map(
     """
     if config.content == "membership-events":
         membership_streams = [
-            stream for stream in config.streams if isinstance(stream, MembershipStream)
+            stream
+            for stream in resolution.streams
+            if isinstance(stream, MembershipStream)
         ]
         return _build_schema_map_membership(
             emit, resolution, membership_streams, source_identity, table_identity
         )
     kind_streams = [
-        stream for stream in config.streams if isinstance(stream, KindStream)
+        stream for stream in resolution.streams if isinstance(stream, KindStream)
     ]
     return _build_schema_map_kinds(
         emit, resolution, kind_streams, source_identity, table_identity

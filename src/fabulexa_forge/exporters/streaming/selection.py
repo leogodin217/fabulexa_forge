@@ -9,7 +9,10 @@ sharing the walk would entangle them.
 
 A membership stream's `where` resolves through the spine's owner-kind
 parent lookup. Resolution reads the sidecar only: it returns the spine's
-SQL, which the engine composes into each stream's query as a semi-join.
+SQL, which the engine composes into each stream's query as a semi-join. On a
+bundle `corrupt` marked, a key the subject kind's records table lacks is
+dropped with one `column_absent_notice` and the selection matches no row
+(Decision 25); the stream's topic stays declared, with no events.
 
 Layer-direction invariant: imports the reader's sidecar (TYPE_CHECKING
 only), config.models (`MembershipStream` at runtime for the shape
@@ -17,8 +20,9 @@ only), config.models (`MembershipStream` at runtime for the shape
 `fabulexa_forge._sql` (`cast_predicate_element`), the mode-neutral
 `exporters.selection_spine` (`WhereEntry`, `build_selection_spine_sql`,
 `check_where_values_declared`, `is_where_key`, `where_gate_column`,
-`where_predicate_elements`), `errors`, and
-`exporters.notices` (TYPE_CHECKING only). Never imports `exporters.source.*`.
+`where_predicate_elements`, `matching_no_row_sql`), `errors`, and
+`exporters.notices` (`BundleTableSites`, `MATCHES_NO_ROW`; `NoticeSink`
+TYPE_CHECKING only). Never imports `exporters.source.*`.
 """
 
 from __future__ import annotations
@@ -39,11 +43,13 @@ from fabulexa_forge.errors import (
     StreamWhereNotConstant,
     StreamWhereValueUncastable,
 )
+from fabulexa_forge.exporters.notices import MATCHES_NO_ROW, BundleTableSites
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
     build_selection_spine_sql,
     check_where_values_declared,
     is_where_key,
+    matching_no_row_sql,
     where_gate_column,
     where_predicate_elements,
 )
@@ -53,6 +59,7 @@ def _resolve_stream_where(
     sidecar: "Sidecar",
     where: "Mapping[str, PredicateValue]",
     subject_kind: str,
+    col_types: "Mapping[str, str]",
     stream_name: str,
 ) -> tuple[WhereEntry, ...]:
     """The streaming-local constant-column gate walk over the shared
@@ -63,10 +70,12 @@ def _resolve_stream_where(
 
     Args:
         sidecar: The open emit's sidecar.
-        where: The stream's declared `where` mapping (present and non-empty;
-            callers skip the call when the field is absent).
+        where: The stream's `where` mapping (callers skip the call when the
+            field is absent).
         subject_kind: The stream's subject kind — the declared kind for a
             kind stream, the owner kind for a membership stream.
+        col_types: The subject kind's records table: column name ->
+            sidecar-declared type.
         stream_name: The declaring stream's name, for messages.
 
     Returns:
@@ -82,7 +91,6 @@ def _resolve_stream_where(
     """
     label = f"stream '{stream_name}'"
     table_name = f"records__{subject_kind}"
-    col_types = {c.name: c.type for c in sidecar.columns(table_name)}
 
     entries: list[WhereEntry] = []
     for key, value in where.items():
@@ -173,21 +181,28 @@ def resolve_stream_selection(
     declared domain (`declared_domain`: a type's origin ids, `("engine",)`
     for an engine kind, `references_kinds`, `enum_domains`) draws one
     `predicate-value-outside-domain` notice, keys in config order, elements in
-    declared order; never an error. Reads the sidecar only.
+    declared order; never an error. On a bundle `corrupt` marked, a key the
+    subject kind's records table lacks draws one `column_absent_notice`
+    (`MATCHES_NO_ROW`, site `stream '{name}' (where)`) first, the remaining
+    keys resolve as above, and the selection matches no row; the marker is
+    read only when some key is absent. Reads the sidecar only.
 
     Args:
         sidecar: The open emit's sidecar.
         fork_path: The sole branch's fork_path.
         stream: One declared stream.
-        notice_sink: Receiver for the out-of-domain notices.
+        notice_sink: Receiver for the absent-column and out-of-domain
+            notices.
 
     Returns:
-        The spine's `SELECT "record_id" …`, or None when the stream declares
-        no `where`.
+        The spine's `SELECT "record_id" …`; a `record_id` SELECT that yields
+        no row when a marked bundle lacks a key; None when the stream
+        declares no `where`.
 
     Raises:
         StreamWhereColumnUnresolved: A key is not a column of the subject
-            kind's records table, or `is_where_key` refuses it (a bare property
+            kind's records table (on an unmarked bundle), or `is_where_key`
+            refuses it (a bare property
             name, `<p>_kind`, `record_id`, an element field, any other
             structural column). Message: "stream '{name}': where key '{key}'
             is not a records column of kind '{kind}' that row selection can
@@ -204,7 +219,18 @@ def resolve_stream_selection(
         stream.membership.kind if isinstance(stream, MembershipStream) else stream.kind
     )
 
-    entries = _resolve_stream_where(sidecar, stream.where, subject_kind, stream.name)
+    table_name = f"records__{subject_kind}"
+    col_types = {c.name: c.type for c in sidecar.columns(table_name)}
+    dropped = BundleTableSites(
+        sidecar, notice_sink, f"stream '{stream.name}'", table_name, col_types
+    ).drop(stream.where, "where", MATCHES_NO_ROW)
+    entries = _resolve_stream_where(
+        sidecar,
+        {key: value for key, value in stream.where.items() if key not in dropped},
+        subject_kind,
+        col_types,
+        stream.name,
+    )
     check_where_values_declared(
         sidecar,
         entries,
@@ -214,4 +240,6 @@ def resolve_stream_selection(
             stream.name, key, element, wholly
         ),
     )
+    if dropped:
+        return matching_no_row_sql(f'SELECT "record_id" FROM "{table_name}"')
     return build_selection_spine_sql(sidecar, fork_path, subject_kind, entries)

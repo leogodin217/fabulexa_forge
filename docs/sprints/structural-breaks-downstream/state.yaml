@@ -62,7 +62,7 @@ phases:
           - "tests/exporters/source/test_corrupted_bundle.py"
           - "tests/exporters/base/test_corrupted_bundle.py"
   5:
-    status: pending
+    status: complete
     name: "Streaming, incremental, and the CLI evidence"
     demo: "docs/sprints/structural-breaks-downstream/demos/phase_5_streaming_incremental.py"
     areas: "uv run pytest tests/exporters/streaming tests/incremental tests/test_cli_stream.py tests/test_cli_corrupted_bundle.py tests/recipes/test_stream_recipes.py tests/playback -q  # ~3 min on 10b7909 (streaming + cli_stream 0.9, incremental 1.5, playback 0.3); the new test files add to it"

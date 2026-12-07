@@ -102,10 +102,13 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 compile ([`notices.md`](notices.md)). Every driver invocation derives exactly
 one window — an explicit `--from`/`--to` range is a single range-window — and
 the sink threads through with no forwarding or dedup logic. A dimensional
-or source window compiles twice, once per horizon, each a full-export compile,
-so a plan notice reaches the sink once per horizon compiled (twice per window);
-base compiles once. A `--next` drip re-emits its compile's notices
-each invocation; the sequence is deterministic and the repetition is the
+window compiles the end horizon, and the start horizon too when a compiled
+table is delta-bearing, each a full-export compile over the same config and
+sidecar; the end horizon's plan notices reach the sink, and the start
+horizon's (the same set, asserted a subset) are dropped, so a plan notice
+reaches the sink once per window. Source compiles the end horizon only; base
+compiles once. A `--next` drip re-emits its compile's notices each
+invocation; the sequence is deterministic and the repetition is the
 contract.
 
 ### Two regimes, one window sequence

@@ -27,6 +27,7 @@ the resolution, never the configured declaration.
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -37,7 +38,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import ExportConfig, TableDecl
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.election import Election
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.exporters.notices import Notice, NoticeSink
     from fabulexa_forge.exporters.query_spec import ExportReport
     from fabulexa_forge.exporters.supplements import ResolvedSupplement
     from fabulexa_forge.incremental.windows import Window
@@ -80,6 +81,7 @@ from fabulexa_forge.exporters.election import (
     resolve_election,
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
+from fabulexa_forge.exporters.notices import record_notice
 from fabulexa_forge.exporters.query_spec import QuerySpec, write_query_specs
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.exporters.supplements import (
@@ -266,8 +268,10 @@ def build_query_specs(
     every full-export compile — every horizon and the one-shot path alike —
     not windowed-only gates; before returning, the WindowKeyDuplicate guard
     runs over every compiled 'upsert' table's end-horizon relation. Each
-    horizon compile is the full-export compile, so a plan notice reaches the
-    sink once per horizon compiled. `base_relations` must be None under a
+    horizon compile is the full-export compile over the same config and the
+    same sidecar, so its plan notices are the end horizon's: they reach the
+    sink once, from the end horizon; the start horizon's are asserted a
+    subset of them and dropped. `base_relations` must be None under a
     window — the tape supplies the mapping.
 
     `tables` narrows the compile to the named declarations: per-table
@@ -575,7 +579,8 @@ def _build_windowed_query_specs(
         config: The validated dimensional config.
         anchor: The resolved EffectiveAnchor, or None.
         window: The half-open window to compile.
-        notice_sink: Receiver for plan notices, once per horizon opened.
+        notice_sink: Receiver for the end horizon's plan notices (the start
+            horizon's, the same set, are dropped).
         election: The resolved election.
         tables: The declared names to compile, or None for every table
             (already validated by the caller — `build_query_specs` asserts).
@@ -596,8 +601,15 @@ def _build_windowed_query_specs(
     # are the resolved declarations', below.
     for configured in _selected_table_decls(config, tables):
         window_delivery_class(configured, config, sidecar)
+    end_notices: list[Notice] = []
     end_compiled = _compile_horizon(
-        emit, config, anchor, window.end_ns - 1, notice_sink, election, tables
+        emit,
+        config,
+        anchor,
+        window.end_ns - 1,
+        partial(record_notice, end_notices, notice_sink),
+        election,
+        tables,
     )
     classes = [
         window_delivery_class(resolution.table_decl, config, sidecar)
@@ -605,16 +617,24 @@ def _build_windowed_query_specs(
     ]
     delta_bearing = any(delivery in ("upsert", "append") for delivery in classes)
 
-    start_specs = (
-        {
+    start_specs: dict[str, QuerySpec] | None = None
+    if delta_bearing:
+        start_notices: list[Notice] = []
+        start_specs = {
             spec.table_name: spec
             for _, spec in _compile_horizon(
-                emit, config, anchor, window.start_ns - 1, notice_sink, election, tables
+                emit,
+                config,
+                anchor,
+                window.start_ns - 1,
+                start_notices.append,
+                election,
+                tables,
             )
         }
-        if delta_bearing
-        else None
-    )
+        assert set(start_notices) <= set(end_notices), (
+            "the start horizon's notices are the end horizon's"
+        )
 
     specs: list[QuerySpec] = []
     for (resolution, end_spec), delivery in zip(end_compiled, classes, strict=True):

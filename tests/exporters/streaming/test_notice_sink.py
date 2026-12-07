@@ -170,10 +170,11 @@ def test_seed_mixer_run_threads_notice_sink(
     assert [e.op for e in buffers["widgets"]] == ["c"]
 
 
-def test_stream_export_emits_eager_pass_notices_twice(tmp_path: Path) -> None:
-    """The re-seamed verb opens a head and resolves a render over one sink,
-    each running the eager business-rule pass — so a notice the pass emits
-    arrives twice, the declared double-pass cost of the re-seam."""
+def test_stream_export_emits_eager_pass_notices_once(tmp_path: Path) -> None:
+    """The re-seamed verb opens a head and resolves a render, each running
+    the eager business-rule pass; the head's pass delivers to the sink and
+    the render's (the same notices) is dropped — so a notice the pass emits
+    arrives once."""
     emit_dir = _build_where_notice_emit(tmp_path)
     config = _where_config()
     sink = RecordingNoticeSink()
@@ -181,6 +182,4 @@ def test_stream_export_emits_eager_pass_notices_twice(tmp_path: Path) -> None:
         anchor = make_anchor()
         stream_export(emit, config, "jsonl", "stdout", None, anchor, sink)
 
-    assert len(sink.notices) == 2
-    assert sink.notices[0] == sink.notices[1]
-    assert sink.notices[0].code == "predicate-value-outside-domain"
+    assert [n.code for n in sink.notices] == ["predicate-value-outside-domain"]

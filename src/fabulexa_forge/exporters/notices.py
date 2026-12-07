@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, TypeVar
 
 if TYPE_CHECKING:
-    from collections.abc import Container, Iterable, Mapping
+    from collections.abc import Container, Iterable, Mapping, Sequence
 
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -35,6 +35,7 @@ __all__ = [
     "Notice",
     "NoticeSink",
     "column_absent_notice",
+    "record_notice",
     "render_notice_stderr",
 ]
 
@@ -96,6 +97,25 @@ def render_notice_stderr(notice: Notice) -> None:
         Nothing.
     """
     print(f"notice: {notice.message}", file=sys.stderr)
+
+
+def record_notice(
+    recorded: "list[Notice]", notice_sink: NoticeSink, notice: Notice
+) -> None:
+    """Deliver one notice to `notice_sink`, keeping it in `recorded`.
+
+    Bound with `functools.partial`, the sink of an eager pass a caller runs
+    twice: the first pass delivers and records, the repeat records only, and
+    the caller asserts the repeat's notices are the first's before dropping
+    them, so each notice is delivered once.
+
+    Args:
+        recorded: The notices delivered so far, appended in place.
+        notice_sink: The receiver to deliver to.
+        notice: The notice.
+    """
+    recorded.append(notice)
+    notice_sink(notice)
 
 
 def column_absent_notice(table: str, column: str, site: str, result: str) -> Notice:
@@ -179,7 +199,7 @@ class BundleTableSites:
         return frozenset(absent)
 
     def drop_names(
-        self, names: "tuple[str, ...] | None", field: str, result: str
+        self, names: "Sequence[str] | None", field: str, result: str
     ) -> "tuple[str, ...] | None":
         """A name-list site (`columns`, `only`, `ignore`) less its dropped names.
 

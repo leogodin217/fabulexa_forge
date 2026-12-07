@@ -27,6 +27,7 @@ from exporters.dimensional.test_selection import (
     _build_selection_emit,
     _duplicate_key_config,
     _selection_config,
+    record_horizons,
 )
 from exporters.source.test_engine import _SENSOR_EVENTS, _SENSOR_STATE_TABLE
 from exporters.source.test_where_plan import _write_sensor_emit
@@ -303,10 +304,11 @@ def test_projection_invariance_source_state(tmp_path: "Path") -> None:
 
 
 # ---------------------------------------------------------------------------
-# Horizon economy: a snapshot-only selection opens one horizon (each notice
-# once); a dimensional selection that forces the start horizon open (an
-# 'append' sibling) delivers it twice; a source selection opens the end horizon
-# only, the event log included, so it delivers it once. `open()` runs
+# Horizon economy: a snapshot-only selection opens one horizon; a dimensional
+# selection that forces the start horizon open (an 'append' sibling) opens
+# both, and its notices still arrive once (the start horizon's are the end
+# horizon's, and are dropped); a source selection opens the end horizon only,
+# the event log included. Each case delivers each notice once. `open()` runs
 # its own full-config validation against the same sink (§ open_shaped_playback,
 # every declared table, unconditional on the ask's selection), so each case
 # counts the delta the window() call itself adds, not the sink's raw total.
@@ -314,8 +316,9 @@ def test_projection_invariance_source_state(tmp_path: "Path") -> None:
 
 
 def test_horizon_economy_dimensional_snapshot_only_delivers_notice_once(
-    tmp_path: "Path",
+    tmp_path: "Path", monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    opened = record_horizons(monkeypatch)
     emit_dir = _build_selection_emit(tmp_path)
     config = ExportConfig(mode="dimensional", dimensional=_selection_config())
     sink = RecordingNoticeSink()
@@ -323,12 +326,14 @@ def test_horizon_economy_dimensional_snapshot_only_delivers_notice_once(
         head = open_shaped_playback(emit, config, None, sink, supplements=())
         before = len(sink.notices)
         head.window(0, 100, tables={"dim_gadget"})
+    assert opened[-1:] == [99]
     assert [n.code for n in sink.notices[before:]] == [_OUTSIDE_DOMAIN]
 
 
-def test_horizon_economy_dimensional_append_sibling_delivers_notice_twice(
-    tmp_path: "Path",
+def test_horizon_economy_dimensional_append_sibling_delivers_notice_once(
+    tmp_path: "Path", monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    opened = record_horizons(monkeypatch)
     emit_dir = _build_selection_emit(tmp_path)
     config = ExportConfig(mode="dimensional", dimensional=_selection_config())
     sink = RecordingNoticeSink()
@@ -336,7 +341,8 @@ def test_horizon_economy_dimensional_append_sibling_delivers_notice_twice(
         head = open_shaped_playback(emit, config, None, sink, supplements=())
         before = len(sink.notices)
         head.window(0, 100, tables={"dim_gadget", "fact_append"})
-    assert [n.code for n in sink.notices[before:]] == [_OUTSIDE_DOMAIN] * 2
+    assert opened[-2:] == [99, -1]
+    assert [n.code for n in sink.notices[before:]] == [_OUTSIDE_DOMAIN]
 
 
 def test_horizon_economy_source_snapshot_only_delivers_notice_once(

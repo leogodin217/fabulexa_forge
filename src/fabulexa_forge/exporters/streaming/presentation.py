@@ -41,10 +41,11 @@ if TYPE_CHECKING:
 #: config never knows its eventual format, so one eager rule covers both).
 _MEMBERSHIP_EVENT_RESERVED = "event"
 
-#: Every identity surface a `rename` key might name — used only to decide
-#: whether an unresolved rename key gets the published-set suffix (it names
-#: a surface that simply isn't published here) or not (a plain typo).
-_KEY_SURFACE_NAMES: frozenset[str] = frozenset(
+#: Every identity surface name. A `rename` key naming one that this stream
+#: does not publish gets the published-set suffix (not a plain typo); the
+#: engine bars these names from a kind stream's `properties` and holds them
+#: strict on a corrupted bundle (no operation removes an identity column).
+KEY_SURFACE_NAMES: frozenset[str] = frozenset(
     {"record_id", "record_index", "presentation_id"}
 )
 
@@ -129,7 +130,7 @@ def _validate_rename_keys(
     for key in rename:
         if key in selected or key in published_set:
             continue
-        if key in _KEY_SURFACE_NAMES:
+        if key in KEY_SURFACE_NAMES:
             raise StreamRenameUnresolvable(
                 f"rename key '{key}' names no selected {noun} and is not a"
                 f" published identity surface (published: {sorted(published_set)})"

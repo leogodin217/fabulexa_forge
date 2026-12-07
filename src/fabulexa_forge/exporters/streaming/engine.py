@@ -90,8 +90,14 @@ from fabulexa_forge.exporters.election import (
     check_surface_declared,
     resolve_election,
 )
+from fabulexa_forge.exporters.notices import (
+    CONTRIBUTES_NO_UPDATE,
+    OMITTED_FROM_OUTPUT,
+    BundleTableSites,
+)
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.exporters.streaming.presentation import (
+    KEY_SURFACE_NAMES,
     IdentityProjection,
     OutputEntry,
     apply_kind_vocabulary,
@@ -159,13 +165,6 @@ _STREAM_FOLD_ALIAS = "_render"
 # The canonical merge key: (event_sim_time, event_class, stream_name, record_id).
 _MergeKey = tuple[int, int, str, str]
 _MergeRow = tuple[_MergeKey, tuple[object, ...], str]
-
-#: Every identity surface name — barred from a kind-shaped stream's
-#: `properties` (identity is projected through `identity`, never selected
-#: through `properties`).
-_IDENTITY_SURFACE_NAMES: frozenset[str] = frozenset(
-    {"record_id", "record_index", "presentation_id"}
-)
 
 #: A kind's sidecar column order for identity surfaces — `record_id`, then
 #: `presentation_id`, then `record_index` (the contract's own positions). A
@@ -436,12 +435,123 @@ def _check_stream_render_anchor(
     pin_session_timezone(emit, anchor)
 
 
-def _validate_kind_stream(sidecar: "Sidecar", stream: "KindStream") -> None:
-    """Run StreamKindResolvable through the change-scope gates for one stream.
+def _listed(names: "tuple[str, ...] | None") -> "list[str] | None":
+    """A name-list site's resolved names in the config model's list form.
+
+    Args:
+        names: The resolved names, or None when the field is absent.
+
+    Returns:
+        `names` as a list; None when `names` is.
+    """
+    return None if names is None else list(names)
+
+
+def _resolve_kind_stream_names(
+    sites: BundleTableSites, stream: "KindStream"
+) -> "KindStream":
+    """One kind stream's column sites as this bundle resolves them (Decision 25).
+
+    On a bundle `corrupt` marked, each name of `properties` the records table
+    lacks is omitted from the after-image, each such `only` / `ignore` entry
+    contributes no update, and each such `render` / `rename` key's entry is
+    dropped: one `column_absent_notice` apiece, in that site order. Every
+    other name, and every name on an unmarked bundle, is kept, so the
+    stream's own checks then raise for it exactly as before.
+
+    Args:
+        sites: The stream's records table, its present names in the bare
+            spelling the sites use (identity surface names included: no
+            operation removes one).
+        stream: The kind-shaped stream declaration.
+
+    Returns:
+        A copy of `stream` less its dropped names; equal to `stream` when
+        none is dropped.
+    """
+    return stream.model_copy(
+        update={
+            "properties": _listed(
+                sites.drop_names(stream.properties, "properties", OMITTED_FROM_OUTPUT)
+            ),
+            "only": _listed(
+                sites.drop_names(stream.only, "only", CONTRIBUTES_NO_UPDATE)
+            ),
+            "ignore": _listed(
+                sites.drop_names(stream.ignore, "ignore", CONTRIBUTES_NO_UPDATE)
+            ),
+            "render": sites.drop_keys(stream.render, "render"),
+            "rename": sites.drop_keys(stream.rename, "rename"),
+        }
+    )
+
+
+def _resolve_membership_stream_names(
+    sites: BundleTableSites, stream: "MembershipStream"
+) -> "MembershipStream":
+    """One membership stream's column sites as this bundle resolves them
+    (Decision 25).
+
+    On a bundle `corrupt` marked, each name of `fields` the membership table
+    lacks is omitted from the after-image, and each such `render` / `rename`
+    key's entry is dropped: one `column_absent_notice` apiece, in that site
+    order. Every other name, and every name on an unmarked bundle, is kept,
+    so the stream's own checks then raise for it exactly as before.
+
+    Args:
+        sites: The stream's membership table, its resolvable field names
+            and the identity surface names (a `rename` key may name an
+            owner surface; no operation removes one).
+        stream: The membership-shaped stream declaration.
+
+    Returns:
+        A copy of `stream` less its dropped names; equal to `stream` when
+        none is dropped.
+    """
+    return stream.model_copy(
+        update={
+            "fields": _listed(
+                sites.drop_names(stream.fields, "fields", OMITTED_FROM_OUTPUT)
+            ),
+            "render": sites.drop_keys(stream.render, "render"),
+            "rename": sites.drop_keys(stream.rename, "rename"),
+        }
+    )
+
+
+def _membership_field_names(col_names: "set[str]") -> frozenset[str]:
+    """Every element-schema field a membership table's columns resolve.
+
+    Args:
+        col_names: The membership table's sidecar column names.
+
+    Returns:
+        Each bare field name `field_resolves` admits: a scalar `elem__<f>`
+        or a reference `member__<f>__kind` / `member__<f>__id` pair.
+    """
+    candidates = {
+        name[len("elem__") :] for name in col_names if name.startswith("elem__")
+    } | {
+        name[len("member__") : -len("__kind")]
+        for name in col_names
+        if name.startswith("member__") and name.endswith("__kind")
+    }
+    return frozenset(field for field in candidates if field_resolves(col_names, field))
+
+
+def _validate_kind_stream(
+    sidecar: "Sidecar", stream: "KindStream", notice_sink: "NoticeSink"
+) -> "KindStream":
+    """Resolve one kind stream's column sites, then run StreamKindResolvable
+    through the change-scope gates over the resolved stream.
 
     Args:
         sidecar: The open emit's sidecar view.
         stream: The kind-shaped stream declaration.
+        notice_sink: Receiver for the absent-column notices.
+
+    Returns:
+        The stream as resolved (`_resolve_kind_stream_names`).
 
     Raises:
         ExportError: StreamKindResolvable, StreamPropertyResolvable, or
@@ -468,8 +578,18 @@ def _validate_kind_stream(sidecar: "Sidecar", stream: "KindStream") -> None:
     sidecar_prop_names = {
         c.name[len("prop__") :] for c in cols if c.name.startswith("prop__")
     }
+    stream = _resolve_kind_stream_names(
+        BundleTableSites(
+            sidecar,
+            notice_sink,
+            f"stream '{stream.name}'",
+            table_name,
+            sidecar_prop_names | KEY_SURFACE_NAMES,
+        ),
+        stream,
+    )
     for prop in stream.properties:
-        if prop in _IDENTITY_SURFACE_NAMES:
+        if prop in KEY_SURFACE_NAMES:
             raise StreamPropertyNotAddressable(
                 f"stream '{stream.name}': '{prop}' is an identity surface —"
                 " declare it in identity, not properties"
@@ -486,14 +606,23 @@ def _validate_kind_stream(sidecar: "Sidecar", stream: "KindStream") -> None:
     )
     col_types = {c.name: c.type for c in cols}
     _validate_kind_stream_render(stream, col_types)
+    return stream
 
 
-def _validate_membership_stream(sidecar: "Sidecar", stream: "MembershipStream") -> None:
-    """Run MembershipResolvable and MembershipFieldResolvable for one stream.
+def _validate_membership_stream(
+    sidecar: "Sidecar", stream: "MembershipStream", notice_sink: "NoticeSink"
+) -> "MembershipStream":
+    """Resolve one membership stream's column sites, then run
+    MembershipResolvable and MembershipFieldResolvable over the resolved
+    stream.
 
     Args:
         sidecar: The open emit's sidecar view.
         stream: The membership-shaped stream declaration.
+        notice_sink: Receiver for the absent-column notices.
+
+    Returns:
+        The stream as resolved (`_resolve_membership_stream_names`).
 
     Raises:
         ExportError: MembershipResolvable or MembershipFieldResolvable
@@ -507,14 +636,25 @@ def _validate_membership_stream(sidecar: "Sidecar", stream: "MembershipStream") 
     kind = stream.membership.kind
     property_name = stream.membership.property
     try:
-        cols = sidecar.membership_table(kind, property_name).columns
+        table = sidecar.membership_table(kind, property_name)
     except TableNotFoundError:
         raise ExportError(
             f"stream '{stream.name}': membership '{kind}.{property_name}'"
             " has no membership table in this emit"
         ) from None
 
+    cols = table.columns
     col_names = {c.name for c in cols}
+    stream = _resolve_membership_stream_names(
+        BundleTableSites(
+            sidecar,
+            notice_sink,
+            f"stream '{stream.name}'",
+            table.name,
+            _membership_field_names(col_names) | KEY_SURFACE_NAMES,
+        ),
+        stream,
+    )
     if stream.fields:
         for field in stream.fields:
             if not field_resolves(col_names, field):
@@ -525,6 +665,7 @@ def _validate_membership_stream(sidecar: "Sidecar", stream: "MembershipStream") 
 
     col_types = {c.name: c.type for c in cols}
     _validate_membership_stream_render(stream, col_types, col_names)
+    return stream
 
 
 def _resolve_published_surfaces(
@@ -983,7 +1124,7 @@ def _translate_membership_member_fields(
 
 def _validate_stream_naming(
     sidecar: "Sidecar",
-    config: "StreamConfig",
+    streams: "Sequence[KindStream | MembershipStream]",
     identity_by_stream: dict[str, IdentityProjection],
 ) -> None:
     """Run the naming eager gates (StreamRenameUnresolvable,
@@ -997,7 +1138,7 @@ def _validate_stream_naming(
 
     Args:
         sidecar: The open emit's sidecar view.
-        config: The validated streaming configuration.
+        streams: Every declared stream, as resolved.
         identity_by_stream: Every stream's gated identity projection.
 
     Raises:
@@ -1008,7 +1149,7 @@ def _validate_stream_naming(
             one collides with a reserved name. Message leads with the
             stream name.
     """
-    for stream in config.streams:
+    for stream in streams:
         identity = identity_by_stream[stream.name]
         try:
             if isinstance(stream, KindStream):
@@ -1043,6 +1184,12 @@ class StreamResolution:
 
     fork_path: str
     """The resolved single branch's fork_path."""
+    streams: "tuple[KindStream | MembershipStream, ...]"
+    """Every declared stream as this bundle resolves it, declaration order:
+    on a bundle `corrupt` marked, less the names its tables lack (Decision
+    25); otherwise equal to the declarations. Every reader of a stream's
+    projection, change scope, render or rename reads these, never the
+    config's."""
     election: "Election"
     """The resolved message-key election."""
     identity_by_stream: "Mapping[str, IdentityProjection]"
@@ -1068,7 +1215,12 @@ def resolve_streams(
     StreamPropertyResolvable / StreamPropertySliceOnly / StreamPropertyNot
     Addressable / StreamChangeScopeUnresolvable (`only` / `ignore`);
     membership-shaped streams run MembershipResolvable /
-    MembershipFieldResolvable; then every stream resolves its row selection
+    MembershipFieldResolvable, each over the stream as this bundle resolves
+    its column sites (on a bundle `corrupt` marked, a `properties` / `fields`
+    name its table lacks is omitted from the after-image, an `only` /
+    `ignore` entry contributes no update, and a `render` / `rename` entry is
+    dropped, one `column_absent_notice` apiece through `notice_sink`); then
+    every stream resolves its row selection
     (`resolve_stream_selection`, the `StreamWhere*` gates, the per-element
     out-of-domain notice through `notice_sink`) to its spine's SQL, reading
     no rows. Then resolves the election
@@ -1084,8 +1236,8 @@ def resolve_streams(
             render gate's input (`_check_stream_render_anchor`), and the
             session-zone pin's when one such entry is declared. The same
             anchor the resolved streams are later iterated under.
-        notice_sink: The caller-supplied sink the out-of-domain `where`-value
-            notices flow through.
+        notice_sink: The caller-supplied sink the absent-column and
+            out-of-domain `where`-value notices flow through.
 
     Returns:
         The StreamResolution the pass resolves.
@@ -1120,21 +1272,23 @@ def resolve_streams(
     sidecar = emit.sidecar
     fork_path = require_single_branch(sidecar)
     _check_stream_render_anchor(emit, config, anchor)
+    streams: list[KindStream | MembershipStream] = []
     selection_sql_by_stream: dict[str, str | None] = {}
     for stream in config.streams:
         if isinstance(stream, KindStream):
-            _validate_kind_stream(sidecar, stream)
+            streams.append(_validate_kind_stream(sidecar, stream, notice_sink))
         else:
-            _validate_membership_stream(sidecar, stream)
+            streams.append(_validate_membership_stream(sidecar, stream, notice_sink))
         selection_sql_by_stream[stream.name] = resolve_stream_selection(
             sidecar, fork_path, stream, notice_sink
         )
     election = resolve_election(sidecar, config.keys)
     identity_by_stream = resolve_stream_identities(sidecar, election, config)
-    _validate_stream_naming(sidecar, config, identity_by_stream)
+    _validate_stream_naming(sidecar, streams, identity_by_stream)
     kind_vocabulary = resolve_stream_kind_vocabulary(config, sidecar)
     return StreamResolution(
         fork_path=fork_path,
+        streams=tuple(streams),
         election=election,
         identity_by_stream=identity_by_stream,
         kind_vocabulary=kind_vocabulary,
@@ -1712,7 +1866,6 @@ def _build_membership_after_image(
 
 def _iter_kind_streams_inner(
     emit: "Emit",
-    config: "StreamConfig",
     anchor: "EffectiveAnchor | None",
     resolution: StreamResolution,
     start: int | None,
@@ -1740,9 +1893,9 @@ def _iter_kind_streams_inner(
 
     Args:
         emit: The open emit (reader + connection).
-        config: The validated streaming configuration.
         anchor: The resolved effective anchor, or None for raw-ns timestamps.
-        resolution: The pair's own eager-pass result.
+        resolution: The pair's own eager-pass result; its resolved streams
+            are the ones read.
         start: Inclusive lower bound (ns), or None for tape start.
         end: Exclusive upper bound (ns), or None for tape end.
 
@@ -1762,7 +1915,7 @@ def _iter_kind_streams_inner(
     identity_index_cache: dict[tuple[str, str], dict[str, str]] = {}
     known_kinds = frozenset(sidecar.record_kinds())
 
-    for stream in config.streams:
+    for stream in resolution.streams:
         assert isinstance(stream, KindStream)
         kind = stream.kind
         fold = _build_stream_fold(sidecar, stream, resolution)
@@ -1859,7 +2012,6 @@ def _iter_kind_streams_inner(
 
 def _iter_membership_streams_inner(
     emit: "Emit",
-    config: "StreamConfig",
     anchor: "EffectiveAnchor | None",
     resolution: StreamResolution,
     start: int | None,
@@ -1885,9 +2037,9 @@ def _iter_membership_streams_inner(
 
     Args:
         emit: The open emit (reader + connection).
-        config: The validated streaming configuration.
         anchor: The resolved effective anchor, or None for raw-ns timestamps.
-        resolution: The pair's own eager-pass result.
+        resolution: The pair's own eager-pass result; its resolved streams
+            are the ones read.
         start: Inclusive lower bound (ns), or None for tape start.
         end: Exclusive upper bound (ns), or None for tape end.
 
@@ -1906,7 +2058,7 @@ def _iter_membership_streams_inner(
     envelope_kind_by_stream: dict[str, str] = {}
     identity_index_cache: dict[tuple[str, str], dict[str, str]] = {}
 
-    for stream in config.streams:
+    for stream in resolution.streams:
         assert isinstance(stream, MembershipStream)
         owner_kind = stream.membership.kind
         property_name = stream.membership.property
@@ -2115,10 +2267,8 @@ def iter_resolved_stream_events(
         ExportError: ElectedKeyDuplicate on a kind's first use, unchanged.
     """
     if config.content == "membership-events":
-        return _iter_membership_streams_inner(
-            emit, config, anchor, resolution, start, end
-        )
-    return _iter_kind_streams_inner(emit, config, anchor, resolution, start, end)
+        return _iter_membership_streams_inner(emit, anchor, resolution, start, end)
+    return _iter_kind_streams_inner(emit, anchor, resolution, start, end)
 
 
 def streams_with_events(
@@ -2159,7 +2309,7 @@ def streams_with_events(
     sidecar = emit.sidecar
     return frozenset(
         stream.name
-        for stream in config.streams
+        for stream in resolution.streams
         if emit.query(
             _compose_existence_query(_build_stream_fold(sidecar, stream, resolution)),
             (),
@@ -2222,7 +2372,7 @@ def _iter_kind_snapshot_events(
     )
     ts = render_ts(at_sim_time, anchor)
 
-    for stream in sorted(config.streams, key=lambda s: s.name):
+    for stream in sorted(resolution.streams, key=lambda s: s.name):
         assert isinstance(stream, KindStream)
         kind = stream.kind
         properties = frozenset(stream.properties)

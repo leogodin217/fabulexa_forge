@@ -2,13 +2,16 @@
 
 Re-seamed over the tier-2 playback surfaces: `stream_export` opens a
 `StreamPlayback` head and resolves a `StreamRender` (both from
-`fabulexa_forge.playback`) against the one `notice_sink` the caller supplies,
+`fabulexa_forge.playback`); the head's eager pass delivers its notices to the
+`notice_sink` the caller supplies, and the render's repeat of that pass is
+discarded, so each notice reaches the caller once;
 consumes the head's whole-tape events, paces them when realtime, and
 dispatches to a sink. The line-based sinks (stdout/file) share one
 callable-driven writer, `write_line_stream`; the Kafka sink is driven by the
 render's own `render_bytes` / `render_key_bytes` / `timestamp_ms` callables.
 Layer-direction invariant: imports playback, engine (`build_topic_set` only),
-config, anchor, errors — never CLI. The playback imports are deferred inside
+notices (`record_notice`), config, anchor, errors — never CLI. The playback
+imports are deferred inside
 `stream_export` (not module-level): `playback/__init__.py`'s own import of
 `stream.py` / `stream_render.py` reaches back into `exporters.streaming.engine`,
 which — as a submodule of this package — forces this package's `__init__.py`
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -28,6 +32,7 @@ from fabulexa_forge.errors import (
     ExportRuntimeError,
     KafkaBootstrapUnresolvable,
 )
+from fabulexa_forge.exporters.notices import record_notice
 from fabulexa_forge.exporters.streaming.engine import build_topic_set
 from fabulexa_forge.exporters.streaming.types import StreamOutcome
 
@@ -36,7 +41,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import StreamConfig
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.exporters.notices import Notice, NoticeSink
     from fabulexa_forge.exporters.streaming.pacer import ResolvedClock
     from fabulexa_forge.exporters.streaming.types import StreamEvent
     from fabulexa_forge.reader.emit import Emit
@@ -63,8 +68,12 @@ def stream_export(
 
     Opens a `StreamPlayback` head (`open_stream_playback`) and resolves a
     `StreamRender` (`resolve_stream_render`) over the same (emit, config,
-    anchor), passing `notice_sink` to both — the eager business-rule pass
-    therefore runs twice, the accepted double-pass cost of the re-seam.
+    anchor) — the eager business-rule pass therefore runs twice, the
+    accepted double-pass cost of the re-seam. The head's pass delivers its
+    notices to `notice_sink`; the render's pass, the same pure function of
+    (sidecar, config), gets a discarding sink once its notices are asserted
+    a subset of the head's, so each eager-pass notice reaches `notice_sink`
+    exactly once.
     Consumes `head.events(None, None)` (the whole tape), paces it when
     `clock` is not None, then dispatches: 'stdout'/'file' through
     `write_line_stream` driven by `render.render_bytes`; 'kafka' through
@@ -80,9 +89,8 @@ def stream_export(
             Must already exist — the driver refuses a missing directory rather
             than creating one.
         anchor: The resolved effective anchor, or None.
-        notice_sink: The caller-supplied notice receiver, threaded to both the
-            head's open and the render's resolve (required — a caller wanting
-            silence passes a discarding sink).
+        notice_sink: The caller-supplied notice receiver for the head's open
+            (required — a caller wanting silence passes a discarding sink).
         clock: The resolved realtime pacing policy, or None for unpaced delivery.
         bootstrap_servers: The resolved bootstrap-servers string; non-None for
             sink='kafka', None (ignored) otherwise.
@@ -139,8 +147,15 @@ def stream_export(
     from fabulexa_forge.playback.stream import open_stream_playback
     from fabulexa_forge.playback.stream_render import resolve_stream_render
 
-    head = open_stream_playback(emit, config, anchor, notice_sink)
-    render = resolve_stream_render(emit, config, fmt, anchor, notice_sink)
+    head_notices: list[Notice] = []
+    head = open_stream_playback(
+        emit, config, anchor, partial(record_notice, head_notices, notice_sink)
+    )
+    render_notices: list[Notice] = []
+    render = resolve_stream_render(emit, config, fmt, anchor, render_notices.append)
+    assert set(render_notices) <= set(head_notices), (
+        "the render pass's notices are the head pass's"
+    )
 
     raw_events = head.events(None, None)
     paced = clock is not None

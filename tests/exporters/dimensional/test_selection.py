@@ -15,6 +15,7 @@ WindowKeyDuplicate tests. The dim-side-leg tests reuse
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from _support.emit_rows import structural_row
@@ -37,6 +38,7 @@ from fabulexa_forge.config.models import (
     TableDecl,
 )
 from fabulexa_forge.errors import ElectedKeyDuplicate, ExportError
+from fabulexa_forge.exporters.dimensional import engine as dimensional_engine
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.query_spec import QuerySpec
@@ -433,15 +435,31 @@ def test_selecting_duplicate_key_table_refuses(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Horizon economy: a snapshot-only selection opens one horizon (each notice
-# once); a selection containing an upsert or append table opens both (each
-# notice twice) — a selection-wide decision, not a per-table one.
+# Horizon economy: a snapshot-only selection opens one horizon; a selection
+# containing an upsert or append table opens both — a selection-wide
+# decision, not a per-table one. Either way each plan notice is delivered
+# once: the start horizon's notices are the end horizon's, and are dropped.
 # ---------------------------------------------------------------------------
 
 
+def record_horizons(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Record the at-sim-time of every horizon the windowed compile opens."""
+    opened: list[int] = []
+    compile_horizon = dimensional_engine._compile_horizon
+
+    def recording(*args: Any) -> Any:
+        opened.append(args[3])
+        return compile_horizon(*args)
+
+    monkeypatch.setattr(dimensional_engine, "_compile_horizon", recording)
+    return opened
+
+
 def test_horizon_economy_snapshot_only_selection_delivers_notice_once(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A snapshot-only selection opens the end horizon alone."""
+    opened = record_horizons(monkeypatch)
     emit_dir = _build_selection_emit(tmp_path)
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
@@ -454,10 +472,16 @@ def test_horizon_economy_snapshot_only_selection_delivers_notice_once(
             base_relations=None,
             tables={"dim_gadget"},
         )
+    assert opened == [_WINDOW.end_ns - 1]
     assert [n.code for n in sink.notices] == [_OUTSIDE_DOMAIN]
 
 
-def test_horizon_economy_upsert_selection_delivers_notice_twice(tmp_path: Path) -> None:
+def test_horizon_economy_upsert_selection_delivers_notice_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An upsert selection opens both horizons; the notice reaches the sink
+    once, from the end horizon."""
+    opened = record_horizons(monkeypatch)
     emit_dir = _build_selection_emit(tmp_path)
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
@@ -470,14 +494,16 @@ def test_horizon_economy_upsert_selection_delivers_notice_twice(tmp_path: Path) 
             base_relations=None,
             tables={"fact_upsert"},
         )
-    assert [n.code for n in sink.notices] == [_OUTSIDE_DOMAIN] * 2
+    assert opened == [_WINDOW.end_ns - 1, _WINDOW.start_ns - 1]
+    assert [n.code for n in sink.notices] == [_OUTSIDE_DOMAIN]
 
 
-def test_horizon_economy_append_sibling_delivers_dim_notice_twice(
-    tmp_path: Path,
+def test_horizon_economy_append_sibling_delivers_dim_notice_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """fact_append itself never notices; joining it to the selection still
-    forces the second horizon, doubling dim_gadget's notice count."""
+    """fact_append itself never notices; joining it to the selection forces
+    the second horizon, and dim_gadget's notice still reaches the sink once."""
+    opened = record_horizons(monkeypatch)
     emit_dir = _build_selection_emit(tmp_path)
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
@@ -490,7 +516,8 @@ def test_horizon_economy_append_sibling_delivers_dim_notice_twice(
             base_relations=None,
             tables={"dim_gadget", "fact_append"},
         )
-    assert [n.code for n in sink.notices] == [_OUTSIDE_DOMAIN] * 2
+    assert opened == [_WINDOW.end_ns - 1, _WINDOW.start_ns - 1]
+    assert [n.code for n in sink.notices] == [_OUTSIDE_DOMAIN]
 
 
 # ---------------------------------------------------------------------------
