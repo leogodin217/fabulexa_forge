@@ -13,7 +13,8 @@ t=25):
                             p2 join@12 (role=member, no leave).
   van holders (loads):      w1 join@8 (tag=blue, no leave).
   Each record's capacity block (the holders' owner is a unit-capacity type)
-  has its creation seeds; nothing changes it after creation.
+  has its creation seeds, which `build_data_emit` writes; nothing changes it
+  after creation.
 
 Shared by test_snapshot.py and test_consistency.py so both back the same
 golden scenario.
@@ -89,16 +90,6 @@ VAN_HOLDERS_COLS: list[dict[str, object]] = [
 ]
 
 
-_CAPACITY_SEEDS: tuple[tuple[str, str | None], ...] = (
-    ("capacity__units", "1"),
-    ("capacity__allocated", "0"),
-    ("capacity__queue", None),
-)
-"""The creation seeds of the capacity block's tracked columns, at the
-adapter's capacity values (one unit, none allocated, no queue), so the emit
-passes conformance (C11, C13)."""
-
-
 def make_anchor() -> EffectiveAnchor:
     """A fixed UTC anchor for _ts-rendering tests."""
     return EffectiveAnchor(
@@ -129,15 +120,6 @@ def build_full_scenario(tmp_path: "Path") -> "Path":
         ("trunk", "room", "p2", "status", 12, "waiting"),
         ("trunk", "van", "w1", "count", 8, "1"),
         ("trunk", "van", "w1", "count", 20, "2"),
-        *(
-            ("trunk", kind, record_id, prop, created, value)
-            for kind, record_id, created in (
-                ("room", "p1", 10),
-                ("room", "p2", 12),
-                ("van", "w1", 8),
-            )
-            for prop, value in _CAPACITY_SEEDS
-        ),
     ]
     return build_data_emit(
         tmp_path,

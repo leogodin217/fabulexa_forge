@@ -233,8 +233,11 @@ class TestBoundarySemantics:
 
     def test_snapshot_0_includes_records_created_at_0(self, tmp_path: Path) -> None:
         van_rows = [("trunk", "w0", 0, True, None, 0, 0, "Gadget", "1")]
+        count_seed = [("trunk", "van", "w0", "count", 0, "1")]
         emit_dir = build_data_emit(
-            tmp_path, records=[RecordSpec("van", VAN_COLS, van_rows)]
+            tmp_path,
+            records=[RecordSpec("van", VAN_COLS, van_rows)],
+            history_rows=count_seed,
         )
         selection = PlaybackSelection(
             records=(

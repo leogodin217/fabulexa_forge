@@ -155,11 +155,17 @@ def test_records_fact_windows_on_last_mutation_sim_time(tmp_path: "Path") -> Non
     emit_dir = build_shaped_test_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, windowable_dimensional_shape_config())
-        # fact_shipment: last_mutation_sim_time = 1
-        included = _tables_by_name(head.window(0, 2))["fact_shipment"]
-        excluded = _tables_by_name(head.window(2, 4))["fact_shipment"]
-    assert included.table.column("id").to_pylist() == ["s1"]
-    assert excluded.table.num_rows == 0
+        # fact_shipment s1: created_sim_time = 0, last_mutation_sim_time = 1.
+        at_creation = _tables_by_name(head.window(0, 1))["fact_shipment"]
+        at_last_mutation = _tables_by_name(head.window(1, 2))["fact_shipment"]
+        after = _tables_by_name(head.window(2, 4))["fact_shipment"]
+    # The last-mutation version lands in the window holding instant 1.
+    assert at_last_mutation.table.column("id").to_pylist() == ["s1"]
+    assert at_last_mutation.table.column("mutated_at").to_pylist() == [1]
+    # The creation window holds only the creation version, honest at its
+    # horizon: the last mutation (1) is not in it.
+    assert at_creation.table.column("mutated_at").to_pylist() == [0]
+    assert after.table.num_rows == 0
 
 
 def test_history_point_fact_windows_on_sim_time(tmp_path: "Path") -> None:

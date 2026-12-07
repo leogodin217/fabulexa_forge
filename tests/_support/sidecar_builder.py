@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Literal
 import duckdb
 import jsonschema
 
+from _support.conformance_sweep import record_written_emit
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 
 if TYPE_CHECKING:
@@ -1114,7 +1115,8 @@ def write_emit(
 
     The sole writer of a fixture emit. Shape (column lists, registries,
     lifecycle state domains, DDL, table order, row counts) is derived; every
-    value is the caller's.
+    value is the caller's. Its last act notes the emit for the conformance
+    sweep (`_support.conformance_sweep.record_written_emit`).
 
     Args:
         dest: The emit directory.
@@ -1212,3 +1214,4 @@ def write_emit(
         json.dumps(sidecar, sort_keys=True), encoding="utf-8"
     )
     _write_database(dest / "run.duckdb", tables, rows, defect)
+    record_written_emit(dest)

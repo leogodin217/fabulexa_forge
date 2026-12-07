@@ -109,14 +109,11 @@ def spy(monkeypatch: pytest.MonkeyPatch) -> StatementSpy:
 
 
 @pytest.fixture(scope="module")
-def spanning_dirs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """The clean spanning fixture and its CONFLICTING_K01_ROW variant."""
-    root = tmp_path_factory.mktemp("spanning")
-    dirs = {"clean": root / "clean", "conflicting": root / "conflicting"}
-    for name, defect in (("clean", None), ("conflicting", CONFLICTING_K01_ROW)):
-        dirs[name].mkdir()
-        write_spanning(dirs[name], defect)
-    return dirs
+def spanning_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The clean spanning fixture (conformant)."""
+    emit_dir = tmp_path_factory.mktemp("spanning")
+    write_spanning(emit_dir, None)
+    return emit_dir
 
 
 def _record_atom(kind: str) -> PlaybackSelection:
@@ -177,28 +174,35 @@ def test_conformant_emit_joins_no_copy_rank(
         assert COPY_RANK_COLUMN not in sql
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C2", "C17"}),
+    reason="CONFLICTING_K01_ROW repeats customer record_id k01: the copy-rank path "
+    "under test exists only where a record_id repeats",
+)
 @pytest.mark.parametrize(
     "kind", ["customer", "courier", "order", "engine__queue", "parcel"]
 )
 def test_only_the_repeated_kind_joins_copy_rank(
-    spy: StatementSpy, spanning_dirs: dict[str, Path], kind: str
+    spy: StatementSpy, tmp_path: Path, kind: str
 ) -> None:
     """On CONFLICTING_K01_ROW customer repeats k01: its statement orders by
-    copy_rank; every other kind's reads its plain fold."""
-    play(spanning_dirs["conflicting"], _record_atom(kind))
+    copy_rank; every other kind's reads its plain fold. The emit is built per
+    test so each case's sweep sees its own defective emit."""
+    write_spanning(tmp_path, CONFLICTING_K01_ROW)
+    play(tmp_path, _record_atom(kind))
     ((sql, _params),) = spy.batches
     assert (COPY_RANK_COLUMN in _order_terms(sql)) == (kind == "customer")
     assert (COPY_RANK_COLUMN in sql) == (kind == "customer")
 
 
 def test_record_answer_carries_identity_as_varchar_payload(
-    spy: StatementSpy, spanning_dirs: dict[str, Path]
+    spy: StatementSpy, spanning_dir: Path
 ) -> None:
     """The order answer reads the three identity columns as VARCHAR and sorts
     by none of them."""
-    play(spanning_dirs["clean"], _record_atom("order"))
+    play(spanning_dir, _record_atom("order"))
     ((sql, params),) = spy.batches
-    columns = relation_columns(spanning_dirs["clean"], sql, params)
+    columns = relation_columns(spanning_dir, sql, params)
     assert {name: columns[name] for name in RECORD_IDENTITY_COLUMNS} == dict.fromkeys(
         RECORD_IDENTITY_COLUMNS, "string"
     )
@@ -208,7 +212,7 @@ def test_record_answer_carries_identity_as_varchar_payload(
 
 
 def test_membership_answer_carries_join_index_as_last_sort_component(
-    spy: StatementSpy, spanning_dirs: dict[str, Path]
+    spy: StatementSpy, spanning_dir: Path
 ) -> None:
     """courier.capacity__holders' answer reads one BIGINT join_index and
     orders by it last."""
@@ -223,9 +227,9 @@ def test_membership_answer_carries_join_index_as_last_sort_component(
             ),
         ),
     )
-    play(spanning_dirs["clean"], selection)
+    play(spanning_dir, selection)
     ((sql, params),) = spy.batches
-    columns = relation_columns(spanning_dirs["clean"], sql, params)
+    columns = relation_columns(spanning_dir, sql, params)
     assert columns[JOIN_INDEX_COLUMN] == "int64"
     order = _order_terms(sql)
     assert order.rsplit(", ", 1)[-1] == f'"{JOIN_INDEX_COLUMN}"'
@@ -233,18 +237,18 @@ def test_membership_answer_carries_join_index_as_last_sort_component(
 
 
 def test_seq_count_statement_carries_no_property_or_identity(
-    spy: StatementSpy, spanning_dirs: dict[str, Path]
+    spy: StatementSpy, spanning_dir: Path
 ) -> None:
     """events(30, None) on order counts its events before 30 over a fold with
     no after-image — no prop__ column, no identity column — while the answer's
     fold carries both."""
-    play(spanning_dirs["clean"], _record_atom("order"), start_sim_time=30)
+    play(spanning_dir, _record_atom("order"), start_sim_time=30)
     counts = [sql for sql, _params in spy.queries if sql.startswith(_COUNT_HEAD)]
     assert len(counts) == 1
     count_fold = counts[0][len(_COUNT_HEAD) : counts[0].rindex(_COUNT_TAIL)]
-    counted = relation_columns(spanning_dirs["clean"], count_fold, ())
+    counted = relation_columns(spanning_dir, count_fold, ())
     ((sql, params),) = spy.batches
-    answered = relation_columns(spanning_dirs["clean"], sql, params)
+    answered = relation_columns(spanning_dir, sql, params)
     for columns, carries in ((counted, False), (answered, True)):
         assert any(name.startswith(PROP_PREFIX) for name in columns) is carries
         assert (set(RECORD_IDENTITY_COLUMNS) <= set(columns)) is carries

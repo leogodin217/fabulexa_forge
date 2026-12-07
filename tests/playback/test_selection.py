@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
     Defect,
@@ -36,15 +37,86 @@ from fabulexa_forge.playback.types import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._fixtures import HOLDERS, build_fixture_sidecar
+from ._data_fixtures import CAPACITY_SEEDS
+from ._fixtures import _DEVICE, _PATIENT, _QUEUE, _WIDGET, FORK_PATH, HOLDERS
 
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 
+_CAPACITY_BLOCK: dict[str, object] = {
+    "prop__capacity__units": 1,
+    "prop__capacity__allocated": 0,
+    "prop__capacity__retiring": False,
+    "prop__capacity__queue": None,
+    "ref_index__capacity__queue": None,
+}
+"""A unit-capacity owner's block at creation: one unit, none allocated, no
+queue."""
+
+
+def _fixture_rows() -> dict[str, list[dict[str, object]]]:
+    """One record per declared kind, created at 0, each tracked property
+    seeded at creation with the value its records cell carries (C6, C8)."""
+    return {
+        "records__patient": [
+            {
+                **structural_row("p1", 0, 0, 0, "listed", None),
+                **_CAPACITY_BLOCK,
+                "prop__name": "Ada",
+                "prop__status": "admitted",
+                "prop__notes": None,
+            }
+        ],
+        "records__widget": [
+            {
+                **structural_row("w1", 0, 0, 0, "listed", None),
+                **_CAPACITY_BLOCK,
+                "prop__label": "gear",
+                "prop__count": 3,
+                "prop__internal": None,
+            }
+        ],
+        "records__device": [
+            {
+                **structural_row("d1", 0, 0, 0, "listed", None),
+                "presentation_id": "DEV-1",
+                "prop__serial": "S-1",
+            }
+        ],
+        "records__engine__queue": [structural_row("q1", 0, 0, 0, "engine", None)],
+        "history": [
+            history_row("patient", "p1", "status", 0, "admitted"),
+            history_row("widget", "w1", "count", 0, "3"),
+            *(
+                history_row(kind, record_id, prop, 0, value)
+                for kind, record_id in (("patient", "p1"), ("widget", "w1"))
+                for prop, value in CAPACITY_SEEDS
+            ),
+        ],
+    }
+
+
 @pytest.fixture
 def sidecar(tmp_path: Path) -> "Sidecar":
-    return build_fixture_sidecar(tmp_path)
+    """The selection scenario (`._fixtures`' module docstring) over a
+    conformant emit: one record per declared kind, its seeds included."""
+    write_emit(
+        tmp_path,
+        types=(_PATIENT, _WIDGET, _DEVICE),
+        engine_kinds=(_QUEUE,),
+        rows=_fixture_rows(),
+        branches=[
+            {
+                "fork_path": FORK_PATH,
+                "parent": None,
+                "slice_at": 9999,
+                "replication": "",
+            }
+        ],
+    )
+    with open_emit(tmp_path) as emit:
+        return emit.sidecar
 
 
 def _record(
@@ -678,10 +750,33 @@ _UNDECLARED_ORIGIN_NUMBER = Defect(
 """records__badge's sidecar entry no longer declares origin_number."""
 
 
+_UNDECLARED_ORIGIN_NUMBER_MARK = pytest.mark.nonconformant_emit(
+    checks=frozenset({"C2", "C5"}),
+    reason=(
+        "the subject is records__badge's sidecar entry not declaring the "
+        "origin_number its table carries"
+    ),
+)
+"""The checks `_UNDECLARED_ORIGIN_NUMBER` breaks: the catalog's surplus column
+(C2) and the shifted column order (C5)."""
+
+
 def _badge_sidecar(tmp_path: Path, defect: Defect | None = None) -> "Sidecar":
-    """The sidecar of a zero-row emit declaring `_BADGE` alone, `defect`
-    applied."""
-    write_emit(tmp_path, types=(_BADGE,), rows={}, defect=defect)
+    """The sidecar of an emit declaring `_BADGE` alone with one record,
+    `defect` applied."""
+    write_emit(
+        tmp_path,
+        types=(_BADGE,),
+        rows={
+            "records__badge": [
+                {
+                    **structural_row("b1", 0, 0, 0, "listed", None),
+                    "prop__origin": "gate",
+                }
+            ]
+        },
+        defect=defect,
+    )
     with open_emit(tmp_path) as emit:
         return emit.sidecar
 
@@ -718,6 +813,7 @@ def test_undeclared_identity_name_refuses_beside_declared_one(tmp_path: Path) ->
     )
 
 
+@_UNDECLARED_ORIGIN_NUMBER_MARK
 def test_identity_available_by_declaration_negative(tmp_path: Path) -> None:
     """A named surface records__<kind> does not declare raises the
     IdentityAvailable message naming the table (doc § Business Rules)."""
@@ -735,6 +831,7 @@ def test_identity_available_by_declaration_negative(tmp_path: Path) -> None:
     )
 
 
+@_UNDECLARED_ORIGIN_NUMBER_MARK
 def test_identity_none_publishes_only_declared_surfaces(tmp_path: Path) -> None:
     """None publishes the declared surfaces: no origin_number where the
     records table does not declare it."""
@@ -863,8 +960,8 @@ def test_playback_package_imports_no_exporters_or_config() -> None:
     `shaped.py`, `stream.py`, and `stream_render.py` (tier 2) are the seam's
     deliberate crossings — they wrap the exporters' own compile / engine
     surfaces rather than reimplementing their business rules (design doc
-    § Shaped playback (tier 2); stream-playback sprint spec § Seam-side
-    placement). `__init__.py` is the package's public surface, not a tier:
+    § Shaped playback (tier 2); `docs/architecture/stream-playback.md`
+    § Boundary). `__init__.py` is the package's public surface, not a tier:
     it assembles both tiers and re-exports the downstream entry names
     (`open_emit`, the config loaders, the anchor surface, `StreamEvent`)."""
     package_dir = (
@@ -884,7 +981,7 @@ def test_playback_package_imports_no_exporters_or_config() -> None:
 def test_stream_playback_imports_only_pure_streaming_surfaces() -> None:
     """`stream.py` imports streaming's pure surfaces only — never `driver`,
     `kafka_sink`, or `pacer` (the sink-lifecycle / format-render layers stay
-    driver-owned; stream-playback sprint spec § Seam-side placement)."""
+    driver-owned; `docs/architecture/stream-playback.md` § Boundary)."""
     stream_file = (
         Path(__file__).resolve().parents[2]
         / "src"
@@ -904,8 +1001,8 @@ def test_stream_playback_imports_only_pure_streaming_surfaces() -> None:
 def test_stream_render_imports_only_pure_streaming_surfaces() -> None:
     """`stream_render.py` imports streaming's pure surfaces only — never
     `driver`, `kafka_sink`, or `pacer` (the sink-lifecycle / format-render
-    layers stay driver-owned; stream-playback sprint spec § Seam-side
-    placement)."""
+    layers stay driver-owned; `docs/architecture/stream-playback.md`
+    § Boundary)."""
     stream_render_file = (
         Path(__file__).resolve().parents[2]
         / "src"

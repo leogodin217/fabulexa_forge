@@ -101,12 +101,14 @@ def _build_widget_scenario(tmp_path: "Path") -> "Path":
           before 35.
       w5: created@5 (status='a'), u@40 (status='b') coincident with
           deactivated@40 — compaction with a coincident update.
+
+    Each records cell holds the record's latest history value (C6).
     """
     record_rows = [
-        ("trunk", "w1", 10, True, None, 25, 0, "new"),
+        ("trunk", "w1", 10, True, None, 25, 0, "active"),
         ("trunk", "w2", 15, False, 20, 20, 1, "temp"),
         ("trunk", "w3", 35, True, None, 35, 2, "fresh"),
-        ("trunk", "w5", 5, False, 40, 40, 3, "a"),
+        ("trunk", "w5", 5, False, 40, 40, 3, "b"),
     ]
     history_rows = [
         ("trunk", "widget", "w1", "status", 10, "new"),
@@ -259,7 +261,7 @@ class TestChangeScopeDoesNotNarrowSnapshot:
     def test_ignored_property_still_snapshots_its_folded_state(
         self, tmp_path: "Path"
     ) -> None:
-        record_rows = [("trunk", "g1", 5, True, None, 10, 0, "low")]
+        record_rows = [("trunk", "g1", 5, True, None, 10, 0, "high")]
         history_rows = [
             ("trunk", "gauge", "g1", "status", 5, "low"),
             ("trunk", "gauge", "g1", "status", 10, "high"),
@@ -570,6 +572,11 @@ def test_seek_r_image_renders_as_the_c_image(tmp_path: Path) -> None:
     assert snapshot.after == created.after
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C17"}),
+    reason="s001 repeated in records__staff is the subject; p001's staff ref "
+    "resolves to two rows",
+)
 def test_repeated_record_snapshots_in_image_order(tmp_path: Path) -> None:
     """On Claim 7's emit, a seek at s001's creation orders its repeated `r`
     events with the upper-cased image first, run after run (Claim 7, seek

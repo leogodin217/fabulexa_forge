@@ -9,10 +9,12 @@ Gate/order/invariance cases share the sprint's `_shaped_fixtures.py` scaffold
 cleanly over it. Horizon-economy and atomicity cases need a data-dependent
 plan notice or a duplicate key to observe, so they reuse the dimensional
 engine's own selection fixture (`exporters.dimensional.test_selection`'s
-`_build_selection_emit` / `_selection_config` / `_duplicate_key_config`) for
-the dimensional side and `exporters.source.test_where_plan`'s
-`_write_sensor_emit` (a `where` value outside its declared enum_domains) for
-the source side, rather than duplicating that scaffolding here.
+types, rows, `_selection_config` / `_duplicate_key_config`) for the dimensional
+side and `exporters.source.test_engine`'s sensor units (a `where` value
+outside its declared enum_domains) for the source side. Both emits are written
+here so each is conformant: the selection emit adds every tracked `status`'s
+creation seed (`_shaped_fixtures.build_seeded_selection_emit`); the sensor emit carries one sensor
+record, so its declared kind has data (`_write_sensor_emit`).
 """
 
 from __future__ import annotations
@@ -20,17 +22,19 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Callable
 
 import pytest
+from _support.emit_rows import structural_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
+from _support.sidecar_builder import enum_options, write_emit
 
 from exporters.dimensional.test_selection import (
     _OUTSIDE_DOMAIN,
-    _build_selection_emit,
     _duplicate_key_config,
     _selection_config,
     record_horizons,
 )
+from exporters.source._source_emits import listed_type, prop
 from exporters.source.test_engine import _SENSOR_EVENTS, _SENSOR_STATE_TABLE
-from exporters.source.test_where_plan import _write_sensor_emit
+from exporters.source.test_where_plan import _RUNTIME
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import ExportConfig, SourceConfig
 from fabulexa_forge.errors import ExportError
@@ -39,6 +43,7 @@ from fabulexa_forge.playback.shaped import ShapedTable, open_shaped_playback
 from fabulexa_forge.reader.emit import open_emit
 
 from ._shaped_fixtures import (
+    build_seeded_selection_emit,
     build_shaped_test_emit,
     source_shape_config,
     windowable_dimensional_shape_config,
@@ -79,6 +84,37 @@ def _assert_selected_matches_whole(
 
 
 _SENSOR_EVENTS_UNIT = _SENSOR_EVENTS.name
+
+
+def _write_sensor_emit(tmp_path: "Path") -> "Path":
+    """A flat `sensor` type — `prop__reading` (BIGINT, constant) and
+    `prop__category` (VARCHAR, constant, declared domain {indoor, outdoor}) —
+    with one in-domain record created at 0."""
+    sensor = listed_type(
+        "sensor",
+        (
+            prop("reading", "BIGINT", "constant"),
+            prop("category", "VARCHAR", "constant"),
+        ),
+    )
+    write_emit(
+        tmp_path,
+        types=(sensor,),
+        rows={
+            "records__sensor": [
+                {
+                    **structural_row("s1", 0, 0, 0, "listed", None),
+                    "prop__reading": 1,
+                    "prop__category": "indoor",
+                }
+            ]
+        },
+        extra={
+            "runtime": _RUNTIME,
+            "enum_domains": {"sensor": {"category": enum_options("indoor", "outdoor")}},
+        },
+    )
+    return tmp_path
 
 
 def _sensor_config() -> "ExportConfig":
@@ -324,7 +360,7 @@ def test_horizon_economy_dimensional_snapshot_only_delivers_notice_once(
     tmp_path: "Path", monkeypatch: pytest.MonkeyPatch
 ) -> None:
     opened = record_horizons(monkeypatch)
-    emit_dir = _build_selection_emit(tmp_path)
+    emit_dir = build_seeded_selection_emit(tmp_path)
     config = ExportConfig(mode="dimensional", dimensional=_selection_config())
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
@@ -339,7 +375,7 @@ def test_horizon_economy_dimensional_append_sibling_delivers_notice_once(
     tmp_path: "Path", monkeypatch: pytest.MonkeyPatch
 ) -> None:
     opened = record_horizons(monkeypatch)
-    emit_dir = _build_selection_emit(tmp_path)
+    emit_dir = build_seeded_selection_emit(tmp_path)
     config = ExportConfig(mode="dimensional", dimensional=_selection_config())
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
@@ -387,7 +423,7 @@ def test_horizon_economy_source_event_log_included_delivers_notice_once(
 def test_atomicity_selecting_dup_with_clean_refuses_naming_dup(
     tmp_path: "Path",
 ) -> None:
-    emit_dir = _build_selection_emit(tmp_path)
+    emit_dir = build_seeded_selection_emit(tmp_path)
     config = ExportConfig(mode="dimensional", dimensional=_duplicate_key_config())
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, config)
@@ -396,7 +432,7 @@ def test_atomicity_selecting_dup_with_clean_refuses_naming_dup(
 
 
 def test_atomicity_clean_selection_alone_succeeds(tmp_path: "Path") -> None:
-    emit_dir = _build_selection_emit(tmp_path)
+    emit_dir = build_seeded_selection_emit(tmp_path)
     config = ExportConfig(mode="dimensional", dimensional=_duplicate_key_config())
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, config)
@@ -405,7 +441,7 @@ def test_atomicity_clean_selection_alone_succeeds(tmp_path: "Path") -> None:
 
 
 def test_atomicity_dup_selection_alone_refuses(tmp_path: "Path") -> None:
-    emit_dir = _build_selection_emit(tmp_path)
+    emit_dir = build_seeded_selection_emit(tmp_path)
     config = ExportConfig(mode="dimensional", dimensional=_duplicate_key_config())
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, config)

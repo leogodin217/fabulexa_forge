@@ -205,6 +205,11 @@ def test_bridging_theorem_source(tmp_path: "Path") -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C12"}),
+    reason="the truncated-tape oracle: the materialized emit drops the slice_only "
+    "column prop__capacity__retiring, as build_truncated_sidecar does",
+)
 def test_interior_t_matches_materialized_truncated_emit_dimensional(
     tmp_path: "Path",
 ) -> None:
@@ -237,6 +242,11 @@ def test_interior_t_matches_materialized_truncated_emit_dimensional(
         assert table.table.to_pydict() == oracle_by_name[name]
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C12"}),
+    reason="the truncated-tape oracle: the materialized emit drops the slice_only "
+    "column prop__capacity__retiring, as build_truncated_sidecar does",
+)
 def test_interior_t_matches_materialized_truncated_emit_source(
     tmp_path: "Path",
 ) -> None:
@@ -423,6 +433,11 @@ def _reference_state(
             (0, 20, 50, 100),
             (),
             id="spanning-conflicting-copy",
+            marks=pytest.mark.nonconformant_emit(
+                checks=frozenset({"C2", "C17"}),
+                reason="the conflicting-copy spanning emit: a repeated customer "
+                "record_id",
+            ),
         ),
         pytest.param(
             build_recipe_emit,
@@ -482,6 +497,10 @@ def _code_and_message(sink: RecordingNoticeSink, start: int) -> list[tuple[str, 
     return [(notice.code, notice.message) for notice in sink.notices[start:]]
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C2", "C17"}),
+    reason="the conflicting-copy spanning emit: a repeated customer record_id",
+)
 def test_source_state_notices_equal_the_window_ending_at_t_plus_1(
     tmp_path: "Path",
 ) -> None:
@@ -763,6 +782,10 @@ _NOTICING_SHAPE = ExportConfig.model_validate(
 )
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C2", "C17"}),
+    reason="the conflicting-copy spanning emit: a repeated customer record_id",
+)
 def test_state_re_emits_compile_notices_to_the_bound_sink(tmp_path: "Path") -> None:
     """Every ask re-emits its compile notices (the incremental drip rule):
     over the conflicting-copy spanning emit under `_NOTICING_SHAPE`, whose

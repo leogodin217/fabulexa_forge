@@ -1,9 +1,8 @@
-"""Shared sidecar-only fixture scaffold for playback package tests.
+"""Shared type declarations for playback package tests.
 
-resolve_selection is sidecar-only (no data reads), so the fixture writes a
-zero-row emit through the one fixture-emit authority
-(`_support.sidecar_builder.write_emit`) and returns the parsed Sidecar
-directly.
+resolve_selection is sidecar-only (no data reads); these declarations are the
+scenario its tests write through the one fixture-emit authority
+(`_support.sidecar_builder.write_emit`).
 
 Scenario:
   - patient: prop__name (constant), prop__status (tracked),
@@ -33,22 +32,13 @@ scenario's; what the contract forced is:
 
 from __future__ import annotations
 
-import json
-from typing import TYPE_CHECKING
-
 from _support.emit_rows import member_columns
 from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
     prop_column,
-    write_emit,
 )
-
-from fabulexa_forge.reader.sidecar import Sidecar
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 FORK_PATH = "trunk"
 
@@ -129,31 +119,3 @@ _QUEUE = EngineKindDecl(
     columns=(),
     element_columns={"waiters": ()},
 )
-
-
-def build_fixture_sidecar(tmp_path: "Path") -> Sidecar:
-    """Build the selection fixture's sidecar over a zero-row emit.
-
-    Args:
-        tmp_path: A pytest tmp_path directory to write the emit into.
-
-    Returns:
-        The parsed Sidecar over the scenario described in this module's
-        docstring.
-    """
-    write_emit(
-        tmp_path,
-        types=(_PATIENT, _WIDGET, _DEVICE),
-        engine_kinds=(_QUEUE,),
-        rows={},
-        branches=[
-            {
-                "fork_path": FORK_PATH,
-                "parent": None,
-                "slice_at": 9999,
-                "replication": "",
-            }
-        ],
-    )
-    raw = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))
-    return Sidecar.from_raw(raw)

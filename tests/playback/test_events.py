@@ -772,6 +772,11 @@ class TestBounds:
             monkeypatch.setattr(emit, "query", _fail_query)
             open_playback(emit, _full_selection(), None, discard_notice_sink)
 
+    @pytest.mark.nonconformant_emit(
+        checks=frozenset({"C1", "C8"}),
+        reason="a second sidecar branch (trunk@alt) is the subject; the "
+        "single-branch guard must refuse it",
+    )
     def test_open_playback_passes_through_single_branch_guard(
         self, tmp_path: Path
     ) -> None:

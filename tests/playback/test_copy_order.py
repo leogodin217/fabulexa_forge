@@ -14,6 +14,10 @@ VARCHAR, NULLS FIRST), and `record_state("customer")` rows tied on
 (created_sim_time, record_id) continue in the order of every other published
 column (the `_ts` siblings excluded). Its repeat check runs once, when the
 table is first materialized — not at `snapshot()`, not on a cached call.
+
+Every emit here is a negative fixture by design: each test writes its own and
+carries `nonconformant_emit` naming the checks its defect breaks (C2, C17 for
+the repeat; C6 too where the copy's tracked records cell is the subject).
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from functools import partial
 from itertools import groupby
 from typing import TYPE_CHECKING, cast
 
+import duckdb
 import pytest
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import Defect
@@ -45,8 +50,6 @@ from fabulexa_forge.playback import (
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import duckdb
 
     from fabulexa_forge.playback import Emit, Playback, PlaybackEvent
 
@@ -83,23 +86,41 @@ TRACKED_CELL_K01_COPY = Defect(
 )
 """A copy of k01 whose tracked prop__state__loyalty records cell differs."""
 
-COPIES: dict[str, tuple[Defect, int]] = {
-    "segment_after": (SEGMENT_COPY_AFTER, 2),
-    "three_copies": (THREE_K01_COPIES, 3),
-    "conflicting": (CONFLICTING_K01_ROW, 2),
-    "tracked_cell": (TRACKED_CELL_K01_COPY, 2),
+REPEATED_K01 = pytest.mark.nonconformant_emit(
+    checks=frozenset({"C2", "C17"}),
+    reason="customer k01's records row repeats its record_id: the copies' order "
+    "is the subject",
+)
+"""A repeated k01: two records rows over one record id (C2), so a reference
+to k01 resolves to more than one row (C17)."""
+
+DIVERGING_TRACKED_CELL = pytest.mark.nonconformant_emit(
+    checks=frozenset({"C2", "C6", "C17"}),
+    reason="customer k01 repeats and its copy's tracked prop__state__loyalty "
+    "records cell diverges from history: that the fold reads history is the "
+    "subject",
+)
+"""A repeated k01 (C2, C17) whose copy's tracked records cell is not its
+latest history value (C6)."""
+
+COPIES: dict[str, tuple[Defect, int, pytest.MarkDecorator]] = {
+    "segment_after": (SEGMENT_COPY_AFTER, 2, REPEATED_K01),
+    "three_copies": (THREE_K01_COPIES, 3, REPEATED_K01),
+    "conflicting": (CONFLICTING_K01_ROW, 2, REPEATED_K01),
+    "tracked_cell": (TRACKED_CELL_K01_COPY, 2, DIVERGING_TRACKED_CELL),
 }
-"""Variant name -> (its Defect, k01's row count n)."""
+"""Variant name -> (its Defect, k01's row count n, the checks it breaks)."""
+
+VARIANTS = [
+    pytest.param(name, marks=mark)
+    for name, (_defect, _n, mark) in sorted(COPIES.items())
+]
+"""Each COPIES variant under its `nonconformant_emit` marker."""
 
 
-@pytest.fixture(scope="module")
-def emits(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """Every COPIES emit and the exact-copy `duplicated` one, written once."""
-    variants: dict[str, Defect | None] = {
-        name: defect for name, (defect, _n) in COPIES.items()
-    }
-    variants["duplicated"] = DUPLICATED_K01_ROW
-    return write_variants(tmp_path_factory.mktemp("copy_order"), variants)
+def write_variant(root: Path, name: str, defect: Defect) -> Path:
+    """Write the spanning emit with `defect` applied, for this test alone."""
+    return write_variants(root, {name: defect})[name]
 
 
 def fresh_head(emit: Emit, properties: tuple[str, ...] | None) -> Playback:
@@ -210,15 +231,13 @@ def assert_stated_state_order(rows: list[dict[str, object]]) -> None:
     assert rows == sorted(rows, key=partial(state_sort_key, tail))
 
 
-@pytest.mark.parametrize("variant", sorted(COPIES))
-def test_k01_events_come_in_the_stated_order(
-    variant: str, emits: dict[str, Path]
-) -> None:
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_k01_events_come_in_the_stated_order(variant: str, tmp_path: Path) -> None:
     """Claim 6: in each run, k01's copies at every instant come in ascending
     after-image order with consecutive seq, one copy leads at every instant,
     and n(1 + U + D) events are k01's; every run gives the first run's events."""
-    _defect, copies = COPIES[variant]
-    with open_emit(emits[variant]) as emit:
+    defect, copies, _mark = COPIES[variant]
+    with open_emit(write_variant(tmp_path, variant, defect)) as emit:
         first = play(emit, None)
         for _run in range(RUNS):
             events = play(emit, None)
@@ -226,35 +245,41 @@ def test_k01_events_come_in_the_stated_order(
             assert events == first
 
 
-@pytest.mark.parametrize("variant", sorted(COPIES))
-def test_empty_projection_keeps_the_event_line(
-    variant: str, emits: dict[str, Path]
-) -> None:
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_empty_projection_keeps_the_event_line(variant: str, tmp_path: Path) -> None:
     """properties=() keeps every event's op, record_id, event_sim_time and seq."""
-    with open_emit(emits[variant]) as emit:
+    with open_emit(write_variant(tmp_path, variant, COPIES[variant][0])) as emit:
         for _run in range(RUNS):
             assert event_line(play(emit, ())) == event_line(play(emit, None))
 
 
-def test_tracked_cell_copy_gives_the_exact_copys_events(
-    emits: dict[str, Path],
-) -> None:
+@DIVERGING_TRACKED_CELL
+def test_tracked_cell_copy_gives_the_exact_copys_events(tmp_path: Path) -> None:
     """A copy differing only in a tracked column's records cell gives events
-    byte-identical to the exact copy's, in every run."""
-    with open_emit(emits["duplicated"]) as emit:
+    byte-identical to the exact copy's, in every run.
+
+    One emit, played as the exact copy and then with that copy's
+    prop__state__loyalty cell rewritten in place, so the emit the test leaves
+    is the tracked-cell variant it is about."""
+    dest = write_variant(tmp_path, "duplicated", DUPLICATED_K01_ROW)
+    with open_emit(dest) as emit:
         exact = repr(play(emit, None))
-    with open_emit(emits["tracked_cell"]) as emit:
+    with duckdb.connect(str(dest / "run.duckdb")) as conn:
+        conn.execute(
+            'UPDATE "records__customer" SET "prop__state__loyalty" = \'lapsed\''
+            ' WHERE rowid = (SELECT max(rowid) FROM "records__customer"'
+            " WHERE \"record_id\" = 'k01')"
+        )
+    with open_emit(dest) as emit:
         for _run in range(RUNS):
             assert repr(play(emit, None)) == exact
 
 
-@pytest.mark.parametrize("variant", sorted(COPIES))
-def test_record_state_is_in_the_stated_order(
-    variant: str, emits: dict[str, Path]
-) -> None:
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_record_state_is_in_the_stated_order(variant: str, tmp_path: Path) -> None:
     """Claim 7: record_state("customer") at each STATE_AT position is in the
     stated order, the same in every run."""
-    with open_emit(emits[variant]) as emit:
+    with open_emit(write_variant(tmp_path, variant, COPIES[variant][0])) as emit:
         first = {at: state_rows(emit, at) for at in STATE_AT}
         for _run in range(RUNS):
             for at in STATE_AT:
@@ -263,13 +288,14 @@ def test_record_state_is_in_the_stated_order(
                 assert rows == first[at]
 
 
-def test_record_state_checks_repeats_at_first_materialization(
-    emits: dict[str, Path],
-) -> None:
+@REPEATED_K01
+def test_record_state_checks_repeats_at_first_materialization(tmp_path: Path) -> None:
     """The repeat check runs once, when record_state first materializes the
     table: snapshot() runs no statement, and a second record_state none."""
     repeat_sql = ("query", build_record_id_repeat_sql(FORK_PATH, KIND))
-    with open_emit(emits["segment_after"]) as emit:
+    with open_emit(
+        write_variant(tmp_path, "segment_after", SEGMENT_COPY_AFTER)
+    ) as emit:
         counting = CountingEmit(emit)
         head = fresh_head(cast("Emit", counting), None)
         opened = len(counting.statements)

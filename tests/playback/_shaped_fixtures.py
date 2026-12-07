@@ -5,8 +5,9 @@ dimensional shape and a declared source shape:
   - records__gadget: untracked, role 'dimension' -> a `state` table in a
       source shape (always `snapshot`-delivered); a records-grain type-1
       dim in a dimensional shape.
-  - records__shipment: untracked, role 'fact' -> a `state` table in a
-      source shape; a records-grain fact in a dimensional shape.
+  - records__shipment: untracked, role 'fact', s1 deactivated at 1 -> a
+      `state` table in a source shape; a records-grain fact in a
+      dimensional shape.
   - records__widget: tracked (prop__status), 2 history points (sim_time 0,
       10) -> a `state` table plus an event-log source in a source shape
       (the log `append`-delivered); also a history_point fact and an SCD-2
@@ -42,6 +43,10 @@ old scenario's; what the contract forced is:
   interior-T oracle.
 - `join_index` is dense per owner by `joined_sim_time`: nut (joined 2) is 0,
   bolt (joined 5) is 1.
+- s1 is created at 0 and deactivated at 1, its one content change, so its
+  `last_mutation_sim_time` (1) is distinct from its `created_sim_time`: a
+  records fact windowed on the former lands in a different window from one
+  windowed on the latter.
 """
 
 from __future__ import annotations
@@ -54,11 +59,13 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
+    enum_options,
     prop_column,
     reference_columns,
     write_emit,
 )
 
+from exporters.dimensional import test_selection as dimensional_selection
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DerivedSpec,
@@ -190,7 +197,9 @@ def build_shaped_test_emit(tmp_path: "Path") -> "Path":
         engine_kinds=(_QUEUE,),
         rows={
             "records__gadget": [_listed("g1", 0, 0, prop__name="Widget-A")],
-            "records__shipment": [_listed("s1", 0, 0, prop__amount="100")],
+            "records__shipment": [
+                _listed("s1", 0, 1, prop__amount="100", active=False, deactivated_at=1)
+            ],
             "records__widget": [
                 _listed("w1", 0, 10, prop__status="assembled", **_UNIT)
             ],
@@ -746,3 +755,57 @@ def state_source_events_shape_config() -> ExportConfig:
             )
         ),
     )
+
+
+def build_seeded_selection_emit(tmp_path: "Path") -> "Path":
+    """`exporters.dimensional.test_selection`'s selection emit (one gadget;
+    widgets w1/w2 and parts p1/p2 with statuses 'new'/'used'; `category`'s
+    declared domain {A, B}), each tracked `status` seeded with its records
+    value at its row's created_sim_time (each row's last mutation), so
+    C6/C11/C13 hold.
+
+    Args:
+        tmp_path: Directory for the emit artifacts.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    row = dimensional_selection._row
+    # kind -> (record_id, record_index, created_sim_time, status) per row.
+    tracked = {
+        "widget": (("w1", 0, 10, "new"), ("w2", 1, 60, "used")),
+        "part": (("p1", 0, 20, "new"), ("p2", 1, 70, "used")),
+    }
+    references = {"widget": dimensional_selection._REFERENCES_G1, "part": {}}
+    rows: dict[str, list[dict[str, object]]] = {
+        f"records__{kind}": [
+            row(rid, index, created, {**references[kind], "prop__status": status})
+            for rid, index, created, status in specs
+        ]
+        for kind, specs in tracked.items()
+    }
+    rows["records__gadget"] = [row("g1", 0, 0, {})]
+    rows["history"] = [
+        history_row(kind, rid, "status", created, status)
+        for kind, specs in tracked.items()
+        for rid, _, created, status in specs
+    ]
+    write_emit(
+        tmp_path,
+        types=[
+            dimensional_selection._GADGET,
+            dimensional_selection._WIDGET,
+            dimensional_selection._PART,
+        ],
+        rows=rows,
+        branches=[
+            {"fork_path": FORK_PATH, "parent": None, "slice_at": 200, "replication": ""}
+        ],
+        extra={
+            "enum_domains": {
+                "gadget": {"category": enum_options("A", "B")},
+                "widget": {"category": enum_options("A", "B")},
+            }
+        },
+    )
+    return tmp_path
