@@ -29,6 +29,14 @@ from fabulexa_forge.playback import (
 from fabulexa_forge.reader.emit import open_emit
 
 from ._data_fixtures import MembershipSpec, RecordSpec, build_data_emit
+from ._golden_cases import (
+    EVERY_ATOM,
+    FIXTURES,
+    INSTANCE_RESTRICTED,
+    GoldenCase,
+    event_instants,
+    open_case_playback,
+)
 
 # ---------------------------------------------------------------------------
 # Shared column shapes
@@ -250,8 +258,91 @@ class TestCanonicalOrder:
 # seq
 # ---------------------------------------------------------------------------
 
+_SEQ_SELECTIONS = (EVERY_ATOM, INSTANCE_RESTRICTED)
+"""The golden scenario's selections the seq claims are pinned under: every
+atom, and record_ids / owner_record_ids each a strict non-empty subset."""
+
+
+def _golden_scenario_case(selection_name: str) -> GoldenCase:
+    """The golden-scenario golden case for the named selection."""
+    (fixture,) = (f for f in FIXTURES if f.name == "golden_scenario")
+    return GoldenCase(fixture, selection_name)
+
+
+def _full_play(emit_dir: Path, case: GoldenCase) -> list[PlaybackEvent]:
+    """The case's full play, events(None, None)."""
+    with open_case_playback(emit_dir, case) as (playback, _selection):
+        return list(playback.events(None, None))
+
+
+def _starts_within_tape(position: str, instants: tuple[int, ...]) -> tuple[int, ...]:
+    """The start points S of a position class over the event instants: one
+    before the first ("before"), every instant ("at"), or one past each
+    instant that has a gap before the next ("between")."""
+    if position == "before":
+        return (instants[0] - 1,)
+    if position == "at":
+        return instants
+    return tuple(t + 1 for t, nxt in zip(instants, instants[1:]) if nxt - t > 1)
+
+
+def _expected_first_seq(full: list[PlaybackEvent], start: int) -> int:
+    """1 + the number of the full play's events before `start`."""
+    return 1 + sum(1 for event in full if event.event_sim_time < start)
+
 
 class TestSeq:
+    @pytest.mark.parametrize("selection_name", _SEQ_SELECTIONS)
+    @pytest.mark.parametrize("position", ("before", "at", "between"))
+    def test_first_seq_counts_in_scope_events_before_start(
+        self, tmp_path: Path, selection_name: str, position: str
+    ) -> None:
+        """Claim 5: events(S, None)'s first event carries 1 + the in-scope
+        events before S."""
+        case = _golden_scenario_case(selection_name)
+        emit_dir = case.fixture.build(tmp_path)
+        full = _full_play(emit_dir, case)
+        starts = _starts_within_tape(
+            position, event_instants(e.event_sim_time for e in full)
+        )
+        assert starts, f"the golden scenario has no {position!r} start"
+
+        with open_case_playback(emit_dir, case) as (playback, _selection):
+            for start in starts:
+                first = next(iter(playback.events(start, None)))
+                assert first.seq == _expected_first_seq(full, start), (
+                    f"events({start}, None)"
+                )
+
+    @pytest.mark.parametrize("selection_name", _SEQ_SELECTIONS)
+    def test_start_after_tape_is_empty(
+        self, tmp_path: Path, selection_name: str
+    ) -> None:
+        """Claim 5: events(S, None) for S after the last instant is empty."""
+        case = _golden_scenario_case(selection_name)
+        emit_dir = case.fixture.build(tmp_path)
+        full = _full_play(emit_dir, case)
+
+        with open_case_playback(emit_dir, case) as (playback, _selection):
+            tail = list(playback.events(full[-1].event_sim_time + 1, None))
+
+        assert tail == []
+
+    @pytest.mark.parametrize("selection_name", _SEQ_SELECTIONS)
+    def test_seek_events_are_the_full_play_after_t(
+        self, tmp_path: Path, selection_name: str
+    ) -> None:
+        """Claim 2: at every event instant T, seek(T).events() is the full
+        play's events after T, seq included."""
+        case = _golden_scenario_case(selection_name)
+        emit_dir = case.fixture.build(tmp_path)
+        full = _full_play(emit_dir, case)
+
+        with open_case_playback(emit_dir, case) as (playback, _selection):
+            for at in event_instants(e.event_sim_time for e in full):
+                expected = [e for e in full if e.event_sim_time > at]
+                assert list(playback.seek(at).events()) == expected, f"seek({at})"
+
     def test_entry_point_invariant(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:

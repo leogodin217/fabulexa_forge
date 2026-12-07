@@ -2,7 +2,7 @@ sprint: bounded-tier-one
 parent_branch: base-format-15
 baseline_sha: 5472bbdc5a4842daadc058eb974a649daa616455
 started: 2026-12-07
-current_phase: 3
+current_phase: 4
 capabilities:
   - playback: [tier-1 bounded events/seek (SQL bounds, instance axis, order; batched reads; lazy merge; SQL seq offset), total copy order in events and record_state]
   - derivations: [build_copy_rank_sql beside the row-state-events spine]
@@ -47,7 +47,7 @@ phases:
           - "tests/playback/test_stream_seek.py"
           - "tests/playback/test_stream_render.py"
   3:
-    status: pending
+    status: complete
     name: "Identical-output goldens and the scale tests"
     demo: "docs/sprints/bounded-tier-one/demos/phase_3_goldens.py"
     gate: "uv run pytest tests/playback -q  # ~1.5 min; the two new ledger entries fail as ledgered"

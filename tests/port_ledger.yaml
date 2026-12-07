@@ -7,3 +7,6 @@ recipes:
   - "tests/recipes/test_demo_presets.py::test_entity_not_in_marketplace_topic_set"
 datasets:
   - "tests/datasets/test_manifest_hygiene.py::test_shipped_manifest_version_agreement"
+playback:
+  - "tests/playback/test_bounded_read.py::test_bounded_events_read_only_in_range_rows"
+  - "tests/playback/test_bounded_read.py::test_events_peak_is_bounded_in_the_tape"

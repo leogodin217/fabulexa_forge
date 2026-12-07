@@ -1,0 +1,4 @@
+[["record_id","string"],["created_sim_time","int64"],["active","bool"],["deactivated_at","int64"],["prop__shipment","string"],["created_sim_time_ts","string"],["deactivated_at_ts","string"]]
+["p01",30,true,null,"o01","2024-01-01T00:00:00+00:00",null]
+["p02",30,true,null,"o02","2024-01-01T00:00:00+00:00",null]
+["p03",30,true,null,"o01","2024-01-01T00:00:00+00:00",null]

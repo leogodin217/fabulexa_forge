@@ -1,0 +1,3 @@
+[["record_id","string"],["created_sim_time","int64"],["active","bool"],["deactivated_at","int64"],["prop__state__loyalty","string"],["prop__run__loyalty","string"],["prop__segment","string"],["created_sim_time_ts","string"],["deactivated_at_ts","string"]]
+["k01",0,true,null,"member","1","retail","2024-01-01T00:00:00+00:00",null]
+["k02",15,true,null,"member","1","business","2024-01-01T00:00:00+00:00",null]

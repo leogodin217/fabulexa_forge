@@ -1,0 +1,2 @@
+[["record_id","string"],["joined_sim_time","int64"],["member__subject__kind","string"],["member__subject__id","string"],["elem__claim","string"],["joined_sim_time_ts","string"]]
+["b001",172800000000000,"patient","p001","inpatient","2024-01-03T00:00:00+00:00"]

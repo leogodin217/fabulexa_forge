@@ -1,0 +1,2 @@
+[["record_id","string"],["created_sim_time","int64"],["active","bool"],["deactivated_at","int64"],["prop__capacity__units","string"],["prop__capacity__allocated","string"],["prop__capacity__queue","string"],["prop__label","string"],["prop__count","string"]]
+["w1",8,true,null,"1","0",null,"Gadget","1"]

@@ -1,0 +1,2 @@
+[["record_id","string"],["created_sim_time","int64"],["active","bool"],["deactivated_at","int64"],["prop__name","string"],["created_sim_time_ts","string"],["deactivated_at_ts","string"]]
+["d001",50,true,null,"Dr. Carter","2024-01-01T00:00:00+00:00",null]
