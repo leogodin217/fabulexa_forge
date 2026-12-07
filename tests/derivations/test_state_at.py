@@ -21,10 +21,13 @@ from ._fold_emits import (
     INTERLEAVED,
     NAME,
     STATUS_SCORE,
+    creation_seeds,
     fold_type,
     record_row,
     write_fold_emit,
 )
+
+pytestmark = pytest.mark.conformant_emits
 
 
 def _run(
@@ -80,7 +83,7 @@ class TestMembership:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 10)], {"status": "a"}),
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=20)
         assert len(rows) == 1
@@ -100,7 +103,7 @@ class TestMembership:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 20)], {"status": "a"}),
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=20)
         assert rows == []
@@ -119,7 +122,7 @@ class TestMembership:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 30)], {"status": "a"}),
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=20)
         assert rows == []
@@ -144,7 +147,7 @@ class TestHorizonExclusivity:
                     created=5,
                     last_mutation=30,
                     record_index=0,
-                    props={"status": "c", "score": "5"},
+                    props={"status": "b", "score": "5"},
                 ),
             ],
             [
@@ -206,7 +209,7 @@ class TestPropertyReconstruction:
                     created=0,
                     last_mutation=30,
                     record_index=0,
-                    props={"status": "c", "score": "5"},
+                    props={"status": "gamma", "score": "5"},
                 ),
             ],
             [
@@ -218,6 +221,12 @@ class TestPropertyReconstruction:
         rows = _run(emit_dir, "item", frozenset({"status"}), horizon_ns=25)
         assert rows[0][_N_PREFIX] == "beta"
 
+    @pytest.mark.nonconformant_emit(
+        checks=frozenset({"C13"}),
+        reason="r1's status has no history row at its created_sim_time: the "
+        "absence before the horizon the test reads as NULL (a creation seed "
+        "would be the as-of value at every horizon after creation)",
+    )
     def test_tracked_prop_null_when_no_history_at_or_before(
         self, tmp_path: Path
     ) -> None:
@@ -231,7 +240,7 @@ class TestPropertyReconstruction:
                     created=0,
                     last_mutation=30,
                     record_index=0,
-                    props={"status": "c", "score": "5"},
+                    props={"status": "beta", "score": "5"},
                 ),
             ],
             [
@@ -257,7 +266,7 @@ class TestPropertyReconstruction:
                     props={"status": "c", "score": "99"},
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 0)], {"status": "c"}),
         )
         rows_early = _run(emit_dir, "item", frozenset({"score"}), horizon_ns=5)
         rows_late = _run(emit_dir, "item", frozenset({"score"}), horizon_ns=1000)
@@ -278,7 +287,7 @@ class TestPropertyReconstruction:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 0)], {"status": "a"}),
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         assert all(len(r) == _N_PREFIX for r in rows)
@@ -308,7 +317,7 @@ class TestLifecycleHorizonRender:
                     deactivated_at=50,
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 0)], {"status": "a"}),
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=20)
         assert rows[0][_ACTIVE] is True
@@ -330,7 +339,7 @@ class TestLifecycleHorizonRender:
                     deactivated_at=50,
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 0)], {"status": "a"}),
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=100)
         assert rows[0][_ACTIVE] is False
@@ -352,7 +361,7 @@ class TestLifecycleHorizonRender:
                     deactivated_at=50,
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 0)], {"status": "a"}),
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=50)
         assert rows[0][_ACTIVE] is True
@@ -376,7 +385,7 @@ class TestLifecycleHorizonRender:
                     deactivated_at=30,
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 0)], {"status": "a"}),
         )
         rows_early = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         rows_late = _run(emit_dir, "item", frozenset(), horizon_ns=50)
@@ -399,7 +408,7 @@ class TestLifecycleHorizonRender:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 0)], {"status": "a"}),
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=1000)
         assert rows[0][_ACTIVE] is True
@@ -438,7 +447,7 @@ class TestColumnOrder:
                     presentation_id=99,
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 0)], {"name": "a"}),
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         assert len(rows[0]) == _N_PREFIX + 1
@@ -458,7 +467,7 @@ class TestColumnOrder:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 0)], {"status": "a"}),
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         assert all(len(r) == _N_PREFIX for r in rows)
@@ -529,7 +538,11 @@ class TestOrdering:
                     props={"status": "z", "score": "0"},
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r2", 5)], {"status": "b"}),
+                *creation_seeds("item", [("r1", 5)], {"status": "a"}),
+                *creation_seeds("item", [("r0", 0)], {"status": "z"}),
+            ],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         assert [r[_REC_ID] for r in rows] == ["r0", "r1", "r2"]
@@ -548,8 +561,16 @@ class TestErrors:
         emit_dir = write_fold_emit(
             tmp_path,
             fold_type("item", STATUS_SCORE),
-            [],
-            [],
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=0,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            creation_seeds("item", [("r1", 0)], {"status": "a"}),
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(TableNotFoundError):
@@ -577,7 +598,7 @@ class TestErrors:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 0)], {"status": "a"}),
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError, match="has no prop__bogus column"):
@@ -614,7 +635,7 @@ class TestDeterminism:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            creation_seeds("item", [("r1", 0)], {"status": "a"}),
         )
         with open_emit(emit_dir) as emit:
             sql1 = build_state_at_sql(
@@ -637,6 +658,12 @@ class TestDeterminism:
             )
         assert sql1 == sql2
 
+    @pytest.mark.nonconformant_emit(
+        checks=frozenset({"C8"}),
+        reason="r2 and its seed sit on fork_path other/branch, which the "
+        "trunk-only sidecar does not declare: the foreign-branch rows the "
+        "filter must exclude",
+    )
     def test_filtered_to_fork_path(self, tmp_path: Path) -> None:
         """Records on another branch's fork_path are excluded."""
         emit_dir = write_fold_emit(
@@ -659,7 +686,13 @@ class TestDeterminism:
                     fork_path="other/branch",
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r1", 0)], {"status": "a"}),
+                {
+                    **creation_seeds("item", [("r2", 0)], {"status": "b"})[0],
+                    "fork_path": "other/branch",
+                },
+            ],
         )
         rows = _run(emit_dir, "item", frozenset(), horizon_ns=10)
         assert [r[_REC_ID] for r in rows] == ["r1"]

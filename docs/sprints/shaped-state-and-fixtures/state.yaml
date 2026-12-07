@@ -2,7 +2,7 @@ sprint: shaped-state-and-fixtures
 parent_branch: base-format-15
 baseline_sha: 42ba796b915413904ddd45c89082e8080112c041
 started: 2026-12-07
-current_phase: 4
+current_phase: 5
 capabilities:
   - source: [build_source_horizon_specs, the one horizon compile; the windowed compile its caller with SQL unchanged]
   - playback: [shaped state(T) over a source shape on the horizon compile, materialized log wrap and the elected-key check]
@@ -85,7 +85,7 @@ phases:
           - "tests/playback/test_shaped_corrupted_bundle.py"
           - "tests/playback/test_shaped_window.py"
   4:
-    status: pending
+    status: complete
     name: "The four reconstruction files conformant"
     demo: "docs/sprints/shaped-state-and-fixtures/demos/phase_4_reconstruction_files.py"
     gate: "uv run pytest tests/derivations tests/exporters/dimensional tests/exporters/source tests/playback tests/test_version_literal_hygiene.py -q (~6 min; _fold_emits.py reaches all four suites)  # no shared surface; the sprint-end make check follows"

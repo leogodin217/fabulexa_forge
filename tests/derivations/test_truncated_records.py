@@ -10,6 +10,14 @@ fixed reference `owner` and constant fixed reference `backup`, both to
 tracked (`focus`) and never fillable (`spare`, empty `references_kinds`). The
 spanning fixture supplies the any-kind witnesses of claims 24 and 25
 (`engine__decision.subject`, `engine__queue.head`).
+
+Every emit conforms (C1-C20, under the sweep) but the two whose defect is the
+test's subject: the spanning fixture's row-duplicated customer target (C2,
+C17) and the widget emit's corrupted variant, whose tracked series end on a
+value that does not round-trip to its records cell (C6). The widget emit's
+dangling owner lives in `c2`'s pre-slice history only (as of T it names no
+widget; a later change, before the slice, names `w1`), so its records cells
+stay whole and resolving.
 """
 
 from __future__ import annotations
@@ -35,6 +43,7 @@ from _support.spanning import (
     write_spanning,
 )
 
+from derivations._fold_emits import creation_seeds
 from fabulexa_forge.derivations.properties import split_any_kind_history_value
 from fabulexa_forge.derivations.truncated_tape import (
     build_truncated_records_sql,
@@ -48,6 +57,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from _support.sidecar_builder import Defect
+
+pytestmark = pytest.mark.conformant_emits
 
 FORK_PATH = "trunk"
 AT_SIM_TIME = 100
@@ -158,8 +169,10 @@ def _audit_kind() -> EngineKindDecl:
     )
 
 
-def _widget_rows() -> list[dict[str, object]]:
-    """w3 (5), w1 (10), w2 (200, after T); record_index in creation order."""
+def _widget_rows(*, corrupted: bool) -> list[dict[str, object]]:
+    """w3 (5), w1 (10), w2 (200, after T); record_index in creation order.
+    w3's count cell is NULL in the corrupted variant (its history ends on a
+    value that does not cast), else its latest history value."""
     return [
         _type_row(
             "w3",
@@ -167,7 +180,7 @@ def _widget_rows() -> list[dict[str, object]]:
             5,
             {
                 "prop__status": "on",
-                "prop__count": None,
+                "prop__count": None if corrupted else 3,
                 "prop__note": "n3",
                 "prop__color": "green",
             },
@@ -221,9 +234,9 @@ def _container_row(
 
 def _container_rows() -> list[dict[str, object]]:
     """c1 (30, deactivated 90), c2 (40, deactivated 120), c3 (50), c4 (60),
-    c5 (150, after T)."""
+    c5 (150, after T). c2's owner cell is its latest pre-slice value, w1."""
     c1 = _container_row("c1", 0, 30, ("w1", 1), ("w1", 1))
-    c2 = _container_row("c2", 1, 40, ("w404", None), (None, None))
+    c2 = _container_row("c2", 1, 40, ("w1", 1), (None, None))
     return [
         {**c1, "prop__label": "lab_b", "active": False, "deactivated_at": 90},
         {**c2, "active": False, "deactivated_at": 120},
@@ -233,15 +246,16 @@ def _container_rows() -> list[dict[str, object]]:
     ]
 
 
-def _audit_rows() -> list[dict[str, object]]:
-    """a1 names w2 (created after T) and rebooks to c1, its focus corrupted
-    to `w3` (no colon); a2 names c2 and focuses `container:c1`."""
+def _audit_rows(*, corrupted: bool) -> list[dict[str, object]]:
+    """a1 names w2 (created after T) and rebooks to c1, its focus `widget:w3`
+    (corrupted to `w3`, no colon, and a NULL cell in the corrupted variant);
+    a2 names c2 and focuses `container:c1`."""
     return [
         {
             **structural_row("a1", 0, 30, 40, "engine", None),
             **_any_kind("subject", ("widget", "w2", 2)),
             **_any_kind("rebooked_to", ("container", "c1", 0)),
-            **_any_kind("focus", None),
+            **_any_kind("focus", None if corrupted else ("widget", "w3", 0)),
             **_any_kind("spare", None),
         },
         {
@@ -254,42 +268,77 @@ def _audit_rows() -> list[dict[str, object]]:
     ]
 
 
-def _history_rows() -> list[dict[str, object]]:
-    """Every tracked series; values after T, a dangling owner, an owner
-    created after T and a corrupted count and focus included."""
+def _history_rows(*, corrupted: bool) -> list[dict[str, object]]:
+    """Every tracked series from its creation seed; values after T, an owner
+    dangling as of T, an owner created after T and, in the corrupted variant,
+    a count and a focus that do not parse included."""
     return [
+        *creation_seeds(
+            "widget",
+            [("w3", 5), ("w1", 10), ("w2", 200)],
+            {"status": None, "count": None},
+        ),
         history_row("widget", "w1", "status", 20, "on"),
         history_row("widget", "w1", "status", 80, "off"),
         history_row("widget", "w1", "status", 150, "on"),  # after T
         history_row("widget", "w1", "count", 20, "5"),
         history_row("widget", "w3", "status", 10, "on"),
-        history_row("widget", "w3", "count", 15, "oops-not-int"),  # corrupted
-        history_row("container", "c1", "label", 20, "lab_a"),
+        history_row("widget", "w3", "count", 15, "oops-not-int" if corrupted else "3"),
+        *creation_seeds("container", [("c1", 30)], {"label": "lab_a", "owner": "w1"}),
         history_row("container", "c1", "label", 95, "lab_b"),
-        history_row("container", "c1", "owner", 25, "w1"),
-        history_row("container", "c2", "owner", 35, "w404"),  # dangling
-        history_row("container", "c3", "owner", 45, "w2"),  # created after T
-        # c4 owner: no history rows at all
-        history_row("engine__audit", "a1", "focus", 40, "w3"),  # no colon
+        # c2's owner dangles as of T; it names w1 from 110 (after T)
+        *creation_seeds("container", [("c2", 40)], {"label": None, "owner": "w404"}),
+        history_row("container", "c2", "owner", 110, "w1"),
+        # c3's owner is created after T
+        *creation_seeds("container", [("c3", 50)], {"label": None, "owner": "w2"}),
+        # c4 owner: its NULL creation seed alone
+        *creation_seeds(
+            "container", [("c4", 60), ("c5", 150)], {"label": None, "owner": None}
+        ),
+        *creation_seeds("engine__audit", [("a1", 30), ("a2", 35)], {"focus": None}),
+        history_row(
+            "engine__audit", "a1", "focus", 40, "w3" if corrupted else "widget:w3"
+        ),
         history_row("engine__audit", "a2", "focus", 50, "container:c1"),
     ]
 
 
-def _write_widget_emit(tmp_path: Path) -> Path:
-    """Write the widget / container / engine__audit emit into tmp_path."""
+def _write_widget_emit(tmp_path: Path, *, corrupted: bool = False) -> Path:
+    """Write the widget / container / engine__audit emit into tmp_path;
+    `corrupted` ends w3's count and a1's focus series on values that do not
+    parse, beside NULL records cells (C6)."""
     write_emit(
         tmp_path,
         types=_widget_container_types(),
         engine_kinds=(_audit_kind(),),
         rows={
-            "history": _history_rows(),
-            "records__widget": _widget_rows(),
+            "history": _history_rows(corrupted=corrupted),
+            "records__widget": _widget_rows(corrupted=corrupted),
             "records__container": _container_rows(),
-            "records__engine__audit": _audit_rows(),
+            "records__engine__audit": _audit_rows(corrupted=corrupted),
         },
         branches=_TRUNK,
     )
     return tmp_path
+
+
+UNPARSED_HISTORY_VALUE = pytest.mark.nonconformant_emit(
+    checks=frozenset({"C6"}),
+    reason="w3's count and a1's focus series end on a value that does not parse "
+    "(a non-BIGINT count, a colon-free any-kind value) beside a NULL records "
+    "cell: its reconstruction as NULL is the subject",
+)
+"""The corrupted widget emit: two latest history values that do not round-trip
+to their records cells (C6)."""
+
+
+DUPLICATED_TARGET = pytest.mark.nonconformant_emit(
+    checks=frozenset({"C2", "C17"}),
+    reason="customer k01's records row repeats its record_id: reading one spine "
+    "row per referenced record is the subject",
+)
+"""A repeated k01: two records rows over one record id (C2), so a reference to
+k01 resolves to more than one row (C17)."""
 
 
 def _truncated_rows(
@@ -343,11 +392,13 @@ class TestBuildTruncatedRecordsSql:
         assert by_id["c2"]["active"] is True
         assert by_id["c2"]["deactivated_at"] is None
 
+    @UNPARSED_HISTORY_VALUE
     def test_tracked_property_reconstructed_and_try_cast(self, tmp_path: Path) -> None:
         """A tracked property reconstructs its most-recent value <= T, cast to
         its declared type; a corrupted non-parsing history value reconstructs
         NULL rather than erroring."""
-        by_id = _truncated_rows(_write_widget_emit(tmp_path), "widget", AT_SIM_TIME)
+        emit_dir = _write_widget_emit(tmp_path, corrupted=True)
+        by_id = _truncated_rows(emit_dir, "widget", AT_SIM_TIME)
         assert by_id["w1"]["prop__status"] == "off"  # last <= 100 (150 excluded)
         assert by_id["w1"]["prop__count"] == 5
         assert by_id["w3"]["prop__status"] == "on"
@@ -380,9 +431,9 @@ class TestBuildTruncatedRecordsSql:
         containers = _truncated_rows(emit_dir, "container", AT_SIM_TIME)
         # max(created=30, label/owner history<=100 max=95, deactivated_at=90)
         assert containers["c1"]["last_mutation_sim_time"] == 95
-        # deactivated_at=120 > T excluded; max(created=40, owner=35)
+        # deactivated_at=120, owner=110 > T excluded; max(created=40, seeds=40)
         assert containers["c2"]["last_mutation_sim_time"] == 40
-        # no history <= T at all; created_sim_time alone
+        # creation seeds alone <= T; created_sim_time
         assert containers["c4"]["last_mutation_sim_time"] == 60
 
     def test_ref_index_re_derived(self, tmp_path: Path) -> None:
@@ -398,7 +449,7 @@ class TestBuildTruncatedRecordsSql:
         assert by_id["c1"]["prop__backup"] == "w1"
         assert by_id["c1"]["ref_index__backup"] == 1
 
-        # c2: dangling tracked reference; NULL constant reference.
+        # c2: tracked reference dangling as of T; NULL constant reference.
         assert by_id["c2"]["prop__owner"] == "w404"
         assert by_id["c2"]["ref_index__owner"] is None
         assert by_id["c2"]["prop__backup"] is None
@@ -408,7 +459,7 @@ class TestBuildTruncatedRecordsSql:
         assert by_id["c3"]["prop__owner"] == "w2"
         assert by_id["c3"]["ref_index__owner"] is None
 
-        # c4: no history at all for "owner" -> NULL reference -> NULL index.
+        # c4: a NULL "owner" creation seed alone -> NULL reference -> NULL index.
         assert by_id["c4"]["prop__owner"] is None
         assert by_id["c4"]["ref_index__owner"] is None
 
@@ -431,7 +482,10 @@ class TestBuildTruncatedRecordsSql:
 
     @pytest.mark.parametrize(
         "defect",
-        [DUPLICATED_K01_ROW, CONFLICTING_K01_ROW],
+        [
+            pytest.param(DUPLICATED_K01_ROW, marks=DUPLICATED_TARGET),
+            pytest.param(CONFLICTING_K01_ROW, marks=DUPLICATED_TARGET),
+        ],
         ids=["duplicated", "conflicting"],
     )
     def test_duplicated_target_spine_read_one_row_per_record(
@@ -505,11 +559,12 @@ class TestAnyKindReferences:
             None,
         )
 
+    @UNPARSED_HISTORY_VALUE
     def test_tracked_any_kind_value_without_colon_is_null(self, tmp_path: Path) -> None:
         """Claim 25: a corrupted tracked any-kind value holding no colon gives
         NULL kind, id and index; an intact one splits and resolves."""
         by_id = _truncated_rows(
-            _write_widget_emit(tmp_path), "engine__audit", AT_SIM_TIME
+            _write_widget_emit(tmp_path, corrupted=True), "engine__audit", AT_SIM_TIME
         )
         a1 = by_id["a1"]
         assert (a1["ref_kind__focus"], a1["prop__focus"], a1["ref_index__focus"]) == (

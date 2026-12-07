@@ -7,7 +7,8 @@ materialize the folds against minimal emits holding one declared type's
 classes the folds distinguish — tracked (a history row per change),
 `slice_only` (the current value only) and constant — in the order the caller
 declares them, and an optional `presentation_id`. Every row value is the
-caller's.
+caller's. `creation_seeds` gives the `history` rows that back a record's
+tracked cells at its creation, with the caller's creation values.
 
 `write_wide_fold_emit` builds one wide type (many tracked properties) through
 the same scaffold, and `measure_fold_peak` runs the fold over a raw read-only
@@ -137,6 +138,32 @@ def record_row(
     if presentation_id is not None:
         row["presentation_id"] = presentation_id
     return row
+
+
+def creation_seeds(
+    kind: str,
+    records: Sequence[tuple[str, int]],
+    values: Mapping[str, str | None],
+) -> list[dict[str, object]]:
+    """The creation seeds of `kind`'s records: their tracked properties' first rows.
+
+    One `history` row per record per named tracked property, at the record's own
+    `created_sim_time`, carrying the creation value the caller gives (scenario
+    data — the same value for every record).
+
+    Args:
+        kind: The record kind.
+        records: (record_id, created_sim_time) per record.
+        values: Tracked property name (without `prop__`) -> its creation value.
+
+    Returns:
+        The `history` rows, record by record, each record's in `values` order.
+    """
+    return [
+        history_row(kind, record_id, prop, created, value)
+        for record_id, created in records
+        for prop, value in values.items()
+    ]
 
 
 def write_fold_emit(

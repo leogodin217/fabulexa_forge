@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import pytest
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
     Defect,
@@ -61,10 +62,13 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+    import duckdb
     from _support.sidecar_builder import TemporalClass
 
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
+
+pytestmark = pytest.mark.conformant_emits
 
 
 @pytest.fixture(scope="module")
@@ -697,7 +701,8 @@ def test_fk_into_varying_population_refused_as_key_and_upsert(
 
 
 def _strip_tail_number_temporal_pair(sidecar: dict[str, object]) -> dict[str, object]:
-    """Drop both temporal attributes from aircraft's `prop__tail_number`."""
+    """Drop both temporal attributes from aircraft's `prop__tail_number`, and
+    its seed from the `history` row count (`_drop_tail_number_history`)."""
     tables = sidecar["tables"]
     assert isinstance(tables, list)
     for table in tables:
@@ -705,12 +710,23 @@ def _strip_tail_number_temporal_pair(sidecar: dict[str, object]) -> dict[str, ob
             for column in table["columns"]:
                 if column["name"] == "prop__tail_number":
                     del column["history_tracked"], column["temporal_class"]
+        if table["name"] == "history":
+            table["rows"] -= 1
     return sidecar
+
+
+def _drop_tail_number_history(conn: duckdb.DuckDBPyConnection) -> None:
+    """Drop `prop__tail_number`'s seed: a property declaring no
+    `history_tracked` carries no `history` series."""
+    conn.execute(
+        "DELETE FROM history WHERE kind = 'aircraft' AND property = 'tail_number'"
+    )
 
 
 _BARE_TAIL_NUMBER = Defect(
     name="prop__tail_number declares neither temporal attribute",
     sidecar=_strip_tail_number_temporal_pair,
+    database=_drop_tail_number_history,
 )
 
 
@@ -718,8 +734,8 @@ def _aircraft_sidecar(
     dest: Path, *, hop_class: TemporalClass = "constant", defect: Defect | None = None
 ) -> Sidecar:
     """aircraft (constant+tracked tail_number, tracked status) <- flight
-    (reference hop prop__aircraft_id, constant+tracked or plain tracked); no
-    rows."""
+    (reference hop prop__aircraft_id, constant+tracked or plain tracked); one
+    record of each kind at 0, each tracked property seeded at its creation."""
     listed = (OriginDecl("listed", "listed"),)
     aircraft = TypeDecl(
         name="aircraft",
@@ -748,7 +764,28 @@ def _aircraft_sidecar(
             "aircraft_id", "aircraft", history_tracked=True, temporal_class=hop_class
         ),
     )
-    write_emit(dest, types=(aircraft, flight), rows={}, defect=defect)
+    rows = {
+        "records__aircraft": [
+            {
+                **structural_row("aircraft-1", 0, 0, 0, "listed", None),
+                "prop__tail_number": "N101",
+                "prop__status": "in_service",
+            }
+        ],
+        "records__flight": [
+            {
+                **structural_row("flight-1", 0, 0, 0, "listed", None),
+                "prop__aircraft_id": "aircraft-1",
+                "ref_index__aircraft_id": 0,
+            }
+        ],
+        "history": [
+            history_row("aircraft", "aircraft-1", "tail_number", 0, "N101"),
+            history_row("aircraft", "aircraft-1", "status", 0, "in_service"),
+            history_row("flight", "flight-1", "aircraft_id", 0, "aircraft-1"),
+        ],
+    }
+    write_emit(dest, types=(aircraft, flight), rows=rows, defect=defect)
     with open_emit(dest) as opened:
         return opened.sidecar
 
@@ -841,6 +878,11 @@ def test_key_on_tracked_non_constant_property_still_refused(tmp_path: Path) -> N
         check_key_columns_stable(table, DimensionalConfig(tables=[table]), sidecar)
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C13"}),
+    reason="prop__tail_number declares neither temporal attribute: the "
+    "unknown-constancy key is the test's subject",
+)
 def test_key_on_property_without_temporal_attributes_refused(tmp_path: Path) -> None:
     """A property declaring neither temporal attribute is of unknown
     constancy — refused, never admitted."""

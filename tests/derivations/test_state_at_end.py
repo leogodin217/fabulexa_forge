@@ -24,10 +24,13 @@ from fabulexa_forge.reader.errors import TableNotFoundError
 from ._fold_emits import (
     NAME,
     STATUS_SCORE,
+    creation_seeds,
     fold_type,
     record_row,
     write_fold_emit,
 )
+
+pytestmark = pytest.mark.conformant_emits
 
 _REC_ID = STATE_AT_COLUMNS.index("record_id")
 _ACTIVE = STATE_AT_COLUMNS.index("active")
@@ -104,6 +107,7 @@ class TestEquivalence:
                 history_row("item", "r1", "status", 0, "a"),
                 history_row("item", "r1", "status", 20, "b"),
                 history_row("item", "r1", "status", 40, "c"),
+                *creation_seeds("item", [("r2", 10)], {"status": "z"}),
             ],
         )
         end_rows = _run_end(emit_dir, "item", frozenset({"status", "score"}))
@@ -134,7 +138,7 @@ class TestSpineVerbatim:
                     created=0,
                     last_mutation=100,
                     record_index=0,
-                    props={"status": "final", "score": "5"},
+                    props={"status": "b", "score": "5"},
                     active=False,
                     deactivated_at=100,
                 ),
@@ -168,7 +172,9 @@ class TestSpineVerbatim:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r1", 0)], {"status": "a"}),
+            ],
         )
         rows = _run_end(emit_dir, "item", frozenset())
         assert rows[0][_ACTIVE] is True
@@ -206,7 +212,10 @@ class TestNoHorizonPredicate:
                     props={"status": "b", "score": "6"},
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r1", 0)], {"status": "a"}),
+                *creation_seeds("item", [("r2", 1_000_000)], {"status": "b"}),
+            ],
         )
         rows = _run_end(emit_dir, "item", frozenset())
         assert sorted(r[_REC_ID] for r in rows) == ["r1", "r2"]
@@ -220,6 +229,11 @@ class TestNoHorizonPredicate:
 class TestPropertyReconstruction:
     """Tracked / untracked property values at the tape's end."""
 
+    @pytest.mark.nonconformant_emit(
+        checks=frozenset({"C6"}),
+        reason="the records cell diverges from the latest history value so the "
+        "test separates a history-reading fold from a records-cell reader",
+    )
     def test_tracked_prop_latest_recorded_value(self, tmp_path: Path) -> None:
         """Tracked prop carries the latest recorded history value, no bound."""
         emit_dir = write_fold_emit(
@@ -257,7 +271,9 @@ class TestPropertyReconstruction:
                     props={"status": "c", "score": "99"},
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r1", 0)], {"status": "c"}),
+            ],
         )
         rows = _run_end(emit_dir, "item", frozenset({"score"}))
         assert rows[0][_N_PREFIX] == "99"
@@ -286,7 +302,9 @@ class TestColumnsAndOrdering:
                     presentation_id=99,
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r1", 0)], {"name": "a"}),
+            ],
         )
         rows = _run_end(emit_dir, "item", frozenset())
         assert len(rows[0]) == _N_PREFIX + 1
@@ -320,7 +338,11 @@ class TestColumnsAndOrdering:
                     props={"status": "z", "score": "0"},
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r2", 5)], {"status": "b"}),
+                *creation_seeds("item", [("r1", 5)], {"status": "a"}),
+                *creation_seeds("item", [("r0", 0)], {"status": "z"}),
+            ],
         )
         rows = _run_end(emit_dir, "item", frozenset())
         assert [r[_REC_ID] for r in rows] == ["r0", "r1", "r2"]
@@ -339,7 +361,9 @@ class TestColumnsAndOrdering:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r1", 0)], {"status": "a"}),
+            ],
         )
         rows = _run_end(emit_dir, "item", frozenset())
         assert all(len(r) == _N_PREFIX for r in rows)
@@ -367,7 +391,9 @@ class TestNoHorizonInSql:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r1", 0)], {"status": "a"}),
+            ],
         )
         with open_emit(emit_dir) as emit:
             sql = build_state_at_end_sql(emit.sidecar, "trunk", "item", frozenset())
@@ -389,8 +415,16 @@ class TestErrors:
         emit_dir = write_fold_emit(
             tmp_path,
             fold_type("item", STATUS_SCORE),
-            [],
-            [],
+            [
+                record_row(
+                    "r1",
+                    created=0,
+                    last_mutation=0,
+                    record_index=0,
+                    props={"status": "a", "score": "5"},
+                ),
+            ],
+            creation_seeds("item", [("r1", 0)], {"status": "a"}),
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(TableNotFoundError):
@@ -412,7 +446,9 @@ class TestErrors:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r1", 0)], {"status": "a"}),
+            ],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError, match="has no prop__bogus column"):
@@ -443,7 +479,9 @@ class TestDeterminism:
                     props={"status": "a", "score": "5"},
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r1", 0)], {"status": "a"}),
+            ],
         )
         with open_emit(emit_dir) as emit:
             sql1 = build_state_at_end_sql(
@@ -454,6 +492,11 @@ class TestDeterminism:
             )
         assert sql1 == sql2
 
+    @pytest.mark.nonconformant_emit(
+        checks=frozenset({"C8"}),
+        reason="a record on a fork_path the sidecar does not declare is the row "
+        "the fork_path filter must exclude",
+    )
     def test_filtered_to_fork_path(self, tmp_path: Path) -> None:
         """Records on another branch's fork_path are excluded."""
         emit_dir = write_fold_emit(
@@ -476,7 +519,13 @@ class TestDeterminism:
                     fork_path="other/branch",
                 ),
             ],
-            [],
+            [
+                *creation_seeds("item", [("r1", 0)], {"status": "a"}),
+                {
+                    **history_row("item", "r2", "status", 0, "b"),
+                    "fork_path": "other/branch",
+                },
+            ],
         )
         rows = _run_end(emit_dir, "item", frozenset())
         assert [r[_REC_ID] for r in rows] == ["r1"]
