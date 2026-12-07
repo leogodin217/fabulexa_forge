@@ -4,10 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import write_emit
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.derivations.truncated_tape import (
@@ -33,7 +31,7 @@ from ._shaped_fixtures import (
     state_junction_shape_config,
     state_source_events_shape_config,
     state_source_shape_config,
-    state_test_table_specs,
+    write_state_test_emit,
 )
 
 if TYPE_CHECKING:
@@ -74,10 +72,10 @@ def _materialize_truncated_emit(
     tmp_path: "Path", source_emit_dir: "Path", at_sim_time: int
 ) -> "Path":
     """Write build_state_test_emit's truncated-at-T relations out physically
-    into a second emit directory — the interior-T oracle. Column shape is
-    identical to the physical emit (no slice_only columns exist in this
-    fixture, so build_truncated_sidecar would drop nothing); only row counts
-    differ.
+    into a second emit directory — the interior-T oracle. Row counts differ
+    from the physical emit, and the one slice_only column
+    (`prop__capacity__retiring`) is absent, as build_truncated_sidecar drops
+    it.
 
     Args:
         tmp_path: Directory to build the materialized emit under.
@@ -108,25 +106,11 @@ def _materialize_truncated_emit(
 
     dest = tmp_path / "materialized"
     dest.mkdir()
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    row_counts: dict[str, int] = {}
-    for name, arrow_table in materialized.items():
-        conn.register("_arrow_src", arrow_table)
-        conn.execute(f'CREATE TABLE "{name}" AS SELECT * FROM _arrow_src')
-        conn.unregister("_arrow_src")
-        row_counts[name] = arrow_table.num_rows
-    conn.close()
-
-    write_emit(
+    write_state_test_emit(
         dest,
-        tables=state_test_table_specs(row_counts),
-        branches=[{"fork_path": FORK_PATH, "parent": None, "slice_at": at_sim_time}],
-        extra={
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
-        },
+        {name: arrow_table.to_pylist() for name, arrow_table in materialized.items()},
+        slice_at=at_sim_time,
+        truncated=True,
     )
     return dest
 

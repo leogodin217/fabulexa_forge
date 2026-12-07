@@ -1,19 +1,34 @@
 """Shared sidecar-only fixture scaffold for playback package tests.
 
-resolve_selection is sidecar-only (no data reads), so the fixture builds only
-base.json (no run.duckdb, no DuckDB import) and returns the parsed Sidecar
-directly — the lightest scaffold that still routes through the one sidecar
-authority (`_support.sidecar_builder.write_emit`).
+resolve_selection is sidecar-only (no data reads), so the fixture writes a
+zero-row emit through the one fixture-emit authority
+(`_support.sidecar_builder.write_emit`) and returns the parsed Sidecar
+directly.
 
 Scenario:
-  - records__patient: prop__name (constant), prop__status (tracked),
+  - patient: prop__name (constant), prop__status (tracked),
       prop__notes (slice_only).
-  - records__widget: prop__label (constant), prop__count (tracked),
+  - widget: prop__label (constant), prop__count (tracked),
       prop__internal (slice_only).
-  - records__device: mints presentation_id; prop__serial (constant).
-  - membership__patient__team: owner patient; elem__role (scalar), member__lead
-      (reference).
-  - membership__widget__tags: owner widget; elem__tag (scalar).
+  - device: mints presentation_id; prop__serial (constant).
+  - patient's collection: elem__role (scalar), member__lead (reference).
+  - widget's collection: elem__tag (scalar).
+
+A pre-format-15 scenario, rewritten onto declarations with the Doc 4-6 triage
+mapping rules (docs/sprints/doc4-triage.md decision 1,
+docs/sprints/doc6-triage.md decision 1). Every name and class is the old
+scenario's; what the contract forced is:
+
+- Each kind is a declared type (role dimension, one `listed` origin).
+- Authors can no longer declare collections. The author collections
+  `patient.team` and `widget.tags` become their owners' `capacity__holders`
+  on unit-capacity types (a fifo queue the schema requires); their element
+  columns carry over verbatim. Each type therefore also carries the
+  engine-written capacity block (`prop__capacity__units` / `allocated` /
+  `retiring` / `queue`). `capacity__queue` references `engine__queue`, so a
+  zero-row `engine__queue` is declared.
+- `member__lead__kind` must declare its kinds; the old scenario named none,
+  so it declares `patient` (the owner kind) as the one kind a lead may be.
 """
 
 from __future__ import annotations
@@ -21,8 +36,11 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from _support.emit_rows import member_columns
 from _support.sidecar_builder import (
-    identity_column,
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
     prop_column,
     write_emit,
 )
@@ -34,132 +52,108 @@ if TYPE_CHECKING:
 
 FORK_PATH = "trunk"
 
-_LIFECYCLE_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-]
+HOLDERS = "capacity__holders"
+"""The collection `patient.team` and `widget.tags` map to."""
 
-_PATIENT_COLS: list[dict[str, object]] = [
-    *_LIFECYCLE_COLS,
-    prop_column(
-        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-    prop_column(
-        "prop__notes", "VARCHAR", history_tracked=False, temporal_class="slice_only"
-    ),
-]
+_LISTED = (OriginDecl("listed", "listed"),)
 
-_WIDGET_COLS: list[dict[str, object]] = [
-    *_LIFECYCLE_COLS,
-    prop_column(
-        "prop__label", "VARCHAR", history_tracked=False, temporal_class="constant"
+_FIFO = {"discipline": "fifo", "on_full": "queue"}
+
+_PATIENT = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=_LISTED,
+    properties=(
+        prop_column(
+            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
+        prop_column(
+            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
+        prop_column(
+            "prop__notes",
+            "VARCHAR",
+            history_tracked=False,
+            temporal_class="slice_only",
+        ),
     ),
-    prop_column(
-        "prop__count", "BIGINT", history_tracked=True, temporal_class="tracked"
+    capacity="units",
+    queue=_FIFO,
+    element_columns={
+        HOLDERS: (
+            {"name": "elem__role", "type": "VARCHAR"},
+            *member_columns("lead", ("patient",)),
+        )
+    },
+)
+
+_WIDGET = TypeDecl(
+    name="widget",
+    role="dimension",
+    origins=_LISTED,
+    properties=(
+        prop_column(
+            "prop__label", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
+        prop_column(
+            "prop__count", "BIGINT", history_tracked=True, temporal_class="tracked"
+        ),
+        prop_column(
+            "prop__internal",
+            "VARCHAR",
+            history_tracked=False,
+            temporal_class="slice_only",
+        ),
     ),
-    prop_column(
-        "prop__internal", "VARCHAR", history_tracked=False, temporal_class="slice_only"
+    capacity="units",
+    queue=_FIFO,
+    element_columns={HOLDERS: ({"name": "elem__tag", "type": "VARCHAR"},)},
+)
+
+_DEVICE = TypeDecl(
+    name="device",
+    role="dimension",
+    origins=_LISTED,
+    presentation_id_type="VARCHAR",
+    properties=(
+        prop_column(
+            "prop__serial", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
     ),
-]
+)
 
-_DEVICE_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "VARCHAR"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__serial", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
-
-_PATIENT_TEAM_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "elem__role", "type": "VARCHAR"},
-    {"name": "member__lead__kind", "type": "VARCHAR"},
-    {"name": "member__lead__id", "type": "VARCHAR"},
-]
-
-_WIDGET_TAGS_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "elem__tag", "type": "VARCHAR"},
-]
-
-
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, object]],
-    *,
-    record_kind: str | None = None,
-    property_name: str | None = None,
-) -> dict[str, object]:
-    """Build one sidecar table entry."""
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": 0,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    if property_name is not None:
-        spec["property"] = property_name
-    return spec
+_QUEUE = EngineKindDecl(
+    name="engine__queue",
+    role="dimension",
+    description="A wait line; declared because capacity__queue references it.",
+    columns=(),
+    element_columns={"waiters": ()},
+)
 
 
 def build_fixture_sidecar(tmp_path: "Path") -> Sidecar:
-    """Build the phase-5 selection fixture's sidecar (no run.duckdb needed).
+    """Build the selection fixture's sidecar over a zero-row emit.
 
     Args:
-        tmp_path: A pytest tmp_path directory to write base.json into.
+        tmp_path: A pytest tmp_path directory to write the emit into.
 
     Returns:
         The parsed Sidecar over the scenario described in this module's
         docstring.
     """
-    tables = [
-        _table_spec(
-            "records__patient", "records", _PATIENT_COLS, record_kind="patient"
-        ),
-        _table_spec("records__widget", "records", _WIDGET_COLS, record_kind="widget"),
-        _table_spec("records__device", "records", _DEVICE_COLS, record_kind="device"),
-        _table_spec(
-            "membership__patient__team",
-            "membership",
-            _PATIENT_TEAM_COLS,
-            record_kind="patient",
-            property_name="team",
-        ),
-        _table_spec(
-            "membership__widget__tags",
-            "membership",
-            _WIDGET_TAGS_COLS,
-            record_kind="widget",
-            property_name="tags",
-        ),
-    ]
     write_emit(
         tmp_path,
-        tables=tables,
-        branches=[{"fork_path": FORK_PATH, "parent": None, "slice_at": 9999}],
+        types=(_PATIENT, _WIDGET, _DEVICE),
+        engine_kinds=(_QUEUE,),
+        rows={},
+        branches=[
+            {
+                "fork_path": FORK_PATH,
+                "parent": None,
+                "slice_at": 9999,
+                "replication": "",
+            }
+        ],
     )
     raw = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))
     return Sidecar.from_raw(raw)

@@ -1,16 +1,19 @@
 """The shared full-scenario data-bearing emit for tier-1 snapshot/seek tests.
 
 Two record kinds (patient, widget) +
-two membership tables (membership__patient__team, membership__widget__tags),
-spanning a cross-family tape with a coincident-instant boundary (p1's
+two membership tables (patient's and widget's `capacity__holders`, the
+format-15 names of the old author collections `patient.team` and
+`widget.tags`; `_data_fixtures` lists the mapping rules), spanning a cross-family tape with a coincident-instant boundary (p1's
 membership 'leave' and record 'd' both at t=25):
 
   patient p1: c@10, status u@15, d@25.
   patient p2: c@12.
   widget  w1: c@8, count u@20.
-  membership__patient__team: p1 join@10 leave@25 (role=lead);
+  patient holders (was team): p1 join@10 leave@25 (role=lead);
                               p2 join@12 (role=member, no leave).
-  membership__widget__tags:  w1 join@8 (tag=blue, no leave).
+  widget holders (was tags):  w1 join@8 (tag=blue, no leave).
+  Each record's capacity block (the holders' owner is a unit-capacity type)
+  has its creation seeds; nothing changes it after creation.
 
 Shared by test_snapshot.py and test_consistency.py so both back the same
 golden scenario.
@@ -24,6 +27,7 @@ from zoneinfo import ZoneInfo
 
 from _support.sidecar_builder import identity_column, prop_column
 
+from exporters.streaming._helpers import HOLDERS
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.playback.types import (
     MembershipAtomSelection,
@@ -85,6 +89,16 @@ TAGS_COLS: list[dict[str, object]] = [
 ]
 
 
+_CAPACITY_SEEDS: tuple[tuple[str, str | None], ...] = (
+    ("capacity__units", "1"),
+    ("capacity__allocated", "0"),
+    ("capacity__queue", None),
+)
+"""The creation seeds of the capacity block's tracked columns, at the
+adapter's capacity values (one unit, none allocated, no queue), so the emit
+passes conformance (C11, C13)."""
+
+
 def make_anchor() -> EffectiveAnchor:
     """A fixed UTC anchor for _ts-rendering tests."""
     return EffectiveAnchor(
@@ -115,6 +129,15 @@ def build_full_scenario(tmp_path: "Path") -> "Path":
         ("trunk", "patient", "p2", "status", 12, "waiting"),
         ("trunk", "widget", "w1", "count", 8, "1"),
         ("trunk", "widget", "w1", "count", 20, "2"),
+        *(
+            ("trunk", kind, record_id, prop, created, value)
+            for kind, record_id, created in (
+                ("patient", "p1", 10),
+                ("patient", "p2", 12),
+                ("widget", "w1", 8),
+            )
+            for prop, value in _CAPACITY_SEEDS
+        ),
     ]
     return build_data_emit(
         tmp_path,
@@ -140,13 +163,13 @@ def full_selection() -> PlaybackSelection:
         memberships=(
             MembershipAtomSelection(
                 owner_kind="patient",
-                property_name="team",
+                property_name=HOLDERS,
                 fields=None,
                 owner_record_ids=None,
             ),
             MembershipAtomSelection(
                 owner_kind="widget",
-                property_name="tags",
+                property_name=HOLDERS,
                 fields=None,
                 owner_record_ids=None,
             ),

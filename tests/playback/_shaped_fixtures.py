@@ -18,17 +18,46 @@ dimensional shape and a declared source shape:
       `append`-delivered); a membership-grain table in a dimensional shape
       (the windowed-grain rule's rejection case).
 
-Every base.json write routes through `_support.sidecar_builder.write_emit`;
-every value-carrying `prop__` column through `prop_column` — the one sidecar
-authority for fixture-building test code.
+A pre-format-15 scenario, rewritten onto declarations with the Doc 4-6 triage
+mapping rules (docs/sprints/doc4-triage.md decision 1,
+docs/sprints/doc6-triage.md decisions 1-2). Every id, time and value is the
+old scenario's; what the contract forced is:
+
+- Each kind is a declared type with one `listed` origin; each row carries
+  `origin` `listed`, `origin_number` NULL. `gadget`, `widget`, `target` and
+  `referrer` are role dimension, `shipment` role fact.
+- `record_index` is dense per kind from 0 (§ Dense record index), so every
+  one-row kind's row is 0 and `t2` is 1 (the old fixtures wrote 0/1/2 and
+  1/1/1 across kinds, and `t2` at 2).
+- Authors can no longer declare collections. The author collection
+  `widget.parts` becomes `widget`'s `capacity__holders` on a unit-capacity
+  `widget` (one unit, none allocated, not retiring, a declared fifo queue the
+  schema requires but no queue row: `capacity__queue` NULL); its element
+  column `elem__name` carries over verbatim. `capacity__queue` references
+  `engine__queue`, so a zero-row `engine__queue` is declared.
+- The capacity block's three tracked columns get a creation-seed history row
+  on w1 at its `created_sim_time` (0), so both emits pass conformance.
+  `prop__capacity__retiring` is slice_only: the truncated tape drops it,
+  which `write_state_test_emit`'s `truncated` flag mirrors for the
+  interior-T oracle.
+- `join_index` is dense per owner by `joined_sim_time`: nut (joined 2) is 0,
+  bolt (joined 5) is 1.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import duckdb
-from _support.sidecar_builder import identity_column, prop_column, write_emit
+from _support.emit_rows import history_row, membership_row, structural_row
+from _support.sidecar_builder import (
+    Defect,
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    reference_columns,
+    write_emit,
+)
 
 from fabulexa_forge.config.models import (
     ColumnDecl,
@@ -45,65 +74,80 @@ from fabulexa_forge.config.models import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
+
+    import duckdb
 
 FORK_PATH = "trunk"
 
-_GADGET_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+HOLDERS = "capacity__holders"
+"""The collection the old author collection `widget.parts` maps to."""
+
+_LISTED = (OriginDecl("listed", "listed"),)
+
+_RUNTIME = {
+    "runtime": {
+        "timezone": "UTC",
+        "start_datetime": "2024-01-01T00:00:00+00:00",
+    },
+}
+
+_GADGET = TypeDecl(
+    name="gadget",
+    role="dimension",
+    origins=_LISTED,
+    properties=(
+        prop_column(
+            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
     ),
-]
+)
 
-_SHIPMENT_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__amount", "VARCHAR", history_tracked=False, temporal_class="constant"
+_SHIPMENT = TypeDecl(
+    name="shipment",
+    role="fact",
+    origins=_LISTED,
+    properties=(
+        prop_column(
+            "prop__amount", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
     ),
-]
+)
 
-_WIDGET_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+_WIDGET = TypeDecl(
+    name="widget",
+    role="dimension",
+    origins=_LISTED,
+    properties=(
+        prop_column(
+            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
     ),
-]
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={HOLDERS: ({"name": "elem__name", "type": "VARCHAR"},)},
+)
 
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+_QUEUE = EngineKindDecl(
+    name="engine__queue",
+    role="dimension",
+    description="A wait line; declared because capacity__queue references it.",
+    columns=(),
+    element_columns={"waiters": ()},
+)
 
-_WIDGET_PARTS_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "elem__name", "type": "VARCHAR"},
-]
+_UNIT: dict[str, object] = {
+    "prop__capacity__units": 1,
+    "prop__capacity__allocated": 0,
+    "prop__capacity__retiring": False,
+    "prop__capacity__queue": None,
+    "ref_index__capacity__queue": None,
+}
+"""w1's capacity block: one unit, none allocated, no queue."""
+
+_SLICE_ONLY_COLUMN = "prop__capacity__retiring"
+"""The emit's one slice_only column, which the truncated tape drops."""
 
 
 def _from_col(name: str, src: str) -> ColumnDecl:
@@ -111,38 +155,28 @@ def _from_col(name: str, src: str) -> ColumnDecl:
     return ColumnDecl(name=name, **{"from": src})
 
 
-def _table_spec(
-    name: str,
-    category: str,
-    columns: list[dict[str, object]],
-    rows: int,
-    *,
-    record_kind: str | None = None,
-    property_name: str | None = None,
+def _listed(
+    record_id: str, created: int, last_mutation: int, **values: object
 ) -> dict[str, object]:
-    """Build a table spec dict for a sidecar entry."""
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": columns,
-        "rows": rows,
+    """One active listed records row at record_index 0, plus its values."""
+    return {
+        **structural_row(record_id, 0, created, last_mutation, "listed", None),
+        **values,
     }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    if property_name is not None:
-        spec["property"] = property_name
-    return spec
 
 
-def _create_ddl(table_name: str, columns: list[dict[str, object]]) -> str:
-    """Build a CREATE TABLE DDL statement."""
-    parts = ", ".join(f'"{c["name"]}" {c["type"]}' for c in columns)
-    return f'CREATE TABLE "{table_name}" ({parts})'
+def _capacity_seeds() -> list[dict[str, object]]:
+    """w1's creation seeds for the capacity block's tracked columns."""
+    return [
+        history_row("widget", "w1", "capacity__units", 0, "1"),
+        history_row("widget", "w1", "capacity__allocated", 0, "0"),
+        history_row("widget", "w1", "capacity__queue", 0, None),
+    ]
 
 
 def build_shaped_test_emit(tmp_path: "Path") -> "Path":
     """Build the shared shaped-playback test emit: gadget, shipment, widget,
-    and membership__widget__parts.
+    and widget's holders.
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -150,109 +184,53 @@ def build_shaped_test_emit(tmp_path: "Path") -> "Path":
     Returns:
         tmp_path (the emit directory), ready for open_emit.
     """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_create_ddl("records__gadget", _GADGET_COLUMNS))
-    conn.execute(_create_ddl("records__shipment", _SHIPMENT_COLUMNS))
-    conn.execute(_create_ddl("records__widget", _WIDGET_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_ddl("membership__widget__parts", _WIDGET_PARTS_COLUMNS))
-
-    conn.execute(
-        'INSERT INTO "records__gadget" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        [FORK_PATH, "g1", 0, True, 0, 0, "Widget-A"],
-    )
-    conn.execute(
-        'INSERT INTO "records__shipment" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        [FORK_PATH, "s1", 0, True, 0, 1, "100"],
-    )
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        [FORK_PATH, "w1", 0, True, 10, 2, "assembled"],
-    )
-    for row in (
-        (FORK_PATH, "widget", "w1", "status", 0, "new"),
-        (FORK_PATH, "widget", "w1", "status", 10, "assembled"),
-    ):
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.execute(
-        'INSERT INTO "membership__widget__parts" VALUES (?, ?, ?, NULL, ?)',
-        [FORK_PATH, "w1", 5, "bolt"],
-    )
-    conn.execute(
-        'INSERT INTO "membership__widget__parts" VALUES (?, ?, ?, ?, ?)',
-        [FORK_PATH, "w1", 2, 8, "nut"],
-    )
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__gadget", "records", _GADGET_COLUMNS, 1, record_kind="gadget"
-            ),
-            _table_spec(
-                "records__shipment",
-                "records",
-                _SHIPMENT_COLUMNS,
-                1,
-                record_kind="shipment",
-            ),
-            _table_spec(
-                "records__widget", "records", _WIDGET_COLUMNS, 1, record_kind="widget"
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 2),
-            _table_spec(
-                "membership__widget__parts",
-                "membership",
-                _WIDGET_PARTS_COLUMNS,
-                2,
-                record_kind="widget",
-                property_name="parts",
-            ),
-        ],
-        branches=[{"fork_path": FORK_PATH, "parent": None, "slice_at": 100}],
-        extra={
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
+        types=(_GADGET, _SHIPMENT, _WIDGET),
+        engine_kinds=(_QUEUE,),
+        rows={
+            "records__gadget": [_listed("g1", 0, 0, prop__name="Widget-A")],
+            "records__shipment": [_listed("s1", 0, 0, prop__amount="100")],
+            "records__widget": [
+                _listed("w1", 0, 10, prop__status="assembled", **_UNIT)
+            ],
+            "history": [
+                history_row("widget", "w1", "status", 0, "new"),
+                history_row("widget", "w1", "status", 10, "assembled"),
+                *_capacity_seeds(),
+            ],
+            f"membership__widget__{HOLDERS}": [
+                membership_row("w1", 5, None, 1, {"elem__name": "bolt"}),
+                membership_row("w1", 2, 8, 0, {"elem__name": "nut"}),
+            ],
         },
+        branches=[
+            {"fork_path": FORK_PATH, "parent": None, "slice_at": 100, "replication": ""}
+        ],
+        extra=_RUNTIME,
     )
     return tmp_path
 
 
-_TARGET_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+_TARGET = TypeDecl(
+    name="target",
+    role="dimension",
+    origins=_LISTED,
+    properties=(
+        prop_column(
+            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
     ),
-]
+)
 
-_REFERRER_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__target_id",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-        references="target",
+_REFERRER = TypeDecl(
+    name="referrer",
+    role="dimension",
+    origins=_LISTED,
+    properties=reference_columns(
+        "target_id", "target", history_tracked=False, temporal_class="constant"
     ),
-    identity_column("ref_index__target_id", "BIGINT"),
-]
+)
 
 
 def build_fk_hop_test_emit(tmp_path: "Path") -> "Path":
@@ -263,7 +241,7 @@ def build_fk_hop_test_emit(tmp_path: "Path") -> "Path":
 
     records__target: t1 (created_sim_time=0), t2 (created_sim_time=50).
     records__referrer: r1 (created_sim_time=0), referencing t2 — physically
-    ref_index__target_id=2 (t2's record_index), so a truncated read at T=0
+    ref_index__target_id=1 (t2's record_index), so a truncated read at T=0
     (where t2 does not yet exist) re-deriving NULL is a visible deviation
     from the physical value, never a leak of it.
 
@@ -273,43 +251,24 @@ def build_fk_hop_test_emit(tmp_path: "Path") -> "Path":
     Returns:
         tmp_path (the emit directory), ready for open_emit.
     """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_create_ddl("records__target", _TARGET_COLUMNS))
-    conn.execute(_create_ddl("records__referrer", _REFERRER_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-
-    conn.execute(
-        'INSERT INTO "records__target" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        [FORK_PATH, "t1", 0, True, 0, 1, "Target-A"],
-    )
-    conn.execute(
-        'INSERT INTO "records__target" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        [FORK_PATH, "t2", 50, True, 50, 2, "Target-B"],
-    )
-    conn.execute(
-        'INSERT INTO "records__referrer" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        [FORK_PATH, "r1", 0, True, 0, 1, "t2", 2],
-    )
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__target", "records", _TARGET_COLUMNS, 2, record_kind="target"
-            ),
-            _table_spec(
-                "records__referrer",
-                "records",
-                _REFERRER_COLUMNS,
-                1,
-                record_kind="referrer",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 0),
+        types=(_TARGET, _REFERRER),
+        rows={
+            "records__target": [
+                _listed("t1", 0, 0, prop__name="Target-A"),
+                {
+                    **structural_row("t2", 1, 50, 50, "listed", None),
+                    "prop__name": "Target-B",
+                },
+            ],
+            "records__referrer": [
+                _listed("r1", 0, 0, prop__target_id="t2", ref_index__target_id=1)
+            ],
+        },
+        branches=[
+            {"fork_path": FORK_PATH, "parent": None, "slice_at": 100, "replication": ""}
         ],
-        branches=[{"fork_path": FORK_PATH, "parent": None, "slice_at": 100}],
     )
     return tmp_path
 
@@ -374,7 +333,7 @@ def dimensional_shape_config() -> ExportConfig:
                     name="mem_widget_parts",
                     role="fact",
                     source=SourceDecl(
-                        grain="membership", kind="widget", property="parts"
+                        grain="membership", kind="widget", property=HOLDERS
                     ),
                     key=["record_id"],
                     columns=[
@@ -406,7 +365,7 @@ def source_shape_config() -> ExportConfig:
                 SourceTableDecl(name="widget", kind="widget"),
                 SourceTableDecl(
                     name="widget_parts",
-                    membership=MembershipRef(kind="widget", property="parts"),
+                    membership=MembershipRef(kind="widget", property=HOLDERS),
                 ),
             ),
             events=SourceEventsDecl(
@@ -515,52 +474,77 @@ def windowable_dimensional_shape_config() -> ExportConfig:
 # ---------------------------------------------------------------------------
 
 
-def state_test_table_specs(rows: dict[str, int]) -> list[dict[str, object]]:
-    """build_state_test_emit's sidecar table specs, with row counts overridden.
+def _drop_slice_only_sidecar(sidecar: dict[str, object]) -> dict[str, object]:
+    """Drop the slice_only column from widget's records entry, as the
+    truncated sidecar does."""
+    tables = sidecar["tables"]
+    assert isinstance(tables, list)
+    for table in tables:
+        if table["name"] == "records__widget":
+            table["columns"] = [
+                c for c in table["columns"] if c["name"] != _SLICE_ONLY_COLUMN
+            ]
+    return sidecar
+
+
+def _drop_slice_only_database(conn: "duckdb.DuckDBPyConnection") -> None:
+    """Drop the slice_only column from records__widget, as the truncated
+    records relation does."""
+    conn.execute(f'ALTER TABLE "records__widget" DROP COLUMN "{_SLICE_ONLY_COLUMN}"')
+
+
+_TRUNCATED = Defect(
+    "truncated tape: slice_only columns absent",
+    sidecar=_drop_slice_only_sidecar,
+    database=_drop_slice_only_database,
+)
+"""The truncated tape's one column deviation from a conformant emit
+(derivations/truncated_tape.py: slice_only columns are absent)."""
+
+
+def write_state_test_emit(
+    dest: "Path",
+    rows: "Mapping[str, Sequence[Mapping[str, object]]]",
+    *,
+    slice_at: int,
+    truncated: bool,
+) -> None:
+    """Write an emit with build_state_test_emit's declarations.
 
     Shared with the interior-T materialized-truncated-emit test oracle, whose
-    physical row counts differ from the full emit's (fewer rows survive
-    truncation) but whose column shape is identical (this fixture carries no
-    slice_only columns, so the truncated tape drops none).
+    rows are the truncated relations at T: fewer rows survive, and
+    `prop__capacity__retiring` (slice_only) is absent.
 
     Args:
-        rows: table name -> row count to stamp on that table's sidecar entry.
-
-    Returns:
-        The five build_state_test_emit table specs, in sidecar order.
+        dest: The emit directory.
+        rows: Table name -> rows. With `truncated`, records__widget rows carry
+            no `prop__capacity__retiring`.
+        slice_at: The trunk's `slice_at`.
+        truncated: Write the truncated tape's shape (slice_only column absent).
     """
-    return [
-        _table_spec(
-            "records__gadget",
-            "records",
-            _GADGET_COLUMNS,
-            rows["records__gadget"],
-            record_kind="gadget",
-        ),
-        _table_spec(
-            "records__shipment",
-            "records",
-            _SHIPMENT_COLUMNS,
-            rows["records__shipment"],
-            record_kind="shipment",
-        ),
-        _table_spec(
-            "records__widget",
-            "records",
-            _WIDGET_COLUMNS,
-            rows["records__widget"],
-            record_kind="widget",
-        ),
-        _table_spec("history", "fixed", _HISTORY_COLUMNS, rows["history"]),
-        _table_spec(
-            "membership__widget__parts",
-            "membership",
-            _WIDGET_PARTS_COLUMNS,
-            rows["membership__widget__parts"],
-            record_kind="widget",
-            property_name="parts",
-        ),
-    ]
+    if truncated:
+        rows = {
+            name: [{_SLICE_ONLY_COLUMN: None, **row} for row in table_rows]
+            if name == "records__widget"
+            else table_rows
+            for name, table_rows in rows.items()
+        }
+    write_emit(
+        dest,
+        types=(_GADGET, _SHIPMENT, _WIDGET),
+        engine_kinds=(_QUEUE,),
+        rows=rows,
+        branches=[
+            {
+                "fork_path": FORK_PATH,
+                "parent": None,
+                "slice_at": slice_at,
+                "replication": "",
+            }
+        ],
+        extra=_RUNTIME,
+        defect=_TRUNCATED if truncated else None,
+    )
 
 
 def build_state_test_emit(tmp_path: "Path") -> "Path":
@@ -568,8 +552,7 @@ def build_state_test_emit(tmp_path: "Path") -> "Path":
     consistent lmst), shipment (records fact, self-consistent lmst), widget
     (tracked prop__status, 3 history points at sim_time 0/10/20 -> "new" /
     "assembled" / "shipped", lmst=20 = its latest tracked history instant),
-    membership__widget__parts (bolt: joined=5 still open; nut: joined=2,
-    left=15).
+    widget's holders (bolt: joined=5 still open; nut: joined=2, left=15).
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -577,61 +560,25 @@ def build_state_test_emit(tmp_path: "Path") -> "Path":
     Returns:
         tmp_path (the emit directory), ready for open_emit.
     """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_create_ddl("records__gadget", _GADGET_COLUMNS))
-    conn.execute(_create_ddl("records__shipment", _SHIPMENT_COLUMNS))
-    conn.execute(_create_ddl("records__widget", _WIDGET_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_ddl("membership__widget__parts", _WIDGET_PARTS_COLUMNS))
-
-    conn.execute(
-        'INSERT INTO "records__gadget" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        [FORK_PATH, "g1", 0, True, 0, 1, "Widget-A"],
-    )
-    conn.execute(
-        'INSERT INTO "records__shipment" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        [FORK_PATH, "s1", 0, True, 0, 1, "100"],
-    )
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        [FORK_PATH, "w1", 0, True, 20, 1, "shipped"],
-    )
-    for row in (
-        (FORK_PATH, "widget", "w1", "status", 0, "new"),
-        (FORK_PATH, "widget", "w1", "status", 10, "assembled"),
-        (FORK_PATH, "widget", "w1", "status", 20, "shipped"),
-    ):
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.execute(
-        'INSERT INTO "membership__widget__parts" VALUES (?, ?, ?, NULL, ?)',
-        [FORK_PATH, "w1", 5, "bolt"],
-    )
-    conn.execute(
-        'INSERT INTO "membership__widget__parts" VALUES (?, ?, ?, ?, ?)',
-        [FORK_PATH, "w1", 2, 15, "nut"],
-    )
-    conn.close()
-
-    write_emit(
+    write_state_test_emit(
         tmp_path,
-        tables=state_test_table_specs(
-            {
-                "records__gadget": 1,
-                "records__shipment": 1,
-                "records__widget": 1,
-                "history": 3,
-                "membership__widget__parts": 2,
-            }
-        ),
-        branches=[{"fork_path": FORK_PATH, "parent": None, "slice_at": 100}],
-        extra={
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
+        {
+            "records__gadget": [_listed("g1", 0, 0, prop__name="Widget-A")],
+            "records__shipment": [_listed("s1", 0, 0, prop__amount="100")],
+            "records__widget": [_listed("w1", 0, 20, prop__status="shipped", **_UNIT)],
+            "history": [
+                history_row("widget", "w1", "status", 0, "new"),
+                history_row("widget", "w1", "status", 10, "assembled"),
+                history_row("widget", "w1", "status", 20, "shipped"),
+                *_capacity_seeds(),
+            ],
+            f"membership__widget__{HOLDERS}": [
+                membership_row("w1", 5, None, 1, {"elem__name": "bolt"}),
+                membership_row("w1", 2, 15, 0, {"elem__name": "nut"}),
+            ],
         },
+        slice_at=100,
+        truncated=False,
     )
     return tmp_path
 
@@ -743,7 +690,7 @@ def state_junction_shape_config() -> ExportConfig:
                     name="mem_widget_parts",
                     role="fact",
                     source=SourceDecl(
-                        grain="membership", kind="widget", property="parts"
+                        grain="membership", kind="widget", property=HOLDERS
                     ),
                     key=["record_id"],
                     columns=[
@@ -771,7 +718,7 @@ def state_source_shape_config() -> ExportConfig:
                 SourceTableDecl(name="widget", kind="widget"),
                 SourceTableDecl(
                     name="widget_parts",
-                    membership=MembershipRef(kind="widget", property="parts"),
+                    membership=MembershipRef(kind="widget", property=HOLDERS),
                 ),
             )
         ),
@@ -793,7 +740,7 @@ def state_source_events_shape_config() -> ExportConfig:
                 sources=(
                     SourceEventSourceDecl(kind="widget"),
                     SourceEventSourceDecl(
-                        membership=MembershipRef(kind="widget", property="parts")
+                        membership=MembershipRef(kind="widget", property=HOLDERS)
                     ),
                 ),
             )
