@@ -386,7 +386,7 @@ def build_elapsed_expr(
     where_parts = []
     for disc_col, disc_val in el.other_where.items():
         # disc_col existence is guaranteed by check_elapsed_columns_exist at
-        # validate_table; hard lookup fails loud if that invariant is ever bypassed.
+        # resolve_table; hard lookup fails loud if that invariant is ever bypassed.
         col_type = col_types[disc_col]
         where_parts.append(
             render_predicate_condition(disc_col, disc_val, col_type, None)
@@ -859,7 +859,7 @@ def build_table_provenance(
 
     Shared by every grain builder (records, history_point, history_interval,
     membership, scd: type2) — all resolve the same source_table_name that
-    `validate_table` already returned, so one pass over table_decl.columns
+    `resolve_table` already returned, so one pass over table_decl.columns
     covers every grain uniformly.
 
     Args:

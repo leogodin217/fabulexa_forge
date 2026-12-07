@@ -51,7 +51,7 @@ from fabulexa_forge.exporters.base_relations import (
 )
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.dimensional.grains import build_grain_sql
-from fabulexa_forge.exporters.dimensional.validation import validate_table
+from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import build_source_plan
@@ -102,9 +102,9 @@ def test_dimensional_none_byte_identical(tmp_path: Path) -> None:
         sidecar = emit.sidecar
         fork_path = require_single_branch(sidecar)
         table_decl = config.tables[0]
-        source_table_name = validate_table(
-            table_decl, config, sidecar, discard_notice_sink
-        )
+        source_table_name = resolve_table(
+            table_decl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        ).source_table_name
         sql_direct, _ = build_grain_sql(
             table_decl, source_table_name, sidecar, None, fork_path, config
         )

@@ -700,9 +700,9 @@ def build_actor_with_referencing_booking_emit(
 
 def _assert_proposal_passes_its_own_gates(out_path: Path, emit_dir: Path) -> None:
     """Run the emitted candidate config back through `resolve_election` and
-    `validate_table` — a proposal must never fail the gates it was self-gated
+    `resolve_table` — a proposal must never fail the gates it was self-gated
     against."""
-    from fabulexa_forge.exporters.dimensional.validation import validate_table
+    from fabulexa_forge.exporters.dimensional.validation import resolve_table
     from fabulexa_forge.exporters.election import resolve_election
     from fabulexa_forge.reader.emit import open_emit
 
@@ -711,12 +711,13 @@ def _assert_proposal_passes_its_own_gates(out_path: Path, emit_dir: Path) -> Non
     with open_emit(emit_dir) as emit:
         election = resolve_election(emit.sidecar, config.keys)
         for table_decl in config.dimensional.tables:
-            validate_table(
+            resolve_table(
                 table_decl,
                 config.dimensional,
                 emit.sidecar,
                 discard_notice_sink,
                 election=election,
+                anchor=None,
             )
 
 

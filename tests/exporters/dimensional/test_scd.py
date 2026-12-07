@@ -86,7 +86,7 @@ from fabulexa_forge.exporters.dimensional.scd import (
 )
 from fabulexa_forge.exporters.dimensional.validation import (
     check_scd2_needs_history,
-    validate_table,
+    resolve_table,
 )
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import Sidecar
@@ -1590,7 +1590,7 @@ def test_tracked_sibling_read_refused_on_type2(
 ) -> None:
     """Claim 42: on a type2 dim, `from: ref_index__head`, a `derived:
     value_map` over `ref_kind__head` and a `date_ref` over `ref_index__head`
-    are each refused by validate_table (Scd2TrackedSiblingRefused) before any
+    are each refused by resolve_table (Scd2TrackedSiblingRefused) before any
     SQL is built, naming the table, the column and the tracked `prop__head`
     with the remedy."""
     table_decl = _queue_scd2_table_decl(column)
@@ -1604,8 +1604,13 @@ def test_tracked_sibling_read_refused_on_type2(
         open_emit(spanning_dir) as emit,
         pytest.raises(ExportError, match=re.escape(expected)),
     ):
-        validate_table(
-            table_decl, _make_config(table_decl), emit.sidecar, discard_notice_sink
+        resolve_table(
+            table_decl,
+            _make_config(table_decl),
+            emit.sidecar,
+            discard_notice_sink,
+            anchor=None,
+            election=None,
         )
 
 

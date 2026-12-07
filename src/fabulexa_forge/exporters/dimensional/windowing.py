@@ -361,7 +361,7 @@ def check_key_columns_stable(
     """Enforce KeyColumnsStable: every `key` column is a stable row identity.
 
     An always-on business rule of the dimensional mode, run by
-    `validate_table` on every table regardless of delivery class — the
+    `resolve_table` on every table regardless of delivery class — the
     one-shot export, the incremental driver, and the shaped head alike —
     and run last among the per-table rules, after every rule the reading
     presumes (declared key columns, resolvable projections, ordinal

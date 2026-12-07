@@ -2,7 +2,7 @@
 
 1. SCD-2 builders honor table_decl.source.filter: a column-filtered
    scd: type2 dim contains only the matching records' rows.
-2. Scd2ColumnModeSupported: validate_table rejects column modes the type2
+2. Scd2ColumnModeSupported: resolve_table rejects column modes the type2
    build does not define (fk, correlation, derived: ordinal / elapsed)
    instead of rendering them as silent NULLs, while admitting the pure
    per-version value renderings timestamp / date_parse / value_map / decimal
@@ -362,7 +362,7 @@ def test_scd2_supported_column_modes_pass(col_decl: ColumnDecl) -> None:
     (timestamp/date_parse/value_map/decimal/json_precision) stay supported
     on type2 — mode-gate only; the source-column-type gates
     (DecimalSourceIsDouble, JsonPrecisionSourceIsVarchar, ...) are separate
-    checks run by validate_table."""
+    checks run by resolve_table."""
     check_scd2_column_mode_supported(col_decl, _type2_decl_with(col_decl))
 
 
@@ -384,7 +384,7 @@ def test_non_type2_table_exempt_from_mode_gate() -> None:
 
 
 def test_scd2_unsupported_mode_rejected_via_build_query_specs(tmp_path: Path) -> None:
-    """The gate is wired into validate_table: build_query_specs rejects it."""
+    """The gate is wired into resolve_table: build_query_specs rejects it."""
     emit_dir = _build_split_emit(tmp_path)
     ordinal_col = ColumnDecl(
         name="row_num",

@@ -452,10 +452,10 @@ def build_grain_sql(
     name. Computed columns (derived measures, elapsed, ordinal, SCD-2
     valid_from / valid_to, re-derived fk identity surfaces) get no entry.
     Uniform across every grain and scd: type2 — source_table_name is already
-    the grain's resolved DuckDB source table (`validate_table`'s return), the
-    same identity provenance stamps against. A window is never seen here: a
-    windowed export runs this same compile over the truncated tape
-    (`engine.build_query_specs`).
+    the grain's resolved DuckDB source table (`resolve_table`'s
+    `source_table_name`), the same identity provenance stamps against. A
+    window is never seen here: a windowed export runs this same compile over
+    the truncated tape (`engine.build_query_specs`).
 
     Args:
         table_decl: The output table declaration.

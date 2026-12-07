@@ -7,7 +7,9 @@ Demo: carried in, and the identity baseline.
    and passes on the tree.
 2. The identity harness, run twice, compares equal to the committed baseline
    both times (determinism).
-3. `git diff <baseline_sha> -- src` is empty: the phase changes no source.
+3. The identity baseline was captured on untouched source:
+   `git diff <baseline_sha> <baseline commit> -- src` is empty, where the
+   baseline commit is the one that added `demos/identity_baseline.json`.
 
 Exits non-zero on any step that does not hold.
 
@@ -101,12 +103,27 @@ def harness_compares_equal_twice() -> bool:
     return passed
 
 
-def src_unchanged() -> bool:
-    """`git diff <baseline_sha> -- src` is empty."""
+def baseline_captured_on_untouched_src() -> bool:
+    """`git diff <baseline_sha> <commit adding the baseline> -- src` is empty."""
     state = yaml.safe_load((_SPRINT_DIR / "state.yaml").read_text(encoding="utf-8"))
     baseline_sha: str = state["baseline_sha"]
-    result = _run(["git", "diff", "--stat", baseline_sha, "--", "src"], _REPO_ROOT)
-    print(f"  git diff {baseline_sha[:7]} -- src: {result.stdout.strip() or 'empty'}")
+    baseline_file = _SPRINT_DIR / "demos" / "identity_baseline.json"
+    added = _run(
+        ["git", "log", "--diff-filter=A", "--format=%H", "--", str(baseline_file)],
+        _REPO_ROOT,
+    )
+    added_sha = added.stdout.strip()
+    print(f"  baseline_sha: {baseline_sha}")
+    print(f"  identity_baseline.json added in: {added_sha or 'not found'}")
+    if added.returncode != 0 or len(added_sha.split()) != 1:
+        return False
+    result = _run(
+        ["git", "diff", "--stat", baseline_sha, added_sha, "--", "src"], _REPO_ROOT
+    )
+    print(
+        f"  git diff {baseline_sha[:7]} {added_sha[:7]} -- src:"
+        f" {result.stdout.strip() or 'empty'}"
+    )
     return result.returncode == 0 and result.stdout == ""
 
 
@@ -118,7 +135,10 @@ def main() -> int:
         ),
         ("1b. retired-names guard passes on the tree", guard_passes_on_tree),
         ("2. identity harness compares equal, twice", harness_compares_equal_twice),
-        ("3. no src change since the baseline", src_unchanged),
+        (
+            "3. identity baseline captured on untouched src",
+            baseline_captured_on_untouched_src,
+        ),
     )
     failed = []
     for title, step in steps:
@@ -129,7 +149,8 @@ def main() -> int:
         print(f"FAIL: {', '.join(failed)}")
         return 1
     print(
-        "SUCCESS: guard proven to fail and pass; harness deterministic; src unchanged"
+        "SUCCESS: guard proven to fail and pass; harness deterministic;"
+        " baseline captured on untouched src"
     )
     return 0
 

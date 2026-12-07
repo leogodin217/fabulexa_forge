@@ -69,7 +69,7 @@ from fabulexa_forge.exporters.dimensional.validation import (
     check_source_table_exists,
     check_temporal_render_requires_anchor,
     check_timestamp_source_available,
-    validate_table,
+    resolve_table,
 )
 from fabulexa_forge.exporters.selection_spine import PREDICATE_VALUE_OUTSIDE_DOMAIN
 from fabulexa_forge.exporters.slice_only import slice_only_refusal_message
@@ -1076,7 +1076,7 @@ def test_value_in_domain_no_row_holds_and_undeclared_column_raise_nothing(
 
 
 def test_validate_table_threads_sink_to_predicate_check(spanning_dir: Path) -> None:
-    """validate_table runs PredicateValueDeclared: an outside filter value
+    """resolve_table runs PredicateValueDeclared: an outside filter value
     reaches the sink as a notice, and validation still succeeds."""
     tbl = _make_table_decl(
         name="dim_customer",
@@ -1085,9 +1085,14 @@ def test_validate_table_threads_sink_to_predicate_check(spanning_dir: Path) -> N
     )
     sink = RecordingNoticeSink()
     with open_emit(spanning_dir) as emit:
-        src_name = validate_table(
-            tbl, DimensionalConfig(tables=[tbl]), emit.sidecar, sink
-        )
+        src_name = resolve_table(
+            tbl,
+            DimensionalConfig(tables=[tbl]),
+            emit.sidecar,
+            sink,
+            anchor=None,
+            election=None,
+        ).source_table_name
     assert src_name == "records__customer"
     assert [(n.code, n.message) for n in sink.notices] == [
         (
@@ -1263,7 +1268,7 @@ def test_scd2_column_mode_supported_admits_date_ref_bound_shape() -> None:
 
 def test_validate_table_type2_derived_date_parse_tracked_source_passes() -> None:
     """A derived: date_parse over a tracked prop__ source passes
-    validate_table on a type2 table — tracked sources render per version;
+    resolve_table on a type2 table — tracked sources render per version;
     no gate restricts type2 renderings to constant sources."""
     sidecar = _scd2_derived_source_sidecar()
     col = ColumnDecl(
@@ -1274,7 +1279,9 @@ def test_validate_table_type2_derived_date_parse_tracked_source_passes() -> None
     )
     tbl = _scd2_derived_validate_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
-    validate_table(tbl, config, sidecar, discard_notice_sink)  # must not raise
+    resolve_table(
+        tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+    )  # must not raise
 
 
 def test_validate_table_type2_derived_slice_only_source_still_refused() -> None:
@@ -1293,12 +1300,14 @@ def test_validate_table_type2_derived_slice_only_source_still_refused() -> None:
     tbl = _scd2_derived_validate_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(ExportError) as exc_info:
-        validate_table(tbl, config, sidecar, discard_notice_sink)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
     _assert_slice_only_message(str(exc_info.value), column="prop__last_seen")
 
 
 # ---------------------------------------------------------------------------
-# validate_table: type2 derived columns run the records-grain column gates
+# resolve_table: type2 derived columns run the records-grain column gates
 # ---------------------------------------------------------------------------
 
 
@@ -1334,7 +1343,9 @@ def test_validate_table_type2_derived_timestamp_election_no_anchor_raises() -> N
     tbl = _scd2_derived_validate_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(TemporalRenderRequiresAnchor, match="admitted_at"):
-        validate_table(tbl, config, sidecar, discard_notice_sink)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
 
 
 def test_validate_table_type2_derived_timestamp_unavailable_source_raises() -> None:
@@ -1348,7 +1359,9 @@ def test_validate_table_type2_derived_timestamp_unavailable_source_raises() -> N
     tbl = _scd2_derived_validate_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(ExportError, match="timestamp source 'prop__nonexistent'"):
-        validate_table(tbl, config, sidecar, discard_notice_sink)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
 
 
 def test_validate_table_type2_derived_date_parse_non_varchar_raises() -> None:
@@ -1366,12 +1379,14 @@ def test_validate_table_type2_derived_date_parse_non_varchar_raises() -> None:
     tbl = _scd2_derived_validate_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(DateParseSourceColumn, match="got BIGINT"):
-        validate_table(tbl, config, sidecar, discard_notice_sink)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
 
 
 def test_validate_table_type2_derived_date_parse_untracked_source_passes() -> None:
     """A derived: date_parse column with a valid untracked VARCHAR source
-    passes validate_table on a type2 dim."""
+    passes resolve_table on a type2 dim."""
     sidecar = _scd2_derived_source_sidecar()
     col = ColumnDecl(
         name="birth_date",
@@ -1383,7 +1398,9 @@ def test_validate_table_type2_derived_date_parse_untracked_source_passes() -> No
     )
     tbl = _scd2_derived_validate_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
-    validate_table(tbl, config, sidecar, discard_notice_sink)  # must not raise
+    resolve_table(
+        tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+    )  # must not raise
 
 
 def test_validate_table_type2_derived_decimal_non_double_tracked_source_raises() -> (
@@ -1401,7 +1418,9 @@ def test_validate_table_type2_derived_decimal_non_double_tracked_source_raises()
     tbl = _scd2_derived_validate_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(DecimalSourceIsDouble, match="got VARCHAR"):
-        validate_table(tbl, config, sidecar, discard_notice_sink)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
 
 
 def test_validate_table_type2_derived_json_precision_non_varchar_raises() -> None:
@@ -1420,11 +1439,13 @@ def test_validate_table_type2_derived_json_precision_non_varchar_raises() -> Non
     tbl = _scd2_derived_validate_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(JsonPrecisionSourceIsVarchar, match="got BIGINT"):
-        validate_table(tbl, config, sidecar, discard_notice_sink)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
 
 
 # ---------------------------------------------------------------------------
-# validate_table integration
+# resolve_table integration
 # ---------------------------------------------------------------------------
 
 
@@ -1438,12 +1459,14 @@ def test_validate_table_passes(spanning_dir: Path) -> None:
             key=["id"],
         )
         config = DimensionalConfig(tables=[tbl])
-        src_name = validate_table(tbl, config, emit.sidecar, discard_notice_sink)
+        src_name = resolve_table(
+            tbl, config, emit.sidecar, discard_notice_sink, anchor=None, election=None
+        ).source_table_name
     assert src_name == "records__customer"
 
 
 # ---------------------------------------------------------------------------
-# validate_table: rule ordering pin — DateRefWindowBoundRequiresScd2 ahead of
+# resolve_table: rule ordering pin — DateRefWindowBoundRequiresScd2 ahead of
 # TemporalRenderRequiresAnchor
 # ---------------------------------------------------------------------------
 
@@ -1451,7 +1474,7 @@ def test_validate_table_passes(spanning_dir: Path) -> None:
 def test_validate_table_bound_shape_on_type1_raises_window_bound_rule_not_anchor() -> (
     None
 ):
-    """validate_table's ordering pin: DateRefWindowBoundRequiresScd2 runs
+    """resolve_table's ordering pin: DateRefWindowBoundRequiresScd2 runs
     ahead of TemporalRenderRequiresAnchor — a bound-shape key on a type1
     dim with no anchor raises the window-bound rule's message, not the
     anchor rule's."""
@@ -1460,18 +1483,20 @@ def test_validate_table_bound_shape_on_type1_raises_window_bound_rule_not_anchor
     tbl = _make_table_decl(kind="actor", columns=[col], key=["valid_to_key"])
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(ExportError, match="is not scd: type2"):
-        validate_table(tbl, config, sidecar, discard_notice_sink, anchor=None)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
 
 
 def test_validate_table_bound_shape_on_type2_with_anchor_passes() -> None:
     """A bound-shape `date_ref` key on a type2 dim, with a resolved anchor,
-    passes validate_table end-to-end."""
+    passes resolve_table end-to-end."""
     sidecar = _scd2_derived_source_sidecar()
     col = ColumnDecl(name="valid_to_key", date_ref=DateRefSpec(scd_window="valid_to"))
     tbl = _scd2_derived_validate_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
-    validate_table(
-        tbl, config, sidecar, discard_notice_sink, anchor=MagicMock()
+    resolve_table(
+        tbl, config, sidecar, discard_notice_sink, anchor=MagicMock(), election=None
     )  # must not raise
 
 
@@ -1483,7 +1508,9 @@ def test_validate_table_bound_shape_on_type2_no_anchor_raises_anchor_rule() -> N
     tbl = _scd2_derived_validate_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(TemporalRenderRequiresAnchor, match="valid_to_key"):
-        validate_table(tbl, config, sidecar, discard_notice_sink, anchor=None)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1499,12 +1526,19 @@ def test_reserved_table_name_refused() -> None:
 
 
 def test_validate_table_refuses_reserved_table_name(spanning_dir: Path) -> None:
-    """validate_table refuses a table named for an incremental bookkeeping table."""
+    """resolve_table refuses a table named for an incremental bookkeeping table."""
     with open_emit(spanning_dir) as emit:
         tbl = _make_table_decl(name="_export_meta", kind="customer")
         config = DimensionalConfig(tables=[tbl])
         with pytest.raises(ExportError, match="reserved under incremental export"):
-            validate_table(tbl, config, emit.sidecar, discard_notice_sink)
+            resolve_table(
+                tbl,
+                config,
+                emit.sidecar,
+                discard_notice_sink,
+                anchor=None,
+                election=None,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -1526,7 +1560,9 @@ def test_validate_table_refuses_type1_dim_keyed_on_tracked_property() -> None:
     )
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(ExportError) as exc_info:
-        validate_table(tbl, config, sidecar, discard_notice_sink)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
     message = str(exc_info.value)
     assert "table 't'" in message
     assert "key column 'status'" in message
@@ -1549,7 +1585,9 @@ def test_validate_table_refuses_key_of_unknown_constancy() -> None:
     )
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(ExportError, match="of unknown constancy"):
-        validate_table(tbl, config, sidecar, discard_notice_sink)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
 
 
 def test_validate_table_key_fk_undeclared_target_refuses_as_fk_target_is_dim() -> None:
@@ -1569,7 +1607,9 @@ def test_validate_table_key_fk_undeclared_target_refuses_as_fk_target_is_dim() -
     )
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(ExportError, match="is not a declared dimension"):
-        validate_table(tbl, config, sidecar, discard_notice_sink)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
 
 
 def test_validate_table_stable_key_passes() -> None:
@@ -1581,13 +1621,15 @@ def test_validate_table_stable_key_passes() -> None:
         key=["id"],
     )
     config = DimensionalConfig(tables=[tbl])
-    validate_table(tbl, config, sidecar, discard_notice_sink)  # must not raise
+    resolve_table(
+        tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+    )  # must not raise
 
 
 # ---------------------------------------------------------------------------
 # SliceOnlyColumnRefused — shared fixtures
 #
-# check_slice_only_filter_keys / check_slice_only_column_reads / validate_table
+# check_slice_only_filter_keys / check_slice_only_column_reads / resolve_table
 # consult only the sidecar, never run.duckdb, so these tests skip
 # the emit fixtures and parse a bare sidecar dict directly — mirroring
 # tests/exporters/test_slice_only.py's own helper.
@@ -1937,16 +1979,18 @@ def _validate_sibling_table(
     identity: str,
     sibling: str,
 ) -> None:
-    """validate_table refuses `table_decl` with SliceOnlyColumnRefused, naming
+    """resolve_table refuses `table_decl` with SliceOnlyColumnRefused, naming
     the identity column as the read on `surface` and its sibling as the base
     column."""
     expected = slice_only_refusal_message("t", identity, surface, kind, sibling)
     with open_emit(emit_dir) as emit, pytest.raises(ExportError) as exc_info:
-        validate_table(
+        resolve_table(
             table_decl,
             DimensionalConfig(tables=[table_decl]),
             emit.sidecar,
             discard_notice_sink,
+            anchor=None,
+            election=None,
         )
     assert str(exc_info.value) == expected
 
@@ -2091,7 +2135,9 @@ def test_membership_source_scoping_untouched_by_slice_only_records() -> None:
         columns=[ColumnDecl(name="record_id", **{"from": "record_id"}), col],
     )
     config = DimensionalConfig(tables=[tbl])
-    validate_table(tbl, config, sidecar, discard_notice_sink)  # must not raise
+    resolve_table(
+        tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+    )  # must not raise
 
 
 def test_history_grain_scoping_untouched_by_slice_only_records() -> None:
@@ -2112,7 +2158,9 @@ def test_history_grain_scoping_untouched_by_slice_only_records() -> None:
         ],
     )
     config = DimensionalConfig(tables=[tbl])
-    validate_table(tbl, config, sidecar, discard_notice_sink)  # must not raise
+    resolve_table(
+        tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+    )  # must not raise
 
 
 # ---------------------------------------------------------------------------
@@ -2121,14 +2169,16 @@ def test_history_grain_scoping_untouched_by_slice_only_records() -> None:
 
 
 def test_validate_table_refuses_slice_only_on_full_compile() -> None:
-    """SliceOnlyColumnRefused fires on a full (window=None) validate_table
+    """SliceOnlyColumnRefused fires on a full (window=None) resolve_table
     compile — the check is always-on, not incremental-only."""
     sidecar = _slice_only_actor_sidecar()
     col = ColumnDecl(name="tier", **{"from": "prop__tier"})
     tbl = _make_table_decl(kind="actor", columns=[col], key=["tier"])
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(ExportError) as exc_info:
-        validate_table(tbl, config, sidecar, discard_notice_sink)
+        resolve_table(
+            tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        )
     _assert_slice_only_message(str(exc_info.value))
 
 
@@ -2150,4 +2200,11 @@ def test_validate_table_refuses_last_mutation_sim_time_on_full_compile(
         tbl = _make_table_decl(columns=[id_col, bad_col], key=["id"])
         config = DimensionalConfig(tables=[tbl])
         with pytest.raises(ExportError, match="last_mutation_sim_time"):
-            validate_table(tbl, config, emit.sidecar, discard_notice_sink)
+            resolve_table(
+                tbl,
+                config,
+                emit.sidecar,
+                discard_notice_sink,
+                anchor=None,
+                election=None,
+            )

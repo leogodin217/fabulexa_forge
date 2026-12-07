@@ -19,7 +19,7 @@ unmatched fk does (`fk_where_absent_columns`; validation reports the key).
 
 `check_fk_slice_only` enforces SliceOnlyColumnRefused over the traversed hop
 chain (and, for point-in-time membership FKs, the as_of column) — called from
-validate_table immediately after build_fk_expr.
+resolve_table immediately after build_fk_expr.
 
 All functions are module-level for independent testability.
 """
@@ -923,7 +923,7 @@ def build_fk_expr(
     pair; caller integrates them into the grain SQL. `resolved_surface` is
     resolved once by the caller (`resolve_fk_surface`) — this function never
     touches `Election`; the presentation-claim check on the resolved surface
-    runs earlier (`check_surface_declared`, in `validate_table`).
+    runs earlier (`check_surface_declared`, in `resolve_table`).
 
     Args:
         col_decl: The FK column declaration (exactly one fk set).
@@ -1040,7 +1040,7 @@ def check_fk_slice_only(
     resolver build_reference_fk_expr uses). via: membership with as_of — the
     member_path hop chain plus the as_of column on records__<anchor_kind>. Plain
     membership fk consults no classed column (member/element columns are
-    classless): no-op. Called from validate_table immediately after
+    classless): no-op. Called from resolve_table immediately after
     build_fk_expr, so path-resolution failures keep their existing messages.
 
     Args:

@@ -1,7 +1,7 @@
 """Tests for the lookup SQL builder + column dispatch.
 
 Covers build_lookup_expr (SQL-string), the lookup arm of build_column_expr,
-temporal-safety checks via check_lookup_temporal_safety and validate_table,
+temporal-safety checks via check_lookup_temporal_safety and resolve_table,
 plus end-to-end execution tests through build_query_specs.
 
 build_lookup_expr composes build_reference_path_sql, emitting a single LEFT
@@ -54,7 +54,7 @@ from fabulexa_forge.exporters.dimensional.lookup import (
     build_lookup_expr,
     check_lookup_temporal_safety,
 )
-from fabulexa_forge.exporters.dimensional.validation import validate_table
+from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import TemporalClassUnavailableError
 
@@ -1008,12 +1008,12 @@ def test_temporal_safety_scd2_table_rejected(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Temporal-safety wired into validate_table
+# Temporal-safety wired into resolve_table
 # ---------------------------------------------------------------------------
 
 
 def _build_temporal_emit(tmp_path: Path, name_class: TemporalClass) -> Path:
-    """Build a minimal emit for validate_table temporal-safety tests.
+    """Build a minimal emit for resolve_table temporal-safety tests.
 
     Produces:
       - records__customer a001 with prop__name (temporal_class as given)
@@ -1034,7 +1034,7 @@ def _build_temporal_emit(tmp_path: Path, name_class: TemporalClass) -> Path:
 
 
 def test_validate_table_rejects_tracked_lookup_fact(tmp_path: Path) -> None:
-    """validate_table raises ExportError for a history_interval fact with a
+    """resolve_table raises ExportError for a history_interval fact with a
     tracked lookup target."""
     emit_dir = _build_temporal_emit(tmp_path, name_class="tracked")
     with open_emit(emit_dir) as emit:
@@ -1051,13 +1051,18 @@ def test_validate_table_rejects_tracked_lookup_fact(tmp_path: Path) -> None:
         )
         config = DimensionalConfig(tables=[table_decl])
         with pytest.raises(ExportError, match="temporal_class: tracked"):
-            validate_table(
-                table_decl, config, emit.sidecar, notice_sink=discard_notice_sink
+            resolve_table(
+                table_decl,
+                config,
+                emit.sidecar,
+                notice_sink=discard_notice_sink,
+                anchor=None,
+                election=None,
             )
 
 
 def test_validate_table_passes_constant_lookup_fact(tmp_path: Path) -> None:
-    """validate_table passes for a history_interval fact with a constant
+    """resolve_table passes for a history_interval fact with a constant
     lookup target."""
     emit_dir = _build_temporal_emit(tmp_path, name_class="constant")
     with open_emit(emit_dir) as emit:
@@ -1073,9 +1078,14 @@ def test_validate_table_passes_constant_lookup_fact(tmp_path: Path) -> None:
             property="status",
         )
         config = DimensionalConfig(tables=[table_decl])
-        src_name = validate_table(
-            table_decl, config, emit.sidecar, notice_sink=discard_notice_sink
-        )
+        src_name = resolve_table(
+            table_decl,
+            config,
+            emit.sidecar,
+            notice_sink=discard_notice_sink,
+            anchor=None,
+            election=None,
+        ).source_table_name
     assert src_name == "history"
 
 

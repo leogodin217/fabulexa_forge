@@ -424,7 +424,7 @@ def check_date_ref_window_bound_on_scd2(
 
     Always-on, full export included; a pure function of the declaration.
     The version window the shape addresses exists only on a versioned dim.
-    Run by `validate_table`'s per-column loop ahead of
+    Run by `resolve_table`'s per-column loop ahead of
     `check_temporal_render_requires_anchor` (§ Validation Rules — rule
     ordering).
 
@@ -1145,7 +1145,7 @@ def check_scd2_tracked_sibling_refused(
     column that a type-2 table admits (`from`, the `derived` value renderings
     value_map / timestamp / date_parse / decimal / json_precision, and
     `date_ref`'s source), refuse a `ref_index__<p>` or `ref_kind__<p>` whose
-    sibling `prop__<p>` is `history_tracked: true`. Runs in `validate_table`'s
+    sibling `prop__<p>` is `history_tracked: true`. Runs in `resolve_table`'s
     per-column loop right after `check_scd2_column_mode_supported` (which
     refuses the reads a type-2 table does not admit first); reads only the
     sidecar.
@@ -1772,10 +1772,22 @@ def resolve_table(
         The table's resolution.
 
     Raises:
-        ExportError, TemporalRenderRequiresAnchor, DateParseSourceColumn,
-        DecimalSourceIsDouble, JsonPrecisionSourceIsVarchar,
-        ElectionPresentationUndeclared, ElectionDimKeyDisagrees,
-        TemporalClassUnavailableError: As `validate_table`.
+        ExportError: Any business rule fails.
+        TemporalRenderRequiresAnchor: An explicitly-elected instant rendering
+            has no resolved anchor.
+        DateParseSourceColumn: A date_parse source is not a declared VARCHAR
+            column.
+        DecimalSourceIsDouble: A decimal source is not a declared DOUBLE
+            column.
+        JsonPrecisionSourceIsVarchar: A json_precision source is not a
+            declared VARCHAR column.
+        ElectionPresentationUndeclared: An fk column resolves
+            presentation_id on a destination kind with no presentation_keys
+            claim.
+        ElectionDimKeyDisagrees: An fk column inherits a non-default
+            surface the destination dim's declared key does not project.
+        TemporalClassUnavailableError: A consulted column's temporal pair is
+            unavailable (non-conformant emit).
         SidecarStructureError: A name is absent and the bundle's
             forge_corruption member is malformed.
     """
@@ -1830,7 +1842,7 @@ def _validate_declaration(
     *,
     versioned: bool,
 ) -> None:
-    """Every rule `validate_table` runs after KeyColumnsDeclared, in order.
+    """Every rule `resolve_table` runs after KeyColumnsDeclared, in order.
 
     Args:
         table_decl: The declaration to validate (configured or resolved).
@@ -1845,7 +1857,7 @@ def _validate_declaration(
             refusals (`_check_scd2_versionable`).
 
     Raises:
-        As `validate_table`.
+        As `resolve_table`.
     """
     from fabulexa_forge.exporters.dimensional.fk import (
         build_fk_expr,
@@ -1931,83 +1943,3 @@ def _validate_declaration(
             )
 
     check_key_columns_stable(table_decl, config, sidecar)
-
-
-def validate_table(
-    table_decl: "TableDecl",
-    config: "DimensionalConfig",
-    sidecar: "Sidecar",
-    notice_sink: "NoticeSink",
-    *,
-    anchor: "EffectiveAnchor | None" = None,
-    election: "Election | None" = None,
-) -> str:
-    """Run all business rules for a single table declaration.
-
-    `resolve_table`, returning only the source table name (callers that only
-    gate a declaration; the compile reads the whole resolution).
-
-    Runs: SourceTableExists, ExcludedKindNotSourced, ExcludedTableNotSourced,
-    KeyColumnsDeclared, ProjectionColumnExists (reads a `date_ref` parse
-    shape's `from_`), OrdinalRefsSiblings, TimestampSourceAvailable (reads a
-    `date_ref` instant shape's `source`), DateRefWindowBoundRequiresScd2
-    (a bound-shape `date_ref` declares on an `scd: type2` table — run ahead
-    of TemporalRenderRequiresAnchor), TemporalRenderRequiresAnchor
-    (reads a `date_ref` instant or bound shape's election), DateParseSourceColumn
-    (reads a `date_ref` parse shape's `from_`), DecimalSourceIsDouble,
-    JsonPrecisionSourceIsVarchar, PredicateValueDeclared, FkTargetIsDim,
-    ReferencePathResolvable, MembershipEdgeResolvable, Scd2NeedsHistory,
-    Scd2ColumnModeSupported (admits date_ref), LookupColumnSafety,
-    SliceOnlyColumnRefused (filter keys, column reads including
-    date_parse.from / decimal.from / json_precision.from / date_ref.source /
-    date_ref.from_, fk hops),
-    ReservedPresentationName (last_mutation_sim_time — always-on, full
-    export included), ReservedTableName (run immediately after
-    ReservedPresentationName), and KeyColumnsStable (run last, after the
-    per-column loop, so every other rule refuses under its own identity
-    first). Per fk column: resolves the edge's one resolved surface
-    (`resolve_fk_surface` — inherited or the explicit `target_key`), runs
-    `check_surface_declared` on the destination dim's source kind, then
-    `check_dim_key_agreement`; the probe `build_fk_expr` call passes the
-    resolved surface. On a marked bundle an absent column is a notice, not a
-    refusal (`resolve_table`).
-
-    Args:
-        table_decl: The output table declaration.
-        config: The dimensional config.
-        sidecar: The open emit's sidecar.
-        notice_sink: Receiver for plan notices (threaded to
-            check_predicate_values_declared and the absent-column notices).
-        anchor: The resolved EffectiveAnchor, or None — threaded to
-            TemporalRenderRequiresAnchor.
-        election: The resolved election, or None to resolve the all-default
-            election internally (every kind elects record_id — the
-            caller has no `keys` block to thread, or is an election-free
-            internal/test caller).
-
-    Returns:
-        The resolved DuckDB source table name.
-
-    Raises:
-        ExportError: Any business rule fails.
-        TemporalRenderRequiresAnchor: An explicitly-elected instant rendering
-            has no resolved anchor.
-        DateParseSourceColumn: A date_parse source is not a declared VARCHAR
-            column.
-        DecimalSourceIsDouble: A decimal source is not a declared DOUBLE
-            column.
-        JsonPrecisionSourceIsVarchar: A json_precision source is not a
-            declared VARCHAR column.
-        ElectionPresentationUndeclared: An fk column resolves
-            presentation_id on a destination kind with no presentation_keys
-            claim.
-        ElectionDimKeyDisagrees: An fk column inherits a non-default
-            surface the destination dim's declared key does not project.
-        TemporalClassUnavailableError: A consulted column's temporal pair is
-            unavailable (non-conformant emit).
-        SidecarStructureError: A name is absent and the bundle's
-            forge_corruption member is malformed.
-    """
-    return resolve_table(
-        table_decl, config, sidecar, notice_sink, anchor=anchor, election=election
-    ).source_table_name

@@ -70,6 +70,13 @@ _SPANNING_VANISHED: dict[str, tuple[str, str, tuple[str, ...]]] = {
 renamed away, the streaming proposal's streams naming it). The proposal does
 not name `booking__horizon` (it proposes no `slice_only` property)."""
 
+_UPDATING_DRIFTS = [
+    name for name in SPANNING_DRIFTS if name != "customer_loyalty_renamed"
+]
+"""The drifted spanning bundles whose vanished property's kind emits `u`
+events: `customer` emits only creations, so an `only` / `ignore` test on it
+could not fail."""
+
 _BED_VANISHED = ("patient", "name")
 """The bed world's `patient_name_dropped` bundle: (kind, vanished property)."""
 
@@ -380,7 +387,7 @@ def test_where_on_vanished_column_streams_no_event(
     assert _events(tmp_path, _STREAM) == []
 
 
-@pytest.mark.parametrize("name", list(SPANNING_DRIFTS))
+@pytest.mark.parametrize("name", _UPDATING_DRIFTS)
 def test_only_on_vanished_property_adds_no_update(
     name: str,
     spanning_bundles: dict[str, Path],
@@ -388,19 +395,23 @@ def test_only_on_vanished_property_adds_no_update(
     tmp_path: Path,
 ) -> None:
     """An `only` naming the vanished property: one notice; the stream emits
-    no `u` event, though its creations still stream."""
+    no `u` event, though its creations still stream — and the same stream
+    with no `only` does emit updates."""
     kind, bare, _ = _SPANNING_VANISHED[name]
-    config = _config(_ONLY, kind, bare, _kept_properties(proposal, kind, bare))
+    kept = _kept_properties(proposal, kind, bare)
+    bundle = spanning_bundles[name]
 
-    notices = _stream(spanning_bundles[name], config, tmp_path)
+    notices = _stream(bundle, _config(_ONLY, kind, bare, kept), tmp_path / "only")
+    _stream(bundle, _config(_PLAIN, kind, bare, kept), tmp_path / "plain")
 
+    assert _ops(_events(tmp_path / "plain", _STREAM))["u"] > 0
     assert _absent_only(notices) == [_absent(kind, bare, _STREAM, "only", _NO_UPDATE)]
-    ops = _ops(_events(tmp_path, _STREAM))
+    ops = _ops(_events(tmp_path / "only", _STREAM))
     assert ops["u"] == 0
     assert ops["c"] > 0
 
 
-@pytest.mark.parametrize("name", list(SPANNING_DRIFTS))
+@pytest.mark.parametrize("name", _UPDATING_DRIFTS)
 def test_ignore_on_vanished_property_changes_nothing(
     name: str,
     spanning_bundles: dict[str, Path],
@@ -408,7 +419,7 @@ def test_ignore_on_vanished_property_changes_nothing(
     tmp_path: Path,
 ) -> None:
     """An `ignore` naming the vanished property: one notice; the stream's
-    events equal the same stream's with no `ignore`."""
+    events, updates among them, equal the same stream's with no `ignore`."""
     kind, bare, _ = _SPANNING_VANISHED[name]
     kept = _kept_properties(proposal, kind, bare)
     bundle = spanning_bundles[name]
@@ -416,6 +427,7 @@ def test_ignore_on_vanished_property_changes_nothing(
     notices = _stream(bundle, _config(_IGNORE, kind, bare, kept), tmp_path / "ignore")
     _stream(bundle, _config(_PLAIN, kind, bare, kept), tmp_path / "plain")
 
+    assert _ops(_events(tmp_path / "plain", _STREAM))["u"] > 0
     assert _absent_only(notices) == [_absent(kind, bare, _STREAM, "ignore", _NO_UPDATE)]
     assert _events(tmp_path / "ignore", _STREAM) == _events(tmp_path / "plain", _STREAM)
 

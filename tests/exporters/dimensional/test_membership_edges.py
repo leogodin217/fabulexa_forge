@@ -6,7 +6,7 @@
 field never declares; a reference field is a `member__<f>__kind` column
 carrying `references_kinds`, paired with `member__<f>__id`.
 
-Refusals compile a table through `validate_table`, which receives the sidecar
+Refusals compile a table through `resolve_table`, which receives the sidecar
 alone — no query can execute. Loads export to DuckDB and read the rows back.
 Two emits: the spanning dimensional fixture (`conftest.py`'s `spanning_dir`;
 `_spanning.py` names its records) and this module's locator emit
@@ -34,7 +34,7 @@ from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.engine import export_dimensional
 from fabulexa_forge.exporters.dimensional.fk import find_membership_table
-from fabulexa_forge.exporters.dimensional.validation import validate_table
+from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
@@ -199,8 +199,13 @@ def _refusal(emit_dir: Path, *tables: dict[str, object]) -> str:
     assert dimensional is not None
     with open_emit(emit_dir) as emit:
         with pytest.raises(ExportError) as caught:
-            validate_table(
-                dimensional.tables[-1], dimensional, emit.sidecar, discard_notice_sink
+            resolve_table(
+                dimensional.tables[-1],
+                dimensional,
+                emit.sidecar,
+                discard_notice_sink,
+                anchor=None,
+                election=None,
             )
     return str(caught.value)
 
@@ -428,8 +433,13 @@ def test_point_in_time_fk_member_path_terminal_kind_declared_loads(
     ).dimensional
     assert dimensional is not None
     with open_emit(spanning_dir) as emit:
-        validate_table(
-            dimensional.tables[-1], dimensional, emit.sidecar, discard_notice_sink
+        resolve_table(
+            dimensional.tables[-1],
+            dimensional,
+            emit.sidecar,
+            discard_notice_sink,
+            anchor=None,
+            election=None,
         )
 
 

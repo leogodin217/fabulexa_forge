@@ -94,7 +94,7 @@ def resolve_fk_surface(
 ) -> "KeySurface":
     """Resolve one FK edge's single rendered surface.
 
-    The doc's inheritance rule as one pure function so `validate_table`
+    The doc's inheritance rule as one pure function so `resolve_table`
     (gating) and the render path (`build_fk_expr` callers) consume the
     identical answer: an explicit `target_key` wins per edge; absent, the
     edge inherits the destination dim's source kind's elected surface.

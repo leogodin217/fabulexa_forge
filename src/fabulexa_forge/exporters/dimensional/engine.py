@@ -10,10 +10,10 @@ grains; from, correlation, derived (ordinal/value_map/timestamp/scd_window),
 null, fk column modes.
 
 Resolves the election once (`exporters.election.resolve_election`) and
-threads it to `validate_table` and `build_grain_sql`. Immediately after
+threads it to `resolve_table` and `build_grain_sql`. Immediately after
 composing each table's SQL, guards every FK column whose resolved surface is
 non-`record_id` (§ `_guard_fk_columns`), recomputing the same resolved
-surface `validate_table` already gated (`resolve_fk_surface` is pure, so the
+surface `resolve_table` already gated (`resolve_fk_surface` is pure, so the
 two computations cannot disagree), before any writer runs.
 
 Each table compiles from its resolution (`validation.resolve_table`): on a
@@ -103,7 +103,7 @@ def _guard_fk_columns(
 ) -> None:
     """Guard every non-`record_id` fk column's composed relation on one table.
 
-    Recomputes the same resolved surface `validate_table` already gated for
+    Recomputes the same resolved surface `resolve_table` already gated for
     this table (`resolve_fk_surface` is pure, so the two computations agree
     by construction — sprint contracts § 5's recompute-not-thread posture)
     and guards the destination kind's identity relation — the relation the
@@ -195,7 +195,7 @@ def _table_references(
     One entry per `fk` column (`check_fk_target_is_dim(col, table_decl,
     config).name` — the resolved dim's declared name) and per `date_ref`
     column (`DATE_DIMENSION_TABLE_NAME`); no entry otherwise. Pure; every
-    fk target has already passed FkTargetIsDim in `validate_table`.
+    fk target has already passed FkTargetIsDim in `resolve_table`.
 
     Args:
         table_decl: The output table declaration.
@@ -264,7 +264,7 @@ def build_query_specs(
     otherwise the multiset difference `end EXCEPT ALL start`, ordered by
     every projected column, with write_mode 'append' or 'upsert' and, for
     'upsert', the table's key as `upsert_key`. `KeyColumnsStable` and
-    `ReservedTableName` are always-on rules run by `validate_table` inside
+    `ReservedTableName` are always-on rules run by `resolve_table` inside
     every full-export compile — every horizon and the one-shot path alike —
     not windowed-only gates; before returning, the WindowKeyDuplicate guard
     runs over every compiled 'upsert' table's end-horizon relation. Each
@@ -289,7 +289,7 @@ def build_query_specs(
     declared domain (`check_predicate_values_declared`). Resolves the
     election once (`resolve_election(sidecar, config.keys)` by
     `ExportConfig.keys`-holding callers, or the all-default election when
-    `election=None`), threads it to `validate_table` and `build_grain_sql`
+    `election=None`), threads it to `resolve_table` and `build_grain_sql`
     for every table, then guards every non-`record_id` fk relation
     (§ `_guard_fk_columns`) before returning.
 
@@ -331,7 +331,7 @@ def build_query_specs(
     Raises:
         ExportError: An always-on business rule fails (including
             `KeyColumnsStable` and `ReservedTableName`, run by
-            `validate_table` for every horizon and the one-shot path
+            `resolve_table` for every horizon and the one-shot path
             alike); or, under a window, WindowKeyDuplicate
             (`windowing.py`). No other windowed-only refusal exists.
         ValueError: window is set and base_relations is not None.
@@ -571,7 +571,7 @@ def _build_windowed_query_specs(
     opens the start horizon (`window.start_ns - 1`) only when some compiled
     table's class is 'upsert' or 'append'. Pairs start specs with the end's by
     table name. No static rule runs here: `check_key_columns_stable` and
-    `check_reserved_table_name` are `validate_table`'s, run by every
+    `check_reserved_table_name` are `resolve_table`'s, run by every
     horizon's full-export compile.
 
     Args:
