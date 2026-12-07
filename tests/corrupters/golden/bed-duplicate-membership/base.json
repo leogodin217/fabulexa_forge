@@ -108,7 +108,7 @@
         }
       ],
       "name": "history",
-      "rows": 18
+      "rows": 21
     },
     {
       "category": "records",
@@ -589,6 +589,12 @@
         },
         {
           "history_tracked": true,
+          "name": "prop__headcount",
+          "temporal_class": "tracked",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": true,
           "name": "prop__status",
           "temporal_class": "tracked",
           "type": "VARCHAR"
@@ -740,7 +746,7 @@
       "name": "membership__team__capacity__holders",
       "property": "capacity__holders",
       "record_kind": "team",
-      "rows": 3
+      "rows": 4
     }
   ],
   "types": {

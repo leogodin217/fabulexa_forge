@@ -148,18 +148,24 @@ tables:
         capacity__queue_key,
         prop__name,
         prop__team_type,
+        prop__headcount,
         prop__status,
         prop__shift,
       ]
     row_count: 2
     contains_rows:
       # Each tracked property reconstructs at T independently. t001's status
-      # is 'active' (changed@2*DAY, inside the horizon) while its shift is
-      # still 'day' — the night change lands at 3*DAY, after T, so this row
-      # differs from the tape's-end recipe in `shift` alone.
+      # is 'active' and its headcount 6 (both changed@2*DAY, inside the
+      # horizon) while its shift is still 'day' — the night change lands at
+      # 3*DAY, after T, so this row differs from the tape's-end recipe in
+      # `shift` alone.
       - id: t001
         prop__team_type: surgical
+        prop__headcount: 6
         prop__status: active
         prop__shift: day
         prop__capacity__queue: q001
         capacity__queue_key: 0
+      - id: t002
+        prop__team_type: nursing
+        prop__headcount: 3

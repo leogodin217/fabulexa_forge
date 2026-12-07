@@ -123,14 +123,17 @@ tables:
         capacity__queue_key,
         prop__name,
         prop__team_type,
+        prop__headcount,
         prop__status,
         prop__shift,
       ]
     row_count: 2
     contains_rows:
       - id: t001
+        prop__headcount: 6
         prop__capacity__queue: q001
         capacity__queue_key: 0
       - id: t002
+        prop__headcount: 3
         prop__capacity__queue: q001
         capacity__queue_key: 0

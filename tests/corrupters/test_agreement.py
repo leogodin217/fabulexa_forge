@@ -1105,8 +1105,8 @@ def test_distort_left_before_join_fails_c10(tmp_path: Path) -> None:
     [
         (build_interval_timelines, "overlap", True),
         (build_interval_timelines, "gap", True),
-        # The bed world holds no member twice, so `overlap` has no pair there.
-        (build_recipe_emit, "overlap", False),
+        # The bed world's one pair: t002 holds s001 twice (the team holders).
+        (build_recipe_emit, "overlap", True),
         (build_recipe_emit, "gap", True),
     ],
     ids=lambda value: getattr(value, "__name__", None),

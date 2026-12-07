@@ -39,12 +39,13 @@ story about the patients p001 and p002.
                          the streaming lifecycle (c / d) and the after-only
                          delete tombstone.
   - records__team      : dimension with a non-tracked ``prop__team_type`` (t001
-                         surgical, t002 nursing) carrying TWO history-tracked
-                         properties -- ``prop__status`` and ``prop__shift`` -- so
-                         a stream's change scope (``only`` / ``ignore``) has
-                         more than one audited property to narrow. Unit
-                         capacity (one unit each, queue q001). Two records:
-                         t001 "Alpha", t002 "Bravo".
+                         surgical, t002 nursing), then a history-tracked BIGINT
+                         ``prop__headcount`` (t001 6, t002 3) and two
+                         history-tracked VARCHARs -- ``prop__status`` and
+                         ``prop__shift`` -- so a stream's change scope
+                         (``only`` / ``ignore``) has more than one audited
+                         property to narrow. Unit capacity (one unit each,
+                         queue q001). Two records: t001 "Alpha", t002 "Bravo".
   - records__engine__queue : the engine kind; q001 (record_index 0, serves
                          team) and q002 (record_index 1, serves bed), both
                          created at 50.
@@ -58,28 +59,38 @@ story about the patients p001 and p002.
                          join then a leave, an open one a join only, and the
                          coincident join (p002) / leave (p001) at 2*DAY
                          exercises the join-before-leave order.
-  - membership__team__capacity__holders : one interval per team -- t001 holds
-                         s002 with claim "lead" (open), t002 holds s001 with
-                         claim "float" (closed @3*DAY). The owner kind has two
-                         records, so a membership stream's owner ``where``
-                         selects a proper subset.
-  - history            : 18 rows -- point-grain property changes:
+  - membership__team__capacity__holders : three intervals -- t001 holds
+                         s002 with claim "lead" (open, join_index 0); t002
+                         holds s001 with claim "float" twice: [2*DAY,
+                         2*DAY + 12h) at join_index 0 and [2*DAY + 18h, 3*DAY)
+                         at join_index 1 (the float nurse released for six
+                         hours and rostered back -- one member held twice
+                         under one owner with equal elements, the pair
+                         ``distort_intervals`` ``overlap`` takes). The owner
+                         kind has two records, so a membership stream's owner
+                         ``where`` selects a proper subset.
+  - history            : 21 rows -- point-grain property changes:
                          p001 status: pending@1*DAY, active@2*DAY, discharged@3*DAY
                          p002 status: pending@2*DAY
                          t001 status: forming@1*DAY, active@2*DAY
                          t001 shift:  day@1*DAY, night@3*DAY
+                         t001 headcount: 4@1*DAY, 6@2*DAY
                          t002 status: forming@2*DAY
                          t002 shift:  day@2*DAY
+                         t002 headcount: 3@2*DAY
                          plus the creation seeds of the always-tracked
                          ``capacity__units`` ("1") and ``capacity__queue`` of
                          b001@50, b002@50 (q002), t001@1*DAY, t002@2*DAY (q001).
                          Records carry the current (latest) value of each tracked
                          property: p001.prop__status='discharged' (latest at 3*DAY),
                          p002.prop__status='pending' (latest at 2*DAY),
-                         t001 status='active' / shift='night', t002 status='forming'
-                         / shift='day'. The two team properties change at
-                         *different* timestamps, so narrowing a stream's change
-                         scope to one of them drops a visible subset of `u` events.
+                         t001 status='active' / shift='night' / headcount=6,
+                         t002 status='forming' / shift='day' / headcount=3. The
+                         status and shift changes fall at *different* timestamps,
+                         so narrowing a stream's change scope to one of them
+                         drops a visible subset of `u` events; headcount changes
+                         only at an instant where status already changes, so it
+                         adds no change instant.
   - pinned_ids         : {patient: {alice: p001}}
   - enum_domains       : {patient: {status: [active, discharged, pending]},
                           team: {status: [active, forming],
@@ -103,6 +114,7 @@ holds the pinned p001 to ``created_sim_time <= slice_at``.
 
 Time constants (nanosecond offsets from the runtime anchor 2024-01-01T00:00:00Z):
   DAY = 86_400_000_000_000  ns  -> one whole day
+  HOUR = DAY // 24
   1*DAY = 86400000000000    -> 2024-01-02
   2*DAY = 172800000000000   -> 2024-01-03
   3*DAY = 259200000000000   -> 2024-01-04
@@ -136,6 +148,7 @@ if TYPE_CHECKING:
 # One whole day in nanoseconds (sim_time unit = ns offset from runtime anchor).
 # 1*DAY → 2024-01-02, 2*DAY → 2024-01-03, 3*DAY → 2024-01-04.
 DAY: int = 86_400_000_000_000
+HOUR: int = DAY // 24
 
 _LISTED = OriginDecl("listed", "listed")
 
@@ -149,10 +162,10 @@ def _constant(name: str, duckdb_type: str) -> dict[str, object]:
     )
 
 
-def _tracked(name: str) -> dict[str, object]:
-    """A history-tracked VARCHAR property column."""
+def _tracked(name: str, duckdb_type: str) -> dict[str, object]:
+    """A history-tracked property column."""
     return prop_column(
-        f"prop__{name}", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        f"prop__{name}", duckdb_type, history_tracked=True, temporal_class="tracked"
     )
 
 
@@ -206,7 +219,7 @@ def _types() -> tuple[TypeDecl, ...]:
             role="dimension",
             origins=(_LISTED,),
             properties=(
-                _tracked("status"),
+                _tracked("status", "VARCHAR"),
                 _constant("name", "VARCHAR"),
                 # An ISO date string minted upstream (never sniffed).
                 _constant("dob", "VARCHAR"),
@@ -227,7 +240,8 @@ def _types() -> tuple[TypeDecl, ...]:
             ),
         ),
         # Team: two tracked properties, changing at different timestamps, give
-        # a stream's change scope (`only` / `ignore`) something to narrow.
+        # a stream's change scope (`only` / `ignore`) something to narrow; a
+        # tracked number changes only where `status` already does.
         TypeDecl(
             name="team",
             role="dimension",
@@ -235,8 +249,9 @@ def _types() -> tuple[TypeDecl, ...]:
             properties=(
                 _constant("name", "VARCHAR"),
                 _constant("team_type", "VARCHAR"),
-                _tracked("status"),
-                _tracked("shift"),
+                _tracked("headcount", "BIGINT"),
+                _tracked("status", "VARCHAR"),
+                _tracked("shift", "VARCHAR"),
             ),
             capacity="units",
             queue=_QUEUE_POLICY,
@@ -350,6 +365,7 @@ def _records() -> dict[str, list[dict[str, object]]]:
                 **_capacity(1, "q001", 0),
                 prop__name="Alpha",
                 prop__team_type="surgical",
+                prop__headcount=6,
                 prop__status="active",
                 prop__shift="night",
             ),
@@ -361,6 +377,7 @@ def _records() -> dict[str, list[dict[str, object]]]:
                 **_capacity(0, "q001", 0),
                 prop__name="Bravo",
                 prop__team_type="nursing",
+                prop__headcount=3,
                 prop__status="forming",
                 prop__shift="day",
             ),
@@ -403,8 +420,21 @@ def _memberships() -> dict[str, list[dict[str, object]]]:
             membership_row(
                 "t001", DAY, None, 0, _subject("staff", "s002", claim="lead")
             ),
+            # s001 is released for six hours and rostered back: one member
+            # held twice under one owner with equal elements.
             membership_row(
-                "t002", 2 * DAY, 3 * DAY, 0, _subject("staff", "s001", claim="float")
+                "t002",
+                2 * DAY,
+                2 * DAY + 12 * HOUR,
+                0,
+                _subject("staff", "s001", claim="float"),
+            ),
+            membership_row(
+                "t002",
+                2 * DAY + 18 * HOUR,
+                3 * DAY,
+                1,
+                _subject("staff", "s001", claim="float"),
             ),
         ],
         # p001 leaves the queue for b001 at 2*DAY, the instant p002 joins, so
@@ -421,9 +451,10 @@ def _memberships() -> dict[str, list[dict[str, object]]]:
 
 
 def _history() -> list[dict[str, object]]:
-    """Every tracked series. The team rows @1*DAY / @2*DAY are the genesis pair
-    each team record is created at; the later rows change its two properties
-    at different timestamps."""
+    """Every tracked series. The team rows @1*DAY / @2*DAY are the genesis
+    rows each team record is created at; the later rows change status and
+    shift at different timestamps, and t001's headcount where its status
+    changes."""
     capacity_seeds = [
         history_row(kind, record_id, prop, created, value)
         for kind, record_id, created, queue in (
@@ -441,9 +472,12 @@ def _history() -> list[dict[str, object]]:
         history_row("patient", "p001", "status", 3 * DAY, "discharged"),
         history_row("team", "t001", "status", DAY, "forming"),
         history_row("team", "t001", "shift", DAY, "day"),
+        history_row("team", "t001", "headcount", DAY, "4"),
         history_row("team", "t001", "status", 2 * DAY, "active"),
+        history_row("team", "t001", "headcount", 2 * DAY, "6"),
         history_row("team", "t002", "status", 2 * DAY, "forming"),
         history_row("team", "t002", "shift", 2 * DAY, "day"),
+        history_row("team", "t002", "headcount", 2 * DAY, "3"),
         history_row("team", "t001", "shift", 3 * DAY, "night"),
         *capacity_seeds,
     ]

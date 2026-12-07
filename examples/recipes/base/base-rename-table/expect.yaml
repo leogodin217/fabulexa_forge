@@ -146,17 +146,22 @@ tables:
         capacity__queue_key,
         prop__name,
         prop__team_type,
+        prop__headcount,
         prop__status,
         prop__shift,
       ]
     row_count: 2
     contains_rows:
-      # Both tracked properties reconstruct at the tape's end independently:
-      # t001's status ends 'active' (2*DAY) and its shift ends 'night'
-      # (3*DAY) — each takes its own latest history value.
+      # Each tracked property reconstructs at the tape's end independently:
+      # t001's status ends 'active' and its headcount 6 (both 2*DAY) and its
+      # shift ends 'night' (3*DAY) — each takes its own latest history value.
       - id: t001
         prop__team_type: surgical
+        prop__headcount: 6
         prop__status: active
         prop__shift: night
         prop__capacity__queue: q001
         capacity__queue_key: 0
+      - id: t002
+        prop__team_type: nursing
+        prop__headcount: 3

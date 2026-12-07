@@ -1168,6 +1168,9 @@ def _distort_intervals_cases() -> list[GoldenCase]:
             {"table": "membership__engine__queue__waiters"},
             "left_before_join",
         ),
+        # One defect: t002's two holds of s001 are the bed world's one pair;
+        # hold 0's leave stretches to 2*DAY + 21h, `overlapping_interval`,
+        # impact `none`.
         _distort("bed-distort-overlap", _BED, memberships, "overlap"),
         _distort("ivl-distort-overlap", INTERVALS, memberships, "overlap"),
         _distort(

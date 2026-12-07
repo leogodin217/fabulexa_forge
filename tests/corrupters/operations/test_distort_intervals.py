@@ -1,7 +1,8 @@
 """Tests for `member_timelines` / `interval_units`, the interval emit's
 documented populations, and `DistortIntervalsCorrupter` (per-mode rewrites,
 drafts, locators, impacts, placement, pooling, determinism, the engine
-end-to-end, and claims 17, 29, 33 and 34 on the interval emits)."""
+end-to-end, and claims 17, 29, 33 and 34 on the interval emits, 17 and 33
+on the bed world)."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import pyarrow as pa
 import pytest
 from _support.emit_rows import member_columns
 from _support.sidecar_builder import EngineKindDecl, OriginDecl, TypeDecl
-from recipes._recipe_fixture import build_recipe_emit
+from recipes._recipe_fixture import DAY, HOUR, build_recipe_emit
 
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.config.models import (
@@ -79,6 +80,7 @@ _FORK_PATH = "trunk"
 _SLICE_AT = 100
 _HOLDERS = "membership__actor__capacity__holders"
 _WARD = "membership__ward__capacity__holders"
+_TEAM_HOLDERS = "membership__team__capacity__holders"
 
 _HOLDER_ELEMENTS = (
     {"name": "elem__tag", "type": "VARCHAR"},
@@ -587,10 +589,11 @@ def test_no_qualifying_units_yields_empty_tuple() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _interval_working(emit_dir: Path) -> "pa.Table":
-    """The interval emit's working membership table, read through the reader."""
+def _interval_working(emit_dir: Path, table: str = INTERVAL_TABLE) -> "pa.Table":
+    """The emit's working membership `table` (the interval emit's by
+    default), read through the reader."""
     with open_emit(emit_dir) as emit:
-        return emit.query_arrow(f"SELECT * FROM {quote_identifier(INTERVAL_TABLE)}", ())
+        return emit.query_arrow(f"SELECT * FROM {quote_identifier(table)}", ())
 
 
 def _unit_owners(
@@ -1176,15 +1179,15 @@ def _timings(emit_dir: Path, table: str) -> dict[_RowKeys, tuple[int, int | None
 
 
 @pytest.mark.parametrize(
-    ("build", "mode", "rewrites_every_table"),
+    ("build", "mode", "rewrites_only"),
     [
-        (build_interval_timelines, "overlap", True),
-        (build_interval_timelines, "gap", True),
-        (build_interval_timelines, "left_before_join", True),
-        # The bed world holds no member twice, so `overlap` has no pair there.
-        (build_recipe_emit, "overlap", False),
-        (build_recipe_emit, "gap", True),
-        (build_recipe_emit, "left_before_join", True),
+        (build_interval_timelines, "overlap", None),
+        (build_interval_timelines, "gap", None),
+        (build_interval_timelines, "left_before_join", None),
+        # The bed world's one pair: t002 holds s001 twice (the team holders).
+        (build_recipe_emit, "overlap", _TEAM_HOLDERS),
+        (build_recipe_emit, "gap", None),
+        (build_recipe_emit, "left_before_join", None),
     ],
     ids=lambda value: getattr(value, "__name__", None),
 )
@@ -1192,13 +1195,14 @@ def test_claim_17_no_mode_writes_a_zero_width_interval(
     tmp_path: Path,
     build: "Callable[[Path], None]",
     mode: str,
-    rewrites_every_table: bool,
+    rewrites_only: str | None,
 ) -> None:
     """Claim 17: every row a mode rewrites -- at `rate: 1.0` over every
     membership table of the interval emit and of the bed world (its three) --
     keeps `left_sim_time` != `joined_sim_time`: `overlap` and `gap` leave
     `left_sim_time` > `joined_sim_time`; an inverted row's rewritten join
-    exceeds its rewritten leave."""
+    exceeds its rewritten leave. A mode rewrites every membership table, or
+    only `rewrites_only` where the others hold no unit."""
     corrupted = corrupt_and_validate(
         tmp_path, build, _distort_every(Target(category="membership"), mode)
     )
@@ -1207,7 +1211,9 @@ def test_claim_17_no_mode_writes_a_zero_width_interval(
         memberships = {
             spec.name for spec in emit.sidecar.tables() if spec.category == "membership"
         }
-    assert rewritten_tables == (memberships if rewrites_every_table else set())
+    assert rewritten_tables == (
+        memberships if rewrites_only is None else {rewrites_only}
+    )
     for defect in corrupted.defects:
         joined, left = _timings(corrupted.out_dir, defect["location"]["table"])[
             _locator_keys(defect)
@@ -1268,6 +1274,52 @@ def test_claim_33_member_held_twice_forms_one_timeline_and_one_overlap_pair(
         "overlap", timelines, working, frozenset(held_twice), SLICE_AT
     )
     assert units == (held_twice,)
+
+
+def test_claim_33_bed_world_t002_held_twice_forms_one_timeline_and_one_overlap_pair(
+    tmp_path: Path,
+) -> None:
+    """Claim 33, the bed world's half: t002 holds s001 twice with claim
+    "float" (`join_index` 0 and 1), one timeline and the team holders' one
+    `overlap` pair; `overlap` at `rate: 1.0` stretches hold 0's leave to
+    2*DAY + 21h, one `overlapping_interval` of impact `none`."""
+    corrupted = corrupt_and_validate(
+        tmp_path,
+        build_recipe_emit,
+        _distort_every(Target(table=_TEAM_HOLDERS), "overlap"),
+    )
+    working = _interval_working(tmp_path / "source", _TEAM_HOLDERS)
+    held_twice = tuple(
+        i
+        for i, record_id in enumerate(working.column("record_id").to_pylist())
+        if record_id == "t002"
+    )
+    assert working.take(list(held_twice)).column("join_index").to_pylist() == [0, 1]
+
+    timelines = _grouped_timelines(working, _FORK_PATH)
+    assert held_twice in timelines
+    units = _grouped_units(
+        "overlap",
+        timelines,
+        working,
+        frozenset(range(working.num_rows)),
+        3 * DAY,
+    )
+    assert units == (held_twice,)
+
+    (defect,) = corrupted.defects
+    assert defect["class"] == "overlapping_interval"
+    assert defect["impact"] == ["none"]
+    assert dict(_locator_keys(defect)) == {
+        "fork_path": "trunk",
+        "record_id": "t002",
+        "join_index": "0",
+    }
+    assert _timings(corrupted.out_dir, _TEAM_HOLDERS)[_locator_keys(defect)] == (
+        2 * DAY,
+        2 * DAY + 21 * HOUR,
+    )
+    assert corrupted.failing == set()
 
 
 @pytest.mark.parametrize(
