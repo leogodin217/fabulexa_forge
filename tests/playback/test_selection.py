@@ -11,11 +11,17 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
+from _support.sidecar_builder import (
+    Defect,
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    write_emit,
+)
 from _support.spanning import write_spanning
 from recipes._recipe_fixture import build_recipe_emit
 
@@ -334,29 +340,42 @@ def test_identity_shape_negative_duplicate(sidecar: "Sidecar") -> None:
         )
 
 
-def test_identity_domain_positive(sidecar: "Sidecar") -> None:
-    resolve_selection(
+@pytest.mark.parametrize(
+    ("kind", "surface"),
+    [
+        ("device", "presentation_id"),
+        ("patient", "record_index"),
+        ("patient", "origin"),
+        ("patient", "origin_number"),
+    ],
+)
+def test_identity_domain_positive(sidecar: "Sidecar", kind: str, surface: str) -> None:
+    """Every contract identity surface is in the tier-1 domain."""
+    resolved = resolve_selection(
         sidecar,
         PlaybackSelection(
-            records=(_record("device", identity=("record_id", "presentation_id")),),
-            memberships=(),
+            records=(_record(kind, identity=("record_id", surface)),), memberships=()
         ),
         discard_notice_sink,
     )
+    assert resolved.records[0].identity == ("record_id", surface)
 
 
-def test_identity_domain_negative(sidecar: "Sidecar") -> None:
-    with pytest.raises(
-        PlaybackError, match="'record_index' is not a tier-1 identity surface"
-    ):
+@pytest.mark.parametrize("surface", ["fork_path", "join_index", "ref_kind__lead"])
+def test_identity_domain_negative(sidecar: "Sidecar", surface: str) -> None:
+    """An identity-class column outside the record identity surfaces refuses."""
+    with pytest.raises(PlaybackError) as excinfo:
         resolve_selection(
             sidecar,
             PlaybackSelection(
-                records=(_record("patient", identity=("record_id", "record_index")),),
+                records=(_record("patient", identity=("record_id", surface)),),
                 memberships=(),
             ),
             discard_notice_sink,
         )
+    assert str(excinfo.value) == (
+        f"record atom 'patient': {surface!r} is not a tier-1 identity surface"
+    )
 
 
 def test_identity_spine_positive(sidecar: "Sidecar") -> None:
@@ -431,40 +450,50 @@ def test_properties_disjoint_from_identity_negative(sidecar: "Sidecar") -> None:
         )
 
 
-def test_identity_none_resolves_record_id_alone_on_non_minting_kind(
-    sidecar: "Sidecar",
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("patient", ("record_id", "record_index", "origin", "origin_number")),
+        (
+            "device",
+            ("record_id", "presentation_id", "record_index", "origin", "origin_number"),
+        ),
+    ],
+)
+def test_identity_none_resolves_every_available_surface_in_contract_order(
+    sidecar: "Sidecar", kind: str, expected: tuple[str, ...]
 ) -> None:
+    """None publishes record_id, presentation_id on a minting kind, then every
+    declared RECORD_IDENTITY_COLUMNS member."""
     resolved = resolve_selection(
         sidecar,
-        PlaybackSelection(records=(_record("patient"),), memberships=()),
+        PlaybackSelection(records=(_record(kind),), memberships=()),
         discard_notice_sink,
     )
-    assert resolved.records[0].identity == ("record_id",)
+    assert resolved.records[0].identity == expected
 
 
-def test_identity_none_resolves_record_id_and_presentation_id_on_minting_kind(
-    sidecar: "Sidecar",
-) -> None:
-    resolved = resolve_selection(
-        sidecar,
-        PlaybackSelection(records=(_record("device"),), memberships=()),
-        discard_notice_sink,
-    )
-    assert resolved.records[0].identity == ("record_id", "presentation_id")
-
-
-def test_identity_named_tuple_reorders_to_sidecar_column_order(
+def test_identity_named_tuple_reorders_to_contract_column_order(
     sidecar: "Sidecar",
 ) -> None:
     resolved = resolve_selection(
         sidecar,
         PlaybackSelection(
-            records=(_record("device", identity=("presentation_id", "record_id")),),
+            records=(
+                _record(
+                    "device",
+                    identity=("origin_number", "presentation_id", "record_id"),
+                ),
+            ),
             memberships=(),
         ),
         discard_notice_sink,
     )
-    assert resolved.records[0].identity == ("record_id", "presentation_id")
+    assert resolved.records[0].identity == (
+        "record_id",
+        "presentation_id",
+        "origin_number",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -619,9 +648,28 @@ _BADGE = TypeDecl(
 """A kind with an author property named like the `origin` identity surface."""
 
 
-def _badge_sidecar(tmp_path: Path) -> "Sidecar":
-    """The sidecar of a zero-row emit declaring `_BADGE` alone."""
-    write_emit(tmp_path, types=(_BADGE,), rows={})
+def _drop_badge_origin_number(raw: dict[str, object]) -> dict[str, object]:
+    """The sidecar with origin_number dropped from records__badge's columns."""
+    for entry in cast("list[dict[str, Any]]", raw["tables"]):
+        if entry["name"] == "records__badge":
+            entry["columns"] = [
+                c for c in entry["columns"] if c["name"] != "origin_number"
+            ]
+    return raw
+
+
+_UNDECLARED_ORIGIN_NUMBER = Defect(
+    name="undeclared_origin_number",
+    sidecar=_drop_badge_origin_number,
+    schema_valid=False,
+)
+"""records__badge's sidecar entry no longer declares origin_number."""
+
+
+def _badge_sidecar(tmp_path: Path, defect: Defect | None = None) -> "Sidecar":
+    """The sidecar of a zero-row emit declaring `_BADGE` alone, `defect`
+    applied."""
+    write_emit(tmp_path, types=(_BADGE,), rows={}, defect=defect)
     with open_emit(tmp_path) as emit:
         return emit.sidecar
 
@@ -656,6 +704,34 @@ def test_undeclared_identity_name_refuses_beside_declared_one(tmp_path: Path) ->
         "record atom 'badge': 'origin_number' is an identity surface — "
         "declare it in identity, not properties"
     )
+
+
+def test_identity_available_by_declaration_negative(tmp_path: Path) -> None:
+    """A named surface records__<kind> does not declare raises the
+    IdentityAvailable message naming the table (doc § Business Rules)."""
+    with pytest.raises(PlaybackError) as excinfo:
+        resolve_selection(
+            _badge_sidecar(tmp_path, _UNDECLARED_ORIGIN_NUMBER),
+            PlaybackSelection(
+                records=(_record("badge", identity=("record_id", "origin_number")),),
+                memberships=(),
+            ),
+            discard_notice_sink,
+        )
+    assert str(excinfo.value) == (
+        "record atom 'badge': records__badge declares no 'origin_number'"
+    )
+
+
+def test_identity_none_publishes_only_declared_surfaces(tmp_path: Path) -> None:
+    """None publishes the declared surfaces: no origin_number where the
+    records table does not declare it."""
+    resolved = resolve_selection(
+        _badge_sidecar(tmp_path, _UNDECLARED_ORIGIN_NUMBER),
+        PlaybackSelection(records=(_record("badge"),), memberships=()),
+        discard_notice_sink,
+    )
+    assert resolved.records[0].identity == ("record_id", "record_index", "origin")
 
 
 # ---------------------------------------------------------------------------

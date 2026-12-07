@@ -1,2 +1,1 @@
-[["record_id","string"],["joined_sim_time","int64"],["elem__role","string"]]
-["p1",10,"lead"]
+[["record_id","string"],["joined_sim_time","int64"],["join_index","int64"],["elem__role","string"]]

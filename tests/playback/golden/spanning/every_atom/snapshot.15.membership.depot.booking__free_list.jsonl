@@ -1,2 +1,2 @@
-[["record_id","string"],["joined_sim_time","int64"],["elem__slot_start","string"],["elem__slot_end","string"],["joined_sim_time_ts","string"]]
-["d01",0,"60","90","2024-01-01T00:00:00+00:00"]
+[["record_id","string"],["joined_sim_time","int64"],["join_index","int64"],["elem__slot_start","string"],["elem__slot_end","string"],["joined_sim_time_ts","string"]]
+["d01",0,0,"60","90","2024-01-01T00:00:00+00:00"]

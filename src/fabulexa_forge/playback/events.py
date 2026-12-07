@@ -41,7 +41,7 @@ from fabulexa_forge.derivations.row_state_events import (
     fold_row_column_names as record_fold_row_column_names,
 )
 from fabulexa_forge.playback.types import MembershipAtom, RecordAtom
-from fabulexa_forge.reader.records_columns import PROP_PREFIX
+from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -97,6 +97,7 @@ _EventRow = tuple[
     "RecordAtom | MembershipAtom",
     str,
     str | None,
+    int | None,
     int,
     str | int,
     "dict[str, str | None] | None",
@@ -115,11 +116,16 @@ class PlaybackEvent:
         the event key.
     presentation_id: the record's surrogate when the kind carries one; always
         None for membership events. Never the key.
+    join_index: the membership row's join_index on a 'join' or 'leave' —
+        with record_id, the row's key; None on record events.
     event_sim_time: the raw event-time key (ns).
     ts: offset-bearing ISO-8601 str when the head's anchor resolves, else the
         raw event_sim_time int.
-    after: the full after-image / payload keyed by the canonical column names,
-        every value codec VARCHAR (str) or None; None on a 'd' event.
+    after: the projected after-image, every value codec VARCHAR (str) or
+        None; None on a 'd' event. Record events: the published identity
+        surfaces, then the selected prop__<p> (each any-kind one followed by
+        ref_kind__<p>). Membership events: record_id, join_index (its decimal
+        string), then the selected fields' columns.
     """
 
     seq: int
@@ -127,6 +133,7 @@ class PlaybackEvent:
     atom: "RecordAtom | MembershipAtom"
     record_id: str
     presentation_id: str | None
+    join_index: int | None
     event_sim_time: int
     ts: str | int
     after: dict[str, str | None] | None
@@ -144,11 +151,13 @@ def _build_record_after_image(
     None on a 'd' event. Otherwise record_id, then each fold column after the
     four-column prefix, in col_names order, published by its category: an
     identity column (presentation_id or a RECORD_IDENTITY_COLUMNS member) when
-    it is a published identity surface (resolve_selection guarantees
-    presentation_id is minted whenever published); a prop__<p> when <p> is a
-    selected property (col_names order is the kind's sidecar declaration order,
-    since selected_properties is always a subset of the full set the fold row
-    was built from); a ref_kind__<p> never.
+    it is a published identity surface (resolve_selection guarantees each
+    published surface is available); a prop__<p> or ref_kind__<p> when <p> is
+    a selected property. col_names order is the contract's: record_id,
+    presentation_id, the identity columns, then the kind's properties in
+    sidecar declaration order, each any-kind prop__<p> followed by its
+    ref_kind__<p> (selected_properties is always a subset of the full set the
+    fold row was built from).
 
     Args:
         row: The fold output row.
@@ -172,8 +181,8 @@ def _build_record_after_image(
             published = name in identity
         elif name.startswith(PROP_PREFIX):
             published = name[len(PROP_PREFIX) :] in selected
-        else:
-            published = False
+        else:  # ref_kind__<p>: the fold's one other after-image column
+            published = name[len(REF_KIND_PREFIX) :] in selected
         if published:
             value = row[idx]
             after[name] = None if value is None else str(value)
@@ -204,8 +213,9 @@ def _build_membership_after_image(
     """Build one membership event's after-image, projected to selected fields.
 
     Always non-None (both join and leave carry the full payload). record_id,
-    then each payload column of a selected field, in col_names order;
-    join_index is not published.
+    join_index (its decimal string; the fold row's column right after the
+    four-column prefix), then each payload column of a selected field, in
+    col_names order.
 
     Args:
         row: The fold output row.
@@ -220,7 +230,7 @@ def _build_membership_after_image(
     after: dict[str, str | None] = {"record_id": str(row[_IDX_RECORD_ID])}
     for idx in range(4, len(col_names)):
         name = col_names[idx]
-        if name == JOIN_INDEX_COLUMN or _membership_field_name(name) not in selected:
+        if name != JOIN_INDEX_COLUMN and _membership_field_name(name) not in selected:
             continue
         value = row[idx]
         after[name] = None if value is None else str(value)
@@ -296,6 +306,7 @@ def _build_record_event_row(
         RecordAtom(kind=kind),
         record_id,
         presentation_id,
+        None,
         event_sim_time,
         render_ts(event_sim_time, anchor),
         _build_record_after_image(
@@ -307,6 +318,7 @@ def _build_record_event_row(
 def _build_membership_event_row(
     row: "tuple[object, ...]",
     col_names: list[str],
+    join_index_idx: int,
     resolved_membership: "ResolvedMembershipSelection",
     anchor: "EffectiveAnchor | None",
 ) -> _EventRow:
@@ -315,6 +327,7 @@ def _build_membership_event_row(
     Args:
         row: The fold output row (over the table's full field set).
         col_names: Column names parallel to the row tuple.
+        join_index_idx: join_index's index in the row.
         resolved_membership: The atom's resolved MembershipAtomSelection.
         anchor: The resolved effective anchor, or None for raw-ns ts.
 
@@ -338,25 +351,11 @@ def _build_membership_event_row(
         MembershipAtom(owner_kind=owner_kind, property_name=property_name),
         record_id,
         None,
+        cast(int, row[join_index_idx]),
         event_sim_time,
         render_ts(event_sim_time, anchor),
         _build_membership_after_image(row, col_names, resolved_membership.fields),
     )
-
-
-def _declared_record_identity(sidecar: "Sidecar", kind: str) -> tuple[str, ...]:
-    """Every RECORD_IDENTITY_COLUMNS member records__<kind> declares, in contract
-    order: the identity tier 1's record folds carry and its copy rank reads.
-
-    Args:
-        sidecar: The emit's sidecar.
-        kind: The record kind.
-
-    Returns:
-        The declared identity columns, in contract order.
-    """
-    declared = {col.name for col in sidecar.columns(f"records__{kind}")}
-    return tuple(name for name in RECORD_IDENTITY_COLUMNS if name in declared)
 
 
 def _record_atom_read(
@@ -390,7 +389,7 @@ def _record_atom_read(
     """
     kind = resolved_record.kind
     full_properties = frozenset(resolved_record.full_properties)
-    record_identity = _declared_record_identity(sidecar, kind)
+    record_identity = resolved_record.full_identity
     col_names = record_fold_row_column_names(
         sidecar, kind, full_properties, record_identity
     )
@@ -456,7 +455,8 @@ def _membership_atom_read(
     independent of `fields`; the `fields` projection applies to the
     after-image only). The fold carries join_index. Order: (event_sim_time,
     event_class, record_id, then each field column in
-    resolve_membership_columns order as CAST(... AS VARCHAR) NULLS FIRST).
+    resolve_membership_columns order as CAST(... AS VARCHAR) NULLS FIRST,
+    then join_index).
 
     Args:
         sidecar: The emit's sidecar.
@@ -488,12 +488,13 @@ def _membership_atom_read(
     return _AtomRead(
         count_fold=fold,
         fold=fold,
-        order_by=_ATOM_ORDER_PREFIX + field_order,
+        order_by=(*_ATOM_ORDER_PREFIX, *field_order, f'"{JOIN_INDEX_COLUMN}"'),
         copy_order=None,
         instance_ids=resolved_membership.owner_record_ids,
         to_event_row=partial(
             _build_membership_event_row,
             col_names=col_names,
+            join_index_idx=col_names.index(JOIN_INDEX_COLUMN),
             resolved_membership=resolved_membership,
             anchor=anchor,
         ),
@@ -515,14 +516,15 @@ def varchar_nulls_first_order(names: "Sequence[str]") -> tuple[str, ...]:
     return tuple(f'CAST("{name}" AS VARCHAR) NULLS FIRST' for name in names)
 
 
-def _restriction(
+def scope_restriction(
     instance_ids: frozenset[str] | None,
     start_sim_time: int | None,
     end_sim_time: int | None,
 ) -> tuple[str, tuple[object, ...]]:
     """The WHERE clause and its parameters restricting a fold to the scope.
 
-    The instance axis is a semi-join on record_id with the ids bound as one
+    Shared by the event reads and the snapshot tables' instance axis. The
+    instance axis is a semi-join on record_id with the ids bound as one
     sorted list parameter (never spliced into SQL text, so the statement is
     independent of the id count); the bounds are start <= event_sim_time <
     end, each side omitted when None.
@@ -565,7 +567,7 @@ def _count_before(emit: "Emit", atom: _AtomRead, start_sim_time: int) -> int:
     Returns:
         The atom's in-scope event count before start_sim_time.
     """
-    where, parameters = _restriction(atom.instance_ids, None, start_sim_time)
+    where, parameters = scope_restriction(atom.instance_ids, None, start_sim_time)
     rows = emit.query(
         f'SELECT count(*) FROM ({atom.count_fold}) AS "_atom"{where}', parameters
     )
@@ -626,7 +628,9 @@ def _iter_atom_event_rows(
         The atom's canonically-keyed event rows.
     """
     projection, fold, order_by = answer
-    where, parameters = _restriction(atom.instance_ids, start_sim_time, end_sim_time)
+    where, parameters = scope_restriction(
+        atom.instance_ids, start_sim_time, end_sim_time
+    )
     sql = (
         f'SELECT {projection} FROM ({fold}) AS "_atom"{where} '
         f"ORDER BY {', '.join(order_by)}"
@@ -676,7 +680,7 @@ def iter_playback_events(
          copy_rank is dropped from the row read into Python;
        - membership atom: (event_sim_time, event_class, record_id, then each field
          column in resolve_membership_columns order as CAST(... AS VARCHAR) NULLS
-         FIRST).
+         FIRST, then join_index).
        Each SELECT is read through Emit.query_batches(sql, params, _BATCH_ROWS), on
        its own cursor.
     4. The atoms merge lazily (heapq.merge, stable) on the cross-atom key
@@ -731,6 +735,7 @@ def iter_playback_events(
             atom,
             record_id,
             presentation_id,
+            join_index,
             event_sim_time,
             ts,
             after,
@@ -742,6 +747,7 @@ def iter_playback_events(
                 atom=atom,
                 record_id=record_id,
                 presentation_id=presentation_id,
+                join_index=join_index,
                 event_sim_time=event_sim_time,
                 ts=ts,
                 after=after,

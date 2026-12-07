@@ -1,11 +1,12 @@
 """Point-in-time playback answers: PlaybackSnapshot, PlaybackPosition.
 
-`build_snapshot` composes the state-at fold (record populations) and the
+`PlaybackSnapshot` composes the state-at fold (record populations) and the
 membership-state-at fold (membership populations) at horizon `at_sim_time +
-1`, restricted to the head's selection, and appends `_ts` wallclock
-siblings when the head's anchor resolves. `PlaybackPosition` composes a
-snapshot with the tail of the event stream — the consistency algebra's two
-halves.
+1`, projected and restricted to the head's selection at its own outermost
+SELECT (the instance axis: a semi-join on record_id, the ids bound as one
+parameter), and appends `_ts` wallclock siblings when the head's anchor
+resolves. `PlaybackPosition` composes a snapshot with the tail of the event
+stream — the consistency algebra's two halves.
 
 Layer-direction invariant: imports the reader, the derivations state-at
 folds, `fabulexa_forge.anchor`, `fabulexa_forge.playback.*`, and stdlib.
@@ -34,6 +35,7 @@ from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.events import (
     PlaybackEvent,
     iter_playback_events,
+    scope_restriction,
     varchar_nulls_first_order,
 )
 
@@ -117,27 +119,6 @@ def _append_ts_siblings(
     return table
 
 
-def _drop_unpublished_presentation_id(
-    table: "pyarrow.Table", identity: tuple[str, ...]
-) -> "pyarrow.Table":
-    """Drop presentation_id from the state-at fold's relation when the
-    resolved identity does not publish it.
-
-    A no-op when the kind mints no presentation_id (the column is already
-    absent from the fold's output).
-
-    Args:
-        table: The state-at fold's materialized table.
-        identity: The resolved selection's published identity surfaces.
-
-    Returns:
-        table, with presentation_id dropped when unpublished.
-    """
-    if "presentation_id" in identity or "presentation_id" not in table.column_names:
-        return table
-    return table.drop_columns(["presentation_id"])
-
-
 def _published_record_identity(
     resolved_record: "ResolvedRecordSelection",
 ) -> tuple[str, ...]:
@@ -155,8 +136,47 @@ def _published_record_identity(
     )
 
 
+def _record_state_columns(
+    emit: "Emit", resolved_record: "ResolvedRecordSelection"
+) -> tuple[str, ...]:
+    """The record state table's columns, in contract order, named at its
+    outermost SELECT.
+
+    record_id, presentation_id (when published), created_sim_time, active,
+    deactivated_at, the published RECORD_IDENTITY_COLUMNS members, then the
+    selected prop__<p> in sidecar order, each any-kind one followed by its
+    ref_kind__<p> (the after-image order resolve_stream_columns states).
+
+    Args:
+        emit: The open emit.
+        resolved_record: The resolved RecordAtomSelection for this kind.
+
+    Returns:
+        The column names, in contract order.
+    """
+    after_image = resolve_stream_columns(
+        emit.sidecar,
+        resolved_record.kind,
+        frozenset(resolved_record.properties),
+        _published_record_identity(resolved_record),
+    )
+    return (
+        "record_id",
+        *(
+            ("presentation_id",)
+            if "presentation_id" in resolved_record.identity
+            else ()
+        ),
+        *STATE_AT_COLUMNS[1:],
+        *(name for name in after_image[1:] if name != "presentation_id"),
+    )
+
+
 def _record_state_order(
-    emit: "Emit", fork_path: str, resolved_record: "ResolvedRecordSelection"
+    emit: "Emit",
+    fork_path: str,
+    kind: str,
+    columns: tuple[str, ...],
 ) -> tuple[str, ...]:
     """The record state table's order, stated at its outermost SELECT.
 
@@ -167,27 +187,49 @@ def _record_state_order(
     Args:
         emit: The open emit.
         fork_path: The sole branch's fork_path.
-        resolved_record: The resolved RecordAtomSelection for this kind.
+        kind: The record kind.
+        columns: The table's columns, in table order (_record_state_columns).
 
     Returns:
         The ORDER BY terms.
     """
-    kind = resolved_record.kind
     order = ('"created_sim_time"', '"record_id"')
     repeats = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
     if cast(int, repeats[0][0]) == 0:
         return order
-    published = [
-        name
-        for name in resolve_stream_columns(
-            emit.sidecar,
-            kind,
-            frozenset(resolved_record.properties),
-            _published_record_identity(resolved_record),
-        )[1:]
-        if name != "presentation_id" or "presentation_id" in resolved_record.identity
-    ]
-    return order + varchar_nulls_first_order((*STATE_AT_COLUMNS[2:], *published))
+    return order + varchar_nulls_first_order(
+        [name for name in columns if name not in ("created_sim_time", "record_id")]
+    )
+
+
+def _query_state_table(
+    emit: "Emit",
+    state_at: str,
+    columns: tuple[str, ...],
+    instance_ids: frozenset[str] | None,
+    order: tuple[str, ...],
+) -> "pyarrow.Table":
+    """Materialize one unordered state-at fold, its columns named, its instance
+    axis applied and its order stated at the outermost SELECT.
+
+    Args:
+        emit: The open emit.
+        state_at: The unordered state-at fold.
+        columns: The column names to select, in table order.
+        instance_ids: The (owner) record ids in scope, or None for every one
+            (a semi-join on record_id, the ids bound as one parameter).
+        order: The ORDER BY terms.
+
+    Returns:
+        The materialized table.
+    """
+    where, parameters = scope_restriction(instance_ids, None, None)
+    names = ", ".join(f'"{name}"' for name in columns)
+    return emit.query_arrow(
+        f'SELECT {names} FROM ({state_at}) AS "_state"{where} '
+        f"ORDER BY {', '.join(order)}",
+        parameters,
+    )
 
 
 def _build_record_state_table(
@@ -207,8 +249,10 @@ def _build_record_state_table(
         at_sim_time: The inclusive snapshot position T.
 
     Returns:
-        The composed state-at fold's canonical relation, in
-        _record_state_order, plus _ts siblings when anchor resolves.
+        The state-at fold's relation, its columns named in contract order at
+        the outermost SELECT (_record_state_columns), restricted to the
+        selection's record_ids when given, in _record_state_order, plus _ts
+        siblings when anchor resolves.
     """
     sidecar = emit.sidecar
     kind = resolved_record.kind
@@ -223,13 +267,12 @@ def _build_record_state_table(
         ordered=False,
         record_identity=_published_record_identity(resolved_record),
     )
-    order = _record_state_order(emit, fork_path, resolved_record)
-    table = emit.query_arrow(
-        f'SELECT * FROM ({state_at}) AS "_state" ORDER BY {", ".join(order)}', ()
+    columns = _record_state_columns(emit, resolved_record)
+    order = _record_state_order(emit, fork_path, kind, columns)
+    table = _query_state_table(
+        emit, state_at, columns, resolved_record.record_ids, order
     )
-    table = _drop_unpublished_presentation_id(table, resolved_record.identity)
-    table = _append_ts_siblings(table, anchor, _RECORD_TS_COLUMNS)
-    return table
+    return _append_ts_siblings(table, anchor, _RECORD_TS_COLUMNS)
 
 
 def _build_membership_state_table(
@@ -249,8 +292,9 @@ def _build_membership_state_table(
         at_sim_time: The inclusive snapshot position T.
 
     Returns:
-        The membership-state-at fold's record_id, joined_sim_time and selected
-        field columns, named at the outermost SELECT and ordered there by
+        The membership-state-at fold's record_id, joined_sim_time, join_index
+        and selected field columns, named at the outermost SELECT, restricted
+        there to the selection's owner_record_ids when given and ordered by
         (joined_sim_time, record_id, <field tail as VARCHAR NULLS FIRST>,
         join_index), plus joined_sim_time_ts when anchor resolves.
     """
@@ -272,21 +316,20 @@ def _build_membership_state_table(
     field_columns = resolve_membership_columns(
         sidecar, owner_kind, property_name, fields
     )[1:]
-    columns = ", ".join(
-        f'"{name}"' for name in (*MEMBERSHIP_STATE_AT_COLUMNS[:2], *field_columns)
-    )
     order = (
         '"joined_sim_time"',
         '"record_id"',
         *varchar_nulls_first_order(field_columns),
         f'"{JOIN_INDEX_COLUMN}"',
     )
-    table = emit.query_arrow(
-        f'SELECT {columns} FROM ({state_at}) AS "_state" ORDER BY {", ".join(order)}',
-        (),
+    table = _query_state_table(
+        emit,
+        state_at,
+        (*MEMBERSHIP_STATE_AT_COLUMNS, *field_columns),
+        resolved_membership.owner_record_ids,
+        order,
     )
-    table = _append_ts_siblings(table, anchor, _MEMBERSHIP_TS_COLUMNS)
-    return table
+    return _append_ts_siblings(table, anchor, _MEMBERSHIP_TS_COLUMNS)
 
 
 class PlaybackSnapshot:
@@ -316,15 +359,16 @@ class PlaybackSnapshot:
     def record_state(self, kind: str) -> "pyarrow.Table":
         """The kind's state table at T.
 
-        Columns: STATE_AT_COLUMNS (record_id; created_sim_time; active;
-        deactivated_at), the fold's own presentation_id column when the kind
-        carries one and the resolved selection publishes it, one prop__<p>
-        per selected
-        property, and — when the head's anchor resolves — a <name>_ts
-        sibling per raw-ns lifecycle column. Typed at zero rows. Column
-        order is contract (§ Snapshot): the fold's canonical relation
-        verbatim — properties in sidecar declaration order — then the _ts
-        siblings in raw-column order.
+        Columns, in contract order: record_id, presentation_id (when
+        published), created_sim_time, active, deactivated_at, the published
+        record_index / origin / origin_number, the selected prop__<p> in
+        sidecar declaration order (each any-kind one followed by
+        ref_kind__<p>), then — when the head's anchor resolves — a
+        <name>_ts sibling per raw-ns lifecycle column. Rows restricted to
+        the selection's record_ids when given; ordered (created_sim_time,
+        record_id), then — when the kind repeats a record_id — every other
+        published column in table order (the _ts siblings excluded) as
+        VARCHAR NULLS FIRST. Typed at zero rows.
 
         Args:
             kind: A kind named by the head's selection.
@@ -353,14 +397,15 @@ class PlaybackSnapshot:
     ) -> "pyarrow.Table":
         """The membership table's containment rows at T.
 
-        Columns: record_id — the owner; joined_sim_time; each selected
-        field's column shape — scalar elem__<f> or the reference
-        member__<f>__kind / member__<f>__id pair; and — when the anchor
-        resolves — joined_sim_time_ts. left_sim_time and join_index are
-        never present; join_index only breaks ordering ties. Typed at zero
-        rows. Column order is contract (§ Snapshot): record_id,
-        joined_sim_time, fields in sidecar element-schema order, then
-        joined_sim_time_ts.
+        Columns, in contract order: record_id — the owner;
+        joined_sim_time; join_index (BIGINT; with record_id, the row's key);
+        each selected field's column shape — scalar elem__<f> or the
+        reference member__<f>__kind / member__<f>__id pair — in
+        element-schema order; and — when the anchor resolves —
+        joined_sim_time_ts. Rows restricted to the selection's
+        owner_record_ids when given; ordered (joined_sim_time, record_id,
+        <field tail>, join_index). left_sim_time is never present. Typed at
+        zero rows.
 
         Args:
             owner_kind: The owner kind of a selected membership table.

@@ -32,22 +32,26 @@ class RecordAtomSelection:
     """Select one kind's records, with properties and instances.
 
     properties: bare property names riding after-images and snapshot rows, of
-        temporal class tracked or constant — a slice_only property fails at
-        open (the shipped export-wide predicate); the empty tuple means
-        identity + lifecycle only; None means the full selectable set —
-        every tracked + constant property, resolved at open (never a
-        slice_only column). Projection only — never changes the event row
-        set or seq. On a marked bundle a name the bundle's table lacks is
-        omitted with a notice.
-    record_ids: the instance axis — restrict to these record ids; None means
-        no instance restriction. Must be non-empty when given. Unknown ids
-        select nothing (never an error).
+        temporal class tracked or constant (author or engine-written) — a
+        slice_only property fails at open (the shipped export-wide
+        predicate); the empty tuple means identity + lifecycle only; None
+        means the full selectable set — every tracked + constant property,
+        sidecar order, resolved at open (never a slice_only column).
+        Projection only — never the event row set, its order, or seq.
+        Selecting an any-kind reference selects its ref_kind__ column with
+        it. On a marked bundle a name the bundle's table lacks is omitted
+        with a notice.
+    record_ids: the instance axis — restrict events, the seq count and
+        record_state to these ids; None means no restriction. Must be
+        non-empty when given. Unknown ids select nothing (never an error).
     identity: the identity surfaces the event `after` map and the
-        `record_state` table carry; must contain 'record_id'. None means the
-        full available set — the seam's established convention. Admissible:
-        'record_id', 'presentation_id' ('record_index' is outside the tier-1
-        domain). Projection only — never the typed PlaybackEvent fields,
-        never the fold invocation, never the event row set or seq.
+        `record_state` table carry, in contract column order whatever the
+        order given; must contain 'record_id'. Domain: 'record_id',
+        'presentation_id' (a minting kind only), 'record_index', 'origin',
+        'origin_number' (each only where records__<kind> declares it). None
+        means every available surface. Projection only — never the typed
+        PlaybackEvent fields, the fold invocation, the event row set, its
+        order, or seq. Strict on a marked bundle too.
     """
 
     kind: str
@@ -65,12 +69,14 @@ class MembershipAtomSelection:
         such as `capacity__holders`. The table is found through
         Sidecar.membership_table, never by a composed name.
     fields: bare element-schema field names riding payloads and containment
-        rows; empty tuple = owner identity only; None = the full
-        field set (every field whose columns the table carries), resolved at
-        open. Projection only — never changes the event row set or seq. On a
-        marked bundle a name the table lacks is omitted with a notice.
-    owner_record_ids: restrict to these owner ids; None = no restriction.
-        Must be non-empty when given. Unknown ids select nothing.
+        rows; empty tuple = owner identity and join_index only; None = the
+        full field set (every field whose columns the table carries),
+        resolved at open. Projection only — never changes the event row set
+        or seq. On a marked bundle a name the table lacks is omitted with a
+        notice.
+    owner_record_ids: restrict events, the seq count and membership_state to
+        these owners; None = no restriction. Must be non-empty when given.
+        Unknown ids select nothing.
     """
 
     owner_kind: str

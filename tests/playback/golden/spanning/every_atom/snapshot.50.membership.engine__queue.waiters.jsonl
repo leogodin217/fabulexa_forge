@@ -1,2 +1,2 @@
-[["record_id","string"],["joined_sim_time","int64"],["member__waiter__kind","string"],["member__waiter__id","string"],["joined_sim_time_ts","string"]]
-["q02",20,"order","o03","2024-01-01T00:00:00+00:00"]
+[["record_id","string"],["joined_sim_time","int64"],["join_index","int64"],["member__waiter__kind","string"],["member__waiter__id","string"],["joined_sim_time_ts","string"]]
+["q02",20,0,"order","o03","2024-01-01T00:00:00+00:00"]

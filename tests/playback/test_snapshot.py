@@ -54,6 +54,9 @@ class TestRecordStateColumns:
             "created_sim_time",
             "active",
             "deactivated_at",
+            "record_index",
+            "origin",
+            "origin_number",
             "prop__capacity__units",
             "prop__capacity__allocated",
             "prop__capacity__queue",
@@ -170,6 +173,7 @@ class TestMembershipStateColumns:
         assert table.column_names == [
             "record_id",
             "joined_sim_time",
+            "join_index",
             "elem__role",
             "joined_sim_time_ts",
         ]

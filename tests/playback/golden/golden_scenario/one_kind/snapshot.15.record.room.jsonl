@@ -1,3 +1,3 @@
-[["record_id","string"],["created_sim_time","int64"],["active","bool"],["deactivated_at","int64"],["prop__capacity__units","string"],["prop__capacity__allocated","string"],["prop__capacity__queue","string"],["prop__name","string"],["prop__status","string"]]
-["p1",10,true,null,"1","0",null,"Alice","checked-in"]
-["p2",12,true,null,"1","0",null,"Bob","waiting"]
+[["record_id","string"],["created_sim_time","int64"],["active","bool"],["deactivated_at","int64"],["record_index","int64"],["origin","string"],["origin_number","int64"],["prop__capacity__units","string"],["prop__capacity__allocated","string"],["prop__capacity__queue","string"],["prop__name","string"],["prop__status","string"]]
+["p1",10,true,null,0,"listed",null,"1","0",null,"Alice","checked-in"]
+["p2",12,true,null,1,"listed",null,"1","0",null,"Bob","waiting"]

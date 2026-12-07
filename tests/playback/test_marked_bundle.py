@@ -199,6 +199,7 @@ def test_answers_omit_absent_columns_and_equal_the_selection_without_them(
     assert holders_columns == [
         "record_id",
         "joined_sim_time",
+        "join_index",
         "member__holder__kind",
         "member__holder__id",
     ]
@@ -255,6 +256,7 @@ def test_full_sets_are_the_bundles_own_without_notice(marked: Path) -> None:
     assert holders == [
         "record_id",
         "joined_sim_time",
+        "join_index",
         "member__holder__kind",
         "member__holder__id",
     ]
@@ -281,7 +283,12 @@ def test_half_reference_absent_from_full_set_and_plays(holder_id_dropped: Path) 
         playback = open_playback(emit, selection, None, discard_notice_sink)
         events = list(playback.events(None, None))
         holders = playback.snapshot(_T).membership_state("courier", "capacity__holders")
-    assert holders.column_names == ["record_id", "joined_sim_time", "elem__claim"]
+    assert holders.column_names == [
+        "record_id",
+        "joined_sim_time",
+        "join_index",
+        "elem__claim",
+    ]
     joins = [event.after for event in events if event.op == "join"]
     assert len(joins) == 2
     assert all(

@@ -39,15 +39,12 @@ from fabulexa_forge.reader.slice_only import is_slice_only
 
 #: The seam's own identity surface vocabulary, declared as string literals
 #: rather than importing config.KeySurface (the layer-direction invariant) —
-#: in sidecar column order: record_id then presentation_id. 'record_index' is
-#: outside the tier-1 domain (tier 1 sources no election relation).
-_TIER1_IDENTITY_DOMAIN: tuple[str, ...] = ("record_id", "presentation_id")
-
-#: Every identity surface name a records table may declare — the names
-#: PropertiesDisjointFromIdentity refuses as an undeclared property (the doc's
-#: rule table), wider than the identity domain tier 1 publishes.
-_IDENTITY_SURFACE_NAMES: frozenset[str] = frozenset(
-    (*_TIER1_IDENTITY_DOMAIN, *RECORD_IDENTITY_COLUMNS)
+#: in contract column order. Also the names PropertiesDisjointFromIdentity
+#: refuses as an undeclared property (the doc's rule table).
+_TIER1_IDENTITY_DOMAIN: tuple[str, ...] = (
+    "record_id",
+    "presentation_id",
+    *RECORD_IDENTITY_COLUMNS,
 )
 
 
@@ -58,19 +55,24 @@ class ResolvedRecordSelection:
     properties is the effective ordered property tuple (the projection);
     full_properties is the kind's full fold-invocation property set — always
     the full tracked + constant set, independent of what the caller selected.
+    full_identity is the fold-invocation identity likewise: every
+    RECORD_IDENTITY_COLUMNS member records__<kind> declares, in contract
+    order, independent of `identity`.
     """
 
     kind: str
     properties: tuple[str, ...]
     full_properties: tuple[str, ...]
+    full_identity: tuple[str, ...]
     record_ids: frozenset[str] | None
     has_presentation_id: bool
     identity: tuple[str, ...]
-    """The published identity surfaces, in sidecar column order — the
-    resolution of the selection's `identity` (None resolving to the full
-    available set: 'record_id', plus 'presentation_id' when the kind mints
-    one). Governs the event after-image map and the record_state table;
-    never the typed PlaybackEvent fields, and never the fold invocation."""
+    """The published identity surfaces, in contract column order — the
+    resolution of the selection's `identity` (None resolving to every
+    available surface: 'record_id', 'presentation_id' when the kind mints
+    one, and each full_identity member). Governs the event after-image map
+    and the record_state table; never the typed PlaybackEvent fields, and
+    never the fold invocation."""
 
 
 @dataclass(frozen=True)
@@ -95,9 +97,10 @@ class ResolvedSelection:
 
     Carries, per record selection: the effective ordered property tuple (full-set
     None resolved to tracked + constant, sidecar declaration order), the kind's
-    full fold-invocation property set, instance ids, and presentation-id
-    presence; per membership selection: the effective ordered field tuple, the
-    table's full element-schema field set, and owner instance ids. Built by
+    full fold-invocation property and identity sets, instance ids,
+    presentation-id presence and the published identity; per membership
+    selection: the effective ordered field tuple, the table's full
+    element-schema field set, and owner instance ids. Built by
     resolve_selection; every later "selected" means these resolved sets.
     """
 
@@ -219,7 +222,7 @@ def _resolve_named_properties(
             continue
         if sites.drop((name,), "properties", OMITTED_FROM_OUTPUT):
             continue
-        if name in _IDENTITY_SURFACE_NAMES:
+        if name in _TIER1_IDENTITY_DOMAIN:
             raise PlaybackError(
                 f"record atom {kind!r}: {name!r} is an identity surface — "
                 "declare it in identity, not properties"
@@ -348,26 +351,82 @@ def _resolve_membership_fields(
     return effective, full
 
 
-def _resolve_identity(
-    kind: str, identity: tuple[str, ...] | None, kind_has_presentation_id: bool
+def _declared_record_identity(
+    cols: "tuple[ColumnSpec, ...]",
 ) -> tuple[str, ...]:
-    """Resolve a RecordAtomSelection.identity axis (design doc § Playback rules).
+    """Every RECORD_IDENTITY_COLUMNS member the records table declares, in
+    contract order: the identity tier 1's record folds carry and its copy rank
+    reads, and the declared part of the available identity surfaces.
 
-    None resolves to the full available set: record_id alone, or record_id +
-    presentation_id when the kind mints one. A named tuple is checked for
-    shape (non-empty, duplicate-free), domain (record_id / presentation_id
-    only), spine (record_id required), and availability (presentation_id
-    published only on a minting kind), then reordered to sidecar column
+    Args:
+        cols: records__<kind> columns in sidecar order.
+
+    Returns:
+        The declared identity columns, in contract order.
+    """
+    declared = {col.name for col in cols}
+    return tuple(name for name in RECORD_IDENTITY_COLUMNS if name in declared)
+
+
+def _check_identity_available(
+    kind: str,
+    identity: tuple[str, ...],
+    kind_has_presentation_id: bool,
+    declared_identity: tuple[str, ...],
+) -> None:
+    """IdentityAvailable (doc § Business Rules): presentation_id only on a
+    minting kind; record_index / origin / origin_number only where
+    records__<kind> declares them.
+
+    Raises:
+        PlaybackError: A named surface is unavailable.
+    """
+    for surface in identity:
+        if surface == "presentation_id" and not kind_has_presentation_id:
+            raise PlaybackError(
+                f"record atom {kind!r}: the kind mints no presentation_id"
+            )
+        if surface in RECORD_IDENTITY_COLUMNS and surface not in declared_identity:
+            raise PlaybackError(
+                f"record atom {kind!r}: records__{kind} declares no {surface!r}"
+            )
+
+
+def _resolve_identity(
+    kind: str,
+    identity: tuple[str, ...] | None,
+    kind_has_presentation_id: bool,
+    declared_identity: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Resolve a RecordAtomSelection.identity axis (design doc § Validation
+    Rules).
+
+    A surface is available when the kind's records table declares it:
+    record_id always, presentation_id on a minting kind, each
+    RECORD_IDENTITY_COLUMNS member in declared_identity. None resolves to every
+    available surface. A named tuple is checked for shape (non-empty,
+    duplicate-free), domain (_TIER1_IDENTITY_DOMAIN), spine (record_id
+    required), and availability; either way the result is in contract column
     order.
+
+    Args:
+        kind: The record kind.
+        identity: The selection's identity, or None.
+        kind_has_presentation_id: The kind mints a presentation_id.
+        declared_identity: The RECORD_IDENTITY_COLUMNS members records__<kind>
+            declares, in contract order.
+
+    Returns:
+        The published identity surfaces, in contract column order.
 
     Raises:
         PlaybackError: Any of the four checks fails.
     """
     if identity is None:
         return (
-            _TIER1_IDENTITY_DOMAIN
-            if kind_has_presentation_id
-            else (_TIER1_IDENTITY_DOMAIN[0],)
+            "record_id",
+            *(("presentation_id",) if kind_has_presentation_id else ()),
+            *declared_identity,
         )
     if not identity or len(set(identity)) != len(identity):
         raise PlaybackError(
@@ -383,8 +442,9 @@ def _resolve_identity(
             f"record atom {kind!r}: identity must contain record_id — "
             "it is the event key"
         )
-    if "presentation_id" in identity and not kind_has_presentation_id:
-        raise PlaybackError(f"record atom {kind!r}: the kind mints no presentation_id")
+    _check_identity_available(
+        kind, identity, kind_has_presentation_id, declared_identity
+    )
     return tuple(surface for surface in _TIER1_IDENTITY_DOMAIN if surface in identity)
 
 
@@ -396,8 +456,12 @@ def _resolve_record_atom_selection(
     table_name = f"records__{selection.kind}"
     _check_instance_ids_non_empty(selection.record_ids, "record_ids")
     kind_has_presentation_id = has_presentation_id(sidecar, selection.kind)
+    declared_identity = _declared_record_identity(cols)
     identity = _resolve_identity(
-        selection.kind, selection.identity, kind_has_presentation_id
+        selection.kind,
+        selection.identity,
+        kind_has_presentation_id,
+        declared_identity,
     )
     properties, full_properties = _resolve_record_properties(
         sidecar, selection.kind, cols, table_name, selection.properties, notice_sink
@@ -406,6 +470,7 @@ def _resolve_record_atom_selection(
         kind=selection.kind,
         properties=properties,
         full_properties=full_properties,
+        full_identity=declared_identity,
         record_ids=selection.record_ids,
         has_presentation_id=kind_has_presentation_id,
         identity=identity,

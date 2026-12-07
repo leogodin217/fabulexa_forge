@@ -425,7 +425,13 @@ class TestProjection:
 
         updates = [e for e in events if e.op == "u"]
         assert len(updates) == 1
-        assert updates[0].after == {"record_id": "p1", "prop__name": "Alice"}
+        assert updates[0].after == {
+            "record_id": "p1",
+            "record_index": "0",
+            "origin": "listed",
+            "origin_number": None,
+            "prop__name": "Alice",
+        }
 
     def test_seq_invariant_under_properties_selection(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
@@ -480,7 +486,10 @@ class TestProjection:
             events = list(playback.events(None, None))
 
         for e in events:
-            assert e.after == {"record_id": e.record_id}
+            assert e.after == {
+                "record_id": e.record_id,
+                "join_index": str(e.join_index),
+            }
 
 
 # ---------------------------------------------------------------------------
@@ -503,7 +512,7 @@ _GUEST_COLS: list[dict[str, object]] = [
 
 
 class TestIdentityProjection:
-    def test_identity_none_default_matches_pre_sprint_after_shape(
+    def test_identity_none_publishes_every_declared_surface_in_after_map(
         self, tmp_path: Path
     ) -> None:
         rows = [("trunk", "g1", "5001", 10, True, None, 10, 0, "Alice")]
@@ -523,6 +532,9 @@ class TestIdentityProjection:
         assert events[0].after == {
             "record_id": "g1",
             "presentation_id": "5001",
+            "record_index": "0",
+            "origin": "listed",
+            "origin_number": None,
             "prop__name": "Alice",
         }
         assert events[0].presentation_id == "5001"

@@ -1,2 +1,2 @@
-[["record_id","string"],["joined_sim_time","int64"],["elem__tag","string"]]
-["w1",8,"blue"]
+[["record_id","string"],["joined_sim_time","int64"],["join_index","int64"],["elem__tag","string"]]
+["w1",8,0,"blue"]

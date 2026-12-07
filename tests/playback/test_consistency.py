@@ -1,178 +1,170 @@
-"""The consistency algebra: snapshot(T2-1) == snapshot(T1-1) OP events(T1, T2).
+"""The consistency algebra (claim 12): snapshot(T2) == snapshot(T1) ⊕ events(T1 + 1, T2 + 1).
 
-For several (T1, T2) pairs — including a pair whose boundary excludes a
-coincident-instant event pair and a pair whose boundary includes it —
-replaying events(T1, T2) in seq order over snapshot(T1-1)'s Python-side
-state ('c' insert, 'u' replace, 'd' deactivate at the event key, 'join' add,
-'leave' remove one matching row) reproduces snapshot(T2-1) exactly.
+For every (T1, T2), T1 < T2, drawn from the event instants (and the instant
+before the first, when one exists) of the golden scenario and the spanning
+fixture — records and memberships, under the every-atom selection and the
+instance-restricted one — replaying events(T1 + 1, T2 + 1) in seq order over
+snapshot(T1)'s Python-side state reproduces snapshot(T2) exactly. ⊕: 'c'
+inserts, 'u' replaces the after-image, 'd' deactivates at the event key,
+'join' adds a containment row, and 'leave' removes the one row keyed
+(record_id, join_index) — a missing key fails.
+
+The golden scenario's pairs include its coincident t=25 leave/d pair on both
+sides of a boundary. Snapshot values compare under the after-image codec:
+every column but the lifecycle ones as its VARCHAR text.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+import copy
+from itertools import combinations
 from typing import TYPE_CHECKING
 
 import pytest
 from _support.notices import discard_notice_sink
 
-from exporters.streaming._helpers import HOLDERS
-from fabulexa_forge.playback import PlaybackEvent, RecordAtom, open_playback
-from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.playback import (
+    MembershipAtom,
+    RecordAtom,
+    open_emit,
+    open_playback,
+)
 
-from ._scenario import build_full_scenario, full_selection
+from ._golden_cases import (
+    EVERY_ATOM,
+    FIXTURES,
+    INSTANCE_RESTRICTED,
+    GoldenCase,
+    GoldenFixture,
+    case_selection,
+    live_instants,
+)
 
 if TYPE_CHECKING:
-    import pyarrow
+    from pathlib import Path
 
-    from fabulexa_forge.playback.head import Playback
+    from fabulexa_forge.playback import Playback, PlaybackEvent, PlaybackSelection
 
-_RecordRow = dict[str, object]
-_MembershipRow = dict[str, object]
+_Row = dict[str, object]
+_Key = str | tuple[str, str | None]
+_State = dict[RecordAtom | MembershipAtom, dict[_Key, _Row]]
 
-_RECORD_KINDS: tuple[str, ...] = ("room", "van")
-_MEMBERSHIPS: tuple[tuple[str, str], ...] = (("room", HOLDERS), ("van", HOLDERS))
+_RECORD_LIFECYCLE = frozenset({"created_sim_time", "active", "deactivated_at"})
+_MEMBERSHIP_LIFECYCLE = frozenset({"joined_sim_time"})
 
-
-def _table_rows_by_record_id(table: "pyarrow.Table") -> dict[str, _RecordRow]:
-    """A record_state table's rows keyed by record_id."""
-    return {str(row["record_id"]): row for row in table.to_pylist()}
-
-
-def _sorted_membership_rows(table: "pyarrow.Table") -> list[_MembershipRow]:
-    """A membership_state table's rows, in a comparison-stable order."""
-    rows = table.to_pylist()
-    return sorted(rows, key=lambda row: (str(row["record_id"]), row["joined_sim_time"]))
-
-
-def _record_state_dict(
-    playback: "Playback", at_sim_time: int
-) -> dict[str, dict[str, _RecordRow]]:
-    """Every selected kind's record_state rows at T, keyed by kind then id."""
-    snapshot = playback.snapshot(at_sim_time)
-    return {
-        kind: _table_rows_by_record_id(snapshot.record_state(kind))
-        for kind in _RECORD_KINDS
-    }
-
-
-def _membership_state_dict(
-    playback: "Playback", at_sim_time: int
-) -> dict[tuple[str, str], list[_MembershipRow]]:
-    """Every selected membership table's containment rows at T, sorted."""
-    snapshot = playback.snapshot(at_sim_time)
-    return {
-        key: _sorted_membership_rows(snapshot.membership_state(*key))
-        for key in _MEMBERSHIPS
-    }
-
-
-def _apply_record_event(records: dict[str, _RecordRow], event: PlaybackEvent) -> None:
-    """Apply one 'c' / 'u' / 'd' event onto a record_id -> row dict, in place."""
-    if event.op == "c":
-        assert event.after is not None
-        row: _RecordRow = dict(event.after)
-        row["created_sim_time"] = event.event_sim_time
-        row["active"] = True
-        row["deactivated_at"] = None
-        records[event.record_id] = row
-    elif event.op == "u":
-        assert event.after is not None
-        records[event.record_id].update(event.after)
-    else:  # 'd'
-        records[event.record_id]["active"] = False
-        records[event.record_id]["deactivated_at"] = event.event_sim_time
-
-
-def _apply_membership_event(rows: list[_MembershipRow], event: PlaybackEvent) -> None:
-    """Apply one 'join' / 'leave' event: 'join' adds a row, 'leave' removes
-    one matching row (matched on record_id plus every payload field)."""
-    if event.op == "join":
-        assert event.after is not None
-        row: _MembershipRow = dict(event.after)
-        row["joined_sim_time"] = event.event_sim_time
-        rows.append(row)
-        return
-
-    assert event.after is not None
-    payload = {key: value for key, value in event.after.items() if key != "record_id"}
-    for index, row in enumerate(rows):
-        if row["record_id"] != event.record_id:
-            continue
-        if all(row[key] == value for key, value in payload.items()):
-            del rows[index]
-            break
-
-
-def _apply_events(
-    records: dict[str, dict[str, _RecordRow]],
-    memberships: dict[tuple[str, str], list[_MembershipRow]],
-    events: list[PlaybackEvent],
-) -> None:
-    """Apply a seq-ordered event window onto the algebra's Python-side state."""
-    for event in events:
-        if isinstance(event.atom, RecordAtom):
-            _apply_record_event(records.setdefault(event.atom.kind, {}), event)
-        else:
-            key = (event.atom.owner_kind, event.atom.property_name)
-            _apply_membership_event(memberships.setdefault(key, []), event)
-
-
-@pytest.mark.parametrize(
-    "t1,t2",
-    [
-        (1, 9),  # tape start through van's creation/join at t=8
-        (9, 11),  # room p1's creation/join at t=10
-        (11, 13),  # room p2's creation/join at t=12
-        (13, 16),  # room p1's status update at t=15
-        (16, 21),  # van's count update at t=20
-        (21, 25),  # boundary excludes the coincident t=25 leave/d pair
-        (21, 26),  # boundary includes the coincident t=25 leave/d pair
-    ],
+ALGEBRA_FIXTURES = tuple(
+    fixture for fixture in FIXTURES if fixture.name in ("golden_scenario", "spanning")
 )
-def test_snapshot_t2_minus_1_equals_snapshot_t1_minus_1_plus_events(
-    tmp_path: Path, t1: int, t2: int
+"""The golden scenario and the spanning fixture."""
+
+
+@pytest.fixture(scope="module")
+def emit_dirs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """Each algebra fixture's emit, written once per module."""
+    root = tmp_path_factory.mktemp("algebra")
+    return {
+        fixture.name: fixture.build(root / fixture.name) for fixture in ALGEBRA_FIXTURES
+    }
+
+
+def _codec_row(row: _Row, lifecycle: frozenset[str]) -> _Row:
+    """A snapshot row under the after-image codec: lifecycle columns raw,
+    every other value its VARCHAR text or None."""
+    return {
+        name: value if name in lifecycle or value is None else str(value)
+        for name, value in row.items()
+    }
+
+
+def _keyed(rows: list[_Row], key: str | tuple[str, str]) -> dict[_Key, _Row]:
+    """Rows keyed by one column or a pair of columns; a key repeats -> fail."""
+    keyed: dict[_Key, _Row] = {}
+    for row in rows:
+        row_key: _Key = (
+            str(row[key])
+            if isinstance(key, str)
+            else (str(row[key[0]]), str(row[key[1]]))
+        )
+        assert row_key not in keyed, f"key {row_key!r} repeats"
+        keyed[row_key] = row
+    return keyed
+
+
+def snapshot_state(
+    playback: Playback, selection: PlaybackSelection, at_sim_time: int
+) -> _State:
+    """Every selected atom's snapshot(T) rows, codec'd and keyed: records by
+    record_id, containment rows by (record_id, join_index)."""
+    snapshot = playback.snapshot(at_sim_time)
+    state: _State = {}
+    for record in selection.records:
+        rows = snapshot.record_state(record.kind).to_pylist()
+        state[RecordAtom(kind=record.kind)] = _keyed(
+            [_codec_row(row, _RECORD_LIFECYCLE) for row in rows], "record_id"
+        )
+    for membership in selection.memberships:
+        atom = MembershipAtom(
+            owner_kind=membership.owner_kind,
+            property_name=membership.property_name,
+        )
+        rows = snapshot.membership_state(
+            membership.owner_kind, membership.property_name
+        ).to_pylist()
+        state[atom] = _keyed(
+            [_codec_row(row, _MEMBERSHIP_LIFECYCLE) for row in rows],
+            ("record_id", "join_index"),
+        )
+    return state
+
+
+def apply_event(state: _State, event: PlaybackEvent) -> None:
+    """⊕ one event onto the state, in place."""
+    rows = state[event.atom]
+    after = event.after
+    if event.op == "c":
+        assert after is not None
+        rows[event.record_id] = {
+            **after,
+            "created_sim_time": event.event_sim_time,
+            "active": True,
+            "deactivated_at": None,
+        }
+    elif event.op == "u":
+        assert after is not None
+        rows[event.record_id].update(after)
+    elif event.op == "d":
+        rows[event.record_id].update(active=False, deactivated_at=event.event_sim_time)
+    elif event.op == "join":
+        assert after is not None
+        rows[(event.record_id, after["join_index"])] = {
+            **after,
+            "joined_sim_time": event.event_sim_time,
+        }
+    else:  # 'leave'
+        assert after is not None
+        del rows[(event.record_id, after["join_index"])]
+
+
+def _points(instants: tuple[int, ...]) -> tuple[int, ...]:
+    """The event instants, preceded by the instant before the first when it
+    is a valid sim time."""
+    return (instants[0] - 1, *instants) if instants[0] > 0 else instants
+
+
+@pytest.mark.parametrize("selection_name", [EVERY_ATOM, INSTANCE_RESTRICTED])
+@pytest.mark.parametrize("fixture", ALGEBRA_FIXTURES, ids=lambda f: f.name)
+def test_algebra_holds_for_every_instant_pair(
+    emit_dirs: dict[str, Path], fixture: GoldenFixture, selection_name: str
 ) -> None:
-    emit_dir = build_full_scenario(tmp_path)
+    """snapshot(T2) == snapshot(T1) ⊕ events(T1 + 1, T2 + 1) for every pair."""
+    emit_dir = emit_dirs[fixture.name]
+    points = _points(live_instants(emit_dir, fixture))
     with open_emit(emit_dir) as emit:
-        playback = open_playback(emit, full_selection(), None, discard_notice_sink)
-
-        records = _record_state_dict(playback, t1 - 1)
-        memberships = _membership_state_dict(playback, t1 - 1)
-        events = list(playback.events(t1, t2))
-        _apply_events(records, memberships, events)
-
-        expected_records = _record_state_dict(playback, t2 - 1)
-        expected_memberships = _membership_state_dict(playback, t2 - 1)
-
-    for kind in _RECORD_KINDS:
-        assert records[kind] == expected_records[kind]
-    for key in _MEMBERSHIPS:
-        got = sorted(
-            memberships[key],
-            key=lambda row: (str(row["record_id"]), row["joined_sim_time"]),
-        )
-        assert got == expected_memberships[key]
-
-
-def test_algebra_over_the_whole_tape(tmp_path: Path) -> None:
-    """T1=1, T2 past the tape's end: the same identity over the full span."""
-    emit_dir = build_full_scenario(tmp_path)
-    with open_emit(emit_dir) as emit:
-        playback = open_playback(emit, full_selection(), None, discard_notice_sink)
-
-        records = _record_state_dict(playback, 0)
-        memberships = _membership_state_dict(playback, 0)
-        events = list(playback.events(1, None))
-        _apply_events(records, memberships, events)
-
-        expected_records = _record_state_dict(playback, 1_000)
-        expected_memberships = _membership_state_dict(playback, 1_000)
-
-    for kind in _RECORD_KINDS:
-        assert records[kind] == expected_records[kind]
-    for key in _MEMBERSHIPS:
-        got = sorted(
-            memberships[key],
-            key=lambda row: (str(row["record_id"]), row["joined_sim_time"]),
-        )
-        assert got == expected_memberships[key]
+        selection = case_selection(GoldenCase(fixture, selection_name), emit.sidecar)
+        playback = open_playback(emit, selection, None, discard_notice_sink)
+        states = {at: snapshot_state(playback, selection, at) for at in points}
+        for t1, t2 in combinations(points, 2):
+            replayed = copy.deepcopy(states[t1])
+            for event in playback.events(t1 + 1, t2 + 1):
+                apply_event(replayed, event)
+            assert replayed == states[t2], f"T1={t1}, T2={t2}"
