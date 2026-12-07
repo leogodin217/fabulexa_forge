@@ -1,8 +1,8 @@
 """Tests for playback/stream_render.py: resolve_stream_render, StreamRender.
 
 Materialized against the shared `_scenario.build_full_scenario` emit (two
-kind-shaped streams over patient/widget, two membership-shaped streams over
-patient.capacity__holders / widget.capacity__holders). Covers byte parity
+kind-shaped streams over room/van, two membership-shaped streams over
+room.capacity__holders / van.capacity__holders). Covers byte parity
 against the still-shipped `stream_export` + `write_jsonl_stream` / `write_debezium_stream` path (the
 oracle for every op the shipped formats emit today — 'r' is new this sprint
 and has no shipped oracle, so it is exercised in `test_jsonl.py` /
@@ -73,26 +73,26 @@ def _debezium_config(
 
 
 def _state_config() -> StreamConfig:
-    """Two kind-shaped streams (patient, widget) with a debezium block —
+    """Two kind-shaped streams (room, van) with a debezium block —
     ignored under fmt='jsonl', read under fmt='debezium'."""
     return StreamConfig(
         content="state-changes",
         streams=[
-            kind_stream("patients", "patient", ["status"]),
-            kind_stream("widgets", "widget", ["count"]),
+            kind_stream("patients", "room", ["status"]),
+            kind_stream("widgets", "van", ["count"]),
         ],
         debezium=_debezium_config(),
     )
 
 
 def _membership_config() -> StreamConfig:
-    """Two membership-shaped streams (patient and widget
+    """Two membership-shaped streams (room and van
     capacity__holders) with a debezium block."""
     return StreamConfig(
         content="membership-events",
         streams=[
-            membership_stream("team_events", "patient", "capacity__holders", []),
-            membership_stream("tag_events", "widget", "capacity__holders", []),
+            membership_stream("team_events", "room", "capacity__holders", []),
+            membership_stream("tag_events", "van", "capacity__holders", []),
         ],
         debezium=_debezium_config(),
     )
@@ -291,7 +291,7 @@ class TestValueSchemaFor:
         emit_dir = build_full_scenario(tmp_path)
         config = StreamConfig(
             content="state-changes",
-            streams=[kind_stream("patients", "patient", ["status"])],
+            streams=[kind_stream("patients", "room", ["status"])],
             debezium=_debezium_config(table_identity="topic"),
         )
         anchor = make_anchor()
@@ -310,15 +310,15 @@ class TestValueSchemaFor:
     def test_overlapping_streams_sharing_leaf_embed_distinct_schemas_fix1(
         self, tmp_path: "Path"
     ) -> None:
-        """Two streams over the flat 'widget' kind share the route_table
-        leaf 'widget' under source_table identity; each embeds its own
+        """Two streams over the flat 'van' kind share the route_table
+        leaf 'van' under source_table identity; each embeds its own
         stream's schema rather than the first-declared stream's."""
         emit_dir = build_full_scenario(tmp_path)
         config = StreamConfig(
             content="state-changes",
             streams=[
-                kind_stream("by_label", "widget", ["label"]),
-                kind_stream("by_count", "widget", ["count"]),
+                kind_stream("by_label", "van", ["label"]),
+                kind_stream("by_count", "van", ["count"]),
             ],
             debezium=_debezium_config(),
         )
@@ -331,7 +331,7 @@ class TestValueSchemaFor:
             events = [e for e in head.events(None, None) if e.op == "c"]
         by_topic = {e.topic: e for e in events}
         assert set(by_topic) == {"by_label", "by_count"}
-        assert all(e.route_table == "widget" for e in by_topic.values())
+        assert all(e.route_table == "van" for e in by_topic.values())
 
         schema_label = render.value_schema_for(by_topic["by_label"])
         schema_count = render.value_schema_for(by_topic["by_count"])
@@ -359,7 +359,7 @@ class TestValueSchemaFor:
         emit_dir = build_full_scenario(tmp_path)
         config = StreamConfig(
             content="state-changes",
-            streams=[kind_stream("patients", "patient", ["status"])],
+            streams=[kind_stream("patients", "room", ["status"])],
             debezium=_debezium_config(schemas_enable=False),
         )
         anchor = make_anchor()
@@ -383,8 +383,8 @@ class TestValueSchemas:
         config = StreamConfig(
             content="state-changes",
             streams=[
-                kind_stream("patients", "patient", ["status"]),
-                kind_stream("widgets", "widget", ["label"]),
+                kind_stream("patients", "room", ["status"]),
+                kind_stream("widgets", "van", ["label"]),
             ],
             debezium=_debezium_config(table_identity="topic"),
         )
@@ -404,8 +404,8 @@ class TestValueSchemas:
         config = StreamConfig(
             content="state-changes",
             streams=[
-                kind_stream("by_label", "widget", ["label"]),
-                kind_stream("by_count", "widget", ["count"]),
+                kind_stream("by_label", "van", ["label"]),
+                kind_stream("by_count", "van", ["count"]),
             ],
             debezium=_debezium_config(),
         )
@@ -414,8 +414,8 @@ class TestValueSchemas:
                 emit, config, "debezium", make_anchor(), discard_notice_sink
             )
         schemas = render.value_schemas()
-        assert list(schemas) == [("by_label", "widget"), ("by_count", "widget")]
-        assert schemas[("by_label", "widget")] != schemas[("by_count", "widget")]
+        assert list(schemas) == [("by_label", "van"), ("by_count", "van")]
+        assert schemas[("by_label", "van")] != schemas[("by_count", "van")]
 
     def test_membership_content_enumerates_one_key_per_stream(
         self, tmp_path: "Path"
@@ -424,10 +424,8 @@ class TestValueSchemas:
         config = StreamConfig(
             content="membership-events",
             streams=[
-                membership_stream(
-                    "team_events", "patient", "capacity__holders", ["role"]
-                ),
-                membership_stream("tag_events", "widget", "capacity__holders", ["tag"]),
+                membership_stream("team_events", "room", "capacity__holders", ["role"]),
+                membership_stream("tag_events", "van", "capacity__holders", ["tag"]),
             ],
             debezium=_debezium_config(),
         )
@@ -486,7 +484,7 @@ class TestValueSchemas:
         emit_dir = build_full_scenario(tmp_path)
         config = StreamConfig(
             content="state-changes",
-            streams=[kind_stream("patients", "patient", ["status"])],
+            streams=[kind_stream("patients", "room", ["status"])],
             debezium=_debezium_config(schemas_enable=False),
         )
         with open_emit(emit_dir) as emit:
@@ -506,7 +504,7 @@ class TestResolveTimeGates:
         emit_dir = build_full_scenario(tmp_path)
         config = StreamConfig(
             content="state-changes",
-            streams=[kind_stream("patients", "patient", [])],
+            streams=[kind_stream("patients", "room", [])],
             debezium=_debezium_config(),
         )
         with open_emit(emit_dir) as emit:
@@ -519,7 +517,7 @@ class TestResolveTimeGates:
         emit_dir = build_full_scenario(tmp_path)
         config = StreamConfig(
             content="state-changes",
-            streams=[kind_stream("patients", "patient", [])],
+            streams=[kind_stream("patients", "room", [])],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError, match="debezium"):

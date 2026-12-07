@@ -1,17 +1,17 @@
 """The shared full-scenario data-bearing emit for tier-1 snapshot/seek tests.
 
-Two record kinds (patient, widget) +
-two membership tables (patient's and widget's `capacity__holders`, the
-format-15 names of the old author collections `patient.team` and
-`widget.tags`; `_data_fixtures` lists the mapping rules), spanning a cross-family tape with a coincident-instant boundary (p1's
-membership 'leave' and record 'd' both at t=25):
+Two record kinds (room, van), each a unit-capacity owner whose
+`capacity__holders` membership table is its holders: a room's holders are
+its occupants, a van's its loads. The tape crosses families with a
+coincident-instant boundary (p1's membership 'leave' and record 'd' both at
+t=25):
 
-  patient p1: c@10, status u@15, d@25.
-  patient p2: c@12.
-  widget  w1: c@8, count u@20.
-  patient holders (was team): p1 join@10 leave@25 (role=lead);
-                              p2 join@12 (role=member, no leave).
-  widget holders (was tags):  w1 join@8 (tag=blue, no leave).
+  room p1: c@10, status u@15, d@25.
+  room p2: c@12.
+  van  w1: c@8, count u@20.
+  room holders (occupants): p1 join@10 leave@25 (role=lead);
+                            p2 join@12 (role=member, no leave).
+  van holders (loads):      w1 join@8 (tag=blue, no leave).
   Each record's capacity block (the holders' owner is a unit-capacity type)
   has its creation seeds; nothing changes it after creation.
 
@@ -52,7 +52,7 @@ _LIFECYCLE_COLS: list[dict[str, object]] = [
     identity_column("record_index", "BIGINT"),
 ]
 
-PATIENT_COLS: list[dict[str, object]] = [
+ROOM_COLS: list[dict[str, object]] = [
     *_LIFECYCLE_COLS,
     prop_column(
         "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
@@ -62,7 +62,7 @@ PATIENT_COLS: list[dict[str, object]] = [
     ),
 ]
 
-WIDGET_COLS: list[dict[str, object]] = [
+VAN_COLS: list[dict[str, object]] = [
     *_LIFECYCLE_COLS,
     prop_column(
         "prop__label", "VARCHAR", history_tracked=False, temporal_class="constant"
@@ -72,7 +72,7 @@ WIDGET_COLS: list[dict[str, object]] = [
     ),
 ]
 
-TEAM_COLS: list[dict[str, object]] = [
+ROOM_HOLDERS_COLS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
     {"name": "joined_sim_time", "type": "BIGINT"},
@@ -80,7 +80,7 @@ TEAM_COLS: list[dict[str, object]] = [
     {"name": "elem__role", "type": "VARCHAR"},
 ]
 
-TAGS_COLS: list[dict[str, object]] = [
+VAN_HOLDERS_COLS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
     {"name": "joined_sim_time", "type": "BIGINT"},
@@ -108,33 +108,33 @@ def make_anchor() -> EffectiveAnchor:
 
 
 def build_full_scenario(tmp_path: "Path") -> "Path":
-    """Build the module-docstring scenario: two kinds, two membership tables."""
-    patient_rows = [
+    """Build the module-docstring scenario: two kinds, two holders tables."""
+    room_rows = [
         ("trunk", "p1", 10, False, 25, 25, 0, "Alice", "checked-in"),
         ("trunk", "p2", 12, True, None, 12, 1, "Bob", "waiting"),
     ]
-    widget_rows = [
+    van_rows = [
         ("trunk", "w1", 8, True, None, 20, 0, "Gadget", "2"),
     ]
-    team_rows = [
+    room_holder_rows = [
         ("trunk", "p1", 10, 25, "lead"),
         ("trunk", "p2", 12, None, "member"),
     ]
-    tags_rows = [
+    van_holder_rows = [
         ("trunk", "w1", 8, None, "blue"),
     ]
     history_rows = [
-        ("trunk", "patient", "p1", "status", 10, "waiting"),
-        ("trunk", "patient", "p1", "status", 15, "checked-in"),
-        ("trunk", "patient", "p2", "status", 12, "waiting"),
-        ("trunk", "widget", "w1", "count", 8, "1"),
-        ("trunk", "widget", "w1", "count", 20, "2"),
+        ("trunk", "room", "p1", "status", 10, "waiting"),
+        ("trunk", "room", "p1", "status", 15, "checked-in"),
+        ("trunk", "room", "p2", "status", 12, "waiting"),
+        ("trunk", "van", "w1", "count", 8, "1"),
+        ("trunk", "van", "w1", "count", 20, "2"),
         *(
             ("trunk", kind, record_id, prop, created, value)
             for kind, record_id, created in (
-                ("patient", "p1", 10),
-                ("patient", "p2", 12),
-                ("widget", "w1", 8),
+                ("room", "p1", 10),
+                ("room", "p2", 12),
+                ("van", "w1", 8),
             )
             for prop, value in _CAPACITY_SEEDS
         ),
@@ -142,12 +142,12 @@ def build_full_scenario(tmp_path: "Path") -> "Path":
     return build_data_emit(
         tmp_path,
         records=[
-            RecordSpec("patient", PATIENT_COLS, patient_rows),
-            RecordSpec("widget", WIDGET_COLS, widget_rows),
+            RecordSpec("room", ROOM_COLS, room_rows),
+            RecordSpec("van", VAN_COLS, van_rows),
         ],
         memberships=[
-            MembershipSpec("patient", "team", TEAM_COLS, team_rows),
-            MembershipSpec("widget", "tags", TAGS_COLS, tags_rows),
+            MembershipSpec("room", HOLDERS, ROOM_HOLDERS_COLS, room_holder_rows),
+            MembershipSpec("van", HOLDERS, VAN_HOLDERS_COLS, van_holder_rows),
         ],
         history_rows=history_rows,
     )
@@ -157,18 +157,18 @@ def full_selection() -> PlaybackSelection:
     """Select every atom of the full scenario, full properties/fields."""
     return PlaybackSelection(
         records=(
-            RecordAtomSelection(kind="patient", properties=None, record_ids=None),
-            RecordAtomSelection(kind="widget", properties=None, record_ids=None),
+            RecordAtomSelection(kind="room", properties=None, record_ids=None),
+            RecordAtomSelection(kind="van", properties=None, record_ids=None),
         ),
         memberships=(
             MembershipAtomSelection(
-                owner_kind="patient",
+                owner_kind="room",
                 property_name=HOLDERS,
                 fields=None,
                 owner_record_ids=None,
             ),
             MembershipAtomSelection(
-                owner_kind="widget",
+                owner_kind="van",
                 property_name=HOLDERS,
                 fields=None,
                 owner_record_ids=None,

@@ -35,6 +35,7 @@ from exporters.streaming._golden_scenarios import (
     build_golden_emit,
     scenario_config,
 )
+from exporters.streaming._helpers import HOLDERS
 from fabulexa_forge.anchor import render_ts, resolve_effective_anchor
 from fabulexa_forge.config.models import StreamConfig
 from fabulexa_forge.exporters.streaming.engine import (
@@ -368,14 +369,14 @@ class TestMembershipEventsSnapshotIsEmpty:
             memberships=[
                 MembershipSpec(
                     "crew",
-                    "team",
+                    HOLDERS,
                     self._TEAM_COLS,
                     [("trunk", "c1", 10, None), ("trunk", "c2", 20, 30)],
                 )
             ],
         )
         config = membership_events_config(
-            [membership_stream("team_feed", "crew", "capacity__holders", [])]
+            [membership_stream("team_feed", "crew", HOLDERS, [])]
         )
         with open_emit(emit_dir) as emit:
             head = open_stream_playback(emit, config, None, discard_notice_sink)
@@ -391,14 +392,14 @@ class TestMembershipEventsSnapshotIsEmpty:
             memberships=[
                 MembershipSpec(
                     "crew",
-                    "team",
+                    HOLDERS,
                     self._TEAM_COLS,
                     [("trunk", "c1", 10, None), ("trunk", "c2", 20, 30)],
                 )
             ],
         )
         config = membership_events_config(
-            [membership_stream("team_feed", "crew", "capacity__holders", [])]
+            [membership_stream("team_feed", "crew", HOLDERS, [])]
         )
         with open_emit(emit_dir) as emit:
             head = open_stream_playback(emit, config, None, discard_notice_sink)

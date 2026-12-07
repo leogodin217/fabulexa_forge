@@ -182,7 +182,8 @@ def test_unknown_names_name_sorted_unknowns_and_declared_order(
     message = str(exc_info.value)
     assert "also_nope, nope" in message
     assert "gadget, shipment, widget, widget_parts, widget_versions" in message
-    assert sink.notices == []
+    assert [n.code for n in sink.notices] == ["slice-only-column-omitted"] * 2
+    assert all("prop__capacity__retiring" in n.message for n in sink.notices)
 
 
 # ---------------------------------------------------------------------------

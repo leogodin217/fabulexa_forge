@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from _support.sidecar_builder import identity_column, prop_column
 
+from exporters.streaming._helpers import HOLDERS
 from fabulexa_forge.anchor import EffectiveAnchor, render_ts
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.playback import (
@@ -92,8 +93,8 @@ def _build_full_scenario(tmp_path: Path) -> Path:
     """Two record kinds + two membership tables, spanning a cross-family tape.
 
     patient: p1 c@10 u@15 d@25; p2 c@12. widget: w1 c@8 u@20.
-    membership__patient__team: p1 join@10 leave@25; p2 join@12.
-    membership__widget__tags: w1 join@8.
+    membership__patient__capacity__holders: p1 join@10 leave@25; p2 join@12.
+    membership__widget__capacity__holders: w1 join@8.
     """
     patient_rows = [
         ("trunk", "p1", 10, False, 25, 25, 0, "Alice", "checked-in"),
@@ -123,8 +124,8 @@ def _build_full_scenario(tmp_path: Path) -> Path:
             RecordSpec("widget", _WIDGET_COLS, widget_rows),
         ],
         memberships=[
-            MembershipSpec("patient", "team", _TEAM_COLS, team_rows),
-            MembershipSpec("widget", "tags", _TAGS_COLS, tags_rows),
+            MembershipSpec("patient", HOLDERS, _TEAM_COLS, team_rows),
+            MembershipSpec("widget", HOLDERS, _TAGS_COLS, tags_rows),
         ],
         history_rows=history_rows,
     )
@@ -134,12 +135,22 @@ def _full_selection() -> PlaybackSelection:
     """Select every atom of the full scenario, full properties/fields."""
     return PlaybackSelection(
         records=(
-            RecordAtomSelection("patient", None, None),
-            RecordAtomSelection("widget", None, None),
+            RecordAtomSelection(kind="patient", properties=None, record_ids=None),
+            RecordAtomSelection(kind="widget", properties=None, record_ids=None),
         ),
         memberships=(
-            MembershipAtomSelection("patient", "team", None, None),
-            MembershipAtomSelection("widget", "tags", None, None),
+            MembershipAtomSelection(
+                owner_kind="patient",
+                property_name=HOLDERS,
+                fields=None,
+                owner_record_ids=None,
+            ),
+            MembershipAtomSelection(
+                owner_kind="widget",
+                property_name=HOLDERS,
+                fields=None,
+                owner_record_ids=None,
+            ),
         ),
     )
 
@@ -222,8 +233,8 @@ class TestCanonicalOrder:
         )
         selection = PlaybackSelection(
             records=(
-                RecordAtomSelection("alpha", None, None),
-                RecordAtomSelection("beta", None, None),
+                RecordAtomSelection(kind="alpha", properties=None, record_ids=None),
+                RecordAtomSelection(kind="beta", properties=None, record_ids=None),
             ),
             memberships=(),
         )
@@ -269,11 +280,18 @@ class TestSeq:
         emit_dir = build_data_emit(
             tmp_path,
             records=[RecordSpec("patient", _PATIENT_COLS[:-1], [])],
-            memberships=[MembershipSpec("patient", "team", _TEAM_COLS, team_rows)],
+            memberships=[MembershipSpec("patient", HOLDERS, _TEAM_COLS, team_rows)],
         )
         selection = PlaybackSelection(
             records=(),
-            memberships=(MembershipAtomSelection("patient", "team", None, None),),
+            memberships=(
+                MembershipAtomSelection(
+                    owner_kind="patient",
+                    property_name=HOLDERS,
+                    fields=None,
+                    owner_record_ids=None,
+                ),
+            ),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
@@ -298,7 +316,11 @@ class TestProjection:
     ) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("patient", ("name",), None),),
+            records=(
+                RecordAtomSelection(
+                    kind="patient", properties=("name",), record_ids=None
+                ),
+            ),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
@@ -317,12 +339,22 @@ class TestProjection:
 
         narrow = PlaybackSelection(
             records=(
-                RecordAtomSelection("patient", (), None),
-                RecordAtomSelection("widget", (), None),
+                RecordAtomSelection(kind="patient", properties=(), record_ids=None),
+                RecordAtomSelection(kind="widget", properties=(), record_ids=None),
             ),
             memberships=(
-                MembershipAtomSelection("patient", "team", (), None),
-                MembershipAtomSelection("widget", "tags", (), None),
+                MembershipAtomSelection(
+                    owner_kind="patient",
+                    property_name=HOLDERS,
+                    fields=(),
+                    owner_record_ids=None,
+                ),
+                MembershipAtomSelection(
+                    owner_kind="widget",
+                    property_name=HOLDERS,
+                    fields=(),
+                    owner_record_ids=None,
+                ),
             ),
         )
         with open_emit(emit_dir) as emit:
@@ -338,7 +370,14 @@ class TestProjection:
         emit_dir = _build_full_scenario(tmp_path)
         selection = PlaybackSelection(
             records=(),
-            memberships=(MembershipAtomSelection("patient", "team", (), None),),
+            memberships=(
+                MembershipAtomSelection(
+                    owner_kind="patient",
+                    property_name=HOLDERS,
+                    fields=(),
+                    owner_record_ids=None,
+                ),
+            ),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
@@ -376,7 +415,10 @@ class TestIdentityProjection:
             tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
         )
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("guest", None, None),), memberships=()
+            records=(
+                RecordAtomSelection(kind="guest", properties=None, record_ids=None),
+            ),
+            memberships=(),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
@@ -397,7 +439,14 @@ class TestIdentityProjection:
             tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
         )
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("guest", None, None, ("record_id",)),),
+            records=(
+                RecordAtomSelection(
+                    kind="guest",
+                    properties=None,
+                    record_ids=None,
+                    identity=("record_id",),
+                ),
+            ),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
@@ -413,14 +462,24 @@ class TestIdentityProjection:
             tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
         )
         full = PlaybackSelection(
-            records=(RecordAtomSelection("guest", None, None),), memberships=()
+            records=(
+                RecordAtomSelection(kind="guest", properties=None, record_ids=None),
+            ),
+            memberships=(),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full, None)
             full_events = list(playback.events(None, None))
 
         narrow = PlaybackSelection(
-            records=(RecordAtomSelection("guest", None, None, ("record_id",)),),
+            records=(
+                RecordAtomSelection(
+                    kind="guest",
+                    properties=None,
+                    record_ids=None,
+                    identity=("record_id",),
+                ),
+            ),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
@@ -449,7 +508,11 @@ class TestPopulationRestriction:
         ]
 
         restricted = PlaybackSelection(
-            records=(RecordAtomSelection("patient", None, frozenset({"p1"})),),
+            records=(
+                RecordAtomSelection(
+                    kind="patient", properties=None, record_ids=frozenset({"p1"})
+                ),
+            ),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
@@ -614,7 +677,11 @@ class TestCorruptedTapes:
         emit_dir = _build_full_scenario(tmp_path)
         selection = PlaybackSelection(
             records=(
-                RecordAtomSelection("patient", None, frozenset({"deleted-pin-id"})),
+                RecordAtomSelection(
+                    kind="patient",
+                    properties=None,
+                    record_ids=frozenset({"deleted-pin-id"}),
+                ),
             ),
             memberships=(),
         )
@@ -633,7 +700,10 @@ class TestCorruptedTapes:
             tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
         )
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("guest", None, None),), memberships=()
+            records=(
+                RecordAtomSelection(kind="guest", properties=None, record_ids=None),
+            ),
+            memberships=(),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)

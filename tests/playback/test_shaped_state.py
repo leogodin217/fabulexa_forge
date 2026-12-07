@@ -24,6 +24,7 @@ from fabulexa_forge.reader.emit import open_emit
 
 from ._shaped_fixtures import (
     FORK_PATH,
+    HOLDERS,
     build_fk_hop_test_emit,
     build_state_test_emit,
     fk_hop_shape_config,
@@ -250,7 +251,7 @@ def test_state_event_log_is_the_full_exports_exact_leading_prefix_id_included(
     tmp_path: "Path",
 ) -> None:
     """A shape whose `events` block mixes a records source (widget) and a
-    membership source (widget.parts): the horizon relation at an interior T
+    membership source (widget.capacity__holders): the horizon relation at an interior T
     is exactly the full export's leading prefix — same row count as the
     full export's rows through T, every surviving row identical to its
     full-export counterpart on every column including `id` (row-for-row,
@@ -280,13 +281,15 @@ def test_state_event_log_is_the_full_exports_exact_leading_prefix_id_included(
     # Fixture guard: membership events genuinely straddle T — else the
     # membership half of the claim is untested.
     assert any(
-        r["item_type"] == "widget.parts" and r["event"] == "create" for r in stated_rows
+        r["item_type"] == f"widget.{HOLDERS}" and r["event"] == "create"
+        for r in stated_rows
     )
     assert any(
-        r["item_type"] == "widget.parts" and r["event"] == "destroy" for r in full_rows
+        r["item_type"] == f"widget.{HOLDERS}" and r["event"] == "destroy"
+        for r in full_rows
     )
     assert not any(
-        r["item_type"] == "widget.parts" and r["event"] == "destroy"
+        r["item_type"] == f"widget.{HOLDERS}" and r["event"] == "destroy"
         for r in stated_rows
     )
     assert 0 < len(stated_rows) < len(full_rows)
@@ -412,12 +415,12 @@ def test_fk_hop_outside_declared_sources_resolves_truncated(tmp_path: "Path") ->
     emit_dir = build_fk_hop_test_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, fk_hop_shape_config())
-        # Physically ref_index__target_id=2 (target "t2", created_sim_time=50).
+        # Physically ref_index__target_id=1 (target "t2", created_sim_time=50).
         before = _tables_by_name(head.state(0))["fact_referrer"]
         after = _tables_by_name(head.state(100))["fact_referrer"]
     # t2 does not exist yet at T=0 in the truncated world — no physical leak.
     assert before.table.column("target_index").to_pylist() == [None]
-    assert after.table.column("target_index").to_pylist() == [2]
+    assert after.table.column("target_index").to_pylist() == [1]
 
 
 # ---------------------------------------------------------------------------

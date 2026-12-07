@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from exporters.streaming._helpers import HOLDERS
 from fabulexa_forge.playback import PlaybackEvent, RecordAtom, open_playback
 from fabulexa_forge.reader.emit import open_emit
 
@@ -27,8 +28,8 @@ if TYPE_CHECKING:
 _RecordRow = dict[str, object]
 _MembershipRow = dict[str, object]
 
-_RECORD_KINDS: tuple[str, ...] = ("patient", "widget")
-_MEMBERSHIPS: tuple[tuple[str, str], ...] = (("patient", "team"), ("widget", "tags"))
+_RECORD_KINDS: tuple[str, ...] = ("room", "van")
+_MEMBERSHIPS: tuple[tuple[str, str], ...] = (("room", HOLDERS), ("van", HOLDERS))
 
 
 def _table_rows_by_record_id(table: "pyarrow.Table") -> dict[str, _RecordRow]:
@@ -118,11 +119,11 @@ def _apply_events(
 @pytest.mark.parametrize(
     "t1,t2",
     [
-        (1, 9),  # tape start through widget's creation/join at t=8
-        (9, 11),  # patient p1's creation/join at t=10
-        (11, 13),  # patient p2's creation/join at t=12
-        (13, 16),  # patient p1's status update at t=15
-        (16, 21),  # widget's count update at t=20
+        (1, 9),  # tape start through van's creation/join at t=8
+        (9, 11),  # room p1's creation/join at t=10
+        (11, 13),  # room p2's creation/join at t=12
+        (13, 16),  # room p1's status update at t=15
+        (16, 21),  # van's count update at t=20
         (21, 25),  # boundary excludes the coincident t=25 leave/d pair
         (21, 26),  # boundary includes the coincident t=25 leave/d pair
     ],

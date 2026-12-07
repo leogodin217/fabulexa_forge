@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.spanning import write_spanning
+from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.selection import resolve_selection
@@ -22,8 +24,9 @@ from fabulexa_forge.playback.types import (
     PlaybackSelection,
     RecordAtomSelection,
 )
+from fabulexa_forge.reader.emit import open_emit
 
-from ._fixtures import build_fixture_sidecar
+from ._fixtures import HOLDERS, build_fixture_sidecar
 
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
@@ -50,7 +53,7 @@ def _record(
 
 def _membership(
     owner_kind: str = "patient",
-    property_name: str = "team",
+    property_name: str = HOLDERS,
     fields: tuple[str, ...] | None = (),
     owner_record_ids: frozenset[str] | None = None,
 ) -> MembershipAtomSelection:
@@ -169,7 +172,9 @@ def test_membership_fields_resolvable_positive(sidecar: "Sidecar") -> None:
 
 
 def test_membership_fields_resolvable_unknown_field(sidecar: "Sidecar") -> None:
-    with pytest.raises(PlaybackError, match="'patient'.'team' has no field 'ghost'"):
+    with pytest.raises(
+        PlaybackError, match=f"'patient'.'{HOLDERS}' has no field 'ghost'"
+    ):
         resolve_selection(
             sidecar,
             PlaybackSelection(
@@ -431,8 +436,79 @@ def test_properties_none_resolves_full_selectable_set_in_declaration_order(
             records=(_record("patient", properties=None),), memberships=()
         ),
     )
-    assert resolved.records[0].properties == ("name", "status")
+    assert resolved.records[0].properties == (
+        "capacity__units",
+        "capacity__allocated",
+        "capacity__queue",
+        "name",
+        "status",
+    )
     assert "notes" not in resolved.records[0].properties
+
+
+def _non_slice_only_properties(sidecar: "Sidecar", kind: str) -> tuple[str, ...]:
+    """Every property of `kind` whose sidecar temporal class is not
+    slice_only, prefix stripped, in sidecar column order."""
+    return tuple(
+        col.name[len("prop__") :]
+        for col in sidecar.columns(f"records__{kind}")
+        if col.name.startswith("prop__") and col.temporal_class != "slice_only"
+    )
+
+
+def _resolve_full_properties(
+    emit_dir: Path, kinds: tuple[str, ...]
+) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """Per kind: (the properties=None resolution, the sidecar's non-slice_only
+    properties), over the emit at `emit_dir`."""
+    with open_emit(emit_dir) as emit:
+        sidecar = emit.sidecar
+    resolved = resolve_selection(
+        sidecar,
+        PlaybackSelection(
+            records=tuple(
+                RecordAtomSelection(kind=kind, properties=None, record_ids=None)
+                for kind in kinds
+            ),
+            memberships=(),
+        ),
+    )
+    return {
+        record.kind: (record.properties, _non_slice_only_properties(sidecar, kind))
+        for record, kind in zip(resolved.records, kinds, strict=True)
+    }
+
+
+def test_properties_none_keeps_engine_written_properties_on_spanning_fixture(
+    tmp_path: Path,
+) -> None:
+    """properties=None resolves to every non-slice_only property, engine-written
+    ones included: courier's capacity block and the lifecycle kinds'
+    state/run, never entered__<L> or capacity__retiring (slice_only)."""
+    write_spanning(tmp_path, None)
+    by_kind = _resolve_full_properties(tmp_path, ("courier", "customer", "order"))
+    for resolved, expected in by_kind.values():
+        assert resolved == expected
+    courier = by_kind["courier"][0]
+    assert {"capacity__units", "capacity__allocated", "capacity__queue"} <= set(courier)
+    assert "capacity__retiring" not in courier
+    for kind, lifecycle in (("customer", "loyalty"), ("order", "fulfilment")):
+        properties = by_kind[kind][0]
+        assert {f"state__{lifecycle}", f"run__{lifecycle}"} <= set(properties)
+        assert f"entered__{lifecycle}" not in properties
+
+
+def test_properties_none_omits_slice_only_capacity_allocated_on_bed_world(
+    tmp_path: Path,
+) -> None:
+    """On the bed world capacity__allocated is slice_only, so properties=None
+    omits it while keeping the block's tracked columns."""
+    build_recipe_emit(tmp_path)
+    by_kind = _resolve_full_properties(tmp_path, ("bed",))
+    resolved, expected = by_kind["bed"]
+    assert resolved == expected
+    assert "capacity__allocated" not in resolved
+    assert {"capacity__units", "capacity__queue"} <= set(resolved)
 
 
 def test_properties_empty_tuple_is_identity_only(sidecar: "Sidecar") -> None:

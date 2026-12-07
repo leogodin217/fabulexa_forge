@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from _support.sidecar_builder import identity_column, prop_column
 
+from exporters.streaming._helpers import HOLDERS
 from fabulexa_forge.anchor import render_ts
 from fabulexa_forge.playback import (
     MembershipAtomSelection,
@@ -24,9 +25,9 @@ from fabulexa_forge.reader.emit import open_emit
 
 from ._data_fixtures import MembershipSpec, RecordSpec, build_data_emit
 from ._scenario import (
-    PATIENT_COLS,
-    TEAM_COLS,
-    WIDGET_COLS,
+    ROOM_COLS,
+    ROOM_HOLDERS_COLS,
+    VAN_COLS,
     build_full_scenario,
     full_selection,
     make_anchor,
@@ -43,13 +44,16 @@ class TestRecordStateColumns:
         anchor = make_anchor()
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), anchor)
-            table = playback.snapshot(20).record_state("widget")
+            table = playback.snapshot(20).record_state("van")
 
         assert table.column_names == [
             "record_id",
             "created_sim_time",
             "active",
             "deactivated_at",
+            "prop__capacity__units",
+            "prop__capacity__allocated",
+            "prop__capacity__queue",
             "prop__label",
             "prop__count",
             "created_sim_time_ts",
@@ -60,7 +64,7 @@ class TestRecordStateColumns:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), None)
-            table = playback.snapshot(20).record_state("widget")
+            table = playback.snapshot(20).record_state("van")
 
         assert "created_sim_time_ts" not in table.column_names
         assert "deactivated_at_ts" not in table.column_names
@@ -69,7 +73,7 @@ class TestRecordStateColumns:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), None)
-            table = playback.snapshot(5).record_state("widget")
+            table = playback.snapshot(5).record_state("van")
 
         assert table.num_rows == 0
         assert "prop__label" in table.column_names
@@ -96,7 +100,10 @@ class TestRecordStateColumns:
         rows = [("trunk", "g1", 5001, 10, True, None, 10, 0, "Alice")]
         emit_dir = build_data_emit(tmp_path, records=[RecordSpec("guest", cols, rows)])
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("guest", None, None),), memberships=()
+            records=(
+                RecordAtomSelection(kind="guest", properties=None, record_ids=None),
+            ),
+            memberships=(),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
@@ -127,7 +134,14 @@ class TestRecordStateColumns:
         rows = [("trunk", "g1", 5001, 10, True, None, 10, 0, "Alice")]
         emit_dir = build_data_emit(tmp_path, records=[RecordSpec("guest", cols, rows)])
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("guest", None, None, ("record_id",)),),
+            records=(
+                RecordAtomSelection(
+                    kind="guest",
+                    properties=None,
+                    record_ids=None,
+                    identity=("record_id",),
+                ),
+            ),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
@@ -146,7 +160,7 @@ class TestMembershipStateColumns:
         anchor = make_anchor()
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), anchor)
-            table = playback.snapshot(20).membership_state("patient", "team")
+            table = playback.snapshot(20).membership_state("room", HOLDERS)
 
         assert table.column_names == [
             "record_id",
@@ -160,7 +174,7 @@ class TestMembershipStateColumns:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), None)
-            table = playback.snapshot(5).membership_state("patient", "team")
+            table = playback.snapshot(5).membership_state("room", HOLDERS)
 
         assert table.num_rows == 0
         assert "elem__role" in table.column_names
@@ -176,40 +190,52 @@ class TestBoundarySemantics:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), None)
-            before = playback.snapshot(7).record_state("widget")
-            at = playback.snapshot(8).record_state("widget")
+            before = playback.snapshot(7).record_state("van")
+            at = playback.snapshot(8).record_state("van")
 
         assert before.num_rows == 0
         assert at.column("record_id").to_pylist() == ["w1"]
 
     def test_zero_width_membership_interval_contains_no_t(self, tmp_path: Path) -> None:
-        team_rows = [("trunk", "p1", 10, 10, "lead")]
+        holder_rows = [("trunk", "p1", 10, 10, "lead")]
         emit_dir = build_data_emit(
             tmp_path,
-            records=[RecordSpec("patient", PATIENT_COLS, [])],
-            memberships=[MembershipSpec("patient", "team", TEAM_COLS, team_rows)],
+            records=[RecordSpec("room", ROOM_COLS, [])],
+            memberships=[
+                MembershipSpec("room", HOLDERS, ROOM_HOLDERS_COLS, holder_rows)
+            ],
         )
         selection = PlaybackSelection(
             records=(),
-            memberships=(MembershipAtomSelection("patient", "team", None, None),),
+            memberships=(
+                MembershipAtomSelection(
+                    owner_kind="room",
+                    property_name=HOLDERS,
+                    fields=None,
+                    owner_record_ids=None,
+                ),
+            ),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
-            table = playback.snapshot(10).membership_state("patient", "team")
+            table = playback.snapshot(10).membership_state("room", HOLDERS)
 
         assert table.num_rows == 0
 
     def test_snapshot_0_includes_records_created_at_0(self, tmp_path: Path) -> None:
-        widget_rows = [("trunk", "w0", 0, True, None, 0, 0, "Gadget", "1")]
+        van_rows = [("trunk", "w0", 0, True, None, 0, 0, "Gadget", "1")]
         emit_dir = build_data_emit(
-            tmp_path, records=[RecordSpec("widget", WIDGET_COLS, widget_rows)]
+            tmp_path, records=[RecordSpec("van", VAN_COLS, van_rows)]
         )
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("widget", None, None),), memberships=()
+            records=(
+                RecordAtomSelection(kind="van", properties=None, record_ids=None),
+            ),
+            memberships=(),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
-            table = playback.snapshot(0).record_state("widget")
+            table = playback.snapshot(0).record_state("van")
 
         assert table.column("record_id").to_pylist() == ["w0"]
 
@@ -219,7 +245,7 @@ class TestBoundarySemantics:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), None)
-            far_future = playback.snapshot(10_000).record_state("patient")
+            far_future = playback.snapshot(10_000).record_state("room")
 
         rows = {r["record_id"]: r for r in far_future.to_pylist()}
         assert rows["p1"]["active"] is False
@@ -238,7 +264,7 @@ class TestTsRendering:
         anchor = make_anchor()
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), anchor)
-            table = playback.snapshot(20).record_state("widget")
+            table = playback.snapshot(20).record_state("van")
 
         row = table.to_pylist()[0]
         assert row["created_sim_time_ts"] == render_ts(row["created_sim_time"], anchor)
@@ -255,8 +281,8 @@ class TestSeek:
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), None)
             position = playback.seek(20)
-            from_position = position.snapshot().record_state("widget").to_pylist()
-            from_playback = playback.snapshot(20).record_state("widget").to_pylist()
+            from_position = position.snapshot().record_state("van").to_pylist()
+            from_playback = playback.snapshot(20).record_state("van").to_pylist()
 
         assert from_position == from_playback
 
@@ -296,7 +322,7 @@ class TestSeek:
             next(events_iter)
             assert calls["n"] == 0  # events reads via emit.query, not query_arrow
 
-            position.snapshot().record_state("widget")
+            position.snapshot().record_state("van")
             assert calls["n"] == 1
 
 
@@ -309,33 +335,43 @@ class TestAccessorErrors:
     def test_unselected_kind_raises(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("widget", None, None),), memberships=()
+            records=(
+                RecordAtomSelection(kind="van", properties=None, record_ids=None),
+            ),
+            memberships=(),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
             snapshot = playback.snapshot(20)
             with pytest.raises(PlaybackError):
-                snapshot.record_state("patient")
+                snapshot.record_state("room")
 
     def test_unselected_membership_raises(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         selection = PlaybackSelection(
             records=(),
-            memberships=(MembershipAtomSelection("widget", "tags", None, None),),
+            memberships=(
+                MembershipAtomSelection(
+                    owner_kind="van",
+                    property_name=HOLDERS,
+                    fields=None,
+                    owner_record_ids=None,
+                ),
+            ),
         )
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, selection, None)
             snapshot = playback.snapshot(20)
             with pytest.raises(PlaybackError):
-                snapshot.membership_state("patient", "team")
+                snapshot.membership_state("room", HOLDERS)
 
     def test_repeated_access_returns_identical_table(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), None)
             snapshot = playback.snapshot(20)
-            first = snapshot.record_state("widget")
-            second = snapshot.record_state("widget")
+            first = snapshot.record_state("van")
+            second = snapshot.record_state("van")
 
         assert first is second
 
@@ -346,8 +382,8 @@ class TestAccessorErrors:
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), None)
             snapshot = playback.snapshot(20)
-            first = snapshot.membership_state("widget", "tags")
-            second = snapshot.membership_state("widget", "tags")
+            first = snapshot.membership_state("van", HOLDERS)
+            second = snapshot.membership_state("van", HOLDERS)
 
         assert first is second
 

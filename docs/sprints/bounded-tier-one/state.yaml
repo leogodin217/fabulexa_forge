@@ -2,7 +2,7 @@ sprint: bounded-tier-one
 parent_branch: base-format-15
 baseline_sha: 5472bbdc5a4842daadc058eb974a649daa616455
 started: 2026-12-07
-current_phase: 2
+current_phase: 3
 capabilities:
   - playback: [tier-1 bounded events/seek (SQL bounds, instance axis, order; batched reads; lazy merge; SQL seq offset), total copy order in events and record_state]
   - derivations: [build_copy_rank_sql beside the row-state-events spine]
@@ -24,7 +24,7 @@ phases:
     demo: "docs/sprints/bounded-tier-one/demos/phase_1_stream_copies.py"
     gate: "bash ~/.claude/handoffs/playback/measure/selftest.sh (3 mutants killed) -> stream, stream-seek(slice_at/2) on ~/.cache/forge-control/doc7-probe/sl-copies with host.yaml, once each via ~/.claude/handoffs/control2/gate --exclusive  # no repo code change; ~5 min"
   2:
-    status: pending
+    status: complete
     name: "The mechanical port"
     demo: "docs/sprints/bounded-tier-one/demos/phase_2_ported.py"
     gate: "uv run pytest tests/playback -q  # ~0.5 min"
