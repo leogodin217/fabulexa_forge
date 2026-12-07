@@ -2,7 +2,7 @@ sprint: structural-breaks-downstream
 parent_branch: base-format-15
 baseline_sha: 10b7909a68dbf9243bee009b0df3de825a1693d9
 started: 2026-12-06
-current_phase: 4
+current_phase: 5
 capabilities:
   - corrupters: [forge_corruption member written by the base-emit writer (Decision 25), row_census recomputed from the written rows (Decision 18)]
   - reader: [Sidecar.forge_corruption and CorruptionMark]
@@ -48,7 +48,7 @@ phases:
           - "tests/exporters/dimensional/test_corrupted_bundle.py"
           - "tests/exporters/test_notices.py"
   4:
-    status: pending
+    status: complete
     name: "Source and base on a marked bundle"
     demo: "docs/sprints/structural-breaks-downstream/demos/phase_4_source_base.py"
     areas: "uv run pytest tests/exporters/source tests/exporters/base tests/recipes/test_source_recipes.py tests/recipes/test_base_recipes.py -q  # ~1.2 min on 10b7909 (source + base 1.1, recipes <0.1)"

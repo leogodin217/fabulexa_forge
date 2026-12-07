@@ -98,7 +98,13 @@ from fabulexa_forge.errors import (
     SourceWhereValueUncastable,
 )
 from fabulexa_forge.exporters.election import rendered_reference_type
-from fabulexa_forge.exporters.notices import Notice
+from fabulexa_forge.exporters.notices import (
+    CONTRIBUTES_NO_UPDATE,
+    MATCHES_NO_ROW,
+    OMITTED_FROM_OUTPUT,
+    BundleTableSites,
+    Notice,
+)
 from fabulexa_forge.exporters.populations import check_kind_declared
 from fabulexa_forge.exporters.query_spec import (
     KindValueEntry,
@@ -236,6 +242,10 @@ class SourceStateTablePlan:
     decl. Defaults to empty so existing construction call sites (a table
     with no `where`) need no change; `_build_state_table_plan` always
     passes it explicitly."""
+    where_matches_no_row: bool = False
+    """True when a marked bundle lacks a `where` key (Decision 25): the
+    key is dropped from `where` with its notice and the render yields no row.
+    False on an unmarked bundle, whose gate refuses such a key."""
     render: "tuple[tuple[str, RenderElection], ...]" = ()
     """Resolved rendering elections, (source identity, elected form) pairs,
     `decl.render` iteration order; keys gated at plan time
@@ -312,6 +322,10 @@ class SourceJunctionTablePlan:
     empty so a unit built for pure type discrimination (never compiled)
     needs no change; `_build_junction_table_plan` always passes it
     explicitly."""
+    where_matches_no_row: bool = False
+    """True when a marked bundle lacks a `where` key (Decision 25): the
+    key is dropped from `where` with its notice and the render yields no row.
+    False on an unmarked bundle, whose gate refuses such a key."""
     render: "tuple[tuple[str, RenderElection], ...]" = ()
     """Resolved rendering elections over the membership category's interval
     columns (`joined_sim_time` / `left_sim_time`, bare shorthand only) and
@@ -1605,6 +1619,66 @@ def _resolve_where_selection(
     return tuple(entries)
 
 
+def _resolve_unit_where(
+    sidecar: "Sidecar",
+    where: "dict[str, PredicateValue] | None",
+    subject_kind: str,
+    label: str,
+    notice_sink: "NoticeSink",
+) -> tuple[tuple[WhereEntry, ...], bool]:
+    """One unit's `where`: resolved (`_resolve_where_selection`), its values
+    domain-checked (`check_where_values_declared`), and Decision 25 applied.
+
+    On a marked bundle, a key the subject kind's records table lacks is
+    dropped with one `column_absent_notice` and the unit's predicate matches
+    no row; on an unmarked bundle the gate refuses it as before.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        where: The declaration's `where` mapping, or None when absent.
+        subject_kind: The declared kind, or the owner kind for a membership
+            unit.
+        label: The declaring unit's message label (`table '<name>'` /
+            `events source #<n>`).
+        notice_sink: Receiver for the absent-column and out-of-domain
+            `where`-value notices.
+
+    Returns:
+        (the resolved entries over present keys, `where` declaration order;
+        whether the predicate matches no row). `((), False)` when `where` is
+        None.
+
+    Raises:
+        SourceWhereColumnUnresolved, SourceWhereNotConstant,
+            SourceWhereValueUncastable, TemporalClassUnavailableError,
+            ExportError: Propagated from `_resolve_where_selection`.
+    """
+    if where is None:
+        return (), False
+    records_table = f"{RECORDS_TABLE_PREFIX}{subject_kind}"
+    dropped = BundleTableSites(
+        sidecar,
+        notice_sink,
+        label,
+        records_table,
+        _column_types(sidecar, records_table),
+    ).drop(where, "where", MATCHES_NO_ROW)
+    entries = _resolve_where_selection(
+        sidecar,
+        {key: value for key, value in where.items() if key not in dropped},
+        subject_kind,
+        label,
+    )
+    check_where_values_declared(
+        sidecar,
+        entries,
+        subject_kind,
+        notice_sink,
+        partial(_where_value_outside_domain_message, label),
+    )
+    return entries, bool(dropped)
+
+
 def _where_value_outside_domain_message(
     label: str, key: str, element: str, wholly_outside: bool
 ) -> str:
@@ -1658,7 +1732,8 @@ def _build_state_table_plan(
         kind_labels: The resolved `source.kind_labels` map (§
             `_resolve_kind_labels`), carried onto the unit for the render's
             `ref_kind__<p>` values.
-        notice_sink: Receiver for slice-only-column-omitted notices.
+        notice_sink: Receiver for slice-only-column-omitted, out-of-domain
+            `where`-value and (marked bundle) column-absent notices.
 
     Returns:
         The resolved `SourceStateTablePlan`.
@@ -1687,10 +1762,13 @@ def _build_state_table_plan(
     )
     source_table = f"{RECORDS_TABLE_PREFIX}{kind}"
     all_source_columns = frozenset(col.name for col in sidecar.columns(source_table))
+    bundle_table = BundleTableSites(
+        sidecar, notice_sink, f"table '{decl.name}'", source_table, all_source_columns
+    )
 
     columns = _apply_state_table_columns_decl(
         candidate,
-        decl.columns,
+        bundle_table.drop_names(decl.columns, "columns", OMITTED_FROM_OUTPUT),
         identity_surface,
         sidecar,
         kind,
@@ -1699,7 +1777,7 @@ def _build_state_table_plan(
     )
     columns = _apply_state_table_rename(
         columns,
-        decl.rename,
+        bundle_table.drop_keys(decl.rename, "rename"),
         identity_surface,
         sidecar,
         kind,
@@ -1708,7 +1786,7 @@ def _build_state_table_plan(
     )
     author_descriptions = _resolve_state_table_descriptions(
         columns,
-        decl.descriptions,
+        bundle_table.drop_keys(decl.descriptions, "descriptions"),
         identity_surface,
         sidecar,
         kind,
@@ -1718,7 +1796,7 @@ def _build_state_table_plan(
 
     render = _resolve_state_table_render(
         columns,
-        decl.render,
+        bundle_table.drop_keys(decl.render, "render"),
         identity_surface,
         sidecar,
         kind,
@@ -1737,17 +1815,8 @@ def _build_state_table_plan(
         else None
     )
 
-    where = (
-        _resolve_where_selection(sidecar, decl.where, kind, f"table '{decl.name}'")
-        if decl.where is not None
-        else ()
-    )
-    check_where_values_declared(
-        sidecar,
-        where,
-        kind,
-        notice_sink,
-        partial(_where_value_outside_domain_message, f"table '{decl.name}'"),
+    where, where_matches_no_row = _resolve_unit_where(
+        sidecar, decl.where, kind, f"table '{decl.name}'", notice_sink
     )
 
     return SourceStateTablePlan(
@@ -1758,6 +1827,7 @@ def _build_state_table_plan(
         edge_surfaces=edge_surfaces,
         keys=keys,
         where=where,
+        where_matches_no_row=where_matches_no_row,
         render=render,
         provenance=build_carried_provenance(source_table, columns),
         author_descriptions=author_descriptions,
@@ -1785,7 +1855,8 @@ def _build_junction_table_plan(
         kind_labels: The resolved `source.kind_labels` map (§
             `_resolve_kind_labels`), carried onto the unit for the render's
             `member__<f>__kind` values.
-        notice_sink: Receiver for out-of-domain `where`-value notices.
+        notice_sink: Receiver for out-of-domain `where`-value and (marked
+            bundle) column-absent notices.
 
     Returns:
         The resolved `SourceJunctionTablePlan`.
@@ -1820,14 +1891,26 @@ def _build_junction_table_plan(
 
     candidate = _junction_candidate_columns(sidecar, source_table, owner_kind)
     all_source_columns = frozenset(col.name for col in sidecar.columns(source_table))
+    bundle_table = BundleTableSites(
+        sidecar, notice_sink, label, source_table, all_source_columns
+    )
     columns = _apply_junction_columns_decl(
-        candidate, decl.columns, decl.name, all_source_columns
+        candidate,
+        bundle_table.drop_names(decl.columns, "columns", OMITTED_FROM_OUTPUT),
+        decl.name,
+        all_source_columns,
     )
     columns = _apply_junction_rename(
-        columns, decl.rename, decl.name, all_source_columns
+        columns,
+        bundle_table.drop_keys(decl.rename, "rename"),
+        decl.name,
+        all_source_columns,
     )
     author_descriptions = _resolve_junction_table_descriptions(
-        columns, decl.descriptions, decl.name, all_source_columns
+        columns,
+        bundle_table.drop_keys(decl.descriptions, "descriptions"),
+        decl.name,
+        all_source_columns,
     )
 
     edge_surfaces = _resolve_junction_edges(
@@ -1836,23 +1919,14 @@ def _build_junction_table_plan(
 
     render = _resolve_junction_table_render(
         columns,
-        decl.render,
+        bundle_table.drop_keys(decl.render, "render"),
         decl.name,
         all_source_columns,
         _column_types(sidecar, source_table),
     )
 
-    where = (
-        _resolve_where_selection(sidecar, decl.where, owner_kind, label)
-        if decl.where is not None
-        else ()
-    )
-    check_where_values_declared(
-        sidecar,
-        where,
-        owner_kind,
-        notice_sink,
-        partial(_where_value_outside_domain_message, label),
+    where, where_matches_no_row = _resolve_unit_where(
+        sidecar, decl.where, owner_kind, label, notice_sink
     )
 
     return SourceJunctionTablePlan(
@@ -1864,6 +1938,7 @@ def _build_junction_table_plan(
         edge_surfaces=edge_surfaces,
         kind_labels=kind_labels,
         where=where,
+        where_matches_no_row=where_matches_no_row,
         render=render,
         provenance=build_carried_provenance(source_table, columns),
         author_descriptions=author_descriptions,
@@ -2271,7 +2346,8 @@ def _build_event_source_plan(
         decl: The events source declaration.
         owner: The declaring source's message label (`events source #<n>`).
         notice_sink: Receiver for slice-only-column-omitted /
-            out-of-domain-`where`-value notices.
+            out-of-domain-`where`-value / (marked bundle) column-absent
+            notices.
         kind_labels: The resolved `source.kind_labels` map (§
             `_resolve_kind_labels`) — item-type default resolution and the
             render's `<f>_kind` entry labeling.
@@ -2298,12 +2374,25 @@ def _build_event_source_plan(
         kind = decl.kind
         check_kind_declared(sidecar, owner, kind)
         source_table = f"{RECORDS_TABLE_PREFIX}{kind}"
-        audited = _resolve_records_audited_properties(
-            sidecar, kind, decl.only, decl.ignore, owner, notice_sink
-        )
         all_bare_names = _scalar_properties(sidecar, source_table)
+        bundle_table = BundleTableSites(
+            sidecar, notice_sink, owner, source_table, all_bare_names
+        )
+        audited = _resolve_records_audited_properties(
+            sidecar,
+            kind,
+            bundle_table.drop_names(decl.only, "only", CONTRIBUTES_NO_UPDATE),
+            bundle_table.drop_names(decl.ignore, "ignore", CONTRIBUTES_NO_UPDATE),
+            owner,
+            notice_sink,
+        )
         audited_pairs = _apply_records_property_rename(
-            audited, decl.rename, all_bare_names, sidecar, kind, owner
+            audited,
+            bundle_table.drop_keys(decl.rename, "rename"),
+            all_bare_names,
+            sidecar,
+            kind,
+            owner,
         )
         change_edges = _resolve_reference_prop_edges(
             sidecar,
@@ -2322,17 +2411,8 @@ def _build_event_source_plan(
             + DEACTIVATION_CHANGES_KEYS,
         )
         item_type = _resolve_event_source_item_type(decl, kind_labels_map, kind, None)
-        where = (
-            _resolve_where_selection(sidecar, decl.where, kind, owner)
-            if decl.where is not None
-            else ()
-        )
-        check_where_values_declared(
-            sidecar,
-            where,
-            kind,
-            notice_sink,
-            partial(_where_value_outside_domain_message, owner),
+        where, where_matches_no_row = _resolve_unit_where(
+            sidecar, decl.where, kind, owner, notice_sink
         )
         return SourceEventSourcePlan(
             item_type=item_type,
@@ -2343,6 +2423,7 @@ def _build_event_source_plan(
             item_surface=election.surface_for(kind),
             change_edges=change_edges,
             where=where,
+            where_matches_no_row=where_matches_no_row,
         )
 
     assert decl.membership is not None, "an events source carries kind or membership"
@@ -2357,10 +2438,23 @@ def _build_event_source_plan(
     table_name = table.name
 
     check_kind_declared(sidecar, owner, owner_kind)
-    audited = _resolve_membership_audited_fields(
-        sidecar, table_name, decl.only, decl.ignore, owner
+    bundle_table = BundleTableSites(
+        sidecar,
+        notice_sink,
+        owner,
+        table_name,
+        frozenset(_membership_field_names(sidecar, table_name)),
     )
-    audited_pairs = _apply_membership_field_rename(audited, decl.rename, owner)
+    audited = _resolve_membership_audited_fields(
+        sidecar,
+        table_name,
+        bundle_table.drop_names(decl.only, "only", CONTRIBUTES_NO_UPDATE),
+        bundle_table.drop_names(decl.ignore, "ignore", CONTRIBUTES_NO_UPDATE),
+        owner,
+    )
+    audited_pairs = _apply_membership_field_rename(
+        audited, bundle_table.drop_keys(decl.rename, "rename"), owner
+    )
     reference_fields = membership_reference_fields(table)
     _check_source_changes_key_collision(
         owner, _membership_changes_keys(reference_fields, audited_pairs)
@@ -2368,17 +2462,8 @@ def _build_event_source_plan(
     change_edges = _resolve_membership_change_edges(
         sidecar, election, table_name, reference_fields, audited
     )
-    where = (
-        _resolve_where_selection(sidecar, decl.where, owner_kind, owner)
-        if decl.where is not None
-        else ()
-    )
-    check_where_values_declared(
-        sidecar,
-        where,
-        owner_kind,
-        notice_sink,
-        partial(_where_value_outside_domain_message, owner),
+    where, where_matches_no_row = _resolve_unit_where(
+        sidecar, decl.where, owner_kind, owner, notice_sink
     )
     return SourceEventSourcePlan(
         item_type=_resolve_event_source_item_type(
@@ -2391,6 +2476,7 @@ def _build_event_source_plan(
         item_surface=election.surface_for(owner_kind),
         change_edges=change_edges,
         where=where,
+        where_matches_no_row=where_matches_no_row,
     )
 
 
@@ -2442,7 +2528,9 @@ def _check_events_source_overlap(sources: tuple[SourceEventSourcePlan, ...]) -> 
     """Enforce selection-aware disjointness across `events.sources` (doc §
     Event-source disjointness): two sources auditing one item space
     (`_events_share_item_space`) are legal only via a common `where` column
-    whose typed value sets are disjoint (`_common_disjoint_where_column`).
+    whose typed value sets are disjoint (`_common_disjoint_where_column`). A
+    source whose `where` matches no row (`where_matches_no_row`) logs nothing,
+    so it overlaps no source.
 
     Args:
         sources: The resolved events sources, declaration order.
@@ -2454,6 +2542,8 @@ def _check_events_source_overlap(sources: tuple[SourceEventSourcePlan, ...]) -> 
     for index, a in enumerate(sources):
         for b in sources[index + 1 :]:
             if not _events_share_item_space(a, b):
+                continue
+            if a.where_matches_no_row or b.where_matches_no_row:
                 continue
             if _common_disjoint_where_column(a, b):
                 continue

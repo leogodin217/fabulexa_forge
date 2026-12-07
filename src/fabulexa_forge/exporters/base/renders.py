@@ -30,10 +30,10 @@ compile-indirection (`base_relations`) wrapping.
 
 Layer-direction invariant: imports the reader (the structural-temporal
 surface at runtime; `Sidecar` TYPE_CHECKING only), the derivations layer (the
-state-at derivation), the mode-neutral election module (the record-index /
-presentation-key horizon-dispatch helpers `_record_index_sql` /
-`_presentation_key_sql`, shared with source's renders — doc § module
-placement), fabulexa_forge.anchor (`render_anchor_temporal_expr` — every
+state-at derivation and `partition_properties`), the mode-neutral election
+module (the record-index / presentation-key horizon-dispatch helpers
+`_record_index_sql` / `_presentation_key_sql`, shared with source's renders —
+doc § module placement), fabulexa_forge.anchor (`render_anchor_temporal_expr` — every
 lifecycle instant renders through it, in the spec's resolved `render`
 election), fabulexa_forge._sql (`render_date_parse_expr` /
 `render_decimal_expr` / `render_json_precision_expr` — the three typed-
@@ -70,6 +70,7 @@ from fabulexa_forge.config.models import (
     InstantElection,
     JsonPrecisionElection,
 )
+from fabulexa_forge.derivations.properties import partition_properties
 from fabulexa_forge.derivations.state_at import (
     STATE_AT_COLUMNS,
     build_state_at_end_sql,
@@ -468,6 +469,65 @@ def _render_elected_column(
     return f'{expr} AS "{out}"'
 
 
+def _seriesless_fill_exprs(
+    sidecar: "Sidecar",
+    fork_path: str,
+    spec: "BaseTableSpec",
+    horizon_ns: int | None,
+) -> dict[str, str]:
+    """A marked bundle's records-cell fill for tracked columns with no history series.
+
+    A corrupt run can rename a tracked column away from its `history` series
+    (`history` keeps the old property), so state-at's latest-history fill is
+    NULL for every record although the column's records cell holds the value.
+    At the tape's end on a marked bundle — a render with no horizon, or one
+    past the sole branch's `slice_at` (a one-shot, a `slice_at` at or past
+    the tape's end, or a drip window reaching it) — such a column reads its
+    records cell, the value as of the emit's `slice_at`, when `history`
+    carries no row of its `(kind, property)` series; at an earlier horizon it
+    stays NULL. The unmarked path is untouched: the marker is read only once
+    some selected tracked column is not already known — from the sidecar's
+    advisory `row_census`, when present — to have a series, and the series'
+    absence is checked in SQL only on a marked bundle, so no unmarked export
+    gains a read of `history`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch, from `require_single_branch`.
+        spec: The resolved per-kind flat-output shape.
+        horizon_ns: The render's exclusive horizon, or None for the tape's end.
+
+    Returns:
+        `prop__<p>` identity -> the VARCHAR expression replacing its state-at
+        value: the state-at value when the series has a row, else the
+        records cell. Empty off a marked bundle's tape's-end render, or when
+        every tracked column's series is in the census.
+    """
+    if horizon_ns is not None and horizon_ns <= sidecar.branches()[0].slice_at:
+        return {}
+    tracked, _current = partition_properties(sidecar, spec.kind, spec.properties)
+    census = sidecar.row_census
+    observed = census.history_series.get(spec.kind, {}) if census is not None else {}
+    candidates = [prop for prop in tracked if prop not in observed]
+    if not candidates or not sidecar.forge_corruption:
+        return {}
+    fp_lit = _sql_literal(fork_path)
+    table = f"{_RECORDS_PREFIX}{spec.kind}"
+    exprs: dict[str, str] = {}
+    for prop in candidates:
+        identity = f"{_PROP_PREFIX}{prop}"
+        exprs[identity] = (
+            'CASE WHEN EXISTS (SELECT 1 FROM "history"'
+            f' WHERE "fork_path" = {fp_lit} AND "kind" = {_sql_literal(spec.kind)}'
+            f' AND "property" = {_sql_literal(prop)})'
+            f' THEN "_base"."{identity}"'
+            f' ELSE (SELECT CAST("_cell"."{identity}" AS VARCHAR)'
+            f' FROM "{table}" AS "_cell" WHERE "_cell"."fork_path" = {fp_lit}'
+            ' AND "_cell"."record_id" = "_base"."record_id") END'
+        )
+    return exprs
+
+
 def build_base_render_sql(
     sidecar: "Sidecar",
     fork_path: str,
@@ -512,7 +572,9 @@ def build_base_render_sql(
     slot follows the doc's self-column table: `record_id` (unchanged
     verbatim, ahead of `id`), `presentation_id` (the elected value in the id
     slot, the standalone payload column absorbed), or `record_index` (the
-    slot dropped entirely — only `<kind>_key` ships). Every column — key or
+    slot dropped entirely — only `<kind>_key` ships). At the tape's end on a
+    marked bundle, a tracked column with no `history` series reads its
+    records cell (§ `_seriesless_fill_exprs`). Every column — key or
     otherwise — is projected under `spec.column_renames`. Never uses the
     compile-indirection (`base_relations`) wrapping.
 
@@ -548,6 +610,7 @@ def build_base_render_sql(
     identities = _state_at_column_order(sidecar, spec)
     reference_keys_by_property = _reference_keys_by_property(spec)
     render_map: dict[str, "RenderElection"] = dict(spec.render)
+    seriesless = _seriesless_fill_exprs(sidecar, fork_path, spec, horizon_ns)
 
     self_key_out = spec.column_renames.get("record_index", "record_index")
     select_parts: list[str] = [
@@ -555,7 +618,7 @@ def build_base_render_sql(
     ]
     for identity in identities:
         out = spec.column_renames.get(identity, identity)
-        qualified = f'"_base"."{identity}"'
+        qualified = seriesless.get(identity, f'"_base"."{identity}"')
         is_prop = identity.startswith(_PROP_PREFIX)
         prop = identity[len(_PROP_PREFIX) :] if is_prop else None
         rk = reference_keys_by_property.get(prop) if prop is not None else None

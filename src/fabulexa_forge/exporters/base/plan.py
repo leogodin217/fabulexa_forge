@@ -31,8 +31,8 @@ structural-temporal surface `structural_instant_columns`), the derivations
 layer (the state-at derivation's column order / presentation-id helpers,
 and the reference graph's `column_target_kinds`),
 fabulexa_forge.errors, the mode-neutral reserved_names, notices (for
-`Notice`, and `NoticeSink` TYPE_CHECKING-only), the mode-neutral query_spec
-and election modules (`TableKeys`, `build_carried_provenance`;
+`Notice` and `BundleTableSites`, and `NoticeSink` TYPE_CHECKING-only), the
+mode-neutral query_spec and election modules (`TableKeys`, `build_carried_provenance`;
 `ColumnProvenance` TYPE_CHECKING only; `Election`, `resolve_election`,
 `rendered_reference_type`), and
 slice_only modules,
@@ -91,7 +91,7 @@ from fabulexa_forge.exporters.election import (
     rendered_reference_type,
     resolve_election,
 )
-from fabulexa_forge.exporters.notices import Notice
+from fabulexa_forge.exporters.notices import BundleTableSites, Notice
 from fabulexa_forge.exporters.query_spec import TableKeys, build_carried_provenance
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
@@ -587,6 +587,7 @@ def _resolve_naming(
     kind: str,
     identity_surface: "KeySurface",
     matched_entry: "RenameEntry | None",
+    columns: "Mapping[str, str] | None",
     valid_identities: frozenset[str],
     omitted: frozenset[str],
     reference_keys: tuple[ReferenceKey, ...],
@@ -598,6 +599,8 @@ def _resolve_naming(
         identity_surface: The kind's own resolved identity election.
         matched_entry: The rename entry targeting this kind's `records__<kind>`
             table, or None when unrenamed.
+        columns: The matched entry's `columns` map less the entries a marked
+            bundle drops (`BundleTableSites.drop_keys`), or None.
         valid_identities: The kind's full state-at + key column identity set
             (§ `_state_at_identities`, § `_key_identities`), against which a
             `columns` key is checked.
@@ -624,8 +627,8 @@ def _resolve_naming(
         return kind, column_renames
 
     name = matched_entry.name if matched_entry.name is not None else kind
-    if matched_entry.columns is not None:
-        for src_key, out_val in matched_entry.columns.items():
+    if columns is not None:
+        for src_key, out_val in columns.items():
             _check_column_domain(
                 src_key, valid_identities, omitted, matched_entry.table
             )
@@ -634,10 +637,11 @@ def _resolve_naming(
 
 
 def _resolve_descriptions_map(
-    matched_entry: "RenameEntry | None",
+    descriptions: "Mapping[str, str] | None",
     column_renames: dict[str, str],
     valid_identities: frozenset[str],
     omitted: frozenset[str],
+    table_name: str,
 ) -> "Mapping[str, str]":
     """Translate a matched rename entry's `descriptions` to output-name keys.
 
@@ -646,27 +650,29 @@ def _resolve_descriptions_map(
     that names no state-at or key column identity this kind's table emits.
 
     Args:
-        matched_entry: The rename entry targeting this kind's table, or None.
+        descriptions: The matching rename entry's `descriptions` map less the
+            entries a marked bundle drops (`BundleTableSites.drop_keys`), or
+            None when no entry matches or it declares none.
         column_renames: The kind's resolved column-rename map (post
             `columns`), state-at identity -> output name.
         valid_identities: The kind's full state-at + key column identity set.
         omitted: The kind's `slice_only`-omitted identities.
+        table_name: The kind's `records__<kind>` table, for the error.
 
     Returns:
         Output column name -> author-supplied prose, `descriptions`
-        iteration order; empty when `matched_entry` is None or declares no
-        `descriptions`.
+        iteration order; empty when `descriptions` is None.
 
     Raises:
         BaseRenameSliceOnly, BaseRenameUnresolved: A `descriptions` key names
             an omitted `slice_only` column, or no state-at/key column
             identity this emit produces.
     """
-    if matched_entry is None or matched_entry.descriptions is None:
+    if descriptions is None:
         return {}
     result: dict[str, str] = {}
-    for key, prose in matched_entry.descriptions.items():
-        _check_column_domain(key, valid_identities, omitted, matched_entry.table)
+    for key, prose in descriptions.items():
+        _check_column_domain(key, valid_identities, omitted, table_name)
         result[column_renames.get(key, key)] = prose
     return result
 
@@ -863,7 +869,7 @@ def _render_requires_anchor(value: "RenderElection") -> bool:
 
 
 def _resolve_table_render(
-    decl: "BaseRenderDecl | None",
+    render: "Mapping[str, RenderElection] | None",
     valid_identities: frozenset[str],
     omitted: frozenset[str],
     table_name: str,
@@ -883,7 +889,9 @@ def _resolve_table_render(
     `json_precision` / `date_parse` carry no such requirement.
 
     Args:
-        decl: The `BaseRenderDecl` matching this kind's table, or None.
+        render: The `render` map of the `BaseRenderDecl` matching this kind's
+            table less the entries a marked bundle drops
+            (`BundleTableSites.drop_keys`), or None when no entry matches.
         valid_identities: The kind's full state-at + key column identity set.
         omitted: The kind's `slice_only`-omitted identities.
         table_name: The kind's `records__<kind>` table.
@@ -892,9 +900,8 @@ def _resolve_table_render(
             declared DuckDB type (§ `_column_types`).
 
     Returns:
-        The resolved (column identity, elected form) pairs, `decl.render`
-        iteration order; empty when `decl` is None or carries no `render`
-        map.
+        The resolved (column identity, elected form) pairs, `render`
+        iteration order; empty when `render` is None.
 
     Raises:
         BaseRenameSliceOnly, BaseRenameUnresolved: Propagated from
@@ -905,10 +912,10 @@ def _resolve_table_render(
         TemporalRenderRequiresAnchor: A temporal-family election is set and
             no anchor resolved.
     """
-    if decl is None or decl.render is None:
+    if render is None:
         return ()
     resolved: list[tuple[str, "RenderElection"]] = []
-    for key, value in decl.render.items():
+    for key, value in render.items():
         _check_column_domain(key, valid_identities, omitted, table_name)
         _verify_render_election(key, value, col_types, table_name)
         if _render_requires_anchor(value) and anchor is None:
@@ -969,7 +976,9 @@ def _resolve_specs(
         rename: The base.rename entries, or None.
         render: The base.render entries, or None.
         anchor: The resolved effective anchor, or None.
-        notice_sink: Receiver for slice-only-column-omitted notices.
+        notice_sink: Receiver for slice-only-column-omitted notices, and on a
+            marked bundle the column-absent notices of the `rename` /
+            `render` entries it drops (Decision 25).
 
     Returns:
         One BaseTableSpec per kind, in kind order.
@@ -1027,31 +1036,54 @@ def _resolve_specs(
             _key_identities(reference_keys)
         )
 
+        col_types = _column_types(sidecar, table)
+        rename_columns: dict[str, str] | None = None
+        descriptions: dict[str, str] | None = None
         matched_entry = rename_by_table.get(table)
         if matched_entry is not None:
             matched_tables.add(table)
+            rename_sites = BundleTableSites(
+                sidecar,
+                notice_sink,
+                f"base rename for table '{table}'",
+                table,
+                col_types,
+            )
+            rename_columns = rename_sites.drop_keys(matched_entry.columns, "columns")
+            descriptions = rename_sites.drop_keys(
+                matched_entry.descriptions, "descriptions"
+            )
         name, column_renames = _resolve_naming(
             kind,
             identity_surface,
             matched_entry,
+            rename_columns,
             valid_identities,
             omitted_domain,
             reference_keys,
         )
         author_descriptions = _resolve_descriptions_map(
-            matched_entry, column_renames, valid_identities, omitted_domain
+            descriptions, column_renames, valid_identities, omitted_domain, table
         )
 
+        render_map: dict[str, RenderElection] | None = None
         matched_render_entry = render_by_table.get(table)
         if matched_render_entry is not None:
             matched_render_tables.add(table)
+            render_map = BundleTableSites(
+                sidecar,
+                notice_sink,
+                f"base render for table '{table}'",
+                table,
+                col_types,
+            ).drop_keys(matched_render_entry.render, "render")
         render_pairs = _resolve_table_render(
-            matched_render_entry,
+            render_map,
             valid_identities,
             omitted_domain,
             table,
             anchor,
-            _column_types(sidecar, table),
+            col_types,
         )
         provenance = build_carried_provenance(
             table,

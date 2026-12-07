@@ -65,7 +65,6 @@ from fabulexa_forge.exporters.dimensional.fk import check_fk_target_is_dim
 from fabulexa_forge.exporters.dimensional.grains import build_grain_sql
 from fabulexa_forge.exporters.dimensional.populations import (
     dim_identity_relation_at_end_sql,
-    matching_no_row_sql,
     resolve_fk_surface,
 )
 from fabulexa_forge.exporters.dimensional.validation import (
@@ -82,6 +81,7 @@ from fabulexa_forge.exporters.election import (
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
 from fabulexa_forge.exporters.query_spec import QuerySpec, write_query_specs
+from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.exporters.supplements import (
     check_supplement_sources_not_outputs,
     compile_supplement_specs,

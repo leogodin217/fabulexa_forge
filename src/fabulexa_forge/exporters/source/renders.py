@@ -99,7 +99,10 @@ from fabulexa_forge.derivations.recorded_trail import (
     RECORDED_TRAIL_COLUMNS,
     build_recorded_trail_end_sql,
 )
-from fabulexa_forge.exporters.selection_spine import build_selection_spine_sql
+from fabulexa_forge.exporters.selection_spine import (
+    build_selection_spine_sql,
+    matching_no_row_sql,
+)
 from fabulexa_forge.exporters.source.columns import build_kind_label_expr
 from fabulexa_forge.exporters.source.events import edge_translation_join
 from fabulexa_forge.exporters.source.plan import (
@@ -406,7 +409,8 @@ def build_state_render_sql(
     non-default edge, CAST to the edge's rendered_type), NULL stays NULL.
     When `table.where` is non-empty, each entry's
     `render_predicate_condition` (source column, sidecar type, base-relation
-    alias) AND-composes into the WHERE clause. Total ORDER BY
+    alias) AND-composes into the WHERE clause; under
+    `table.where_matches_no_row` the render yields no row. Total ORDER BY
     `(created_sim_time, record_id)` — raw keys, never rendered timestamps. A
     table with every surface at its default composes join-free SQL.
     `table.render` elects each structural instant's rendering (the
@@ -483,11 +487,12 @@ def build_state_render_sql(
     ]
     where_clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
 
-    return (
+    sql = (
         f'SELECT {select_list} FROM ({relation_sql}) AS "{base_alias}"{joins_sql}'
         f"{where_clause}"
         f' ORDER BY "{base_alias}"."created_sim_time", "{base_alias}"."record_id"'
     )
+    return matching_no_row_sql(sql) if table.where_matches_no_row else sql
 
 
 # ---------------------------------------------------------------------------
@@ -513,7 +518,8 @@ def build_junction_render_sql(
     fall-through, byte-identical passthrough when no labels are declared. When
     `table.where` is non-empty, the membership rows' owner `record_id` is semi-joined
     against `build_selection_spine_sql(table.owner_kind, …)` (doc § The parent lookup) —
-    no owner attribute projects, only membership. A windowed export runs this same
+    no owner attribute projects, only membership; under `table.where_matches_no_row`
+    the render yields no row. A windowed export runs this same
     render over the truncated tape at each horizon, where an interval open at the
     horizon presents a NULL `left_sim_time`. Total ORDER BY `(record_id, join_index)`,
     then the tie-break only a corrupted emit's repeated `join_index` reaches:
@@ -583,8 +589,9 @@ def build_junction_render_sql(
         f'CAST("_mem"."{name}" AS VARCHAR) NULLS FIRST' for name in element_columns
     )
 
-    return (
+    sql = (
         f'SELECT {select_list} FROM ({relation_sql}) AS "_mem"{joins_sql}'
         f"{where_clause}"
         f" ORDER BY {', '.join(order_terms)}"
     )
+    return matching_no_row_sql(sql) if table.where_matches_no_row else sql

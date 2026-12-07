@@ -53,8 +53,8 @@ from fabulexa_forge.exporters.dimensional.populations import (
     absent_columns,
     dim_identity_relation_at_end_sql,
     fk_destination_population_sql,
-    matching_no_row_sql,
 )
+from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
     slice_only_refusal_message,

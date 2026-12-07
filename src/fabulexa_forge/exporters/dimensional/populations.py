@@ -34,6 +34,7 @@ from fabulexa_forge.derivations.presentation_key import (
     build_presentation_key_at_end_sql,
 )
 from fabulexa_forge.derivations.record_index import build_record_index_at_end_sql
+from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
@@ -59,21 +60,6 @@ def absent_columns(
     """
     present = {column.name for column in columns}
     return [name for name in names if name not in present]
-
-
-def matching_no_row_sql(relation_sql: str) -> str:
-    """`relation_sql` narrowed by a false predicate: its columns, no row.
-
-    The compiled form of a predicate a marked bundle's absent column makes
-    match no row; DuckDB folds the false filter, so no table is scanned.
-
-    Args:
-        relation_sql: A complete SELECT.
-
-    Returns:
-        A SELECT of every column of `relation_sql` that yields no row.
-    """
-    return f'SELECT * FROM ({relation_sql}) AS "_matches_no_row" WHERE FALSE'
 
 
 def _population_predicate(

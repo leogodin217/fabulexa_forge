@@ -87,7 +87,11 @@ from fabulexa_forge.exporters.dimensional.populations import (
 )
 from fabulexa_forge.exporters.dimensional.scd import projected_tracked_props
 from fabulexa_forge.exporters.election import check_surface_declared, resolve_election
-from fabulexa_forge.exporters.notices import column_absent_notice
+from fabulexa_forge.exporters.notices import (
+    MATCHES_NO_ROW,
+    OMITTED_FROM_OUTPUT,
+    column_absent_notice,
+)
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
     is_reserved_table_name,
@@ -1286,9 +1290,6 @@ def check_dim_key_agreement(
 # Absent columns on a marked bundle (Decision 25)
 # ---------------------------------------------------------------------------
 
-#: The result phrasing of a predicate a marked bundle's absent column empties.
-_MATCHES_NO_ROW = "the predicate matches no row"
-
 
 @dataclass(frozen=True)
 class AbsentColumn:
@@ -1681,7 +1682,7 @@ def _omission_result(
         )
     if omission.cause == "derived":
         return f"derived column '{column}' is omitted"
-    return "omitted from the output"
+    return OMITTED_FROM_OUTPUT
 
 
 def _deliver_absence_notices(
@@ -1702,7 +1703,7 @@ def _deliver_absence_notices(
         notice_sink: Receiver for the notices.
     """
     for absent in plan.predicate:
-        notice_sink(absent.notice(_MATCHES_NO_ROW))
+        notice_sink(absent.notice(MATCHES_NO_ROW))
     for col_decl in table_decl.columns:
         omission = plan.omissions.get(col_decl.name)
         if omission is not None:
@@ -1711,7 +1712,7 @@ def _deliver_absence_notices(
             )
             notice_sink(omission.root.notice(result))
         for absent in plan.fk_where.get(col_decl.name, ()):
-            notice_sink(absent.notice(_MATCHES_NO_ROW))
+            notice_sink(absent.notice(MATCHES_NO_ROW))
 
 
 # ---------------------------------------------------------------------------

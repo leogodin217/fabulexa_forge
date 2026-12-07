@@ -78,6 +78,7 @@ from fabulexa_forge.exporters.election import build_identity_translation_sql
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
     build_selection_spine_sql,
+    matching_no_row_sql,
 )
 from fabulexa_forge.exporters.source.columns import (
     KIND_OUTPUT_SUFFIX,
@@ -172,6 +173,10 @@ class SourceEventSourcePlan:
     detected at the decl. Narrows the fold's records/intervals
     (`_build_records_arm_sql` / `_build_membership_arm_sql`) and feeds the
     plan-time selection-aware overlap gate's typed-value comparison."""
+    where_matches_no_row: bool = False
+    """True when a marked bundle lacks a `where` key (Decision 25): the
+    key is dropped from `where` with its notice, the source logs no event,
+    and the overlap gate counts it disjoint from every source."""
     render: "tuple[tuple[str, RenderElection], ...]" = ()
     """The source's resolved log-site render entries (doc § Event-log and
     after-image reach): bare audited name -> the `(kind, property)`
@@ -522,26 +527,30 @@ def _narrow_fold_by_spine_sql(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
-    where: "tuple[WhereEntry, ...]",
+    source: SourceEventSourcePlan,
     fold_sql: str,
 ) -> str:
     """Narrow one arm's own fold rows to `build_selection_spine_sql`'s
     selection (doc § Row selection), via a `record_id` semi-join — the
     records arm's own `where`, or the membership arm's owner `where` (the
-    parent lookup). Unchanged when the spine applies no restriction. Shared
-    by both arms.
+    parent lookup). Unchanged when the spine applies no restriction; no row
+    under `source.where_matches_no_row`. Shared by both arms.
 
     Args:
         sidecar: The open emit's sidecar.
         fork_path: The sole branch.
         kind: The subject kind (the owner kind for the membership arm).
-        where: The arm's resolved predicate entries.
+        source: The arm's resolved source (its `where` entries and
+            `where_matches_no_row`).
         fold_sql: The arm's own fold SELECT, `record_id`-bearing.
 
     Returns:
-        `fold_sql` semi-joined to the spine, or `fold_sql` unchanged.
+        `fold_sql` semi-joined to the spine, `fold_sql` with no row, or
+        `fold_sql` unchanged.
     """
-    spine_sql = build_selection_spine_sql(sidecar, fork_path, kind, where)
+    if source.where_matches_no_row:
+        return matching_no_row_sql(fold_sql)
+    spine_sql = build_selection_spine_sql(sidecar, fork_path, kind, source.where)
     if spine_sql is None:
         return fold_sql
     return f'SELECT * FROM ({fold_sql}) AS "_f" WHERE "_f"."record_id" IN ({spine_sql})'
@@ -785,9 +794,7 @@ def _build_records_arm_sql(
         sidecar, fork_path, kind, properties, change_scope=properties, ordered=True
     )
 
-    narrowed_sql = _narrow_fold_by_spine_sql(
-        sidecar, fork_path, kind, source.where, fold_sql
-    )
+    narrowed_sql = _narrow_fold_by_spine_sql(sidecar, fork_path, kind, source, fold_sql)
 
     edges_by_property = {
         edge.source_column[len(_PROP_PREFIX) :]: edge for edge in source.change_edges
@@ -1061,7 +1068,7 @@ def _build_membership_arm_sql(
         sidecar, fork_path, owner_kind, property_name, bare_fields, ordered=True
     )
     fold_sql = _narrow_fold_by_spine_sql(
-        sidecar, fork_path, owner_kind, source.where, fold_sql
+        sidecar, fork_path, owner_kind, source, fold_sql
     )
     reference_fields = membership_reference_fields(
         sidecar.membership_table(owner_kind, property_name)

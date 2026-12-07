@@ -11,7 +11,8 @@ a sibling (design doc § The selection-spine device). Moved verbatim from
 same two-case structure). `notice_values_outside_domain` is the two-case
 `predicate-value-outside-domain` device itself, and `declared_domain` the one
 closed-domain resolver, both shared with the dimensional mode's
-`check_predicate_values_declared`.
+`check_predicate_values_declared`. `matching_no_row_sql` is the compiled form
+of a predicate a marked bundle's absent column empties, in every mode.
 
 Layer-direction invariant: imports the reader (`build_records_relation_sql`,
 the records-column prefixes, `Sidecar`), `fabulexa_forge._sql`
@@ -151,6 +152,21 @@ def build_selection_spine_sql(
         for entry in where
     )
     return f'SELECT "record_id" FROM ({relation_sql}) AS "_spine" WHERE {conditions}'
+
+
+def matching_no_row_sql(relation_sql: str) -> str:
+    """`relation_sql` narrowed by a false predicate: its columns, no row.
+
+    The compiled form of a predicate a marked bundle's absent column makes
+    match no row; DuckDB folds the false filter, so no table is scanned.
+
+    Args:
+        relation_sql: A complete SELECT.
+
+    Returns:
+        A SELECT of every column of `relation_sql` that yields no row.
+    """
+    return f'SELECT * FROM ({relation_sql}) AS "_matches_no_row" WHERE FALSE'
 
 
 def where_predicate_elements(value: "str | list[str]") -> list[str]:
