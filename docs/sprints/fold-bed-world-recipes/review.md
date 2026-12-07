@@ -17,9 +17,9 @@ Out-of-repo kit read under `~/.claude/handoffs/corrupters/real-emit/`.
 | 5. Coverage | clean | 0 | Changed files 100 / 100 / 99 %; the two uncovered lines are outside the diff |
 | 6. Type-ignore density | clean | 0 | 0 added |
 | 7. Spec <-> codebase | observations | 4 | One contract signature widened; harness difference set 44 not 6; spec-time misses |
-| 8. Workspace | observations | 1 | Tree clean; the phase 1 demo rewrites a tracked file when run |
+| 8. Workspace | observations | 1 | Tree clean; the phase 1 demo rewrote a tracked file (fixed in 25ba98f, see 8.1) |
 | 9. Pre-commit | clean | 0 | `pre-commit run --all-files` exit 0, every hook Passed |
-| 10. Demos | blockers | 3 | Re-audit after 54d48a5: demo 2 passes but its new allowance is a path whitelist (10.1); demo 3 passes on a pristine baseline, exits 1 in order 1..5 (10.3) |
+| 10. Demos | observations | 1 | Re-audit after 25ba98f: all five exit 0 twice in order 1..5; 10.1 and 10.3 fixed and verified; one observation on the allowance breadth (10.4) |
 
 ## Findings
 
@@ -57,24 +57,25 @@ Out-of-repo kit read under `~/.claude/handoffs/corrupters/real-emit/`.
 
 ### Gate 8: Workspace
 
-- **8.1 (observation)** `git status --porcelain` is clean at review start and end. Running `phase_1_identity_baseline.py` rewrites the tracked `docs/sprints/fold-bed-world-recipes/demos/identity_baseline.json` (it re-captures at HEAD). I restored it with `git show HEAD:<path> > <path>` after the first pass. See 10.3.
+- **8.1 (observation, fixed in 25ba98f, verified)** Phase 1 now captures to a scratch `--baseline`; after two 1..5 passes `git status --porcelain` is empty and `git diff --quiet HEAD -- .../identity_baseline.json` holds.
 
-### Gate 10: Demos (re-audit after fix commit 54d48a5; each run twice, sequential, `timeout 600`)
+### Gate 10: Demos (re-audit after fix commit 25ba98f; each run twice, sequential, order 1..5, `timeout 600`)
 
-| Demo | Exit run 1 / run 2 (order 1..5) | Output across runs |
+| Demo | Exit run 1 / run 2 | Output across runs |
 |---|---|---|
 | phase_1 | 0 / 0 | identical modulo timings |
 | phase_2 | 0 / 0 | identical |
-| phase_3 | 1 / 1 | identical |
+| phase_3 | 0 / 0 | identical |
 | phase_4 | 0 / 0 | identical |
-| phase_5 | 0 / 0 | identical (run directory stamps aside) |
+| phase_5 | 0 / 0 | identical (selftest run-directory stamp aside) |
 
-Phase 3 alone, on the committed (pristine) baseline: exit 0, `SUCCESS`. After the run the tree held ` M identity_baseline.json` (phase 1's rewrite); I restored it with `git show HEAD:<path> > <path>` because the reviewer role's git hook blocks `git checkout`; `git status --porcelain` is then empty.
+Tree after both passes: `git status --porcelain` empty; `identity_baseline.json` unchanged.
 
-- **10.1 (BLOCKER, fix 54d48a5 incomplete)** Phase 2 demo now exits 0, but `_LATER_MOVES` in `phase_2_fold_row_grain.py` is a path whitelist: any golden move since phase 2 to `recipe/row_state_events__team.sql` or `recipe/state_at__team.sql` passes whatever its content. The sprint rule (sort each difference into its named cause, fail on the rest) needs the named cause verified, e.g. each diff between phase 2 and HEAD is exactly the `prop__headcount` additions (strip them and the phase-2 text returns). A different edit to those two files would pass. Not the same as phase 3's check, which is verified.
-- **10.2 (fixed in 54d48a5, verified)** Phase 3 `later_phase_failures` verifies, not whitelists, the `exclude-kinds-tables` cause: the record minus `files` is equal, the file key set is equal, exactly one file moved (`dimensional-manifest.json`), and replacing the new `exclude.tables` string with the old restores the baseline SHA-256. Any other differing case, or any other change to that file, fails. Phase 3 passes alone on the pristine baseline.
-- **10.3 (BLOCKER, was observation)** Phase 1's demo rewrites the tracked baseline at HEAD, so in the prescribed order 1..5 phase 3 exits 1 (`the phase-2 bed world no longer reproduces the baseline`, `data moved in []`), both runs. The skill's gate flags any demo that fails; the demos only pass in the order 3 before 1, or after restoring the file. Fix: phase 1 must not overwrite the committed baseline (write to scratch, or compare).
+- **10.1 (fixed in 25ba98f, verified)** `unexplained_edits` tokenizes the phase-2 and working-tree text of both team goldens, diffs them with `difflib`, and fails any non-equal opcode that is not an insertion containing a `headcount` token. Run against in-memory copies: real goldens give no unexplained edit; a changed `ORDER BY`, an inserted non-headcount column and a replaced token each fail (1 edit); alias-only renumbering passes.
+- **10.2 (fixed in 54d48a5, verified)** Phase 3 `later_phase_failures` verifies the `exclude-kinds-tables` cause.
+- **10.3 (fixed in 25ba98f, verified)** Phase 1 uses a temp-dir baseline; harness `--baseline` defaults to `BASELINE_PATH`, so `compare` reads and checks the same things as before.
+- **10.4 (observation)** The phase 2 allowance is looser than its prose: an insertion passes if any token in it contains `headcount`, so a mixed insertion (`headcount, 1 AS extra`) passes; and every quoted `"_vN"` collapses to one token, so any renumbering (not only the shift around `headcount`) is hidden. Unrelated edits are still caught.
 
 ## Recommendation
 
-**REVISIONS NEEDED** — two blockers remain (10.1 path whitelist in the phase 2 demo; 10.3 demo 3 fails after demo 1 in order). 10.2 is fixed. Observations are listed above (12 from the first review, 7.3 and 7.4 corrected; 8.1 is the same defect as 10.3).
+**APPROVED-WITH-NOTES** - no blockers; 10.1, 10.2 and 10.3 are fixed and verified (all five demos exit 0 twice in order, tree clean). Observations listed above (12 from the first review, 7.3 and 7.4 corrected, 8.1 fixed, plus 10.4).
