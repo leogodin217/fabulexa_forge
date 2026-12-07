@@ -59,14 +59,14 @@ def spanning_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def device_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """`device` minting presentation_id: v1 created at 10, its serial changed
-    at 30; v2 created at 20."""
+    """`device` minting presentation_id: dev01 created at 10, its serial changed
+    at 30; dev02 created at 20."""
     return write_fold_emit(
         tmp_path_factory.mktemp("device"),
         fold_type(DEVICE, (tracked("serial"),), presentation_id_type="BIGINT"),
         [
             record_row(
-                "v1",
+                "dev01",
                 created=10,
                 last_mutation=30,
                 record_index=0,
@@ -74,7 +74,7 @@ def device_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 presentation_id=101,
             ),
             record_row(
-                "v2",
+                "dev02",
                 created=20,
                 last_mutation=20,
                 record_index=1,
@@ -83,9 +83,9 @@ def device_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
             ),
         ],
         [
-            history_row(DEVICE, "v1", "serial", 10, "a"),
-            history_row(DEVICE, "v1", "serial", 30, "b"),
-            history_row(DEVICE, "v2", "serial", 20, "c"),
+            history_row(DEVICE, "dev01", "serial", 10, "a"),
+            history_row(DEVICE, "dev01", "serial", 30, "b"),
+            history_row(DEVICE, "dev02", "serial", 20, "c"),
         ],
     )
 
@@ -160,15 +160,15 @@ def test_minting_kind_record_state_carries_presentation_id_second(
     events, columns, rows = play(device_dir, _selection(DEVICE), HORIZON)
     assert columns[1] == "presentation_id"
     assert {row["record_id"]: str(row["presentation_id"]) for row in rows} == {
-        "v1": "101",
-        "v2": "102",
+        "dev01": "101",
+        "dev02": "102",
     }
     created = {event.record_id: event.after for event in events if event.op == "c"}
     assert {
         rid: after["presentation_id"] for rid, after in created.items() if after
     } == {
-        "v1": "101",
-        "v2": "102",
+        "dev01": "101",
+        "dev02": "102",
     }
 
 
