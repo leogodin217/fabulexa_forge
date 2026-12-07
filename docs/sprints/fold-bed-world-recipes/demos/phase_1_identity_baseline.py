@@ -3,11 +3,12 @@
 Demo: the identity baseline, captured on untouched `src` (claim 37's evidence).
 
 1. `src` is untouched: `git diff HEAD -- src` and `git status -- src` are empty.
-2. The identity harness captures `identity_baseline.json`.
+2. The identity harness captures a baseline to a scratch file (never the
+   tracked `identity_baseline.json`, which later phases extend).
 3. The fold-identity test passes: every (world, kind, projection) fold output
    equals its golden under `tests/derivations/golden/fold_identity/`.
-4. The identity harness's `compare` equals the baseline just captured (a second
-   run: deterministic).
+4. The identity harness's `compare` equals the scratch baseline just captured
+   (a second run: deterministic; any difference fails, none is named).
 
 Exits non-zero on any step that does not hold.
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -72,16 +74,23 @@ def src_untouched() -> bool:
 def main() -> int:
     if not src_untouched():
         return 1
-    harness = [sys.executable, str(_HARNESS)]
-    captured = run([*harness, "capture"])
-    if not step("identity harness: capture", captured):
-        return 1
-    fold_test = run([sys.executable, "-m", "pytest", str(_FOLD_IDENTITY_TEST), "-q"])
-    if not step("fold-identity goldens: equal", fold_test):
-        return 1
-    compared = run([*harness, "compare"])
-    if not step("identity harness: compare", compared):
-        return 1
+    with tempfile.TemporaryDirectory() as scratch:
+        baseline = Path(scratch) / "identity_baseline.json"
+        captured = run(
+            [sys.executable, str(_HARNESS), "capture", "--baseline", str(baseline)]
+        )
+        if not step("identity harness: capture (scratch baseline)", captured):
+            return 1
+        fold_test = run(
+            [sys.executable, "-m", "pytest", str(_FOLD_IDENTITY_TEST), "-q"]
+        )
+        if not step("fold-identity goldens: equal", fold_test):
+            return 1
+        compared = run(
+            [sys.executable, str(_HARNESS), "compare", "--baseline", str(baseline)]
+        )
+        if not step("identity harness: compare", compared):
+            return 1
     harness_verdict = compared.stdout.splitlines()[-2]
     print(f"SUCCESS: {last_line(fold_test)}; harness {harness_verdict}")
     return 0

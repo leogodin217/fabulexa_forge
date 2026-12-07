@@ -27,7 +27,10 @@ Demo: the row-state-events fold at row grain, and source's per-copy event log.
    2 moved since phase 1 is a `fold_sql/*/row_state_events__<kind>.sql`
    (decision 5, the builder's text); every file moved since phase 2 is decision
    5's named second move (phase 3: the recipe world's `row_state_events__team`
-   and `state_at__team`); nothing else moved (the fold-identity goldens
+   and `state_at__team`) and its change is that move's cause: token by token
+   against its phase-2 text, nothing removed or replaced, every insertion
+   naming the new tracked property `headcount` (the fold's positional `_vN`
+   aliases renumber around it); nothing else moved (the fold-identity goldens
    included).
 5. The identity harness `compare` (all equal) and the fold-identity test.
 
@@ -43,7 +46,9 @@ Run from the worktree root:
 from __future__ import annotations
 
 import csv
+import difflib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -83,6 +88,11 @@ _LATER_MOVES = frozenset(
 """Decision 5's second move: phase 3 regenerates the recipe world's two team
 fold texts (the new tracked property). Any other golden moved since phase 2
 is unexplained."""
+_LATER_CAUSE = "headcount"
+"""The second move's cause: `team`'s new tracked property. Each edit phase 3
+made to a later-moved golden's text is an insertion naming it."""
+_SQL_TOKEN = re.compile(r'"[^"]*"|\'[^\']*\'|\w+|[^\s\w]')
+_FOLD_ALIAS = re.compile(r'"_v\d+"')
 _TIMEOUT_SECONDS = 600
 _FORK = "trunk"
 
@@ -429,6 +439,37 @@ def moved_goldens(*revisions: str) -> list[str]:
     ).stdout.split()
 
 
+def sql_tokens(text: str) -> list[str]:
+    """`text`'s SQL tokens, the fold's positional `"_vN"` aliases as one."""
+    return [
+        '"_v#"' if _FOLD_ALIAS.fullmatch(token) else token
+        for token in _SQL_TOKEN.findall(text)
+    ]
+
+
+def unexplained_edits(old: str, new: str) -> list[str]:
+    """Every edit from `old` to `new` that is not an insertion naming the new
+    tracked property, rendered as `<op>: <old tokens> => <new tokens>`."""
+    before, after = sql_tokens(old), sql_tokens(new)
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    return [
+        f"{op}: {' '.join(before[i1:i2])} => {' '.join(after[j1:j2])}"
+        for op, i1, i2, j1, j2 in matcher.get_opcodes()
+        if op != "equal"
+        and not (
+            op == "insert" and any(_LATER_CAUSE in token for token in after[j1:j2])
+        )
+    ]
+
+
+def later_move_edits(path: str) -> list[str]:
+    """`path`'s unexplained edits since phase 2 (its working-tree text against
+    its phase-2 text)."""
+    old = run(["git", "show", f"{_PHASE_2_COMMIT}:{path}"]).stdout
+    new = (_REPO_ROOT / path).read_text(encoding="utf-8")
+    return unexplained_edits(old, new)
+
+
 def check_goldens() -> bool:
     """Step 4: every golden phase 2 moved is a row-state fold text; every
     later move is decision 5's named second move."""
@@ -446,7 +487,13 @@ def check_goldens() -> bool:
     for path in builder_text:
         print(f"      builder text (Decision 19's spine): {path}")
     for path in sorted(set(later) & _LATER_MOVES):
-        print(f"      later, phase 3 (the new tracked property): {path}")
+        edits = later_move_edits(path)
+        if edits:
+            leftover.append(path)
+            for edit in edits:
+                print(f"      UNEXPLAINED edit in {path}: {edit[:200]}")
+            continue
+        print(f"      later, phase 3 (only {_LATER_CAUSE} inserted): {path}")
     for path in leftover:
         print(f"      UNEXPLAINED: {path}")
     holds = bool(builder_text) and not leftover

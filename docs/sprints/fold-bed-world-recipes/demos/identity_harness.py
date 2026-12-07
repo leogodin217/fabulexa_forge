@@ -3,14 +3,16 @@
 Identity harness: conformant-emit exports stay byte-identical to the baseline.
 
 `capture` runs every case below and writes this sprint's
-`identity_baseline.json` (beside this script); `compare` runs them again and
-exits 1 on any difference from it that the baseline's `expected_differences`
-does not name. Phase 1 captures on untouched `src`; phase 2 compares with no
-expected difference (claim 37: the fold at row grain is byte-identical on a
-conformant emit); phase 3 compares with exactly the base recipes that output
-`records__team` expected to differ (the bed world's new tracked property).
-Spec decision 2. A copy of sprint structural-breaks-downstream's harness with
-only this docstring and its baseline changed.
+`identity_baseline.json` (beside this script; `--baseline` writes another
+path); `compare` runs them again and exits 1 on any difference from it (or
+from `--baseline`) that the baseline's `expected_differences` does not name.
+Phase 1 captures on untouched `src` (to a scratch `--baseline`); phase 2
+compares with no expected difference (claim 37: the fold at row grain is
+byte-identical on a conformant emit); phase 3 compares with exactly the base
+recipes that output `records__team` expected to differ (the bed world's new
+tracked property). Spec decision 2. A copy of sprint
+structural-breaks-downstream's harness with this docstring, its baseline and
+the `--baseline` option changed.
 
 Every case runs through the CLI's own functions (`cmd_init`, `cmd_export`,
 `cmd_stream`) into a fixed layout under a fresh work root, `--fmt csv` where the
@@ -420,24 +422,24 @@ def differing_cases(
     )
 
 
-def capture(work: Path) -> int:
-    """Run every case and write the baseline."""
+def capture(work: Path, baseline_path: Path) -> int:
+    """Run every case and write the baseline to `baseline_path`."""
     cases = run_cases(work)
-    BASELINE_PATH.write_text(
+    baseline_path.write_text(
         json.dumps(
             {"expected_differences": {}, "cases": cases}, indent=2, sort_keys=True
         )
         + "\n",
         encoding="utf-8",
     )
-    print(f"captured {len(cases)} cases to {BASELINE_PATH.name}")
+    print(f"captured {len(cases)} cases to {baseline_path.name}")
     return 0
 
 
-def compare(work: Path) -> int:
-    """Run every case and compare it with the baseline; 1 on an unexpected
-    difference."""
-    baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+def compare(work: Path, baseline_path: Path) -> int:
+    """Run every case and compare it with the baseline at `baseline_path`; 1
+    on an unexpected difference."""
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
     expected: dict[str, str] = baseline["expected_differences"]
     current = run_cases(work)
     differing = differing_cases(baseline["cases"], current)
@@ -460,14 +462,20 @@ def main() -> int:
     parser.add_argument(
         "--work", type=Path, help="an absent directory to work in (default: a temp dir)"
     )
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        default=BASELINE_PATH,
+        help=f"the baseline to write or read (default: {BASELINE_PATH.name})",
+    )
     args = parser.parse_args()
     started = time.monotonic()
     command = capture if args.command == "capture" else compare
     if args.work is not None:
-        exit_code = command(args.work)
+        exit_code = command(args.work, args.baseline)
     else:
         with tempfile.TemporaryDirectory() as scratch:
-            exit_code = command(Path(scratch) / "work")
+            exit_code = command(Path(scratch) / "work", args.baseline)
     print(f"{args.command} took {time.monotonic() - started:.1f}s")
     return exit_code
 
