@@ -7,7 +7,7 @@
 # lost or double-fired. Real retail data is not like that. This config injects
 # a small, labeled dose of the defects a real site accumulates, at rates low
 # enough that every analysis in the export configs still works. The output is
-# a structurally-conformant base emit; compose it with any export config:
+# a corrupted base emit every exporter reads; compose it with any export config:
 #
 #   fabulexa-forge corrupt docs/examples/retail/bundle --config docs/examples/retail/corrupt.yaml --out /tmp/retail-corrupt
 #   fabulexa-forge export /tmp/retail-corrupt docs/examples/retail/dimensional.yaml /tmp/retail-messy.duckdb --fmt duckdb

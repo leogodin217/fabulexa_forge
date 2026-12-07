@@ -150,12 +150,20 @@ registry below the floor. C1 validates against the vendored schema with those
 clauses intact; their diagnosis sits at the structural floor rather than in
 conformance.
 
+A corrupted bundle's `forge_corruption` member is legal under the schema's open top
+level, and no check reads it: `validate`'s verdict on a marked bundle is the verdict on
+its tables and its other sidecar members ([`reader.md`](reader.md) § The corruption
+marks).
+
 ### The checks
 
 `validate` runs nineteen checks. The class column is the contract's: a
 **structural** check reads shape (mostly the sidecar alone), a **semantic** check
-reads data. It is documentation — for the corrupters, it names which guarantees a
-defect may break — and is not a field on `CheckResult`. Every check is exhaustive.
+reads data. It is documentation, not a field on `CheckResult`. Every check is
+exhaustive. The corrupters break conformance on purpose, structural checks included —
+only C3 and C12, from a `schema_drift` column act — and declare every break in
+`defects.json`; `corrupt` refuses (exit 1) an output that fails a check it did not
+declare ([`corrupters.md`](corrupters.md) § The impact vocabulary).
 
 | Check | Class | What it asserts — and forge's implementation notes |
 |---|---|---|
@@ -303,6 +311,16 @@ bound is not evaluated:
 | `prop__lifecycle` is not in `types[ref_kind__subject].lifecycles` | fail — "lifecycle not run by subject" |
 | otherwise | `1 <= prop__run <=` the subject row's `prop__run__<prop__lifecycle>` |
 
+**Run values are read through a cast.** C18 reads every run value — a type's
+`prop__run__<L>`, a roles table's `elem__run`, an `engine__decision` or
+`engine__waiter` `prop__run` — through `TRY_CAST(... AS BIGINT)`. A non-`NULL` value
+that does not cast fails C18 at its row (no run bound can hold for it); a value that
+casts is checked as above. On a conformant emit the cast is the identity, so it
+changes no verdict. It exists so that `validate` returns a verdict on every bundle
+`corrupt` can write: a `schema_drift` retype of an engine-written run column to
+`VARCHAR` or `DOUBLE` would otherwise make C18's integer comparison raise, where
+Invariant 3 asks for a report.
+
 ### Comparison sources
 
 Every check compares a fixed pair of artifacts; naming both sides removes the
@@ -404,6 +422,14 @@ a scenario. `fabulexa-forge validate` is its only user surface.
   which own the data side; a sidecar-only C12 also runs, and diagnoses, on an emit
   whose catalog disagrees with its sidecar.
 
+## Forward constraints
+
+- **The contract's C3 accepts a second fixed table.** The contract's text makes
+  `history` "exactly one" fixed table, and its C3 procedure does not check it; forge's
+  C3 mirrors the procedure, so an emit carrying a second `fixed` table passes. The gap
+  is composite's, the producer's, recorded for its next format version, not a forge check (§
+  Boundaries). Retirement trigger: a contract re-vendor whose C3 checks it.
+
 ## Boundaries
 
 - **`validate` reimplements the contract's procedure, which is itself narrower than
@@ -414,15 +440,20 @@ a scenario. `fabulexa-forge validate` is its only user surface.
   conformance contract; a checker for them would be a separate checker, not an
   extension of `validate`. C1–C13 and C15–C20 likewise pass tied `history` rows, a `NULL` write
   after creation, an exact duplicate row, a zero-width membership interval, and a
-  fixed table other than `history`; which of these the contract's text makes a
-  conformance failure is traced, and ruled for corrupter-made defects, in
-  [`corrupters.md`](corrupters.md) § Forward constraints.
+  fixed table other than `history`. Forge adds no check beyond the contract's
+  procedure: a forge-only check would make "conformant" mean one thing to forge and
+  another to the producer's own checker, and `corrupt`'s source gate would refuse emits
+  the producer calls conformant. Where a corrupter-made defect breaks a contract rule no
+  check reads, the corrupter labels it `contract-only` in `defects.json` rather than
+  checking it ([`corrupters.md`](corrupters.md) § The impact vocabulary); no operation
+  writes a zero-width interval or adds a table. The second fixed table is the
+  procedure's own gap (§ Forward constraints).
 - **Pair agreement is checked where the contract checks it.** C7 holds a reference's
   identity columns NULL-together, and C17 resolves each reference to one target row
   whose `record_index` equals its `ref_index__<n>` sibling. Beyond those clauses,
   `validate` invents no check; the corrupter's pair-atomicity rule exists to keep
   forge's own manifest honest, not to police producers
-  ([`corrupters.md`](corrupters.md) § Reference pairs: one edge, two
+  ([`corrupters.md`](corrupters.md) § Reference edges: one edge, two or three
   encodings).
 - **Consumers trust a conformant emit.** The dimensional exporter's
   tracked-vs-static split, the source exporter's audited-set resolution, and every
@@ -447,7 +478,7 @@ a scenario. `fabulexa-forge validate` is its only user surface.
 | [`../../contract/base-format.md`](../../contract/base-format.md) § Conformance procedure | The vendored conformance procedure this reimplements |
 | [`../../contract/base-format.schema.json`](../../contract/base-format.schema.json) | The vendored JSON Schema C1 validates against |
 | [`bundle.md`](bundle.md) | Consumer-side orientation — the column temporal classes and the genesis guarantee C11/C13 judge |
-| [`corrupters.md`](corrupters.md) | The consumer of the structural/semantic split — which guarantees a defect may break |
+| [`corrupters.md`](corrupters.md) | Corrupting on purpose — every break declared against these checks, `contract-only` for a contract rule no check reads, and `corrupt`'s refusal of an undeclared failure (§ The impact vocabulary) |
 | [`README.md`](README.md) § Inputs and fixtures | The spanning and negative fixtures that give every clause live input |
 | [`../CAPABILITIES.md`](../CAPABILITIES.md) | Feature inventory and status |
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Principles, the isolation boundary, vocabulary |

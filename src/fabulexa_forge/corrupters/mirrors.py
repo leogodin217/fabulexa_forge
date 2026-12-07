@@ -7,8 +7,8 @@ and the series' timelines. `c6_failures`, `c13_genesis_failures` and
 `pairs_present` are the check-exact predicates the impact oracles
 (`corrupters/impact/`) build on: each answers as `validate` does, skips and
 NULL handling included. See
-`docs/architecture/pending/corrupters-over-declared-types.md` § Corrupt at scale
-(Decision 3).
+`docs/architecture/corrupters.md` § The working set,
+the working connection, and scale.
 
 The key adapters at the end of the module convert between Python keys
 (`SeriesKey`, `PairKey`, O(touched)) and the mirrors' Arrow tables.

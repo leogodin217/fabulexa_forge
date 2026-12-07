@@ -41,8 +41,8 @@ Every mode reads the vendored contract's declared record types one kind at a tim
 How each mode presents the columns the contract adds — lifecycle state, origins,
 capacity and booking, any-kind references, membership join order — is that mode's
 port. The dimensional, source, base and streaming modes are ported, as are the
-derivations layer, incremental export, the companion artifacts, stream playback and
-the mixer; in playback's primitive and shaped tiers and in the corrupters, until each
+derivations layer, incremental export, the companion artifacts, stream playback, the
+mixer and the corrupters; in playback's primitive and shaped tiers, until its
 port lands, those columns reach output only through the existing dispatch for their
 role (each doc's § Forward constraints). Tests that await a
 port run as strict expected failures listed in the port ledger
@@ -625,11 +625,10 @@ these are out of reach until the contract restores multi-branch / provenance:
 
 ## Corrupters *(Stage 4)*
 
-Read base, write base. Break **semantic** conformance (C6, C7, C9–C11, C13's
-genesis clause, C16 — each a declared impact) while preserving **structural**
-conformance (C1–C5, C8, C12, C13's structural clauses, and C15); output stays base-shaped
-so any exporter can run
-downstream of a corrupter. A `CorruptConfig` YAML envelope (sibling of `ExportConfig` /
+Read base, write base. Break conformance on purpose — the semantic checks (C6, C7,
+C9–C11, C13's genesis clause, C16–C20) and, through `schema_drift`, the structural C3 and
+C12 — and declare every break; every exporter runs downstream of a corrupter, best-effort
+on what the bundle lacks. A `CorruptConfig` YAML envelope (sibling of `ExportConfig` /
 `StreamConfig`) declares a seed and an ordered list of operations over a shared
 selector/distribution/placement grammar; every run also writes `defects.json`, a
 deterministic, label-grade defect manifest naming every injected defect and the guarantee
@@ -649,31 +648,39 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   eleven-kind vocabulary `mutate_cells` uses) — the split-brain / fuzzy-entity-resolution
   shape (`"Jon"` / `"John"`, a stale price on a second copy).
 - ✓ **Row deletion** (`delete_rows`) — remove sampled rows from records/membership
-  tables, declaring the referential, pin, and history wake the removal trips: an orphaned
-  `history` series (C6), a dangling pin (C9), a dangling membership reference (C10), or
-  subconformance the check suite cannot see.
+  tables, declaring the referential and history wake the removal trips: an orphaned
+  `history` series (C6), a dangling membership reference (C10), an unresolved reference
+  (C17), an ownerless roles row or subjectless decision (C18), a gap in a member's join
+  order (C20), or a contract-only break (`record_index` gap, ownerless membership). A
+  deletion never trips the pin check (C9 holds a pinned id to at most one row).
 - ✓ **Phantom-row injection** (`insert_rows`) — clone sampled donor rows under a fresh,
   plausible `record_id` guaranteed absent from the kind's id universe; optionally
-  resample matched payload columns so the ghost record doesn't mirror its donor.
-- ✓ **Schema drift** (`schema_drift`) — rename/retype/drop payload columns.
+  resample matched payload columns so the ghost record doesn't mirror its donor. A phantom
+  keeps its donor's cause (`origin`, `origin_number`), so a `generated` / `arrives` /
+  `made_by` phantom is caught by its cause key (C19), and one on a tracked kind by its
+  missing genesis row (C13).
+- ✓ **Schema drift** (`schema_drift`) — rename/retype/drop payload columns,
+  engine-written and enum-domained columns included; a rename or drop of an engine-written
+  column is a declared structural break (C12), of a column an `ids_of_kind_in` names C3.
 - ✓ **Referential breakage** (`dangle_reference`) — rewrite sampled reference ids to a
-  guaranteed-absent sentinel (deliberate C10 violation).
+  guaranteed-absent sentinel (C10 on a member pair, C17 on a records reference), fixed,
+  any-kind and engine-written references alike, every encoding of the edge in one defect.
 - ✓ **Referential mis-pointing** (`mispoint_reference`) — rewrite sampled reference ids to
-  a wrong-but-real donor row from the same target table: RI stays green (C10 and C7 pass
+  a wrong-but-real donor row of the same target kind: RI holds (C10, C7 and C17 pass
   by construction), but the reference points at the wrong entity — recoverable only via
   `defects.json`. `constraint: created_after_reference` narrows the donor pool to a
   point-in-time dangling reference: one that resolves now but was dangling when written.
 - ✓ **Temporal defects over `history`** (family C: `freeze_series`, `drop_events`,
   `shift_sim_time`) — suppress a change series' tail so its value sticks, drop sampled
   events (lost CDC messages), or skew/collide/reorder event timestamps. Each defect
-  declares `C6`, `C11`, `C13`, or `beyond-c1-c12` by mirroring C6's round-trip predicate,
-  C11's converse, and C13's genesis clause against the working state (a drop that empties
-  a series or removes its genesis tick, or an `offset` that shifts the genesis tick).
+  declares `C6`, `C11` or `C13` where C6's round-trip, C11's converse or C13's genesis
+  clause fails, `contract-only` for a tick collision, a non-increasing or post-slice tick
+  or two equal neighbours, and `none` otherwise.
 - ✓ **Interval defects over membership timelines** (family E: `distort_intervals`) —
   overlap an adjacent interval pair, shrink a closed interval into a coverage gap, or
   invert a closed interval's `joined_sim_time`/`left_sim_time`. `overlap`/`gap` declare
-  `beyond-c1-c12`; `left_before_join` declares a genuine `C10` break — the only C10 break
-  besides `dangle_reference`'s.
+  `none` (C10 and C20 cannot fire); `left_before_join` declares `C10`, and `C20` when the
+  raised join passes the member's next join.
 - ✓ **Multi-table class targeting** — a five-way table selector (`table` / `tables` /
   `glob` / `category` / `record_kind`) with exact-or-pattern `columns` entries; one
   operation, one pooled `amount`, over a whole class of tables — emit-portable
@@ -682,6 +689,37 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   units the draw hits: `entity_scoped` (seeded entity subset), `clustered_temporal`
   (sim-time windows), `correlated` (MNAR cross-column weighting); a seeded weighted draw
   that preserves `amount`'s exactness.
+- ✓ **Engine kinds and engine-written columns as targets** — `category`, `record_kind`
+  and `glob` pool engine kinds' tables and engine-written collections like any other;
+  lifecycle state/run/entered, capacity and booking columns, queues, waiters and the
+  decision log are corruptible, each defect declaring what the oracles find (C16 and C18
+  on a state, C17 on a queue or waiter, C6 on a tracked capacity column, …).
+- ✓ **Impact resolved by check oracles** — each operation reports what it did (its acts);
+  one oracle per breakable check mirrors `validate` over the touched subjects, and a
+  contract-rule oracle labels what no check reads: `contract-only` (the contract forbids
+  it — a tick collision, an exact duplicate, a never-NULL engine column nulled) against
+  `none` (legal and wrong — a misspelt name).
+- ✓ **`defects.json` version 2** — locators name tables verbatim from `base.json`
+  (engine kinds and `membership__<K>__<p>` included), membership rows are keyed on
+  `join_index`, impact codes are C3, C6, C7, C9–C13, C16–C20 sorted by number, or one of
+  the sentinels `contract-only` / `none`. Breaking for a version-1 reader. See
+  [`architecture/corrupters.md`](architecture/corrupters.md) § `defects.json` version 2.
+- ✓ **Self-check** — every corrupt run validates its own output: a failing check no
+  defect declares is a forge defect, and `corrupt` exits 1 without writing `defects.json`.
+- ✓ **The marked bundle** — `corrupt` writes a `forge_corruption` marker into the
+  `base.json` it writes and recomputes `row_census` from the written rows. On a marked
+  bundle, a column an export or stream config names but the bundle lacks gives a
+  `column-absent-from-corrupted-bundle` notice and the export carries on without it, in
+  dimensional, source, base, streaming and incremental; an unmarked bundle raises as
+  always.
+- ✓ **Corrupt at scale** — every DuckDB instance runs under the reader's thread cap,
+  memory limit and spill directory; impact resolves in a fixed number of statements per
+  operation. On security-logs, 21 operations at about 1 % (53,118 defects) take 51.9 s
+  at a 2.814 GiB peak, a 1 % `drop_events` 8.45 s at 2.24 GiB; on nhs 8.2 s at 1.80 GiB
+  (THP `madvise`).
+- ✓ **Bed-world corrupt recipes** — 27 recipes on the bed world, each with its lesson,
+  what `validate` reports and what `defects.json` declares. See
+  [`recipes/README.md`](recipes/README.md) § Corrupters.
 - ✓ **Documentation fidelity** — the base-emit writer round-trips every sidecar
   column attribute the reader models, the documentation and value-declaration
   attributes included, plus `tables[].description`: attributes follow a
@@ -761,7 +799,9 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   `--mode dimensional` (default), `--mode source`, or `--mode streaming`.
 - ✓ `fabulexa-forge corrupt` *(Stage 4)* — `fabulexa-forge corrupt <emit_dir> --config <corrupt.yaml>
   --out <out_dir>`: apply a corrupter config, writing the broken `run.duckdb` +
-  regenerated `base.json` plus `defects.json` (always written; no suppress flag). See
+  regenerated `base.json` (carrying the `forge_corruption` marker) plus `defects.json`
+  (always written; no suppress flag). Exits 1, writing no `defects.json`, when its
+  self-check finds a failing check no defect declares — a forge defect. See
   [`architecture/corrupters.md`](architecture/corrupters.md).
 - ✓ `fabulexa-forge compare` — `fabulexa-forge compare EXPECTED ACTUAL [--tables ...]
   [--max-row-diffs N] [--format text|json]`: exact-equality verdict + discrepancy

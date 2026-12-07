@@ -4,9 +4,9 @@ Both read the post-operation `WorkingTable` specs, which are what the writer
 will write (`write_base_emit` rebuilds each table entry from its spec and
 copies every registry verbatim), and issue no statement. A subject is a table
 entry; its read set is the entry's column list, so only a column act
-participates (Decision 10). Each evaluates the reader's own clause functions
+participates. Each evaluates the reader's own clause functions
 on the post-operation entries, so its predicate is `validate`'s. See
-`docs/architecture/pending/corrupters-over-declared-types.md` § The impact
+`docs/architecture/corrupters.md` § The impact
 model.
 """
 

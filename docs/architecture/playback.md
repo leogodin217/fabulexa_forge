@@ -457,9 +457,13 @@ selection-resolvability checks; semantic conformance (C6/C7/C9–C12) is never
 re-checked and defects flow through faithfully — which is what makes corrupted
 tapes play identically to intact ones (the learning environment's answer keys
 and record/replay stand on it). Totality is the sharpened form: every fold and
-every seam operation is a **total** function of structurally-conformant input —
-no inner join, filter, or cast may drop or error on a row a semantic defect
-made weird. A tier-2 `state` tracked value whose corrupted history text does
+every seam operation is a **total** function of structurally-conformant input,
+and of a bundle carrying a declared structural break (a C3 or C12 break from a
+`schema_drift` column act) — the folds read the sidecar's column lists, never the
+contract's, so a renamed, dropped or retyped column is read as the sidecar declares
+it — and no inner join, filter, or cast may drop or error on a row a defect
+made weird. A playback selection naming a column a marked bundle lacks is the one
+open case (§ Forward constraints). A tier-2 `state` tracked value whose corrupted history text does
 not parse reconstructs `NULL` via `TRY_CAST` (a cast never errors). The same
 posture governs published identity: the seam runs no publication gate — the
 uniqueness guard is a data check permissive totality forbids (a `mutate_cells`
@@ -525,7 +529,8 @@ untouched.
    [`dimensional.md`](dimensional.md)) while its value flows under presentation
    names, presented as the recorded trail in a `state` answer.
 6. **Permissive totality.** Every operation is total over
-   structurally-conformant input; semantic defects flow through verbatim.
+   structurally-conformant input and over a declared C3 or C12 break, the folds
+   reading the sidecar's column lists; defects flow through verbatim.
 7. **Rendered-instant agreement.** One absolute instant renders byte-identically
    wherever it appears — event `ts`, snapshot `_ts` — under one resolved anchor
    (a tier-1 guarantee); tier-2 values keep their mode's shipped full-export
@@ -658,6 +663,21 @@ any id.
 
 ## Forward constraints
 
+- **Playback over a marked bundle.** On a marked bundle
+  ([`corrupters.md`](corrupters.md) § The marked bundle), a playback selection naming a
+  column the bundle lacks must follow the corrupted-bundle rule: the column is omitted
+  from what playback returns, matches nothing in a predicate, and raises one
+  `column-absent-from-corrupted-bundle` [notice](notices.md), never an error. Shaped
+  playback (through dimensional validation) and the stream head and seek (through the
+  streaming eager pass) follow it already, through shared code; playback's own
+  selections do not. Retires with the playback port.
+- **Playback's order among a record's copies.** Playback reads the row-state-events
+  fold in its own order, which ties a duplicated record's copies
+  ([`derivations.md`](derivations.md) § The row-state-events derivation). Its event
+  order must be total on a conflicting copy, as streaming's repeat tail and source's
+  row ordinal make theirs; and if playback pairs a record's consecutive events (a
+  change payload), it partitions by the row ordinal (`with_row_ordinal=True`), as
+  source's event log does. Retires with the playback port.
 - **Positional atom selections in the playback tests.**
   [`tests/playback/test_events.py`](../../tests/playback/test_events.py) and
   [`tests/playback/test_snapshot.py`](../../tests/playback/test_snapshot.py)

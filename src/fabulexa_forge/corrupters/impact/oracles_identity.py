@@ -8,7 +8,7 @@ origin_number[, link])` (cross-row: every row of the group, so an exact copy
 of a numbered row breaks it). C20's subject is one owner's rows in one
 membership table. Each group subject is evaluated with `validate`'s
 statement restricted to the touched groups (`groups.group_drafts`). See
-`docs/architecture/pending/corrupters-over-declared-types.md` § The impact
+`docs/architecture/corrupters.md` § The impact
 model.
 """
 

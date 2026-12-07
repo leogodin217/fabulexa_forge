@@ -4,8 +4,8 @@ Every check oracle runs over the operation's resolution scope; a draft some
 oracle returns declares those checks, sorted by number. A draft no oracle
 returns declares `contract-only` when `contract_rule_drafts` finds it breaking
 a contract rule, else `none`. See
-`docs/architecture/pending/corrupters-over-declared-types.md` § The impact
-model (Decision 4) and § The impact vocabulary (Decision 7).
+`docs/architecture/corrupters.md` § The impact
+model and § The impact vocabulary.
 """
 
 from __future__ import annotations

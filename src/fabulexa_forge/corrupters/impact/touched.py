@@ -8,8 +8,7 @@ records identities an act touches. `act_images` lists the row images an act
 touches on one table (the group subjects key them), `column_act_drafts` the
 drafts whose column act reaches a table entry's column list, and
 `edge_table` / `naming_rows` the rows whose reference names a touched
-identity. See `docs/architecture/pending/corrupters-over-declared-types.md`
-§ The impact model.
+identity. See `docs/architecture/corrupters.md` § The impact model.
 """
 
 from __future__ import annotations

@@ -2,7 +2,9 @@
 
 Each test runs `corrupt_emit` on the fixture the claim names, reads the written
 `defects.json` and `validate`'s verdict on the corrupted emit. One test per
-claim of `docs/architecture/pending/corrupters-over-declared-types.md` § Claims,
+claim of the corrupters-over-declared-types design (its claim list is in git
+history at tag base-format-15-27; the contract is
+`docs/architecture/corrupters.md`),
 named `test_claim_<n>_...`; claim 20 is parametrized one id per line of
 § Engine kinds and engine-written columns' impact table.
 

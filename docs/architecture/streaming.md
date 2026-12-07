@@ -233,6 +233,18 @@ same fold with its own two sets; the playback seam invokes it with equal ones.
 The after-image column set is a **per-stream fact** — two streams over one kind need
 not share one.
 
+**A repeated records row is carried once per row.** The fold's unit is a records row,
+not a `record_id` ([`derivations.md`](derivations.md) § The row-state-events
+derivation). A records table that repeats a `record_id` (only a corrupted emit can)
+gives each row its own `c`, a `u` at each change instant of the record's change scope,
+and a `d` when the row is deactivated, each event's current-value after-image read from
+its own row: n·(1 + U + D) events for a record with n rows, U the record's change
+instants and D 1 for a deactivated row. The count is the same under every `properties`
+projection, because the change scope, not the projection, sets U; a `duplicate_rows`
+defect of n−1 copies adds (n−1)·(1 + U + D) events, whichever columns the stream
+publishes. The stream carries the injected duplicate rather than collapsing it, and
+`defects.json` names it.
+
 **Engine-written columns are ordinary payload.** The lifecycle columns (`state__<L>`,
 `run__<L>`, `entered__<L>`) and the capacity, booking and parent-link columns the engine
 writes are `prop__` columns like any other: selectable in `properties` under their
@@ -687,10 +699,10 @@ record_id)` needs a repeated `record_id` — `u` events are distinct per
 `(record_id, sim_time)` — so when the count is 0, as on every conformant emit, the short
 key is already total and the stream sorts on three columns. When it is positive the tail
 follows, and ties remain only between rows whose output is identical, so the order among
-a corrupted emit's repeated events never reaches the bytes. How many events a repeated
-records row yields is the fold's, and depends on the projection
-([`corrupters.md`](corrupters.md) § Forward constraints). The check runs at the first
-pull, not at open, so opening a stream head reads no row.
+a corrupted emit's repeated events never reaches the bytes: a conflicting copy's events
+sort by their after-image values. How many events a repeated records row yields is the
+fold's, and does not depend on the projection (§ Per-stream folds and after-images). The
+check runs at the first pull, not at open, so opening a stream head reads no row.
 
 **Bounded asks stop at `end`.** Events arrive in non-decreasing `event_sim_time`, so a
 bounded answer stops at its first event with `event_sim_time >= end` and releases every
@@ -1175,6 +1187,44 @@ value bytes equal the Debezium file-sink line minus its newline.
 imported lazily inside the sink only. With the kafka sink selected and the client not
 importable, the run fails with `KafkaClientUnavailable` naming the fix.
 
+### Over a corrupted bundle
+
+A bundle `corrupt` wrote is **marked**: its `base.json` carries a top-level
+`forge_corruption` member ([`corrupters.md`](corrupters.md) § The marked bundle).
+On a marked bundle a column a stream names that the bundle's table lacks — dropped
+or renamed by a corrupt run, or misspelled — does not raise. The eager pass drops
+the name, the stream carries on, and the pass emits one
+`column-absent-from-corrupted-bundle` [notice](notices.md) per (bundle table,
+column, stream site). On an unmarked bundle every such name raises the rule it
+names in § Validation Rules.
+
+| Stream site | Site label | Result |
+|---|---|---|
+| `properties` (kind stream), `fields` (membership stream) | `stream '<n>' (properties)` · `(fields)` | `omitted from the output`: the after-image, and the Debezium value schema, carry no key for it |
+| `only`, `ignore` | `stream '<n>' (only)` · `(ignore)` | `it contributes no update`; an `only` left empty emits no `u` event |
+| a `render` or `rename` entry's key | `stream '<n>' (render)` · `(rename)` | `the entry is dropped; the rest of the map applies` |
+| a `where` key | `stream '<n>' (where)` | `the predicate matches no row`: the topic is declared, with no events |
+
+The bundle table is the kind's `records__<kind>` for a kind stream's sites and for
+every `where` (a membership stream's `where` names the owner kind's records table),
+and the membership table `membership__<K>__<p>` for a membership stream's `fields`,
+`render` and `rename`. The column is the config's spelling: the bare property or
+field name at every site but `where`, which names the `prop__…` column. Notices
+follow stream declaration order, per stream `properties` / `fields`, `only`,
+`ignore`, `render`, `rename`, `where`, then the stream's outside-domain `where`
+notices. Strict on every bundle: the stream's kind or membership table, the stream
+key, every identity surface name (`record_id`, `record_index`, `presentation_id`)
+at any site, and `keys:` — a stream is built on an election surface no corrupter
+operation removes, so no stream is omitted. A retyped column is present, and its
+sidecar type is read as for any column. The playback seam's stream head and seek
+resolve the stream the same way ([`stream-playback.md`](stream-playback.md)). An
+absent column is omitted rather than published as `null`, since a `null` entry
+would claim "unknown" for values the bundle carries under another name or not at
+all. One example line, a stream `patient` with `properties: [status, name]` over a
+bundle that dropped `prop__name`:
+
+`notice: table 'records__patient': column 'name' is named by stream 'patient' (properties) but is absent from this corrupted bundle (base.json carries forge_corruption: a corrupt run dropped or renamed it, or the config misspells it); omitted from the output`
+
 ### `init --mode streaming`
 
 `init` proposes; the author edits and owns. The proposal is a commented candidate
@@ -1341,6 +1391,15 @@ message with a non-zero exit.
 24. **An any-kind reference carries its kind.** Wherever a stream publishes an any-kind
     reference's id it publishes the kind beside it, and the id is rendered in that kind's
     elected surface.
+25. **A repeated records row is carried per row.** A record with n records rows yields
+    n·(1 + U + D) `state-changes` events under every `properties` projection; the
+    conditional repeat tail orders a conflicting copy's tied events by after-image.
+26. **A corrupted bundle streams best-effort.** On a marked bundle a name a stream gives
+    that the bundle's table lacks is dropped from its site with one
+    `column-absent-from-corrupted-bundle` notice per (bundle table, column, stream site),
+    and the stream carries on; on an unmarked bundle the same name raises. The stream's
+    kind or membership table, its key, every identity surface name and `keys:` are
+    strict on every bundle (§ Over a corrupted bundle).
 
 ## Validation Rules
 
@@ -1402,12 +1461,16 @@ unreachable defensive backstops. Every per-stream rule's message leads with the 
 name — the author's handle, and (with overlapping streams legal) the only component
 that identifies the offending declaration.
 
-The pass is also where streaming's one notice is emitted, through the required
-caller-supplied `notice_sink` `iter_stream_events` takes ([`notices.md`](notices.md)) —
-before any stream query runs, so an author sees an out-of-domain predicate value before any
-byte is delivered. Every consumer threads the sink: the stream driver paths (the CLI
+The pass is also where streaming's notices are emitted — the out-of-domain predicate
+value and, on a marked bundle, the absent column (§ Over a corrupted bundle) — through
+the required caller-supplied `notice_sink` `iter_stream_events` takes
+([`notices.md`](notices.md)), before any stream query runs, so an author sees them before
+any byte is delivered. Every consumer threads the sink: the stream driver paths (the CLI
 passes the stderr renderer) and the mixer's `seed_mixer_run`, which takes the same
-required parameter and passes it through.
+required parameter and passes it through. `fabulexa-forge stream` prints each eager-pass
+notice once: the head's pass delivers to the CLI's sink, and the render's repeat of the
+pass, the same pure function of sidecar and config, is asserted a subset of the head's
+and dropped. The mixer discards its render pass's notices likewise.
 
 | Rule | Checks | Message |
 |---|---|---|
@@ -1422,6 +1485,7 @@ required parameter and passes it through.
 | `StreamIdentityUnavailable` | `presentation_id` is published only on a kind that mints a surrogate | `"stream '{name}': the kind '{kind}' mints no presentation_id"` |
 | `StreamRenameUnresolvable` | every `rename` key names a selected property (field) of its stream, or a published identity surface's contract column name; an any-kind pair's `<p>_kind` is not a key — the pair renames through `<p>` | `"stream '{name}': rename key '{key}' names no selected property"` (field-variant for a membership stream) — with `"; this stream publishes {surfaces}"` appended only when the key is an unpublished surface name (a plain property-name typo does not advertise identity surfaces) |
 | `StreamOutputNameCollision` | per stream, output keys pairwise distinct and disjoint from the reserved names — each published identity surface's **resolved** output key, and the membership `event`; an any-kind pair claims `<p>_kind` (or `<r>_kind`) like any key | `"stream '{name}': output name '{key}' collides with '{other}'"` |
+| `column-absent-from-corrupted-bundle` (notice, marked bundle only) | a `properties`, `fields`, `only`, `ignore`, `render`, `rename` or `where` name the bundle's table lacks, on a marked bundle, is dropped with its site's result (§ Over a corrupted bundle) in place of `StreamPropertyResolvable`, `MembershipFieldResolvable`, `StreamChangeScopeUnresolvable`, `StreamRenameUnresolvable`, the render-key rule or `StreamWhereColumnUnresolved`, which an unmarked bundle raises; an identity surface name is strict | A per-site **notice**, never an error: `table '{bundle table}': column '{column}' is named by stream '{name}' ({field}) but is absent from this corrupted bundle …; {result}` |
 | `StreamKindLabelUnknown` | every `kind_labels` key names a sidecar kind | `"kind_labels: '{kind}' is not a kind in this emit"` |
 | `StreamKindLabelCollision` | no label, and no per-stream `kind_label`, equals a **different** kind's rendered name over the emit's whole kind universe. Two streams sharing one `kind_label` is legal — the rule is the masquerade refusal, not cross-stream uniqueness | `"stream '{name}': kind_label '{label}' collides with kind '{kind}'"`; the config-level variant carries no stream prefix |
 | `StreamWhereNotConstant` | a `prop__<p>` key's class is `constant`, and a `ref_kind__<p>` key's `<p>` is `constant` (tracked and `slice_only` refused) | `"stream '{name}': where key '{key}' is not creation-constant ({class})"` |
@@ -1822,12 +1886,12 @@ What the streaming exporter deliberately does not own:
 | [`stream-playback.md`](stream-playback.md) | The stream-shaped head and per-event render surface the delivery driver consumes — bounds, seek and the `r` op, per-event schema resolution, and the driver-adds-no-bytes contract |
 | [`selection-spine.md`](selection-spine.md) | The mode-neutral parent-lookup relation a stream's `where` resolves through |
 | [`row-predicates.md`](row-predicates.md) | The scalar-or-list `where` grammar, its literal typing, and the one rendering authority streaming compiles through |
-| [`notices.md`](notices.md) | The channel the per-element `predicate-value-outside-domain` notice flows through, and the required-sink posture `iter_stream_events` follows |
+| [`notices.md`](notices.md) | The channel the per-element `predicate-value-outside-domain` and the `column-absent-from-corrupted-bundle` notices flow through, and the required-sink posture `iter_stream_events` follows |
 | [`slice-only.md`](slice-only.md) | The export-wide `slice_only` policy — streaming's refuse-only posture over every author-named surface, and the class-level event-set vacuity |
 | [`value-rendering-elections.md`](value-rendering-elections.md) | The per-stream `render:` map's value elections (`decimal` / `json_precision` / payload `instant`) and their codec-seam application to after-images |
 | [`anchor.md`](anchor.md) | The `EffectiveAnchor` resolution surface — origin/zone precedence, `rebase` + CLI flags; the absolute instant `ts` renders from |
 | [`reader.md`](reader.md) | The `Emit` / `Sidecar` surface this reads through — the batched read surface every stream reads through, the DuckDB memory limit and spill directory, the membership locator and reference fields, the records spine, current values, per-column temporal classes, and the `history_tracked` flag |
-| [`corrupters.md`](corrupters.md) | How many events a duplicated records row yields in the fold, and the corrupters port that settles it |
+| [`corrupters.md`](corrupters.md) | The marked bundle (§ The marked bundle) the best-effort rule reads |
 | [`streaming-mixer.md`](streaming-mixer.md) | The mixer, which pulls the engine's merged iterator only as far as its release frontier |
 | [`config-docstrings.md`](config-docstrings.md) | The three-channel docstring convention the `StreamConfig` models follow |
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | The `StreamConfig` / `StreamDeclaration` grammar these semantics bind |

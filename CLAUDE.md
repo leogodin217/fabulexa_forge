@@ -96,10 +96,13 @@ Non-negotiable. Every decision must be checkable against these.
      of the author-declared range, byte-identical for the same range; the
      manifest records the range. Its rows are the only exporter values that
      trace to neither the emit nor an author-supplied cell.
-   - **Corrupters** — they intentionally break **semantic** conformance (C6/C7)
-     to inject realistic data-quality defects while preserving **structural**
-     conformance (C1–C5); `defects.json` names every injected defect. Breaking
-     the data is the corrupter's declared purpose; an exporter never does it.
+   - **Corrupters** — they intentionally break conformance to inject realistic
+     data-quality defects, structural checks included (a `schema_drift` column act
+     can break C3 or C12); `defects.json` names every injected defect and every
+     check it breaks, and `corrupt` refuses (exit 1) an output that fails a check it
+     did not declare, as a forge defect. Breaking the data is the corrupter's
+     declared purpose; an exporter never does it — it exports a corrupted bundle as
+     well as it can, warts and all.
 
    Nothing else may fabricate. A new source of output values is an amendment to
    this list, not a local decision.
@@ -247,7 +250,7 @@ mode, adjust YAML, and run the CLI. They do not write Python.
 - Fabricate data in an exporter (Principle #3). Supplements and the generated
   calendar are its named exceptions — a supplement's cells are never interpreted,
   filled, or derived from; the calendar derives from nothing but its declared
-  range. Only corrupters break conformance, and only C6/C7.
+  range. Only corrupters break conformance, and only as declared in `defects.json`.
 
 ---
 

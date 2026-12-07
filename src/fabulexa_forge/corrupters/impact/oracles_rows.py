@@ -6,7 +6,7 @@ transformed), with one statement per touched table mirroring `validate`'s SQL;
 a column act on a clause's column reaches every row of its table. C9 is
 cross-row: it reads every records row carrying a pinned id the acts touched,
 in Arrow, with no statement. See
-`docs/architecture/pending/corrupters-over-declared-types.md` § The impact
+`docs/architecture/corrupters.md` § The impact
 model.
 """
 

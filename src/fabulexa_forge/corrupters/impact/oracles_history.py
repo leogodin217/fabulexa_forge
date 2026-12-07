@@ -4,7 +4,7 @@ Each oracle takes the series the drafts' acts reach (`touched.series_reach`),
 asks the check-exact mirror (`corrupters/mirrors.py`) which of them fail on the
 post-operation state, and returns the drafts that participate in a failing
 subject, per the check's read set. See
-`docs/architecture/pending/corrupters-over-declared-types.md` § The impact
+`docs/architecture/corrupters.md` § The impact
 model.
 """
 

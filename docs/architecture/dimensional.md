@@ -964,6 +964,50 @@ forge code involved. A determinism check over a DuckDB dataset therefore compare
 table contents, never file bytes (the QA determinism gate,
 [`tools/qa/determinism.sh`](../../tools/qa/determinism.sh)).
 
+### Over a corrupted bundle
+
+A bundle `corrupt` wrote is **marked**: its `base.json` carries a top-level
+`forge_corruption` member ([`corrupters.md`](corrupters.md) § The marked bundle).
+On a marked bundle a column the config names that the bundle's table lacks —
+dropped or renamed by a corrupt run, or misspelled — does not raise. The export
+resolves the name as absent, carries on, and emits one
+`column-absent-from-corrupted-bundle` [notice](notices.md) per (bundle table,
+column, config site); a consequence (a derived or ordinal column, a cascaded fk,
+the table's omission) is one more notice carrying the root column's table, column
+and site. On an unmarked bundle every such name raises exactly the error it names
+in § Validation Rules (or, for a filter or `where` key, the reader's or DuckDB's
+error).
+
+| Config site | Site label | Result |
+|---|---|---|
+| a column's `from` or `correlation` | `output table '<t>' column '<c>' (from)` · `(correlation)` | `omitted from the output` |
+| a `lookup` column's terminal property | `output table '<t>' column '<c>' (lookup)` | `omitted from the output` |
+| a derived column's input: the `from` of `value_map`, `date_parse`, `decimal`, `json_precision` or a `date_ref` parse shape; the `source` of `timestamp` or a `date_ref` instant shape; `elapsed`'s `correlate_on`, `start_source`, `end_source` or an `other_where` key | `… column '<c>' (from)` · `(source)` · `(correlate_on)` · `(start_source)` · `(end_source)` · `(other_where)` | `derived column '<c>' is omitted`; an ordinal over an omitted sibling is omitted the same way |
+| a type-2 table's last projected tracked column | its column site | `omitted from the output; it was the only versioning column of type-2 table '<t>', which keeps one version per record`: the table keeps its declared columns and key, each record one version from its creation, `valid_to` `NULL` |
+| a `key` column (it reads, derives from, or is an fk into something omitted) | its column site | `output table '<t>' cannot be built without it and is omitted`: no CSV or DuckDB table, no README or manifest entry |
+| an `fk` into an omitted table, in any table | the root column's site | `foreign key '<t>.<c>' into omitted table '<target>' is omitted`, so the export holds no dangling reference |
+| a records `filter` key, a membership `source.where` key | `output table '<t>' (filter)` · `(where)` | `the predicate matches no row`: the table is written with zero rows, and every fk into it is `NULL` |
+| an `fk` `where` key | `… column '<c>' (fk where)` | `the predicate matches no row`: the fk is `NULL` |
+
+The column is the config's spelling: the `prop__…` name at every site but
+`lookup`, whose column is the clause's bare `property` and whose bundle table is
+the terminal kind's `records__<kind>`; an fk `where` names the membership table.
+Notices for one output table come in order: its predicate keys, then per column in
+declaration order. A history-grain site (`history_point`, `history_interval`, a
+journey fact) is not a column site: it reads the bundle's `history` rows by
+property, which a drop or rename of the tracked column leaves in place, and exports
+them as the bundle carries them, with no notice. Strict on every bundle: a source
+table, kind or membership the config names (no corrupter operation removes a
+table), and every rule over a column that is present — a retyped column is read at
+its sidecar type and its type rules apply. An absent column is omitted rather
+than exported all-`NULL`, since a `NULL` column would claim "unknown" for values
+the bundle carries under another name or not at all; it is never refilled from its
+orphaned `history` rows, which would hide the defect the corrupter injected. One
+example line, a `dim_courier` column `capacity__units` over a bundle that dropped
+`prop__capacity__units`:
+
+`notice: table 'records__courier': column 'prop__capacity__units' is named by output table 'dim_courier' column 'capacity__units' (from) but is absent from this corrupted bundle (base.json carries forge_corruption: a corrupt run dropped or renamed it, or the config misspells it); omitted from the output`
+
 ### `init` inference contract
 
 [`generate_init_config`](../../src/fabulexa_forge/exporters/dimensional/init.py) reads
@@ -1119,7 +1163,9 @@ a non-zero exit.
 4. **Every declared table is emitted.** A grain that resolves to zero rows yields an
    empty *typed* table (DuckDB) or a header-only file (CSV), never a dropped table —
    so the declared star schema is always present downstream. Both writers obey this
-   identically.
+   identically. The one exception is a marked bundle's table whose `key` loses a
+   column: it cannot be built, and is omitted with a notice (§ Over a corrupted
+   bundle).
 5. **Trunk-only.** An emit whose sidecar enumerates more than one branch is refused at
    `build_query_specs`.
 6. **Author owns role and grain.** The engine never infers `role` or grain; `init`
@@ -1175,6 +1221,12 @@ a non-zero exit.
     at exactly the distinct change instants of the tracked columns the table projects,
     and no two consecutive versions carry the same source value in every projected
     tracked column.
+18. **A corrupted bundle exports best-effort.** On a marked bundle a column the
+    config names and the bundle's table lacks is omitted, or its predicate matches no
+    row, with one `column-absent-from-corrupted-bundle` notice per (bundle table,
+    column, config site), and the export carries on; on an unmarked bundle the same
+    name raises. An omitted table takes every fk into it along, so FK closure
+    (invariant 16) holds on the export that lands (§ Over a corrupted bundle).
 
 ## Validation Rules
 
@@ -1218,6 +1270,7 @@ error message. The remaining business rules run against the sidecar in
 | `ReferencePathResolvable` | A `via: reference` FK has exactly one hop path from the anchor kind to the dim's source kind over the reference graph (any-kind hops included), or a `path` hint the hop-by-hop rules accept (§ Foreign keys). Error `"no reference path for '{table}.{column}': {reason}"`; an ambiguity names every candidate path |
 | `MembershipEdgeResolvable` | A `via: membership` FK's table is found by `(record_kind, property)` under the edge form's owner kind (`property` names it when the kind owns several collections); every `where` column is a real `elem__` column; `member_field` resolves among the reference fields (inferred when unique); the edge form's member kind is in `member__<member_field>__kind`'s `references_kinds` — decided from the sidecar, no data read (§ Foreign keys) |
 | `PredicateValueDeclared` | Each element of a records `filter` value or a `history_point` `value` lies in its column's declared domain (§ Predicate values and declared domains) — one `predicate-value-outside-domain` [`Notice`](notices.md) per outside element, in config element order; a notice, never an error, and never a change to output or exit code. A column with no declared domain is not checked |
+| `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A column site (`from`, `correlation`, `lookup`, a derived column's input, `fk where`) or a table predicate (records `filter`, membership `where`) naming a column the bundle's table lacks; on a marked bundle the name resolves as absent with its site's result (§ Over a corrupted bundle) in place of the error an unmarked bundle raises for it (`ProjectionColumnExists` for a `from`; the reader's or DuckDB's error for a predicate key). History-grain sites are not column sites. Through the [notice channel](notices.md), in output-table order: predicate keys, then columns in declaration order |
 | `SliceOnlyColumnRefused` | No config-referenced value-read resolves to a `temporal_class: slice_only` column ([`slice-only.md`](slice-only.md)), or to a `ref_kind__<name>` / `ref_index__<name>` whose sibling `prop__<name>` is `slice_only` (the message names the identity column and its sibling; a `key` entry is refused through its column's own value read). The surface list is exhaustive over the grammar: `from`, `correlation`, records `filter` keys, `value_map.from`, `derived: timestamp` `source`, `derived: elapsed` `correlate_on` / `start_source` / `end_source` / `other_where` keys, `derived: date_parse` `from`, `derived: decimal` `from`, `derived: json_precision` `from`, `date_ref` `source` / `from` (the bound shape reads no base column and contributes no name), `fk via: reference` resolved-path hop columns (the check runs over the hops the resolution actually traverses, advancing by each hop's target kind), `fk via: membership` `member_path` hop columns and `as_of`. (`lookup` reads are `LookupColumnSafety`'s. Membership element predicates and history-grain scoping are outside the population — those columns carry no class.) Always-on, full export included |
 | `OrdinalRefsSiblings` | `ordinal.partition_by` / `order_by` name sibling output columns of the same table |
 | `TimestampSourceAvailable` | Each `derived: timestamp`'s `source` and each `date_ref` instant shape's `source` is available on the table's grain: an instant-carrying structural column of the grain's table category (resolved through the reader's structural-temporal surface, not a private list), the grain's virtual interval-end column where the grain defines one, or a `prop__<name>` present on the grain's projectable surface (§ Timestamp source) |
@@ -1227,7 +1280,7 @@ error message. The remaining business rules run against the sidecar in
 | `DecimalSourceIsDouble` / `JsonPrecisionSourceIsVarchar` | Each `derived: decimal`'s / `derived: json_precision`'s `from` resolves off the grain's projectable surface and carries a declared DOUBLE / VARCHAR type respectively ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) |
 | `Scd2ColumnModeSupported` | Every column of an `scd: type2` table uses an admitted mode — `from`, `null`, `derived: scd_window`, or a pure per-row value rendering (`derived: timestamp` / `date_parse` / `value_map` / `decimal` / `json_precision`, or `date_ref` in any shape — the bound shape reading the version relation's bounds directly), evaluated per record for untracked sources and per version for tracked ones (§ SCD-2 wide reconstruction). `fk`, `correlation`, `derived: ordinal`, and `derived: elapsed` are refused; the error names the column, the table, and the offending mode. The source-type gates (`DecimalSourceIsDouble`, `JsonPrecisionSourceIsVarchar`, `DateParseSourceColumn`, `TimestampSourceAvailable`) and the export-time guards apply to tracked sources through the same sidecar declared-type authority — the declared type is a sidecar fact independent of source class |
 | `Scd2TrackedSiblingRefused` | No column on an `scd: type2` table reads `ref_index__<name>` or `ref_kind__<name>` whose sibling `prop__<name>` is history-tracked, through any read the table admits (`from`, the `derived` value renderings, `date_ref`); runs in the per-column loop after `Scd2ColumnModeSupported`, before any SQL. The error names the table, the column and the tracked property, and states the remedy: project `prop__<name>`, which carries the reference per version, or read the sibling on a type-1 dimension or a records fact |
-| `Scd2NeedsHistory` | An `scd: type2` table declares a `valid_from` `derived: scd_window` column in `key` (a `date_ref {scd_window: valid_from}` key does not satisfy it — a date-grained key cannot identify a version), the emit carries the `history_tracked` flag, and the table projects at least one tracked column (`projected_tracked_props` non-empty — the kind having tracked columns is not enough; flag-authoritative, so a tracked-but-unchanged column qualifies). A flag-absent emit is refused — re-emit with `history_tracked` — never reconstructed by `history`-table inference. A table projecting no tracked column is refused with the remedy: project a tracked column, or declare `scd: type1` |
+| `Scd2NeedsHistory` | An `scd: type2` table declares a `valid_from` `derived: scd_window` column in `key` (a `date_ref {scd_window: valid_from}` key does not satisfy it — a date-grained key cannot identify a version), the emit carries the `history_tracked` flag, and the table projects at least one tracked column (`projected_tracked_props` non-empty — the kind having tracked columns is not enough; flag-authoritative, so a tracked-but-unchanged column qualifies). A flag-absent emit is refused — re-emit with `history_tracked` — never reconstructed by `history`-table inference. A table projecting no tracked column is refused with the remedy: project a tracked column, or declare `scd: type1`. A table whose tracked columns a marked bundle lacks is not refused: it keeps one version per record (§ Over a corrupted bundle) |
 | `LookupColumnSafety` | A `lookup` column resolves and reads only temporally exact data: the terminal `records__<kind>` table and its `prop__<property>` exist; a unique reference path resolves from the anchor kind to `to` (or the `path` hint validates hop-by-hop); the terminal property plus every traversed hop column are `temporal_class: constant`; a zero-hop self lookup is not on a `records` grain (redundant with `from`); and the table is not `scd: type2` (the SCD-2 wide builder does not project lookup columns) |
 | `ExcludedKindNotSourced` | No declared table sources an `exclude.kinds` kind |
 | `ExcludedTableNotSourced` | No declared table's source resolves to an `exclude.tables` sidecar table name |
@@ -1456,7 +1509,8 @@ What the dimensional exporter deliberately does not own:
 - **Provenance columns.** The sanitised subset carries no `created_by_*` / `written_by_*`
   / `deactivated_by_*` provenance columns, and the engine projects none: a config naming
   one fails `ProjectionColumnExists` (the column is absent from the sidecar) like any
-  unavailable source.
+  unavailable source, or, on a marked bundle, is omitted with the absent-column
+  notice (§ Over a corrupted bundle).
 - **Type-2 (as-of) enrichment.** Reading a history-tracked property's value as it stood
   *during* a row's interval — a correlated as-of join over `history`, with its own
   interval-edge and determinism semantics — is not owned here. `lookup` serves only the
@@ -1498,7 +1552,8 @@ What the dimensional exporter deliberately does not own:
 | [`playback.md`](playback.md) | The seam whose tier-2 `state` compiles this mode over a truncated tape via `base_relations`; the presentation-name posture's companion |
 | [`reader.md`](reader.md) | The `Emit` / `Sidecar` surface this reads through — `query_arrow`, the `history_tracked` flag, the faithful-read builders, the per-type decode contract |
 | [`row-predicates.md`](row-predicates.md) | The scalar-or-list grammar and rendering authority the mode's five predicate surfaces share |
-| [`notices.md`](notices.md) · [`selection-spine.md`](selection-spine.md) | The `predicate-value-outside-domain` notice and the two-case structure the domain check shares with source and streaming |
+| [`notices.md`](notices.md) · [`selection-spine.md`](selection-spine.md) | The `predicate-value-outside-domain` and `column-absent-from-corrupted-bundle` notices, and the two-case structure the domain check shares with source and streaming |
+| [`corrupters.md`](corrupters.md) | The marked bundle (§ The marked bundle) the best-effort rule reads |
 | [`incremental.md`](incremental.md) | The horizon-variance reading `KeyColumnsStable` and the delivery classifier share, FK populations and identity siblings included |
 | [`slice-only.md`](slice-only.md) | The export-wide `slice_only` posture `SliceOnlyColumnRefused` enforces, identity siblings included |
 | [`conformance.md`](conformance.md) | The conformance checks the input is trusted to satisfy |

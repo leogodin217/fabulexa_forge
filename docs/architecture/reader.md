@@ -32,8 +32,8 @@ open_emit(emit_dir)
 
 | Module | Owns |
 |---|---|
-| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_batches` batched on a per-answer cursor, `query_arrow` columnar, `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory (§ DuckDB resources) |
-| [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the three registry views — `Sidecar.types()` (`TypeEntry` / `OriginEntry` / `CapacitySpec` / `QueueSpec`), `Sidecar.lifecycles()` (`LifecycleEntry` / `StateEntry`), `Sidecar.engine_kinds()` (`EngineKindEntry`) — and `Sidecar.role_of()`, the one narrowing point for a kind's `Role`; the typed `PresentationKeys` view (`KeyClaim` / `KeySpace`) + `Sidecar.presentation_keys()`; the advisory row census (`BranchCensus` / `SeriesCensus`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`), registries included |
+| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_batches` batched on a per-answer cursor, `query_arrow` columnar, `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory; `connect_configured`, any other DuckDB database opened under the same three settings; `run_database_error`, the one translation of a DuckDB failure (§ DuckDB resources) |
+| [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the three registry views — `Sidecar.types()` (`TypeEntry` / `OriginEntry` / `CapacitySpec` / `QueueSpec`), `Sidecar.lifecycles()` (`LifecycleEntry` / `StateEntry`), `Sidecar.engine_kinds()` (`EngineKindEntry`) — and `Sidecar.role_of()`, the one narrowing point for a kind's `Role`; the typed `PresentationKeys` view (`KeyClaim` / `KeySpace`) + `Sidecar.presentation_keys()`; the advisory row census (`BranchCensus` / `SeriesCensus`); the corruption marks (`CorruptionMark`, `Sidecar.forge_corruption`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`), registries included |
 | [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`, `REF_KIND_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
 | [`slice_only.py`](../../src/fabulexa_forge/reader/slice_only.py) | `is_slice_only` — the declared-class predicate every mode's `slice_only` policy reads ([`slice-only.md`](slice-only.md)) |
 | [`relations.py`](../../src/fabulexa_forge/reader/relations.py) | The faithful-read SQL builders (`build_records_relation_sql`, `build_history_relation_sql`, `build_membership_relation_sql`) — the reader's compose-time surface, the sole faithful namer of base tables |
@@ -370,6 +370,32 @@ The record types are the definitions in
 [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py); its one consumer today
 is dimensional `init`'s versions-per-record evidence ([`dimensional.md`](dimensional.md)).
 
+### The corruption marks
+
+`Sidecar.forge_corruption` answers the bundle's `forge_corruption` top-level member as a
+tuple of `CorruptionMark`s (`code_version`, `config_fingerprint`), one per `corrupt` run
+that produced the bundle, oldest first; empty when the member is absent. A bundle is
+**marked** when the tuple is non-empty — the fact a consumer reads to know it holds a
+corrupted bundle ([`corrupters.md`](corrupters.md) § The marked bundle). An entry's
+members beyond the two are ignored.
+
+The member is legal in any emit because the sidecar's top level is open: the contract
+lets a reader meeting an unknown top-level member warn but never fail. That is why the
+parse is lazy, on each access, never at `from_raw`: `open_emit` and `validate` never
+read it, so a malformed member cannot refuse an emit or change a conformance verdict,
+and it fails only the call that consumes it. A malformed member raises
+`SidecarStructureError` with one of four texts:
+
+| Condition | Message |
+|---|---|
+| the member is not a list (JSON `null` included) | `forge_corruption is not a list` |
+| entry *i* is not an object | `forge_corruption entry <i> is not an object` |
+| entry *i*'s `code_version` is missing or not a string | `forge_corruption entry <i> member 'code_version' missing or not a string` |
+| entry *i*'s `config_fingerprint` is missing or not a string | `forge_corruption entry <i> member 'config_fingerprint' missing or not a string` |
+
+The truncated tape's sidecar shares the emit's parsed `base.json`, so a windowed
+compile reads the same marks.
+
 ### The documentation view
 
 `Sidecar.documentation()` exposes the emit's five documentation surfaces —
@@ -556,10 +582,10 @@ dimensional, source, base, companion, incremental and writer surfaces, no site
 composes or parses a membership table name, and none parses a records table name: a
 membership table is found by the locator, a table's family and kind by its entry.
 The one composition the reader keeps is conformance's check that each entry's name
-equals the contract's naming rule (C3). Streaming's routing, `init` and engine,
-playback's selection
-and the corrupter manifest's locator grammar still compose or match names; each
-mode's doc carries that as a forward constraint.
+equals the contract's naming rule (C3). The defect manifest's locators name a table
+verbatim from the source sidecar and are checked against it (`KnownLocatorTable`),
+never parsed. Streaming's routing, `init` and engine, and playback's selection compose
+or match names; each mode's doc carries that as a forward constraint.
 
 These builders are faithful by construction — they name a base table and return its
 rows narrowed only by branch and author predicates. A read that narrows by a
@@ -716,6 +742,24 @@ be read-only and is the author's. DuckDB refuses a second connection to one data
 under a different configuration, and refuses to move a spill directory it has used, so
 a process keeps one setting of each for its life.
 
+**Other databases under the same settings.** `connect_configured(database)` opens any
+other DuckDB database — `":memory:"` or a file created or opened read-write — under the
+emit connection's three settings, built by the one settings builder `open_emit` also
+reads, so every reader-opened connection carries the same thread cap, memory limit and
+spill directory, with the same refusals (`RuntimeEnvironmentError`). Each configured
+connection spills into its own `conn-<n>-<random>` subdirectory of the process spill
+directory (`n` a per-process counter, the directory created atomically on open and
+removed at process exit, under a user-set `FABULEXA_FORGE_DUCKDB_TEMP_DIR` too — the
+user's directory itself is left in place); the emit connection spills into the process
+spill directory itself. Two configured connections therefore never share spill files,
+and two processes sharing one user-set directory never remove each other's. A database
+that cannot be created or opened raises `ExportRuntimeError` reading `failed to open
+DuckDB database at <path>: ...`. `run_database_error` is the reader's one translation
+of a DuckDB failure into `RunDatabaseError`, the out-of-memory sentence included, and
+is public so a configured connection reports running out of memory exactly as the
+emit connection does. The corrupter opens its working connection and its output
+`run.duckdb` this way ([`corrupters.md`](corrupters.md)).
+
 The default limit is measured, not derived. Under `3GiB`, every measured run on the
 security-logs and nhs emits of composite `5f64ab82` — every export mode one-shot and
 windowed, every streaming configuration in both formats, stream playback's seek and the
@@ -812,16 +856,17 @@ The reader error hierarchy is operational/structural only; the definitions and t
 never reader errors — they are failing `CheckResult`s (see
 [`conformance.md`](conformance.md)).
 
-Two rules run after open time:
+Rules that run after open time:
 
 | Call | Condition | Result |
 |---|---|---|
+| `Sidecar.forge_corruption` (each access) | the member is present and malformed | `SidecarStructureError` (§ The corruption marks) |
 | `Sidecar.presentation_keys()` (lazy, first call) | a present block violates a coherence clause | `PresentationKeysInvalidError` (a `ReaderError`) naming the kind and clause (§ The presentation-keys registry is strict on read) |
 | `Sidecar.role_of(kind)` | `kind` is in neither registry | `KeyError` |
 | `Sidecar.role_of(kind)` | the declared role is outside `{"dimension", "fact"}` | `RegistryValueError` (a `ReaderError`) |
 
-A defective block or role therefore fails the call that consumes it, never the
-open.
+A defective block, role or corruption mark therefore fails the call that consumes it,
+never the open.
 
 The structural floor extends to the documentation attributes permissively: a
 mis-typed optional attribute (a non-string `description`, a boolean `min`)
@@ -1015,7 +1060,7 @@ What the reader deliberately does not own:
 | [`derivations.md`](derivations.md) | The interpretive layer that composes the faithful-read builders — the home for reads that reconstruct versions or resolve references |
 | [`row-predicates.md`](row-predicates.md) | The scalar-or-list predicate grammar and the rendering authority the builders' predicate conditions compile through |
 | [`dimensional.md`](dimensional.md) | The first reshaping consumer — uses `query_arrow`, the `history_tracked` flag, and the faithful-read builders |
-| [`corrupters.md`](corrupters.md) | The base-emit-writing consumer — materializes every table via `query_arrow`, reads column metadata and reference targets from the `Sidecar`, and reuses the single-branch guard |
+| [`corrupters.md`](corrupters.md) | The base-emit-writing consumer — materializes every table via `query_arrow`, reads column metadata and reference targets from the `Sidecar`, reuses the single-branch guard, opens its working and output databases through `connect_configured`, and reads and extends the corruption marks |
 | [`declared-keys.md`](declared-keys.md) | The `declare_keys` capability — the consumer the strict `presentation_keys` accessor exists for |
 | [`documentation-channel.md`](documentation-channel.md) | The downstream documentation channel — the inheritance/provenance rules and render sites built on the documentation view |
 | [`temporal-elections.md`](temporal-elections.md) | The session-zone pin's consumer — the elected temporal renderings whose zone-bearing serialization the pin makes machine-independent |

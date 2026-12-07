@@ -14,7 +14,8 @@ tests in [`tests/exporters/test_notices.py`](../../tests/exporters/test_notices.
 ## Boundary
 
 - **In:** a `Notice` from any plan/compile path (dimensional validation, source
-  plan and its pre-write elected-key check, base plan, `init` proposal).
+  plan and its pre-write elected-key check, base plan, the streaming eager pass,
+  `init` proposal).
 - **Out:** each notice passed, synchronously and in discovery order, to the
   `NoticeSink` the caller supplied.
 - Every entry point that can emit a notice takes a **required** `notice_sink`
@@ -30,11 +31,12 @@ tests in [`tests/exporters/test_notices.py`](../../tests/exporters/test_notices.
 | Property | Rule |
 |---|---|
 | Determinism | Same emit + config + code version → identical notice sequence, content and order. Notices follow plan iteration order |
-| Severity | Informational only: a notice never changes output data, table sets, or the exit code |
+| Severity | Informational only: a notice never changes output data, table sets, or the exit code. A policy may omit a column, table or foreign key from the output — the `slice_only` policy, or the corrupted-bundle rule below — and its notice reports that omission; the policy decides the output, the notice only tells the author |
 | Channel | Delivered synchronously to the `NoticeSink` as discovered; the CLI's sink ([`render_notice_stderr`](../../src/fabulexa_forge/exporters/notices.py)) writes one `notice: {message}` line to stderr. stdout is data delivery's channel (`init` prints its candidate YAML there) and is never touched |
 | Timing | Plan-time notices are emitted before any data is written or streamed |
-| Incremental | Every driver invocation compiles exactly once, so the sink threads through with no forwarding or dedup logic; a `--next` drip re-emits its compile's notices each invocation (see [`incremental.md`](incremental.md)) |
-| Errors vs notices | Anything knowable as wrong at validation time is an error, never a notice. Notices report policy outcomes the author did not ask about |
+| Incremental | Each driver invocation delivers its compile's plan notices once: a dimensional window that compiles two horizons delivers the end horizon's and drops the start horizon's (the same set); a `--next` drip re-emits its compile's notices each invocation (see [`incremental.md`](incremental.md)) |
+| Streaming | `stream` and `mixer` run the eager pass for the head and again for the render; each notice reaches the author once — the head's are delivered, the render's dropped (`stream` first asserts they are a subset of the head's) (see [`stream-playback.md`](stream-playback.md)) |
+| Errors vs notices | Anything knowable as wrong at validation time is an error, never a notice. Notices report policy outcomes the author did not ask about. The one validation-time condition that is a notice is a column a config names that a **marked** bundle (one whose `base.json` carries `forge_corruption`, written by `corrupt`) lacks: a corrupted bundle exports best-effort by owner ruling, so the name resolves as absent with `column-absent-from-corrupted-bundle`; on an unmarked bundle the same name is an error ([`corrupters.md`](corrupters.md) § The marked bundle) |
 | Shape | `code` + fully rendered `message` only — no structured subject fields. Tests key on `code`, and on the verbatim `message` where the subject (table, column, unit) matters |
 
 ### Notice codes
@@ -44,6 +46,7 @@ tests in [`tests/exporters/test_notices.py`](../../tests/exporters/test_notices.
 | `slice-only-column-omitted` | source plan (per unit × column), base plan (per kind × column), `init` (per kind × column) | A `slice_only` column was dropped from an auto-projected surface (see [`slice-only.md`](slice-only.md)) |
 | `predicate-value-outside-domain` | dimensional validation, the source plan, and the streaming eager pass (each per predicate element outside its column's declared domain) | A predicate element lies outside the column's declared closed domain — the sidecar's declaration, never the rows. Domains come from the one shared resolver (`declared_domain`, [`selection-spine.md`](selection-spine.md)): `enum_domains` for a property, a type's origin ids for `origin`, the sibling's `references_kinds` for `ref_kind__<name>`. In dimensional, a records `filter` element or a `history_point` `value`; in source, a `where` element on any key it admits (`prop__<p>`, `origin`, `ref_kind__<p>`); in streaming, a `where` element on a property. The message states the output will be empty when no element of the entry is in the domain; otherwise it states only that this element contributes no rows or events. Every mode renders its own wording over the one two-case device ([`selection-spine.md`](selection-spine.md)) |
 | `elected-key-duplicate` | `export_source` and the windowed source compile (per `(kind, surface)` per invocation, after the plan's notices and before any data) | A kind's elected identity relation is not one-to-one with `record_id` on a corrupted emit; the export proceeds with the emit's rows as they are, and a record with more than one key renders its least key in referencing columns (see [`source.md`](source.md) § Identity and key election). Base, dimensional and streaming refuse the same condition (`ElectedKeyDuplicate`) |
+| `column-absent-from-corrupted-bundle` | dimensional validation, the source plan, the base plan and the streaming eager pass, on a marked bundle only (one per `(bundle table, column, config site)`, plus one per consequence — a derived column, an omitted table, a foreign key into it — carrying the root column's table, column and site) | A column the config names is absent from the corrupted bundle's table. Message: `table '<table>': column '<column>' is named by <site> but is absent from this corrupted bundle (base.json carries forge_corruption: a corrupt run dropped or renamed it, or the config misspells it); <result>`, where `<site>` is the mode's label for the config site and `<result>` the site's best-effort result (`omitted from the output`, `the predicate matches no row`, `it contributes no update`, `the entry is dropped; the rest of the map applies`, …). Each mode doc lists its sites and results ([`dimensional.md`](dimensional.md), [`source.md`](source.md), [`streaming.md`](streaming.md), [`base.md`](base.md)) |
 | `keys-not-declarable-csv` | base / source full-export entry path, each incremental driver invocation (once per invocation, before data) | `declare_keys` met a resolved `csv` format: the data is identical and the key declaration undeliverable — CSV carries no constraint surface (see [`declared-keys.md`](declared-keys.md)) |
 
 ## Invariants
@@ -79,3 +82,4 @@ tests in [`tests/exporters/test_notices.py`](../../tests/exporters/test_notices.
 | [`base.md`](base.md) | Emits `slice-only-column-omitted` per kind × column |
 | [`declared-keys.md`](declared-keys.md) | The capability whose CSV posture `keys-not-declarable-csv` reports |
 | [`incremental.md`](incremental.md) | Threads the sink through windowed compiles |
+| [`corrupters.md`](corrupters.md) | The `forge_corruption` marker that makes a bundle marked, and the best-effort rule `column-absent-from-corrupted-bundle` reports |

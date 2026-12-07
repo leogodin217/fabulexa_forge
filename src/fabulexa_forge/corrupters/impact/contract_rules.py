@@ -1,6 +1,6 @@
 """The contract-rule oracle: which drafts no check declares still break a
 rule the contract states and its conformance procedure does not check (R1
-to R8, Decision 7), so declare `contract-only` rather than `none`.
+to R8), so declare `contract-only` rather than `none`.
 
 Each rule's subject and read set follow the checks' participation model: a
 history series (R1 to R3), a records identity (R4), a table's index sequence
@@ -8,7 +8,7 @@ history series (R1 to R3), a records identity (R4), a table's index sequence
 entry (R8). Each is evaluated on the post-operation state for the subjects
 the candidates' acts reach, in one statement per table and rule family; no
 statement when none is reached. See
-`docs/architecture/pending/corrupters-over-declared-types.md` § The impact
+`docs/architecture/corrupters.md` § The impact
 vocabulary.
 """
 

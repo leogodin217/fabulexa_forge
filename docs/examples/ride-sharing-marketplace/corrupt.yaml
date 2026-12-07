@@ -6,8 +6,8 @@
 # outside SCD-2 open intervals, no duplicate rows, no lost events — is itself
 # the strongest synthetic-data tell. This config injects a small, labeled dose
 # of realistic defects at rates low enough that the market analyses (wait time,
-# idle supply, churn) still work. The output is a structurally-conformant base
-# emit; compose it with any export config:
+# idle supply, churn) still work. The output is a corrupted base
+# emit every exporter reads; compose it with any export config:
 #
 #   fabulexa-forge corrupt docs/examples/ride-sharing-marketplace/bundle --config docs/examples/ride-sharing-marketplace/corrupt.yaml --out /tmp/mp-corrupt
 #   fabulexa-forge export /tmp/mp-corrupt docs/examples/ride-sharing-marketplace/dimensional.yaml /tmp/mp-messy.duckdb --fmt duckdb

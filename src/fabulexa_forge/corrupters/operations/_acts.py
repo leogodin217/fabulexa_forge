@@ -2,8 +2,8 @@
 tables back and returns the operation-start content of the tables it
 replaced (`AppliedOperation.before`), and the cell rewriters build one
 `CellAct` per written cell. See
-`docs/architecture/pending/corrupters-over-declared-types.md` § Corrupter
-runtime types.
+`docs/architecture/corrupters.md` § The impact
+model.
 """
 
 from __future__ import annotations

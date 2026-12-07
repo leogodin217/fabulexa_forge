@@ -232,8 +232,11 @@ record's property writes; no forge check or mode reads that guarantee.
 ## Guarantees that survive into an emit
 
 These invariants hold **by construction** in every conformant emit.
-Exporters must preserve them (faithful reshaping); corrupters break the
-semantic ones deliberately. This is the list of what "them" means:
+Exporters must preserve them (faithful reshaping); corrupters break conformance
+deliberately — the semantic guarantees, and structure only through a `schema_drift`
+column act (C3 or C12) — and declare every break in `defects.json`
+([`corrupters.md`](corrupters.md) § The impact vocabulary). This is the list of what
+"them" means:
 
 | Inherited guarantee | Meaning in the emit |
 |---|---|

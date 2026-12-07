@@ -106,7 +106,9 @@ window compiles the end horizon, and the start horizon too when a compiled
 table is delta-bearing, each a full-export compile over the same config and
 sidecar; the end horizon's plan notices reach the sink, and the start
 horizon's (the same set, asserted a subset) are dropped, so a plan notice
-reaches the sink once per window. Source compiles the end horizon only; base
+reaches the sink once per window — `predicate-value-outside-domain` and, on a
+marked bundle, `column-absent-from-corrupted-bundle`, the two codes the
+dimensional compile emits. Source compiles the end horizon only; base
 compiles once. A `--next` drip re-emits its compile's notices each
 invocation; the sequence is deterministic and the repetition is the
 contract.
@@ -302,6 +304,7 @@ omits or refuses ([`slice-only.md`](slice-only.md)).
 | Empty window | Header-only delta drops; snapshot tables re-emitted whole; a zero-row DuckDB transaction logging the window row |
 | Author table named `_export_meta` / `_export_windows` | Refused when the config loads — the dimensional mode's always-on `ReservedTableName` rule ([`dimensional.md`](dimensional.md) § Validation Rules), the source mode's plan-build rule — so a full export and a later drip on the same target agree by construction |
 | Semantically defective data (a corrupted emit) | Total: the horizon compile is the full-export compile, which already tolerates it; the only data-level refusal is `WindowKeyDuplicate` |
+| A marked (corrupted) bundle whose config names a column the bundle lacks | The horizon compile is the mode's full-export compile, so it inherits the mode's best-effort rule ([`dimensional.md`](dimensional.md), [`source.md`](source.md), [`base.md`](base.md) § Over a corrupted bundle): the column is dropped with its `column-absent-from-corrupted-bundle` notice, each invocation prints the same notices as the one-shot, and a drip to drained equals the one-shot export. A dimensional table the rule omits is omitted from every window |
 | An emit whose sidecar declares no `history` table | The trail is `greatest(created_sim_time, deactivated_at when ≤ T)`; a tracked property implies a `history` table by contract |
 
 Under `declare_keys` (base and source), the windowed compile resolves declared
@@ -498,6 +501,9 @@ a sibling `<out parent>/.tmp_<label>` and atomically renamed to `out`.
 7. **Determinism.** Same emit + config + code version → byte-identical CSV drops,
    identical labels and cursor contents, identical warehouse query results (DuckDB file
    bytes excluded, per the repo-wide stance).
+8. **A marked bundle drips as it exports.** A drip of a marked bundle to drained equals
+   its one-shot export, and each invocation emits the one-shot's
+   `column-absent-from-corrupted-bundle` notices, once each.
 
 **Relied on (upstream guarantees).** The sole branch's `slice_at` bounds all data
 `sim_time`s; the run-level `runtime` anchor is never altered by resume/fork; the

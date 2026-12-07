@@ -90,7 +90,7 @@ def is_records_reference(col: "ColumnSpec") -> bool:
 
     A records `prop__<name>` column whose sidecar entry carries `references` (a
     fixed reference) or `references_kind_column` (an any-kind reference). The one
-    test every column class uses to tell an edge from payload (Decision 11).
+    test every column class uses to tell an edge from payload.
 
     Args:
         col: The column's current (evolved) ColumnSpec.

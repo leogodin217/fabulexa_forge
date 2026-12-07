@@ -15,7 +15,7 @@ The working set carries exactly its specs' columns, so the catalog probes
 `validate` makes before reading a table (`_catalog_ready`) skip only where a
 column act removed a column C18 reads (`carries`); identity and reference
 columns are never column-act targets. See
-`docs/architecture/pending/corrupters-over-declared-types.md` § The impact
+`docs/architecture/corrupters.md` § The impact
 model.
 """
 

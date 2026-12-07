@@ -398,7 +398,7 @@ def draw_pooled_rows(
 
     A placed draw first derives every population's row weights (consuming
     `rng` before the unit draw) and weighs each pooled unit by its row's
-    weight -- one float per unit, Decision 2's one allowed per-unit list.
+    weight -- one float per unit, the one allowed per-unit list.
 
     Args:
         state: The run's working set, whose connection evaluates placement.

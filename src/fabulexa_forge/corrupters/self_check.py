@@ -1,6 +1,7 @@
 """The corrupter's self-check: the written emit's failing checks against the manifest.
 
-Step 6 of `corrupt_emit` (design doc Decision 5): after the base-emit writer has
+Step 6 of `corrupt_emit` (`docs/architecture/corrupters.md` § The self-check
+and the agreement harness): after the base-emit writer has
 written `run.duckdb` and `base.json`, the output is opened through `open_emit` and
 `validate` runs over it. Every failing check, structural or semantic, must be a code
 some defect declares; a failing check no defect declares is a forge defect, and the

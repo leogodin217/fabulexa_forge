@@ -7,7 +7,7 @@
 # the strongest synthetic-data tell. This config injects a small, labeled dose
 # of the defects every real trust dataset carries, at rates low enough that the
 # star and the app-database exports stay analyzable. The output is a
-# structurally-conformant base emit; compose it with any export config:
+# corrupted base emit every exporter reads; compose it with any export config:
 #
 #   fabulexa-forge corrupt docs/examples/nhs/bundle --config docs/examples/nhs/corrupt.yaml --out /tmp/nhs-corrupt
 #   fabulexa-forge export /tmp/nhs-corrupt docs/examples/nhs/dimensional.yaml /tmp/nhs-messy.duckdb --fmt duckdb

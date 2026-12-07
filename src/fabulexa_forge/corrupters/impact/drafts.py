@@ -4,8 +4,8 @@ the check-oracle protocol.
 An operation reports each defect it injects as a `DefectDraft` carrying its
 acts (what it did to the working set); impact is then resolved check by check
 from those acts by one `CheckOracle` per breakable check. See
-`docs/architecture/pending/corrupters-over-declared-types.md` § The impact
-model (Decision 4), § Corrupter runtime types and § Corrupter functions.
+`docs/architecture/corrupters.md` § The impact
+model and § Surface.
 """
 
 from __future__ import annotations

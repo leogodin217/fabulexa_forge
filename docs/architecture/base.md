@@ -370,7 +370,8 @@ from the sidecar and must not be `slice_only` (`DateParseSourceColumn`,
 
 A base export over a corrupted emit surfaces the corrupter's declared defects unchanged
 and manufactures none (Principle #3), by construction — no corrupter-aware branch
-exists. Base casts each data column back to its sidecar type, so totality rests on the
+exists beyond the marked-bundle rules below, which read the marker only where a map
+entry fails to resolve or a tracked column has no series. Base casts each data column back to its sidecar type, so totality rests on the
 corrupter family's value transforms being **type-preserving**: a corrupted `history.value`
 remains a valid instance of its column's declared type, the cast-back succeeds, and the
 defect surfaces *in* the reconstructed value rather than dropping or erroring a row. The
@@ -387,11 +388,49 @@ exact duplication copies the row whole, so the duplicate carries the identical
 it out of the join's right side; deletion and insertion never reuse or collide an id
 or an index, and the gaps they leave surface verbatim (§ Record-index key columns).
 The one shape that could fan a key join out — two rows of one kind sharing a
-`record_id` with differing `record_index` — is not producible: identity columns sit
-outside every corrupter cell operation's eligible population. The origin relation
-rests on the same fact: it is `DISTINCT` over `(record_id, origin, origin_number)`,
-so a duplicated row's copies agree and collapse, and the join is one row per
-`record_id` ([`corrupters.md`](corrupters.md) § Forward constraints).
+`record_id` with differing `record_index` — is not producible: every identity column
+(`fork_path`, `record_id`, `record_index`, `origin`, `origin_number`, every
+`ref_kind__<p>` and `ref_index__<p>`, a membership table's `join_index`) is outside
+every column class a corrupter operation writes, and a copy carries its source's
+identity columns verbatim ([`corrupters.md`](corrupters.md) § Invariants). The origin
+relation rests on the same fact: it is `DISTINCT` over `(record_id, origin,
+origin_number)`, so a duplicated row's copies agree and collapse, and the join is one
+row per `record_id`.
+
+### Over a corrupted bundle
+
+A bundle `corrupt` wrote is **marked**: its `base.json` carries a top-level
+`forge_corruption` member ([`corrupters.md`](corrupters.md) § The marked bundle). Base
+reads its output columns from the sidecar, so a column a corrupt run dropped is simply
+absent and a renamed one exports under the bundle's spelling. Only base's per-column
+maps name columns. On a marked bundle a map entry naming a column the kind's records
+table lacks is dropped, the rest of the map applies, and one
+`column-absent-from-corrupted-bundle` [notice](notices.md) names it; on an unmarked
+bundle the same entry raises `BaseRenameUnresolved` or the render rule.
+
+| Config site | Site label | Result |
+|---|---|---|
+| `rename[].columns` key | `base rename for table '<t>' (columns)` | `the entry is dropped; the rest of the map applies` |
+| `rename[].descriptions` key | `base rename for table '<t>' (descriptions)` | `the entry is dropped; the rest of the map applies` |
+| `render[].render` key | `base render for table '<t>' (render)` | `the entry is dropped; the rest of the map applies` |
+
+`<t>` and the notice's bundle table are both the entry's `records__<kind>`; the column
+is the config's spelling (`prop__…`). `rename[].table`, `render[].table` and `exclude`
+name kinds, which no corrupter operation removes, and are strict on every bundle.
+
+**A history-tracked column with no series takes its records cell at the tape's end.**
+Base's state-at gives a tracked column its latest `history` value. A rename of a
+tracked column leaves the bundle's `history` rows under the old property, so the
+renamed column has no series. On a marked bundle such a column exports its records
+cell when the render reaches the tape's end — a one-shot, a `slice_at` at or past the
+tape's end, or a drip window reaching it; at an earlier `slice_at` or window, and on
+an unmarked bundle, its cells are empty. The records cell is the column's value at
+the tape's end, so this reads the bundle as it is rather than reconstructing the old
+property's series under the bundle's name, which would hide the declared defect. No output
+file carries `forge_corruption`. One example line, a `rename` for `records__patient`
+whose `columns` names `prop__name` over a bundle that dropped it:
+
+`notice: table 'records__patient': column 'prop__name' is named by base rename for table 'records__patient' (columns) but is absent from this corrupted bundle (base.json carries forge_corruption: a corrupt run dropped or renamed it, or the config misspells it); the entry is dropped; the rest of the map applies`
 
 ## Invariants
 
@@ -412,7 +451,9 @@ so a duplicated row's copies agree and collapse, and the join is one row per
    `slice_only` column's value.
 5. **Faithful reshaping.** Every value traces to a base-layer value or a deterministic
    recoding (a cast, a horizon mask, a wallclock render); base fabricates nothing, and a
-   corrupted emit surfaces its declared defects unchanged.
+   corrupted emit surfaces its declared defects unchanged. On a marked bundle a tracked
+   column with no `history` series reads its records cell at the tape's end, a
+   base-layer value, and is empty at an earlier horizon.
 6. **Anchor optional, single, shared.** Base renders wallclock through the one resolved
    effective anchor or emits raw ns; it never resolves a second anchor and never requires
    one.
@@ -448,6 +489,12 @@ so a duplicated row's copies agree and collapse, and the join is one row per
 16. **Referencing columns resolve over declared targets.** The kinds an edge can name
     come from the sidecar's `references` / `references_kinds`, never from which tables
     exist or from data.
+17. **A corrupted bundle exports best-effort.** On a marked bundle a `rename` `columns`
+    or `descriptions` entry, or a `render` entry, naming a column the kind's records
+    table lacks is dropped with one `column-absent-from-corrupted-bundle` notice, and
+    the rest of the map applies; on an unmarked bundle it raises. `rename[].table`,
+    `render[].table` and `exclude` are strict on every bundle (§ Over a corrupted
+    bundle).
 
 ## Validation Rules
 
@@ -476,6 +523,7 @@ each raises an `ExportError` subclass surfaced through the CLI's existing error 
 |---|---|
 | `BaseExcludeUnresolved` | Every `exclude` entry is a kind of the emit — kinds and output tables are one-to-one, so the one list of kind names is the whole exclusion grammar (`"exclude names {name!r}, which base does not emit"`) |
 | `BaseRenameUnresolved` | Every `rename` entry's `table` resolves to a surviving kind's table, and every `columns` key names an identity the kind actually emits in this emit — a state-at column identity, `origin`, `origin_number`, an any-kind reference's `ref_kind__<p>`, `record_index`, or the `ref_index__<p>` of a surviving reference. A `ref_index__<p>` for a non-reference property is not in that set, so the rule falls out of the same check |
+| `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A `rename[].columns`, `rename[].descriptions` or `render[].render` key naming a column the kind's records table lacks: on a marked bundle the entry is dropped and the rest of the map applies (§ Over a corrupted bundle), in place of `BaseRenameUnresolved` or the render rule an unmarked bundle raises. Through the [notice channel](notices.md) |
 | `BaseRenameSliceOnly` | No `rename` `columns` key names a `slice_only` column or its `ref_kind__` / `ref_index__` shadow — the column is policy-omitted, so the rename is unsatisfiable |
 | `BaseNameCollision` | All output table names are unique, and within each table all output column names are unique, after presentation defaults and `rename` — the key identities participating in the same domain as the state-at ones |
 | Reserved-name check (`ExportError`) | No resolved output table name is `_export_meta` / `_export_windows`, and no output column name — key columns included — is `last_mutation_sim_time` — enforced always-on via `exporters/reserved_names.py` |
@@ -590,14 +638,14 @@ gating are owned by [`declared-keys.md`](declared-keys.md).
 |---|---|
 | [`derivations.md`](derivations.md) | The state-at and record-index residents base composes as its whole engine — values from the first, key columns from the second |
 | [`source.md`](source.md) | The presentation-name posture and the `slice_only` omission shape base shares |
-| [`slice-only.md`](slice-only.md) · [`notices.md`](notices.md) | The reused omission policy and the channel its notices flow through |
+| [`slice-only.md`](slice-only.md) · [`notices.md`](notices.md) | The reused omission policy and the channel its notices, and the `column-absent-from-corrupted-bundle` notice, flow through |
 | [`declared-keys.md`](declared-keys.md) | The opt-in `declare_keys` capability — declared primary-key / uniqueness constraints on base's flat tables |
 | [`key-election.md`](key-election.md) | The cross-mode key-election surface — the elective id-space value surface beside the always-on index keys, and the gates base's plan runs |
 | [`temporal-elections.md`](temporal-elections.md) | The cross-mode temporal election vocabulary the `base.render` declaration list's temporal spellings render through |
 | [`value-rendering-elections.md`](value-rendering-elections.md) | The unified `render` map's grammar and the typed value elections (`instant` / `decimal` / `json_precision`) the `base.render` entries carry |
 | [`playback.md`](playback.md) | Shaped state and the bridging theorem that make direct-horizon equivalent |
 | [`anchor.md`](anchor.md) · [`incremental.md`](incremental.md) | The shared wallclock renderer and the window/cursor/fingerprint driver base wires into |
-| [`corrupters.md`](corrupters.md) | The corrupt → base composition — a base export over a corrupted emit surfaces declared defects unchanged |
+| [`corrupters.md`](corrupters.md) | The corrupt → base composition — a base export over a corrupted emit surfaces declared defects unchanged; the identity-column invariant the key joins rest on; the marked bundle (§ The marked bundle) |
 | [`writers.md`](writers.md) | The CSV / DuckDB adapters base shares with every mode |
 | [`../../contract/base-format.md`](../../contract/base-format.md) | `temporal_class`, the MUST-NOT-present-as-of-T clause, and the records / `history` shapes |
 | [`../CAPABILITIES.md`](../CAPABILITIES.md) | Base-mode feature inventory and status |

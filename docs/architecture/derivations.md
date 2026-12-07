@@ -210,7 +210,8 @@ The relation is one row per `(record_id, version_start)` whatever the emit holds
 duplicated `history` row adds no boundary (the set-deduplication), a duplicated
 records row only feeds the restriction's semi-join, and the carry adds no row. A
 duplicated records row is not deduplicated downstream of the derivation: state-at, the
-truncated presenter and row-state-events' `c` event each repeat the record, and the
+truncated presenter and row-state-events (every event, one set per row — § The
+row-state-events derivation) each repeat the record, and the
 dimensional type-2 table repeats each of its versions through its static-column join —
 the injected duplicate, carried.
 
@@ -248,9 +249,11 @@ untouched and renders no condition of its own. Behavioral cases are exercised in
 
 ### The row-state-events derivation
 
-`build_row_state_events_sql(sidecar, fork_path, kind, properties, change_scope)`
-produces one event row per `(record_id, sim_time)` at which a record of `kind` changes
-state — the per-record `c`/`u`/`d` change-event stream the streaming exporter replays
+`build_row_state_events_sql(sidecar, fork_path, kind, properties, change_scope, *,
+ordered, with_row_ordinal)` produces one event row per records row and instant at which
+a record of `kind` changes state — on a conformant emit, where each record has one
+row, one per `(record_id, sim_time)` — the per-record `c`/`u`/`d` change-event stream
+the streaming exporter replays
 (see [`streaming.md`](streaming.md)). The fold takes **two independently-scoped
 property sets** — the two-scope contract: `change_scope` governs `u` **event
 membership** (a `u` at each distinct change point of its history-tracked subset), and
@@ -260,7 +263,8 @@ SELECT. Callers state both scopes explicitly — there is no default: source's e
 and the playback seam pass equal sets (one property set serving both roles — source's
 audited-change-point event-membership rule and the seam's normative full-set
 invocation both live in that equality), while streaming passes change scope = the
-kind's full property set and projection = the stream's declared `properties`, which is
+kind's audited properties under the stream's `only` / `ignore` and projection = the
+stream's declared `properties`, which is
 what makes a stream's event set a fact of its population rather than of its column
 selection (see [`streaming.md`](streaming.md) § Events are the facts). Canonical
 columns are `ROW_STATE_EVENT_COLUMNS` — `record_id`, `event_sim_time` (raw ns),
@@ -277,9 +281,9 @@ Three event sources, one per `event_class`:
 
 | Source | `event_class` | `op` | Time | Condition |
 |---|---|---|---|---|
-| `records__<kind>.created_sim_time` | 0 | `c` | `C` | always — exactly one genesis per record, including records with zero history-tracked properties |
+| `records__<kind>.created_sim_time` | 0 | `c` | `C` | always — exactly one genesis per records row, including records with zero history-tracked properties |
 | `change_scope`'s type-2 `history` change points | 1 | `u` | each distinct `sim_time > C` | one per distinct history `sim_time` strictly after creation |
-| `records__<kind>.deactivated_at` | 2 | `d` | `D` | only when `deactivated_at IS NOT NULL` |
+| `records__<kind>.deactivated_at` | 2 | `d` | `D` | once per records row whose `deactivated_at IS NOT NULL` |
 
 `op` is a deterministic, invertible 1-to-1 recoding of `event_class`, projected in SQL
 by the fold as `CASE event_class WHEN 0 THEN 'c' WHEN 1 THEN 'u' WHEN 2 THEN 'd' END` —
@@ -292,14 +296,15 @@ event's `sim_time = t`, every column cast to codec `VARCHAR` so the whole map is
 `str`-or-`NULL` and needs no per-type JSON codec downstream:
 
 - **identity** — `record_id`, and `presentation_id` when the kind carries it (the
-  base-format optional slot immediately after `record_id`), cast to codec `VARCHAR` (a
+  base-format optional slot immediately after `record_id`, read from the event's own
+  records row), cast to codec `VARCHAR` (a
   `BIGINT` `presentation_id` is cast, not assumed already-string).
 - **selected type-2 property** — its as-of value at `t`, inclusive (§ The as-of rule;
   codec `VARCHAR`; `NULL` when no row is at or before), the same rule versioned-intervals
   reads at `version_start`.
-- **selected type-1 property** — the record's **current** `records__<kind>.prop__<p>`
-  value cast to codec `VARCHAR`, temporally constant — the declared temporal-honesty
-  exception.
+- **selected type-1 property** — the **current** `records__<kind>.prop__<p>` value of
+  the event's own records row, cast to codec `VARCHAR`, temporally constant — the
+  declared temporal-honesty exception.
 
 **Any-kind references.** A selected property whose sidecar entry carries
 `references_kind_column` is carried as two adjacent columns, `prop__<p>` then
@@ -350,10 +355,70 @@ record with zero type-2 history still gets a `c` carrying its creation values.
 
 The event-time key is `event_sim_time`. `properties` may be empty (identity + lifecycle
 only — no `prop__` columns; the event set is whatever `change_scope` drives); one
-event is emitted per distinct `(record_id, sim_time)`, so multiple property changes at
+event is emitted per records row and distinct `sim_time`, so multiple property changes at
 one instant coalesce into a single after-image with no per-property events. Behavioral
 cases are exercised in
 [`tests/derivations/test_row_state_events.py`](../../tests/derivations/test_row_state_events.py).
+
+**The spine unit is a records row.** The contract gives each record one records row, so
+on a conformant emit row and record coincide; a corrupted bundle can repeat a
+`record_id` ([`corrupters.md`](corrupters.md) § The marked bundle), and the fold
+carries each row once, whatever the projection:
+
+- each records row yields one `c` at its `created_sim_time`, and one `d` at its
+  `deactivated_at` when that is non-`NULL`;
+- each records row yields one `u` at each distinct later change instant of its
+  record's change scope — the `history` rows of its `record_id`, which carry no row
+  identity, so every copy reads its record's whole history;
+- each event's current-value after-image columns and `presentation_id` come from its
+  own records row; its tracked after-image columns come from its record's `history`.
+
+Rows sharing a `record_id` are told apart by a **row ordinal**, computed only where a
+`record_id` repeats. The spine is two arms joined by `UNION ALL`: the rows whose
+`record_id` is not in the repeated set (`GROUP BY record_id HAVING count(*) > 1`)
+take ordinal 1 with no sort; the rows whose `record_id` is in it are numbered by
+`row_number()` over their full content, ascending, `NULLS FIRST`, in sidecar column
+order. The current-value join matches `(record_id, ordinal)`, so no join fans an
+event out over a record's other rows. Identical copies tie and are interchangeable, so
+the output does not depend on which copy took which ordinal. On a conformant emit the
+second arm is empty and the output is the one-row-per-record stream byte for byte.
+
+`with_row_ordinal` is a required keyword, as `ordered` is. `True` appends one last
+column, `row_ordinal` (`BIGINT`: 1 for a row whose `record_id` is unique on the
+branch, else the row's 1-based rank among its `record_id`'s rows); `False` returns the
+columns above. Only source's records arm passes `True`: its event log diffs each event
+against its record's previous event, and partitioning by `(record_id, row_ordinal)`
+diffs each copy against its own ([`source.md`](source.md) § The event log). Every
+other caller passes `False`.
+
+| Records rows for one `record_id` | `c` events | `u` events | `d` events |
+|---|---|---|---|
+| 1 (every conformant emit) | 1 | U | D |
+| n (a `duplicate_rows` defect gave n−1 copies) | n | n·U | n·D |
+
+U is the number of distinct change instants of the record's change scope after its
+creation; D is 1 when the row is deactivated, else 0 (n·D counts copies that agree on
+`deactivated_at`). A defect that adds n−1 copies of a record adds (n−1)·(1 + U + D)
+events downstream, under every projection. Each caller sets the change scope U counts
+over:
+
+| Caller | Change scope | So the count across projections |
+|---|---|---|
+| streaming (`state-changes`) | the kind's audited properties under the stream's `only` / `ignore`, independent of `properties` | the same n·(1 + U + D) under every `properties` |
+| source's event log | the log source's audited properties | n·(1 + U + D), U over those properties |
+| playback | the selection's full property set | n·(1 + U + D), U over that set |
+
+In no caller does the count depend on whether the projection reads a current-value
+column.
+
+**Order among a record's copies.** The declared order `(event_sim_time, event_class,
+record_id)` ties a record's copies. Identical copies give byte-identical event rows, so
+their order cannot show; a conflicting copy's rows differ, and the determinism
+invariant needs a total order there, which each consumer states: streaming's
+conditional repeat tail orders tied rows by their after-image columns
+([`streaming.md`](streaming.md) § Bounded reading); source's event log numbers the
+copies in row-ordinal order; playback reads the fold in its own order and inherits the
+tie ([`playback.md`](playback.md) § Forward constraints).
 
 **One column-order producer.** The after-image column order — `record_id`, then
 `presentation_id` when the kind carries a surrogate, then each projected `prop__<p>` in
@@ -766,8 +831,11 @@ Unlike the folds, these are relation **presenters**: each returns a complete
 SELECT that *replaces* a base table inside a mode's full-export compile, so each
 carries the replaced table's column shape (with declared deviations) rather than
 a canonical ORDER BY — a replacing relation's order is imposed by the compile
-that reads it. They are pure, anti-weld, deterministic, and total over
-structurally-conformant input like the folds. They compose the residents — the
+that reads it. They are pure, anti-weld and deterministic, and like the folds they are
+total over structurally-conformant input and over a bundle carrying a declared C3 or
+C12 break: they read the sidecar's column lists, never the contract's, so a
+`schema_drift`-renamed, dropped or retyped column is read as the sidecar declares it.
+They compose the residents — the
 records presenter joins the recorded trail — and never alter one.
 
 - `build_truncated_history_sql(fork_path, at_sim_time)` — `history` rows with
@@ -953,6 +1021,30 @@ filter on; it raises `ExportError` on zero or more than one branch.
   source events-only export fell from 5.6 GB to 2.6 GB peak at 32 threads (measured
   with THP `always`, before the reader's DuckDB memory limit —
   [`reader.md`](reader.md) § DuckDB resources).
+- **Each records row carries its own events.** A `c` and `d` per row with one `u` per
+  record would have to take the `u`'s current-value after-image from one of the copies,
+  which means choosing one, and a conflicting duplicate's copies differ there.
+  Collapsing copies to one event set per `record_id` would hide a declared defect: a
+  stream that hid the duplicate would not carry it, and the layer's rule is the
+  injected duplicate, carried. A current-value join on `record_id` alone would fan
+  each event out over the record's other rows, so the event count would depend on
+  whether the projection reads a current-value column; the row ordinal makes it a
+  function of the rows alone.
+- **The ordinal only where a record repeats.** A full-content sort over every row
+  nearly doubled the peak of a stream over an emit where no record repeats: on clean
+  security-logs (THP `madvise`), a stream of `host` and `engine__decision` (438,499
+  rows) peaked at 1,206 MB with an ordinal over every row, against 662 MB with no
+  ordinal. Numbering only the repeated rows costs 1.00 times the wall and 1.09 times
+  the peak there (10.79 s, 724 MB, against 10.74 s), and 6.33 s / 2.79 GB against
+  6.05 s / 2.65 GB for `docs/examples/security-logs/source.yaml` (an event log of
+  753,252 rows); every variant's output was identical, and on the bed world's
+  duplicated and conflicting emits the two forms agree.
+- **The fold's own order is not widened.** Appending the after-image columns to the
+  fold's `ORDER BY` would give every consumer a total order among a record's copies,
+  but it widens the sort key of every ordered fold, on conformant emits too, where the
+  declared key is already injective. Streaming avoids that cost with a tail it adds
+  only when a kind repeats a `record_id`, and source needs the copies told apart, not
+  only ordered, which the ordinal gives it.
 - **The membership locator, not name composition.** The contract identifies a table by
   its sidecar entry; names are composed by the producer and never parsed by a
   consumer, since a kind or property may itself contain `__`. Reading the entry gives

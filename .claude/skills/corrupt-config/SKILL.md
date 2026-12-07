@@ -169,7 +169,7 @@ on the fixtures (each line assumes a clean source and no earlier operation; your
 | `prop__entered__<L>` (untracked) | `mutate_cells` | `none` |
 | `records__engine__decision.prop__subject` (any-kind reference) | `dangle_reference` | C17, C18 |
 | an engine-written column | `schema_drift` retype away from its contract type, values still casting | `contract-only` (R8) |
-| an engine-written column | `schema_drift` rename or drop | C12, plus what the vanished column carried (C11 and C13 for a tracked one) |
+| an engine-written column | `schema_drift` rename or drop | C12, plus what the vanished column carried: C11 for a tracked one, C13 too on a rename of a round-trippable tracked one (a drop leaves C13 nothing to check), C18 for a lifecycle state or run column |
 
 ## Structural breaks are declared, not avoided
 

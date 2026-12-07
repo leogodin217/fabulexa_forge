@@ -3,7 +3,7 @@ an owner's join order, a history series, a records identity, a table's index
 sequence), evaluated on the post-operation state for the keys the acts
 touched, in one statement per table.
 
-See `docs/architecture/pending/corrupters-over-declared-types.md` § The impact
+See `docs/architecture/corrupters.md` § The impact
 model.
 """
 
