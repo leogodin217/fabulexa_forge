@@ -97,7 +97,7 @@ phases:
           - "tests/derivations/test_copy_rank.py"
           - "tests/playback/test_copy_order.py"
   6:
-    status: pending
+    status: complete
     name: "Tier 1 measured on security-logs"
     demo: "docs/sprints/bounded-tier-one/demos/phase_6_real_emit.py"
     gate: "kit selftest (6 mutants killed) -> tier-1 events(host) clean, events(host) sl-copies, seek(slice_at/2, host) clean, once each via ~/.claude/handoffs/control2/gate --exclusive  # no repo code change; ~6 min"
