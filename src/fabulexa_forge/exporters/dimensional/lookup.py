@@ -26,6 +26,27 @@ from fabulexa_forge.derivations.reference_resolution import (
 from fabulexa_forge.errors import ExportError
 
 
+def lookup_terminal(col_decl: "ColumnDecl", anchor_kind: str) -> tuple[str, str]:
+    """The kind a `lookup:` column reads and the column it projects there.
+
+    The one reading of the clause's terminal: `to`, or the anchor kind for a
+    zero-hop self lookup; the projected column is `prop__<property>`. The SQL
+    builder, LookupColumnSafety and validation's absent-column resolution
+    share it.
+
+    Args:
+        col_decl: The column declaration (lookup mode set).
+        anchor_kind: The grain's record kind.
+
+    Returns:
+        (terminal kind, `prop__<property>`).
+    """
+    assert col_decl.lookup is not None
+    lookup = col_decl.lookup
+    terminal_kind = lookup.to if lookup.to is not None else anchor_kind
+    return terminal_kind, f"prop__{lookup.property}"
+
+
 def build_lookup_expr(
     col_decl: "ColumnDecl",
     table_decl: "TableDecl",
@@ -70,8 +91,7 @@ def build_lookup_expr(
     assert col_decl.lookup is not None
     lookup = col_decl.lookup
 
-    terminal_kind = lookup.to if lookup.to is not None else anchor_kind
-    terminal_projection = f"prop__{lookup.property}"
+    terminal_kind, terminal_projection = lookup_terminal(col_decl, anchor_kind)
     alias_ns = f"_lookup_{col_decl.name}"
     context_label = f"{table_decl.name}.{col_decl.name}"
 
@@ -175,7 +195,7 @@ def check_lookup_temporal_safety(
             " is not supported on scd: type2 tables"
         )
 
-    terminal_kind = lookup.to if lookup.to is not None else anchor_kind
+    terminal_kind, property_col = lookup_terminal(col_decl, anchor_kind)
 
     # (1) Zero-hop self lookup on records grain is redundant with `from`
     if terminal_kind == anchor_kind and source_grain == "records":
@@ -195,7 +215,6 @@ def check_lookup_temporal_safety(
             f" terminal kind '{terminal_kind}' has no records table '{terminal_table}'"
         )
 
-    property_col = f"prop__{lookup.property}"
     terminal_col_map = {c.name: c for c in terminal_cols}
     if property_col not in terminal_col_map:
         raise ExportError(

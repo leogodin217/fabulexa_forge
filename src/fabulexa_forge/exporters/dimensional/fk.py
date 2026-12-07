@@ -13,6 +13,10 @@ Every builder closes over its destination's population: the resolved
 record_id is narrowed to `fk_destination_population_sql` (a target outside it
 is NULL) before the elected surface is projected.
 
+On a bundle `corrupt` marked, a membership fk `where` key the membership table
+lacks makes the `where` match no row, so the fk resolves to NULL, as an
+unmatched fk does (`fk_where_absent_columns`; validation reports the key).
+
 `check_fk_slice_only` enforces SliceOnlyColumnRefused over the traversed hop
 chain (and, for point-in-time membership FKs, the as_of column) — called from
 validate_table immediately after build_fk_expr.
@@ -46,8 +50,10 @@ from fabulexa_forge.derivations.reference_resolution import (
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.populations import (
+    absent_columns,
     dim_identity_relation_at_end_sql,
     fk_destination_population_sql,
+    matching_no_row_sql,
 )
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
@@ -148,6 +154,19 @@ def _dispatch_fk_surface(
 # ---------------------------------------------------------------------------
 
 
+def declared_dim(config: "DimensionalConfig", name: str) -> "TableDecl | None":
+    """The declared role='dim' table named `name`, or None.
+
+    Args:
+        config: The dimensional config (its declared tables).
+        name: An fk's `to`.
+
+    Returns:
+        The first declared dim of that name, or None when none is declared.
+    """
+    return next((t for t in config.tables if t.name == name and t.role == "dim"), None)
+
+
 def check_fk_target_is_dim(
     col_decl: "ColumnDecl",
     table_decl: "TableDecl",
@@ -168,9 +187,9 @@ def check_fk_target_is_dim(
     """
     assert col_decl.fk is not None
     to_name = col_decl.fk.to
-    for t in config.tables:
-        if t.name == to_name and t.role == "dim":
-            return t
+    target = declared_dim(config, to_name)
+    if target is not None:
+        return target
     raise ExportError(
         f"FK target '{to_name}' on '{table_decl.name}.{col_decl.name}'"
         " is not a declared dimension"
@@ -444,29 +463,99 @@ def _find_member_field(
     return ref_fields[0]
 
 
-def _check_where_columns_exist(
+def fk_where_absent_columns(
+    where: "Mapping[str, str | list[str]]", membership: "TableSpec"
+) -> list[str]:
+    """The fk `where` keys that name an `elem__` column the membership table lacks.
+
+    Reads the sidecar entry only, never the marker. A key outside the `elem__`
+    namespace is not a column site (MembershipEdgeResolvable refuses it on
+    every bundle), so it is never absent here.
+
+    Args:
+        where: The FK's where dict (col_name -> value).
+        membership: The located membership table entry.
+
+    Returns:
+        The absent `elem__` keys, in `where` order.
+    """
+    return [
+        name
+        for name in absent_columns(where, membership.columns)
+        if name.startswith("elem__")
+    ]
+
+
+def fk_where_membership(
+    col_decl: "ColumnDecl",
+    anchor_kind: str,
+    destination: "TableDecl",
+    sidecar: "Sidecar",
+) -> "TableSpec | None":
+    """The membership table a via:membership fk's `where` is matched against.
+
+    The point-in-time form's owner is the destination's kind; every other
+    form's is the anchor kind (as the builders locate it). Never raises: an
+    edge that does not resolve returns None, and the builder refuses it under
+    MembershipEdgeResolvable in its own turn.
+
+    Args:
+        col_decl: The FK column declaration (fk.via == 'membership').
+        anchor_kind: The anchor grain's record kind.
+        destination: The fk's destination dim declaration.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        The membership table entry, or None when the edge does not resolve.
+    """
+    assert col_decl.fk is not None
+    fk = col_decl.fk
+    owner_kind = destination.source.kind if fk.as_of is not None else anchor_kind
+    try:
+        return find_membership_table(sidecar, owner_kind, fk.property, "")
+    except ExportError:
+        return None
+
+
+def _resolve_where_columns(
     where: "Mapping[str, str | list[str]]",
     membership: "TableSpec",
     context_label: str,
-) -> None:
-    """Verify that all where predicate columns are elem__ columns on the table.
+    sidecar: "Sidecar",
+) -> "tuple[dict[str, str | list[str]], bool]":
+    """Verify the where predicate's columns; resolve its absent ones.
+
+    Every key must be an elem__ column on the table. On a marked bundle an
+    `elem__` key the table lacks (`fk_where_absent_columns`) is dropped and
+    the predicate matches no row; the marker is read only for such a key.
 
     Args:
         where: The FK's where dict (col_name -> value).
         membership: The located membership table entry.
         context_label: `table.column`, for error messages.
+        sidecar: The open emit's sidecar (its marker).
+
+    Returns:
+        (the predicate to render, whether it matches no row).
 
     Raises:
-        ExportError: MembershipEdgeResolvable — a where column is not an elem__ column.
+        ExportError: MembershipEdgeResolvable — a where column is not an elem__
+            column (on an unmarked bundle, an absent one included).
+        SidecarStructureError: A key is absent and the bundle's
+            forge_corruption member is malformed (propagated).
     """
+    absent = fk_where_absent_columns(where, membership)
     col_names = {c.name for c in membership.columns}
     for where_col in where:
+        if where_col in absent and sidecar.forge_corruption:
+            continue
         if where_col not in col_names or not where_col.startswith("elem__"):
             raise ExportError(
                 f"membership FK '{context_label}' is unresolvable:"
                 f" where column '{where_col}' is not an elem__ column"
                 f" on '{membership.name}'"
             )
+    return {k: v for k, v in where.items() if k not in absent}, bool(absent)
 
 
 def _resolve_membership_edge(
@@ -543,7 +632,9 @@ def build_membership_fk_expr_on_records(
     membership, member_field = _resolve_membership_edge(
         col_decl, table_decl, anchor_kind, target_kind, sidecar
     )
-    _check_where_columns_exist(where, membership, f"{table_decl.name}.{col_decl.name}")
+    where_predicate, matches_no_row = _resolve_where_columns(
+        where, membership, f"{table_decl.name}.{col_decl.name}", sidecar
+    )
 
     fork_path = get_fork_path_from_sidecar(sidecar)
 
@@ -552,8 +643,10 @@ def build_membership_fk_expr_on_records(
         membership=membership,
         member_field=member_field,
         member_kind=target_kind,
-        where_predicate=dict(where),
+        where_predicate=where_predicate,
     )
+    if matches_no_row:
+        deriv_sql = matching_no_row_sql(deriv_sql)
     mem_alias = f"_fk_{col_decl.name}_mem"
 
     narrowed, narrow_joins = _narrow_to_population(
@@ -760,13 +853,17 @@ def build_point_in_time_membership_fk_expr(
     where = fk.where or {}
     extra_where = ""
     if where:
-        _check_where_columns_exist(where, membership, context_label)
+        where_predicate, matches_no_row = _resolve_where_columns(
+            where, membership, context_label, sidecar
+        )
         mem_col_types = {c.name: c.type for c in membership.columns}
-        for where_col, value in where.items():
+        for where_col, value in where_predicate.items():
             condition = render_predicate_condition(
                 where_col, value, mem_col_types[where_col], "h"
             )
             extra_where += f"   AND {condition}\n"
+        if matches_no_row:
+            extra_where += "   AND FALSE\n"
 
     # INT64 max sentinel for open-interval containment
     _INT64_MAX = 9223372036854775807

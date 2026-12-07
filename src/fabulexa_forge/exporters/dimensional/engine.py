@@ -15,6 +15,13 @@ composing each table's SQL, guards every FK column whose resolved surface is
 non-`record_id` (§ `_guard_fk_columns`), recomputing the same resolved
 surface `validate_table` already gated (`resolve_fk_surface` is pure, so the
 two computations cannot disagree), before any writer runs.
+
+Each table compiles from its resolution (`validation.resolve_table`): on a
+bundle `corrupt` marked, the resolved declaration without the columns the
+bundle lacks, narrowed to no row when its predicate names one, and no spec at
+all for a table whose key it lacks — every downstream consumer (fk compile,
+the fk guard, references, the companion artifacts, the windowed delta) sees
+the resolution, never the configured declaration.
 """
 
 from __future__ import annotations
@@ -58,9 +65,13 @@ from fabulexa_forge.exporters.dimensional.fk import check_fk_target_is_dim
 from fabulexa_forge.exporters.dimensional.grains import build_grain_sql
 from fabulexa_forge.exporters.dimensional.populations import (
     dim_identity_relation_at_end_sql,
+    matching_no_row_sql,
     resolve_fk_surface,
 )
-from fabulexa_forge.exporters.dimensional.validation import validate_table
+from fabulexa_forge.exporters.dimensional.validation import (
+    TableResolution,
+    resolve_table,
+)
 from fabulexa_forge.exporters.dimensional.windowing import (
     check_window_key_unique,
     window_delivery_class,
@@ -347,49 +358,92 @@ def build_query_specs(
             emit, config, anchor, window, notice_sink, resolved_election, tables
         )
 
-    specs: list[QuerySpec] = []
+    return [
+        spec
+        for _, spec in _compile_tables(
+            emit,
+            config,
+            anchor,
+            notice_sink,
+            base_relations,
+            fork_path,
+            resolved_election,
+            tables,
+        )
+    ]
 
-    for table_decl in _selected_table_decls(config, tables):
-        source_table_name = validate_table(
-            table_decl,
+
+def _compile_tables(
+    emit: "Emit",
+    config: DimensionalConfig,
+    anchor: "EffectiveAnchor | None",
+    notice_sink: "NoticeSink",
+    base_relations: "Mapping[str, str] | None",
+    fork_path: str,
+    election: "Election",
+    tables: "Collection[str] | None",
+) -> "list[tuple[TableResolution, QuerySpec]]":
+    """The full-export compile: each selected table's resolution and its spec.
+
+    Per selected declaration, in declaration order: `resolve_table` (every
+    business rule; on a marked bundle the absent-column notices); an omitted
+    table compiles to nothing; any other compiles its resolved declaration
+    (`build_grain_sql`), narrowed by `matching_no_row_sql` when its predicate
+    names an absent column, wrapped by `base_relations`, its fk relations
+    guarded, and its spec stamped from the resolved declaration.
+
+    Args:
+        emit: The open emit.
+        config: The validated dimensional config.
+        anchor: The resolved EffectiveAnchor, or None.
+        notice_sink: Receiver for plan notices.
+        base_relations: Physical base-table name -> replacing relation, or None.
+        fork_path: The sole branch.
+        election: The resolved election.
+        tables: The declared names to compile, or None for every table.
+
+    Returns:
+        (resolution, spec) per compiled table, declaration order.
+    """
+    sidecar = emit.sidecar
+    compiled: list[tuple[TableResolution, QuerySpec]] = []
+    for configured in _selected_table_decls(config, tables):
+        resolution = resolve_table(
+            configured,
             config,
             sidecar,
             notice_sink,
             anchor=anchor,
-            election=resolved_election,
+            election=election,
         )
+        if resolution.omitted:
+            continue
+        table_decl = resolution.table_decl
         sql, provenance = build_grain_sql(
             table_decl,
-            source_table_name,
+            resolution.source_table_name,
             sidecar,
             anchor,
             fork_path,
             config,
-            election=resolved_election,
+            election=election,
         )
+        if resolution.matches_no_row:
+            sql = matching_no_row_sql(sql)
         sql = apply_base_relations(sql, base_relations)
-        _guard_fk_columns(
-            emit,
-            sidecar,
-            fork_path,
-            table_decl,
-            config,
-            resolved_election,
+        _guard_fk_columns(emit, sidecar, fork_path, table_decl, config, election)
+        spec = QuerySpec(
+            table_name=table_decl.name,
+            sql=sql,
+            write_mode="create",
+            provenance=provenance,
+            author_descriptions=_table_author_descriptions(table_decl),
+            author_table_description=table_decl.description,
+            references=_table_references(table_decl, config),
+            window_bounds=_table_window_bounds(table_decl),
         )
-        specs.append(
-            QuerySpec(
-                table_name=table_decl.name,
-                sql=sql,
-                write_mode="create",
-                provenance=provenance,
-                author_descriptions=_table_author_descriptions(table_decl),
-                author_table_description=table_decl.description,
-                references=_table_references(table_decl, config),
-                window_bounds=_table_window_bounds(table_decl),
-            )
-        )
-
-    return specs
+        compiled.append((resolution, spec))
+    return compiled
 
 
 def _wrap_horizon_sql(
@@ -445,14 +499,14 @@ def _compile_horizon(
     notice_sink: "NoticeSink",
     election: "Election",
     tables: "Collection[str] | None",
-) -> list[QuerySpec]:
+) -> "list[tuple[TableResolution, QuerySpec]]":
     """The full-export compile over the truncated tape at one horizon.
 
-    Opens the tape at `at_sim_time`, runs `build_query_specs` (window None,
-    no `base_relations`) over its sidecar view, and wraps each compiled
-    query with the tape's relations (`_wrap_horizon_sql`) — the query
-    `build_query_specs(..., tape.base_relations, ...)` compiles, with the
-    records presenters it reads more than once bound materialized.
+    Opens the tape at `at_sim_time`, runs the full-export compile
+    (`_compile_tables`, no `base_relations`) over its sidecar view, and wraps
+    each compiled query with the tape's relations (`_wrap_horizon_sql`) — the
+    query `build_query_specs(..., tape.base_relations, ...)` compiles, with
+    the records presenters it reads more than once bound materialized.
 
     Args:
         emit: The open physical emit.
@@ -464,26 +518,31 @@ def _compile_horizon(
         tables: The declared names to compile, or None for every table.
 
     Returns:
-        One wrapped QuerySpec per compiled table, declaration order.
+        (resolution, wrapped spec) per compiled table, declaration order.
     """
     sidecar = emit.sidecar
     tape = open_truncated_tape(sidecar, require_single_branch(sidecar), at_sim_time)
     presenters = [
         table.name for table in sidecar.tables() if table.category == "records"
     ]
-    specs = build_query_specs(
+    compiled = _compile_tables(
         emit.with_sidecar(tape.sidecar),
         config,
         anchor,
-        None,
         notice_sink,
         None,
-        election=election,
-        tables=tables,
+        require_single_branch(tape.sidecar),
+        election,
+        tables,
     )
     return [
-        replace(spec, sql=_wrap_horizon_sql(spec.sql, tape.base_relations, presenters))
-        for spec in specs
+        (
+            resolution,
+            replace(
+                spec, sql=_wrap_horizon_sql(spec.sql, tape.base_relations, presenters)
+            ),
+        )
+        for resolution, spec in compiled
     ]
 
 
@@ -498,15 +557,18 @@ def _build_windowed_query_specs(
 ) -> list[QuerySpec]:
     """The horizon compile (§ `build_query_specs`, window set), over a selection.
 
-    Classifies the compiled tables only (`window_delivery_class` over the
-    declarations `tables` selects, declaration order). Opens the end horizon
-    (`window.end_ns - 1`) always, through `_compile_horizon` (the full-export
-    compile over the truncated tape, each query wrapped by
-    `_wrap_horizon_sql`); opens the start horizon (`window.start_ns - 1`)
-    only when some compiled table's class is 'upsert' or 'append'. Pairs end
-    (and start) specs with the compiled declarations positionally. No static
-    rule runs here: `check_key_columns_stable` and `check_reserved_table_name`
-    are `validate_table`'s, run by every horizon's full-export compile.
+    Classifies each configured declaration first (`window_delivery_class`
+    refuses an invalid one under its own rule before any compile runs). Opens
+    the end horizon (`window.end_ns - 1`) always, through
+    `_compile_horizon` (the full-export compile over the truncated tape,
+    each query wrapped by `_wrap_horizon_sql`), and classifies the tables it
+    compiled (`window_delivery_class` over each resolved declaration, so a
+    marked bundle's omitted columns and tables are absent from the delta too);
+    opens the start horizon (`window.start_ns - 1`) only when some compiled
+    table's class is 'upsert' or 'append'. Pairs start specs with the end's by
+    table name. No static rule runs here: `check_key_columns_stable` and
+    `check_reserved_table_name` are `validate_table`'s, run by every
+    horizon's full-export compile.
 
     Args:
         emit: The open physical emit.
@@ -529,33 +591,39 @@ def _build_windowed_query_specs(
             refusal the horizon compiles raise.
     """
     sidecar = emit.sidecar
-    compiled_decls = _selected_table_decls(config, tables)
+    # Classification's own refusals of an invalid configured declaration come
+    # before any compile's, on every bundle; the classes that drive delivery
+    # are the resolved declarations', below.
+    for configured in _selected_table_decls(config, tables):
+        window_delivery_class(configured, config, sidecar)
+    end_compiled = _compile_horizon(
+        emit, config, anchor, window.end_ns - 1, notice_sink, election, tables
+    )
     classes = [
-        window_delivery_class(table_decl, config, sidecar)
-        for table_decl in compiled_decls
+        window_delivery_class(resolution.table_decl, config, sidecar)
+        for resolution, _ in end_compiled
     ]
     delta_bearing = any(delivery in ("upsert", "append") for delivery in classes)
 
-    end_specs = _compile_horizon(
-        emit, config, anchor, window.end_ns - 1, notice_sink, election, tables
-    )
     start_specs = (
-        _compile_horizon(
-            emit, config, anchor, window.start_ns - 1, notice_sink, election, tables
-        )
+        {
+            spec.table_name: spec
+            for _, spec in _compile_horizon(
+                emit, config, anchor, window.start_ns - 1, notice_sink, election, tables
+            )
+        }
         if delta_bearing
         else None
     )
 
     specs: list[QuerySpec] = []
-    for index, (table_decl, delivery, end_spec) in enumerate(
-        zip(compiled_decls, classes, end_specs, strict=True)
-    ):
+    for (resolution, end_spec), delivery in zip(end_compiled, classes, strict=True):
+        table_decl = resolution.table_decl
         if delivery == "snapshot":
             specs.append(replace(end_spec, write_mode="replace"))
             continue
         assert start_specs is not None
-        start_spec = start_specs[index]
+        start_spec = start_specs[end_spec.table_name]
         if delivery == "upsert":
             check_window_key_unique(emit, table_decl, end_spec.sql)
         specs.append(
@@ -651,10 +719,11 @@ def export_dimensional(
             declares none.
 
     Returns:
-        The invocation's `ExportReport`: one `TableReport` per declared table,
-        then `dim_date` when `config.date_dimension` is present, then one per
-        supplement, in declaration order (`0` row count for a table whose
-        grain resolved to no rows; such a table is still emitted — empty
+        The invocation's `ExportReport`: one `TableReport` per declared table
+        (but a table a marked bundle omits, `resolve_table`), then `dim_date`
+        when `config.date_dimension` is present, then one per supplement, in
+        declaration order (`0` row count for a table whose grain resolved to
+        no rows; such a table is still emitted — empty
         typed DuckDB table or header-only CSV — never dropped). Both writers
         obey this rule identically.
 

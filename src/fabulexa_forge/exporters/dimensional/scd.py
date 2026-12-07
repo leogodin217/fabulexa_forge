@@ -12,6 +12,9 @@ Tracked/static split rules:
 - Version boundaries are the projected tracked properties
   (projected_tracked_props): a tracked column of the kind that no output
   column carries sets no boundary.
+- A table left with no projected tracked property (only on a bundle `corrupt`
+  marked, whose versioning column the corruption took) keeps one version per
+  record, from its creation, open-ended (build_one_version_sql).
 - When a projected tracked property is an any-kind reference, a version whose
   presented source values (the id portion of an any-kind reference, the
   history value otherwise) repeat the previous version's of the same record
@@ -144,6 +147,33 @@ def build_scd2_merge_sql(
         f" {', '.join(prop_columns)}"
         f' FROM ({flagged_sql}) AS "{_FLAGGED_ALIAS}"'
         f' WHERE NOT "{_REPEATS_COLUMN}"'
+    )
+
+
+def build_one_version_sql(
+    records_sql: str, sidecar: "Sidecar", source_table_name: str
+) -> str:
+    """One version per record, from its creation, open-ended.
+
+    The versioned relation of a type-2 table with no versioning column left
+    (a marked bundle took it; validation reports it): what the versioned
+    intervals yield for a record whose versioning columns never change, its
+    one boundary the genesis row at creation (C13). `version_start` is the
+    record's `created_sim_time`; `version_end` is NULL, typed as it.
+
+    Args:
+        records_sql: The reader records relation of the table's records.
+        sidecar: The open emit's sidecar.
+        source_table_name: The table's resolved `records__<kind>` name.
+
+    Returns:
+        A SELECT of `record_id`, `version_start` and `version_end`.
+    """
+    created_type = sidecar.column(source_table_name, "created_sim_time").type
+    return (
+        f'SELECT "record_id", "created_sim_time" AS "version_start",'
+        f' CAST(NULL AS {created_type}) AS "version_end"'
+        f' FROM ({records_sql}) AS "_genesis"'
     )
 
 
@@ -319,7 +349,8 @@ def projected_tracked_props(
 
     Returns:
         Property names without the `prop__` prefix; empty when the table projects no
-        tracked column (refused earlier by `check_scd2_needs_history`).
+        tracked column (refused earlier by `check_scd2_needs_history`, except on a
+        marked bundle that took the table's versioning column).
 
     Raises:
         TableNotFoundError: `source_table_name` is not in the sidecar.
@@ -348,8 +379,9 @@ def build_scd2_sql(
     over projected_tracked_props — the tracked properties the table projects, its
     version boundaries — for version bounds and tracked prop__<p> values, and the
     reader records relation (build_records_relation_sql) for static columns. The
-    format authors no base-table SQL. Precondition: the projected set is
-    non-empty (check_scd2_needs_history).
+    format authors no base-table SQL. An empty projected set (admitted by
+    validation only when a marked bundle took the table's versioning column)
+    versions each record once, from its creation (build_one_version_sql).
 
     Tracked columns read per version from the derivation's pre-computed
     prop__<p> columns; static columns LEFT JOIN the reader records relation
@@ -396,14 +428,25 @@ def build_scd2_sql(
         dict(source.filter) if source.filter else {}
     )
 
-    # Compose the versioned-intervals derivation.
-    derivation_sql = build_versioned_intervals_sql(
+    # Compose the reader records relation for static columns.
+    records_sql = build_records_relation_sql(
         sidecar=sidecar,
         fork_path=fork_path,
         kind=kind,
-        tracked_properties=tracked_props,
         records_filter=records_filter,
     )
+
+    # Compose the versioned-intervals derivation.
+    if tracked_props:
+        derivation_sql = build_versioned_intervals_sql(
+            sidecar=sidecar,
+            fork_path=fork_path,
+            kind=kind,
+            tracked_properties=tracked_props,
+            records_filter=records_filter,
+        )
+    else:
+        derivation_sql = build_one_version_sql(records_sql, sidecar, source_table_name)
     if any(
         sidecar.column(source_table_name, f"prop__{prop}").references_kind_column
         is not None
@@ -412,14 +455,6 @@ def build_scd2_sql(
         derivation_sql = build_scd2_merge_sql(
             derivation_sql, tracked_props, sidecar, source_table_name
         )
-
-    # Compose the reader records relation for static columns.
-    records_sql = build_records_relation_sql(
-        sidecar=sidecar,
-        fork_path=fork_path,
-        kind=kind,
-        records_filter=records_filter,
-    )
 
     col_exprs: list[str] = []
     for col_decl in table_decl.columns:

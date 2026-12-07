@@ -2,7 +2,7 @@ sprint: structural-breaks-downstream
 parent_branch: base-format-15
 baseline_sha: 10b7909a68dbf9243bee009b0df3de825a1693d9
 started: 2026-12-06
-current_phase: 3
+current_phase: 4
 capabilities:
   - corrupters: [forge_corruption member written by the base-emit writer (Decision 25), row_census recomputed from the written rows (Decision 18)]
   - reader: [Sidecar.forge_corruption and CorruptionMark]
@@ -34,7 +34,7 @@ phases:
     gate: "~/.claude/handoffs/control2/gate make check  # ~19 min"
     real_emit: "~/.claude/handoffs/control2/gate --exclusive  # drop_1pct on security-logs 5f64ab82 via ~/.claude/handoffs/corrupters/measure/ (COMMANDS.md), /usr/bin/time -v, THP recorded; after the gate passes (spec decision 12)"
   3:
-    status: pending
+    status: complete
     name: "Dimensional on a marked bundle"
     demo: "docs/sprints/structural-breaks-downstream/demos/phase_3_dimensional.py"
     areas: "uv run pytest tests/exporters/dimensional tests/exporters/test_notices.py tests/recipes/test_recipes.py -q  # ~1 min on 10b7909 (dimensional + notices 0.7, recipes <0.1)"

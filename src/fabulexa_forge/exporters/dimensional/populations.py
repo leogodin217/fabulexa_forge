@@ -9,6 +9,10 @@ the edge overrides it. One resolution, three consumers: FK rendering (`columns.p
 `fk_destination_population_sql` is the set an FK into a dim closes over: the
 distinct `record_id`s of the destination's own grain relation.
 
+On a bundle `corrupt` marked, a predicate key the bundle table lacks makes the
+predicate match no row (`absent_columns`, `matching_no_row_sql`): validation,
+the population and the fk `where` share the reading.
+
 Layer-direction invariant: imports `config.models` (`KeySurface`,
 `TableDecl`), the reader (`reader.relations`), `derivations.record_index` /
 `derivations.presentation_key`, and `exporters.election`. Importable by
@@ -20,9 +24,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from fabulexa_forge.config.models import KeySurface, TableDecl
+    from collections.abc import Iterable, Mapping
+
+    from fabulexa_forge.config.models import KeySurface, PredicateValue, TableDecl
     from fabulexa_forge.exporters.election import Election
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 from fabulexa_forge.derivations.presentation_key import (
     build_presentation_key_at_end_sql,
@@ -33,6 +39,66 @@ from fabulexa_forge.reader.relations import (
     build_membership_relation_sql,
     build_records_relation_sql,
 )
+
+
+def absent_columns(
+    names: "Iterable[str]", columns: "Iterable[ColumnSpec]"
+) -> list[str]:
+    """The names, in order, that no column of a bundle table carries.
+
+    Reads the sidecar's column list only, never the marker: a site calls it
+    first and reads `Sidecar.forge_corruption` only when the result is
+    non-empty.
+
+    Args:
+        names: Column names as a config site gives them.
+        columns: The bundle table's sidecar columns.
+
+    Returns:
+        Each name absent from `columns`, in `names` order.
+    """
+    present = {column.name for column in columns}
+    return [name for name in names if name not in present]
+
+
+def matching_no_row_sql(relation_sql: str) -> str:
+    """`relation_sql` narrowed by a false predicate: its columns, no row.
+
+    The compiled form of a predicate a marked bundle's absent column makes
+    match no row; DuckDB folds the false filter, so no table is scanned.
+
+    Args:
+        relation_sql: A complete SELECT.
+
+    Returns:
+        A SELECT of every column of `relation_sql` that yields no row.
+    """
+    return f'SELECT * FROM ({relation_sql}) AS "_matches_no_row" WHERE FALSE'
+
+
+def _population_predicate(
+    sidecar: "Sidecar",
+    predicate: "Mapping[str, PredicateValue]",
+    columns: "Iterable[ColumnSpec]",
+) -> "tuple[dict[str, PredicateValue], bool]":
+    """A destination predicate as the population renders it.
+
+    A key the bundle table lacks reaches SQL unchanged on an unmarked bundle
+    (DuckDB refuses it, as before); on a marked bundle it is dropped and the
+    predicate matches no row. The marker is read only when a key is absent.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        predicate: The destination's `filter` or `where`.
+        columns: The bundle table's sidecar columns.
+
+    Returns:
+        (the predicate to render, whether it matches no row).
+    """
+    absent = absent_columns(predicate, columns)
+    if not absent or not sidecar.forge_corruption:
+        return dict(predicate), False
+    return {k: v for k, v in predicate.items() if k not in absent}, True
 
 
 def resolve_fk_surface(
@@ -116,7 +182,10 @@ def fk_destination_population_sql(
     history_interval; `build_membership_relation_sql` with `property` and
     `where`), reading base tables by name so a truncated-tape compile's shadow
     wrap substitutes into it. A history or membership destination's `property`
-    is parse-required (asserted, as the grain builders do).
+    is parse-required (asserted, as the grain builders do). On a marked bundle,
+    a `filter` or `where` key the bundle table lacks makes the population
+    empty (its predicate matches no row), so every fk into the dim is NULL;
+    the dim's own resolution reports the key.
 
     Args:
         sidecar: The open emit's sidecar (the tape's view under a truncated
@@ -125,23 +194,31 @@ def fk_destination_population_sql(
         destination: The fk's destination dim declaration.
 
     Returns:
-        `SELECT DISTINCT "record_id" FROM (...)`, or None for an unfiltered
-        records grain (any `scd`), whose population is the whole kind.
+        `SELECT DISTINCT "record_id" FROM (...)` (narrowed by
+        `matching_no_row_sql` when its predicate matches no row), or None for
+        an unfiltered records grain (any `scd`), whose population is the whole
+        kind.
 
     Raises:
         ExportError: A predicate column's type is not one the typed-literal
             renderer recognizes (propagated).
         TableNotFoundError: A relation's table is absent (propagated).
+        SidecarStructureError: A predicate key is absent and the bundle's
+            forge_corruption member is malformed (propagated).
     """
     source = destination.source
+    matches_no_row = False
     if source.grain == "records":
         if not source.filter:
             return None
+        records_filter, matches_no_row = _population_predicate(
+            sidecar, source.filter, sidecar.columns(f"records__{source.kind}")
+        )
         relation_sql = build_records_relation_sql(
             sidecar=sidecar,
             fork_path=fork_path,
             kind=source.kind,
-            records_filter=dict(source.filter),
+            records_filter=records_filter,
         )
     else:
         property_name = source.property
@@ -149,12 +226,17 @@ def fk_destination_population_sql(
             f"{source.grain} grain: parse requires 'property'"
         )
         if source.grain == "membership":
+            where_predicate, matches_no_row = _population_predicate(
+                sidecar,
+                source.where or {},
+                sidecar.membership_table(source.kind, property_name).columns,
+            )
             relation_sql = build_membership_relation_sql(
                 sidecar=sidecar,
                 fork_path=fork_path,
                 owner_kind=source.kind,
                 property_name=property_name,
-                where_predicate=dict(source.where) if source.where else {},
+                where_predicate=where_predicate,
             )
         else:
             relation_sql = build_history_relation_sql(
@@ -164,4 +246,7 @@ def fk_destination_population_sql(
                 property_name=property_name,
                 value_filter=source.value,
             )
-    return f'SELECT DISTINCT "record_id" FROM ({relation_sql}) AS "_population"'
+    population_sql = (
+        f'SELECT DISTINCT "record_id" FROM ({relation_sql}) AS "_population"'
+    )
+    return matching_no_row_sql(population_sql) if matches_no_row else population_sql

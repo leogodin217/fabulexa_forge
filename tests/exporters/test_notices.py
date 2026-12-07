@@ -29,8 +29,15 @@ from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
     export_dimensional,
 )
-from fabulexa_forge.exporters.notices import Notice, render_notice_stderr
+from fabulexa_forge.exporters.notices import (
+    COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE,
+    Notice,
+    column_absent_notice,
+    render_notice_stderr,
+)
+from fabulexa_forge.exporters.query_spec import NOTICE_KEYS_NOT_DECLARABLE_CSV
 from fabulexa_forge.exporters.selection_spine import PREDICATE_VALUE_OUTSIDE_DOMAIN
+from fabulexa_forge.exporters.source.elected_keys import ELECTED_KEY_DUPLICATE_CODE
 from fabulexa_forge.incremental.driver import export_incremental_next, export_window
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
@@ -181,6 +188,49 @@ def test_render_notice_stderr_writes_exact_line(
     assert result is None
     assert captured.err == "notice: hello\n"
     assert captured.out == ""
+
+
+_NOTICE_CODES = {
+    "COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE": COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE,
+    "ELECTED_KEY_DUPLICATE_CODE": ELECTED_KEY_DUPLICATE_CODE,
+    "NOTICE_KEYS_NOT_DECLARABLE_CSV": NOTICE_KEYS_NOT_DECLARABLE_CSV,
+    "PREDICATE_VALUE_OUTSIDE_DOMAIN": PREDICATE_VALUE_OUTSIDE_DOMAIN,
+}
+"""Every named notice-code constant: constant name -> code."""
+
+
+def test_notice_code_registry_values_are_distinct_and_exact() -> None:
+    """Every named notice code has its published value, and no two collide
+    (tests and consumers key on `code`)."""
+    assert _NOTICE_CODES == {
+        "COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE": "column-absent-from-corrupted-bundle",
+        "ELECTED_KEY_DUPLICATE_CODE": "elected-key-duplicate",
+        "NOTICE_KEYS_NOT_DECLARABLE_CSV": "keys-not-declarable-csv",
+        "PREDICATE_VALUE_OUTSIDE_DOMAIN": "predicate-value-outside-domain",
+    }
+    assert len(set(_NOTICE_CODES.values())) == len(_NOTICE_CODES)
+
+
+def test_column_absent_notice_message_verbatim() -> None:
+    """column_absent_notice renders the spec's message verbatim, with no
+    `notice: ` prefix (the CLI's sink adds it), under its code."""
+    notice = column_absent_notice(
+        "records__courier",
+        "prop__name",
+        "output table 'dim_courier' column 'name' (from)",
+        "omitted from the output",
+    )
+
+    assert notice == Notice(
+        code="column-absent-from-corrupted-bundle",
+        message=(
+            "table 'records__courier': column 'prop__name' is named by output"
+            " table 'dim_courier' column 'name' (from) but is absent from this"
+            " corrupted bundle (base.json carries forge_corruption: a corrupt run"
+            " dropped or renamed it, or the config misspells it); omitted from"
+            " the output"
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------

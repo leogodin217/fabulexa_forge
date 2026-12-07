@@ -64,7 +64,7 @@ from fabulexa_forge.exporters.date_dimension import (
     compile_date_dimension_spec,
 )
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
-from fabulexa_forge.exporters.dimensional.validation import validate_table
+from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.horizon import WindowDelivery
@@ -494,12 +494,15 @@ def _open_dimensional(
 ) -> tuple[ShapedTableDecl, ...]:
     """Run the dimensional mode's full config validation and derive `tables()`.
 
-    Validates every table declaration exactly as `build_query_specs`' full-export
-    loop does (`validate_table`) — the same always-on business rules, in the
+    Resolves every table declaration exactly as `build_query_specs`' full-export
+    loop does (`resolve_table`) — the same always-on business rules, in the
     same declaration order, with no windowed-only gate — so any config
     `ExportError` (including the reserved-name and slice_only-column-read
-    refusals, and the election gates) passes through unchanged. Each decl's
-    delivery class is `window_delivery_class`, static and never a refusal.
+    refusals, and the election gates) passes through unchanged. A table a
+    marked bundle omits (its `key` loses a column) is left out of `tables()`,
+    as `window()` and `state()` never deliver it. Each remaining decl's
+    delivery class is `window_delivery_class` of its resolved declaration,
+    static and never a refusal.
 
     Args:
         config: The dimensional-mode section.
@@ -511,16 +514,19 @@ def _open_dimensional(
             config.keys)`, resolved once by `open_shaped_playback`).
 
     Returns:
-        One ShapedTableDecl per declared table, in declaration order.
+        One ShapedTableDecl per declared table the bundle does not omit, in
+        declaration order.
 
     Raises:
         ExportError: A business rule fails.
         TemporalClassUnavailableError: A consulted column's temporal pair is
             unavailable (non-conformant emit).
+        SidecarStructureError: A name is absent and the bundle's
+            forge_corruption member is malformed.
     """
     decls: list[ShapedTableDecl] = []
     for table_decl in config.tables:
-        validate_table(
+        resolution = resolve_table(
             table_decl,
             config,
             sidecar,
@@ -528,10 +534,14 @@ def _open_dimensional(
             anchor=anchor,
             election=election,
         )
+        if resolution.omitted:
+            continue
         decls.append(
             ShapedTableDecl(
                 name=table_decl.name,
-                window_delivery=window_delivery_class(table_decl, config, sidecar),
+                window_delivery=window_delivery_class(
+                    resolution.table_decl, config, sidecar
+                ),
             )
         )
     return tuple(decls)
