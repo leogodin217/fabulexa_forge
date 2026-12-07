@@ -2,7 +2,7 @@ sprint: fold-bed-world-recipes
 parent_branch: base-format-15
 baseline_sha: eaf10c303b910d60e05cfa785b5dc65fe2fec24c
 started: 2026-12-06
-current_phase: 1
+current_phase: 2
 capabilities:
   - derivations: [row-state-events fold at row grain with the repeated-rows ordinal (Decision 19), with_row_ordinal (Decision 27)]
   - source: [event log diffs each copy against itself, ordinal-ordered id (Decision 27)]
@@ -20,7 +20,7 @@ gates:
     - "~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "The identity baseline"
     demo: "docs/sprints/fold-bed-world-recipes/demos/phase_1_identity_baseline.py"
     gate: "uv run pytest tests/derivations -q  # ~1 min; no shared surface, no full check"
