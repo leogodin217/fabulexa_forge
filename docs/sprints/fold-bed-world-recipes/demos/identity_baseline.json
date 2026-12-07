@@ -1588,7 +1588,7 @@
     "recipe/dim-type1-from-records": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
     "recipe/dim-type1-subtype-split": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
     "recipe/dim-with-fk-reference": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
-    "recipe/exclude-kinds-tables": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/exclude-kinds-tables": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs; phase 4 (control's ruling): the recipe's exclude.tables entry membership__patient__visits becomes membership__bed__capacity__holders, so its manifest's echoed config moves too",
     "recipe/fact-fk-via-membership": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
     "recipe/fact-from-history": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
     "recipe/fact-from-history-interval": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",

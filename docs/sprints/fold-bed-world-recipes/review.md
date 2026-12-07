@@ -1,0 +1,78 @@
+# Sprint Review: fold-bed-world-recipes
+
+**Date:** 2026-12-07
+**Reviewer:** Claude (fresh eyes, tier-2 context loaded)
+
+Diff base `1c6386d` (merge-base with `base-format-15`), HEAD `4740f24`; five phase commits, 269 files.
+Out-of-repo kit read under `~/.claude/handoffs/corrupters/real-emit/`.
+
+## Summary
+
+| Gate | Severity | Findings | Notes |
+|---|---|---|---|
+| 1. Dead code | observations | 1 | No scaffolding, no inert aliases, no uncalled sprint symbol; `_build_rows_cte` has one caller |
+| 2. Consistency / DRY | observations | 2 | Two one-line test wrappers called once; test helpers live in a `test_*` module |
+| 3. Test names | observations | 2 | Two names claim slightly more than the body pins |
+| 4. Test value | clean | 0 | No weak-assertion shapes; parametrized groups; claim 59 pinned by the operator metric |
+| 5. Coverage | clean | 0 | Changed files 100 / 100 / 99 %; the two uncovered lines are outside the diff |
+| 6. Type-ignore density | clean | 0 | 0 added |
+| 7. Spec <-> codebase | observations | 4 | One contract signature widened; harness difference set 44 not 6; spec-time misses |
+| 8. Workspace | observations | 1 | Tree clean; the phase 1 demo rewrites a tracked file when run |
+| 9. Pre-commit | clean | 0 | `pre-commit run --all-files` exit 0, every hook Passed |
+| 10. Demos | blockers | 2 | Phase 2 and phase 3 demos exit 1 on the final tree, both runs |
+
+## Findings
+
+### Gate 1: Dead code
+
+- **1.1 (observation)** `derivations/row_state_events.py:_build_rows_cte` is called from one site (`build_row_state_events_sql`). It parallels the sibling `_build_events_cte` / `_build_fold_cte`, which are also single-use builders, so it follows the module's pattern; CLAUDE.md "Premature helpers" would inline it.
+- Checked: `# Future:` / `# TODO:` none added; the `pass$` hits are pre-existing; the four `^\+\s+x = y` hits are demo/test locals (`ok = True`, `held`); `ROW_ORDINAL_COLUMN`, `_first_unmatched_entry`, `_unmatched_entry_error` all have production callers (events.py; four validate gates). Every `build_row_state_events_sql` caller (find_references: engine, playback, source, 6 test files, 2 demos) passes `with_row_ordinal`.
+
+### Gate 2: Consistency / DRY
+
+- **2.1 (observation)** `tests/corrupters/test_validate_config.py:_mutate_cells_sentinel` and `_duplicate_rows_sentinel` are one-line wrappers each used once, in `_VALUE_GATES`.
+- **2.2 (observation)** `tests/exporters/source/test_event_log_copies.py` and `tests/exporters/streaming/test_duplicated_record_events.py` import `build_bed_worlds`, `typo_name` and constants from `derivations.test_fold_row_grain`, a `test_*` module. The sibling pattern is an underscore helper module (`_fold_emits.py`). Works; couples three suites to one test file.
+- No duplicate of an existing helper found (`_first_unmatched_entry` replaces four inline copies of the same loop).
+
+### Gate 3: Test names
+
+- **3.1 (observation)** `test_event_log_copies.py::test_copies_number_in_ordinal_order` asserts the typo'd copies' `create` rows in file order carry names in ascending order. File order is `ORDER BY id`, but the test never reads `id`; it holds because `prop__name` is the first column in which the copies differ.
+- **3.2 (observation)** `test_fold_row_grain.py::test_repeat_runs_give_identical_rows` compares the two runs as multisets (stated in its docstring: tied copies). "Identical" is order-insensitive by design.
+
+### Gate 5: Coverage (gate-run, three area suites; 1148 passed)
+
+| File | Cover | Uncovered |
+|---|---|---|
+| `derivations/row_state_events.py` | 100 % | none |
+| `exporters/source/events.py` | 100 % | none |
+| `corrupters/validate.py` | 99 % | 157, 224 (neither in the sprint's hunks, which are 440-680) |
+
+### Gate 7: Spec <-> codebase
+
+- **7.1 (observation, spec-time miss)** Contract `_unmatched_entry_error` gains a keyword `unmatched_label` (spec has four positional parameters). The spec also says a non-reference entry "keeps its text exactly", but jitter `duplicate_rows` and resample write `operation[<i>]:` while mutate and conflict write `operation <i> (...)`, so one label could not serve both. Implementation is right; the spec contract was incomplete. Extra helper `_first_unmatched_entry` is not in the spec (reasonable).
+- **7.2 (observation)** Phase 3 note: the harness `expected_differences` is 44 cases (37 differ only in `base.json` sha/fingerprint), where spec decision 2 and phase 3 name only the six base recipes (plus drips). The spec under-predicted: a changed fixture changes every export's `base.json` hash.
+- **7.3 (observation)** Spec phase 3 lists `tests/corrupters/_golden_cases.py` as Modify; it is unchanged. `examples/recipes/exclude-kinds-tables` was changed although "Not included" lists it (control ruling A, recorded in the phase 4 note).
+- **7.4 (observation)** The kit self-test was run directly (25 s), not as `gate --exclusive timeout 3600 selftest.sh` per the phase gate; COMMANDS.md says so. Within the adaptations granted for this review; recorded for control. Kit read in full for structure: 8 scripts, 8 mutants killed (spec lists 7 plus `check_configs`), `contract_rules.py` imports no forge oracle, `COMMANDS.md` carries items 1-12.
+- Contract compliance for `build_row_state_events_sql` (required keyword, docstring text, `row_ordinal` last), source records arm (`LAG` partition by `(record_id, row_ordinal)`, ordinal in `_order_fields`, zero-padded to 19), both `False` call sites: match. Port ledger 168 (playback 163, recipes 4, datasets 1). 27 recipe folders, all with the four-part header; no `oncall` / `records__actor` in recipes.
+
+### Gate 8: Workspace
+
+- **8.1 (observation)** `git status --porcelain` is clean at review start and end. Running `phase_1_identity_baseline.py` rewrites the tracked `docs/sprints/fold-bed-world-recipes/demos/identity_baseline.json` (it re-captures at HEAD). I restored it with `git show HEAD:<path> > <path>` after the first pass. See 10.3.
+
+### Gate 10: Demos (each run twice, sequential, `timeout 600`)
+
+| Demo | Exit run 1 / run 2 | Output across runs |
+|---|---|---|
+| phase_1 | 0 / 0 | identical modulo timings |
+| phase_2 | 1 / 1 | identical |
+| phase_3 | 1 / 1 | identical |
+| phase_4 | 0 / 0 | identical |
+| phase_5 | 0 / 0 | identical (run directory stamps aside) |
+
+- **10.1 (BLOCKER)** `docs/sprints/fold-bed-world-recipes/demos/phase_2_fold_row_grain.py` exits 1 on the final tree: `UNEXPLAINED: tests/derivations/golden/fold_sql/recipe/state_at__team.sql` / `[FAIL] 15 fold-text goldens moved, 1 unexplained`. Phase 3 regenerated that golden (spec decision 5), so the phase 2 demo's allowed-set no longer covers HEAD. Same result on a pristine baseline file.
+- **10.2 (BLOCKER)** `docs/sprints/fold-bed-world-recipes/demos/phase_3_bed_world.py` exits 1 on the final tree, also with the baseline restored to its committed content: `FAIL: the phase-2 bed world no longer reproduces the baseline` (the check at `check_harness`, step 2). Likely cause: phase 4's change to `examples/recipes/exclude-kinds-tables/config.yaml` moves that harness case; I did not isolate which case differs.
+- **10.3 (observation)** After the phase 1 demo has run, the committed baseline is replaced by HEAD's, so the phase 3 demo then reports `0 of 88 cases differ` and fails on `data moved in []` instead. Demo order 1..5 therefore changes demo 3's result.
+
+## Recommendation
+
+**REVISIONS NEEDED** — two blockers (10.1, 10.2): demos 2 and 3 fail on the final tree. Observations are listed above.

@@ -6,7 +6,9 @@ Demo: the bed world's extensions (Decision 21) and every output they move.
    (C1-C20, all pass), its 21 `history` rows (headcount's three among them)
    and its 3 team holders (t002 holds s001 twice, `join_index` 0 and 1).
 2. The identity harness. Runs every harness case on the phase-2 bed world
-   (it must equal the baseline) and on the extended one, then `compare`s the
+   (it must equal the baseline but for a later phase's named cause: phase 4's
+   `exclude-kinds-tables` config change, in its manifest's echoed config
+   alone) and on the extended one, then `compare`s the
    extended run with the baseline. The cases that differ must be exactly the
    baseline's `expected_differences`, and each differing file is sorted into
    its cause: a CSV that equals its phase-2 self once `prop__headcount` is
@@ -95,6 +97,19 @@ HISTORY_ROWS = "the three history rows"
 SPLIT_HOLD = "the split hold"
 DRAW = "a draw over a population they changed"
 CARRIED = "the new column, the three history rows and the split hold, carried"
+
+_LATER_CAUSES: dict[str, tuple[str, str, str]] = {
+    "recipe/exclude-kinds-tables": (
+        "recipes/exclude-kinds-tables/dimensional-manifest.json",
+        '"membership__bed__capacity__holders"',
+        '"membership__patient__visits"',
+    ),
+}
+"""The harness cases a later phase moved on the phase-2 bed world, each as
+(its one moved file, the string now in it, the string the baseline held).
+Phase 4 (control's ruling): `exclude-kinds-tables`' `exclude.tables` names
+the bed holders instead of the visits membership, so the manifest's echoed
+config moves; swapping the entry back must restore the baseline's hash."""
 
 _CURSOR = ".fabulexa-forge-cursor.json"
 _CURSOR_CAUSE = "the drip fingerprint (it hashes the base.json SHA-256)"
@@ -294,6 +309,38 @@ def classify_case(
     return causes, failures
 
 
+def later_phase_failures(
+    baseline: dict[str, identity_harness.Record],
+    cases: dict[str, identity_harness.Record],
+    work: Path,
+) -> list[str]:
+    """Why the phase-2 bed world's cases fail to reproduce the baseline, once
+    each `_LATER_CAUSES` case is shown to move by its named cause alone."""
+    differing = identity_harness.differing_cases(baseline, cases)
+    failures = [
+        f"the phase-2 bed world no longer reproduces the baseline: {name}"
+        for name in differing
+        if name not in _LATER_CAUSES
+    ]
+    for name, (path, now, then) in _LATER_CAUSES.items():
+        old, new = baseline[name], cases[name]
+        moved = sorted(p for p in _files(new) if _files(new)[p] != _files(old).get(p))
+        restored = (work / path).read_text(encoding="utf-8").replace(now, then)
+        explained = (
+            _without_files(old) == _without_files(new)
+            and _files(old).keys() == _files(new).keys()
+            and moved == [path]
+            and hashlib.sha256(restored.encode()).hexdigest() == _files(old)[path]
+        )
+        print(
+            f"   phase-2 world, {name}: {path} moved by a later phase"
+            f" ({now} for {then}): {'explained' if explained else 'NOT explained'}"
+        )
+        if not explained:
+            failures.append(f"{name} moved beyond its later-phase cause")
+    return failures
+
+
 def check_harness(scratch: Path) -> list[str]:
     """Step 2: the harness on the phase-2 and the extended bed world."""
     print("\n2. the identity harness")
@@ -302,9 +349,7 @@ def check_harness(scratch: Path) -> list[str]:
     old_work, new_work = scratch / "harness_phase_2", scratch / "harness_phase_3"
     old_cases = run_harness(old_work, phase_2_fixture(scratch).build_recipe_emit)
     new_cases = run_harness(new_work, build_recipe_emit)
-    failures: list[str] = []
-    if identity_harness.differing_cases(baseline["cases"], old_cases):
-        failures.append("the phase-2 bed world no longer reproduces the baseline")
+    failures = later_phase_failures(baseline["cases"], old_cases, old_work)
     differing = identity_harness.differing_cases(baseline["cases"], new_cases)
     if set(differing) != set(expected):
         failures.append(

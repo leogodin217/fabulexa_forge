@@ -23,9 +23,12 @@ Demo: the row-state-events fold at row grain, and source's per-copy event log.
 3. The ordinal window: the fold profiled on one thread; every `ROW_NUMBER`
    window operator reports cardinality 0 on the clean bed world and on a
    2,000-record wide fold emit, and 2 on the `t001` copy (claim 59).
-4. Fold-text goldens: every file under `tests/derivations/golden/` that moved
-   since phase 1 is a `fold_sql/*/row_state_events__<kind>.sql` (decision 5,
-   the builder's text); nothing else moved (the fold-identity goldens included).
+4. Fold-text goldens: every file under `tests/derivations/golden/` that phase
+   2 moved since phase 1 is a `fold_sql/*/row_state_events__<kind>.sql`
+   (decision 5, the builder's text); every file moved since phase 2 is decision
+   5's named second move (phase 3: the recipe world's `row_state_events__team`
+   and `state_at__team`); nothing else moved (the fold-identity goldens
+   included).
 5. The identity harness `compare` (all equal) and the fold-identity test.
 
 Exits non-zero on any step that does not hold.
@@ -68,8 +71,18 @@ _HARNESS = Path(__file__).resolve().parent / "identity_harness.py"
 _FOLD_IDENTITY_TEST = Path("tests") / "derivations" / "test_fold_identity.py"
 _GOLDEN_ROOT = Path("tests") / "derivations" / "golden"
 _PHASE_1_COMMIT = "3db09b4"
-"""The phase-1 commit (the identity baseline): goldens moved since are this
-phase's."""
+"""The phase-1 commit (the identity baseline)."""
+_PHASE_2_COMMIT = "1f41378"
+"""The phase-2 commit: goldens it moved since phase 1 are this phase's."""
+_LATER_MOVES = frozenset(
+    {
+        f"{_GOLDEN_ROOT}/fold_sql/recipe/row_state_events__team.sql",
+        f"{_GOLDEN_ROOT}/fold_sql/recipe/state_at__team.sql",
+    }
+)
+"""Decision 5's second move: phase 3 regenerates the recipe world's two team
+fold texts (the new tracked property). Any other golden moved since phase 2
+is unexplained."""
 _TIMEOUT_SECONDS = 600
 _FORK = "trunk"
 
@@ -409,12 +422,18 @@ def run(command: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def check_goldens() -> bool:
-    """Step 4: every golden moved since phase 1 is a row-state fold text."""
-    print("== 4. goldens moved since phase 1 (decision 5)")
-    moved = run(
-        ["git", "diff", "--name-only", _PHASE_1_COMMIT, "--", str(_GOLDEN_ROOT)]
+def moved_goldens(*revisions: str) -> list[str]:
+    """Every golden that differs between `revisions` (one: it and the tree)."""
+    return run(
+        ["git", "diff", "--name-only", *revisions, "--", str(_GOLDEN_ROOT)]
     ).stdout.split()
+
+
+def check_goldens() -> bool:
+    """Step 4: every golden phase 2 moved is a row-state fold text; every
+    later move is decision 5's named second move."""
+    print("== 4. goldens moved since phase 1 (decision 5)")
+    moved = moved_goldens(_PHASE_1_COMMIT, _PHASE_2_COMMIT)
     builder_text = [
         path
         for path in moved
@@ -422,8 +441,12 @@ def check_goldens() -> bool:
         and Path(path).name.startswith("row_state_events__")
     ]
     leftover = sorted(set(moved) - set(builder_text))
+    later = moved_goldens(_PHASE_2_COMMIT)
+    leftover += sorted(set(later) - _LATER_MOVES)
     for path in builder_text:
         print(f"      builder text (Decision 19's spine): {path}")
+    for path in sorted(set(later) & _LATER_MOVES):
+        print(f"      later, phase 3 (the new tracked property): {path}")
     for path in leftover:
         print(f"      UNEXPLAINED: {path}")
     holds = bool(builder_text) and not leftover
