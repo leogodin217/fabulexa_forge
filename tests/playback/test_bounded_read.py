@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, cast
 import duckdb
 import pytest
 from _support.emit_rows import history_row
+from _support.notices import discard_notice_sink
 from derivations._fold_emits import fold_type, record_row, tracked, write_fold_emit
 
 from fabulexa_forge.playback import (
@@ -167,7 +168,7 @@ def consume_events(emit_dir: Path) -> ArmResult:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         tracemalloc.start()
         try:
-            playback = open_playback(emit, selection, anchor)
+            playback = open_playback(emit, selection, anchor, discard_notice_sink)
             events = sum(1 for _event in playback.events(None, None))
             _current, peak = tracemalloc.get_traced_memory()
         finally:

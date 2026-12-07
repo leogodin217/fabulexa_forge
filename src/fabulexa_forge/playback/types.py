@@ -27,7 +27,7 @@ class MembershipAtom:
     property_name: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class RecordAtomSelection:
     """Select one kind's records, with properties and instances.
 
@@ -37,7 +37,8 @@ class RecordAtomSelection:
         identity + lifecycle only; None means the full selectable set —
         every tracked + constant property, resolved at open (never a
         slice_only column). Projection only — never changes the event row
-        set or seq.
+        set or seq. On a marked bundle a name the bundle's table lacks is
+        omitted with a notice.
     record_ids: the instance axis — restrict to these record ids; None means
         no instance restriction. Must be non-empty when given. Unknown ids
         select nothing (never an error).
@@ -55,14 +56,19 @@ class RecordAtomSelection:
     identity: tuple[str, ...] | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class MembershipAtomSelection:
     """Select one membership table, with fields and owner instances.
 
+    property_name: the collection as the sidecar names it (the membership
+        entry's `property`): an author collection, or an engine-written one
+        such as `capacity__holders`. The table is found through
+        Sidecar.membership_table, never by a composed name.
     fields: bare element-schema field names riding payloads and containment
         rows; empty tuple = owner identity only; None = the full
-        element-schema field set, resolved at open. Projection only — never
-        changes the event row set or seq.
+        field set (every field whose columns the table carries), resolved at
+        open. Projection only — never changes the event row set or seq. On a
+        marked bundle a name the table lacks is omitted with a notice.
     owner_record_ids: restrict to these owner ids; None = no restriction.
         Must be non-empty when given. Unknown ids select nothing.
     """
@@ -73,7 +79,7 @@ class MembershipAtomSelection:
     owner_record_ids: frozenset[str] | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class PlaybackSelection:
     """The head's full atom selection.
 

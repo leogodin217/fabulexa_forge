@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from _support.notices import discard_notice_sink
 from _support.sidecar_builder import identity_column, prop_column
 
 from exporters.streaming._helpers import HOLDERS
@@ -43,7 +44,9 @@ class TestRecordStateColumns:
         emit_dir = build_full_scenario(tmp_path)
         anchor = make_anchor()
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), anchor)
+            playback = open_playback(
+                emit, full_selection(), anchor, discard_notice_sink
+            )
             table = playback.snapshot(20).record_state("van")
 
         assert table.column_names == [
@@ -63,7 +66,7 @@ class TestRecordStateColumns:
     def test_no_ts_siblings_without_anchor(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             table = playback.snapshot(20).record_state("van")
 
         assert "created_sim_time_ts" not in table.column_names
@@ -72,7 +75,7 @@ class TestRecordStateColumns:
     def test_typed_at_zero_rows(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             table = playback.snapshot(5).record_state("van")
 
         assert table.num_rows == 0
@@ -106,7 +109,7 @@ class TestRecordStateColumns:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             table = playback.snapshot(10).record_state("guest")
 
         assert "presentation_id" in table.column_names
@@ -145,7 +148,7 @@ class TestRecordStateColumns:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             table = playback.snapshot(10).record_state("guest")
 
         assert "presentation_id" not in table.column_names
@@ -159,7 +162,9 @@ class TestMembershipStateColumns:
         emit_dir = build_full_scenario(tmp_path)
         anchor = make_anchor()
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), anchor)
+            playback = open_playback(
+                emit, full_selection(), anchor, discard_notice_sink
+            )
             table = playback.snapshot(20).membership_state("room", HOLDERS)
 
         assert table.column_names == [
@@ -173,7 +178,7 @@ class TestMembershipStateColumns:
     def test_typed_at_zero_rows(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             table = playback.snapshot(5).membership_state("room", HOLDERS)
 
         assert table.num_rows == 0
@@ -189,7 +194,7 @@ class TestBoundarySemantics:
     def test_record_created_after_t_absent(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             before = playback.snapshot(7).record_state("van")
             at = playback.snapshot(8).record_state("van")
 
@@ -217,7 +222,7 @@ class TestBoundarySemantics:
             ),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             table = playback.snapshot(10).membership_state("room", HOLDERS)
 
         assert table.num_rows == 0
@@ -234,7 +239,7 @@ class TestBoundarySemantics:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             table = playback.snapshot(0).record_state("van")
 
         assert table.column("record_id").to_pylist() == ["w0"]
@@ -244,7 +249,7 @@ class TestBoundarySemantics:
     ) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             far_future = playback.snapshot(10_000).record_state("room")
 
         rows = {r["record_id"]: r for r in far_future.to_pylist()}
@@ -263,7 +268,9 @@ class TestTsRendering:
         emit_dir = build_full_scenario(tmp_path)
         anchor = make_anchor()
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), anchor)
+            playback = open_playback(
+                emit, full_selection(), anchor, discard_notice_sink
+            )
             table = playback.snapshot(20).record_state("van")
 
         row = table.to_pylist()[0]
@@ -279,7 +286,7 @@ class TestSeek:
     def test_position_snapshot_equals_playback_snapshot(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             position = playback.seek(20)
             from_position = position.snapshot().record_state("van").to_pylist()
             from_playback = playback.snapshot(20).record_state("van").to_pylist()
@@ -289,7 +296,7 @@ class TestSeek:
     def test_position_events_equal_events_t_plus_1(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             position = playback.seek(20)
             from_position = list(position.events())
             from_playback = list(playback.events(21, None))
@@ -303,7 +310,7 @@ class TestSeek:
     ) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             calls = {"n": 0}
             original_query_arrow = emit.query_arrow
 
@@ -341,7 +348,7 @@ class TestAccessorErrors:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             snapshot = playback.snapshot(20)
             with pytest.raises(PlaybackError):
                 snapshot.record_state("room")
@@ -360,7 +367,7 @@ class TestAccessorErrors:
             ),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             snapshot = playback.snapshot(20)
             with pytest.raises(PlaybackError):
                 snapshot.membership_state("room", HOLDERS)
@@ -368,7 +375,7 @@ class TestAccessorErrors:
     def test_repeated_access_returns_identical_table(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             snapshot = playback.snapshot(20)
             first = snapshot.record_state("van")
             second = snapshot.record_state("van")
@@ -380,7 +387,7 @@ class TestAccessorErrors:
     ) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             snapshot = playback.snapshot(20)
             first = snapshot.membership_state("van", HOLDERS)
             second = snapshot.membership_state("van", HOLDERS)
@@ -397,13 +404,13 @@ class TestAtSimTimeBounds:
     def test_negative_snapshot_raises(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             with pytest.raises(PlaybackError):
                 playback.snapshot(-1)
 
     def test_negative_seek_raises(self, tmp_path: Path) -> None:
         emit_dir = build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full_selection(), None)
+            playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             with pytest.raises(PlaybackError):
                 playback.seek(-1)

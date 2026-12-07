@@ -23,6 +23,7 @@ from itertools import groupby
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from _support.notices import discard_notice_sink
 from _support.sidecar_builder import Defect
 from _support.spanning import CONFLICTING_K01_ROW, DUPLICATED_K01_ROW
 from derivations._copy_variants import (
@@ -110,7 +111,7 @@ def fresh_head(emit: Emit, properties: tuple[str, ...] | None) -> Playback:
         memberships=(),
     )
     anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-    return open_playback(emit, selection, anchor)
+    return open_playback(emit, selection, anchor, discard_notice_sink)
 
 
 def play(emit: Emit, properties: tuple[str, ...] | None) -> list[PlaybackEvent]:

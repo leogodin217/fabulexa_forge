@@ -5,9 +5,14 @@
 internal runtime type built once at open. Sidecar-only: no data reads, so
 every rule here is a schema question, never a data question.
 
+On a bundle `corrupt` marked, a named property or field the bundle's table
+lacks is omitted with a `column-absent-from-corrupted-bundle` notice (the
+marked-bundle rule, through `fabulexa_forge.notices.BundleTableSites`); kinds,
+membership pairs and identity stay strict.
+
 Layer-direction invariant: imports only the reader, the derivations shared
-property helpers, fabulexa_forge.playback.*, and stdlib. Never imports
-exporters.* or config.
+property and field helpers, the mode-neutral notice channel,
+fabulexa_forge.playback.*, and stdlib. Never imports exporters.* or config.
 """
 
 from __future__ import annotations
@@ -16,9 +21,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
+    from fabulexa_forge.notices import NoticeSink
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
+from fabulexa_forge.derivations.membership_events import field_resolves
 from fabulexa_forge.derivations.properties import has_presentation_id
+from fabulexa_forge.derivations.row_state_events import RECORD_IDENTITY_COLUMNS
+from fabulexa_forge.notices import OMITTED_FROM_OUTPUT, BundleTableSites
 from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.types import (
     MembershipAtomSelection,
@@ -27,6 +36,19 @@ from fabulexa_forge.playback.types import (
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.slice_only import is_slice_only
+
+#: The seam's own identity surface vocabulary, declared as string literals
+#: rather than importing config.KeySurface (the layer-direction invariant) —
+#: in sidecar column order: record_id then presentation_id. 'record_index' is
+#: outside the tier-1 domain (tier 1 sources no election relation).
+_TIER1_IDENTITY_DOMAIN: tuple[str, ...] = ("record_id", "presentation_id")
+
+#: Every identity surface name a records table may declare — the names
+#: PropertiesDisjointFromIdentity refuses as an undeclared property (the doc's
+#: rule table), wider than the identity domain tier 1 publishes.
+_IDENTITY_SURFACE_NAMES: frozenset[str] = frozenset(
+    (*_TIER1_IDENTITY_DOMAIN, *RECORD_IDENTITY_COLUMNS)
+)
 
 
 @dataclass(frozen=True)
@@ -122,14 +144,13 @@ def _require_record_kind_columns(
         raise PlaybackError(f"unknown kind {kind!r}") from exc
 
 
-def _require_membership_table_columns(
+def _require_membership_table(
     sidecar: "Sidecar", owner_kind: str, property_name: str
-) -> "tuple[ColumnSpec, ...]":
-    """MembershipResolvable: membership__<owner_kind>__<property_name> must
-    be in the sidecar."""
-    table_name = f"membership__{owner_kind}__{property_name}"
+) -> "TableSpec":
+    """MembershipResolvable: Sidecar.membership_table locates the pair's
+    entry — never a composed name."""
     try:
-        return sidecar.columns(table_name)
+        return sidecar.membership_table(owner_kind, property_name)
     except TableNotFoundError as exc:
         raise PlaybackError(
             f"no membership table for {owner_kind!r}.{property_name!r}"
@@ -149,27 +170,62 @@ def _full_record_properties(
     )
 
 
-def _validate_named_properties(
+def _resolve_named_properties(
     sidecar: "Sidecar",
     kind: str,
     cols: "tuple[ColumnSpec, ...]",
+    table_name: str,
     properties: tuple[str, ...],
-) -> None:
-    """PropertiesResolvable + PropertiesNotSliceOnly over a named tuple."""
-    prop_col_names = {col.name for col in cols if col.name.startswith("prop__")}
+    notice_sink: "NoticeSink",
+) -> frozenset[str]:
+    """PropertiesUnique, PropertiesNotSliceOnly, PropertiesResolvable and
+    PropertiesDisjointFromIdentity over a named tuple, with the marked-bundle
+    rule.
+
+    Per name, in order: a repeat raises; a declared prop__<name> is selected
+    (a slice_only one raises, marked or not); else, on a marked bundle, the
+    name is omitted with one notice; else a name in the identity domain
+    raises PropertiesDisjointFromIdentity; else the kind has no property.
+
+    Returns:
+        The selected names (the declared ones).
+
+    Raises:
+        PlaybackError: Any of the four rules fails.
+        SidecarStructureError: An absent name on a bundle whose
+            forge_corruption member is malformed (passed through).
+    """
+    declared = frozenset(
+        col.name[len("prop__") :] for col in cols if col.name.startswith("prop__")
+    )
+    sites = BundleTableSites(
+        sidecar=sidecar,
+        notice_sink=notice_sink,
+        owner=f"record atom '{kind}'",
+        table=table_name,
+        present=declared,
+    )
     seen: set[str] = set()
     for name in properties:
         if name in seen:
             raise PlaybackError(f"duplicate property {name!r}")
         seen.add(name)
-        col_name = f"prop__{name}"
-        if col_name not in prop_col_names:
-            raise PlaybackError(f"kind {kind!r} has no property {name!r}")
-        if is_slice_only(sidecar, kind, col_name):
+        if name in declared:
+            if is_slice_only(sidecar, kind, f"prop__{name}"):
+                raise PlaybackError(
+                    f"property {name!r} on kind {kind!r} is slice_only — "
+                    "its value at T is unknowable"
+                )
+            continue
+        if sites.drop((name,), "properties", OMITTED_FROM_OUTPUT):
+            continue
+        if name in _IDENTITY_SURFACE_NAMES:
             raise PlaybackError(
-                f"property {name!r} on kind {kind!r} is slice_only — "
-                "its value at T is unknowable"
+                f"record atom {kind!r}: {name!r} is an identity surface — "
+                "declare it in identity, not properties"
             )
+        raise PlaybackError(f"kind {kind!r} has no property {name!r}")
+    return frozenset(seen & declared)
 
 
 def _resolve_record_properties(
@@ -178,100 +234,118 @@ def _resolve_record_properties(
     cols: "tuple[ColumnSpec, ...]",
     table_name: str,
     properties: tuple[str, ...] | None,
+    notice_sink: "NoticeSink",
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Resolve a RecordAtomSelection.properties axis.
 
     Returns (effective_properties, full_properties): full_properties is
     always the kind's full fold-invocation set; effective_properties is the
     caller's projection over it (None -> full set; () -> identity only; a
-    named tuple -> validated and reordered to sidecar declaration order).
+    named tuple -> validated, less the names a marked bundle lacks, and
+    reordered to sidecar declaration order).
     """
     full = _full_record_properties(sidecar, cols, table_name)
     if properties is None:
         return full, full
     if not properties:
         return (), full
-    _validate_named_properties(sidecar, kind, cols, properties)
-    named = frozenset(properties)
+    named = _resolve_named_properties(
+        sidecar, kind, cols, table_name, properties, notice_sink
+    )
     effective = tuple(prop for prop in full if prop in named)
     return effective, full
 
 
 def _full_membership_field_names(cols: "tuple[ColumnSpec, ...]") -> tuple[str, ...]:
-    """The membership table's full element-schema field set: bare field
-    names, sidecar declaration order — a reference field counted once, keyed
-    off its member__<f>__kind column."""
+    """The membership table's full field set: every bare element-schema field
+    name that field_resolves on the table (a reference field only when both
+    its member__<f>__kind and member__<f>__id columns are declared), in
+    element-schema (sidecar declaration) order, each counted once."""
+    col_names = {col.name for col in cols}
     result: list[str] = []
-    seen: set[str] = set()
     for col in cols:
         name = col.name
-        if name.startswith("member__") and name.endswith("__kind"):
-            field = name[len("member__") : -len("__kind")]
+        if name.startswith("member__") and name.endswith(("__kind", "__id")):
+            field = name[len("member__") :].rsplit("__", 1)[0]
         elif name.startswith("elem__"):
             field = name[len("elem__") :]
         else:
             continue
-        if field not in seen:
+        if field not in result and field_resolves(col_names, field):
             result.append(field)
-            seen.add(field)
     return tuple(result)
 
 
-def _validate_named_fields(
+def _resolve_named_fields(
+    sidecar: "Sidecar",
+    table: "TableSpec",
     owner_kind: str,
     property_name: str,
-    cols: "tuple[ColumnSpec, ...]",
+    full_fields: tuple[str, ...],
     fields: tuple[str, ...],
-) -> None:
-    """MembershipFieldsResolvable over a named tuple."""
-    scalar_names = {
-        col.name[len("elem__") :] for col in cols if col.name.startswith("elem__")
-    }
-    ref_names = {
-        col.name[len("member__") : -len("__kind")]
-        for col in cols
-        if col.name.startswith("member__") and col.name.endswith("__kind")
-    }
-    valid_names = scalar_names | ref_names
+    notice_sink: "NoticeSink",
+) -> frozenset[str]:
+    """FieldsUnique and MembershipFieldsResolvable over a named tuple, with
+    the marked-bundle rule.
+
+    Per name, in order: a repeat raises; a field in the full set (one that
+    field_resolves) is selected; else, on a marked bundle, the name is
+    omitted with one notice; else the membership has no such field.
+
+    Returns:
+        The selected names (the resolving ones).
+
+    Raises:
+        PlaybackError: Either rule fails.
+        SidecarStructureError: An absent name on a bundle whose
+            forge_corruption member is malformed (passed through).
+    """
+    present = frozenset(full_fields)
+    sites = BundleTableSites(
+        sidecar=sidecar,
+        notice_sink=notice_sink,
+        owner=f"membership atom '{owner_kind}.{property_name}'",
+        table=table.name,
+        present=present,
+    )
     seen: set[str] = set()
     for name in fields:
         if name in seen:
             raise PlaybackError(f"duplicate field {name!r}")
         seen.add(name)
-        if name not in valid_names:
-            raise PlaybackError(
-                f"membership {owner_kind!r}.{property_name!r} has no field {name!r}"
-            )
+        if name in present or sites.drop((name,), "fields", OMITTED_FROM_OUTPUT):
+            continue
+        raise PlaybackError(
+            f"membership {owner_kind!r}.{property_name!r} has no field {name!r}"
+        )
+    return frozenset(seen & present)
 
 
 def _resolve_membership_fields(
+    sidecar: "Sidecar",
+    table: "TableSpec",
     owner_kind: str,
     property_name: str,
-    cols: "tuple[ColumnSpec, ...]",
     fields: tuple[str, ...] | None,
+    notice_sink: "NoticeSink",
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Resolve a MembershipAtomSelection.fields axis.
 
     Returns (effective_fields, full_fields): full_fields is always the
-    table's full element-schema field set; effective_fields is the caller's
-    projection over it.
+    table's full field set (the set the fold is invoked over);
+    effective_fields is the caller's projection over it, less the names a
+    marked bundle lacks.
     """
-    full = _full_membership_field_names(cols)
+    full = _full_membership_field_names(table.columns)
     if fields is None:
         return full, full
     if not fields:
         return (), full
-    _validate_named_fields(owner_kind, property_name, cols, fields)
-    named = frozenset(fields)
+    named = _resolve_named_fields(
+        sidecar, table, owner_kind, property_name, full, fields, notice_sink
+    )
     effective = tuple(field for field in full if field in named)
     return effective, full
-
-
-#: The seam's own identity surface vocabulary, declared as string literals
-#: rather than importing config.KeySurface (the layer-direction invariant) —
-#: in sidecar column order: record_id then presentation_id. 'record_index' is
-#: outside the tier-1 domain (tier 1 sources no election relation).
-_TIER1_IDENTITY_DOMAIN: tuple[str, ...] = ("record_id", "presentation_id")
 
 
 def _resolve_identity(
@@ -314,28 +388,8 @@ def _resolve_identity(
     return tuple(surface for surface in _TIER1_IDENTITY_DOMAIN if surface in identity)
 
 
-def _check_properties_disjoint_from_identity(
-    kind: str, properties: tuple[str, ...] | None
-) -> None:
-    """Properties disjoint from identity: no selected property names an
-    identity surface — a distinct authoring mistake from an unresolvable
-    property, with a distinct remedy.
-
-    Raises:
-        PlaybackError: A named property is 'record_id' or 'presentation_id'.
-    """
-    if not properties:
-        return
-    for prop in properties:
-        if prop in _TIER1_IDENTITY_DOMAIN:
-            raise PlaybackError(
-                f"record atom {kind!r}: {prop!r} is an identity surface — "
-                "declare it in identity, not properties"
-            )
-
-
 def _resolve_record_atom_selection(
-    sidecar: "Sidecar", selection: RecordAtomSelection
+    sidecar: "Sidecar", selection: RecordAtomSelection, notice_sink: "NoticeSink"
 ) -> ResolvedRecordSelection:
     """Apply every record-atom business rule and resolve its effective sets."""
     cols = _require_record_kind_columns(sidecar, selection.kind)
@@ -345,9 +399,8 @@ def _resolve_record_atom_selection(
     identity = _resolve_identity(
         selection.kind, selection.identity, kind_has_presentation_id
     )
-    _check_properties_disjoint_from_identity(selection.kind, selection.properties)
     properties, full_properties = _resolve_record_properties(
-        sidecar, selection.kind, cols, table_name, selection.properties
+        sidecar, selection.kind, cols, table_name, selection.properties, notice_sink
     )
     return ResolvedRecordSelection(
         kind=selection.kind,
@@ -360,15 +413,20 @@ def _resolve_record_atom_selection(
 
 
 def _resolve_membership_atom_selection(
-    sidecar: "Sidecar", selection: MembershipAtomSelection
+    sidecar: "Sidecar", selection: MembershipAtomSelection, notice_sink: "NoticeSink"
 ) -> ResolvedMembershipSelection:
     """Apply every membership-atom business rule and resolve its effective sets."""
-    cols = _require_membership_table_columns(
+    table = _require_membership_table(
         sidecar, selection.owner_kind, selection.property_name
     )
     _check_instance_ids_non_empty(selection.owner_record_ids, "owner_record_ids")
     fields, full_fields = _resolve_membership_fields(
-        selection.owner_kind, selection.property_name, cols, selection.fields
+        sidecar,
+        table,
+        selection.owner_kind,
+        selection.property_name,
+        selection.fields,
+        notice_sink,
     )
     return ResolvedMembershipSelection(
         owner_kind=selection.owner_kind,
@@ -382,6 +440,7 @@ def _resolve_membership_atom_selection(
 def resolve_selection(
     sidecar: "Sidecar",
     selection: PlaybackSelection,
+    notice_sink: "NoticeSink",
 ) -> ResolvedSelection:
     """Validate a selection against the sidecar and resolve its effective sets.
 
@@ -393,24 +452,46 @@ def resolve_selection(
     domain, identity spine, identity available, properties disjoint from
     identity) — sidecar-only, no data reads.
 
+    The marked-bundle rule (design doc § The marked-bundle rule for atom
+    selections), through notices.BundleTableSites: on a bundle whose
+    base.json carries forge_corruption, a named property the kind's
+    records__<kind> lacks (site "record atom '<kind>' (properties)") or a
+    named field that does not field_resolve on the located membership table
+    (site "membership atom '<owner>.<property>' (fields)") is omitted with
+    one column-absent-from-corrupted-bundle notice, result
+    OMITTED_FROM_OUTPUT, instead of raising. Notices go to notice_sink as
+    found: atoms in selection order (records, then memberships), names in
+    the order the selection gives them. A named property selects the kind's
+    prop__<name> whenever it is declared, even when <name> is an identity
+    surface; PropertiesDisjointFromIdentity refuses only an undeclared one
+    on an unmarked bundle. The full field set (fields=None, and the set the
+    fold is invoked over) is every field that field_resolves, in
+    element-schema order. A membership pair resolves through
+    Sidecar.membership_table, never a composed name.
+
     Args:
         sidecar: The open emit's sidecar.
         selection: The caller's atom selection.
+        notice_sink: Receives each column-absent-from-corrupted-bundle notice.
 
     Returns:
         The resolved selection.
 
     Raises:
-        PlaybackError: Any rule fails; messages per the doc's rule table.
+        PlaybackError: Any rule fails; messages per the doc's rule table;
+            never for an absent name on a marked bundle.
+        SidecarStructureError: An absent name on a bundle whose
+            forge_corruption member is malformed (BundleTableSites.drop,
+            passed through).
     """
     _check_selection_non_empty(selection)
     _check_atoms_unique(selection)
     records = tuple(
-        _resolve_record_atom_selection(sidecar, record_sel)
+        _resolve_record_atom_selection(sidecar, record_sel, notice_sink)
         for record_sel in selection.records
     )
     memberships = tuple(
-        _resolve_membership_atom_selection(sidecar, membership_sel)
+        _resolve_membership_atom_selection(sidecar, membership_sel, notice_sink)
         for membership_sel in selection.memberships
     )
     return ResolvedSelection(records=records, memberships=memberships)

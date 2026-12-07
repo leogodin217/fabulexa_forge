@@ -14,12 +14,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.notices import discard_notice_sink
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 from _support.spanning import write_spanning
 from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.playback.errors import PlaybackError
+from fabulexa_forge.playback.head import open_playback
 from fabulexa_forge.playback.selection import resolve_selection
 from fabulexa_forge.playback.types import (
+    MembershipAtom,
     MembershipAtomSelection,
     PlaybackSelection,
     RecordAtomSelection,
@@ -71,12 +75,18 @@ def _membership(
 
 
 def test_selection_non_empty_positive(sidecar: "Sidecar") -> None:
-    resolve_selection(sidecar, PlaybackSelection(records=(_record(),), memberships=()))
+    resolve_selection(
+        sidecar,
+        PlaybackSelection(records=(_record(),), memberships=()),
+        discard_notice_sink,
+    )
 
 
 def test_selection_non_empty_negative(sidecar: "Sidecar") -> None:
     with pytest.raises(PlaybackError, match="playback selection is empty"):
-        resolve_selection(sidecar, PlaybackSelection(records=(), memberships=()))
+        resolve_selection(
+            sidecar, PlaybackSelection(records=(), memberships=()), discard_notice_sink
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -86,14 +96,18 @@ def test_selection_non_empty_negative(sidecar: "Sidecar") -> None:
 
 def test_record_kind_resolvable_positive(sidecar: "Sidecar") -> None:
     resolve_selection(
-        sidecar, PlaybackSelection(records=(_record("widget"),), memberships=())
+        sidecar,
+        PlaybackSelection(records=(_record("widget"),), memberships=()),
+        discard_notice_sink,
     )
 
 
 def test_record_kind_resolvable_negative(sidecar: "Sidecar") -> None:
     with pytest.raises(PlaybackError, match="unknown kind 'ghost'"):
         resolve_selection(
-            sidecar, PlaybackSelection(records=(_record("ghost"),), memberships=())
+            sidecar,
+            PlaybackSelection(records=(_record("ghost"),), memberships=()),
+            discard_notice_sink,
         )
 
 
@@ -108,6 +122,7 @@ def test_properties_resolvable_positive(sidecar: "Sidecar") -> None:
         PlaybackSelection(
             records=(_record("patient", properties=("status",)),), memberships=()
         ),
+        discard_notice_sink,
     )
 
 
@@ -118,6 +133,7 @@ def test_properties_resolvable_negative(sidecar: "Sidecar") -> None:
             PlaybackSelection(
                 records=(_record("patient", properties=("ghost",)),), memberships=()
             ),
+            discard_notice_sink,
         )
 
 
@@ -133,6 +149,7 @@ def test_properties_not_slice_only_negative(sidecar: "Sidecar") -> None:
             PlaybackSelection(
                 records=(_record("patient", properties=("notes",)),), memberships=()
             ),
+            discard_notice_sink,
         )
 
 
@@ -143,7 +160,9 @@ def test_properties_not_slice_only_negative(sidecar: "Sidecar") -> None:
 
 def test_membership_resolvable_positive(sidecar: "Sidecar") -> None:
     resolve_selection(
-        sidecar, PlaybackSelection(records=(), memberships=(_membership(),))
+        sidecar,
+        PlaybackSelection(records=(), memberships=(_membership(),)),
+        discard_notice_sink,
     )
 
 
@@ -156,6 +175,7 @@ def test_membership_resolvable_negative(sidecar: "Sidecar") -> None:
             PlaybackSelection(
                 records=(), memberships=(_membership(property_name="ghost"),)
             ),
+            discard_notice_sink,
         )
 
 
@@ -168,6 +188,7 @@ def test_membership_fields_resolvable_positive(sidecar: "Sidecar") -> None:
     resolve_selection(
         sidecar,
         PlaybackSelection(records=(), memberships=(_membership(fields=("role",)),)),
+        discard_notice_sink,
     )
 
 
@@ -180,6 +201,7 @@ def test_membership_fields_resolvable_unknown_field(sidecar: "Sidecar") -> None:
             PlaybackSelection(
                 records=(), memberships=(_membership(fields=("ghost",)),)
             ),
+            discard_notice_sink,
         )
 
 
@@ -190,6 +212,7 @@ def test_membership_fields_resolvable_duplicate_field(sidecar: "Sidecar") -> Non
             PlaybackSelection(
                 records=(), memberships=(_membership(fields=("role", "role")),)
             ),
+            discard_notice_sink,
         )
 
 
@@ -204,6 +227,7 @@ def test_atoms_unique_positive(sidecar: "Sidecar") -> None:
         PlaybackSelection(
             records=(_record("patient"), _record("widget")), memberships=()
         ),
+        discard_notice_sink,
     )
 
 
@@ -214,6 +238,7 @@ def test_atoms_unique_duplicate_record_kind(sidecar: "Sidecar") -> None:
             PlaybackSelection(
                 records=(_record("patient"), _record("patient")), memberships=()
             ),
+            discard_notice_sink,
         )
 
 
@@ -222,6 +247,7 @@ def test_atoms_unique_duplicate_membership(sidecar: "Sidecar") -> None:
         resolve_selection(
             sidecar,
             PlaybackSelection(records=(), memberships=(_membership(), _membership())),
+            discard_notice_sink,
         )
 
 
@@ -236,6 +262,7 @@ def test_instance_set_non_empty_positive(sidecar: "Sidecar") -> None:
         PlaybackSelection(
             records=(_record("patient", record_ids=frozenset({"r1"})),), memberships=()
         ),
+        discard_notice_sink,
     )
 
 
@@ -246,6 +273,7 @@ def test_instance_set_non_empty_negative_record_ids(sidecar: "Sidecar") -> None:
             PlaybackSelection(
                 records=(_record("patient", record_ids=frozenset()),), memberships=()
             ),
+            discard_notice_sink,
         )
 
 
@@ -257,6 +285,7 @@ def test_instance_set_non_empty_negative_owner_record_ids(sidecar: "Sidecar") ->
                 records=(),
                 memberships=(_membership(owner_record_ids=frozenset()),),
             ),
+            discard_notice_sink,
         )
 
 
@@ -272,6 +301,7 @@ def test_identity_shape_positive(sidecar: "Sidecar") -> None:
         PlaybackSelection(
             records=(_record("patient", identity=("record_id",)),), memberships=()
         ),
+        discard_notice_sink,
     )
 
 
@@ -285,6 +315,7 @@ def test_identity_shape_negative_empty(sidecar: "Sidecar") -> None:
             PlaybackSelection(
                 records=(_record("patient", identity=()),), memberships=()
             ),
+            discard_notice_sink,
         )
 
 
@@ -299,6 +330,7 @@ def test_identity_shape_negative_duplicate(sidecar: "Sidecar") -> None:
                 records=(_record("patient", identity=("record_id", "record_id")),),
                 memberships=(),
             ),
+            discard_notice_sink,
         )
 
 
@@ -309,6 +341,7 @@ def test_identity_domain_positive(sidecar: "Sidecar") -> None:
             records=(_record("device", identity=("record_id", "presentation_id")),),
             memberships=(),
         ),
+        discard_notice_sink,
     )
 
 
@@ -322,6 +355,7 @@ def test_identity_domain_negative(sidecar: "Sidecar") -> None:
                 records=(_record("patient", identity=("record_id", "record_index")),),
                 memberships=(),
             ),
+            discard_notice_sink,
         )
 
 
@@ -332,6 +366,7 @@ def test_identity_spine_positive(sidecar: "Sidecar") -> None:
             records=(_record("device", identity=("presentation_id", "record_id")),),
             memberships=(),
         ),
+        discard_notice_sink,
     )
 
 
@@ -343,6 +378,7 @@ def test_identity_spine_negative(sidecar: "Sidecar") -> None:
                 records=(_record("device", identity=("presentation_id",)),),
                 memberships=(),
             ),
+            discard_notice_sink,
         )
 
 
@@ -353,6 +389,7 @@ def test_identity_available_positive(sidecar: "Sidecar") -> None:
             records=(_record("device", identity=("record_id", "presentation_id")),),
             memberships=(),
         ),
+        discard_notice_sink,
     )
 
 
@@ -366,6 +403,7 @@ def test_identity_available_negative(sidecar: "Sidecar") -> None:
                 ),
                 memberships=(),
             ),
+            discard_notice_sink,
         )
 
 
@@ -375,6 +413,7 @@ def test_properties_disjoint_from_identity_positive(sidecar: "Sidecar") -> None:
         PlaybackSelection(
             records=(_record("patient", properties=("status",)),), memberships=()
         ),
+        discard_notice_sink,
     )
 
 
@@ -388,6 +427,7 @@ def test_properties_disjoint_from_identity_negative(sidecar: "Sidecar") -> None:
             PlaybackSelection(
                 records=(_record("patient", properties=("record_id",)),), memberships=()
             ),
+            discard_notice_sink,
         )
 
 
@@ -395,7 +435,9 @@ def test_identity_none_resolves_record_id_alone_on_non_minting_kind(
     sidecar: "Sidecar",
 ) -> None:
     resolved = resolve_selection(
-        sidecar, PlaybackSelection(records=(_record("patient"),), memberships=())
+        sidecar,
+        PlaybackSelection(records=(_record("patient"),), memberships=()),
+        discard_notice_sink,
     )
     assert resolved.records[0].identity == ("record_id",)
 
@@ -404,7 +446,9 @@ def test_identity_none_resolves_record_id_and_presentation_id_on_minting_kind(
     sidecar: "Sidecar",
 ) -> None:
     resolved = resolve_selection(
-        sidecar, PlaybackSelection(records=(_record("device"),), memberships=())
+        sidecar,
+        PlaybackSelection(records=(_record("device"),), memberships=()),
+        discard_notice_sink,
     )
     assert resolved.records[0].identity == ("record_id", "presentation_id")
 
@@ -418,6 +462,7 @@ def test_identity_named_tuple_reorders_to_sidecar_column_order(
             records=(_record("device", identity=("presentation_id", "record_id")),),
             memberships=(),
         ),
+        discard_notice_sink,
     )
     assert resolved.records[0].identity == ("record_id", "presentation_id")
 
@@ -435,6 +480,7 @@ def test_properties_none_resolves_full_selectable_set_in_declaration_order(
         PlaybackSelection(
             records=(_record("patient", properties=None),), memberships=()
         ),
+        discard_notice_sink,
     )
     assert resolved.records[0].properties == (
         "capacity__units",
@@ -472,6 +518,7 @@ def _resolve_full_properties(
             ),
             memberships=(),
         ),
+        discard_notice_sink,
     )
     return {
         record.kind: (record.properties, _non_slice_only_properties(sidecar, kind))
@@ -515,6 +562,7 @@ def test_properties_empty_tuple_is_identity_only(sidecar: "Sidecar") -> None:
     resolved = resolve_selection(
         sidecar,
         PlaybackSelection(records=(_record("patient", properties=()),), memberships=()),
+        discard_notice_sink,
     )
     assert resolved.records[0].properties == ()
 
@@ -527,13 +575,16 @@ def test_named_property_order_does_not_affect_resolved_order(
         PlaybackSelection(
             records=(_record("patient", properties=("status", "name")),), memberships=()
         ),
+        discard_notice_sink,
     )
     assert resolved.records[0].properties == ("name", "status")
 
 
 def test_fields_none_resolves_full_element_schema_field_set(sidecar: "Sidecar") -> None:
     resolved = resolve_selection(
-        sidecar, PlaybackSelection(records=(), memberships=(_membership(fields=None),))
+        sidecar,
+        PlaybackSelection(records=(), memberships=(_membership(fields=None),)),
+        discard_notice_sink,
     )
     assert resolved.memberships[0].fields == ("role", "lead")
     assert resolved.memberships[0].full_fields == ("role", "lead")
@@ -546,8 +597,159 @@ def test_unknown_record_ids_pass_resolution(sidecar: "Sidecar") -> None:
             records=(_record("patient", record_ids=frozenset({"nonexistent"})),),
             memberships=(),
         ),
+        discard_notice_sink,
     )
     assert resolved.records[0].record_ids == frozenset({"nonexistent"})
+
+
+# ---------------------------------------------------------------------------
+# PropertiesDisjointFromIdentity refuses only an undeclared name
+# ---------------------------------------------------------------------------
+
+_BADGE = TypeDecl(
+    name="badge",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        prop_column(
+            "prop__origin", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
+    ),
+)
+"""A kind with an author property named like the `origin` identity surface."""
+
+
+def _badge_sidecar(tmp_path: Path) -> "Sidecar":
+    """The sidecar of a zero-row emit declaring `_BADGE` alone."""
+    write_emit(tmp_path, types=(_BADGE,), rows={})
+    with open_emit(tmp_path) as emit:
+        return emit.sidecar
+
+
+def test_property_named_like_identity_selects_declared_prop(tmp_path: Path) -> None:
+    """A name the kind declares as prop__<name> is selected even though it is
+    an identity surface name: the disjointness rule refuses only an
+    undeclared one."""
+    resolved = resolve_selection(
+        _badge_sidecar(tmp_path),
+        PlaybackSelection(
+            records=(_record("badge", properties=("origin",)),), memberships=()
+        ),
+        discard_notice_sink,
+    )
+    assert resolved.records[0].properties == ("origin",)
+
+
+def test_undeclared_identity_name_refuses_beside_declared_one(tmp_path: Path) -> None:
+    """On the same kind, `origin_number` (no prop__origin_number) refuses with
+    PropertiesDisjointFromIdentity's remedy."""
+    with pytest.raises(PlaybackError) as excinfo:
+        resolve_selection(
+            _badge_sidecar(tmp_path),
+            PlaybackSelection(
+                records=(_record("badge", properties=("origin_number",)),),
+                memberships=(),
+            ),
+            discard_notice_sink,
+        )
+    assert str(excinfo.value) == (
+        "record atom 'badge': 'origin_number' is an identity surface — "
+        "declare it in identity, not properties"
+    )
+
+
+# ---------------------------------------------------------------------------
+# The locator (claim 14): engine-named collections and engine kinds open; a
+# pair resolves through Sidecar.membership_table, never a composed name
+# ---------------------------------------------------------------------------
+
+_ENGINE_NAMED_COLLECTIONS = (
+    ("courier", "capacity__holders"),
+    ("engine__queue", "waiters"),
+    ("customer", "roles__bound"),
+    ("customer", "roles__output"),
+    ("depot", "booking__free_list"),
+    ("depot", "booking__supply_modulations"),
+    ("engine__pairing", "pairs"),
+)
+
+
+@pytest.fixture(scope="module")
+def spanning_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The clean spanning fixture, written once per module."""
+    path = tmp_path_factory.mktemp("spanning")
+    write_spanning(path, None)
+    return path
+
+
+@pytest.mark.parametrize(("owner_kind", "property_name"), _ENGINE_NAMED_COLLECTIONS)
+def test_engine_named_collection_opens_and_plays_its_joins(
+    spanning_dir: Path, owner_kind: str, property_name: str
+) -> None:
+    """Each engine-named collection opens as a membership atom and plays one
+    `join` per row of its table, every event on its own atom."""
+    selection = PlaybackSelection(
+        records=(), memberships=(_membership(owner_kind, property_name, None),)
+    )
+    with open_emit(spanning_dir) as emit:
+        rows = emit.sidecar.membership_table(owner_kind, property_name).rows
+        playback = open_playback(emit, selection, None, discard_notice_sink)
+        events = list(playback.events(None, None))
+    assert [event.op for event in events].count("join") == rows
+    assert {event.atom for event in events} <= {
+        MembershipAtom(owner_kind=owner_kind, property_name=property_name)
+    }
+
+
+@pytest.mark.parametrize(
+    "kind", ["engine__queue", "engine__decision", "engine__pairing"]
+)
+def test_engine_kind_opens_as_record_atom(spanning_dir: Path, kind: str) -> None:
+    """Each engine kind opens as a record atom and plays one `c` per record."""
+    selection = PlaybackSelection(records=(_record(kind, None),), memberships=())
+    with open_emit(spanning_dir) as emit:
+        rows = emit.sidecar.table(f"records__{kind}").rows
+        playback = open_playback(emit, selection, None, discard_notice_sink)
+        events = list(playback.events(None, None))
+    assert [event.op for event in events].count("c") == rows
+
+
+def test_composed_name_of_a_real_table_does_not_resolve(spanning_dir: Path) -> None:
+    """`courier__capacity` / `holders` composes
+    `membership__courier__capacity__holders`, a real table, yet no membership
+    entry carries that pair: the locator refuses it naming the pair."""
+    selection = PlaybackSelection(
+        records=(), memberships=(_membership("courier__capacity", "holders"),)
+    )
+    with open_emit(spanning_dir) as emit:
+        composed = emit.sidecar.table("membership__courier__capacity__holders")
+        with pytest.raises(PlaybackError) as excinfo:
+            open_playback(emit, selection, None, discard_notice_sink)
+    assert composed.category == "membership"
+    assert str(excinfo.value) == (
+        "no membership table for 'courier__capacity'.'holders'"
+    )
+
+
+@pytest.mark.parametrize(
+    ("owner_kind", "property_name"), [("patient", "team"), ("widget", "tags")]
+)
+def test_format_13_collection_names_raise_naming_the_pair(
+    sidecar: "Sidecar", owner_kind: str, property_name: str
+) -> None:
+    """The pre-format-15 author collections `team` / `tags` no longer exist:
+    each raises naming its pair."""
+    with pytest.raises(PlaybackError) as excinfo:
+        resolve_selection(
+            sidecar,
+            PlaybackSelection(
+                records=(), memberships=(_membership(owner_kind, property_name),)
+            ),
+            discard_notice_sink,
+        )
+    assert str(excinfo.value) == (
+        f"no membership table for {owner_kind!r}.{property_name!r}"
+    )
 
 
 # ---------------------------------------------------------------------------

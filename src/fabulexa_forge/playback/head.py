@@ -5,7 +5,8 @@ deterministic tape head. `events` (Phase 6) and `snapshot` / `seek` (Phase 7)
 compose the same (emit, resolved selection, anchor, fork_path) binding.
 
 Layer-direction invariant: imports the reader, the derivations single-branch
-guard, `fabulexa_forge.playback.*`, and stdlib. Never imports exporters.* or
+guard, the mode-neutral notice channel (type-only), `fabulexa_forge.playback.*`,
+and stdlib. Never imports exporters.* or
 config.
 """
 
@@ -21,6 +22,7 @@ from fabulexa_forge.playback.snapshot import PlaybackPosition, PlaybackSnapshot
 
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.playback.selection import ResolvedSelection
     from fabulexa_forge.playback.types import PlaybackSelection
     from fabulexa_forge.reader.emit import Emit
@@ -165,6 +167,7 @@ def open_playback(
     emit: "Emit",
     selection: "PlaybackSelection",
     anchor: "EffectiveAnchor | None",
+    notice_sink: "NoticeSink",
 ) -> Playback:
     """Bind a playback head to an open emit and a validated atom selection.
 
@@ -173,11 +176,21 @@ def open_playback(
     no table reads. The caller owns emit's lifetime and resolves the anchor
     (resolve_effective_anchor or None for raw sim-time rendering).
 
+    On a bundle `corrupt` marked, a named property or field the bundle's
+    table lacks is omitted with a column-absent-from-corrupted-bundle notice
+    (the marked-bundle rule) instead of raising. Notices go to notice_sink
+    synchronously during resolution, before this returns: atoms in selection
+    order (records, then memberships), names in the order the selection
+    gives them. The head keeps no reference to the sink, and no later ask
+    emits a notice.
+
     Args:
         emit: An open emit (version-gated by open_emit).
         selection: The atom selection; validated per Validation Rules.
         anchor: The resolved effective anchor, or None to render raw sim-time
             integers everywhere.
+        notice_sink: Receives each notice; a caller that wants silence
+            passes a discarding sink (`lambda _notice: None`).
 
     Returns:
         A Playback head bound to (emit, selection, anchor).
@@ -186,10 +199,14 @@ def open_playback(
         PlaybackError: The selection fails a validation rule (empty selection,
             duplicate atom, unknown kind / property / membership table /
             field, a duplicate property / field name, a slice_only property,
-            an empty record_ids / owner_record_ids set).
+            a property named like an identity surface the kind does not
+            declare, an empty record_ids / owner_record_ids set); never for
+            an absent name on a marked bundle.
+        SidecarStructureError: An absent name on a bundle whose
+            forge_corruption member is malformed (passed through).
         ExportError: The sidecar enumerates zero or more than one branch
             (single-branch guard, passed through).
     """
     fork_path = require_single_branch(emit.sidecar)
-    resolved = resolve_selection(emit.sidecar, selection)
+    resolved = resolve_selection(emit.sidecar, selection, notice_sink)
     return Playback(emit, resolved, anchor, fork_path)

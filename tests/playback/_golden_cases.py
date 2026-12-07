@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from _support.notices import discard_notice_sink
 from _support.spanning import write_spanning
 from recipes._recipe_fixture import build_recipe_emit
 
@@ -237,7 +238,7 @@ def open_case_playback(
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         selection = case_selection(case, emit.sidecar)
-        yield open_playback(emit, selection, anchor), selection
+        yield open_playback(emit, selection, anchor, discard_notice_sink), selection
 
 
 def render_event(event: PlaybackEvent) -> str:

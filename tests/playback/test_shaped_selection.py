@@ -183,7 +183,11 @@ def test_unknown_names_name_sorted_unknowns_and_declared_order(
     assert "also_nope, nope" in message
     assert "gadget, shipment, widget, widget_parts, widget_versions" in message
     assert [n.code for n in sink.notices] == ["slice-only-column-omitted"] * 2
-    assert all("prop__capacity__retiring" in n.message for n in sink.notices)
+    assert [n.message for n in sink.notices] == [
+        f"{owner}: column 'prop__capacity__retiring' is temporal_class: slice_only;"
+        " omitted from the source export"
+        for owner in ("table 'widget'", "events source #1")
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.notices import discard_notice_sink
 
 from exporters.streaming._helpers import HOLDERS
 from fabulexa_forge.playback import PlaybackEvent, RecordAtom, open_playback
@@ -133,7 +134,7 @@ def test_snapshot_t2_minus_1_equals_snapshot_t1_minus_1_plus_events(
 ) -> None:
     emit_dir = build_full_scenario(tmp_path)
     with open_emit(emit_dir) as emit:
-        playback = open_playback(emit, full_selection(), None)
+        playback = open_playback(emit, full_selection(), None, discard_notice_sink)
 
         records = _record_state_dict(playback, t1 - 1)
         memberships = _membership_state_dict(playback, t1 - 1)
@@ -157,7 +158,7 @@ def test_algebra_over_the_whole_tape(tmp_path: Path) -> None:
     """T1=1, T2 past the tape's end: the same identity over the full span."""
     emit_dir = build_full_scenario(tmp_path)
     with open_emit(emit_dir) as emit:
-        playback = open_playback(emit, full_selection(), None)
+        playback = open_playback(emit, full_selection(), None, discard_notice_sink)
 
         records = _record_state_dict(playback, 0)
         memberships = _membership_state_dict(playback, 0)

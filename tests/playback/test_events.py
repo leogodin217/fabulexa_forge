@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import pytest
+from _support.notices import discard_notice_sink
 from _support.sidecar_builder import identity_column, prop_column
 
 from exporters.streaming._helpers import HOLDERS
@@ -185,7 +186,7 @@ class TestCanonicalOrder:
     def test_owner_create_precedes_coincident_join(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         ordered = _keys(events)
@@ -196,7 +197,7 @@ class TestCanonicalOrder:
     def test_leave_precedes_owner_coincident_delete(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         ordered = _keys(events)
@@ -207,7 +208,7 @@ class TestCanonicalOrder:
     def test_full_cross_family_order(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         assert _keys(events) == [
@@ -251,7 +252,7 @@ class TestCanonicalOrder:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         kinds = [e.atom.kind for e in events]
@@ -350,12 +351,12 @@ class TestSeq:
     def test_entry_point_invariant(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             full = list(playback.events(None, None))
 
         cut_time = full[4].event_sim_time
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             tail = list(playback.events(cut_time, None))
 
         expected_tail = [e for e in full if e.event_sim_time >= cut_time]
@@ -389,10 +390,10 @@ class TestSeq:
             ),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events1 = list(playback.events(None, None))
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events2 = list(playback.events(None, None))
 
         assert len(events1) == 2
@@ -419,7 +420,7 @@ class TestProjection:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         updates = [e for e in events if e.op == "u"]
@@ -429,7 +430,7 @@ class TestProjection:
     def test_seq_invariant_under_properties_selection(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             full = list(playback.events(None, None))
 
         narrow = PlaybackSelection(
@@ -453,7 +454,7 @@ class TestProjection:
             ),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, narrow, None)
+            playback = open_playback(emit, narrow, None, discard_notice_sink)
             narrowed = list(playback.events(None, None))
 
         assert [e.seq for e in narrowed] == [e.seq for e in full]
@@ -475,7 +476,7 @@ class TestProjection:
             ),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         for e in events:
@@ -516,7 +517,7 @@ class TestIdentityProjection:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         assert events[0].after == {
@@ -545,7 +546,7 @@ class TestIdentityProjection:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         assert events[0].after == {"record_id": "g1", "prop__name": "Alice"}
@@ -563,7 +564,7 @@ class TestIdentityProjection:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full, None)
+            playback = open_playback(emit, full, None, discard_notice_sink)
             full_events = list(playback.events(None, None))
 
         narrow = PlaybackSelection(
@@ -578,7 +579,7 @@ class TestIdentityProjection:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, narrow, None)
+            playback = open_playback(emit, narrow, None, discard_notice_sink)
             narrowed = list(playback.events(None, None))
 
         assert [e.seq for e in narrowed] == [e.seq for e in full_events]
@@ -596,7 +597,7 @@ class TestPopulationRestriction:
     def test_record_ids_restriction_is_pure_row_selection(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             full = list(playback.events(None, None))
         unrestricted_p1 = [
             e for e in full if e.record_id == "p1" and e.op in ("c", "u", "d")
@@ -611,7 +612,7 @@ class TestPopulationRestriction:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, restricted, None)
+            playback = open_playback(emit, restricted, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         assert [e.record_id for e in events] == ["p1", "p1", "p1"]
@@ -630,7 +631,9 @@ class TestTsRendering:
         emit_dir = _build_full_scenario(tmp_path)
         anchor = _make_anchor()
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), anchor)
+            playback = open_playback(
+                emit, _full_selection(), anchor, discard_notice_sink
+            )
             events = list(playback.events(None, None))
 
         for e in events:
@@ -640,7 +643,7 @@ class TestTsRendering:
     def test_ts_without_anchor_is_raw_int(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         for e in events:
@@ -659,7 +662,7 @@ class TestLaziness:
     ) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             calls: list[str] = []
             original_query = emit.query
             original_query_batches = emit.query_batches
@@ -694,7 +697,7 @@ class TestLaziness:
     def test_two_iterators_advance_independently(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             it1 = playback.events(None, None)
             it2 = playback.events(None, None)
 
@@ -717,7 +720,7 @@ class TestBounds:
     def test_equal_bounds_yields_empty(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             events = list(playback.events(10, 10))
 
         assert events == []
@@ -725,21 +728,21 @@ class TestBounds:
     def test_start_greater_than_end_raises(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             with pytest.raises(PlaybackError):
                 playback.events(20, 10)
 
     def test_negative_start_raises(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             with pytest.raises(PlaybackError):
                 playback.events(-1, None)
 
     def test_negative_end_raises(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             with pytest.raises(PlaybackError):
                 playback.events(None, -1)
 
@@ -755,7 +758,7 @@ class TestBounds:
                 raise AssertionError("open_playback must not read tables")
 
             monkeypatch.setattr(emit, "query", _fail_query)
-            open_playback(emit, _full_selection(), None)
+            open_playback(emit, _full_selection(), None, discard_notice_sink)
 
     def test_open_playback_passes_through_single_branch_guard(
         self, tmp_path: Path
@@ -773,7 +776,7 @@ class TestBounds:
 
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError):
-                open_playback(emit, _full_selection(), None)
+                open_playback(emit, _full_selection(), None, discard_notice_sink)
 
 
 # ---------------------------------------------------------------------------
@@ -795,7 +798,7 @@ class TestCorruptedTapes:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         assert events == []
@@ -815,7 +818,7 @@ class TestCorruptedTapes:
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = {e.record_id: e for e in playback.events(None, None)}
 
         assert events["g1"].after["presentation_id"] == "collide"
