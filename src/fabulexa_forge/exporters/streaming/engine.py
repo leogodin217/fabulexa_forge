@@ -1615,6 +1615,7 @@ def _build_stream_fold(
             properties,
             change_scope=change_scope,
             ordered=False,
+            with_row_ordinal=False,
         ),
         record_fold_row_column_names(sidecar, kind, properties),
         predicates,

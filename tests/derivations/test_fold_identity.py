@@ -9,6 +9,10 @@ list), each with the kind's full history-tracked list as its change scope.
 Both lists are written out below as they stand at the capture, not read from
 the sidecar, so a property a world gains later does not move a golden.
 
+Under `with_row_ordinal=False` the fold equals each golden; under `True` it
+equals the golden plus a last `row_ordinal` column, 1 on every row (claim 59's
+second half: no conformant row is numbered).
+
 A golden file holds one JSON array per fold row, in the fold's order, each
 followed by a newline. Regenerating a golden is explicit and never passes: see
 `_support.golden`.
@@ -181,6 +185,8 @@ def fold_rows(
     kind: str,
     properties: frozenset[str],
     change_scope: frozenset[str],
+    *,
+    with_row_ordinal: bool,
 ) -> list[tuple[Any, ...]]:
     """The ordered fold of `kind` on the emit's sole branch."""
     with open_emit(emit_dir) as emit:
@@ -192,6 +198,7 @@ def fold_rows(
             properties,
             change_scope,
             ordered=True,
+            with_row_ordinal=with_row_ordinal,
         )
         return emit.query(sql, ())
 
@@ -226,8 +233,28 @@ def test_fold_output_matches_golden(
         kind,
         projected(scopes, projection),
         frozenset(scopes.tracked),
+        with_row_ordinal=False,
     )
     assert_matches_golden(
         FOLD_IDENTITY_GOLDEN_DIR / world / f"{kind}__{projection}.jsonl",
         canonical_rows(rows),
     )
+
+
+@pytest.mark.parametrize(("world", "kind", "projection"), fold_cases())
+def test_fold_with_row_ordinal_is_golden_plus_ordinal_one(
+    world: str, kind: str, projection: str, world_dirs: dict[str, Path]
+) -> None:
+    """Under `with_row_ordinal=True` the fold's rows are its golden's rows,
+    each with a last `row_ordinal` of 1."""
+    scopes = KIND_SCOPES[world][kind]
+    rows = fold_rows(
+        world_dirs[world],
+        kind,
+        projected(scopes, projection),
+        frozenset(scopes.tracked),
+        with_row_ordinal=True,
+    )
+    golden = FOLD_IDENTITY_GOLDEN_DIR / world / f"{kind}__{projection}.jsonl"
+    assert canonical_rows([row[:-1] for row in rows]) == golden.read_bytes()
+    assert {row[-1] for row in rows} <= {1}

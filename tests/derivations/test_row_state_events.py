@@ -90,6 +90,7 @@ def _run(
             properties,
             change_scope=properties if change_scope is None else change_scope,
             ordered=True,
+            with_row_ordinal=False,
         )
         return emit.query(sql, ())
 
@@ -934,6 +935,7 @@ class TestErrors:
                     frozenset(),
                     change_scope=frozenset(),
                     ordered=True,
+                    with_row_ordinal=False,
                 )
 
     def test_unknown_property_raises_export_error(self, tmp_path: Path) -> None:
@@ -963,6 +965,7 @@ class TestErrors:
                     frozenset({"bogus"}),
                     change_scope=frozenset({"bogus"}),
                     ordered=True,
+                    with_row_ordinal=False,
                 )
 
 
@@ -1146,6 +1149,7 @@ class TestInterleavedPropAfterImageOrder:
                 frozenset({"alpha", "beta", "gamma"}),
                 change_scope=frozenset({"alpha", "beta", "gamma"}),
                 ordered=True,
+                with_row_ordinal=False,
             )
             rows = emit.query(sql, ())
 
@@ -1288,6 +1292,7 @@ class TestChangeScopeSplit:
                 properties,
                 change_scope=properties,
                 ordered=True,
+                with_row_ordinal=False,
             )
             split_call_sql = build_row_state_events_sql(
                 emit.sidecar,
@@ -1296,6 +1301,7 @@ class TestChangeScopeSplit:
                 properties,
                 change_scope=frozenset({"status"}),
                 ordered=True,
+                with_row_ordinal=False,
             )
         assert single_scope_sql == split_call_sql
         assert _run(emit_dir, "item", properties) == _run(
@@ -1466,6 +1472,7 @@ class TestChangeScopeSplit:
                     frozenset(),
                     change_scope=frozenset({"bogus"}),
                     ordered=True,
+                    with_row_ordinal=False,
                 )
 
 
@@ -1758,6 +1765,7 @@ class TestFoldMemory:
             kind=_WIDE_KIND,
             properties=frozenset({"p00", "p01"}),
             change_scope=names,
+            with_row_ordinal=False,
         )
         wide_peak, wide_rows = measure_fold_peak(
             emit_dir,
@@ -1765,6 +1773,7 @@ class TestFoldMemory:
             kind=_WIDE_KIND,
             properties=names,
             change_scope=names,
+            with_row_ordinal=False,
         )
         assert len(wide_rows) == len(narrow_rows)
         assert wide_peak <= 3 * narrow_peak, (

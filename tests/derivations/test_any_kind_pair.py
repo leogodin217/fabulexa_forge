@@ -110,7 +110,13 @@ def _queue_head_events(emit: Emit) -> list[tuple[object, ...]]:
     row-state-events row over engine__queue with {head}, in fold order."""
     props = frozenset({"head"})
     sql = build_row_state_events_sql(
-        emit.sidecar, FORK_PATH, QUEUE, props, props, ordered=True
+        emit.sidecar,
+        FORK_PATH,
+        QUEUE,
+        props,
+        props,
+        ordered=True,
+        with_row_ordinal=False,
     )
     return emit.query(
         'SELECT "record_id", "event_sim_time", "op", "prop__head",'
@@ -234,7 +240,13 @@ def test_fold_select_matches_fold_row_column_names(
     fold_row_column_names for the same arguments."""
     with open_emit(spanning) as emit:
         sql = build_row_state_events_sql(
-            emit.sidecar, FORK_PATH, kind, props, props, ordered=True
+            emit.sidecar,
+            FORK_PATH,
+            kind,
+            props,
+            props,
+            ordered=True,
+            with_row_ordinal=False,
         )
         described = _describe_names(emit, sql)
         expected = fold_row_column_names(emit.sidecar, kind, props)

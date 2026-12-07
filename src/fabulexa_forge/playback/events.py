@@ -184,6 +184,7 @@ def _build_record_event_rows(
         full_properties,
         change_scope=full_properties,
         ordered=True,
+        with_row_ordinal=False,
     )
     rows = emit.query(sql, ())
     col_names = record_fold_row_column_names(sidecar, kind, full_properties)

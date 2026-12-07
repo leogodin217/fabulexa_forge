@@ -228,6 +228,7 @@ def measure_fold_peak(
     kind: str,
     properties: frozenset[str],
     change_scope: frozenset[str],
+    with_row_ordinal: bool,
 ) -> tuple[int, list[tuple[Any, ...]]]:
     """Run the fold on one thread and read DuckDB's peak buffer memory for it.
 
@@ -241,13 +242,20 @@ def measure_fold_peak(
         kind: The record kind.
         properties: The after-image properties.
         change_scope: The properties driving 'u' membership.
+        with_row_ordinal: Passed to the fold builder.
 
     Returns:
         (system_peak_buffer_memory in bytes, the fold's rows).
     """
     with open_emit(emit_dir) as emit:
         sql = build_row_state_events_sql(
-            emit.sidecar, "trunk", kind, properties, change_scope, ordered=True
+            emit.sidecar,
+            "trunk",
+            kind,
+            properties,
+            change_scope,
+            ordered=True,
+            with_row_ordinal=with_row_ordinal,
         )
     conn = duckdb.connect(str(emit_dir / "run.duckdb"), read_only=True)
     try:

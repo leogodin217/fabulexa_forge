@@ -86,7 +86,13 @@ def fold_texts(sidecar: Sidecar, *, ordered: bool) -> dict[str, str]:
     for kind in sidecar.record_kinds():
         properties = kind_properties(sidecar, kind)
         texts[f"row_state_events__{kind}.sql"] = build_row_state_events_sql(
-            sidecar, branch.fork_path, kind, properties, properties, ordered=ordered
+            sidecar,
+            branch.fork_path,
+            kind,
+            properties,
+            properties,
+            ordered=ordered,
+            with_row_ordinal=False,
         )
         texts[f"state_at__{kind}.sql"] = build_state_at_sql(
             sidecar,

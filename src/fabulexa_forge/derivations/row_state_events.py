@@ -1,10 +1,10 @@
 """Row-state-events fold derivation: history → per-record c/u/d event stream.
 
-Canonical relation: one row per (record_id, sim_time) at which the record's
-state changes — a 'c' at created_sim_time for every record, a 'u' at each later
-distinct history sim_time of the selected history-tracked properties, and a 'd' at
-deactivated_at when the record is deactivated. After-image columns reconstruct the
-full row at the event sim_time. Ordered (event_sim_time, event_class, record_id).
+Canonical relation, at records-row grain: per records row, a 'c' at its
+created_sim_time, a 'u' at each later distinct history sim_time of its record's
+selected history-tracked properties, and a 'd' at its deactivated_at when it is
+deactivated. After-image columns reconstruct the full row at the event sim_time.
+Ordered (event_sim_time, event_class, record_id).
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
 and stdlib. Never imports exporters.* or config.
@@ -133,6 +133,64 @@ def fold_row_column_names(
     return list(ROW_STATE_EVENT_COLUMNS) + after_image[1:]
 
 
+#: The spine's per-record row ordinal: 1 for a row whose record_id is unique on
+#: the branch, the full-content row_number() among the rows of a repeated one.
+ROW_ORDINAL_COLUMN = "row_ordinal"
+
+
+def _build_rows_cte(
+    fork_path: str,
+    kind: str,
+    content_columns: list[str],
+    carried_columns: list[str],
+) -> str:
+    """Build the _rows CTE: the fold's spine, one row per records row.
+
+    Two arms (Decision 19): the rows whose record_id is not repeated on the
+    branch (`GROUP BY record_id HAVING count(*) > 1`) take ordinal 1 with no
+    sort; UNION ALL the rows of a repeated record_id, numbered by row_number()
+    over their full content in sidecar column order, ascending, NULLS FIRST.
+    Identical copies tie and are interchangeable. On a conformant emit the
+    second arm reads no row.
+
+    Args:
+        fork_path: The sole branch fork_path.
+        kind: The record kind.
+        content_columns: Every records__<kind> column, sidecar order (the
+            repeated rows' sort key).
+        carried_columns: The records columns the fold reads off a row, in
+            order: record_id, created_sim_time, deactivated_at, then the
+            after-image's current-value sources.
+
+    Returns:
+        SQL for the _rows CTE body: carried_columns, then ROW_ORDINAL_COLUMN.
+    """
+    records_table = f"records__{kind}"
+    fp_lit = _sql_literal(fork_path)
+    carried = ", ".join(f'"{col}"' for col in carried_columns)
+    repeated = (
+        f'SELECT "record_id" FROM "{records_table}"'
+        f' WHERE "fork_path" = {fp_lit}'
+        ' GROUP BY "record_id" HAVING count(*) > 1'
+    )
+    content_order = ", ".join(f'"{col}" ASC NULLS FIRST' for col in content_columns)
+    unique_rows = (
+        f'SELECT {carried}, CAST(1 AS BIGINT) AS "{ROW_ORDINAL_COLUMN}"'
+        f' FROM "{records_table}"'
+        f' WHERE "fork_path" = {fp_lit}'
+        f' AND "record_id" NOT IN ({repeated})'
+    )
+    repeated_rows = (
+        f"SELECT {carried},"
+        f' row_number() OVER (PARTITION BY "record_id" ORDER BY {content_order})'
+        f' AS "{ROW_ORDINAL_COLUMN}"'
+        f' FROM "{records_table}"'
+        f' WHERE "fork_path" = {fp_lit}'
+        f' AND "record_id" IN ({repeated})'
+    )
+    return f"{unique_rows} UNION ALL {repeated_rows}"
+
+
 def _build_fold_cte(
     fork_path: str,
     kind: str,
@@ -143,6 +201,7 @@ def _build_fold_cte(
     The as-of rule's window carry (build_tracked_carry_sql) over the _events
     rows as probes, read at event_sim_time: one sort, however many tracked
     properties; NULL carried as NULL; same-instant ties to the least value.
+    Every copy of a record reads its record's history.
 
     Args:
         fork_path: The sole branch fork_path.
@@ -151,8 +210,8 @@ def _build_fold_cte(
             empty: the CTE is then the event rows alone).
 
     Returns:
-        SQL for the _fold CTE body: record_id, event_sim_time, event_class,
-        then one VARCHAR column "_v<i>" per tracked_props[i].
+        SQL for the _fold CTE body: record_id, row_ordinal, event_sim_time,
+        event_class, then one VARCHAR column "_v<i>" per tracked_props[i].
     """
     return build_tracked_carry_sql(
         fork_path,
@@ -160,7 +219,7 @@ def _build_fold_cte(
         tracked_props,
         "_events",
         "event_sim_time",
-        ("record_id", "event_sim_time", "event_class"),
+        ("record_id", ROW_ORDINAL_COLUMN, "event_sim_time", "event_class"),
     )
 
 
@@ -171,9 +230,10 @@ def _build_events_cte(
 ) -> str:
     """Build the _events CTE: the union of create, update, and delete event times.
 
-    Genesis (c) comes from records__<kind>.created_sim_time for every record.
-    Updates (u) come from the distinct later history sim_times of tracked props.
-    Deletes (d) come from records__<kind>.deactivated_at when non-NULL.
+    Read off the _rows spine, one event set per records row: genesis (c) at the
+    row's created_sim_time; updates (u) at the distinct later history sim_times
+    of its record's tracked props; deletes (d) at its deactivated_at when
+    non-NULL. Each event carries its row's ordinal.
 
     Args:
         fork_path: The sole branch fork_path.
@@ -181,19 +241,19 @@ def _build_events_cte(
         tracked_props: History-tracked property names (may be empty).
 
     Returns:
-        SQL for the _events CTE body.
+        SQL for the _events CTE body: record_id, row_ordinal, event_sim_time,
+        event_class.
     """
-    records_table = f"records__{kind}"
     fp_lit = _sql_literal(fork_path)
     kind_lit = _sql_literal(kind)
+    ordinal = f'"{ROW_ORDINAL_COLUMN}"'
 
-    # c events: genesis on created_sim_time for every record
+    # c events: genesis on created_sim_time for every row
     create_sel = (
-        f'SELECT "record_id",'
+        f'SELECT "record_id", {ordinal},'
         f' "created_sim_time" AS "event_sim_time",'
         f' {EVENT_CLASS_CREATE} AS "event_class"'
-        f' FROM "{records_table}"'
-        f' WHERE "fork_path" = {fp_lit}'
+        f' FROM "_rows"'
     )
 
     parts = [create_sel]
@@ -204,13 +264,12 @@ def _build_events_cte(
             f'"property" = {_sql_literal(p)}' for p in sorted(tracked_props)
         )
         update_sel = (
-            f'SELECT DISTINCT "h"."record_id",'
+            f'SELECT DISTINCT "h"."record_id", "r".{ordinal},'
             f' "h"."sim_time" AS "event_sim_time",'
             f' {EVENT_CLASS_UPDATE} AS "event_class"'
             f' FROM "history" AS "h"'
-            f' JOIN "{records_table}" AS "r"'
+            f' JOIN "_rows" AS "r"'
             f' ON "r"."record_id" = "h"."record_id"'
-            f' AND "r"."fork_path" = {fp_lit}'
             f' WHERE "h"."fork_path" = {fp_lit}'
             f' AND "h"."kind" = {kind_lit}'
             f" AND ({prop_filters})"
@@ -218,19 +277,17 @@ def _build_events_cte(
         )
         parts.append(update_sel)
 
-    # d events: deactivated records (deactivated_at is non-NULL)
+    # d events: deactivated rows (deactivated_at is non-NULL)
     delete_sel = (
-        f'SELECT "record_id",'
+        f'SELECT "record_id", {ordinal},'
         f' "deactivated_at" AS "event_sim_time",'
         f' {EVENT_CLASS_DELETE} AS "event_class"'
-        f' FROM "{records_table}"'
-        f' WHERE "fork_path" = {fp_lit}'
-        f' AND "deactivated_at" IS NOT NULL'
+        f' FROM "_rows"'
+        f' WHERE "deactivated_at" IS NOT NULL'
     )
     parts.append(delete_sel)
 
-    union_sql = " UNION ALL ".join(parts)
-    return union_sql
+    return " UNION ALL ".join(parts)
 
 
 def build_row_state_events_sql(
@@ -241,15 +298,18 @@ def build_row_state_events_sql(
     change_scope: frozenset[str],
     *,
     ordered: bool,
+    with_row_ordinal: bool,
 ) -> str:
     """Build the canonical row-state-events SELECT for one kind.
 
     The two-scope contract (design doc § Per-stream folds and after-images):
     event membership and after-image projection are independently scoped.
-    One event row per (record_id, sim_time) at which the record's state
-    changes: a 'c' at created_sim_time for every record, a 'u' at each later
-    distinct history sim_time of `change_scope`'s history-tracked subset, and
-    a 'd' at deactivated_at when deactivated. The after-image columns are
+    The fold's unit is a records row, not a record_id (Decision 19). Each
+    records row of the kind on `fork_path` yields one 'c' at its
+    created_sim_time, one 'u' at each distinct later change instant of its
+    record's `change_scope` history-tracked subset, and one 'd' at its
+    deactivated_at when non-NULL. A record with n rows yields n·(1 + U + D)
+    events under every `properties`. The after-image columns are
     `properties` resolved by resolve_stream_columns — the projection scope
     never widens or narrows the event set, and the change scope never adds a
     column to the SELECT.
@@ -258,8 +318,8 @@ def build_row_state_events_sql(
     each selected history-tracked property as the value of its latest history
     row at or before that time (inclusive sim_time <= event_sim_time; codec
     VARCHAR; NULL when none is at or before), each selected current-value
-    property as the record's current records__<kind> value cast to codec
-    VARCHAR (temporally constant). Every tracked after-image column comes from
+    property as the event's own records row's value cast to codec VARCHAR
+    (temporally constant). Every tracked after-image column comes from
     one window pass: the kind's history rows for the selected tracked
     properties are interleaved with the event rows per record_id, ordered by
     time with a history row sorting before an event row at the same instant
@@ -290,6 +350,15 @@ def build_row_state_events_sql(
     Values are raw — wallclock rendering and the global seq are the engine's
     representation.
 
+    Rows are told apart by a per-record row ordinal computed only where a
+    record_id repeats: a row whose record_id is unique on the branch takes
+    ordinal 1 with no sort; the rows of a repeated record_id are numbered by
+    row_number() over their full content in sidecar column order, ascending,
+    NULLS FIRST. Identical copies tie and are interchangeable. The
+    current-value join matches (record_id, ordinal); no join fans an event out
+    over a record's other rows. On a conformant emit the output is
+    byte-identical to the fold before this change.
+
     See § After-image reconstruction, § Op classification, § Event generation per
     record, § Ordering and `seq`.
 
@@ -309,11 +378,17 @@ def build_row_state_events_sql(
             False returns the same statement without its trailing `ORDER BY`,
             for a caller that states the order at its own outermost `SELECT`.
             Required: every caller states it.
+        with_row_ordinal: True appends one last column, `row_ordinal` (BIGINT;
+            1 on every row of a conformant emit), for a caller that pairs a
+            record's consecutive events per copy (source's event log). False
+            leaves the columns fold_row_column_names names. Required: every
+            caller states it.
 
     Returns:
         A complete SELECT producing fold_row_column_names' columns
         (ROW_STATE_EVENT_COLUMNS, presentation_id when present, the selected
-        properties' fold columns); under `ordered`, ordered by
+        properties' fold columns), plus `row_ordinal` last under
+        `with_row_ordinal`; under `ordered`, ordered by
         (event_sim_time, event_class, record_id).
 
     Raises:
@@ -331,8 +406,39 @@ def build_row_state_events_sql(
     after_image_tracked_props, _ = partition_properties(sidecar, kind, properties)
     has_pid = has_presentation_id(sidecar, kind)
 
-    fp_lit = _sql_literal(fork_path)
+    # The window pass carries each after-image history-tracked property (properties
+    # ∩ the full tracked set — independent of change_scope's tracked subset, which
+    # drives event membership only) as "_fold"."_v<i>", keyed by prop below.
+    tracked_value_exprs = {
+        prop: f'"_fold"."_v{index}"'
+        for index, prop in enumerate(after_image_tracked_props)
+    }
 
+    # After-image columns in resolve_stream_columns order: presentation_id, then
+    # each selected property's fold columns in sidecar order (fold_property_exprs:
+    # the any-kind pair included), the current-value ones read off the event's own
+    # row "_rec". Every after-image column is NULL on a 'd' row.
+    after_image_exprs: list[tuple[str, str]] = []
+    rec_columns: list[str] = []
+    if has_pid:
+        after_image_exprs.append(
+            ('CAST("_rec"."presentation_id" AS VARCHAR)', "presentation_id")
+        )
+        rec_columns.append("presentation_id")
+    for col in selected_property_columns(cols, properties):
+        tracked_value_expr = tracked_value_exprs.get(col.name[len(PROP_PREFIX) :])
+        after_image_exprs.extend(fold_property_exprs(col, tracked_value_expr))
+        if tracked_value_expr is None:
+            rec_columns.append(col.name)
+            if col.references_kind_column is not None:
+                rec_columns.append(col.references_kind_column)
+
+    rows_cte_sql = _build_rows_cte(
+        fork_path,
+        kind,
+        [col.name for col in cols],
+        ["record_id", "created_sim_time", "deactivated_at", *rec_columns],
+    )
     events_cte_sql = _build_events_cte(fork_path, kind, change_tracked_props)
     fold_cte_sql = _build_fold_cte(fork_path, kind, after_image_tracked_props)
 
@@ -349,49 +455,29 @@ def build_row_state_events_sql(
             ' END AS "op"'
         ),
     ]
-
-    # The window pass carries each after-image history-tracked property (properties
-    # ∩ the full tracked set — independent of change_scope's tracked subset, which
-    # drives event membership only) as "_fold"."_v<i>", keyed by prop below.
-    tracked_value_exprs = {
-        prop: f'"_fold"."_v{index}"'
-        for index, prop in enumerate(after_image_tracked_props)
-    }
-
-    # After-image columns in resolve_stream_columns order: presentation_id, then
-    # each selected property's fold columns in sidecar order (fold_property_exprs:
-    # the any-kind pair included). Every after-image column is NULL on a 'd' row.
-    after_image_exprs: list[tuple[str, str]] = []
-    if has_pid:
-        after_image_exprs.append(
-            ('CAST("_rec"."presentation_id" AS VARCHAR)', "presentation_id")
-        )
-    for col in selected_property_columns(cols, properties):
-        tracked_value_expr = tracked_value_exprs.get(col.name[len(PROP_PREFIX) :])
-        after_image_exprs.extend(fold_property_exprs(col, tracked_value_expr))
     select_parts.extend(
         f'CASE WHEN "_fold"."event_class" = {EVENT_CLASS_DELETE}'
         f' THEN NULL ELSE {expr} END AS "{name}"'
         for expr, name in after_image_exprs
     )
+    if with_row_ordinal:
+        select_parts.append(f'"_fold"."{ROW_ORDINAL_COLUMN}"')
 
     select_sql = ", ".join(select_parts)
 
-    # We need a JOIN to records__<kind> for presentation_id and current-value props
-    current_props_in_selection = properties - tracked_value_exprs.keys()
-    need_rec_join = has_pid or bool(current_props_in_selection)
-
-    if need_rec_join:
+    # The event's own records row, for presentation_id and current-value props
+    if rec_columns:
         join_clause = (
-            f' LEFT JOIN "{table_name}" AS "_rec"'
-            f' ON "_rec"."record_id" = "_fold"."record_id"'
-            f' AND "_rec"."fork_path" = {fp_lit}'
+            ' LEFT JOIN "_rows" AS "_rec"'
+            ' ON "_rec"."record_id" = "_fold"."record_id"'
+            f' AND "_rec"."{ROW_ORDINAL_COLUMN}" = "_fold"."{ROW_ORDINAL_COLUMN}"'
         )
     else:
         join_clause = ""
 
     statement = (
-        f'WITH "_events" AS ({events_cte_sql}), "_fold" AS ({fold_cte_sql})'
+        f'WITH "_rows" AS ({rows_cte_sql}), "_events" AS ({events_cte_sql}),'
+        f' "_fold" AS ({fold_cte_sql})'
         f" SELECT {select_sql}"
         f' FROM "_fold"'
         f"{join_clause}"

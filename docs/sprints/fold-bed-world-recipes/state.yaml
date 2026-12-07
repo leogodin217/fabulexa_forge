@@ -2,7 +2,7 @@ sprint: fold-bed-world-recipes
 parent_branch: base-format-15
 baseline_sha: eaf10c303b910d60e05cfa785b5dc65fe2fec24c
 started: 2026-12-06
-current_phase: 2
+current_phase: 3
 capabilities:
   - derivations: [row-state-events fold at row grain with the repeated-rows ordinal (Decision 19), with_row_ordinal (Decision 27)]
   - source: [event log diffs each copy against itself, ordinal-ordered id (Decision 27)]
@@ -25,7 +25,7 @@ phases:
     demo: "docs/sprints/fold-bed-world-recipes/demos/phase_1_identity_baseline.py"
     gate: "uv run pytest tests/derivations -q  # ~1 min; no shared surface, no full check"
   2:
-    status: pending
+    status: complete
     name: "The fold at row grain and the per-copy event log"
     demo: "docs/sprints/fold-bed-world-recipes/demos/phase_2_fold_row_grain.py"
     areas: "uv run pytest tests/derivations tests/exporters/streaming tests/exporters/source tests/playback tests/test_cli_stream.py -q  # ~3 min"

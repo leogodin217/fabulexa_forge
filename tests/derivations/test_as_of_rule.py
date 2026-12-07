@@ -197,7 +197,7 @@ def read_all(emit_dir: Path) -> Readings:
             "version_start",
         )
         events = build_row_state_events_sql(
-            sidecar, _FORK, _KIND, _PROPS, _PROPS, ordered=True
+            sidecar, _FORK, _KIND, _PROPS, _PROPS, ordered=True, with_row_ordinal=False
         )
         after_images = _ab_by_time(
             emit,
