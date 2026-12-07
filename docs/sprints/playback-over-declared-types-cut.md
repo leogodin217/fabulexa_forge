@@ -94,7 +94,7 @@ sprint.
 | The stream goldens (`tests/exporters/streaming/test_golden_output.py`) and `test_duplicated_record_events.py` unchanged | 1 (if the stream head adopts `copy_rank`), 2 | Claim 21: the stream head's output is byte-identical |
 | A measurement kit self-test with its mutants killed on a synthetic duplicated emit, before each one real run through `~/.claude/handoffs/control2/gate --exclusive` at the default thread cap and the 3 GiB limit, THP recorded beside each figure | 1 (phases 1 and 6), 3 (the real-emit kit) | RULES § Evidence; the 4 GiB rule on the stream head's copy sort and on the bounded read, ahead of the real-emit check |
 | No `"playback":` key in `tests/port_ledger.yaml` at S1's end; no `team` / `tags` collection name under `tests/playback`; no positional atom selection under `tests` at S2's end (keyword-only makes it a `TypeError`) | 1, 2 | Claims 14 and 22; the forward constraint on positional selections |
-| No import of `fabulexa_forge.exporters.notices` anywhere at S2's end (search); `fabulexa_forge.playback` imports no `exporters` module (the layer test) | 2 | Decision 11 |
+| No import of `fabulexa_forge.exporters.notices` anywhere at S2's end (search); tier 1 (every `fabulexa_forge.playback` module but `__init__`, `shaped`, `stream`, `stream_render`, which cross deliberately) imports no `exporters` module (the layer test, `test_playback_package_imports_no_exporters_or_config`) | 2 | Decision 11 |
 | Conformance C1–C20 asserted on every playback test emit (an `assert_conformant` sweep over every emit builder `tests/playback` uses) | 3 | Claim 22 |
 | Each claim above mapped to a test, or listed as a gap, in the sprint's delivery check | all | The sprint built what it claims |
 

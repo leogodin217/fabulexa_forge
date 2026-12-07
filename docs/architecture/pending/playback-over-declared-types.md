@@ -100,8 +100,10 @@ cannot report a notice at all.
 - `snapshot` ignores the instance axis. `record_ids={o01}` returns o01, o03 and o02, while
   the event tail holds o01 only. `owner_record_ids` is ignored too. Loom already passes
   both from its plans and silently gets every record.
-- Tier 1 composes `membership__<owner>__<property>` itself, where every other surface uses
-  the reader's locator.
+- Tier 1's selection resolver composes `membership__<owner>__<property>` itself, where
+  every other surface (the membership folds tier 1 reads included) uses the reader's
+  locator. The two disagree when an owner or property contains `__`: `courier__capacity` /
+  `holders` composes the name of courier's `capacity__holders` table.
 - Shaped `state(T)` over a source shape runs no elected-key check. On a conflicting copy
   with `keys: {customer: record_index}`, `window()` gives `elected-key-duplicate` and
   `state()` gives nothing over the same data. The state compile's own docstring says the
@@ -219,12 +221,15 @@ The truncated tape needs no redesign, so no split is needed (control's ruling
     and gains the required `ordered` keyword every other fold has. Playback is its only
     consumer.
   - A copy rank beside the row-state-events fold's spine (decision 24): one `BIGINT` per
-    records row of a repeated `record_id`, numbered as the spine numbers rows. Only tier 1
-    reads it, and only when a kind repeats a `record_id`. It is a derivations change, so
-    the phase that lands it gates on the full check.
+    records row of a repeated `record_id`, numbered as the spine numbers rows. Tier 1 and
+    the stream head's live query read it, only when a kind repeats a `record_id` (sprint
+    1 landed it, `build_copy_rank_sql` and the joined fold
+    `build_copy_ranked_row_state_events_sql`). The joined fold's `record_identity` is both
+    carried and ranked, so the rank orders copies as the published tail would; the
+    identity domain is the one constant `RECORD_IDENTITY_COLUMNS`.
 - **The notice channel.**
-  - The module moves whole from under `exporters` to a mode-neutral module beside `errors`
-    and `anchor`. It imports nothing from any mode, and tier 1 may import no mode code.
+  - The module moves whole from `fabulexa_forge/exporters/notices.py` to the mode-neutral
+    `fabulexa_forge/notices.py`, beside `errors` and `anchor`. It imports nothing from any mode, and tier 1 may import no mode code.
   - Its names and behaviour are unchanged. Nothing outside forge imports it.
   - `fabulexa_forge.playback` re-exports `Notice` and `NoticeSink`.
 - **The stream head and render.** They change only in their calls: they pass the new fold
@@ -859,8 +864,9 @@ def open_playback(
             an unknown property or field, a duplicate property or field, a
             slice_only property, an empty record_ids / owner_record_ids, an
             identity rule (empty, duplicate, outside the domain, no record_id,
-            presentation_id on a non-minting kind), a property naming an
-            identity surface.
+            presentation_id on a non-minting kind, a surface records__<kind>
+            does not declare), a property naming an identity surface the kind
+            has no prop__ column for.
         ExportError: The single-branch guard trips (passed through).
     """
 
@@ -1146,14 +1152,20 @@ own spine does, so it lives in the derivations layer beside that spine, not in t
 which may not reach the spine's private builder. The cut makes it a helper,
 `build_copy_rank_sql(sidecar, fork_path, kind, properties, record_identity)`, rather than a
 keyword on the fold (`docs/sprints/playback-over-declared-types-cut.md`, cut decision 3).
-The probe prototyped it with that builder.
+The probe prototyped it with that builder. Sprint 1 added the joined form,
+`build_copy_ranked_row_state_events_sql(sidecar, fork_path, kind, properties,
+change_scope, record_identity)`: the fold (`with_row_ordinal=True`, `row_ordinal` dropped)
+joined to the rank, which tier 1 and the stream head read; tier 1's projection drops
+`copy_rank`.
 
 ### The notice channel
 
 The notice module moves whole and unchanged (`Notice`, `NoticeSink`, `render_notice_stderr`,
 `record_notice`, `column_absent_notice`, `BundleTableSites`, the notice code and the
 result-phrasing constants) to a mode-neutral module at the package's top level. Every
-importer follows it; nothing re-exports it from the old path. No repository outside forge
+importer follows it; nothing re-exports it from the old path. The module is
+`fabulexa_forge/notices.py`; its tests move from `tests/exporters/test_notices.py` to
+`tests/test_notices.py`. No repository outside forge
 imports it (checked: loom, workshop, complex_queries, teach, tales). `fabulexa_forge.playback`
 re-exports `Notice` and `NoticeSink`, so a library caller can type its sink from the one
 import surface.
@@ -1181,7 +1193,7 @@ keyword-only dataclasses.
 | `IdentityShape` | `identity` non-empty and duplicate-free | `"record atom {kind!r}: identity must be non-empty and duplicate-free"` |
 | `IdentityDomain` | each surface in `record_id`, `presentation_id`, `record_index`, `origin`, `origin_number` | `"record atom {kind!r}: {surface!r} is not a tier-1 identity surface"` |
 | `IdentitySpine` | `record_id` is a member | `"record atom {kind!r}: identity must contain record_id — it is the event key"` |
-| `IdentityAvailable` | `presentation_id` only on a minting kind | `"record atom {kind!r}: the kind mints no presentation_id"` |
+| `IdentityAvailable` | each named surface is available: `presentation_id` only on a minting kind; `record_index` / `origin` / `origin_number` only where `records__<kind>` declares them (every format-15 table does; a hand-edited bundle may not). `identity=None` publishes the available ones | `"record atom {kind!r}: the kind mints no presentation_id"`; otherwise `"record atom {kind!r}: records__{kind} declares no {surface!r}"` |
 | `PropertiesDisjointFromIdentity` | a named property equal to an identity surface name (`record_id`, `presentation_id`, `record_index`, `origin`, `origin_number`) is refused **only when the kind has no `prop__<name>` column**; where it has one, the entry selects that property. **Marked bundle:** the absent `prop__<name>` gives the notice instead (decision 22) | `"record atom {kind!r}: {prop!r} is an identity surface — declare it in identity, not properties"` |
 | `column-absent-from-corrupted-bundle` (notice, marked bundle only) | replaces `PropertiesResolvable` / `MembershipFieldsResolvable` / `PropertiesDisjointFromIdentity` for absent names (a reference field with either column missing is absent) | `table '{table}': column '{name}' is named by {site} but is absent from this corrupted bundle (base.json carries forge_corruption: a corrupt run dropped or renamed it, or the config misspells it); omitted from the output` |
 
@@ -1345,8 +1357,8 @@ Ask-time rules (unchanged): `AskBoundsValid` (negative bound, `start > end`, neg
     - Options considered: let tier 1 import `exporters.notices` as an exception to its
       layer rule. It lost: an exception erodes the rule for a module that is misplaced,
       not special.
-    - Cost: a mechanical import move across about forty files (21 under `src/`, every
-      mode among them). It touches every mode, so the phase that lands it gates on the full
+    - Cost: a mechanical import move across 41 files (21 under `src/`, every mode among
+      them, and 20 under `tests/`, `tests/_support/notices.py` among them). It touches every mode, so the phase that lands it gates on the full
       check, as a shared-surface change; so does the phase that adds the fold keywords.
     - Loom duck-types notices, so the move cannot break it, and no repository outside
       forge imports the module.
@@ -1525,9 +1537,13 @@ Decisions 24–26 were taken in the probe pass.
         not the key width. It was not measured, because `copy_rank` is exact and cheaper.
       - The fold's `row_ordinal`. It lost on decision 3's teaching grounds, which still
         decide alone now that the costs are equal.
-    - The stream head's repeat tail has the same shape over its projected after-image. It
-      is outside this doc. At full projection on a duplicated bundle it is unmeasured
-      (Doc 6 measured `[name]` and `[]` projections only); it is listed for control.
+    - The stream head's repeat tail has the same shape over its projected after-image.
+      Sprint 1 measured it at full projection on the duplicated security-logs bundle
+      (4.30 GiB live, 4.64 GiB seek) and moved the live query onto `copy_rank` (2.92 /
+      2.98 GiB, output byte-identical). Its seek snapshot keeps the after-image tail:
+      state-at has no row ordinal to join the rank on, and the snapshot sorts one row per
+      live record (121 `host` rows at `slice_at/2`), not per event (sprint 2's decision
+      4).
     - What would change the call: a fold whose copies can differ in a tracked column at
       one instant, which the shared-`history` rule forbids.
 25. **`record_state` publishes identity in contract column order, so `presentation_id`
