@@ -1,0 +1,127 @@
+sprint: fold-bed-world-recipes
+parent_branch: base-format-15
+baseline_sha: eaf10c303b910d60e05cfa785b5dc65fe2fec24c
+started: 2026-12-06
+current_phase: 1
+capabilities:
+  - derivations: [row-state-events fold at row grain with the repeated-rows ordinal (Decision 19), with_row_ordinal (Decision 27)]
+  - source: [event log diffs each copy against itself, ordinal-ordered id (Decision 27)]
+  - corrupters: [reference refusal of the four value-operation gates (spec decision 9)]
+  - recipes: [bed world extensions (Decision 21), the 27 corrupt recipes as lessons (Decision 22)]
+  - skill: [corrupt-config rewritten]
+  - real-emit kit: [control's kit for Decision 24 items 1-12, self-tested]
+gates:
+  # Tiered (RULES v2 § Gates). Each phase runs its area suites (phases.<N>.areas or .gate,
+  # shuffled; never -p no:randomly). Phases 2 and 3 change shared surfaces (the fold and
+  # source's event log; the bed world) and then take the full check below. The sprint end
+  # runs the full check once more on the final committed tree: the port-ledger check
+  # (ledger 168) and the acceptance gate. No CI on sprint branches.
+  tests:
+    - "~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: pending
+    name: "The identity baseline"
+    demo: "docs/sprints/fold-bed-world-recipes/demos/phase_1_identity_baseline.py"
+    gate: "uv run pytest tests/derivations -q  # ~1 min; no shared surface, no full check"
+  2:
+    status: pending
+    name: "The fold at row grain and the per-copy event log"
+    demo: "docs/sprints/fold-bed-world-recipes/demos/phase_2_fold_row_grain.py"
+    areas: "uv run pytest tests/derivations tests/exporters/streaming tests/exporters/source tests/playback tests/test_cli_stream.py -q  # ~3 min"
+    gate: "~/.claude/handoffs/control2/gate make check  # ~20 min; shared surface: the fold, source's event log"
+    real_emit: "after the gate: ~/.claude/handoffs/corrupters/real-emit/selftest_fold.sh (SELFTEST OK, 3 mutants killed), then fold_measure.sh once per run of spec decision 6 (5 runs), each through ~/.claude/handoffs/control2/gate --exclusive, THP recorded"
+    steps:
+      - kind: source
+        summary: "Decision 19's row-grain fold with the repeated-rows ordinal and the required with_row_ordinal keyword; source's records arm (with_row_ordinal=True, LAG by (record_id, row_ordinal), ordinal in _order_fields); streaming engine and playback pass False; every test call site and the bounded-stream-engine demo pass False; fold-text goldens regenerated (named); the kit's lib.sh, fold_measure.sh, selftest_fold.sh; the demo"
+      - kind: author
+        summary: "claims 37 (with_row_ordinal False/True against phase 1's goldens), 38, 39, 55, 59 (window cardinality 0/2, every-row mutant killed once)"
+        files:
+          - "tests/derivations/test_fold_identity.py"
+          - "tests/derivations/test_fold_row_grain.py"
+          - "tests/exporters/source/test_event_log_copies.py"
+          - "tests/exporters/streaming/test_duplicated_record_events.py"
+  3:
+    status: pending
+    name: "The bed world's extensions"
+    demo: "docs/sprints/fold-bed-world-recipes/demos/phase_3_bed_world.py"
+    areas: "uv run pytest tests/recipes tests/corrupters/test_golden_output.py tests/corrupters/test_agreement.py tests/corrupters/test_corruption_mark.py tests/corrupters/test_declared_impact.py tests/corrupters/test_engine.py tests/corrupters/test_engine_written_targets.py tests/corrupters/test_selection.py tests/corrupters/test_validate_config.py tests/corrupters/operations/test_distort_intervals.py tests/derivations/test_fold_sql_golden.py tests/exporters/base/test_corrupted_bundle.py tests/exporters/dimensional/test_windowed_compile.py tests/exporters/source/test_windowed_event_log.py tests/exporters/streaming/test_bounded_engine.py tests/exporters/streaming/test_init.py tests/exporters/streaming/test_streams_with_events.py tests/incremental/test_corrupted_drip.py tests/incremental/test_date_dimension.py tests/incremental/test_horizon_acceptance.py tests/integration/test_corrupt_base.py tests/playback/test_shaped_date_dimension.py tests/playback/test_stream_seek.py tests/test_cli_corrupted_bundle.py tests/exporters/source/test_corrupted_bundle.py tests/exporters/streaming/test_corrupted_bundle.py tests/exporters/dimensional/test_corrupted_bundle.py -q  # ~10 min (probe A 9.7)"
+    gate: "~/.claude/handoffs/control2/gate make check  # ~20 min; shared surface: the bed world (spec decision 7)"
+  4:
+    status: pending
+    name: "The 27 recipes, the refusal and the skill"
+    demo: "docs/sprints/fold-bed-world-recipes/demos/phase_4_recipes.py"
+    gate: "uv run pytest tests/corrupters tests/recipes tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/test_retired_format13_names.py -q  # ~11 min; no shared surface"
+    steps:
+      - kind: source
+        summary: "corrupters/validate.py: _unmatched_entry_error and its four callers (spec decision 9); the demo"
+      - kind: author
+        summary: "the 27 recipes from ~/.claude/handoffs/corrupters/s5-probe/recipes/, each config.yaml with its four-part lesson header and each expect.yaml per the spec's lessons table (exact counts and union; contains_defects naming the lesson's records)"
+        files:
+          - "examples/recipes/corrupt/category-null-cells/config.yaml"
+          - "examples/recipes/corrupt/category-null-cells/expect.yaml"
+          - "examples/recipes/corrupt/clock-skew-and-collisions/config.yaml"
+          - "examples/recipes/corrupt/clock-skew-and-collisions/expect.yaml"
+          - "examples/recipes/corrupt/drift-and-duplicates/config.yaml"
+          - "examples/recipes/corrupt/drift-and-duplicates/expect.yaml"
+          - "examples/recipes/corrupt/duplicate-rows-near-duplicate/config.yaml"
+          - "examples/recipes/corrupt/duplicate-rows-near-duplicate/expect.yaml"
+          - "examples/recipes/corrupt/entity-scoped-placement/config.yaml"
+          - "examples/recipes/corrupt/entity-scoped-placement/expect.yaml"
+          - "examples/recipes/corrupt/event-outage-window/config.yaml"
+          - "examples/recipes/corrupt/event-outage-window/expect.yaml"
+          - "examples/recipes/corrupt/frozen-status-series/config.yaml"
+          - "examples/recipes/corrupt/frozen-status-series/expect.yaml"
+          - "examples/recipes/corrupt/half-null-pair/config.yaml"
+          - "examples/recipes/corrupt/half-null-pair/expect.yaml"
+          - "examples/recipes/corrupt/hard-deleted-parents/config.yaml"
+          - "examples/recipes/corrupt/hard-deleted-parents/expect.yaml"
+          - "examples/recipes/corrupt/interval-overlap-and-gap/config.yaml"
+          - "examples/recipes/corrupt/interval-overlap-and-gap/expect.yaml"
+          - "examples/recipes/corrupt/inverted-intervals/config.yaml"
+          - "examples/recipes/corrupt/inverted-intervals/expect.yaml"
+          - "examples/recipes/corrupt/mispoint-reference/config.yaml"
+          - "examples/recipes/corrupt/mispoint-reference/expect.yaml"
+          - "examples/recipes/corrupt/mnar-correlated-nulls/config.yaml"
+          - "examples/recipes/corrupt/mnar-correlated-nulls/expect.yaml"
+          - "examples/recipes/corrupt/mutate-history-value/config.yaml"
+          - "examples/recipes/corrupt/mutate-history-value/expect.yaml"
+          - "examples/recipes/corrupt/mutate-numeric-scale/config.yaml"
+          - "examples/recipes/corrupt/mutate-numeric-scale/expect.yaml"
+          - "examples/recipes/corrupt/mutate-out-of-domain/config.yaml"
+          - "examples/recipes/corrupt/mutate-out-of-domain/expect.yaml"
+          - "examples/recipes/corrupt/mutate-resample/config.yaml"
+          - "examples/recipes/corrupt/mutate-resample/expect.yaml"
+          - "examples/recipes/corrupt/mutate-sentinel-and-case/config.yaml"
+          - "examples/recipes/corrupt/mutate-sentinel-and-case/expect.yaml"
+          - "examples/recipes/corrupt/mutate-string-dirt/config.yaml"
+          - "examples/recipes/corrupt/mutate-string-dirt/expect.yaml"
+          - "examples/recipes/corrupt/mutate-typo-mnar-placement/config.yaml"
+          - "examples/recipes/corrupt/mutate-typo-mnar-placement/expect.yaml"
+          - "examples/recipes/corrupt/null-and-dangle/config.yaml"
+          - "examples/recipes/corrupt/null-and-dangle/expect.yaml"
+          - "examples/recipes/corrupt/phantom-ghost-records/config.yaml"
+          - "examples/recipes/corrupt/phantom-ghost-records/expect.yaml"
+          - "examples/recipes/corrupt/point-in-time-dangle/config.yaml"
+          - "examples/recipes/corrupt/point-in-time-dangle/expect.yaml"
+          - "examples/recipes/corrupt/schema-drift-retype-and-drop/config.yaml"
+          - "examples/recipes/corrupt/schema-drift-retype-and-drop/expect.yaml"
+          - "examples/recipes/corrupt/shift-sim-time-swap/config.yaml"
+          - "examples/recipes/corrupt/shift-sim-time-swap/expect.yaml"
+          - "examples/recipes/corrupt/split-brain-duplicates/config.yaml"
+          - "examples/recipes/corrupt/split-brain-duplicates/expect.yaml"
+          - "examples/recipes/corrupt/target-glob-and-record-kind/config.yaml"
+          - "examples/recipes/corrupt/target-glob-and-record-kind/expect.yaml"
+      - kind: author
+        summary: "test_corrupt_recipes.py on recipe_emit_dir with the export gate; the 16 ledgered recipe tests --runxfail then removed (184 -> 168); reference refusal tests; examples/ in the retired-names scan; SKILL.md per spec decision 12"
+        files:
+          - "tests/recipes/test_corrupt_recipes.py"
+          - "tests/corrupters/test_validate_config.py"
+          - "tests/test_retired_format13_names.py"
+          - "tests/port_ledger.yaml"
+          - ".claude/skills/corrupt-config/SKILL.md"
+  5:
+    status: pending
+    name: "The real-emit kit"
+    demo: "docs/sprints/fold-bed-world-recipes/demos/phase_5_kit.py"
+    gate: "~/.claude/handoffs/control2/gate --exclusive timeout 3600 ~/.claude/handoffs/corrupters/real-emit/selftest.sh  # ~15 min, mostly gate waits; reason for the 3600 s bound in the status file first; then check_configs.py on both real sidecars (no rows read)"

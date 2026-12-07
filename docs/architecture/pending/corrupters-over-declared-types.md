@@ -1309,8 +1309,9 @@ these amounts:
 |---|---|
 | every base recipe whose output includes `records__team` (the base recipes output the records tables only, never `history` or a membership table) | one more column, `prop__headcount`, after `prop__team_type`: 6 for `t001` and 3 for `t002` at the bed world's slice; `base-slice-at` carries the value as of its own slice |
 | the recipe world's fold-text goldens `row_state_events__team.sql` and `state_at__team.sql` | the new tracked property appears in the text |
-| two tests that build on the bed world and read `membership__team__capacity__holders`: source's windowed event-log test and the stream engine's bounded-read tests | `t002`'s hold contributes two join and leave pairs instead of one |
-| every other recipe and test: no recipe outputs `history` or the team holders, no source recipe has a `team` table, and every team stream, SCD-2 table and event log names only `status` or `shift` in its change scope | none |
+| the 42 `bed-*` corrupter goldens | regenerated: every `run.jsonl` carries the new column, the three `history` rows and the split hold; a draw over a population they changed moves its defects (a fixture cause, classified case by case) |
+| `bed-distort-overlap`, and the bed-world `overlap` case of claims 17 and 56's tests | `overlap` now finds `t002`'s pair: one `overlapping_interval` (hold 0's leave stretched to 2·DAY + 21 h, `none`), where it found none |
+| every other recipe and test: no recipe outputs `history` or the team holders, no source recipe has a `team` table, and every team stream, SCD-2 table and event log names only `status` or `shift` in its change scope. Source's windowed event-log test and the stream engine's bounded-read tests read the team holders but derive their expectations from the emit, and pass unchanged (sprint 5's probe: the extension changed 52 tests, all in this table) | none |
 
 A recipe outside this table whose output changes is a defect in the extension, reported
 rather than re-expected.
@@ -1356,8 +1357,8 @@ is reported as an oracle defect or a doc error, never silently re-expected.
 | `hard-deleted-parents` | `delete_rows` of `doctor` `d001`; `delete_rows` of the pinned `p001` | format 15's checks: a referenced record's deletion fails reference resolution (C17); a member's deletion fails its memberships (C10) and orphans its history (C6); a pinned id may lack a row, so C9 stays silent | C6, C10, C17 |
 | `null-and-dangle` | `null_cells` on `records__patient.prop__name`; `dangle_reference` on `membership__engine__queue__waiters.member__subject__id` | a missing name breaks nothing; a dangling waiter fails membership integrity | C10, `none` |
 | `half-null-pair` | `null_cells` on `membership__bed__capacity__holders.member__subject__id` | a half-present member pair | C7 |
-| `mispoint-reference` | `mispoint_reference` on `membership__engine__queue__waiters.member__subject__id` where `join_index: "1"` (p002's open wait now names p001) | a waiter pointing at the wrong patient, invisible to `validate`. Without the `where`, rate 1.0 also rewrites `join_index` 0 to name p002 before p002 exists, which is `point-in-time-dangle`'s lesson | `none` |
-| `point-in-time-dangle` | the same, `constraint: created_after_reference` (`p001`'s waits from 1·DAY, donor `p002` created at 2·DAY) | a reference that resolves now but did not exist when it was written | `none` |
+| `mispoint-reference` | `mispoint_reference` on `membership__engine__queue__waiters.member__subject__id` where `join_index: "1"` (p002's open wait now names p001) | a waiter pointing at the wrong patient, invisible to `validate`. Without the `where`, rate 1.0 also rewrites `join_index` 0 to name p002 before p002 exists; the manifest declares that `mispointed_reference` too. Only `constraint: created_after_reference` gives the point-in-time class, which is `point-in-time-dangle`'s lesson | `none` |
+| `point-in-time-dangle` | the same operation without the `where`, `constraint: created_after_reference` (`p001`'s wait from 1·DAY, donor `p002` created at 2·DAY; with the `where` the constraint selects nothing and the run declares no defect) | a reference that resolves now but did not exist when it was written | `none` |
 | `target-glob-and-record-kind` | `dangle_reference`, `record_kind: bed`, columns `prop__capacity__queue` and `member__subject__id`; `null_cells`, `glob: "*__capacity__holders"`, `elem__claim` | `record_kind` pools a kind's records and collections; an engine-written reference is a target (C17, and C6 because it is tracked); a glob reaches the same engine-written collection on every type that has one | C6, C10, C17, `none` |
 | `interval-overlap-and-gap` | `distort_intervals` `overlap` on `membership__team__capacity__holders` where `record_id: t002, join_index: "0"`, then `gap` where `record_id: t002, join_index: "1"` (a `where` value is a YAML string; an integer is a parse error). By construction both holds then end at 2·DAY + 21 h, which the recipe's comment says | a nurse double-booked across her break (the first hold now runs past the second's start); a coverage gap where the second hold ends early; neither is visible to `validate`. Each mode has its own row: a `gap` on the first hold would shrink it back and erase the overlap | `none` |
 | `inverted-intervals` | `distort_intervals` `left_before_join` on `membership__bed__capacity__holders` | a stay that ends before it begins | C10 |
@@ -1375,6 +1376,15 @@ today's code where it runs and by hand where it does not (`overlap`), and ran
 reader of the bed world can see. The bed world declares no `required`, `min` or `max`
 and deletes no owner of a membership row in a recipe, so no recipe teaches R6, R7 or R8;
 the contract-rule checker's own tests (Decision 6) cover them on synthetic emits.
+
+Sprint 5's probe pinned what the lines leave open: `mutate-string-dirt` declares 3
+defects, `mutate-out-of-domain` 4, `mutate-numeric-scale` 2 (`rate: 1.0` reaches both
+rows of each table), and `shift-sim-time-swap` 2 `reordered_event` defects (one per moved
+row, each C6). `mutate-resample` (seed 11, `rate: 1.0`, 7 defects) declares C6 on the
+four series' anchors (p001 at 3·DAY; p002, t001 and t002 at 2·DAY), `contract-only` on
+p001 at 1·DAY and 2·DAY (both drew `discharged`, an R2 repeat) and `none` on t001 at
+1·DAY. Its pool is `history.value` across kinds, so the seed is pinned: another can give
+a patient a team status, which no check reads.
 
 - `hard-deleted-parents` loses its premise (C9 on a deleted pin, C10 through an author
   collection). It now teaches the three checks a hard delete trips in format 15, and why
