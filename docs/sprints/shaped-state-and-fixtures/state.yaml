@@ -2,7 +2,7 @@ sprint: shaped-state-and-fixtures
 parent_branch: base-format-15
 baseline_sha: 42ba796b915413904ddd45c89082e8080112c041
 started: 2026-12-07
-current_phase: 2
+current_phase: 3
 capabilities:
   - source: [build_source_horizon_specs, the one horizon compile; the windowed compile its caller with SQL unchanged]
   - playback: [shaped state(T) over a source shape on the horizon compile, materialized log wrap and the elected-key check]
@@ -42,7 +42,7 @@ phases:
         files:
           - "tests/playback/test_shaped_state.py"
   2:
-    status: pending
+    status: complete
     name: "Shaped state measured on security-logs and nhs"
     demo: "docs/sprints/shaped-state-and-fixtures/demos/phase_2_state_real_emit.py"
     gate: "~/.claude/handoffs/playback/real-emit/selftest.sh phase-2 part (mutants a, b killed; a few min) -> s3-sl-state-half, s3-sl-state-slice, s3-nhs-state-half, s3-nhs-state-slice once each via ~/.claude/handoffs/playback/measure/run.sh --forge <this worktree> --wall-bound 60 --results ~/.claude/handoffs/playback/real-emit/results.tsv (gate --exclusive)  # no repo code change; a peak >= 4 GiB goes to control"
