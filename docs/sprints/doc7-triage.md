@@ -23,7 +23,7 @@ test that still fails, probed the forward constraints on synthetic emits, consul
 | In-scope files under `--runxfail` (shuffled) | 38 passed, 126 failed, 37 errors | 160 passed, **41 failed** |
 | Port ledger (whole tree) | 168 entries | 46 entries |
 | In-scope ledger entries | 163 (+4 demo presets, +1 datasets: section 5's) | 41 (+4, +1) |
-| `make check` (whole tree, final commit) | — | @@MAKECHECK@@ |
+| `make check` (whole tree, on 4ac0986) | — | rc 0; 8,590 passed, 42 xfailed (the 41 playback entries and the datasets entry), 19 skipped (the 4 demo presets among them) |
 
 - Before the migration, 121 of the 163 failures stopped at `write_emit(tables=...)` in
   `_fixtures.py` and `_shaped_fixtures.py`. The other 42 stopped because playback could
@@ -380,7 +380,7 @@ design should treat the re-pin as one migration and write it down for loom.
 
 ## Ledger entries removed (122)
 
-All in scope; each re-read by a reviewer (decision 5's note below).
+All in scope; a reviewer re-read each one (its notes follow the list).
 
 - `tests/playback/test_selection.py` (30): the record-side and identity resolution, the
   slice_only refusal, uniqueness, empty-selection and instance-set rules.
@@ -618,13 +618,13 @@ playback's. Sprint 3's first phase would find out.
 | Out-of-scope playback stream tests (share `_scenario`) | `test_stream_head.py`, `test_stream_render.py`, `test_stream_seek.py`, `test_shaped_corrupted_bundle.py` | 0.1 | 68 passed |
 | The seedless-constraint files (not changed) | `test_state_at.py`, `test_state_at_end.py`, `test_truncated_records.py`, `test_windowing.py` | 0.1 | 123 passed |
 | Area suite on adb37ed, with the ledger (shuffled) | `uv run pytest tests/playback` | 0.5 | 228 passed, 41 xfailed |
-| Final ledger check | `~/.claude/handoffs/control2/gate make check` on @@SHA@@ | @@MIN@@ | @@MAKECHECK@@ |
+| Final ledger check | `~/.claude/handoffs/control2/gate make check` on 4ac0986 (the report commit) | 20.8 | rc 0; 8,590 passed, 42 xfailed (the 41 playback entries and the datasets entry), 19 skipped (the 4 demo presets among them) |
 
 - No fixture change reaches `tests/derivations`, and nothing under `tests/_support` or
   the builder changed. So no shared-surface gate was needed before the final one.
 - The full `make check` ran once, on the report commit. The commit after it edits only
   this report's text, to record the result.
-- For TRIAL.md: @@TRIAL@@
+- For TRIAL.md: the full `make check` caught nothing the area suites missed. It took 20.8 min, about twice Doc 6's 10.8 min, over 8,651 collected tests against Doc 6's 7,354.
 
 ## Visible to authors and consumers
 
