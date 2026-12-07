@@ -4,7 +4,10 @@ Canonical relation, at records-row grain: per records row, a 'c' at its
 created_sim_time, a 'u' at each later distinct history sim_time of its record's
 selected history-tracked properties, and a 'd' at its deactivated_at when it is
 deactivated. After-image columns reconstruct the full row at the event sim_time.
-Ordered (event_sim_time, event_class, record_id).
+Ordered (event_sim_time, event_class, record_id). Beside it, the copy rank
+that orders a repeated record_id's rows (build_copy_rank_sql), the fold joined
+to it (build_copy_ranked_row_state_events_sql) and the one-row repeat check
+that decides when a head needs it (build_record_id_repeat_sql).
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
 and stdlib. Never imports exporters.* or config.
@@ -12,10 +15,10 @@ and stdlib. Never imports exporters.* or config.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 from fabulexa_forge._sql import _sql_literal
 from fabulexa_forge.derivations.properties import (
@@ -27,6 +30,7 @@ from fabulexa_forge.derivations.properties import (
     partition_properties,
     selected_property_columns,
 )
+from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 #: The fixed canonical prefix columns for row-state-events.
@@ -487,4 +491,217 @@ def build_row_state_events_sql(
     return (
         f'{statement} ORDER BY "_fold"."event_sim_time", "_fold"."event_class",'
         f' "_fold"."record_id"'
+    )
+
+
+#: The rank of a records row among the rows of its record_id (build_copy_rank_sql).
+COPY_RANK_COLUMN: Final[str] = "copy_rank"
+
+#: The identity surfaces a copy rank may read, in contract column order.
+COPY_RANK_IDENTITY_COLUMNS: Final[tuple[str, ...]] = (
+    "record_index",
+    "origin",
+    "origin_number",
+)
+
+
+def build_record_id_repeat_sql(fork_path: str, kind: str) -> str:
+    """The one-row repeat check: does records__<kind> repeat a record_id?
+
+    `count(*) - count(DISTINCT record_id)` over records__<kind> on fork_path,
+    one aggregate row: positive exactly when some record_id has more than one
+    row on the branch. The single definition every head that orders copies
+    runs (through Emit.query) before choosing its copy order.
+
+    Args:
+        fork_path: The sole branch's fork_path.
+        kind: The record kind.
+
+    Returns:
+        A one-row, one-column SELECT (BIGINT).
+    """
+    return (
+        f'SELECT count(*) - count(DISTINCT "record_id") FROM "records__{kind}"'
+        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
+    )
+
+
+def _copy_rank_exprs(
+    sidecar: "Sidecar",
+    kind: str,
+    cols: "tuple[ColumnSpec, ...]",
+    properties: frozenset[str],
+    record_identity: tuple[str, ...],
+) -> tuple[list[str], list[str]]:
+    """The copy rank's sort expressions and the records columns they read.
+
+    In fold column order, each as the after-image renders it (codec VARCHAR
+    over the records row "_rec"): presentation_id when the kind mints one;
+    record_identity's columns in contract order; each current-value property
+    of `properties` in sidecar order, an any-kind one followed by its
+    ref_kind__<p>.
+
+    Args:
+        sidecar: The emit's sidecar.
+        kind: The record kind.
+        cols: records__<kind> columns in sidecar order.
+        properties: The property set whose current-value members rank.
+        record_identity: Identity columns that rank.
+
+    Returns:
+        (rank_exprs, source_columns): the VARCHAR sort expressions, and the
+        records columns they read, in order.
+
+    Raises:
+        ExportError: record_identity names a column outside
+            COPY_RANK_IDENTITY_COLUMNS or one records__<kind> does not declare.
+    """
+    declared = {col.name for col in cols}
+    for name in record_identity:
+        if name not in COPY_RANK_IDENTITY_COLUMNS:
+            raise ExportError(
+                f"kind '{kind}': copy rank identity column '{name}' is not one of"
+                f" {', '.join(COPY_RANK_IDENTITY_COLUMNS)}"
+            )
+        if name not in declared:
+            raise ExportError(
+                f"kind '{kind}': copy rank identity column '{name}' is not declared"
+                f" by records__{kind}"
+            )
+
+    sources: list[str] = []
+    if has_presentation_id(sidecar, kind):
+        sources.append("presentation_id")
+    sources.extend(
+        name for name in COPY_RANK_IDENTITY_COLUMNS if name in record_identity
+    )
+    rank_exprs = [f'CAST("_rec"."{name}" AS VARCHAR)' for name in sources]
+
+    _, current_props = partition_properties(sidecar, kind, properties)
+    for col in selected_property_columns(cols, frozenset(current_props)):
+        rank_exprs.extend(expr for expr, _ in fold_property_exprs(col, None))
+        sources.append(col.name)
+        if col.references_kind_column is not None:
+            sources.append(col.references_kind_column)
+    return rank_exprs, sources
+
+
+def build_copy_rank_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    properties: frozenset[str],
+    record_identity: tuple[str, ...],
+) -> str:
+    """The rank of each records row among the rows of its record_id (doc decision 24).
+
+    One row per records__<kind> row on fork_path: record_id, ROW_ORDINAL_COLUMN and
+    COPY_RANK_COLUMN (BIGINT). row_ordinal is numbered exactly as the fold's spine
+    numbers rows (built from the spine's own builder, so the two cannot drift): 1 for
+    an unrepeated record_id, row_number() over the full content in sidecar order for a
+    repeated one. copy_rank is dense_rank() over the rows of one record_id, ordered by
+    the columns the fold reads off a records row, in fold column order, each as the
+    after-image renders it (the fold's codec VARCHAR) ASC NULLS FIRST:
+    presentation_id when the kind mints one; then record_identity's columns in
+    contract order; then each current-value (constant) property in `properties`, in
+    sidecar order, an any-kind one followed by its ref_kind__<p> column. Tracked
+    properties never enter the rank: copies read one history, so at one instant they
+    are equal. An unrepeated record_id ranks 1; copies equal in every rank column
+    share a rank. The rank therefore orders copies exactly as the full after-image
+    tail would, at every instant.
+
+    Args:
+        sidecar: The emit's sidecar.
+        fork_path: The sole branch's fork_path.
+        kind: The record kind.
+        properties: The property set whose current-value members rank (tier 1 passes
+            its full fold property set).
+        record_identity: Identity columns that rank, a subset of ('record_index',
+            'origin', 'origin_number'), in any order (ranked in contract order).
+
+    Returns:
+        A SELECT of (record_id, row_ordinal, copy_rank), unordered.
+
+    Raises:
+        TableNotFoundError: records__<kind> is not in the sidecar.
+        ExportError: record_identity names a column outside the subset, or one
+            records__<kind> does not declare; a property is not a prop__ column of
+            the kind.
+    """
+    cols = sidecar.columns(f"records__{kind}")  # raises TableNotFoundError if absent
+    rank_exprs, sources = _copy_rank_exprs(
+        sidecar, kind, cols, properties, record_identity
+    )
+    rows_cte_sql = _build_rows_cte(
+        fork_path, kind, [col.name for col in cols], ["record_id", *sources]
+    )
+    if rank_exprs:
+        rank_order = ", ".join(f"{expr} ASC NULLS FIRST" for expr in rank_exprs)
+        copy_rank = (
+            f'dense_rank() OVER (PARTITION BY "_rec"."record_id" ORDER BY {rank_order})'
+        )
+    else:
+        copy_rank = "CAST(1 AS BIGINT)"
+    return (
+        f'WITH "_rows" AS ({rows_cte_sql})'
+        f' SELECT "_rec"."record_id", "_rec"."{ROW_ORDINAL_COLUMN}",'
+        f' {copy_rank} AS "{COPY_RANK_COLUMN}"'
+        f' FROM "_rows" AS "_rec"'
+    )
+
+
+def build_copy_ranked_row_state_events_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    properties: frozenset[str],
+    change_scope: frozenset[str],
+    record_identity: tuple[str, ...],
+) -> str:
+    """The row-state-events fold with each row's copy rank appended.
+
+    The fold (build_row_state_events_sql, ordered=False, with_row_ordinal=True)
+    joined on (record_id, ROW_ORDINAL_COLUMN) to build_copy_rank_sql over the
+    same `properties` and `record_identity`: one rank row per fold row, so the
+    join neither drops nor fans out an event. The single definition every head
+    that orders a repeated record_id's copies by COPY_RANK_COLUMN reads; each
+    states its own order at its own outermost SELECT.
+
+    Args:
+        sidecar: The emit's sidecar.
+        fork_path: The sole branch's fork_path.
+        kind: The record kind.
+        properties: The after-image property names (bare); also the property set
+            whose current-value members rank.
+        change_scope: The property names whose history-tracked subset drives 'u'
+            event membership.
+        record_identity: Identity columns that rank (build_copy_rank_sql).
+
+    Returns:
+        A SELECT of fold_row_column_names' columns (ROW_ORDINAL_COLUMN dropped),
+        then COPY_RANK_COLUMN; unordered.
+
+    Raises:
+        TableNotFoundError: records__<kind> is not in the sidecar.
+        ExportError: As build_row_state_events_sql and build_copy_rank_sql.
+    """
+    fold = build_row_state_events_sql(
+        sidecar,
+        fork_path,
+        kind,
+        properties,
+        change_scope,
+        ordered=False,
+        with_row_ordinal=True,
+    )
+    copy_rank = build_copy_rank_sql(
+        sidecar, fork_path, kind, properties, record_identity
+    )
+    return (
+        f'SELECT "_fold".* EXCLUDE ("{ROW_ORDINAL_COLUMN}"),'
+        f' "_rank"."{COPY_RANK_COLUMN}"'
+        f' FROM ({fold}) AS "_fold"'
+        f' JOIN ({copy_rank}) AS "_rank"'
+        ' ON "_rank"."record_id" = "_fold"."record_id"'
+        f' AND "_rank"."{ROW_ORDINAL_COLUMN}" = "_fold"."{ROW_ORDINAL_COLUMN}"'
     )

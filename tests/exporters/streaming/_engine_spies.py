@@ -70,9 +70,7 @@ class CountingEmit:
         answer: Batches = []
         self.answers.append(answer)
         batches = self.inner.query_batches(sql, parameters, batch_rows)
-        return self._recorded(
-            cast("Generator[list[Row], None, None]", batches), answer, sql
-        )
+        return self._recorded(batches, answer, sql)
 
     def sql_of(self, surface: str) -> list[str]:
         """Every statement run through `surface`, in run order."""

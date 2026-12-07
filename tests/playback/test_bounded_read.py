@@ -307,20 +307,15 @@ def spied_query_batches(
     self: Emit,
     spy: ReadSpy,
     query_batches: Callable[
-        [Emit, str, tuple[object, ...], int], Iterator[list[tuple[object, ...]]]
+        [Emit, str, tuple[object, ...], int],
+        Generator[list[tuple[object, ...]], None, None],
     ],
     sql: str,
     parameters: tuple[object, ...],
     batch_rows: int,
 ) -> Iterator[list[tuple[object, ...]]]:
     """`Emit.query_batches`, returning a spied answer the spy holds."""
-    answer = spied_answer(
-        spy,
-        cast(
-            "Generator[list[tuple[object, ...]], None, None]",
-            query_batches(self, sql, parameters, batch_rows),
-        ),
-    )
+    answer = spied_answer(spy, query_batches(self, sql, parameters, batch_rows))
     spy.held.append(answer)
     return answer
 

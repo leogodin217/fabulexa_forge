@@ -14,15 +14,23 @@ Never imports exporters.* or config.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Iterator
+from typing import TYPE_CHECKING, Iterator, cast
 
 from fabulexa_forge.derivations.membership_state_at import (
     MEMBERSHIP_STATE_AT_COLUMNS,
     build_membership_state_at_sql,
 )
+from fabulexa_forge.derivations.row_state_events import (
+    build_record_id_repeat_sql,
+    resolve_stream_columns,
+)
 from fabulexa_forge.derivations.state_at import STATE_AT_COLUMNS, build_state_at_sql
 from fabulexa_forge.playback.errors import PlaybackError
-from fabulexa_forge.playback.events import PlaybackEvent, iter_playback_events
+from fabulexa_forge.playback.events import (
+    PlaybackEvent,
+    iter_playback_events,
+    varchar_nulls_first_order,
+)
 
 if TYPE_CHECKING:
     import pyarrow
@@ -125,6 +133,38 @@ def _drop_unpublished_presentation_id(
     return table.drop_columns(["presentation_id"])
 
 
+def _record_state_order(
+    emit: "Emit", fork_path: str, resolved_record: "ResolvedRecordSelection"
+) -> tuple[str, ...]:
+    """The record state table's order, stated at its outermost SELECT.
+
+    (created_sim_time, record_id); when the kind's one-row repeat check is
+    positive, then every other column the table publishes, in table order, as
+    VARCHAR NULLS FIRST, the _ts siblings excluded (doc decision 19).
+
+    Args:
+        emit: The open emit.
+        fork_path: The sole branch's fork_path.
+        resolved_record: The resolved RecordAtomSelection for this kind.
+
+    Returns:
+        The ORDER BY terms.
+    """
+    kind = resolved_record.kind
+    order = ('"created_sim_time"', '"record_id"')
+    repeats = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
+    if cast(int, repeats[0][0]) == 0:
+        return order
+    published = [
+        name
+        for name in resolve_stream_columns(
+            emit.sidecar, kind, frozenset(resolved_record.properties)
+        )[1:]
+        if name != "presentation_id" or "presentation_id" in resolved_record.identity
+    ]
+    return order + varchar_nulls_first_order((*STATE_AT_COLUMNS[2:], *published))
+
+
 def _build_record_state_table(
     emit: "Emit",
     fork_path: str,
@@ -142,22 +182,25 @@ def _build_record_state_table(
         at_sim_time: The inclusive snapshot position T.
 
     Returns:
-        The composed state-at fold's canonical relation, plus _ts siblings
-        when anchor resolves.
+        The composed state-at fold's canonical relation, in
+        _record_state_order, plus _ts siblings when anchor resolves.
     """
     sidecar = emit.sidecar
     kind = resolved_record.kind
     horizon_ns = at_sim_time + 1
 
-    sql = build_state_at_sql(
+    state_at = build_state_at_sql(
         sidecar,
         fork_path,
         kind,
         frozenset(resolved_record.properties),
         horizon_ns,
-        ordered=True,
+        ordered=False,
     )
-    table = emit.query_arrow(sql, ())
+    order = _record_state_order(emit, fork_path, resolved_record)
+    table = emit.query_arrow(
+        f'SELECT * FROM ({state_at}) AS "_state" ORDER BY {", ".join(order)}', ()
+    )
     table = _drop_unpublished_presentation_id(table, resolved_record.identity)
     table = _append_ts_siblings(table, anchor, _RECORD_TS_COLUMNS)
     return table

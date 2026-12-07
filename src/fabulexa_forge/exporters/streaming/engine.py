@@ -34,7 +34,7 @@ presentation / selection modules, and errors — never writers or CLI.
 from __future__ import annotations
 
 import heapq
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from operator import itemgetter
 from typing import TYPE_CHECKING, Iterator, Literal, Sequence, cast
 
@@ -62,6 +62,9 @@ from fabulexa_forge.derivations.membership_events import (
 )
 from fabulexa_forge.derivations.properties import has_presentation_id
 from fabulexa_forge.derivations.row_state_events import (
+    COPY_RANK_COLUMN,
+    build_copy_ranked_row_state_events_sql,
+    build_record_id_repeat_sql,
     build_row_state_events_sql,
     resolve_stream_columns,
 )
@@ -148,9 +151,13 @@ _IDX_STATE_ACTIVE = 2
 
 #: The live phase's per-stream order key (streaming.md § Bounded reading) and
 #: the seek snapshot's (stream-playback.md § Seek), as fold column indices;
-#: the after-image tail follows either when composed.
+#: an `_OrderTail` follows either when composed.
 _STREAM_ORDER_KEY = (_IDX_EVENT_SIM_TIME, _IDX_EVENT_CLASS, _IDX_RECORD_ID)
 _SNAPSHOT_ORDER_KEY = (_IDX_RECORD_ID,)
+
+#: What follows a fold query's order key: each after-image column as VARCHAR
+#: NULLS FIRST, the copy-ranked fold's copy_rank, or nothing.
+_OrderTail = Literal["after_image", "copy_rank"] | None
 
 _BATCH_ROWS = 8192
 """Rows per batch for every engine read through Emit.query_batches. An internal
@@ -1353,34 +1360,6 @@ def _resolve_kind_change_scope(
     return audited
 
 
-def _kind_records_repeat(emit: "Emit", fork_path: str, kind: str) -> bool:
-    """Whether records__<kind> repeats a record_id on the branch.
-
-    The conditional repeat tail of streaming.md § Bounded reading.
-
-    One row through Emit.query:
-    `SELECT count(*) - count(DISTINCT record_id) FROM records__<kind> WHERE
-    fork_path = ?`. Read at the stream's first pull, never at open. Only a
-    repeated record_id ties a kind fold on (event_sim_time, event_class,
-    record_id), so only then does the stream's order key carry the
-    after-image tail.
-
-    Args:
-        emit: The open emit.
-        fork_path: The sole branch's fork_path.
-        kind: The record kind.
-
-    Returns:
-        True when the count is positive.
-    """
-    rows = emit.query(
-        f'SELECT count(*) - count(DISTINCT "record_id") FROM "records__{kind}"'
-        ' WHERE "fork_path" = ?',
-        (fork_path,),
-    )
-    return cast(int, rows[0][0]) > 0
-
-
 def _selection_predicates(selection_sql: str | None) -> tuple[str, ...]:
     """The predicate composing a stream's selection spine as a semi-join.
 
@@ -1404,34 +1383,38 @@ def _selection_predicates(selection_sql: str | None) -> tuple[str, ...]:
 def _stream_order_by_sql(
     col_names: "Sequence[str]",
     key_indices: "Sequence[int]",
-    after_image_tail: bool,
+    tail: _OrderTail,
 ) -> str:
     """A fold query's ORDER BY list, over the fold's pre-render values.
 
-    The fold columns at `key_indices`, then, when `after_image_tail`, each
-    after-image column in fold column order compared as VARCHAR, NULLS
-    FIRST (Decisions 5, 8). The live phase's key is `_STREAM_ORDER_KEY`,
-    the seek snapshot's `_SNAPSHOT_ORDER_KEY`. A kind query takes the tail
-    only when its records table repeats a record_id (streaming.md § Bounded
-    reading); a
-    membership stream always does — its fold's own key, field tail
-    included.
+    The fold columns at `key_indices`, then the tail: under "after_image",
+    each after-image column in fold column order compared as VARCHAR, NULLS
+    FIRST (Decisions 5, 8); under "copy_rank", the copy-ranked fold's
+    COPY_RANK_COLUMN (`build_copy_ranked_row_state_events_sql`), which orders a repeated
+    record_id's copies exactly as the after-image tail would. The live
+    phase's key is `_STREAM_ORDER_KEY`, the seek snapshot's
+    `_SNAPSHOT_ORDER_KEY`. Only a records table that repeats a record_id
+    gives a kind query a tail (streaming.md § Bounded reading) — copy_rank
+    live, the after-image tail in the snapshot; a membership stream always
+    takes the after-image tail — its fold's own key, field tail included.
 
     Args:
         col_names: The fold row's column names, in emission order.
         key_indices: The order key's leading fold column indices.
-        after_image_tail: Whether the key carries the after-image tail.
+        tail: What follows the order key, or None for nothing.
 
     Returns:
         The comma-separated ORDER BY terms, each qualified by
         `_STREAM_FOLD_ALIAS`.
     """
     terms = [f'"{_STREAM_FOLD_ALIAS}"."{col_names[i]}"' for i in key_indices]
-    if after_image_tail:
+    if tail == "after_image":
         terms.extend(
             f'CAST("{_STREAM_FOLD_ALIAS}"."{name}" AS VARCHAR) NULLS FIRST'
             for name in col_names[_AFTER_IMAGE_START:]
         )
+    elif tail == "copy_rank":
+        terms.append(f'"{_STREAM_FOLD_ALIAS}"."{COPY_RANK_COLUMN}"')
     return ", ".join(terms)
 
 
@@ -1602,23 +1585,35 @@ def _build_stream_fold(
             ),
             predicates,
         )
-    kind = stream.kind
     properties = frozenset(stream.properties)
-    change_scope = _resolve_kind_change_scope(
-        _kind_audited_property_names(sidecar, kind), stream.only, stream.ignore
-    )
     return _StreamFold(
         build_row_state_events_sql(
             sidecar,
             fork_path,
-            kind,
+            stream.kind,
             properties,
-            change_scope=change_scope,
+            change_scope=_kind_change_scope(sidecar, stream),
             ordered=False,
             with_row_ordinal=False,
         ),
-        record_fold_row_column_names(sidecar, kind, properties),
+        record_fold_row_column_names(sidecar, stream.kind, properties),
         predicates,
+    )
+
+
+def _kind_change_scope(sidecar: "Sidecar", stream: KindStream) -> frozenset[str]:
+    """A kind stream's change scope: its `only` / audited-minus-`ignore` /
+    audited property set (§ Change scope).
+
+    Args:
+        sidecar: The open emit's sidecar view.
+        stream: The declared kind stream.
+
+    Returns:
+        The property names whose history-tracked subset drives 'u' events.
+    """
+    return _resolve_kind_change_scope(
+        _kind_audited_property_names(sidecar, stream.kind), stream.only, stream.ignore
     )
 
 
@@ -1628,7 +1623,7 @@ def _compose_stream_query(
     prefix: str,
     stream_name: str,
     anchor: "EffectiveAnchor | None",
-    after_image_tail: bool,
+    tail: _OrderTail,
 ) -> str:
     """Compose one declared stream's query (design doc § The per-stream query).
 
@@ -1644,7 +1639,7 @@ def _compose_stream_query(
         prefix: The after-image column prefix a render key addresses.
         stream_name: The declaring stream's name, for guard attribution.
         anchor: The resolved effective anchor, or None.
-        after_image_tail: Whether the order key carries the after-image tail.
+        tail: What follows the order key (`_stream_order_by_sql`).
 
     Returns:
         The stream's single SELECT.
@@ -1657,7 +1652,7 @@ def _compose_stream_query(
         stream_name,
         anchor,
         fold.predicates,
-        _stream_order_by_sql(fold.col_names, _STREAM_ORDER_KEY, after_image_tail),
+        _stream_order_by_sql(fold.col_names, _STREAM_ORDER_KEY, tail),
     )
 
 
@@ -1689,17 +1684,16 @@ def _compose_snapshot_query(
     stream_name: str,
     anchor: "EffectiveAnchor | None",
     selection_sql: str | None,
-    after_image_tail: bool,
+    tail: _OrderTail,
 ) -> str:
     """Compose one kind stream's seek-snapshot query (stream-playback.md § Seek).
 
     The state-at fold at horizon T + 1 (the caller builds it with
     ordered=False), wrapped by the stream's render elections exactly as the
     live fold's are, filtered to the rows active at T and to `record_id IN
-    (spine)`, ordered by `_SNAPSHOT_ORDER_KEY` (record_id) and, when
-    `after_image_tail`, each after-image column in fold column order as
-    VARCHAR NULLS FIRST — so the 'r' image renders as a 'c'/'u' image does
-    and the snapshot is sorted exactly once.
+    (spine)`, ordered by `_SNAPSHOT_ORDER_KEY` (record_id) and `tail` —
+    so the 'r' image renders as a 'c'/'u' image does and the snapshot is
+    sorted exactly once.
 
     Args:
         state_sql: The state-at fold's SELECT, without its ORDER BY.
@@ -1709,7 +1703,9 @@ def _compose_snapshot_query(
         stream_name: The declaring stream's name, for guard attribution.
         anchor: The resolved effective anchor, or None.
         selection_sql: The stream's selection-spine SELECT, or None.
-        after_image_tail: Whether the order key carries the after-image tail.
+        tail: What follows the order key (`_stream_order_by_sql`): the
+            after-image tail when the kind's records table repeats a
+            record_id, else None.
 
     Returns:
         The snapshot's single SELECT for this stream.
@@ -1723,7 +1719,7 @@ def _compose_snapshot_query(
         stream_name,
         anchor,
         (active, *_selection_predicates(selection_sql)),
-        _stream_order_by_sql(col_names, _SNAPSHOT_ORDER_KEY, after_image_tail),
+        _stream_order_by_sql(col_names, _SNAPSHOT_ORDER_KEY, tail),
     )
 
 
@@ -1882,8 +1878,10 @@ def _iter_kind_streams_inner(
     `properties` remains the fold's projection) and projection = the
     stream's declared properties, composed by `_compose_stream_query`: its
     render elections, its `where` as a semi-join (§ Row selection), and its
-    order key, the after-image tail included only when
-    `_kind_records_repeat`. Renders the elected key and every
+    order key, then copy_rank over the copy-ranked fold
+    (`build_copy_ranked_row_state_events_sql`) only when the one-row repeat check
+    (`build_record_id_repeat_sql`, through Emit.query) is positive. Renders
+    the elected key and every
     published identity surface through the resolution's identity projections
     and election (§ Message-key election, § Identity projection); absent
     `keys`, every surface is 'record_id' and rendering is unchanged. The
@@ -1920,13 +1918,26 @@ def _iter_kind_streams_inner(
         assert isinstance(stream, KindStream)
         kind = stream.kind
         fold = _build_stream_fold(sidecar, stream, resolution)
+        repeat = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
+        tail: _OrderTail = None
+        if cast(int, repeat[0][0]) > 0:
+            # No identity column ranks: the rank reads exactly what the
+            # stream's after-image renders off a records row — presentation_id
+            # when minted, then the projected current-value properties — while
+            # record_index / origin / origin_number never ride it. copy_rank
+            # therefore orders copies as the after-image tail would.
+            copy_ranked = build_copy_ranked_row_state_events_sql(
+                sidecar,
+                fork_path,
+                kind,
+                frozenset(stream.properties),
+                change_scope=_kind_change_scope(sidecar, stream),
+                record_identity=(),
+            )
+            fold = replace(fold, sql=copy_ranked)
+            tail = "copy_rank"
         sql_by_stream[stream.name] = _compose_stream_query(
-            fold,
-            stream.render,
-            "prop__",
-            stream.name,
-            anchor,
-            _kind_records_repeat(emit, fork_path, kind),
+            fold, stream.render, "prop__", stream.name, anchor, tail
         )
         col_names_by_stream[stream.name] = fold.col_names
         kind_by_stream[stream.name] = kind
@@ -2065,7 +2076,7 @@ def _iter_membership_streams_inner(
         property_name = stream.membership.property
         fold = _build_stream_fold(sidecar, stream, resolution)
         sql_by_stream[stream.name] = _compose_stream_query(
-            fold, stream.render, "elem__", stream.name, anchor, True
+            fold, stream.render, "elem__", stream.name, anchor, "after_image"
         )
         col_names_by_stream[stream.name] = fold.col_names
         owner_kind_by_stream[stream.name] = owner_kind
@@ -2230,9 +2241,13 @@ def iter_resolved_stream_events(
     elections; its selection as `record_id IN (spine)`; an ORDER BY of the
     stream's order key at the outermost SELECT, over the fold's values
     before rendering (`_compose_stream_query`). Kind stream key:
-    (event_sim_time, event_class, record_id), then, only when
-    `_kind_records_repeat`, each after-image column in fold column order as
-    VARCHAR NULLS FIRST. Membership stream key: the membership fold's own
+    (event_sim_time, event_class, record_id), then, only when the kind's
+    one-row repeat check (`build_record_id_repeat_sql`) is positive,
+    copy_rank — the fold read through
+    `build_copy_ranked_row_state_events_sql` over the stream's projected
+    properties and no identity column, ordering copies
+    exactly as each after-image column in fold column order as VARCHAR
+    NULLS FIRST would. Membership stream key: the membership fold's own
     key, field tail included. Each query is read through
     Emit.query_batches(sql, (), _BATCH_ROWS). The streams merge with
     heapq.merge on (event_sim_time, event_class, stream_name, record_id),
@@ -2335,7 +2350,8 @@ def _iter_kind_snapshot_events(
     T + 1 — which renders T's own creation, history, and deactivation
     points inclusive — wrapped by the stream's render elections, filtered
     in SQL to the rows active at T and to the selection spine, ordered by
-    record_id (the after-image tail only when `_kind_records_repeat`), read
+    record_id (the after-image tail only when the kind's one-row repeat
+    check, `build_record_id_repeat_sql`, is positive), read
     through Emit.query_batches. Each row then runs the same
     reference-translation / output-column / identity-rendering pipeline a
     'c'/'u' after-image runs, so the image is identical to a same-instant
@@ -2385,6 +2401,7 @@ def _iter_kind_snapshot_events(
         state_sql = build_state_at_sql(
             sidecar, fork_path, kind, properties, horizon_ns, ordered=False
         )
+        repeat = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
         sql = _compose_snapshot_query(
             state_sql,
             col_names,
@@ -2392,7 +2409,7 @@ def _iter_kind_snapshot_events(
             stream.name,
             anchor,
             resolution.selection_sql_by_stream[stream.name],
-            _kind_records_repeat(emit, fork_path, kind),
+            "after_image" if cast(int, repeat[0][0]) > 0 else None,
         )
 
         reference_targets = kind_reference_targets(

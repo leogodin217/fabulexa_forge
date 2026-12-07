@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
     import duckdb as _duckdb
     import pyarrow as _pyarrow
@@ -429,7 +429,7 @@ def _iter_batches(
     sql: str,
     parameters: tuple[object, ...],
     batch_rows: int,
-) -> "Iterator[list[tuple[object, ...]]]":
+) -> "Generator[list[tuple[object, ...]], None, None]":
     """Yield `sql`'s rows in non-empty batches from a cursor of its own.
 
     Nothing runs until the first pull. The cursor is closed on exhaustion,
@@ -560,7 +560,7 @@ class Emit:
         sql: str,
         parameters: tuple[object, ...],
         batch_rows: int,
-    ) -> "Iterator[list[tuple[object, ...]]]":
+    ) -> "Generator[list[tuple[object, ...]], None, None]":
         """Execute a read-only SELECT and yield its rows in batches, on its own cursor.
 
         The batched read surface over the emit's DuckDB, beside the row-tuple
@@ -586,7 +586,8 @@ class Emit:
             batch_rows: The most rows per batch; a positive integer.
 
         Returns:
-            An iterator of row batches, each a non-empty list of tuples.
+            A generator of row batches, each a non-empty list of tuples;
+            closing it releases the cursor.
 
         Raises:
             RunDatabaseError: The statement fails to execute or a fetch fails

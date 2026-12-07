@@ -30,6 +30,10 @@ from fabulexa_forge.derivations.membership_events import (
     fold_row_column_names as membership_fold_row_column_names,
 )
 from fabulexa_forge.derivations.row_state_events import (
+    COPY_RANK_COLUMN,
+    COPY_RANK_IDENTITY_COLUMNS,
+    build_copy_ranked_row_state_events_sql,
+    build_record_id_repeat_sql,
     build_row_state_events_sql,
 )
 from fabulexa_forge.derivations.row_state_events import (
@@ -38,6 +42,8 @@ from fabulexa_forge.derivations.row_state_events import (
 from fabulexa_forge.playback.types import MembershipAtom, RecordAtom
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.playback.selection import (
         ResolvedMembershipSelection,
@@ -68,6 +74,12 @@ _ATOM_ORDER_PREFIX: Final[tuple[str, ...]] = (
     '"event_class"',
     '"record_id"',
 )
+
+#: A record atom's copy tail, ordering a repeated record_id's copies.
+_COPY_RANK_ORDER: Final[str] = f'"{COPY_RANK_COLUMN}"'
+
+#: The copy-ranked answer's projection: the fold row, without its copy rank.
+_COPY_RANKED_PROJECTION: Final[str] = f'* EXCLUDE ("{COPY_RANK_COLUMN}")'
 
 #: The canonical merge key: (event_sim_time, event_class, family, identity,
 #: record_id). identity is a same-arity tuple within a family — (kind,) for
@@ -219,6 +231,8 @@ class _AtomRead:
     count_fold: the fold the seq count reads (unordered).
     fold: the fold the answer reads (unordered).
     order_by: the atom's canonical order, stated at the outermost SELECT.
+    copy_order: a record atom's repeat check and copy-ranked fold; None for a
+        membership atom.
     instance_ids: the selection's (owner) record ids, or None for every one.
     to_event_row: builds one canonically-keyed event row from a fold row.
     """
@@ -226,8 +240,22 @@ class _AtomRead:
     count_fold: str
     fold: str
     order_by: tuple[str, ...]
+    copy_order: "_CopyOrder | None"
     instance_ids: frozenset[str] | None
     to_event_row: Callable[[tuple[object, ...]], _EventRow]
+
+
+@dataclass(frozen=True)
+class _CopyOrder:
+    """A record atom's copy order, read only when its kind repeats a record_id.
+
+    repeat_check: the one-row repeat check (build_record_id_repeat_sql).
+    fold: the fold row with row_ordinal dropped and copy_rank appended
+        (unordered).
+    """
+
+    repeat_check: str
+    fold: str
 
 
 def _build_record_event_row(
@@ -326,7 +354,10 @@ def _record_atom_read(
     projection applies to the after-image only). The count reads the same
     fold with no after-image: `properties` empty, `change_scope` the full
     property set — its event set depends only on the change scope (doc
-    decision 18). Order: (event_sim_time, event_class, record_id).
+    decision 18). Order: (event_sim_time, event_class, record_id), then —
+    when the kind repeats a record_id — copy_rank over the full property set
+    and every identity surface among COPY_RANK_IDENTITY_COLUMNS the kind's
+    records table declares (doc decisions 3, 24).
 
     Args:
         sidecar: The emit's sidecar.
@@ -345,6 +376,7 @@ def _record_atom_read(
         if resolved_record.has_presentation_id
         else None
     )
+    declared = {col.name for col in sidecar.columns(f"records__{kind}")}
     return _AtomRead(
         count_fold=build_row_state_events_sql(
             sidecar,
@@ -365,6 +397,19 @@ def _record_atom_read(
             with_row_ordinal=False,
         ),
         order_by=_ATOM_ORDER_PREFIX,
+        copy_order=_CopyOrder(
+            repeat_check=build_record_id_repeat_sql(fork_path, kind),
+            fold=build_copy_ranked_row_state_events_sql(
+                sidecar,
+                fork_path,
+                kind,
+                full_properties,
+                change_scope=full_properties,
+                record_identity=tuple(
+                    name for name in COPY_RANK_IDENTITY_COLUMNS if name in declared
+                ),
+            ),
+        ),
         instance_ids=resolved_record.record_ids,
         to_event_row=partial(
             _build_record_event_row,
@@ -409,13 +454,12 @@ def _membership_atom_read(
     col_names = membership_fold_row_column_names(
         sidecar, owner_kind, property_name, full_fields
     )
-    field_order = tuple(
-        f'CAST("{name}" AS VARCHAR) NULLS FIRST' for name in col_names[4:]
-    )
+    field_order = varchar_nulls_first_order(col_names[4:])
     return _AtomRead(
         count_fold=fold,
         fold=fold,
         order_by=_ATOM_ORDER_PREFIX + field_order,
+        copy_order=None,
         instance_ids=resolved_membership.owner_record_ids,
         to_event_row=partial(
             _build_membership_event_row,
@@ -424,6 +468,21 @@ def _membership_atom_read(
             anchor=anchor,
         ),
     )
+
+
+def varchar_nulls_first_order(names: "Sequence[str]") -> tuple[str, ...]:
+    """ORDER BY terms comparing each named column as VARCHAR, NULLS FIRST.
+
+    The tail tier 1 orders ties by: a membership atom's field columns, a
+    repeated kind's record state columns.
+
+    Args:
+        names: Column names, in order.
+
+    Returns:
+        One `CAST("<name>" AS VARCHAR) NULLS FIRST` term per name.
+    """
+    return tuple(f'CAST("{name}" AS VARCHAR) NULLS FIRST' for name in names)
 
 
 def _restriction(
@@ -483,16 +542,45 @@ def _count_before(emit: "Emit", atom: _AtomRead, start_sim_time: int) -> int:
     return cast(int, rows[0][0])
 
 
+def _answer_sql(emit: "Emit", atom: _AtomRead) -> tuple[str, str, tuple[str, ...]]:
+    """The atom's answer: its projection, fold and canonical order.
+
+    A record atom runs its one-row repeat check through Emit.query; when the
+    kind repeats a record_id the answer reads the copy-ranked fold, ordered
+    on by copy_rank, which the projection drops. Otherwise — and for a
+    membership atom, which runs no statement here — the atom's own fold.
+
+    Args:
+        emit: The open emit.
+        atom: The atom's bounded read.
+
+    Returns:
+        (projection, fold, order_by) for the answer's outermost SELECT.
+    """
+    copy_order = atom.copy_order
+    if (
+        copy_order is not None
+        and cast(int, emit.query(copy_order.repeat_check, ())[0][0]) > 0
+    ):
+        return (
+            _COPY_RANKED_PROJECTION,
+            copy_order.fold,
+            atom.order_by + (_COPY_RANK_ORDER,),
+        )
+    return "*", atom.fold, atom.order_by
+
+
 def _iter_atom_event_rows(
     emit: "Emit",
     atom: _AtomRead,
+    answer: tuple[str, str, tuple[str, ...]],
     start_sim_time: int | None,
     end_sim_time: int | None,
 ) -> Generator[_EventRow, None, None]:
     """Yield the atom's in-range event rows in its canonical order, batched.
 
-    One SELECT over the atom's unordered fold, restricted to its scope and
-    the bounds, ordered at its outermost SELECT, read through
+    One SELECT over the answer's unordered fold, restricted to the atom's
+    scope and the bounds, ordered at its outermost SELECT, read through
     Emit.query_batches on a cursor of its own (opened at the first pull). The
     answer is closed explicitly, releasing its cursor, when it is exhausted or
     when this generator is closed or collected.
@@ -500,23 +588,20 @@ def _iter_atom_event_rows(
     Args:
         emit: The open emit.
         atom: The atom's bounded read.
+        answer: The atom's (projection, fold, order_by) from _answer_sql.
         start_sim_time: Inclusive lower bound (ns), or None.
         end_sim_time: Exclusive upper bound (ns), or None.
 
     Yields:
         The atom's canonically-keyed event rows.
     """
+    projection, fold, order_by = answer
     where, parameters = _restriction(atom.instance_ids, start_sim_time, end_sim_time)
     sql = (
-        f'SELECT * FROM ({atom.fold}) AS "_atom"{where} '
-        f"ORDER BY {', '.join(atom.order_by)}"
+        f'SELECT {projection} FROM ({fold}) AS "_atom"{where} '
+        f"ORDER BY {', '.join(order_by)}"
     )
-    # query_batches' answer is closeable by contract (closing it releases the
-    # cursor); its declared type is the wider Iterator.
-    batches = cast(
-        "Generator[list[tuple[object, ...]], None, None]",
-        emit.query_batches(sql, parameters, _BATCH_ROWS),
-    )
+    batches = emit.query_batches(sql, parameters, _BATCH_ROWS)
     try:
         for batch in batches:
             for row in batch:
@@ -546,18 +631,25 @@ def iter_playback_events(
        property set (no after-image; doc decision 18); a membership atom's count reads
        its fold as the answer builds it. N is their sum. Every count runs before any
        batch cursor opens.
-    2. Per atom: one SELECT over the fold built with ordered=False, restricted by
+    2. Per record atom: the one-row repeat check through Emit.query
+       (count(*) - count(DISTINCT record_id) over records__<kind> on fork_path).
+    3. Per atom: one SELECT over the fold built with ordered=False, restricted by
        a semi-join on record_id to record_ids / owner_record_ids (bound as one list
        parameter, never spliced into SQL text) and by start <= event_sim_time < end
        (each side omitted when None), with its canonical order stated at its
        outermost SELECT:
-       - record atom: (event_sim_time, event_class, record_id);
+       - record atom: (event_sim_time, event_class, record_id), then copy_rank when
+         the repeat check is positive — the fold read through
+         build_copy_ranked_row_state_events_sql(sidecar, fork_path, kind, full
+         properties, change_scope = full properties, every identity surface among
+         record_index / origin / origin_number the kind's records table declares);
+         copy_rank is dropped from the row read into Python;
        - membership atom: the fold's own declared key, (event_sim_time,
          event_class, record_id, then each field column in resolve_membership_columns
          order as CAST(... AS VARCHAR) NULLS FIRST).
        Each SELECT is read through Emit.query_batches(sql, params, _BATCH_ROWS), on
        its own cursor.
-    3. The atoms merge lazily (heapq.merge, stable) on the cross-atom key
+    4. The atoms merge lazily (heapq.merge, stable) on the cross-atom key
        (event_sim_time, event_class, family, source_identity, record_id); the first
        event yielded carries seq = N + 1.
 
@@ -597,9 +689,10 @@ def iter_playback_events(
     if start_sim_time is not None:
         seq = sum(_count_before(emit, atom, start_sim_time) for atom in atoms)
 
+    answers = [_answer_sql(emit, atom) for atom in atoms]
     streams = [
-        _iter_atom_event_rows(emit, atom, start_sim_time, end_sim_time)
-        for atom in atoms
+        _iter_atom_event_rows(emit, atom, answer, start_sim_time, end_sim_time)
+        for atom, answer in zip(atoms, answers, strict=True)
     ]
     try:
         for (

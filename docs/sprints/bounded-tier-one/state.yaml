@@ -2,7 +2,7 @@ sprint: bounded-tier-one
 parent_branch: base-format-15
 baseline_sha: 5472bbdc5a4842daadc058eb974a649daa616455
 started: 2026-12-07
-current_phase: 5
+current_phase: 6
 capabilities:
   - playback: [tier-1 bounded events/seek (SQL bounds, instance axis, order; batched reads; lazy merge; SQL seq offset), total copy order in events and record_state]
   - derivations: [build_copy_rank_sql beside the row-state-events spine]
@@ -82,7 +82,7 @@ phases:
           - "tests/playback/test_events.py"
           - "tests/port_ledger.yaml"
   5:
-    status: pending
+    status: complete
     name: "The copy order"
     demo: "docs/sprints/bounded-tier-one/demos/phase_5_copy_order.py"
     gate: "uv run pytest tests/playback tests/derivations -q (+ tests/exporters/streaming with the stream-head step), then ~/.claude/handoffs/control2/gate make check  # shared surface: derivations; ~4.5 + ~21 min"

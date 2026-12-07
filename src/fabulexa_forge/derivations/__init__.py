@@ -20,6 +20,10 @@ Public surface:
     EVENT_CLASS_UPDATE        — event_class value for update events (1)
     EVENT_CLASS_DELETE        — event_class value for delete events (2)
     build_row_state_events_sql — row-state-events SQL builder
+    COPY_RANK_COLUMN          — the copy-rank column name ('copy_rank')
+    build_copy_rank_sql       — a records row's rank among its record_id's copies
+    build_copy_ranked_row_state_events_sql — the fold joined to its copy rank
+    build_record_id_repeat_sql — the one-row repeat check over records__<kind>
     MEMBERSHIP_EVENT_COLUMNS  — canonical membership-events column prefix
     EVENT_CLASS_JOIN          — event_class value for join events (0)
     EVENT_CLASS_LEAVE         — event_class value for leave events (1)
@@ -56,10 +60,14 @@ from fabulexa_forge.derivations.reference_resolution import (
     build_reference_path_sql,
 )
 from fabulexa_forge.derivations.row_state_events import (
+    COPY_RANK_COLUMN,
     EVENT_CLASS_CREATE,
     EVENT_CLASS_DELETE,
     EVENT_CLASS_UPDATE,
     ROW_STATE_EVENT_COLUMNS,
+    build_copy_rank_sql,
+    build_copy_ranked_row_state_events_sql,
+    build_record_id_repeat_sql,
     build_row_state_events_sql,
 )
 from fabulexa_forge.derivations.truncated_tape import (
@@ -83,6 +91,10 @@ __all__ = [
     "EVENT_CLASS_UPDATE",
     "EVENT_CLASS_DELETE",
     "build_row_state_events_sql",
+    "COPY_RANK_COLUMN",
+    "build_copy_rank_sql",
+    "build_copy_ranked_row_state_events_sql",
+    "build_record_id_repeat_sql",
     "MEMBERSHIP_EVENT_COLUMNS",
     "EVENT_CLASS_JOIN",
     "EVENT_CLASS_LEAVE",

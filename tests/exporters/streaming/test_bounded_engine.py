@@ -39,6 +39,7 @@ from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import StreamConfig
+from fabulexa_forge.derivations import COPY_RANK_COLUMN
 from fabulexa_forge.errors import (
     StreamWhereColumnUnresolved,
     StreamWhereNotConstant,
@@ -85,7 +86,7 @@ _END = 40 * _SECOND
 """A mid-tape [start, end) window over the plant world (sim time 0-60 s)."""
 
 _REPEAT_CHECK = 'SELECT count(*) - count(DISTINCT "record_id")'
-"""The leading text of `_kind_records_repeat`'s one-row read."""
+"""The leading text of `build_record_id_repeat_sql`'s one-row read."""
 
 _AFTER_IMAGE_TAIL = "NULLS FIRST"
 """Present in a stream query's ORDER BY only when it carries the after-image tail."""
@@ -229,9 +230,10 @@ def _identity_index_off_counter(
     return _BUILD_IDENTITY_INDEX(inner, fork_path, kind, surface)
 
 
-def _always_repeats(emit: Emit, fork_path: str, kind: str) -> bool:
-    """`_kind_records_repeat` replaced: every kind stream carries the tail."""
-    return True
+def _always_repeats(fork_path: str, kind: str) -> str:
+    """`build_record_id_repeat_sql` replaced: a one-row check positive for every
+    kind, so every kind stream reads the copy-ranked fold ordered by copy_rank."""
+    return "SELECT 1"
 
 
 def _config(text: str) -> StreamConfig:
@@ -553,22 +555,26 @@ def test_every_stream_query_sorts_once(plant_emit: Path, scenario: str) -> None:
 
 def test_recipe_world_order_keys_carry_no_tail(recipe_emit: Path) -> None:
     """No recipe-world records table repeats a record_id, so no kind stream's
-    order key carries an after-image column (Claim 52)."""
+    order key carries copy_rank or an after-image column (Claim 52)."""
     queries = _stream_queries(recipe_emit, _config(_RECIPE_KINDS))
     assert len(queries) == len(_config(_RECIPE_KINDS).streams)
-    assert not any(_AFTER_IMAGE_TAIL in _order_by(sql) for sql in queries)
+    order_bys = [_order_by(sql) for sql in queries]
+    assert not any(COPY_RANK_COLUMN in order_by for order_by in order_bys)
+    assert not any(_AFTER_IMAGE_TAIL in order_by for order_by in order_bys)
 
 
-def test_only_the_repeating_kind_carries_the_tail(staff_repeat_emit: Path) -> None:
-    """On Claim 7's emit the `staff` key carries the tail and the `patient`
-    key does not (Claim 52)."""
+def test_only_the_repeating_kind_carries_copy_rank(staff_repeat_emit: Path) -> None:
+    """On Claim 7's emit the `staff` key ends in copy_rank and the `patient`
+    key carries no tail; neither carries the after-image tail (Claim 52)."""
     config = _config(_STAFF_AND_PATIENTS)
     queries = _stream_queries(staff_repeat_emit, config)
+    order_bys = [_order_by(sql) for sql in queries]
     tails = {
-        stream.name: _AFTER_IMAGE_TAIL in _order_by(sql)
-        for stream, sql in zip(config.streams, queries, strict=True)
+        stream.name: COPY_RANK_COLUMN in order_by
+        for stream, order_by in zip(config.streams, order_bys, strict=True)
     }
     assert tails == {"staff": True, "patients": False}
+    assert not any(_AFTER_IMAGE_TAIL in order_by for order_by in order_bys)
 
 
 @pytest.mark.parametrize(
@@ -576,19 +582,22 @@ def test_only_the_repeating_kind_carries_the_tail(staff_repeat_emit: Path) -> No
     [("recipe_emit", _RECIPE_KINDS), ("staff_repeat_emit", _STAFF_AND_PATIENTS)],
     ids=["recipe", "staff_repeat"],
 )
-def test_conditional_tail_equals_unconditional_tail(
+def test_conditional_copy_order_equals_unconditional_copy_order(
     emit_fixture: str,
     config_text: str,
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Output under the conditional tail equals output with the tail on every
-    kind stream (Claim 52)."""
+    """Output under the conditional copy order (copy_rank only where the
+    repeat check is positive) is byte-identical to output with the check
+    forced positive, so every kind stream orders by copy_rank (Claim 52)."""
     emit_dir = cast("Path", request.getfixturevalue(emit_fixture))
     config = _config(config_text)
-    conditional = _whole_tape(emit_dir, config)
-    monkeypatch.setattr(engine, "_kind_records_repeat", _always_repeats)
-    assert _whole_tape(emit_dir, config) == conditional
+    conditional = capture_stdout(emit_dir, config, "jsonl")
+    monkeypatch.setattr(engine, "build_record_id_repeat_sql", _always_repeats)
+    forced = _stream_queries(emit_dir, config)
+    assert all(_order_by(sql).endswith(f'"{COPY_RANK_COLUMN}"') for sql in forced)
+    assert capture_stdout(emit_dir, config, "jsonl") == conditional
 
 
 def test_heap_peak_is_independent_of_tape_length(tmp_path: Path) -> None:
