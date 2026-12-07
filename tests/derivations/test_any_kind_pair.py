@@ -89,7 +89,13 @@ def _state_at_sql(
     if horizon_ns is None:
         return build_state_at_end_sql(emit.sidecar, FORK_PATH, kind, props)
     return build_state_at_sql(
-        emit.sidecar, FORK_PATH, kind, props, horizon_ns, ordered=True
+        emit.sidecar,
+        FORK_PATH,
+        kind,
+        props,
+        horizon_ns,
+        ordered=True,
+        record_identity=(),
     )
 
 
@@ -117,6 +123,7 @@ def _queue_head_events(emit: Emit) -> list[tuple[object, ...]]:
         props,
         ordered=True,
         with_row_ordinal=False,
+        record_identity=(),
     )
     return emit.query(
         'SELECT "record_id", "event_sim_time", "op", "prop__head",'
@@ -221,7 +228,7 @@ def test_resolve_stream_columns_lists_kind_column(spanning: Path) -> None:
     """Claim 6: the after-image column producer lists ref_kind__head right after
     prop__head, in sidecar order."""
     with open_emit(spanning) as emit:
-        columns = resolve_stream_columns(emit.sidecar, QUEUE, QUEUE_PROPS)
+        columns = resolve_stream_columns(emit.sidecar, QUEUE, QUEUE_PROPS, ())
     assert columns == ["record_id", "prop__courier", "prop__head", "ref_kind__head"]
 
 
@@ -247,7 +254,8 @@ def test_fold_select_matches_fold_row_column_names(
             props,
             ordered=True,
             with_row_ordinal=False,
+            record_identity=(),
         )
         described = _describe_names(emit, sql)
-        expected = fold_row_column_names(emit.sidecar, kind, props)
+        expected = fold_row_column_names(emit.sidecar, kind, props, ())
     assert described == expected

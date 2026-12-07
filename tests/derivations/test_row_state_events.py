@@ -91,6 +91,7 @@ def _run(
             change_scope=properties if change_scope is None else change_scope,
             ordered=True,
             with_row_ordinal=False,
+            record_identity=(),
         )
         return emit.query(sql, ())
 
@@ -936,6 +937,7 @@ class TestErrors:
                     change_scope=frozenset(),
                     ordered=True,
                     with_row_ordinal=False,
+                    record_identity=(),
                 )
 
     def test_unknown_property_raises_export_error(self, tmp_path: Path) -> None:
@@ -966,6 +968,7 @@ class TestErrors:
                     change_scope=frozenset({"bogus"}),
                     ordered=True,
                     with_row_ordinal=False,
+                    record_identity=(),
                 )
 
 
@@ -998,7 +1001,7 @@ class TestResolveStreamColumns:
             ],
         )
         with open_emit(emit_dir) as emit:
-            result = resolve_stream_columns(emit.sidecar, "item", frozenset())
+            result = resolve_stream_columns(emit.sidecar, "item", frozenset(), ())
         assert result == ["record_id"]
 
     def test_with_surrogate_inserts_presentation_id_second(
@@ -1023,7 +1026,7 @@ class TestResolveStreamColumns:
             ],
         )
         with open_emit(emit_dir) as emit:
-            result = resolve_stream_columns(emit.sidecar, "item", frozenset())
+            result = resolve_stream_columns(emit.sidecar, "item", frozenset(), ())
         assert result[0] == "record_id"
         assert result[1] == "presentation_id"
 
@@ -1053,6 +1056,7 @@ class TestResolveStreamColumns:
                 emit.sidecar,
                 "widget",
                 frozenset({"alpha", "beta", "gamma"}),
+                (),
             )
         assert result == [
             "record_id",
@@ -1081,7 +1085,7 @@ class TestResolveStreamColumns:
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(TableNotFoundError):
-                resolve_stream_columns(emit.sidecar, "ghost", frozenset())
+                resolve_stream_columns(emit.sidecar, "ghost", frozenset(), ())
 
     def test_unknown_property_raises_export_error(self, tmp_path: Path) -> None:
         """resolve_stream_columns raises ExportError for unknown property."""
@@ -1103,7 +1107,7 @@ class TestResolveStreamColumns:
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError, match="has no prop__bogus column"):
-                resolve_stream_columns(emit.sidecar, "item", frozenset({"bogus"}))
+                resolve_stream_columns(emit.sidecar, "item", frozenset({"bogus"}), ())
 
 
 # ---------------------------------------------------------------------------
@@ -1141,6 +1145,7 @@ class TestInterleavedPropAfterImageOrder:
                 emit.sidecar,
                 "widget",
                 frozenset({"alpha", "beta", "gamma"}),
+                (),
             )
             sql = build_row_state_events_sql(
                 emit.sidecar,
@@ -1150,6 +1155,7 @@ class TestInterleavedPropAfterImageOrder:
                 change_scope=frozenset({"alpha", "beta", "gamma"}),
                 ordered=True,
                 with_row_ordinal=False,
+                record_identity=(),
             )
             rows = emit.query(sql, ())
 
@@ -1293,6 +1299,7 @@ class TestChangeScopeSplit:
                 change_scope=properties,
                 ordered=True,
                 with_row_ordinal=False,
+                record_identity=(),
             )
             split_call_sql = build_row_state_events_sql(
                 emit.sidecar,
@@ -1302,6 +1309,7 @@ class TestChangeScopeSplit:
                 change_scope=frozenset({"status"}),
                 ordered=True,
                 with_row_ordinal=False,
+                record_identity=(),
             )
         assert single_scope_sql == split_call_sql
         assert _run(emit_dir, "item", properties) == _run(
@@ -1473,6 +1481,7 @@ class TestChangeScopeSplit:
                     change_scope=frozenset({"bogus"}),
                     ordered=True,
                     with_row_ordinal=False,
+                    record_identity=(),
                 )
 
 
@@ -1614,7 +1623,7 @@ class TestWindowPassEquivalence:
         emit_dir = _write_oracle_emit(tmp_path)
         rows = _run(emit_dir, _ORACLE_KIND, properties, change_scope)
         with open_emit(emit_dir) as emit:
-            columns = fold_row_column_names(emit.sidecar, _ORACLE_KIND, properties)
+            columns = fold_row_column_names(emit.sidecar, _ORACLE_KIND, properties, ())
             expected_keys = _expected_event_keys(
                 emit, change_scope & frozenset(_ORACLE_TRACKED)
             )
@@ -1674,7 +1683,7 @@ def _alpha_after_images(
     rows = _run(emit_dir, "widget", frozenset({"alpha", "gamma"}))
     with open_emit(emit_dir) as emit:
         alpha = fold_row_column_names(
-            emit.sidecar, "widget", frozenset({"alpha", "gamma"})
+            emit.sidecar, "widget", frozenset({"alpha", "gamma"}), ()
         ).index("prop__alpha")
     return [(r[_EVT], r[alpha]) for r in rows if r[_REC_ID] == "r1"]
 

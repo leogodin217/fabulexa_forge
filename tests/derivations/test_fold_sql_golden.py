@@ -93,6 +93,7 @@ def fold_texts(sidecar: Sidecar, *, ordered: bool) -> dict[str, str]:
             properties,
             ordered=ordered,
             with_row_ordinal=False,
+            record_identity=(),
         )
         texts[f"state_at__{kind}.sql"] = build_state_at_sql(
             sidecar,
@@ -101,6 +102,7 @@ def fold_texts(sidecar: Sidecar, *, ordered: bool) -> dict[str, str]:
             properties,
             branch.slice_at,
             ordered=ordered,
+            record_identity=(),
         )
         for table in sidecar.membership_tables(kind):
             assert table.property is not None
@@ -112,6 +114,7 @@ def fold_texts(sidecar: Sidecar, *, ordered: bool) -> dict[str, str]:
                     table.property,
                     element_fields(table),
                     ordered=ordered,
+                    with_join_index=False,
                 )
             )
     return texts

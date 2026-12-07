@@ -36,7 +36,13 @@ def _run(
     """Open the emit and materialize the state-at SQL at horizon_ns."""
     with open_emit(emit_dir) as emit:
         sql = build_state_at_sql(
-            emit.sidecar, "trunk", kind, properties, horizon_ns, ordered=True
+            emit.sidecar,
+            "trunk",
+            kind,
+            properties,
+            horizon_ns,
+            ordered=True,
+            record_identity=(),
         )
         return emit.query(sql, ())
 
@@ -554,6 +560,7 @@ class TestErrors:
                     frozenset(),
                     10,
                     ordered=True,
+                    record_identity=(),
                 )
 
     def test_unknown_property_raises_export_error(self, tmp_path: Path) -> None:
@@ -581,6 +588,7 @@ class TestErrors:
                     frozenset({"bogus"}),
                     10,
                     ordered=True,
+                    record_identity=(),
                 )
 
 
@@ -610,10 +618,22 @@ class TestDeterminism:
         )
         with open_emit(emit_dir) as emit:
             sql1 = build_state_at_sql(
-                emit.sidecar, "trunk", "item", frozenset({"status"}), 10, ordered=True
+                emit.sidecar,
+                "trunk",
+                "item",
+                frozenset({"status"}),
+                10,
+                ordered=True,
+                record_identity=(),
             )
             sql2 = build_state_at_sql(
-                emit.sidecar, "trunk", "item", frozenset({"status"}), 10, ordered=True
+                emit.sidecar,
+                "trunk",
+                "item",
+                frozenset({"status"}),
+                10,
+                ordered=True,
+                record_identity=(),
             )
         assert sql1 == sql2
 

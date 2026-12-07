@@ -20,6 +20,7 @@ Public surface:
     EVENT_CLASS_UPDATE        — event_class value for update events (1)
     EVENT_CLASS_DELETE        — event_class value for delete events (2)
     build_row_state_events_sql — row-state-events SQL builder
+    RECORD_IDENTITY_COLUMNS   — identity columns a record fold may carry
     COPY_RANK_COLUMN          — the copy-rank column name ('copy_rank')
     build_copy_rank_sql       — a records row's rank among its record_id's copies
     build_copy_ranked_row_state_events_sql — the fold joined to its copy rank
@@ -27,6 +28,7 @@ Public surface:
     MEMBERSHIP_EVENT_COLUMNS  — canonical membership-events column prefix
     EVENT_CLASS_JOIN          — event_class value for join events (0)
     EVENT_CLASS_LEAVE         — event_class value for leave events (1)
+    JOIN_INDEX_COLUMN         — the membership row's join_index column name
     resolve_membership_columns — membership after-image column order resolver
     build_membership_events_sql — membership join/leave event stream SQL builder
     MEMBERSHIP_STATE_AT_COLUMNS — canonical membership-state-at column prefix
@@ -41,6 +43,7 @@ from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.derivations.membership_events import (
     EVENT_CLASS_JOIN,
     EVENT_CLASS_LEAVE,
+    JOIN_INDEX_COLUMN,
     MEMBERSHIP_EVENT_COLUMNS,
     build_membership_events_sql,
     resolve_membership_columns,
@@ -64,6 +67,7 @@ from fabulexa_forge.derivations.row_state_events import (
     EVENT_CLASS_CREATE,
     EVENT_CLASS_DELETE,
     EVENT_CLASS_UPDATE,
+    RECORD_IDENTITY_COLUMNS,
     ROW_STATE_EVENT_COLUMNS,
     build_copy_rank_sql,
     build_copy_ranked_row_state_events_sql,
@@ -91,6 +95,7 @@ __all__ = [
     "EVENT_CLASS_UPDATE",
     "EVENT_CLASS_DELETE",
     "build_row_state_events_sql",
+    "RECORD_IDENTITY_COLUMNS",
     "COPY_RANK_COLUMN",
     "build_copy_rank_sql",
     "build_copy_ranked_row_state_events_sql",
@@ -98,6 +103,7 @@ __all__ = [
     "MEMBERSHIP_EVENT_COLUMNS",
     "EVENT_CLASS_JOIN",
     "EVENT_CLASS_LEAVE",
+    "JOIN_INDEX_COLUMN",
     "resolve_membership_columns",
     "build_membership_events_sql",
     "MEMBERSHIP_STATE_AT_COLUMNS",

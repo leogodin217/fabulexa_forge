@@ -103,8 +103,9 @@ def spine_segments(emit_dir: Path) -> dict[tuple[str, int], str]:
             PROPERTIES,
             ordered=False,
             with_row_ordinal=True,
+            record_identity=(),
         )
-        segment = fold_row_column_names(emit.sidecar, KIND, PROPERTIES).index(
+        segment = fold_row_column_names(emit.sidecar, KIND, PROPERTIES, ()).index(
             "prop__segment"
         )
         rows = emit.query(sql, ())

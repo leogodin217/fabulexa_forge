@@ -199,6 +199,7 @@ def fold_rows(
             change_scope,
             ordered=True,
             with_row_ordinal=with_row_ordinal,
+            record_identity=(),
         )
         return emit.query(sql, ())
 

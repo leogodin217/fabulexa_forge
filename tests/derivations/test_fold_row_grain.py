@@ -130,6 +130,7 @@ def fold_sql(
             scope,
             ordered=True,
             with_row_ordinal=True,
+            record_identity=(),
         )
 
 
@@ -138,7 +139,7 @@ def column_index(
 ) -> dict[str, int]:
     """The fold row's column name -> position (`row_ordinal` excluded)."""
     with open_emit(emit_dir) as emit:
-        names = fold_row_column_names(emit.sidecar, kind, properties)
+        names = fold_row_column_names(emit.sidecar, kind, properties, ())
     return {name: i for i, name in enumerate(names)}
 
 

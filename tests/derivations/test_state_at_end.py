@@ -58,7 +58,13 @@ def _run_at(
     """Open the emit and materialize the horizoned state-at SQL."""
     with open_emit(emit_dir) as emit:
         sql = build_state_at_sql(
-            emit.sidecar, "trunk", kind, properties, horizon_ns, ordered=True
+            emit.sidecar,
+            "trunk",
+            kind,
+            properties,
+            horizon_ns,
+            ordered=True,
+            record_identity=(),
         )
         return emit.query(sql, ())
 

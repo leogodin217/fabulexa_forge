@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Callable, Final, Generator, Iterator, Literal,
 
 from fabulexa_forge.anchor import render_ts
 from fabulexa_forge.derivations.membership_events import (
+    JOIN_INDEX_COLUMN,
     build_membership_events_sql,
 )
 from fabulexa_forge.derivations.membership_events import (
@@ -31,7 +32,7 @@ from fabulexa_forge.derivations.membership_events import (
 )
 from fabulexa_forge.derivations.row_state_events import (
     COPY_RANK_COLUMN,
-    COPY_RANK_IDENTITY_COLUMNS,
+    RECORD_IDENTITY_COLUMNS,
     build_copy_ranked_row_state_events_sql,
     build_record_id_repeat_sql,
     build_row_state_events_sql,
@@ -40,6 +41,7 @@ from fabulexa_forge.derivations.row_state_events import (
     fold_row_column_names as record_fold_row_column_names,
 )
 from fabulexa_forge.playback.types import MembershipAtom, RecordAtom
+from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -139,12 +141,14 @@ def _build_record_after_image(
 ) -> dict[str, str | None] | None:
     """Build one record event's after-image, projected to identity + properties.
 
-    None on a 'd' event. Otherwise record_id, then presentation_id when it is
-    a published identity surface (resolve_selection guarantees it is minted
-    whenever published), then one prop__<p> per selected property, in
-    col_names order (the kind's sidecar declaration order, since
-    selected_properties is always a subset of the full set the fold row was
-    built from).
+    None on a 'd' event. Otherwise record_id, then each fold column after the
+    four-column prefix, in col_names order, published by its category: an
+    identity column (presentation_id or a RECORD_IDENTITY_COLUMNS member) when
+    it is a published identity surface (resolve_selection guarantees
+    presentation_id is minted whenever published); a prop__<p> when <p> is a
+    selected property (col_names order is the kind's sidecar declaration order,
+    since selected_properties is always a subset of the full set the fold row
+    was built from); a ref_kind__<p> never.
 
     Args:
         row: The fold output row.
@@ -160,22 +164,19 @@ def _build_record_after_image(
     if op == "d":
         return None
 
-    publish_presentation_id = "presentation_id" in identity
     selected = frozenset(selected_properties)
     after: dict[str, str | None] = {"record_id": str(row[_IDX_RECORD_ID])}
     for idx in range(4, len(col_names)):
         name = col_names[idx]
-        if name == "presentation_id":
-            if not publish_presentation_id:
-                continue
+        if name == "presentation_id" or name in RECORD_IDENTITY_COLUMNS:
+            published = name in identity
+        elif name.startswith(PROP_PREFIX):
+            published = name[len(PROP_PREFIX) :] in selected
+        else:
+            published = False
+        if published:
             value = row[idx]
             after[name] = None if value is None else str(value)
-            continue
-        prop = name[len("prop__") :]
-        if prop not in selected:
-            continue
-        value = row[idx]
-        after[name] = None if value is None else str(value)
     return after
 
 
@@ -202,7 +203,9 @@ def _build_membership_after_image(
 ) -> dict[str, str | None]:
     """Build one membership event's after-image, projected to selected fields.
 
-    Always non-None (both join and leave carry the full payload).
+    Always non-None (both join and leave carry the full payload). record_id,
+    then each payload column of a selected field, in col_names order;
+    join_index is not published.
 
     Args:
         row: The fold output row.
@@ -217,7 +220,7 @@ def _build_membership_after_image(
     after: dict[str, str | None] = {"record_id": str(row[_IDX_RECORD_ID])}
     for idx in range(4, len(col_names)):
         name = col_names[idx]
-        if _membership_field_name(name) not in selected:
+        if name == JOIN_INDEX_COLUMN or _membership_field_name(name) not in selected:
             continue
         value = row[idx]
         after[name] = None if value is None else str(value)
@@ -341,6 +344,21 @@ def _build_membership_event_row(
     )
 
 
+def _declared_record_identity(sidecar: "Sidecar", kind: str) -> tuple[str, ...]:
+    """Every RECORD_IDENTITY_COLUMNS member records__<kind> declares, in contract
+    order: the identity tier 1's record folds carry and its copy rank reads.
+
+    Args:
+        sidecar: The emit's sidecar.
+        kind: The record kind.
+
+    Returns:
+        The declared identity columns, in contract order.
+    """
+    declared = {col.name for col in sidecar.columns(f"records__{kind}")}
+    return tuple(name for name in RECORD_IDENTITY_COLUMNS if name in declared)
+
+
 def _record_atom_read(
     sidecar: "Sidecar",
     fork_path: str,
@@ -354,10 +372,12 @@ def _record_atom_read(
     projection applies to the after-image only). The count reads the same
     fold with no after-image: `properties` empty, `change_scope` the full
     property set — its event set depends only on the change scope (doc
-    decision 18). Order: (event_sim_time, event_class, record_id), then —
-    when the kind repeats a record_id — copy_rank over the full property set
-    and every identity surface among COPY_RANK_IDENTITY_COLUMNS the kind's
-    records table declares (doc decisions 3, 24).
+    decision 18). The answer's fold and its copy-ranked fold carry, and the
+    copy rank reads, every RECORD_IDENTITY_COLUMNS member the kind's records
+    table declares; the count's fold carries none. Order: (event_sim_time,
+    event_class, record_id), then — when the kind repeats a record_id —
+    copy_rank over the full property set and that identity (doc decisions 3,
+    24).
 
     Args:
         sidecar: The emit's sidecar.
@@ -370,13 +390,15 @@ def _record_atom_read(
     """
     kind = resolved_record.kind
     full_properties = frozenset(resolved_record.full_properties)
-    col_names = record_fold_row_column_names(sidecar, kind, full_properties)
+    record_identity = _declared_record_identity(sidecar, kind)
+    col_names = record_fold_row_column_names(
+        sidecar, kind, full_properties, record_identity
+    )
     presentation_idx = (
         col_names.index("presentation_id")
         if resolved_record.has_presentation_id
         else None
     )
-    declared = {col.name for col in sidecar.columns(f"records__{kind}")}
     return _AtomRead(
         count_fold=build_row_state_events_sql(
             sidecar,
@@ -386,6 +408,7 @@ def _record_atom_read(
             change_scope=full_properties,
             ordered=False,
             with_row_ordinal=False,
+            record_identity=(),
         ),
         fold=build_row_state_events_sql(
             sidecar,
@@ -395,6 +418,7 @@ def _record_atom_read(
             change_scope=full_properties,
             ordered=False,
             with_row_ordinal=False,
+            record_identity=record_identity,
         ),
         order_by=_ATOM_ORDER_PREFIX,
         copy_order=_CopyOrder(
@@ -405,9 +429,7 @@ def _record_atom_read(
                 kind,
                 full_properties,
                 change_scope=full_properties,
-                record_identity=tuple(
-                    name for name in COPY_RANK_IDENTITY_COLUMNS if name in declared
-                ),
+                record_identity=record_identity,
             ),
         ),
         instance_ids=resolved_record.record_ids,
@@ -432,7 +454,7 @@ def _membership_atom_read(
     The answer and the count read one fold, over the table's full
     element-schema field set (the order's field tail, and therefore seq,
     independent of `fields`; the `fields` projection applies to the
-    after-image only). Order: the fold's declared key — (event_sim_time,
+    after-image only). The fold carries join_index. Order: (event_sim_time,
     event_class, record_id, then each field column in
     resolve_membership_columns order as CAST(... AS VARCHAR) NULLS FIRST).
 
@@ -449,12 +471,20 @@ def _membership_atom_read(
     property_name = resolved_membership.property_name
     full_fields = resolved_membership.full_fields
     fold = build_membership_events_sql(
-        sidecar, fork_path, owner_kind, property_name, full_fields, ordered=False
+        sidecar,
+        fork_path,
+        owner_kind,
+        property_name,
+        full_fields,
+        ordered=False,
+        with_join_index=True,
     )
     col_names = membership_fold_row_column_names(
-        sidecar, owner_kind, property_name, full_fields
+        sidecar, owner_kind, property_name, full_fields, with_join_index=True
     )
-    field_order = varchar_nulls_first_order(col_names[4:])
+    field_order = varchar_nulls_first_order(
+        [name for name in col_names[4:] if name != JOIN_INDEX_COLUMN]
+    )
     return _AtomRead(
         count_fold=fold,
         fold=fold,
@@ -642,11 +672,11 @@ def iter_playback_events(
          the repeat check is positive — the fold read through
          build_copy_ranked_row_state_events_sql(sidecar, fork_path, kind, full
          properties, change_scope = full properties, every identity surface among
-         record_index / origin / origin_number the kind's records table declares);
+         RECORD_IDENTITY_COLUMNS the kind's records table declares);
          copy_rank is dropped from the row read into Python;
-       - membership atom: the fold's own declared key, (event_sim_time,
-         event_class, record_id, then each field column in resolve_membership_columns
-         order as CAST(... AS VARCHAR) NULLS FIRST).
+       - membership atom: (event_sim_time, event_class, record_id, then each field
+         column in resolve_membership_columns order as CAST(... AS VARCHAR) NULLS
+         FIRST).
        Each SELECT is read through Emit.query_batches(sql, params, _BATCH_ROWS), on
        its own cursor.
     4. The atoms merge lazily (heapq.merge, stable) on the cross-atom key

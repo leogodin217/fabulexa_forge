@@ -29,6 +29,10 @@ MEMBERSHIP_EVENT_COLUMNS: tuple[str, ...] = (
     "op",
 )
 
+#: The membership row's key component beside record_id, carried under
+#: with_join_index (BIGINT, never cast).
+JOIN_INDEX_COLUMN: str = "join_index"
+
 #: event_class value for a join event (joined_sim_time).
 EVENT_CLASS_JOIN: int = 0
 
@@ -128,11 +132,14 @@ def fold_row_column_names(
     owner_kind: str,
     property_name: str,
     fields: Sequence[str],
+    *,
+    with_join_index: bool,
 ) -> list[str]:
     """The membership-events fold's row column names, in emission order.
 
-    MEMBERSHIP_EVENT_COLUMNS (the four fixed prefix columns) followed by
-    resolve_membership_columns' payload columns after its leading
+    MEMBERSHIP_EVENT_COLUMNS (the four fixed prefix columns), then 'join_index'
+    under with_join_index, then resolve_membership_columns' payload columns after
+    its leading
     'record_id' (already covered by the prefix) — the single column-name
     list matching build_membership_events_sql's SELECT order. Shared by
     every caller that must destructure a fold row by name (the streaming
@@ -143,11 +150,12 @@ def fold_row_column_names(
         owner_kind: The membership table's owner kind.
         property_name: The membership property name.
         fields: The selected element-schema field names (bare).
+        with_join_index: As build_membership_events_sql.
 
     Returns:
         Ordered column names: 'record_id', 'event_sim_time', 'event_class',
-        'op', then one or two payload columns per selected field in
-        element-schema declaration order.
+        'op', then 'join_index' under with_join_index, then one or two payload
+        columns per selected field in element-schema declaration order.
 
     Raises:
         TableNotFoundError: No membership entry for (owner_kind,
@@ -158,7 +166,8 @@ def fold_row_column_names(
         sidecar, owner_kind, property_name, fields
     )
     # payload_cols[0] == 'record_id', already in MEMBERSHIP_EVENT_COLUMNS[0]
-    return list(MEMBERSHIP_EVENT_COLUMNS) + list(payload_cols[1:])
+    join_index = [JOIN_INDEX_COLUMN] if with_join_index else []
+    return [*MEMBERSHIP_EVENT_COLUMNS, *join_index, *payload_cols[1:]]
 
 
 def build_membership_events_sql(
@@ -169,6 +178,7 @@ def build_membership_events_sql(
     fields: Sequence[str],
     *,
     ordered: bool,
+    with_join_index: bool,
 ) -> str:
     """Build the membership join/leave event stream for one membership table.
 
@@ -177,15 +187,16 @@ def build_membership_events_sql(
     no sim_time window) and unpivots each interval into a join at joined_sim_time
     and, when left_sim_time is non-null, a leave at left_sim_time (UNION ALL of
     the join projection and the left_sim_time-non-null leave projection). Output
-    columns are MEMBERSHIP_EVENT_COLUMNS plus the resolve_membership_columns tail;
-    the owner record_id and every element-field column are wrapped in
-    CAST(<col> AS VARCHAR) (VARCHAR-or-NULL); event_sim_time and event_class are
-    projected as raw integers. Under `ordered`, ORDER BY (event_sim_time,
-    event_class, record_id, then the selected-field columns in
-    resolve_membership_columns order); each field column ordered NULLS FIRST
-    (explicit — DuckDB ASC default is NULLS LAST), a reference field by
-    member__<f>__kind then member__<f>__id. Reads only the membership table and
-    the sidecar.
+    columns are MEMBERSHIP_EVENT_COLUMNS, then join_index under
+    `with_join_index`, then the resolve_membership_columns tail; the owner
+    record_id and every element-field column are wrapped in
+    CAST(<col> AS VARCHAR) (VARCHAR-or-NULL); event_sim_time, event_class and
+    join_index are projected as raw integers. Under `ordered`, ORDER BY
+    (event_sim_time, event_class, record_id, then the selected-field columns in
+    resolve_membership_columns order, then join_index under `with_join_index`);
+    each field column ordered NULLS FIRST (explicit — DuckDB ASC default is NULLS
+    LAST), a reference field by member__<f>__kind then member__<f>__id. Reads
+    only the membership table and the sidecar.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -198,9 +209,14 @@ def build_membership_events_sql(
             False returns the same statement without its trailing `ORDER BY`,
             for a caller that states the order at its own outermost `SELECT`.
             Required: every caller states it.
+        with_join_index: True carries the row's join_index (BIGINT, never cast)
+            as the first column after op, and appends it as the last component
+            of the declared ORDER BY; False is byte-identical to the fold before
+            this parameter. Required: every caller states it.
 
     Returns:
-        The membership event SELECT.
+        The membership event SELECT: fold_row_column_names' columns for the same
+        arguments.
 
     Raises:
         TableNotFoundError: No membership entry for (owner_kind,
@@ -219,6 +235,8 @@ def build_membership_events_sql(
     # Build the field-value SELECT expressions for after-image columns
     # payload_cols[1:] are the field columns in declaration order
     field_col_exprs = _build_field_col_exprs(payload_cols[1:])
+    if with_join_index:
+        field_col_exprs.insert(0, f'"{JOIN_INDEX_COLUMN}"')
 
     # join projection: event_sim_time = joined_sim_time, event_class = 0
     join_select = _build_event_select(
@@ -251,6 +269,8 @@ def build_membership_events_sql(
     ]
     for col in payload_cols[1:]:
         order_parts.append(f'CAST("{col}" AS VARCHAR) NULLS FIRST')
+    if with_join_index:
+        order_parts.append(f'"{JOIN_INDEX_COLUMN}"')
 
     order_by = ", ".join(order_parts)
 
@@ -289,7 +309,8 @@ def _build_event_select(
         event_time_expr: SQL expression for event_sim_time (e.g. '"joined_sim_time"').
         event_class: Integer event_class value (0=join, 1=leave).
         op: String op value ('join' or 'leave').
-        field_col_exprs: CAST expressions for payload field columns.
+        field_col_exprs: The columns after op: join_index when carried, then
+            the CAST expressions for payload field columns.
         where_extra: Optional additional WHERE condition
             (e.g. 'left_sim_time IS NOT NULL').
 

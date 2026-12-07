@@ -79,7 +79,13 @@ def _events(
     """Open the emit and materialize the membership events SQL."""
     with open_emit(emit_dir) as emit:
         sql = build_membership_events_sql(
-            emit.sidecar, FORK_PATH, owner_kind, property_name, fields, ordered=True
+            emit.sidecar,
+            FORK_PATH,
+            owner_kind,
+            property_name,
+            fields,
+            ordered=True,
+            with_join_index=False,
         )
         return emit.query(sql, ())
 

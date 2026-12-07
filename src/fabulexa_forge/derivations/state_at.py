@@ -33,6 +33,7 @@ from fabulexa_forge.derivations.properties import (
     partition_properties,
     selected_property_columns,
 )
+from fabulexa_forge.derivations.row_state_events import resolve_record_identity
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 #: The fixed canonical prefix columns for state-at reconstruction. presentation_id
@@ -160,6 +161,7 @@ def build_state_at_sql(
     horizon_ns: int,
     *,
     ordered: bool,
+    record_identity: tuple[str, ...],
 ) -> str:
     """Build the canonical state-at SELECT for one kind at a single horizon.
 
@@ -167,7 +169,8 @@ def build_state_at_sql(
     reconstructed from every event with sim_time < horizon_ns. Columns are
     STATE_AT_COLUMNS (record_id, created_sim_time, active, deactivated_at — the
     latter two horizon-rendered, raw ns), plus presentation_id when the kind
-    carries it, plus one prop__<p> per selected property in sidecar
+    carries it, plus record_identity's columns, plus one prop__<p> per selected
+    property in sidecar
     column-declaration order: history-tracked properties as the most-recent
     history.value strictly before the horizon (codec VARCHAR; NULL when none is at
     or before), untracked properties as the current records value (the declared
@@ -177,8 +180,8 @@ def build_state_at_sql(
     (VARCHAR); beside a tracked one the as-of history value split at its first
     colon (split_any_kind_history_value) — the id in prop__<p>, the kind in
     ref_kind__<p>, both NULL for a NULL value or one with no colon. A fixed
-    reference is one column. No fold column reads ref_index__, origin or
-    origin_number. The history_tracked
+    reference is one column. No fold column reads ref_index__, and origin and
+    origin_number only through record_identity. The history_tracked
     partition applies the `is True` convention: a flag of exactly True is type-2
     (history-tracked); False or None is type-1 (current-value). Under
     `ordered`, ordered by (created_sim_time, record_id). Reads history and
@@ -198,20 +201,29 @@ def build_state_at_sql(
             False returns the same statement without its trailing `ORDER BY`,
             for a caller that states the order at its own outermost `SELECT`.
             Required: every caller states it.
+        record_identity: Identity columns carried verbatim (raw type, not cast)
+            from the row's records row after deactivated_at and presentation_id
+            (when minted) and before the prop__ columns, in contract order
+            whatever the order given; a subset of RECORD_IDENTITY_COLUMNS each
+            declared by records__<kind>. () is byte-identical to the fold before
+            this parameter. Required: every caller states it.
 
     Returns:
         A complete SELECT producing STATE_AT_COLUMNS (plus presentation_id
-        when present, plus one prop__<p> per selected property, each any-kind
-        one followed by its ref_kind__<p>); under `ordered`, ordered by
-        (created_sim_time, record_id).
+        when present, plus record_identity's columns, plus one prop__<p> per
+        selected property, each any-kind one followed by its ref_kind__<p>);
+        under `ordered`, ordered by (created_sim_time, record_id).
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
-        ExportError: A selected property has no prop__<property> column on the kind.
+        ExportError: A selected property has no prop__<property> column on the
+            kind; record_identity names a column outside RECORD_IDENTITY_COLUMNS,
+            or one records__<kind> does not declare.
     """
     table_name, cols, tracked_set, has_pid = _resolve_kind_columns(
         sidecar, kind, properties
     )
+    identity_columns = resolve_record_identity(kind, cols, record_identity)
 
     fp_lit = _sql_literal(fork_path)
 
@@ -234,6 +246,7 @@ def build_state_at_sql(
         select_parts.append(
             'CAST("_rec"."presentation_id" AS VARCHAR) AS "presentation_id"'
         )
+    select_parts.extend(f'"_rec"."{name}"' for name in identity_columns)
 
     prop_select_parts, joins = _build_prop_select_and_joins(
         fork_path, kind, cols, properties, tracked_set, horizon_ns

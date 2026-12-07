@@ -805,6 +805,7 @@ def _build_records_arm_sql(
         change_scope=properties,
         ordered=True,
         with_row_ordinal=True,
+        record_identity=(),
     )
 
     narrowed_sql = _narrow_fold_by_spine_sql(sidecar, fork_path, kind, source, fold_sql)
@@ -1081,7 +1082,13 @@ def _build_membership_arm_sql(
     assert property_name is not None, "a membership source carries its property"
     bare_fields = tuple(bare for bare, _output in source.audited_properties)
     fold_sql = build_membership_events_sql(
-        sidecar, fork_path, owner_kind, property_name, bare_fields, ordered=True
+        sidecar,
+        fork_path,
+        owner_kind,
+        property_name,
+        bare_fields,
+        ordered=True,
+        with_join_index=False,
     )
     fold_sql = _narrow_fold_by_spine_sql(
         sidecar, fork_path, owner_kind, source, fold_sql

@@ -1579,9 +1579,14 @@ def _build_stream_fold(
                 property_name,
                 stream.fields,
                 ordered=False,
+                with_join_index=False,
             ),
             membership_fold_row_column_names(
-                sidecar, owner_kind, property_name, stream.fields
+                sidecar,
+                owner_kind,
+                property_name,
+                stream.fields,
+                with_join_index=False,
             ),
             predicates,
         )
@@ -1595,8 +1600,9 @@ def _build_stream_fold(
             change_scope=_kind_change_scope(sidecar, stream),
             ordered=False,
             with_row_ordinal=False,
+            record_identity=(),
         ),
-        record_fold_row_column_names(sidecar, stream.kind, properties),
+        record_fold_row_column_names(sidecar, stream.kind, properties, ()),
         predicates,
     )
 
@@ -2395,11 +2401,17 @@ def _iter_kind_snapshot_events(
         properties = frozenset(stream.properties)
         identity = resolution.identity_by_stream[stream.name]
 
-        after_image_cols = resolve_stream_columns(sidecar, kind, properties)
+        after_image_cols = resolve_stream_columns(sidecar, kind, properties, ())
         col_names = list(STATE_AT_COLUMNS) + after_image_cols[1:]
 
         state_sql = build_state_at_sql(
-            sidecar, fork_path, kind, properties, horizon_ns, ordered=False
+            sidecar,
+            fork_path,
+            kind,
+            properties,
+            horizon_ns,
+            ordered=False,
+            record_identity=(),
         )
         repeat = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
         sql = _compose_snapshot_query(

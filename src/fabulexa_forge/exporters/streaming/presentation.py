@@ -215,7 +215,7 @@ def resolve_stream_output_columns(
             `<p>_kind` selected beside any-kind `<p>` included), or one
             collides with a published identity key.
     """
-    fold_columns = resolve_stream_columns(sidecar, kind, frozenset(properties))
+    fold_columns = resolve_stream_columns(sidecar, kind, frozenset(properties), ())
     selected = frozenset(properties)
     _validate_rename_keys(rename, selected, identity.published, "property")
 

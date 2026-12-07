@@ -46,11 +46,11 @@ FORK_PATH = "trunk"
 
 _HOLDER_FIELDS = ("subject", "claim")
 
-_P1 = ("d1", 100, "customer", "p1", "seat")
-_E1 = ("d1", 250, "staff", "e1", "seat")
-_P2 = ("d2", 150, "customer", "p2", None)
+_P1 = ("d1", 100, 0, "customer", "p1", "seat")
+_E1 = ("d1", 250, 1, "staff", "e1", "seat")
+_P2 = ("d2", 150, 0, "customer", "p2", None)
 """The scaffold's holders intervals as state-at rows over `subject`, `claim`:
-record_id, joined_sim_time, member__subject__kind, member__subject__id,
+record_id, joined_sim_time, join_index, member__subject__kind, member__subject__id,
 elem__claim. p1 is closed 100-250, e1 open from 250, p2 closed 150-400."""
 
 
@@ -64,7 +64,13 @@ def _state_at(
     """Open the emit and materialize the membership state-at SQL."""
     with open_emit(emit_dir) as emit:
         sql = build_membership_state_at_sql(
-            emit.sidecar, FORK_PATH, owner_kind, property_name, fields, horizon_ns
+            emit.sidecar,
+            FORK_PATH,
+            owner_kind,
+            property_name,
+            fields,
+            horizon_ns,
+            ordered=True,
         )
         return emit.query(sql, ())
 
@@ -125,8 +131,8 @@ class TestContainment:
 
     def test_left_sim_time_never_projected(self, tmp_path: Path) -> None:
         """left_sim_time is not among the leading columns, and a closed
-        interval's row (p1 at 101, left 250) carries record_id, joined_sim_time
-        and the selected fields, never its 250."""
+        interval's row (p1 at 101, left 250) carries record_id, joined_sim_time,
+        join_index and the selected fields, never its 250."""
         assert "left_sim_time" not in MEMBERSHIP_STATE_AT_COLUMNS
         rows = _holders_at(build_membership_emit(tmp_path), 101)
         assert rows == [_P1]
@@ -145,7 +151,7 @@ class TestShapeAndOrder:
         rows = _state_at(
             build_membership_emit(tmp_path), DESK_KIND, HOLDERS, ("claim",), 101
         )
-        assert rows == [("d1", 100, "seat")]
+        assert rows == [("d1", 100, 0, "seat")]
 
     def test_reference_field_column_shape(self, tmp_path: Path) -> None:
         """The reference field `subject` projects as the kind/id pair, each
@@ -153,14 +159,14 @@ class TestShapeAndOrder:
         rows = _state_at(
             build_membership_emit(tmp_path), DESK_KIND, HOLDERS, ("subject",), 251
         )
-        assert rows == [("d2", 150, "customer", "p2"), ("d1", 250, "staff", "e1")]
+        assert rows == [("d2", 150, 0, "customer", "p2"), ("d1", 250, 1, "staff", "e1")]
 
     def test_empty_fields_returns_identity_and_joined_only(
         self, tmp_path: Path
     ) -> None:
-        """Empty fields project record_id and joined_sim_time only."""
+        """Empty fields project record_id, joined_sim_time and join_index only."""
         rows = _state_at(build_membership_emit(tmp_path), DESK_KIND, HOLDERS, (), 251)
-        assert rows == [("d2", 150), ("d1", 250)]
+        assert rows == [("d2", 150, 0), ("d1", 250, 1)]
 
     def test_joined_sim_time_is_raw_integer(self, tmp_path: Path) -> None:
         """joined_sim_time is projected as a raw integer, not VARCHAR."""
@@ -179,7 +185,7 @@ class TestShapeAndOrder:
         emit_dir = build_membership_emit(tmp_path, waiters=waiters)
         assert_conformant(emit_dir)
         rows = _state_at(emit_dir, QUEUE_KIND, WAITERS, (), 200)
-        assert rows == [("q1", 50), ("q1", 100), ("q2", 100)]
+        assert rows == [("q1", 50, 0), ("q1", 100, 1), ("q2", 100, 0)]
 
     def test_field_tail_orders_by_kind_then_id_nulls_first(
         self, tmp_path: Path
@@ -191,7 +197,7 @@ class TestShapeAndOrder:
         emit_dir = build_membership_emit(tmp_path, waiters=waiters)
         assert_conformant(emit_dir)
         rows = _state_at(emit_dir, QUEUE_KIND, WAITERS, ("subject",), 301)
-        assert [row[2:] for row in rows if row[1] == 300] == [
+        assert [row[3:] for row in rows if row[1] == 300] == [
             (None, None),
             ("customer", "p2"),
             ("customer", "p3"),

@@ -52,11 +52,57 @@ EVENT_CLASS_UPDATE: int = 1
 #: event_class value for a delete event (deactivation at deactivated_at).
 EVENT_CLASS_DELETE: int = 2
 
+RECORD_IDENTITY_COLUMNS: Final[tuple[str, ...]] = (
+    "record_index",
+    "origin",
+    "origin_number",
+)
+"""The identity columns a record fold may carry and a copy rank may read, in contract
+column order: the domain of the folds' record_identity keyword and of the rank."""
+
+
+def resolve_record_identity(
+    kind: str,
+    cols: "tuple[ColumnSpec, ...]",
+    record_identity: tuple[str, ...],
+) -> list[str]:
+    """Validate a record_identity argument; return its columns in contract order.
+
+    The single check every record fold and the copy rank apply, so the carried and
+    the ranked identity accept exactly the same names.
+
+    Args:
+        kind: The record kind.
+        cols: records__<kind> columns in sidecar order.
+        record_identity: Identity column names, in any order.
+
+    Returns:
+        record_identity's columns in RECORD_IDENTITY_COLUMNS order.
+
+    Raises:
+        ExportError: record_identity names a column outside RECORD_IDENTITY_COLUMNS,
+            or one records__<kind> does not declare.
+    """
+    declared = {col.name for col in cols}
+    for name in record_identity:
+        if name not in RECORD_IDENTITY_COLUMNS:
+            raise ExportError(
+                f"kind '{kind}': record identity column '{name}' is not one of"
+                f" {', '.join(RECORD_IDENTITY_COLUMNS)}"
+            )
+        if name not in declared:
+            raise ExportError(
+                f"kind '{kind}': record identity column '{name}' is not declared"
+                f" by records__{kind}"
+            )
+    return [name for name in RECORD_IDENTITY_COLUMNS if name in record_identity]
+
 
 def resolve_stream_columns(
     sidecar: "Sidecar",
     kind: str,
     properties: frozenset[str],
+    record_identity: tuple[str, ...],
 ) -> list[str]:
     """The ordered carried-column names for a kind's after-image.
 
@@ -71,10 +117,13 @@ def resolve_stream_columns(
         sidecar: The open emit's sidecar (resolves the surrogate and prop__ columns).
         kind: The record kind.
         properties: The selected property names (bare).
+        record_identity: The identity columns the fold carries, a subset of
+            RECORD_IDENTITY_COLUMNS in any order; () carries none.
 
     Returns:
         Column names in after-image order: 'record_id', then 'presentation_id' when
-        the kind carries a surrogate, then one 'prop__<p>' per selected property in
+        the kind carries a surrogate, then record_identity's columns in contract
+        order, then one 'prop__<p>' per selected property in
         sidecar column-declaration order, followed by 'ref_kind__<p>' when the
         column carries `references_kind_column`. This is the single after-image column
         order; the engine's fold-row column list is ROW_STATE_EVENT_COLUMNS +
@@ -82,7 +131,9 @@ def resolve_stream_columns(
 
     Raises:
         TableNotFoundError: The kind has no records__<kind> table.
-        ExportError: A selected property has no prop__<property> column on the kind.
+        ExportError: A selected property has no prop__<property> column on the kind;
+            record_identity names a column outside RECORD_IDENTITY_COLUMNS or one
+            records__<kind> does not declare.
     """
     table_name = f"records__{kind}"
     cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
@@ -94,6 +145,8 @@ def resolve_stream_columns(
     # presentation_id second, when the kind carries a surrogate
     if has_presentation_id(sidecar, kind):
         names.append("presentation_id")
+
+    names.extend(resolve_record_identity(kind, cols, record_identity))
 
     # prop__<p> columns in sidecar column-declaration order for selected
     # properties, each any-kind one followed by its ref_kind__<p>
@@ -107,6 +160,7 @@ def fold_row_column_names(
     sidecar: "Sidecar",
     kind: str,
     properties: frozenset[str],
+    record_identity: tuple[str, ...],
 ) -> list[str]:
     """The row-state-events fold's row column names, in emission order.
 
@@ -121,18 +175,21 @@ def fold_row_column_names(
         sidecar: The open emit's sidecar.
         kind: The record kind.
         properties: The selected property names (bare), of either class.
+        record_identity: The identity columns the fold carries (as
+            resolve_stream_columns).
 
     Returns:
         Ordered column names: 'record_id', 'event_sim_time', 'event_class',
-        'op', then 'presentation_id' (when the kind carries one), then one
-        'prop__<p>' per selected property in sidecar declaration order, each
-        any-kind one followed by its 'ref_kind__<p>'.
+        'op', then 'presentation_id' (when the kind carries one), then
+        record_identity's columns in contract order, then one 'prop__<p>' per
+        selected property in sidecar declaration order, each any-kind one
+        followed by its 'ref_kind__<p>'.
 
     Raises:
         TableNotFoundError: The kind has no records__<kind> table.
-        ExportError: A selected property has no prop__<property> column.
+        ExportError: As resolve_stream_columns.
     """
-    after_image = resolve_stream_columns(sidecar, kind, properties)
+    after_image = resolve_stream_columns(sidecar, kind, properties, record_identity)
     # after_image[0] == 'record_id', which is already in ROW_STATE_EVENT_COLUMNS[0]
     return list(ROW_STATE_EVENT_COLUMNS) + after_image[1:]
 
@@ -303,6 +360,7 @@ def build_row_state_events_sql(
     *,
     ordered: bool,
     with_row_ordinal: bool,
+    record_identity: tuple[str, ...],
 ) -> str:
     """Build the canonical row-state-events SELECT for one kind.
 
@@ -387,11 +445,19 @@ def build_row_state_events_sql(
             record's consecutive events per copy (source's event log). False
             leaves the columns fold_row_column_names names. Required: every
             caller states it.
+        record_identity: Identity columns to carry from the event's own records
+            row, a subset of RECORD_IDENTITY_COLUMNS each declared by
+            records__<kind>; emitted after presentation_id and before the prop__
+            columns, in contract order whatever the order given, cast to codec
+            VARCHAR, NULL on a 'd' row, read off the "_rows" spine like
+            presentation_id. () carries none and is byte-identical to the fold
+            before this parameter. The event set and its order never depend on
+            it. Required: every caller states it.
 
     Returns:
         A complete SELECT producing fold_row_column_names' columns
-        (ROW_STATE_EVENT_COLUMNS, presentation_id when present, the selected
-        properties' fold columns), plus `row_ordinal` last under
+        (ROW_STATE_EVENT_COLUMNS, presentation_id when present, record_identity's
+        columns, the selected properties' fold columns), plus `row_ordinal` last under
         `with_row_ordinal`; under `ordered`, ordered by
         (event_sim_time, event_class, record_id).
 
@@ -400,11 +466,14 @@ def build_row_state_events_sql(
             engine's up-front validation (StreamKindResolvable) catches this first.
         ExportError: A name in `properties` or `change_scope` has no
             prop__<name> column on the kind. Likewise defensive —
-            StreamPropertyResolvable catches it first.
+            StreamPropertyResolvable catches it first. record_identity names a
+            column outside RECORD_IDENTITY_COLUMNS, or one records__<kind> does
+            not declare.
     """
     table_name = f"records__{kind}"
     cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
     _validate_selected_properties(kind, cols, properties, label="stream kind")
+    identity_columns = resolve_record_identity(kind, cols, record_identity)
 
     change_tracked_props, _ = partition_properties(sidecar, kind, change_scope)
     after_image_tracked_props, _ = partition_properties(sidecar, kind, properties)
@@ -418,8 +487,9 @@ def build_row_state_events_sql(
         for index, prop in enumerate(after_image_tracked_props)
     }
 
-    # After-image columns in resolve_stream_columns order: presentation_id, then
-    # each selected property's fold columns in sidecar order (fold_property_exprs:
+    # After-image columns in resolve_stream_columns order: presentation_id, the
+    # carried identity columns, then each selected property's fold columns in
+    # sidecar order (fold_property_exprs:
     # the any-kind pair included), the current-value ones read off the event's own
     # row "_rec". Every after-image column is NULL on a 'd' row.
     after_image_exprs: list[tuple[str, str]] = []
@@ -429,6 +499,9 @@ def build_row_state_events_sql(
             ('CAST("_rec"."presentation_id" AS VARCHAR)', "presentation_id")
         )
         rec_columns.append("presentation_id")
+    for name in identity_columns:
+        after_image_exprs.append((f'CAST("_rec"."{name}" AS VARCHAR)', name))
+        rec_columns.append(name)
     for col in selected_property_columns(cols, properties):
         tracked_value_expr = tracked_value_exprs.get(col.name[len(PROP_PREFIX) :])
         after_image_exprs.extend(fold_property_exprs(col, tracked_value_expr))
@@ -497,13 +570,6 @@ def build_row_state_events_sql(
 #: The rank of a records row among the rows of its record_id (build_copy_rank_sql).
 COPY_RANK_COLUMN: Final[str] = "copy_rank"
 
-#: The identity surfaces a copy rank may read, in contract column order.
-COPY_RANK_IDENTITY_COLUMNS: Final[tuple[str, ...]] = (
-    "record_index",
-    "origin",
-    "origin_number",
-)
-
 
 def build_record_id_repeat_sql(fork_path: str, kind: str) -> str:
     """The one-row repeat check: does records__<kind> repeat a record_id?
@@ -553,28 +619,12 @@ def _copy_rank_exprs(
         records columns they read, in order.
 
     Raises:
-        ExportError: record_identity names a column outside
-            COPY_RANK_IDENTITY_COLUMNS or one records__<kind> does not declare.
+        ExportError: As resolve_record_identity.
     """
-    declared = {col.name for col in cols}
-    for name in record_identity:
-        if name not in COPY_RANK_IDENTITY_COLUMNS:
-            raise ExportError(
-                f"kind '{kind}': copy rank identity column '{name}' is not one of"
-                f" {', '.join(COPY_RANK_IDENTITY_COLUMNS)}"
-            )
-        if name not in declared:
-            raise ExportError(
-                f"kind '{kind}': copy rank identity column '{name}' is not declared"
-                f" by records__{kind}"
-            )
-
     sources: list[str] = []
     if has_presentation_id(sidecar, kind):
         sources.append("presentation_id")
-    sources.extend(
-        name for name in COPY_RANK_IDENTITY_COLUMNS if name in record_identity
-    )
+    sources.extend(resolve_record_identity(kind, cols, record_identity))
     rank_exprs = [f'CAST("_rec"."{name}" AS VARCHAR)' for name in sources]
 
     _, current_props = partition_properties(sidecar, kind, properties)
@@ -616,8 +666,8 @@ def build_copy_rank_sql(
         kind: The record kind.
         properties: The property set whose current-value members rank (tier 1 passes
             its full fold property set).
-        record_identity: Identity columns that rank, a subset of ('record_index',
-            'origin', 'origin_number'), in any order (ranked in contract order).
+        record_identity: Identity columns that rank, a subset of
+            RECORD_IDENTITY_COLUMNS, in any order (ranked in contract order).
 
     Returns:
         A SELECT of (record_id, row_ordinal, copy_rank), unordered.
@@ -660,10 +710,12 @@ def build_copy_ranked_row_state_events_sql(
 ) -> str:
     """The row-state-events fold with each row's copy rank appended.
 
-    The fold (build_row_state_events_sql, ordered=False, with_row_ordinal=True)
-    joined on (record_id, ROW_ORDINAL_COLUMN) to build_copy_rank_sql over the
-    same `properties` and `record_identity`: one rank row per fold row, so the
-    join neither drops nor fans out an event. The single definition every head
+    The fold (build_row_state_events_sql, ordered=False, with_row_ordinal=True,
+    carrying `record_identity`) joined on (record_id, ROW_ORDINAL_COLUMN) to
+    build_copy_rank_sql over the same `properties` and `record_identity`: one rank
+    row per fold row, so the join neither drops nor fans out an event. The ranked
+    identity is the carried identity, so the rank orders copies exactly as the
+    published after-image tail would. The single definition every head
     that orders a repeated record_id's copies by COPY_RANK_COLUMN reads; each
     states its own order at its own outermost SELECT.
 
@@ -675,11 +727,12 @@ def build_copy_ranked_row_state_events_sql(
             whose current-value members rank.
         change_scope: The property names whose history-tracked subset drives 'u'
             event membership.
-        record_identity: Identity columns that rank (build_copy_rank_sql).
+        record_identity: Identity columns the fold carries and the rank reads
+            (build_row_state_events_sql, build_copy_rank_sql).
 
     Returns:
-        A SELECT of fold_row_column_names' columns (ROW_ORDINAL_COLUMN dropped),
-        then COPY_RANK_COLUMN; unordered.
+        A SELECT of fold_row_column_names(sidecar, kind, properties,
+        record_identity)'s columns, then COPY_RANK_COLUMN; unordered.
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
@@ -693,6 +746,7 @@ def build_copy_ranked_row_state_events_sql(
         change_scope,
         ordered=False,
         with_row_ordinal=True,
+        record_identity=record_identity,
     )
     copy_rank = build_copy_rank_sql(
         sidecar, fork_path, kind, properties, record_identity

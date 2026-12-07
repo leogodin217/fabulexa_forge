@@ -137,7 +137,13 @@ def test_horizon_ns_composes_build_state_at_sql_at_exactly_t(tmp_path: Path) -> 
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, horizon)
         expected = build_state_at_sql(
-            emit.sidecar, fork_path, spec.kind, spec.properties, horizon, ordered=True
+            emit.sidecar,
+            fork_path,
+            spec.kind,
+            spec.properties,
+            horizon,
+            ordered=True,
+            record_identity=(),
         )
     assert expected in sql
 

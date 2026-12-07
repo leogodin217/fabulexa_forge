@@ -2,7 +2,7 @@ sprint: playback-selection-surface
 parent_branch: base-format-15
 baseline_sha: b1d2c77cfe1e2c8b6910cbfaa5a267795ef1cb51
 started: 2026-12-07
-current_phase: 2
+current_phase: 3
 capabilities:
   - notices: [the channel moved to the mode-neutral fabulexa_forge.notices; Notice and NoticeSink re-exported from fabulexa_forge.playback]
   - derivations: [record_identity on the record folds and their column-order producers, with_join_index on membership-events, ordered and join_index on membership-state-at]
@@ -75,7 +75,7 @@ phases:
           - "tests/playback/test_shaped_date_dimension.py"
           - "tests/playback/test_shaped_supplements.py"
   2:
-    status: pending
+    status: complete
     name: "The fold keywords"
     demo: "docs/sprints/playback-selection-surface/demos/phase_2_fold_keywords.py"
     gate: "uv run pytest tests/playback tests/derivations tests/exporters/streaming -q (~4.5 min) -> ~/.claude/handoffs/control2/gate make check  # shared surface; ~23 min"

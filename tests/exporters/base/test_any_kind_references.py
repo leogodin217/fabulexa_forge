@@ -242,7 +242,13 @@ def _state_at_row_count(emit: Emit, horizon_ns: int | None) -> object:
         sql = build_state_at_end_sql(emit.sidecar, "trunk", QUEUE_KIND, props)
     else:
         sql = build_state_at_sql(
-            emit.sidecar, "trunk", QUEUE_KIND, props, horizon_ns, ordered=True
+            emit.sidecar,
+            "trunk",
+            QUEUE_KIND,
+            props,
+            horizon_ns,
+            ordered=True,
+            record_identity=(),
         )
     return emit.query(f"SELECT count(*) FROM ({sql})", ())[0][0]
 

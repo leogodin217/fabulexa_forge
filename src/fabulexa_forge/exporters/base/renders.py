@@ -601,7 +601,13 @@ def build_base_render_sql(
     """
     state_at_sql = (
         build_state_at_sql(
-            sidecar, fork_path, spec.kind, spec.properties, horizon_ns, ordered=True
+            sidecar,
+            fork_path,
+            spec.kind,
+            spec.properties,
+            horizon_ns,
+            ordered=True,
+            record_identity=(),
         )
         if horizon_ns is not None
         else build_state_at_end_sql(sidecar, fork_path, spec.kind, spec.properties)
