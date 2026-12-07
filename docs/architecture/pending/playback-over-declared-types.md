@@ -100,7 +100,7 @@ cannot report a notice at all.
   the reader's locator.
 - Shaped `state(T)` over a source shape runs no elected-key check. On a conflicting copy
   with `keys: {customer: record_index}`, `window()` gives `elected-key-duplicate` and
-  `state()` gives nothing over the same data. The `_compile_state_specs` docstring says the
+  `state()` gives nothing over the same data. The state compile's own docstring says the
   check runs. It does not.
 
 The ledger shows none of this. Its 41 `playback` entries are test-side:
@@ -188,15 +188,18 @@ gives none. The truncated tape needs no redesign, so no split is needed (control
 - **Derivations: three folds gain opt-in, required keywords.** Every existing caller passes
   "off" and keeps byte-identical output.
   - Row-state-events and state-at take `record_identity`: the identity columns to carry
-    from the event's (the row's) own records row. The one column-order producer takes the
-    same argument.
+    from the event's (the row's) own records row. The one column-order producer and the
+    fold-row column-name list take the same argument.
   - Membership-events takes `with_join_index`: it carries `join_index` in its payload and
-    as the last component of its order.
-  - Membership-state-at always carries `join_index`. Playback is its only consumer.
+    as the last component of its order. Its fold-row column-name list takes the same
+    argument.
+  - Membership-state-at always carries `join_index`, as the last component of its order,
+    and gains the required `ordered` keyword every other fold has. Playback is its only
+    consumer.
 - **The notice channel.**
-  - It moves from under `exporters` to a mode-neutral module beside `errors` and `anchor`.
-    It imports nothing from any mode, and tier 1 may import no mode code.
-  - Its names and behaviour are unchanged.
+  - The module moves whole from under `exporters` to a mode-neutral module beside `errors`
+    and `anchor`. It imports nothing from any mode, and tier 1 may import no mode code.
+  - Its names and behaviour are unchanged. Nothing outside forge imports it.
   - `fabulexa_forge.playback` re-exports `Notice` and `NoticeSink`.
 - **The stream head and render.** They change only in their calls: they pass the new fold
   keywords as off and import the moved notice channel. Their output is byte-identical.
@@ -237,9 +240,11 @@ Each selected atom is one query. The query is built from:
 - the bounds `start ≤ event_sim_time < end`, each side omitted when `None`;
 - an `ORDER BY` of the atom's canonical key (below), at the outermost SELECT.
 
-Each query is read through `Emit.query_batches`, on its own cursor. The atoms merge lazily
-on the canonical key with a stable k-way merge, so an atom's own order is kept. Python holds
-at most one batch per atom and the event being yielded.
+Each query is read through `Emit.query_batches`, on its own cursor, in batches of a fixed
+module constant: 8,192 rows, the stream engine's figure. It is not a knob, and no output
+depends on it. The atoms merge lazily on the canonical key with a stable k-way merge, so an
+atom's own order is kept. Python holds at most one batch per atom and the event being
+yielded.
 
 `seq` is entry-point-invariant without replaying the prefix:
 
@@ -247,6 +252,12 @@ at most one batch per atom and the event being yielded.
   with `event_sim_time < start` (instance axis applied). Each atom's count is one
   aggregate statement, run when the answer is first pulled and before any batch cursor
   opens.
+- A record atom's count reads the fold built with no after-image: `properties` empty,
+  `change_scope` the full property set, `record_identity` empty. The fold's event set
+  depends only on its change scope, never on its projection (derivations.md § The
+  row-state-events derivation), so this count equals the count over the full fold row, and
+  it skips the as-of carry over `history`. A membership atom's count reads its fold as
+  built for the answer, unordered; the fold is one scan of its table.
 - The first event yielded carries `seq = N + 1`. Later events count up from there.
 - This equals the whole-tape numbering because `event_sim_time` leads the canonical key.
   Every in-scope event before `start` precedes every event at or after it, whatever the
@@ -264,18 +275,29 @@ at most one batch per atom and the event being yielded.
 | A selected atom has no rows in range | It contributes nothing and closes its cursor at its first pull |
 
 **Memory bound.**
-- Python's share is O(atoms × batch), independent of tape length.
-- DuckDB's share is bounded by the connection's memory limit, with spill, as for every
-  forge read. Concurrent cursors share that one limit.
+- Python's share is O(atoms × batch × after-image width), independent of tape length. This
+  is what the rewrite bounds.
+- DuckDB's share still grows with the tape, under the connection's memory limit with
+  spill, as for every forge read:
+  - each record atom's fold evaluates over the kind's whole history whatever the bounds,
+    because the as-of carry needs the prefix; the bounds filter its output, they do not
+    shrink its input;
+  - each atom's sort holds that atom's in-range rows, and the merge keeps every atom's
+    query open, so a selection of k atoms holds k sorts at once;
+  - all of it shares the one memory limit (3 GiB by default).
+- So the process peak is DuckDB's limit plus Python's bounded share, whatever the tape
+  length. This is the stream head's posture (2.79 GiB on security-logs `host`); the
+  real-emit check measures it for one atom and for two.
 
 ### Canonical order and copies
 
 Within a record atom the order key is `(event_sim_time, event_class, record_id)`. When the
 kind's records table repeats a `record_id` on the branch, the key continues with every
-after-image column of the fold row, in fold column order, compared as `VARCHAR`,
-`NULLS FIRST`. That tail is the stream head's repeat tail. It is computed only when a
-`record_id` repeats, checked once per atom at first pull. On a conformant emit the key and
-the output are exactly today's.
+after-image column of the full fold row, in fold column order, compared as `VARCHAR`,
+`NULLS FIRST`. That tail is the stream head's repeat tail, taken over tier 1's full fold
+row. It is computed only when a `record_id` repeats, checked once per atom at first pull
+by the stream engine's one-row count (`count(*) - count(DISTINCT record_id)`). On a
+conformant emit the key and the output are exactly today's.
 
 Within a membership atom the key is the fold's own key,
 `(event_sim_time, event_class, record_id, <field tail>)`, followed by `join_index`.
@@ -293,18 +315,47 @@ under every projection, so their relative order cannot show.
 |---|---|---|---|
 | 1 (conformant) | 1 + U + D | — | one per event |
 | n identical copies | n·(1 + U + D) | Byte-identical events; order invisible | one per event: n consecutive numbers per instant and class |
-| n conflicting copies | n·(1 + U + D) | By the after-image as `VARCHAR`, `NULLS FIRST`, compared again at each instant (a copy can lead at one instant and follow at the next) | one per event |
+| n conflicting copies | n·(1 + U + D) | By the full fold row as `VARCHAR`, `NULLS FIRST`. The same at every instant where the copies both have an event (below) | one per event |
 | A `d` from each of n copies at one instant | n `d` events | `d` images are all `NULL`, so they tie and are identical | one per event |
 
-The snapshot uses the same rule:
+**Why a copy keeps its place.** Every copy reads its record's one `history`, so at a
+given instant the copies' tracked values are equal. No corrupter writes an identity column
+(corrupters.md decision 26), so the copies' `record_index`, `origin` and `origin_number`
+are equal too. Copies can differ only in their own rows' current-value properties and
+`presentation_id`, which do not change between instants. So the first column that tells
+two copies apart is the same at every instant, and a copy that leads at one instant leads
+at every instant where both copies have an event. Copies that differ only in a column the
+fold does not carry (a tracked column's records cell, a `slice_only` or provenance column)
+give byte-identical events: the "n identical copies" row.
+
+**What a student sees.** A duplicated record's events come n at a time, one per copy, with
+consecutive `seq`, in the same order every run. Where the copies agree in every published
+field the student sees the same event n times; where they differ the copies come sorted by
+their values. The manifest (`defects.json`) says which record was duplicated.
+
+**How this compares with the other surfaces on the same record.**
+- The stream head sorts a kind stream's copies by its own projected after-image, so it
+  agrees with tier 1 when the stream projects the kind's full property set (identity
+  columns never differ between copies). Under a narrower projection the two can order
+  copies differently. Tier 1 cannot follow the stream head there: its order and `seq` must
+  not depend on `properties`.
+- Source's event log numbers copies by their records-row ordinal, which sorts whole
+  records rows by typed value in sidecar column order. It can disagree with tier 1, for
+  example on copies that differ in a tracked column's records cell (tier 1 sees no
+  difference) or in a numeric constant compared as text (`'10'` before `'9'`).
+- Each surface is deterministic, and none presents copy identity. The relative order of a
+  defect's copies is not a fact any of them promises to share.
+
+The snapshot uses the same kind of rule over what it publishes:
 
 - `record_state` orders `(created_sim_time, record_id)`. When the kind repeats a
-  `record_id`, it continues with every other column of the state-at relation in column
-  order, as `VARCHAR`, `NULLS FIRST`.
-- `membership_state` orders `(joined_sim_time, record_id, join_index, <field tail>)`.
-
-This is the stream head's seek-snapshot rule, so tier 1 and the stream head order a
-record's copies the same way for the same projection.
+  `record_id`, it continues with every other column the table publishes, in table order,
+  as `VARCHAR`, `NULLS FIRST` (the `_ts` siblings excluded; they render the raw columns).
+  Two rows that still tie are identical in every published column. The order may depend
+  on the projection; no `seq` rides it. This is the stream head's seek-snapshot rule.
+- `membership_state` orders `(joined_sim_time, record_id, <field tail>, join_index)`:
+  today's order, with `join_index` breaking only the ties that were byte-identical before,
+  as in the event order.
 
 **The consistency algebra on a duplicated record.**
 - ⊕ keys record state on `record_id`. On a kind with a repeated `record_id`, there is no
@@ -314,6 +365,9 @@ record's copies the same way for the same projection.
   and the manifest is the answer key.
 - Determinism holds unconditionally: the same tape and selection give the same events,
   `seq` and tables.
+- A corrupted membership table can repeat `(record_id, join_index)` (a `duplicate_rows`
+  copy keeps its source's `join_index`). ⊕ on a `leave` is then ambiguous between the
+  copies, and the guarantee is conditional in the same way.
 
 ### What tier 1 shows
 
@@ -355,6 +409,8 @@ the booking constants). A named property may be engine-written, named bare
 - The values are the fold's: for a tracked reference, split from the as-of history value;
   for a constant one, verbatim.
 - A fixed reference stays one column, the id.
+- `ref_index__<p>` rides no tier-1 answer (decision 21). The referenced record's index is
+  its `record_index`, one join away.
 
 **Membership events and `membership_state`.**
 - The `after` payload key order is `record_id`, `join_index`, then the selected fields'
@@ -363,7 +419,8 @@ the booking constants). A named property may be engine-written, named bare
 - `membership_state` columns: `record_id`, `joined_sim_time`, `join_index`, the selected
   fields, then `joined_sim_time_ts` when the anchor resolves.
 - `PlaybackEvent.join_index` is the row's `join_index` as an `int` on a `join` or a
-  `leave`, and `None` on a record event.
+  `leave`, and `None` on a record event. The `after` map carries the same value as its
+  decimal string, like every `after` value; `membership_state` carries it as `BIGINT`.
 - `join_index` is always published. It is the membership row's key with `record_id`, and
   no projection removes it.
 
@@ -401,6 +458,21 @@ raises the `PlaybackError` it raises today.
 | A named property that is present but `slice_only` | — | strict: `PlaybackError` (the column is present) | — |
 | `properties=None` / `fields=None` | — | the full set the bundle's own sidecar declares; a renamed column appears under its new name; no notice | — |
 
+- Why identity, kinds and tables stay strict: no corrupter operation can make them absent.
+  No operation removes a table, and identity columns are never corruption-selectable
+  (corrupters.md decision 26), `schema_drift` included. So the owner's ruling, "a column a
+  selection names but the bundle lacks gives the notice", has no case at those sites. A
+  miss there is a caller's error on any bundle, and it raises. This is the ruling, not a
+  narrowing of it, and it is the streaming eager pass's split.
+- A property name that is also an identity surface name (`origin`, say) and has no
+  `prop__<name>` column: on a marked bundle the marked-bundle rule wins, so the name gives
+  the notice and is omitted. The bundle may have dropped an author property of that name,
+  and the ruling covers any name the bundle lacks. On an unmarked bundle
+  `PropertiesDisjointFromIdentity` refuses it with its remedy, as today.
+- A reference field is present only when both its columns (`member__<f>__kind`,
+  `member__<f>__id`) are. A field missing either is absent for this rule: named, it gives
+  the notice and is omitted whole; under `fields=None` it is not in the set. The surviving
+  half is never published, because a reference is never half-present.
 - The notice names the bundle table (`records__<kind>`, or the located membership table)
   and the name as the selection spells it (bare).
 - Each `(table, column, site)` gives one notice.
@@ -413,9 +485,12 @@ raises the `PlaybackError` it raises today.
 - `open_playback` takes a required `NoticeSink` and calls it synchronously for each notice
   while resolving the selection, before it returns.
 - Tier-1 asks emit no notices: every notice is a fact of the selection and the sidecar.
-- A caller that wants silence passes a discarding sink, as for the shaped and stream heads.
-- Loom collects notices from every head and prints `code` and `message` to stderr when it
-  builds a board.
+- A caller that wants silence passes a discarding sink, `lambda _notice: None`, as for the
+  shaped and stream heads. `NoticeSink` is `Callable[[Notice], None]`; forge ships no named
+  discarding sink, since a one-line lambda states the choice where it is made.
+- Loom reads `code` and `message` from each notice and prints the notices it has collected
+  to stderr once, after it builds a board. Tier 1's notices come at open, during the
+  build, so loom prints them.
 
 ### Snapshot instance axis
 
@@ -448,7 +523,9 @@ inclusive position T, with the event log taken from the tape start:
 |---|---|
 | Any T, any selection | Each selected table equals today's `state(T)` value, row for row (the log at T is still the full export's leading prefix, `id` included) |
 | `T ≥ slice_at` | The bridging theorem holds: equal to the full export |
-| A conflicting elected key at T | One `elected-key-duplicate` notice per affected unit and key, as `window()` gives; the ask answers |
+| A conflicting elected key at T | One `elected-key-duplicate` notice per affected unit and key, on every `state` ask that meets it, as `window()` gives on every window; the ask answers |
+| T before the tape's first event | Every state and junction table empty, the log empty; no notice beyond the plan's |
+| T inside an instant several events share | The tape at T holds every event at T, so the tables are state after the whole instant and the log keeps every row at T, as `window(…, T + 1)` |
 | `state(T)` and `window(T1, T + 1)` over one shape | Every state and junction table is equal; the window's log is the state log's rows with `event_sim_time ≥ T1` |
 | A dimensional shape | Unchanged: `build_query_specs` over the truncated tape with `base_relations` |
 | A calendar-only or supplement-only selection | Unchanged: no horizon opened, no notice |
@@ -456,19 +533,33 @@ inclusive position T, with the event log taken from the tape start:
 The data-guard posture is unchanged: a source shape's `state` never refuses for data, as
 its `window` never does.
 
+**Why the tables equal today's at every T, not only at the T tried.**
+- The plan is the same: both compiles build the whole-config source plan against the
+  tape's sidecar view, and the plan has no windowed variant.
+- A state or junction table is the same SQL under the same wrap. Today's post-compile
+  rewrite is the plain shadow wrap.
+- The log at `log_from_sim_time = 0` is the full-export log over the same tape, filtered on
+  `event_sim_time >= 0`. Every row passes, because sim-time is never negative. The `id`
+  numbering runs before the filter, so it is unchanged.
+- A materialized wrap changes how often DuckDB derives a relation, not its rows.
+- So the only output difference is the elected-key check's notices, which today's path
+  never ran. At `T ≥ slice_at` the tape at T is the whole emit, and the bridging theorem
+  is today's.
+
 ### What a student sees in loom
 
 | Change | What loom changes | What a student sees |
 |---|---|---|
-| `open_playback(…, notice_sink)` | Passes the sink its opener already holds (one argument in two places) | Nothing new on a clean bundle |
+| `open_playback(…, notice_sink)` | Passes the sink its opener already holds (one argument at its `open_playback` call) | Nothing new on a clean bundle |
 | Selections keyword-only | Its one positional test call; `sub_types` / `owner_sub_types` and `kind: actor` go anyway (Doc 4, format 15) | Nothing |
-| `record_state` gains `record_index`, `origin`, `origin_number`, engine-written `prop__state__<L>` / `prop__run__<L>` / `prop__capacity__*`, and `ref_kind__<p>` | Columns pass through; its test asserting `sub_type` changes | The feature-row extract shows each record's creation order, its cause (e.g. `arrives:referrals`), its lifecycle state and run, a bed's capacity, and which kind an any-kind reference names |
-| `membership_state` / membership events gain `join_index` | Nothing | Membership extracts gain the column; two stays of one patient in one bed are told apart |
+| `record_state` gains `record_index`, `origin`, `origin_number`, engine-written `prop__state__<L>` / `prop__run__<L>` / `prop__capacity__*`, and `ref_kind__<p>` | Columns pass through; its test asserting `sub_type` changes. A DuckDB or Postgres target provisioned under the old pin fails loom's column-name check and is provisioned afresh | The feature-row extract shows each record's creation order, its cause (e.g. `arrives:referrals`), its lifecycle state and run, a bed's capacity, and which kind an any-kind reference names |
+| `membership_state` / membership events gain `join_index` | Nothing, beyond provisioning a target afresh as above | Membership extracts gain the column; two stays of one patient in one bed are told apart |
 | A selection naming a column a corrupted bundle lacks | Nothing | The column is missing from the extract and a notice is printed, instead of a plan error |
 | `snapshot` honours `record_ids` / `owner_record_ids` | Nothing (fixes a silent loom bug) | Only the records the plan selected |
 | Collections by engine name | Board configs name `capacity__holders`, `waiters`, `roles__bound` | Collections under the names the bundle's `base.json` documents |
 | Copies replay in a fixed order | Nothing | A duplicated record's events come in the same order every run |
-| Shaped `state()` over a source shape works at real scale | Nothing | A source-shaped board over security-logs or nhs can seek |
+| Shaped `state()` over a source shape works at real scale | Nothing | A source-shaped board over security-logs or nhs can seek. Each such ask takes seconds at real scale (§ Real-emit bounds) and loom runs it on its tick, so the board stalls for that long |
+| `state()` over a source shape gives `elected-key-duplicate` | Nothing; loom collects it, but prints notices only after build, so a notice from a tick-time `state` ask is not shown today | Nothing yet; loom's own step decides whether to show it |
 
 ### Real-emit bounds
 
@@ -476,19 +567,29 @@ Every call below must peak under 4 GiB: principle 3's working rule, measured at 
 four DuckDB threads and the 3 GiB memory-limit default, under `gate --exclusive`, with THP
 recorded. The time bounds exist for two reasons:
 
-- loom runs every forge call on its 50 ms tick thread, so a slow call stalls the whole
-  board;
+- loom's own spec runs every seam ask on its 50 ms tick, with no timeout, so a slow call
+  stalls the whole board for its length and the next tick jumps the frontier by that much.
+  At build loom makes the opens and one `state` ask per relation connector; on the tick it
+  makes shaped `window` and `state` asks and tier-1 `snapshot` asks. It never calls
+  tier-1 `events` or `seek`;
 - tier 1's rewrite must not trade memory for a large slowdown.
 
-The time bounds are regression bounds against today's figures. Sub-tick latency at real
-scale is loom's concern.
+The time bounds are regression bounds against today's figures. They are not a latency
+promise. No forge change makes a horizon compile over a real emit fit a 50 ms tick: its
+cost is the reconstruction itself, seconds at real scale. Where loom runs those asks, and
+what a board shows while one runs, is loom's design. The migration note states the figures
+plainly so loom's re-pin meets them as facts.
+
+A peak breach is a defect, fixed before the fold (principle 3's working rule). A time
+breach is reported to control with its figure and its cause. It is a performance item
+under principle 3, not a fold blocker, unless control rules otherwise.
 
 | Call | Peak | Time | Why |
 |---|---|---|---|
 | tier-1 `events(None, None)`, largest kind by events (security-logs `host`) | < 4 GiB | ≤ 30 s (today 14.1 s) | the bounded read must not cost more than 2× today's |
 | tier-1 `seek(T)` at slice_at × ¼, ½, ¾ (snapshot plus the whole tail) | < 4 GiB | ≤ 30 s each | as above; it includes the SQL count |
-| tier-1 `snapshot(T)` at the same positions | < 4 GiB | ≤ 5 s each (today 0.5 s) | loom asks it when an atom one-shot re-arms |
-| shaped `window` and `state` over a source and a dimensional shape at the same positions | < 4 GiB | ≤ 60 s each (today's working calls 1.9–7.8 s) | loom asks them on every seek |
+| tier-1 `snapshot(T)` at the same positions | < 4 GiB | ≤ 5 s each (today 0.5 s) | loom asks it on the tick when an atom one-shot strip fires or re-arms |
+| shaped `window` and `state` over a source and a dimensional shape at the same positions | < 4 GiB | ≤ 60 s each (today's working calls 1.9–7.8 s) | loom asks `window` on each cadenced flush and `state` on each one-shot strip, on the tick |
 
 ## Configuration
 
@@ -610,8 +711,8 @@ class PlaybackEvent:
     after: the projected after-image, every value codec VARCHAR or None;
         None on a 'd'. Record events: the published identity surfaces, then
         the selected prop__<p> (each any-kind one followed by ref_kind__<p>).
-        Membership events: record_id, join_index, then the selected fields'
-        columns.
+        Membership events: record_id, join_index (its decimal string), then
+        the selected fields' columns.
     """
 
     seq: int
@@ -728,8 +829,8 @@ class PlaybackSnapshot:
         followed by ref_kind__<p>), then the _ts siblings when the anchor
         resolves. Rows restricted to record_ids when given; ordered
         (created_sim_time, record_id), then — when the kind repeats a
-        record_id — every other column as VARCHAR NULLS FIRST. Typed at zero
-        rows.
+        record_id — every other published column in table order (the _ts
+        siblings excluded) as VARCHAR NULLS FIRST. Typed at zero rows.
 
         Args:
             kind: A kind named by the head's selection.
@@ -745,7 +846,7 @@ class PlaybackSnapshot:
         """Containment at T: record_id, joined_sim_time, join_index, the
         selected fields' columns, then joined_sim_time_ts when the anchor
         resolves. Rows restricted to owner_record_ids when given; ordered
-        (joined_sim_time, record_id, join_index, <field tail>). left_sim_time
+        (joined_sim_time, record_id, <field tail>, join_index). left_sim_time
         is never present. Typed at zero rows.
 
         Args:
@@ -848,6 +949,18 @@ def resolve_stream_columns(
     fold's SELECT, the stream engine and the Debezium schema builder."""
 
 
+def fold_row_column_names(
+    sidecar: Sidecar,
+    kind: str,
+    properties: frozenset[str],
+    record_identity: tuple[str, ...],
+) -> list[str]:
+    """... (unchanged contract) ... ROW_STATE_EVENT_COLUMNS followed by
+    resolve_stream_columns(sidecar, kind, properties, record_identity)[1:] —
+    the names of the fold row build_row_state_events_sql emits for the same
+    arguments."""
+
+
 def build_state_at_sql(
     sidecar: Sidecar,
     fork_path: str,
@@ -886,6 +999,19 @@ def build_membership_events_sql(
     """
 
 
+def fold_row_column_names(  # membership_events
+    sidecar: Sidecar,
+    owner_kind: str,
+    property_name: str,
+    fields: tuple[str, ...],
+    *,
+    with_join_index: bool,
+) -> list[str]:
+    """... (unchanged contract) ... with 'join_index' after 'op' under
+    with_join_index — the names of the fold row build_membership_events_sql
+    emits for the same arguments."""
+
+
 def build_membership_state_at_sql(
     sidecar: Sidecar,
     fork_path: str,
@@ -893,17 +1019,32 @@ def build_membership_state_at_sql(
     property_name: str,
     fields: tuple[str, ...],
     horizon_ns: int,
+    *,
+    ordered: bool,
 ) -> str:
     """... (unchanged contract) ... with canonical columns record_id,
     joined_sim_time, join_index (BIGINT), then the fields; declared order
-    (joined_sim_time, record_id, join_index, <field tail>)."""
+    (joined_sim_time, record_id, <field tail>, join_index) — today's order
+    with join_index as the last tie-breaker.
+
+    ordered: True returns the statement with its declared ORDER BY; False
+        omits it, for a caller that filters and orders at its own outermost
+        SELECT (tier 1's snapshot, which applies owner_record_ids there).
+        Required, as on every other fold.
+    """
 ```
+
+Tier 1's snapshot builds both state folds with `ordered=False` and states, at its own
+outermost `SELECT`, the instance semi-join and the table's order (§ Canonical order and
+copies). Tier 1's event queries build both event folds with `ordered=False` likewise.
 
 ### The notice channel
 
-`Notice`, `NoticeSink`, `column_absent_notice`, `BundleTableSites` and the result-phrasing
-constants move, unchanged, to a mode-neutral module at the package's top level. Every
-importer follows them; nothing re-exports them from the old path. `fabulexa_forge.playback`
+The notice module moves whole and unchanged (`Notice`, `NoticeSink`, `render_notice_stderr`,
+`record_notice`, `column_absent_notice`, `BundleTableSites`, the notice code and the
+result-phrasing constants) to a mode-neutral module at the package's top level. Every
+importer follows it; nothing re-exports it from the old path. No repository outside forge
+imports it (checked: loom, workshop, complex_queries, teach, tales). `fabulexa_forge.playback`
 re-exports `Notice` and `NoticeSink`, so a library caller can type its sink from the one
 import surface.
 
@@ -931,8 +1072,8 @@ keyword-only dataclasses.
 | `IdentityDomain` | each surface in `record_id`, `presentation_id`, `record_index`, `origin`, `origin_number` | `"record atom {kind!r}: {surface!r} is not a tier-1 identity surface"` |
 | `IdentitySpine` | `record_id` is a member | `"record atom {kind!r}: identity must contain record_id — it is the event key"` |
 | `IdentityAvailable` | `presentation_id` only on a minting kind | `"record atom {kind!r}: the kind mints no presentation_id"` |
-| `PropertiesDisjointFromIdentity` | a named property equal to an identity surface name (`record_id`, `presentation_id`, `record_index`, `origin`, `origin_number`) is refused **only when the kind has no `prop__<name>` column**; where it has one, the entry selects that property | `"record atom {kind!r}: {prop!r} is an identity surface — declare it in identity, not properties"` |
-| `column-absent-from-corrupted-bundle` (notice, marked bundle only) | replaces `PropertiesResolvable` / `MembershipFieldsResolvable` for absent names | `table '{table}': column '{name}' is named by {site} but is absent from this corrupted bundle (base.json carries forge_corruption: a corrupt run dropped or renamed it, or the config misspells it); omitted from the output` |
+| `PropertiesDisjointFromIdentity` | a named property equal to an identity surface name (`record_id`, `presentation_id`, `record_index`, `origin`, `origin_number`) is refused **only when the kind has no `prop__<name>` column**; where it has one, the entry selects that property. **Marked bundle:** the absent `prop__<name>` gives the notice instead (decision 22) | `"record atom {kind!r}: {prop!r} is an identity surface — declare it in identity, not properties"` |
+| `column-absent-from-corrupted-bundle` (notice, marked bundle only) | replaces `PropertiesResolvable` / `MembershipFieldsResolvable` / `PropertiesDisjointFromIdentity` for absent names (a reference field with either column missing is absent) | `table '{table}': column '{name}' is named by {site} but is absent from this corrupted bundle (base.json carries forge_corruption: a corrupt run dropped or renamed it, or the config misspells it); omitted from the output` |
 
 `PropertiesDisjointFromIdentity` covers the widened domain without making any property
 unaddressable. The author name grammar allows a property named `origin`, and tier 1's maps
@@ -973,20 +1114,30 @@ Ask-time rules (unchanged): `AskBoundsValid` (negative bound, `start > end`, neg
 3. **A record's copies order by their after-image as `VARCHAR`, `NULLS FIRST`: the stream
    head's repeat tail, in events and in `record_state`.**
    - Options considered: the fold's row ordinal (`with_row_ordinal`). It orders copies by
-     their whole records-row content, so a copy keeps its place at every instant. It lost
-     on two counts:
-     - tier 1 and the stream head would then order the same kind's copies differently,
-       against the seam's statement that within a family its order is the stream's;
-     - events carry no copy identity, so a "stable copy" is invisible to the reader
-       anyway.
+     their whole records-row content, typed, in sidecar column order. It would agree with
+     source's event log and cost one integer key with no first-pull check. It lost on
+     what a student can explain:
+     - it sorts by columns tier 1 does not show (a tracked column's records cell, a
+       `slice_only` or provenance column), so two copies whose events are identical can
+       still be "ordered" by a difference the student cannot see, and a numeric constant
+       sorts by number where the event shows text;
+     - the after-image tail sorts by exactly the values the default projection shows, and
+       `record_state` sorts by the same rule over what it publishes, so events and snapshot
+       tell one story: "copies come sorted by their values".
+   - Review round 1 corrected two statements made for this decision. Both orders keep a
+     copy's place at every instant (§ Why a copy keeps its place), so stability does not
+     separate them. Tier 1 and the stream head agree only when the stream projects the
+     full property set, because tier 1's order must not depend on `properties` and the
+     stream head's does; neither option makes them agree in general.
    - The tail is computed only where a `record_id` repeats, so conformant emits are
      unchanged.
    - What would change the call: playback gaining a change payload (a before-image). It
-     would then pair events by `(record_id, row_ordinal)`, as source's log does.
+     would then pair events by `(record_id, row_ordinal)`, as source's log does, and the
+     row ordinal would become the order too.
 4. **Shaped `state(T)` over a source shape is the source mode's horizon compile at T, with
    the log kept from instant 0.**
    - It fixes the memory failure (the log under the materialized wrap) and the missing
-     elected-key check (cause 9) with one change.
+     elected-key check (Problem 6) with one change.
    - It makes `state` and `window` one compile, so they cannot drift.
    - Options considered:
      - Pass `materialized` to the seam's own rewrite only. It lost: it fixes memory but
@@ -1052,7 +1203,8 @@ Ask-time rules (unchanged): `AskBoundsValid` (negative bound, `start > end`, neg
      - Payload only, no typed field. It lost: the typed field is the pairing key, as
        `record_id` is for record events.
    - The membership-events fold takes `with_join_index`, off for streaming.
-     Membership-state-at always carries it (playback is its only consumer).
+     Membership-state-at always carries it (playback is its only consumer), last in its
+     order too (decision 20).
    - What would change the call: the stage-5 design choosing join order for feeds.
      Playback would then follow it.
 9. **Collections are named as the engine names them; the seam aliases nothing.**
@@ -1079,9 +1231,11 @@ Ask-time rules (unchanged): `AskBoundsValid` (negative bound, `start > end`, neg
     - Options considered: let tier 1 import `exporters.notices` as an exception to its
       layer rule. It lost: an exception erodes the rule for a module that is misplaced,
       not special.
-    - Cost: a mechanical import move across about forty modules, plus a shared-surface
-      gate.
-    - Loom duck-types notices, so the move cannot break it.
+    - Cost: a mechanical import move across about forty files (21 under `src/`, every
+      mode among them). It touches every mode, so the phase that lands it gates on the full
+      check, as a shared-surface change; so does the phase that adds the fold keywords.
+    - Loom duck-types notices, so the move cannot break it, and no repository outside
+      forge imports the module.
     - What would change the call: nothing short of the layer rule being dropped.
 12. **`snapshot` applies `record_ids` / `owner_record_ids` as SQL row selection.**
     - It closes the gap between `seek`'s two halves and fixes a silent loom bug.
@@ -1130,6 +1284,10 @@ Ask-time rules (unchanged): `AskBoundsValid` (negative bound, `start > end`, neg
 16. **The real-emit bounds are per call: peak under 4 GiB, plus a time bound** (§
     Real-emit bounds). Memory is the rule. Time is bounded where loom calls
     interactively, and against regression for the bounded rewrite.
+    - Review round 1: loom's spec runs every ask on its tick with no budget, and a horizon
+      compile costs seconds at real scale. Forge cannot close that gap from the seam, so
+      it is loom's design, and the migration note gives loom the figures. A time breach is
+      reported, not a fold blocker (principle 3); a peak breach is a defect.
     - What would change the call: loom specifying a latency budget.
 17. **Forward constraints and where each settles.**
     - Settled here, playback.md's seven:
@@ -1145,10 +1303,77 @@ Ask-time rules (unchanged): `AskBoundsValid` (negative bound, `start > end`, neg
         decision 10;
       - `fold-bed-world-recipes` decision 3 (playback inherits the tie) is decision 3.
         No pairing is added, so `with_row_ordinal` stays source's.
+      - corrupters.md § Forward constraints names the same two (playback's own selections
+        over a marked bundle; the order among a duplicated record's copies): decisions 10
+        and 3.
+    - Superseded here: Doc 5's statement that playback's events and snapshot pass
+      `ordered=True` and change in nothing else. Tier 1 now builds every fold unordered and
+      states its order at its own outermost `SELECT`, as the stream engine does (§ Functions,
+      after the fold signatures).
     - Carried: streaming's "a membership feed orders same-instant events by field values,
       not by the engine's join order" stays with the stage-5 queue-state design
-      (decision 8). This doc neither retires it nor contradicts it.
+      (decisions 8 and 20). This doc neither retires it nor contradicts it.
     - No new forward constraint.
+
+Decisions 18–23 were taken in review round 1.
+
+18. **A record atom's `seq` count reads the fold with no after-image.**
+    - The fold's event set depends on its change scope only (derivations.md), so the count
+      over `properties=∅`, `change_scope` = the full set, no identity equals the count over
+      the full fold row. It skips the as-of carry, the fold's one window over `history`.
+    - Options considered: count over the fold as the answer builds it. It lost: a mid-tape
+      `seek` would then evaluate the full as-of carry twice, once to count and once to
+      read, for a number the carry cannot change.
+    - What would change the call: a fold whose event set depends on its projection, which
+      the two-scope contract forbids.
+19. **`record_state`'s copy tail is over the columns the table publishes, not the full
+    relation.**
+    - The snapshot has no `seq`, so its order need not be projection-independent. Sorting
+      by what it shows makes two tied rows identical in every published column, so the tie
+      cannot show, and it avoids building a full-width state relation for a narrow
+      selection.
+    - Options considered: build state-at over the full property set and every identity
+      surface, sort, then project, as the events do. It lost: it reads columns the caller
+      did not ask for into a table that is materialized whole, to fix an order nobody can
+      observe beyond the projection.
+    - What would change the call: a snapshot `seq` or row number, which would need the
+      events' projection-independent order.
+20. **`membership_state` orders `(joined_sim_time, record_id, <field tail>, join_index)`.
+    DISAGREEMENT** with the design's `(joined_sim_time, record_id, join_index, <field
+    tail>)`.
+    - With `join_index` before the tail, `join_index` decides the order of an owner's rows
+      joined at one instant, which today's field tail decides. That changes the row order
+      of a conformant emit's snapshot, puts the engine's join order into one half of
+      `seek` and field order into the other, and contradicts decision 8's own reason:
+      `join_index` should break only ties that were byte-identical before.
+    - With `join_index` last, both halves follow one rule, today's snapshot order is kept,
+      and the stage-5 queue-state design moves both together when it rules on join order.
+    - What would change the call: the stage-5 design choosing join order for feeds. Both
+      halves then move `join_index` ahead of the tail together.
+21. **`ref_index__<p>` rides no tier-1 answer.**
+    - Its records cell is the referent's index at the slice. For a tracked reference the
+      referent at T can differ, so carrying the cell would publish a slice value as an
+      as-of value. Deriving the as-of index is a join to the target's records, which no
+      fold does, and its result is the referent's `record_index`, which the referent's
+      own atom already shows.
+    - Options considered: carry the cell for constant references only. It lost: a column
+      present on some references and not others teaches an exception, not the format.
+    - What would change the call: a consumer that needs the index join done for it; that
+      is a shape's job (base and source carry it), above the seam.
+22. **On a marked bundle, a property name that is also an identity surface name and has no
+    `prop__<name>` column gives the absent-column notice, not `PropertiesDisjointFromIdentity`.**
+    - The owner's ruling covers any column a selection names that the bundle lacks, and a
+      `schema_drift` can drop an author property named `origin`. The bundle cannot tell a
+      dropped property from a misplaced identity name, and the notice names the column, so
+      the mistake stays visible.
+    - On an unmarked bundle the refusal and its remedy stand.
+    - What would change the call: the author name grammar reserving the identity names.
+23. **A reference field with only one of its two columns is absent.**
+    - A reference is never half-present (C7), so publishing the surviving half would
+      present a value the contract says cannot exist. Absent, it takes the rule's notice
+      when named and leaves the `None` set.
+    - What would change the call: a corrupter rule refusing a half-drop of a reference
+      pair, which would make the case unreachable.
 
 ## Claims
 
@@ -1156,7 +1381,9 @@ Each claim maps to a test (synthetic) or to the real-emit check (named).
 
 1. `events(None, None)` and `events(S, E)` at several S and E give output identical to the
    pre-change code on every synthetic tier-1 fixture with no repeated `record_id`. The
-   golden is captured before the change.
+   golden is captured before the change and holds through the bounded read. The
+   selection-surface change then re-captures it, and the diff is exactly the named
+   additions: the identity surfaces, `ref_kind__<p>` and `join_index`.
 2. `seek(T)` then iterate equals a full play from `T + 1`, `seq` included, at every T of
    the golden scenario.
 3. The Python-side peak (tracemalloc) of consuming `events(None, None)` on a synthetic
@@ -1167,9 +1394,11 @@ Each claim maps to a test (synthetic) or to the real-emit check (named).
 5. `seq` of the first event of `events(S, None)` is `1 +` the number of in-scope events
    before S, for S before, inside and after the tape, and under an instance restriction.
 6. Thirty runs of `events()` over the spanning fixture's conflicting-copy defect give one
-   order. The copies order by their after-image. A projection (`properties=()`) keeps
-   `seq`.
-7. `record_state` over a duplicated kind has the same row order across 30 runs.
+   order. The copies order by their full fold row, and a copy that leads at one instant
+   leads at every instant both copies share. A projection (`properties=()`) keeps the
+   order and `seq`.
+7. `record_state` over a duplicated kind has the same row order across 30 runs, sorted by
+   its published columns after `(created_sim_time, record_id)`.
 8. A selected any-kind property carries `ref_kind__<p>` in the event after-image, equal
    to `record_state`'s at the same instant (`engine__queue.head` on the spanning fixture).
 9. `properties=None` includes `state__<L>`, `run__<L>`, `capacity__units` / `allocated` /
@@ -1180,7 +1409,9 @@ Each claim maps to a test (synthetic) or to the real-emit check (named).
     `seq`.
 11. Membership events and `membership_state` carry `join_index`. On a fixture where an
     owner holds equal members twice, each `leave` carries the `join_index` of its `join`,
-    and ⊕ keyed on `(record_id, join_index)` reproduces the later snapshot.
+    and ⊕ keyed on `(record_id, join_index)` reproduces the later snapshot. On a fixture
+    where an owner gains two members with different fields at one instant,
+    `membership_state`'s row order equals today's (field tail first, `join_index` last).
 12. The consistency algebra holds on the golden scenario and on the spanning fixture for
     every `(T1, T2)` drawn from their event instants, records and memberships, with and
     without an instance restriction.
@@ -1193,7 +1424,9 @@ Each claim maps to a test (synthetic) or to the real-emit check (named).
     element field), `open_playback` opens. It delivers one
     `column-absent-from-corrupted-bundle` notice per absent name, with the stated site
     labels, and the answers omit the columns. On the same bundle unmarked, it raises
-    today's `PlaybackError`.
+    today's `PlaybackError`. A marked bundle that dropped an author property named like an
+    identity surface gives the notice for it (decision 22); a reference field with one
+    column dropped is absent whole (decision 23).
 16. An identity name, a kind or a membership pair absent on a marked bundle still raises.
 17. `open_playback` without a sink is a type error. Tier-1 asks deliver no notice.
 18. Shaped `state(T)` over a source shape equals the previous `state(T)` value, table by
@@ -1208,13 +1441,36 @@ Each claim maps to a test (synthetic) or to the real-emit check (named).
     after the fold keywords and the notice move. Streaming's, source's and base's fold
     calls pass the off values.
 22. Every playback test emit passes conformance C1–C20, including the four reconstruction
-    files'. The `playback` ledger area is empty.
+    files'. The `playback` ledger area is empty from the first sprint's mechanical port on.
 23. **Real-emit check** (one run per item, before the fold; § The real-emit check):
-    - every listed call is under its peak and time bound;
+    - every listed call is under its peak bound, and under its time bound or reported to
+      control with its figure (§ Real-emit bounds);
     - a repeat run is identical;
     - the consistency algebra holds on real data;
     - a marked bundle plays with notices;
     - a duplicated record with a conflicting copy replays in one order.
+
+Where each claim lands (decision 14's three sprints) and the real-emit item that carries it
+at scale:
+
+| Claim | Sprint | Real-emit item |
+|---|---|---|
+| 1 | 1 (golden through the bounded read); 2 (re-captured with the named additions) | 1, 7 |
+| 2, 5 | 1 | 2 |
+| 3 | 1 | 1 (peak) |
+| 4 | 1 | — |
+| 6, 7 | 1 | 6 |
+| 9 | 1 (cause 2's expectation) | — |
+| 8, 10, 11, 16, 17 | 2 | — |
+| 12 | 1 (records, golden scenario); 2 (`join_index`, instance restriction) | 3 |
+| 13 | 2 | 3 |
+| 14 | 1 (the rename); 2 (the locator) | — |
+| 15 | 2 | 5 |
+| 21 | 2 (the fold keywords and the notice move) | — |
+| 18 | 3 | 4 |
+| 19, 20 | 3 | — |
+| 22 | 1 (ledger empty); 3 (conformant fixtures) | — |
+| 23 | 3 | 1–7 |
 
 ## The real-emit check
 
@@ -1270,13 +1526,24 @@ forge sprint. The fold writes one migration note for loom covering Docs 4–7. I
 - **Columns, per answer:**
   - `record_state` and the record after-image: identity surfaces, engine-written
     properties, the any-kind pair;
-  - `membership_state` and membership events: `join_index`.
+  - `membership_state` and membership events: `join_index`;
+  - a DuckDB or Postgres target provisioned under the old pin no longer matches, and loom's
+    column-name check refuses it, so it is provisioned afresh.
 - **Errors and notices:**
   - on a marked bundle, `column-absent-from-corrupted-bundle` replaces `PlaybackError`
     for absent properties and fields;
   - the new `slice-only-column-omitted` and `elected-key-duplicate` notices a source
-    shape's `state()` and `window()` give;
+    shape's `state()` and `window()` give. `elected-key-duplicate` comes on every ask
+    that meets the conflict, at tick time, and loom prints notices only after build
+    today, so it is not shown until loom decides to show tick-time notices;
   - `unknown kind` unchanged.
+- **Latency at real scale**, measured on composite 5f64ab82's emits at the default four
+  threads and the 3 GiB limit (the real-emit check's figures replace these at the fold):
+  - shaped `state` and `window`: about 2–8 s per ask (source `state` 4.3 s on
+    security-logs and 1.9 s on nhs; dimensional `state` 7.8 s and 2.7 s);
+  - tier-1 `snapshot`: about 0.5 s;
+  - loom's spec runs each of these asks on its 50 ms tick, so each stalls the board for its
+    length. Forge does not make them fit a tick; where loom runs them is loom's design.
 - **Behaviour fixed:**
   - `snapshot` honours `record_ids`;
   - copies replay in a fixed order;
