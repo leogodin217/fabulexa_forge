@@ -995,7 +995,9 @@ def build_source_horizon_specs(
         config: The export config (mode: source).
         anchor: The resolved wallclock anchor.
         election: The resolved key-election view.
-        at_sim_time: The inclusive position the tape is truncated at (>= 0).
+        at_sim_time: The inclusive position the tape is truncated at. Any int:
+            below the first event instant (a negative value included) the tape is
+            empty; the windowed caller compiles a window [0, 0) at -1.
         log_from_sim_time: The event log keeps rows with event_sim_time at or
             after this instant; 0 keeps every row.
         notice_sink: Receiver for plan notices, then elected-key notices.
@@ -1400,7 +1402,13 @@ Ask-time rules (unchanged): `AskBoundsValid` (negative bound, `start > end`, neg
     data.**
     - This covers playback's own fixtures, which pass seeds through to the shared
       streaming adapter, and the four reconstruction test files of the seedless-emits
-      constraint.
+      constraint (`tests/derivations/test_state_at.py`, `test_state_at_end.py`,
+      `test_truncated_records.py`, `tests/exporters/dimensional/test_windowing.py`).
+    - Sprint 3 writes the capacity block's seeds (the adapter's declaration fixes their
+      creation values) in playback's data builder, and an author property's seed in each
+      test. A sweep over every emit the fixture builder writes during a playback test
+      holds the rule; an emit whose defect is the test's subject carries a marker naming
+      exactly the checks it breaks.
     - The shared adapter stays seedless, as its goldens are Doc 5's evidence.
     - This ends that constraint's Doc 7 part.
     - Options considered: the adapter writes seeds. It lost: it would move the stream
@@ -1652,7 +1660,9 @@ Each claim maps to a test (synthetic) or to the real-emit check (named).
 21. The stream head, its seek and `fabulexa-forge stream` are byte-identical before and
     after the fold keywords and the notice move. Streaming's, source's and base's fold
     calls pass the off values.
-22. Every playback test emit passes conformance C1–C20, including the four reconstruction
+22. Every playback test emit passes conformance C1–C20, or, when its defect is the test's
+    subject (a repeated `record_id`, the truncated-tape oracle, an unmarked corrupted
+    copy), fails exactly the checks its test names; this includes the four reconstruction
     files'. The `playback` ledger area is empty from the end of the first sprint on (its
     phase 3 ledgers the ratio and read-spy tests as failing until the bounded read lands).
 23. **Real-emit check** (one run per item, before the fold; § The real-emit check):
@@ -1701,7 +1711,7 @@ kill a `<` / `≤` mutant; the probe's first choice of T missed it.
 | 1 | tier-1 `events(None, None)` over security-logs `host` (756,968 events today), `engine__decision` (438,499 records), the collection `host.roles__bound` (325,792 rows), and one selection of `host` + `host.roles__bound`; nhs `patient`, `engine__decision`, `patient.roles__bound` | Each under 4 GiB and 30 s; the event count equals the fold's row count; `seq` runs 1..n with no gap |
 | 2 | tier-1 `seek(T)` (snapshot, then the whole tail) and `snapshot(T)` at the three horizons, same selections | Each under 4 GiB; seek ≤ 30 s, snapshot ≤ 5 s; the tail's first `seq` = 1 + the count of events ≤ T |
 | 3 | The consistency algebra on real data: for each selection in 2, `snapshot(T2)` = `snapshot(T1)` ⊕ `events(T1 + 1, T2 + 1)`, for (¼, ½) and (½, ¾) | Exact equality (both emits are clean) |
-| 4 | Shaped `window(T − slice_at/10, T)` and `state(T)` at the three horizons (and `state(slice_at)`), over a source shape (security-logs `docs/examples/security-logs/source.yaml`; nhs Doc 5's `init --mode source` proposal) and a dimensional shape (security-logs `docs/examples/security-logs/dimensional.yaml`; nhs Doc 5's `init` proposal) | Each under 4 GiB and 60 s; `state`'s log has the expected row count and is the leading prefix of the one-shot export's log |
+| 4 | Shaped `window(T − slice_at/10, T)` and `state(T)` at the three horizons (and `state(slice_at)`), over a source shape (security-logs `docs/examples/security-logs/source.yaml`; nhs Doc 5's `init --mode source` proposal, `~/.claude/handoffs/streaming-mixer-and-stream-playback/real-emit-runs/configs/nhs/source-init.yaml`, because the nhs example `source.yaml` does not load, a section-5 item) and a dimensional shape (security-logs `docs/examples/security-logs/dimensional.yaml`; nhs Doc 5's `init` proposal, `dimensional-init.yaml` beside it) | Each under 4 GiB and 60 s; `state`'s log has the expected row count and is the leading prefix of the one-shot export's log |
 | 5 | A marked bundle: a fresh `corrupt` of security-logs with a `schema_drift` that drops one non-reference author property of `host` (e.g. `prop__zone`) and one element field of `host.roles__bound` (e.g. `elem__run`; `schema_drift` admits an engine-written table's `elem__` columns, never a `member__` column), then `open_playback` naming both | Opens; one notice per absent name with the stated site; the answers omit the columns; the same selection on the clean emit raises nothing; on the corrupted bundle with its marker removed it raises `PlaybackError` |
 | 6 | A duplicated record: a fresh `corrupt` with Doc 6's duplicates-only host config, plus a `duplicate_rows` in `mutation` mode on a constant property (`prop__name`, `typo`), so copies conflict, plus a `mutate_cells` on a tracked property's records cell (`prop__breadth`), whose copies stay byte-identical in every tier-1 answer. A tracked-cell mutation alone makes no copy conflict, because the fold reads tracked values from `history`. `events` over `host`, twice, and `snapshot(T)` twice | Each under 4 GiB and 30 s; two runs byte-identical; each duplicated host yields n·(1 + U + D) events, n times its event count on the clean emit; copies at one instant come in after-image order with consecutive `seq`; the hosts whose copies differ only in the tracked cell give identical events. Probe pass, with decision 24's copy key: 2.94 GiB, 21.4 s, 19 duplicated hosts, 6 conflicting |
 | 7 | Determinism: item 1's `host` events, item 2's `seek(slice_at/2)` and item 4's `state(slice_at/2)` on both shapes, repeated | A hash of every event (all fields) and of every table equal across runs |
