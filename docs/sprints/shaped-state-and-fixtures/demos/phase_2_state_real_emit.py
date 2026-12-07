@@ -8,8 +8,9 @@ selftest.sh --part phase2 --forge <this worktree>`: `item4_state.py` on the
 synthetic spanning emit at `half` and `slice_at` against the in-repo answer, the
 horizon chooser, mutants (a) and (b)) and prints its verdict lines and synthetic
 peaks, each state ask's `state_peak_kib` and `state_wall_s` beside time -v's
-peak. Then prints the `s3-` lines of the kit's `results.tsv` (label, rc, wall s,
-peak GiB, status, THP), each run's ask figures from its JSON line
+peak. Then prints the four phase-2 state runs' lines of the kit's `results.tsv`
+(label, rc, wall s, peak GiB, status, THP; later kit runs in the same file are
+not this phase's and are skipped), each run's ask figures from its JSON line
 (`state_peak_kib`, `state_wall_s` — the ask's own peak and wall, which time -v's
 also cover the hashing, export and check) and the planner's probe figure; before
 the four real runs exist it says so. Exit 0 after a passing self-test, 1 when
@@ -74,14 +75,14 @@ def ask_figures(label: str) -> str:
 
 
 def print_real_runs() -> None:
-    """The s3- results lines beside the ask's and the probe's figures, or that none
-    exist yet."""
+    """The four state runs' results lines beside the ask's and the probe's figures,
+    or that none exist yet."""
     rows = []
     if RESULTS.exists():
         rows = [
             line.split("\t")
             for line in RESULTS.read_text().splitlines()
-            if line.startswith("s3-")
+            if line.split("\t", 1)[0] in PROBE_GIB
         ]
     if not rows:
         print(f"real runs: none yet in {RESULTS} (the orchestrator runs the four)")
@@ -92,7 +93,7 @@ def print_real_runs() -> None:
     )
     for fields in rows:
         label, rc, wall, _, gib, status, thp = fields[:7]
-        probe = PROBE_GIB.get(label, "-")
+        probe = PROBE_GIB[label]
         print(
             f"  {label}\t{rc}\t{wall}\t{gib}\t{status}\t{thp}"
             f"\t| {ask_figures(label)}\t| probe {probe}"
