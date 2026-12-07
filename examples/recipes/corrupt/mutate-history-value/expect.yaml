@@ -6,6 +6,8 @@ impact_union:
 
 contains_defects:
   - class: case_drift
-    rule: mutate_name_anchor
+    rule: mutate_alice_status_anchor
     impact: [C6]
     location.table: history
+    location.column: value
+    location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "259200000000000"]]

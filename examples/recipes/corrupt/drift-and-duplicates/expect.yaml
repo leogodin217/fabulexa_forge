@@ -2,19 +2,17 @@ defect_counts:
   duplicate_row: 1
   column_rename: 1
 
-impact_union:
-  - C9
-  - C11
-  - C13
+impact_union: []
 
 contains_defects:
   - class: duplicate_row
-    rule: duplicate_alice
-    impact: [C9]
-    location.table: records__actor
+    rule: duplicate_bob
+    impact: [contract-only]
+    location.table: records__patient
+    location.row.keys: [[fork_path, trunk], [record_id, p002]]
 
   - class: column_rename
-    rule: rename_name_column
-    impact: [C11, C13]
-    location.table: records__actor
+    rule: rename_patient_name
+    impact: [none]
+    location.table: records__patient
     location.column: prop__full_name

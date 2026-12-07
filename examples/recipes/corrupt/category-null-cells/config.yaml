@@ -1,3 +1,24 @@
+# Recipe: category-null-cells
+# ============================================================
+# Teaches: A class selector pools tables. `category: records` resolves every
+#   records table in the bed world, the engine's queue table included
+#   (corrupt's `tables=` line lists all seven), and nulls `prop__name`
+#   wherever it exists. The admission, bed and queue tables have no name
+#   column, so they add nothing: every doctor, patient, staff member and team
+#   loses its name.
+#
+# validate: nothing fails. A name is free text: no history tracks it, no
+#   closed domain lists its values, nothing references it.
+#
+# defects.json: missing_value x7, each with impact `none` (no check fails and
+#   no contract rule breaks): the `prop__name` of d001, p001, p002, s001,
+#   s002, t001 and t002.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   doctor.csv, patient.csv, staff.csv and team.csv show an empty `name` on
+#   every row, and the create events in versions.csv have no `name` key.
+
 seed: 2
 operations:
   - kind: null_cells

@@ -1,3 +1,23 @@
+# Recipe: mutate-string-dirt
+# ============================================================
+# Teaches: The same dirt, padding whitespace, on two columns. On the doctor's
+#   free-text name it is invisible. On the patients' `prop__status`, a tracked
+#   column with a closed domain, it is caught twice: the history no longer
+#   matches the record, and the value is not one of the declared options.
+#
+# validate: C6 (the history round-trip: a tracked property's latest history
+#   value must equal its record's value) and C16 (a closed-domain value must
+#   be one of the declared options) fail.
+#
+# defects.json: whitespace_pad x3: p001 and p002 `prop__status` (a trailing
+#   space), impact C6 and C16 each; d001 `prop__name` (a leading space),
+#   impact `none`.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   patient.csv `status` reads `discharged ` and `pending ` (a trailing
+#   space); doctor.csv `name` reads ` Dr. Carter` (a leading space).
+
 seed: 7
 operations:
   - kind: mutate_cells
@@ -8,9 +28,9 @@ operations:
     amount: { rate: 1.0 }
     mutation: { kind: whitespace, where: leading }
   - kind: mutate_cells
-    name: truncate_status_value
+    name: whitespace_pad_patient_status
     target:
-      table: records__actor
+      table: records__patient
       columns: [prop__status]
     amount: { rate: 1.0 }
-    mutation: { kind: truncate, max_length: 3 }
+    mutation: { kind: whitespace, where: trailing }

@@ -1,29 +1,33 @@
+# Recipe: hard-deleted-parents
+# ============================================================
+# Teaches: What a hard delete trips. Deleting the doctor d001, whom Bob's
+#   `doctor_id` names, leaves a reference with nothing to resolve to. Deleting
+#   the pinned Alice (p001) breaks the member of her bed stay and orphans her
+#   status history. The pin check stays silent: a pin promises at most one
+#   row, not one.
+#
+# validate: C6 (p001's status history has no record), C10 (the bed stay names
+#   a patient that does not exist) and C17 (a reference resolves to exactly
+#   one record) fail; C9 (the pin) passes.
+#
+# defects.json: deleted_row x2: d001, impact C17; p001, impact C6 and C10.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   doctor.csv has no rows. patient.csv has only Bob (id 1), his `doctor_id`
+#   blanked with no notice. versions.csv has no patient 0 events.
+
 seed: 42
 operations:
-  # A referenced parent (d001) is hard-deleted: the appointment membership row
-  # still resolves to it, so the deletion's own wake declares C10.
   - kind: delete_rows
     name: hard_delete_referenced_doctor
     target:
       table: records__doctor
       where: { record_id: d001 }
     amount: { count: 1 }
-
-  # A bystander phantom actor keeps records__actor non-empty after the pinned
-  # actor below is removed, so its pin's wake can trip (rather than pass
-  # vacuously against an emptied table).
-  - kind: insert_rows
-    name: phantom_actor_bystander
-    target:
-      table: records__actor
-    amount: { count: 1 }
-
-  # The pinned actor (a001) is hard-deleted: no other row carries its id, its
-  # history series is now unresolved (C6), and its pin is broken while the
-  # table stays non-empty (C9).
   - kind: delete_rows
-    name: hard_delete_pinned_actor
+    name: hard_delete_pinned_alice
     target:
-      table: records__actor
-      where: { record_id: a001 }
+      table: records__patient
+      where: { record_id: p001 }
     amount: { count: 1 }

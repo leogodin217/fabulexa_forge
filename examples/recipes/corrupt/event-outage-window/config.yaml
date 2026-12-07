@@ -1,11 +1,34 @@
+# Recipe: event-outage-window
+# ============================================================
+# Teaches: A CDC outage (CDC, change data capture: the feed that copies each
+#   change into history) loses every status change at one instant, 2024-01-03.
+#   Four losses, seen three ways: Alice's step to `active` is lost invisibly;
+#   t001's last status change is lost, so its history disagrees with its
+#   record; Bob's and t002's first status rows are lost, which only the check
+#   for a record's creation row sees.
+#
+# validate: C6 (the history round-trip: t001's latest history status,
+#   `forming`, is not the record's `active`) and C13 (each tracked property
+#   has a history row at its record's creation) fail. C6 cannot see Bob's or
+#   t002's loss: their status series have no row left to compare.
+#
+# defects.json: dropped_event x4, the four status rows at 2024-01-03: p001,
+#   impact `none`; t001, impact C6; p002 and t002, impact C13.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   versions.csv: Bob's create (patient 1) has no `status`; t001's 2024-01-03
+#   update carries only `headcount`; Alice's 2024-01-04 update reads `pending`
+#   to `discharged`.
+
 seed: 4
 operations:
   - kind: drop_events
-    name: drop_name_events
+    name: drop_status_outage
     target:
       table: history
-      where: { property: name }
-    amount: { count: 1 }
+      where: { property: status }
+    amount: { count: 4 }
     placement:
       kind: clustered_temporal
       column: sim_time

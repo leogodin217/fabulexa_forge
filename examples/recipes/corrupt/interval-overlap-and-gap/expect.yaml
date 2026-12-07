@@ -1,18 +1,20 @@
 defect_counts:
-  overlapping_interval: 2
-  interval_gap: 4
+  overlapping_interval: 1
+  interval_gap: 1
 
 impact_union: []
 
 contains_defects:
   - class: overlapping_interval
-    rule: overlap_oncall
+    rule: overlap_float_nurse
     impact: [none]
-    location.table: membership__actor__oncall
+    location.table: membership__team__capacity__holders
     location.column: left_sim_time
+    location.row.keys: [[fork_path, trunk], [record_id, t002], [join_index, "0"]]
 
   - class: interval_gap
-    rule: gap_oncall
+    rule: gap_float_nurse
     impact: [none]
-    location.table: membership__actor__oncall
+    location.table: membership__team__capacity__holders
     location.column: left_sim_time
+    location.row.keys: [[fork_path, trunk], [record_id, t002], [join_index, "1"]]

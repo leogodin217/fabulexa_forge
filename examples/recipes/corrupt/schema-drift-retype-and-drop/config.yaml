@@ -1,20 +1,29 @@
+# Recipe: schema-drift-retype-and-drop
+# ============================================================
+# Teaches: Schema drift. A retype changes how values encode: `headcount`
+#   becomes DOUBLE, so 6 now reads 6.0 and no longer matches its history's
+#   `6`. A dropped tracked column orphans its history: `prop__status` leaves
+#   the patient table while history still holds every status change.
+#
+# validate: C6 (the history round-trip) and C11 (every property in history has
+#   a tracked column to land on) fail.
+#
+# defects.json: column_retype x1 on records__team.prop__headcount, impact C6;
+#   column_drop x1 on records__patient.prop__status, impact C11.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   team.csv `headcount` reads `6.0` and `3.0`. patient.csv has no `status`
+#   column, and patient leaves versions.csv entirely: with no tracked property
+#   left, init comments it out of the event sources.
+
 seed: 7
 operations:
-  # One schema_drift operation, two actions on records__actor, disjoint columns.
-  #
-  # retype_to: prop__wait_minutes is history_tracked (BIGINT). Its series'
-  # latest pre-slice value is the text "12" (history.value is always VARCHAR).
-  # Casting the column to DOUBLE re-encodes the stored 12 as 12.0, whose
-  # to_csv_text round-trip is "12.0" -- it no longer matches the series'
-  # anchor text "12", so the retype genuinely trips C6 (not a `none` from an
-  # unrelated/non-tracked column, whose stored values stay legal -- every
-  # eligible reference column, e.g. prop__doctor_id, is ineligible for
-  # schema_drift in the first place per DriftColumnsNonStructural).
-  #
-  # drop: prop__status is history_tracked (VARCHAR), so dropping it removes a
-  # tracked prop__ column the sidecar catalog no longer describes -- C11.
   - kind: schema_drift
-    name: retype_wait_minutes_and_drop_status
-    target: { table: records__actor }
-    retype_to: { prop__wait_minutes: DOUBLE }
+    name: retype_headcount
+    target: { table: records__team }
+    retype_to: { prop__headcount: DOUBLE }
+  - kind: schema_drift
+    name: drop_patient_status
+    target: { table: records__patient }
     drop: [prop__status]

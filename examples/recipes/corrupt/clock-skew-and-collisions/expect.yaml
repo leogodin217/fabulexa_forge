@@ -2,16 +2,17 @@ defect_counts:
   shifted_event_time: 1
   tick_collision: 1
 
-impact_union:
-  - C6
+impact_union: []
 
 contains_defects:
   - class: shifted_event_time
-    rule: offset_status_anchor
-    impact: [C6]
+    rule: offset_alice_status
+    impact: [contract-only]
     location.table: history
+    location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "345600000000000"]]
 
   - class: tick_collision
-    rule: collide_name_event
-    impact: [C6]
+    rule: collide_alpha_shift
+    impact: [contract-only]
     location.table: history
+    location.row.keys: [[fork_path, trunk], [kind, team], [record_id, t001], [property, shift], [sim_time, "86400000000000"]]

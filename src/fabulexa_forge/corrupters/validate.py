@@ -437,6 +437,75 @@ def _check_membership_only_target(
             )
 
 
+def _first_unmatched_entry(
+    entries: "Sequence[str]", per_table_eligible: "Sequence[Sequence[str]]"
+) -> str | None:
+    """The first `target.columns` entry matching no eligible column in any
+    resolved table.
+
+    Args:
+        entries: The operation's `target.columns` entries, exact or pattern.
+        per_table_eligible: Each resolved table's eligible columns, in
+            resolution order.
+
+    Returns:
+        The first dead entry, or None when every entry matches somewhere.
+    """
+    for entry in entries:
+        if not any(
+            match_column_entries([entry], eligible) for eligible in per_table_eligible
+        ):
+            return entry
+    return None
+
+
+def _unmatched_entry_error(
+    entry: str,
+    operation_label: str,
+    eligible_label: str,
+    resolved_specs: "Sequence[TableSpec]",
+    *,
+    unmatched_label: str,
+) -> CorruptValidationError:
+    """The refusal for a `target.columns` entry no resolved table's eligible
+    columns match (decision 9).
+
+    Args:
+        entry: The unmatched `target.columns` entry (exact name or pattern).
+        operation_label: The reference refusal's prefix,
+            `operation <i> (<operation>)`.
+        eligible_label: The class's existing wording, e.g. "typo-eligible",
+            "eligible", "insert-eligible".
+        resolved_specs: The operation's resolved tables' current TableSpecs, in
+            resolution order.
+        unmatched_label: The class's existing prefix for a non-reference
+            entry -- `operation_label` for mutate_cells and conflict
+            duplicate_rows, `operation[<i>]` for jitter duplicate_rows and
+            insert_rows resample.
+
+    Returns:
+        When `entry` matches a reference column (`is_reference_column`) of a
+        resolved table: the error naming the first such '<table>.<column>' and
+        saying a value operation never rewrites a reference id, with
+        dangle_reference / mispoint_reference / null_cells as what to use.
+        Otherwise the class's existing text, unchanged.
+    """
+    for spec in resolved_specs:
+        references = [col.name for col in spec.columns if is_reference_column(col)]
+        matched = match_column_entries([entry], references)
+        if matched:
+            return CorruptValidationError(
+                f"{operation_label}: columns entry {entry!r} names reference"
+                f" column '{spec.name}.{matched[0]}'; a value operation never"
+                " rewrites a reference id (dangle_reference or"
+                " mispoint_reference breaks a reference, null_cells removes one)"
+            )
+    return CorruptValidationError(
+        f"{unmatched_label}: columns entry {entry!r} matches no {eligible_label}"
+        " column in any resolved table"
+    )
+
+
 def _check_phantom_resample_columns(
     operation: "InsertRows",
     resolved_specs: "Sequence[TableSpec]",
@@ -458,14 +527,15 @@ def _check_phantom_resample_columns(
     entries = operation.target.columns
     assert entries is not None
     per_table_eligible = [insert_eligible_columns(spec) for spec in resolved_specs]
-    for entry in entries:
-        if not any(
-            match_column_entries([entry], eligible) for eligible in per_table_eligible
-        ):
-            raise CorruptValidationError(
-                f"operation[{op_index}]: columns entry {entry!r} matches no"
-                " insert-eligible column in any resolved table"
-            )
+    unmatched = _first_unmatched_entry(entries, per_table_eligible)
+    if unmatched is not None:
+        raise _unmatched_entry_error(
+            unmatched,
+            f"operation {op_index} (insert_rows)",
+            "insert-eligible",
+            resolved_specs,
+            unmatched_label=f"operation[{op_index}]",
+        )
 
 
 def _eligible_columns_for_operation(
@@ -515,14 +585,21 @@ def _check_column_entries_match(
     per_table_eligible = [
         _eligible_columns_for_operation(operation, spec) for spec in resolved_specs
     ]
-    for entry in entries:
-        if not any(
-            match_column_entries([entry], eligible) for eligible in per_table_eligible
-        ):
-            raise CorruptValidationError(
-                f"operation[{op_index}]: columns entry {entry!r} matches no"
-                " eligible column in any resolved table"
-            )
+    unmatched = _first_unmatched_entry(entries, per_table_eligible)
+    if unmatched is None:
+        return
+    if isinstance(operation, DuplicateRows):
+        raise _unmatched_entry_error(
+            unmatched,
+            f"operation {op_index} (duplicate_rows)",
+            "eligible",
+            resolved_specs,
+            unmatched_label=f"operation[{op_index}]",
+        )
+    raise CorruptValidationError(
+        f"operation[{op_index}]: columns entry {unmatched!r} matches no"
+        " eligible column in any resolved table"
+    )
 
 
 def _check_mutable_columns(
@@ -550,15 +627,16 @@ def _check_mutable_columns(
         mutation_eligible_columns(operation.mutation, spec, sidecar)
         for spec in resolved_specs
     ]
-    for entry in entries:
-        if not any(
-            match_column_entries([entry], eligible) for eligible in per_table_eligible
-        ):
-            raise CorruptValidationError(
-                f"operation {op_index} (mutate_cells): columns entry {entry!r}"
-                f" matches no {operation.mutation.kind}-eligible column in any"
-                " resolved table"
-            )
+    unmatched = _first_unmatched_entry(entries, per_table_eligible)
+    if unmatched is not None:
+        operation_label = f"operation {op_index} (mutate_cells)"
+        raise _unmatched_entry_error(
+            unmatched,
+            operation_label,
+            f"{operation.mutation.kind}-eligible",
+            resolved_specs,
+            unmatched_label=operation_label,
+        )
 
 
 def _check_conflict_mutable_columns(
@@ -588,15 +666,16 @@ def _check_conflict_mutable_columns(
     per_table_eligible = [
         conflict_eligible_columns(mutation, spec, sidecar) for spec in resolved_specs
     ]
-    for entry in entries:
-        if not any(
-            match_column_entries([entry], eligible) for eligible in per_table_eligible
-        ):
-            raise CorruptValidationError(
-                f"operation {op_index} (duplicate_rows): columns entry {entry!r}"
-                f" matches no {mutation.kind}-eligible column in any"
-                " resolved table"
-            )
+    unmatched = _first_unmatched_entry(entries, per_table_eligible)
+    if unmatched is not None:
+        operation_label = f"operation {op_index} (duplicate_rows)"
+        raise _unmatched_entry_error(
+            unmatched,
+            operation_label,
+            f"{mutation.kind}-eligible",
+            resolved_specs,
+            unmatched_label=operation_label,
+        )
 
 
 def _check_placement_column_exists(

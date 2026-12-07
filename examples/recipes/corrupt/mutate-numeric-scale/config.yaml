@@ -1,14 +1,25 @@
+# Recipe: mutate-numeric-scale
+# ============================================================
+# Teaches: A unit error on a tracked number: each team's headcount multiplied
+#   by 1000. It is caught because the history disagrees with the record.
+#
+# validate: C6 (the history round-trip: the latest history headcount, 6, is
+#   not the record's 6000) fails.
+#
+# defects.json: scaled_value x2, impact C6 each: t001 `prop__headcount` 6 to
+#   6000 and t002 3 to 3000.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   team.csv `headcount` reads 6000 (id 0) and 3000 (id 1), while versions.csv
+#   still says t001's headcount went from 4 to 6.
+
 seed: 7
 operations:
-  # prop__wait_minutes is history_tracked (BIGINT), value 12. A `scale`
-  # mutation with factor 1000 multiplies the stored value to 12000 -- the
-  # classic "cents mistaken for dollars" unit-scale defect. 12 * 1000 != 12,
-  # so this is never a no-op, and since the mutated value no longer matches
-  # the series' latest pre-slice anchor text "12", it genuinely trips C6.
   - kind: mutate_cells
-    name: wait_minutes_scale_1000x
+    name: headcount_scale_1000x
     target:
-      table: records__actor
-      columns: [prop__wait_minutes]
+      table: records__team
+      columns: [prop__headcount]
     amount: { rate: 1.0 }
     mutation: { kind: scale, factor: 1000 }

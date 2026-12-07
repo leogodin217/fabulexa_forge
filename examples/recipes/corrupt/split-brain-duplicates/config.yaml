@@ -1,13 +1,28 @@
+# Recipe: split-brain-duplicates
+# ============================================================
+# Teaches: Split brain on a pinned record: two rows for Alice (p001, pinned as
+#   `alice`), one with her name and one with a typo of it. A pin promises at
+#   most one row per id.
+#
+# validate: C9 (a pinned id is carried by at most one row) fails. The name is
+#   untracked, so C6 does not.
+#
+# defects.json: conflicting_duplicate_row x1 on p001 (the copy's `prop__name`
+#   typo'd to `Alcie`), impact C9.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   patient.csv has two id-0 rows, `Alice` and `Alcie`. versions.csv carries
+#   each copy's own events: one create says `Alice`, the other `Alcie`, and no
+#   update flips the name between them.
+
 seed: 13
 operations:
-  # Split-brain duplicate: the pinned actor a001 is copied once, its name
-  # typo'd on the copy -- two rows now disagree on the same identity. The
-  # tracked name column now fails its round-trip (C6), and the copied id is
-  # pinned (C9).
   - kind: duplicate_rows
-    name: split_brain_actor_name
+    name: split_brain_alice_name
     target:
-      table: records__actor
+      table: records__patient
+      where: { record_id: p001 }
       columns: [prop__name]
     amount: { count: 1 }
     mutation: { kind: typo }

@@ -29,10 +29,8 @@ sub-directory rather than living flat alongside the dimensional recipes:
   recipe declares the *defects* it must produce, not an output shape — see
   authoring guidance in [`.claude/skills/corrupt-config/SKILL.md`](../../.claude/skills/corrupt-config/SKILL.md).
 
-All four families share the same `config.yaml` + `expect.yaml` folder shape.
-Dimensional, source, base and streaming share one fixture emit (below); the corrupter
-family runs against its own, richer fixture — see § Running a recipe and § The recipe
-world.
+All four families share the same `config.yaml` + `expect.yaml` folder shape, and all
+run against one fixture emit, the bed world (§ The recipe world).
 
 ---
 
@@ -143,20 +141,12 @@ cat /tmp/stream-out/patient.jsonl
 Exit 0 means the config loaded and the reshape ran clean — the same gate the tests use.
 The `--base-date` / `--timezone` rebase overrides are accepted by both verbs.
 
-**Corrupters** — `fabulexa-forge corrupt <emit_dir> --config <config_path> --out <out_dir>`.
-The corrupter recipes run against a *different* fixture emit (`build_history_series`,
-not `build_recipe_emit` — see § The recipe world), because family C's operations need
-a `history` table with real multi-event series to select over:
+**Corrupters** — `fabulexa-forge corrupt <emit_dir> --config <config_path> --out <out_dir>`,
+against the same bed-world emit built above:
 
 ```bash
-uv run python - <<'EOF'
-from pathlib import Path
-from reader._fixtures_build import build_history_series
-build_history_series(Path("/tmp/corrupt-recipe-emit"))
-EOF
-
 fabulexa-forge corrupt \
-  /tmp/corrupt-recipe-emit \
+  /tmp/recipe-emit \
   examples/recipes/corrupt/null-and-dangle/config.yaml \
   --out /tmp/corrupt-out
 
@@ -170,7 +160,7 @@ declaring zero (or fewer) defects than intended. Check `defects.json`'s
 same check `expect.yaml`'s `defect_counts` / `impact_union` encode (§ The expect.yaml
 schema). `fabulexa-forge validate /tmp/corrupt-out` cross-checks independently: its failing
 checks should union to the same impact codes the manifest declares (minus the
-`beyond-c1-c12` sentinel).
+`contract-only` and `none` sentinels).
 
 ---
 
@@ -232,23 +222,11 @@ membership transition: nothing at the end of day 0; `p001` waiting at the end of
 day 1; `p001`'s wait closed, `p002` waiting and `b001` held at the end of day 2; the
 stay closed and `p002` still waiting at the end of day 3.
 
-**Corrupter recipes run against a different fixture** —
-`build_history_series` (`tests/reader/_fixtures_build.py`), not the
-`build_recipe_emit` world above. It carries the same table set, records rows,
-membership rows, branch/pins/enum_domains/record_roles shape as the base-reader's
-spanning fixture, but a richer `history`: at least two distinct change series with
-≥2 events each, one series with ≥4 events (so a random `freeze_series` cut has a real
-range to land in), and at least one event past `slice_at` (so a defect on a
-pre-slice-tracked column still trips C6 rather than the reader's own
-"no history row at or before `slice_at`" skip guard). It exists because family C's
-operations (`freeze_series` / `drop_events` / `shift_sim_time`) need real series and
-event spread to select over — the shared recipe world's `history` is too thin.
-`records__actor` also carries one column beyond the base-reader's spanning shape,
-`prop__wait_minutes` (BIGINT, history-tracked, backed by its own two-event
-`wait_minutes` series, value `12`) — the fixture's only numeric `prop__` column,
-added so `duplicate_rows`'s `jitter` (which only perturbs a `prop__`/`elem__` column
-typed BIGINT or DOUBLE) has something eligible to target. Build the fixture as shown
-in § Running a recipe.
+**Corrupter recipes run against this world too.** Each corrupter recipe's
+`config.yaml` opens with a four-part lesson header: **Teaches** (the defect and why it
+matters), **validate** (which checks fail, or why none do), **defects.json** (what the
+manifest declares, with each defect's impact) and **In an export** (where the defect
+shows in a source export of the corrupted bundle).
 
 ---
 
@@ -311,16 +289,16 @@ defect_counts:
                             # every class the config injects must appear, with its
                             # exact count — no partial declarations
 impact_union:
-  - C6                      # every non-sentinel ImpactCode the manifest's defects
-                            # union to (order-insensitive); 'beyond-c1-c12' is
-                            # excluded even when a defect declares it (see the
-                            # event-outage-window recipe, whose only impact is that
-                            # sentinel, so impact_union: [])
+  - C6                      # every check code the manifest's defects union to
+                            # (order-insensitive); the sentinels 'contract-only'
+                            # and 'none' are excluded (a recipe whose defects all
+                            # carry a sentinel, e.g. phantom-ghost-records,
+                            # declares impact_union: [])
 contains_defects:                       # optional; each entry must match ≥1 defect
   - class: missing_value                # defect's top-level `class` field
-    rule: null_actor_name               # the operation's `name`, echoed as `rule`
-    impact: [C6]                        # exact set match (order-insensitive)
-    location.table: records__actor      # dotted traversal into `location`
+    rule: null_patient_name             # the operation's `name`, echoed as `rule`
+    impact: [none]                      # exact set match (order-insensitive)
+    location.table: records__patient    # dotted traversal into `location`
     location.column: prop__name
 ```
 
@@ -471,60 +449,59 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 
 ### Corrupters
 
-These run against the `build_history_series` fixture, not the shared recipe world
-above (§ The recipe world). Authoring guidance: [`corrupt-config`
-skill](../../.claude/skills/corrupt-config/SKILL.md).
+These run against the bed world (§ The recipe world), like every other family. Each
+recipe's `config.yaml` header gives the full lesson: what `validate` reports, what
+`defects.json` declares, and where the defect shows in an export. Authoring guidance:
+[`corrupt-config` skill](../../.claude/skills/corrupt-config/SKILL.md).
 
-**Cell-level defects**
+**Cell-level defects (`null_cells`, references, placement, selectors)**
 
-| Recipe | What it teaches |
-|---|---|
-| [`corrupt/null-and-dangle`](../../examples/recipes/corrupt/null-and-dangle/config.yaml) | Two operations in one config: `null_cells` on an exact `table` + `columns` selector (a missing-value defect, C6), and `dangle_reference` on a membership FK column (a fabricated sentinel id absent from its target table, C10) |
-| [`corrupt/mnar-correlated-nulls`](../../examples/recipes/corrupt/mnar-correlated-nulls/config.yaml) | `placement: correlated` — a missing-not-at-random draw biased toward rows where another column equals a given value, instead of the default uniform draw |
-| [`corrupt/category-null-cells`](../../examples/recipes/corrupt/category-null-cells/config.yaml) | `target: category: records` — the five-way selector's whole-table-class mode nulls the same column across every `records__*` table in one operation; one table's defect trips C6, another's lands `beyond-c1-c12` (no history tracks that column there) |
-| [`corrupt/entity-scoped-placement`](../../examples/recipes/corrupt/entity-scoped-placement/config.yaml) | `placement: entity_scoped` — concentrates a `null_cells` draw onto a seeded subset of distinct `record_id` entities in the pooled population (`category: records` pools two entities here) instead of drawing uniformly over rows |
-| [`corrupt/target-glob-and-record-kind`](../../examples/recipes/corrupt/target-glob-and-record-kind/config.yaml) | The two remaining `Target` selector modes: `record_kind` pools every records/membership table of one kind across categories in a single `dangle_reference` (a records FK lands `beyond-c1-c12`, a membership FK lands C10); contrasted with `glob`, which resolves an fnmatch pattern to exactly one table for a `null_cells` op |
-| [`corrupt/mispoint-reference`](../../examples/recipes/corrupt/mispoint-reference/config.yaml) | `mispoint_reference`, unconstrained — rewrites a sampled membership FK id to a wrong-but-real donor drawn from the same target table: RI stays green (C10 resolves, C7 stays whole) but the reference points at the wrong row. Declares `beyond-c1-c12` — the flagship subconformance defect, invisible to `validate` and recoverable only via `defects.json` |
-| [`corrupt/point-in-time-dangle`](../../examples/recipes/corrupt/point-in-time-dangle/config.yaml) | `mispoint_reference` with `constraint: created_after_reference` — the same mechanism, its donor pool restricted to targets created after the reference's write anchor: the reference resolves *now* but was dangling *at event time* (the late-arriving-dimension scenario). Declares `point_in_time_dangling_reference`, still `beyond-c1-c12` |
-| [`corrupt/half-null-pair`](../../examples/recipes/corrupt/half-null-pair/config.yaml) | `null_cells` on one half of a membership C7 pair (`member__<f>__id` alone, its `__kind` partner untouched) — "kind without id," a parameterization of the shipped operation rather than a new mechanism. Trips C7 |
+| Recipe | What it teaches | `validate` fails |
+|---|---|---|
+| [`corrupt/null-and-dangle`](../../examples/recipes/corrupt/null-and-dangle/config.yaml) | A missing name breaks nothing; a dangling waiter does. `null_cells` on both patients' names, `dangle_reference` on both waiters of the bed queue | C10 |
+| [`corrupt/mnar-correlated-nulls`](../../examples/recipes/corrupt/mnar-correlated-nulls/config.yaml) | Missing-not-at-random: `placement: correlated` makes the discharged patient the likelier loss | nothing |
+| [`corrupt/category-null-cells`](../../examples/recipes/corrupt/category-null-cells/config.yaml) | `category: records` pools every records table; tables without the column add nothing | nothing |
+| [`corrupt/entity-scoped-placement`](../../examples/recipes/corrupt/entity-scoped-placement/config.yaml) | `placement: entity_scoped`: defects concentrated on one record (both of one patient's cells) | nothing |
+| [`corrupt/target-glob-and-record-kind`](../../examples/recipes/corrupt/target-glob-and-record-kind/config.yaml) | `record_kind` pools a kind's records and collections, so an engine-written reference (`capacity__queue`) is a target; a `glob` reaches every type's holders | C6, C10, C17 |
+| [`corrupt/mispoint-reference`](../../examples/recipes/corrupt/mispoint-reference/config.yaml) | `mispoint_reference`: a waiter pointing at the wrong, real patient, invisible to `validate` | nothing |
+| [`corrupt/point-in-time-dangle`](../../examples/recipes/corrupt/point-in-time-dangle/config.yaml) | `mispoint_reference` with `constraint: created_after_reference`: a reference that resolves now but did not exist when written | nothing |
+| [`corrupt/half-null-pair`](../../examples/recipes/corrupt/half-null-pair/config.yaml) | A half-present member pair: a bed stay keeps its member kind, loses its member id | C7 |
 
-**Cell-value mutations (`mutate_cells`, family A)**
+**Cell-value mutations (`mutate_cells`)**
 
-`null_cells` injects missingness; `mutate_cells` injects a *wrong* value via a `kind`-discriminated `mutation` — eleven type-preserving transforms, each gated by the mutated column's declared type. Every mutation is subconformance (`beyond-c1-c12`) except where it lands on the records/`history.value` C6 round-trip or the `records__actor.prop__actor_type` C12 sub-type check.
-
-| Recipe | What it teaches |
-|---|---|
-| [`corrupt/mutate-sentinel-and-case`](../../examples/recipes/corrupt/mutate-sentinel-and-case/config.yaml) | Two mutation kinds in one config: `sentinel` replaces a stored value with an author-given literal cast into the column's type (a disguised-null defect); `case` applies a case-form transform (`upper`/`lower`/`title`/`swap`) — both land on untracked columns, so both are pure `beyond-c1-c12` |
-| [`corrupt/mutate-out-of-domain`](../../examples/recipes/corrupt/mutate-out-of-domain/config.yaml) | `mutation: out_of_domain` on the `prop__actor_type` sub-type discriminator — generates a candidate outside the declared `enum_domains` set, deterministically tripping the C12 sub-type predicate (invisible to `null_cells`-style checks, since `enum_domains` membership is checked by no other C1–C14 check) |
-| [`corrupt/mutate-history-value`](../../examples/recipes/corrupt/mutate-history-value/config.yaml) | Targeting `history.value` — the changelog side of the C6 round-trip, new territory `mutate_cells` opened: a `case` mutation on a series' anchor row trips C6 the same way a records-side mutation does |
-| [`corrupt/mutate-typo-mnar-placement`](../../examples/recipes/corrupt/mutate-typo-mnar-placement/config.yaml) | `mutation: typo` (adjacent-character exchange, a dirty-join-key defect) composed with `placement: correlated` — the "dirty key, MNAR-placed" pattern; trips C6 on the mutated tracked column |
-| [`corrupt/mutate-numeric-scale`](../../examples/recipes/corrupt/mutate-numeric-scale/config.yaml) | `mutation: scale` — a magnitude/unit-scale defect (the "cents mistaken for dollars" scenario) on a `BIGINT` `prop__` column; trips C6 |
-| [`corrupt/mutate-string-dirt`](../../examples/recipes/corrupt/mutate-string-dirt/config.yaml) | Two more string mutation kinds: `whitespace` pads a value with a leading/trailing space (always changes a present string; here on an untracked column, `beyond-c1-c12`); `truncate` keeps only the first `max_length` characters (here on a tracked column, tripping C6) |
-| [`corrupt/mutate-resample`](../../examples/recipes/corrupt/mutate-resample/config.yaml) | `mutation: resample` — replaces a value with a distinct value drawn from the same column's own donor pool (a "plausible but wrong for this row" defect, structurally distinct from the other kinds' fixed transforms); on `history.value` this trips C6 |
+| Recipe | What it teaches | `validate` fails |
+|---|---|---|
+| [`corrupt/mutate-sentinel-and-case`](../../examples/recipes/corrupt/mutate-sentinel-and-case/config.yaml) | Case dirt in a record; a sentinel (`unknown`) in an engine-written collection | nothing |
+| [`corrupt/mutate-out-of-domain`](../../examples/recipes/corrupt/mutate-out-of-domain/config.yaml) | Closed domains on author and engine columns alike: a patient's tracked `status` and a queue's `serves` | C6, C16 |
+| [`corrupt/mutate-history-value`](../../examples/recipes/corrupt/mutate-history-value/config.yaml) | A `history.value` that no longer matches its record | C6 |
+| [`corrupt/mutate-typo-mnar-placement`](../../examples/recipes/corrupt/mutate-typo-mnar-placement/config.yaml) | A typo correlated with status that no check can see | nothing |
+| [`corrupt/mutate-numeric-scale`](../../examples/recipes/corrupt/mutate-numeric-scale/config.yaml) | A unit error on a tracked number, caught because the history disagrees | C6 |
+| [`corrupt/mutate-string-dirt`](../../examples/recipes/corrupt/mutate-string-dirt/config.yaml) | The same whitespace dirt, invisible on free text and caught twice on a tracked closed-domain column | C6, C16 |
+| [`corrupt/mutate-resample`](../../examples/recipes/corrupt/mutate-resample/config.yaml) | A plausible wrong value: caught on a series' latest row, `contract-only` where it repeats its neighbour, invisible elsewhere | C6 |
 
 **Row & schema defects**
 
-| Recipe | What it teaches |
-|---|---|
-| [`corrupt/drift-and-duplicates`](../../examples/recipes/corrupt/drift-and-duplicates/config.yaml) | `duplicate_rows` with a `where` row filter (an exact-duplicate defect, C9) composed with `schema_drift`'s `rename_to` — renaming a tracked column strands its `history` under the old property name, so the rename trips both C11 (the forward-clause pair) and C13 (every record loses its genesis row for the new name) — two operations threaded over the same shared working set |
-| [`corrupt/schema-drift-retype-and-drop`](../../examples/recipes/corrupt/schema-drift-retype-and-drop/config.yaml) | One `schema_drift` operation combining `retype_to` and `drop`: a `BIGINT`→`DOUBLE` retype of a tracked column whose round-trip text changes (`"12"` → `"12.0"`) genuinely trips C6, composed with a drop of another tracked column, which trips C11 |
-| [`corrupt/duplicate-rows-near-duplicate`](../../examples/recipes/corrupt/duplicate-rows-near-duplicate/config.yaml) | `duplicate_rows` with `jitter`: a near-duplicate row for a pinned record, its numeric `prop__` cell perturbed by a `Distribution` — breaks both the pin-uniqueness check (C9) and the tracked-column round-trip (C6) in one operation |
-| [`corrupt/hard-deleted-parents`](../../examples/recipes/corrupt/hard-deleted-parents/config.yaml) | `delete_rows`' referential/pin/history "wake": hard-deleting a referenced doctor row trips C10 (a surviving membership reference now dangles); hard-deleting a pinned, history-tracked actor row trips both C6 (orphaned series) and C9 (broken pin) in one op, evaluated against the post-removal survivor count — composed with `insert_rows` (a bystander phantom keeping `records__actor` non-empty so the pin check isn't vacuous) |
-| [`corrupt/phantom-ghost-records`](../../examples/recipes/corrupt/phantom-ghost-records/config.yaml) | `insert_rows` — clones donor rows under fresh, plausible ids (adjacent-character transposition) with `columns` resampled from the donor pool so each phantom doesn't mirror its donor; phantom isolation means no series, reference, or pin is touched, but the phantom carries no `history`, so it lacks its genesis row for the kind's tracked property — the defect declares `C13` |
-| [`corrupt/split-brain-duplicates`](../../examples/recipes/corrupt/split-brain-duplicates/config.yaml) | `duplicate_rows`' `mutation` mode — copies a pinned, history-tracked row and `typo`s the copy's name, so two rows now disagree on one identity (the "Jon"/"John" split-brain shape); the conflicting duplicate trips both C6 (the tracked column no longer round-trips) and C9 (the pinned id now resolves to two rows) |
+| Recipe | What it teaches | `validate` fails |
+|---|---|---|
+| [`corrupt/drift-and-duplicates`](../../examples/recipes/corrupt/drift-and-duplicates/config.yaml) | The two defects `validate` cannot see: an exact duplicate (`contract-only`) and an untracked rename (`none`) | nothing |
+| [`corrupt/schema-drift-retype-and-drop`](../../examples/recipes/corrupt/schema-drift-retype-and-drop/config.yaml) | A retype changes how values encode; a dropped tracked column orphans its history | C6, C11 |
+| [`corrupt/duplicate-rows-near-duplicate`](../../examples/recipes/corrupt/duplicate-rows-near-duplicate/config.yaml) | A near-duplicate whose jittered count disagrees with its history | C6 |
+| [`corrupt/hard-deleted-parents`](../../examples/recipes/corrupt/hard-deleted-parents/config.yaml) | What a hard delete trips, and why the pin check stays silent | C6, C10, C17 |
+| [`corrupt/phantom-ghost-records`](../../examples/recipes/corrupt/phantom-ghost-records/config.yaml) | `insert_rows`: a ghost that passes every check and rule; only `defects.json` knows | nothing |
+| [`corrupt/split-brain-duplicates`](../../examples/recipes/corrupt/split-brain-duplicates/config.yaml) | Two rows for one pinned id, one with a typo of the name | C9 |
 
-**Family C — `history`'s temporal dimension**
+**`history`'s temporal dimension**
 
-| Recipe | What it teaches |
-|---|---|
-| [`corrupt/frozen-status-series`](../../examples/recipes/corrupt/frozen-status-series/config.yaml) | `freeze_series` with `cut: after_first` — selects a whole `(kind, record_id, property)` change series (not a cell or row) and suppresses its tail so the value sticks past its true change point (C6) |
-| [`corrupt/event-outage-window`](../../examples/recipes/corrupt/event-outage-window/config.yaml) | `drop_events` with `placement: clustered_temporal` — removes sampled `history` events clustered into a narrow `sim_time` window (a simulated outage); the defect's only impact is the `beyond-c1-c12` sentinel, so `impact_union: []` |
-| [`corrupt/clock-skew-and-collisions`](../../examples/recipes/corrupt/clock-skew-and-collisions/config.yaml) | `shift_sim_time`'s `kind`-discriminated `ShiftSpec` union: `offset` skews an event's timestamp by a sampled `Distribution`, `collide` forces two events onto the same tick — both break C6 |
-| [`corrupt/shift-sim-time-swap`](../../examples/recipes/corrupt/shift-sim-time-swap/config.yaml) | `shift_sim_time`'s third `ShiftSpec`, `swap` — exchanges an event's value with its predecessor tick's, scrambling the value timeline while preserving the tick set; breaks C6 when the swap crosses the series' latest-pre-slice anchor |
+| Recipe | What it teaches | `validate` fails |
+|---|---|---|
+| [`corrupt/frozen-status-series`](../../examples/recipes/corrupt/frozen-status-series/config.yaml) | `freeze_series`: a stuck feed, the record moved on and its history did not | C6 |
+| [`corrupt/event-outage-window`](../../examples/recipes/corrupt/event-outage-window/config.yaml) | `drop_events`: a CDC outage, one loss invisible, one caught by the round-trip, two by the creation-row check | C6, C13 |
+| [`corrupt/clock-skew-and-collisions`](../../examples/recipes/corrupt/clock-skew-and-collisions/config.yaml) | `shift_sim_time` `offset` and `collide`: two clock defects `validate` cannot see (`contract-only`) | nothing |
+| [`corrupt/shift-sim-time-swap`](../../examples/recipes/corrupt/shift-sim-time-swap/config.yaml) | `shift_sim_time` `swap`: reordered events, so the latest value is the wrong one | C6 |
 
-**Family E — membership intervals' SCD-2 timeline**
+**Membership intervals (`distort_intervals`)**
 
-| Recipe | What it teaches |
-|---|---|
-| [`corrupt/interval-overlap-and-gap`](../../examples/recipes/corrupt/interval-overlap-and-gap/config.yaml) | `distort_intervals`' `overlap` and `gap` modes, composed in one config over one membership table: `overlap` extends an adjacent interval past its successor's join (SCD-2 rebuilt wrong); `gap` shrinks a closed interval into a coverage hole (a lost leave/join message) — its population resolved against `overlap`'s *output*, not the source, the shipped cross-operation composition rule made concrete. Both are pure `beyond-c1-c12` — the subconformance class, invisible to `validate` |
-| [`corrupt/inverted-intervals`](../../examples/recipes/corrupt/inverted-intervals/config.yaml) | `distort_intervals`' `left_before_join` mode — swaps a closed interval's `joined_sim_time` and `left_sim_time`, so the member's own recorded interval now ends before it begins. The only C10 timing break besides `dangle_reference`'s |
+| Recipe | What it teaches | `validate` fails |
+|---|---|---|
+| [`corrupt/interval-overlap-and-gap`](../../examples/recipes/corrupt/interval-overlap-and-gap/config.yaml) | `overlap` and `gap`: a double-booking and a coverage gap, neither visible to `validate` | nothing |
+| [`corrupt/inverted-intervals`](../../examples/recipes/corrupt/inverted-intervals/config.yaml) | `left_before_join`: a stay that ends before it begins | C10 |

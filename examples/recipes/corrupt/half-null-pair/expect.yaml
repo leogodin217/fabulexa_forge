@@ -6,7 +6,8 @@ impact_union:
 
 contains_defects:
   - class: missing_value
-    rule: null_appointment_doctor_id
+    rule: null_bed_holder_id
     impact: [C7]
-    location.table: membership__actor__appointments
-    location.column: member__doctor__id
+    location.table: membership__bed__capacity__holders
+    location.column: member__subject__id
+    location.row.keys: [[fork_path, trunk], [record_id, b001], [join_index, "0"]]

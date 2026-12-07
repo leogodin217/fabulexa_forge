@@ -1,12 +1,13 @@
 """The format-13 names retired by the references-timelines-intervals sprint
-stay retired under `src` and `tests`.
+stay retired under `src`, `tests` and `examples`.
 
 `build_membership_intervals`, the `membership_intervals` derivation, the
 `oncall` collection and the format-13 author collections
 `membership__actor__appointments` and `membership__patient__visits` name
 nothing that exists any more. `records__actor` is not retired: it is the live
-`actor` type of the `history_series` fixture. `examples/` is outside the scan
-until the corrupt recipes that still name `oncall` are rewritten.
+`actor` type of the `history_series` fixture. The corrupt recipes run on the
+bed world since fold-bed-world-recipes, so `examples/` is scanned too: an
+author copying a recipe never meets a retired name.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from pathlib import Path
 import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-_SCANNED_TREES = ("src", "tests")
+_SCANNED_TREES = ("src", "tests", "examples")
 _THIS_FILE = Path(__file__).resolve()
 """The guard names every retired token, so it is excluded from its own scan."""
 
@@ -64,9 +65,9 @@ def retired_name_hits(files: list[Path], root: Path) -> list[str]:
     return hits
 
 
-def test_no_retired_format13_name_under_src_or_tests() -> None:
-    """No file under `src` or `tests` names a retired format-13 token; each
-    hit is reported by file and line."""
+def test_no_retired_format13_name_under_src_tests_or_examples() -> None:
+    """No file under `src`, `tests` or `examples` names a retired format-13
+    token; each hit is reported by file and line."""
     hits = retired_name_hits(_scanned_files(), _REPO_ROOT)
     assert not hits, "retired format-13 names found:\n" + "\n".join(hits)
 

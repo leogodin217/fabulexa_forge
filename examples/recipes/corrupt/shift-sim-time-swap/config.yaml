@@ -1,10 +1,28 @@
+# Recipe: shift-sim-time-swap
+# ============================================================
+# Teaches: Reordered events: Alice's last two status changes swap times, so
+#   `discharged` arrives on 2024-01-03 and `active` on 2024-01-04. The latest
+#   value is now the wrong one.
+#
+# validate: C6 (the history round-trip: the latest history status, `active`,
+#   is not the record's `discharged`) fails.
+#
+# defects.json: reordered_event x2, one per moved row (p001's status at
+#   2024-01-03 and at 2024-01-04), impact C6 each.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   versions.csv, patient 0: the 2024-01-03 update reads
+#   `["pending","discharged"]` and the 2024-01-04 update
+#   `["discharged","active"]`.
+
 seed: 5
 operations:
   - kind: shift_sim_time
-    name: swap_name_anchor
+    name: swap_alice_status_anchor
     target:
       table: history
-      where: { property: name, sim_time: "90" }
+      where: { record_id: p001, property: status, sim_time: "259200000000000" }
     amount: { count: 1 }
     shift:
       kind: swap

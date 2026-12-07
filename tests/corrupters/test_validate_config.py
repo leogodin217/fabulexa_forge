@@ -813,20 +813,26 @@ def _mutate_cells_placement(
     }
 
 
+def _reference_refusal(gate: str, entry: str, table: str, column: str) -> str:
+    """The reference refusal's exact text (Decision 9) for operation 0 of class
+    `gate` whose `target.columns` entry `entry` names reference `table.column`."""
+    return (
+        f"operation 0 ({gate}): columns entry '{entry}' names reference column"
+        f" '{table}.{column}'; a value operation never rewrites a reference id"
+        " (dangle_reference or mispoint_reference breaks a reference, null_cells"
+        " removes one)"
+    )
+
+
 def test_mutable_columns_rejects_reference_prop_column(sc: Sidecar) -> None:
     """sentinel (any-type gate) still excludes prop__doctor_id: is_mutable_column
-    requires references unset."""
-    config = _config(
-        _mutate_cells("records__patient", ["prop__doctor_id"], _SENTINEL_MUTATION)
+    requires references unset, and the refusal names the reference."""
+    operation = _mutate_cells(
+        "records__patient", ["prop__doctor_id"], _SENTINEL_MUTATION
     )
-    with pytest.raises(
-        CorruptValidationError,
-        match=(
-            r"operation 0 \(mutate_cells\): columns entry 'prop__doctor_id' "
-            r"matches no sentinel-eligible column"
-        ),
-    ):
-        validate_corrupt_config(config, sc)
+    assert _refusal(operation, sc) == _reference_refusal(
+        "mutate_cells", "prop__doctor_id", "records__patient", "prop__doctor_id"
+    )
 
 
 def test_mutable_columns_case_rejects_bigint_column_type_gate(sc: Sidecar) -> None:
@@ -1661,11 +1667,11 @@ def test_records_category_target_passes_for_records_only(sc: Sidecar) -> None:
 
 
 def test_phantom_resample_columns_rejects_reference_prop_column(sc: Sidecar) -> None:
-    config = _config(_insert_rows("records__patient", ["prop__doctor_id"]))
-    with pytest.raises(
-        CorruptValidationError, match=r"matches no insert-eligible column"
-    ):
-        validate_corrupt_config(config, sc)
+    """A resample entry naming a reference is refused by name (Decision 9)."""
+    operation = _insert_rows("records__patient", ["prop__doctor_id"])
+    assert _refusal(operation, sc) == _reference_refusal(
+        "insert_rows", "prop__doctor_id", "records__patient", "prop__doctor_id"
+    )
 
 
 def test_phantom_resample_columns_passes_when_entry_matches_in_one_of_several_tables(
@@ -2022,13 +2028,28 @@ def _payload_refusals(table: str, column: str) -> list[tuple[str, dict[str, obje
     ]
 
 
+def _reference_gate(name: str) -> str | None:
+    """The operation class a `_payload_refusals` id suffix refuses at the
+    reference gate (Decision 9), or None for `schema_drift`, which keeps its
+    own text."""
+    if name.startswith("mutate_cells_"):
+        return "mutate_cells"
+    if name in ("jitter", "conflict_mutation"):
+        return "duplicate_rows"
+    if name == "insert_resample":
+        return "insert_rows"
+    return None
+
+
 _ANY_KIND_MATRIX = [
     pytest.param(
         table,
         column,
         operation,
+        fixed_table,
         fixed_column,
         fixed_operation,
+        _reference_gate(name),
         id=f"{column}-{name}",
     )
     for table, column, fixed_table, fixed_column in _ANY_KIND_VS_FIXED
@@ -2050,27 +2071,137 @@ def _refusal(operation: dict[str, object], sidecar: Sidecar) -> str:
 
 
 @pytest.mark.parametrize(
-    ("table", "column", "operation", "fixed_column", "fixed_operation"),
+    (
+        "table",
+        "column",
+        "operation",
+        "fixed_table",
+        "fixed_column",
+        "fixed_operation",
+        "gate",
+    ),
     _ANY_KIND_MATRIX,
 )
 def test_claim_26_any_kind_reference_is_refused_as_a_fixed_reference_is(
     table: str,
     column: str,
     operation: dict[str, object],
+    fixed_table: str,
     fixed_column: str,
     fixed_operation: dict[str, object],
+    gate: str | None,
     spanning_sc: Sidecar,
 ) -> None:
     """Claim 26 (Decision 11): `mutate_cells` under each type gate a VARCHAR
     passes, `duplicate_rows` jitter and conflict mutation, `insert_rows`
     resample and `schema_drift` rename, retype and drop each refuse an
-    any-kind reference column with the error naming it that the class gives a
-    fixed reference column."""
+    any-kind reference column with the error the class gives a fixed
+    reference column. The four value gates give the one reference refusal
+    naming the column (Decision 9 of fold-bed-world-recipes: the rule is one
+    edge); `schema_drift` keeps its own text naming the column."""
     any_kind = spanning_sc.column(table, column)
     assert any_kind.type == "VARCHAR"
     assert any_kind.references_kind_column is not None
     message = _refusal(operation, spanning_sc)
-    assert f"'{column}'" in message
-    assert message == _refusal(fixed_operation, spanning_sc).replace(
-        f"'{fixed_column}'", f"'{column}'"
+    fixed_message = _refusal(fixed_operation, spanning_sc)
+    if gate is None:
+        assert f"'{column}'" in message
+        assert message == fixed_message.replace(f"'{fixed_column}'", f"'{column}'")
+        return
+    assert message == _reference_refusal(gate, column, table, column)
+    assert fixed_message == _reference_refusal(
+        gate, fixed_column, fixed_table, fixed_column
     )
+
+
+# ---------------------------------------------------------------------------
+# The reference refusal at the four value gates (Decision 9 of
+# fold-bed-world-recipes)
+# ---------------------------------------------------------------------------
+
+
+def _mutate_cells_sentinel(table: str, columns: list[str]) -> dict[str, object]:
+    """A sentinel `mutate_cells` (the any-type gate) over `columns`."""
+    return _mutate_cells(table, columns, _SENTINEL_MUTATION)
+
+
+def _duplicate_rows_sentinel(table: str, columns: list[str]) -> dict[str, object]:
+    """A sentinel conflict-mutation `duplicate_rows` over `columns`."""
+    return _duplicate_rows_mutation(table, columns, _SENTINEL_MUTATION)
+
+
+_VALUE_GATES: tuple[
+    tuple[str, str, "Callable[[str, list[str]], dict[str, object]]"], ...
+] = (
+    ("mutate_cells", "mutate_cells", _mutate_cells_sentinel),
+    ("jitter", "duplicate_rows", _duplicate_rows_jitter),
+    ("conflict_mutation", "duplicate_rows", _duplicate_rows_sentinel),
+    ("insert_resample", "insert_rows", _insert_rows),
+)
+"""(id, operation class, builder of the class's operation from a table and its
+`target.columns`) for each gate that refuses an entry naming a reference."""
+
+_NON_REFERENCE_REFUSALS: dict[str, str] = {
+    "mutate_cells": "operation 0 (mutate_cells): columns entry 'prop__nonexistent'"
+    " matches no sentinel-eligible column in any resolved table",
+    "jitter": "operation[0]: columns entry 'prop__nonexistent' matches no"
+    " eligible column in any resolved table",
+    "conflict_mutation": "operation 0 (duplicate_rows): columns entry"
+    " 'prop__nonexistent' matches no sentinel-eligible column in any resolved"
+    " table",
+    "insert_resample": "operation[0]: columns entry 'prop__nonexistent' matches"
+    " no insert-eligible column in any resolved table",
+}
+"""Each gate's unchanged text for an entry that names no column at all."""
+
+
+@pytest.fixture(scope="module")
+def bed_sc(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
+    """The bed world's sidecar."""
+    return _bed_world_sidecar(tmp_path_factory.mktemp("validate_config_bed"))
+
+
+@pytest.mark.parametrize(
+    ("gate", "build"),
+    [pytest.param(gate, build, id=name) for name, gate, build in _VALUE_GATES],
+)
+def test_reference_refusal_names_an_engine_written_reference(
+    gate: str,
+    build: Callable[[str, list[str]], dict[str, object]],
+    bed_sc: Sidecar,
+) -> None:
+    """Each value gate refuses the bed world's engine-written
+    `records__bed.prop__capacity__queue` with the reference refusal."""
+    assert bed_sc.column("records__bed", "prop__capacity__queue").engine_written
+    operation = build("records__bed", ["prop__capacity__queue"])
+    assert _refusal(operation, bed_sc) == _reference_refusal(
+        gate, "prop__capacity__queue", "records__bed", "prop__capacity__queue"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "build"),
+    [pytest.param(name, build, id=name) for name, _, build in _VALUE_GATES],
+)
+def test_reference_refusal_leaves_a_non_reference_entry_its_text(
+    name: str,
+    build: Callable[[str, list[str]], dict[str, object]],
+    sc: Sidecar,
+) -> None:
+    """An entry matching no eligible column and no reference keeps each
+    gate's text exactly."""
+    operation = build("records__patient", ["prop__nonexistent"])
+    assert _refusal(operation, sc) == _NON_REFERENCE_REFUSALS[name]
+
+
+@pytest.mark.parametrize(
+    "build", [pytest.param(build, id=name) for name, _, build in _VALUE_GATES]
+)
+def test_reference_refusal_accepts_a_glob_reaching_payload_and_references(
+    build: Callable[[str, list[str]], dict[str, object]], sc: Sidecar
+) -> None:
+    """`prop__*` on records__patient reaches its payload and its reference
+    `prop__doctor_id`: an eligible match exists, so each gate accepts it and
+    skips the reference."""
+    assert sc.column("records__patient", "prop__doctor_id").references is not None
+    validate_corrupt_config(_config(build("records__patient", ["prop__*"])), sc)

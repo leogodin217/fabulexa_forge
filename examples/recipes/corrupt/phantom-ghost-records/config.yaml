@@ -1,12 +1,24 @@
+# Recipe: phantom-ghost-records
+# ============================================================
+# Teaches: A ghost: a staff row that never existed (s010), built from s001's
+#   row (a nurse) with a name borrowed from s002 (Owen Reed). It passes every
+#   check and every contract rule; only the answer key, defects.json, knows.
+#
+# validate: nothing fails. Staff has no tracked property and nothing
+#   references the ghost.
+#
+# defects.json: phantom_row x1 on records__staff, record s010, impact `none`.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   staff.csv id 2 reads `Owen Reed,nurse`, while the real Owen Reed is id 1,
+#   a physician.
+
 seed: 7
 operations:
-  # Ghost doctors: two donor rows cloned under fresh, plausible ids, with
-  # prop__name resampled from the donor pool so each phantom doesn't mirror
-  # its donor. A phantom is isolated by construction -- no series, no
-  # reference, no pin -- so the corrupted emit re-validates fully green.
   - kind: insert_rows
-    name: ghost_doctors
+    name: ghost_staff
     target:
-      table: records__doctor
+      table: records__staff
       columns: [prop__name]
-    amount: { count: 2 }
+    amount: { count: 1 }

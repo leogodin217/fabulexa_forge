@@ -2,7 +2,7 @@ sprint: fold-bed-world-recipes
 parent_branch: base-format-15
 baseline_sha: eaf10c303b910d60e05cfa785b5dc65fe2fec24c
 started: 2026-12-06
-current_phase: 4
+current_phase: 5
 capabilities:
   - derivations: [row-state-events fold at row grain with the repeated-rows ordinal (Decision 19), with_row_ordinal (Decision 27)]
   - source: [event log diffs each copy against itself, ordinal-ordered id (Decision 27)]
@@ -48,7 +48,7 @@ phases:
     areas: "uv run pytest tests/recipes tests/corrupters/test_golden_output.py tests/corrupters/test_agreement.py tests/corrupters/test_corruption_mark.py tests/corrupters/test_declared_impact.py tests/corrupters/test_engine.py tests/corrupters/test_engine_written_targets.py tests/corrupters/test_selection.py tests/corrupters/test_validate_config.py tests/corrupters/operations/test_distort_intervals.py tests/derivations/test_fold_sql_golden.py tests/exporters/base/test_corrupted_bundle.py tests/exporters/dimensional/test_windowed_compile.py tests/exporters/source/test_windowed_event_log.py tests/exporters/streaming/test_bounded_engine.py tests/exporters/streaming/test_init.py tests/exporters/streaming/test_streams_with_events.py tests/incremental/test_corrupted_drip.py tests/incremental/test_date_dimension.py tests/incremental/test_horizon_acceptance.py tests/integration/test_corrupt_base.py tests/playback/test_shaped_date_dimension.py tests/playback/test_stream_seek.py tests/test_cli_corrupted_bundle.py tests/exporters/source/test_corrupted_bundle.py tests/exporters/streaming/test_corrupted_bundle.py tests/exporters/dimensional/test_corrupted_bundle.py -q  # ~10 min (probe A 9.7)"
     gate: "~/.claude/handoffs/control2/gate make check  # ~20 min; shared surface: the bed world (spec decision 7)"
   4:
-    status: pending
+    status: complete
     name: "The 27 recipes, the refusal and the skill"
     demo: "docs/sprints/fold-bed-world-recipes/demos/phase_4_recipes.py"
     gate: "uv run pytest tests/corrupters tests/recipes tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/test_retired_format13_names.py -q  # ~11 min; no shared surface"

@@ -1,11 +1,55 @@
 defect_counts:
-  resampled_value: 1
+  resampled_value: 7
 
 impact_union:
   - C6
 
 contains_defects:
   - class: resampled_value
-    rule: resample_name_anchor
+    rule: resample_status_values
     impact: [C6]
     location.table: history
+    location.column: value
+    location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "259200000000000"]]
+
+  - class: resampled_value
+    rule: resample_status_values
+    impact: [C6]
+    location.table: history
+    location.column: value
+    location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p002], [property, status], [sim_time, "172800000000000"]]
+
+  - class: resampled_value
+    rule: resample_status_values
+    impact: [C6]
+    location.table: history
+    location.column: value
+    location.row.keys: [[fork_path, trunk], [kind, team], [record_id, t001], [property, status], [sim_time, "172800000000000"]]
+
+  - class: resampled_value
+    rule: resample_status_values
+    impact: [C6]
+    location.table: history
+    location.column: value
+    location.row.keys: [[fork_path, trunk], [kind, team], [record_id, t002], [property, status], [sim_time, "172800000000000"]]
+
+  - class: resampled_value
+    rule: resample_status_values
+    impact: [contract-only]
+    location.table: history
+    location.column: value
+    location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "86400000000000"]]
+
+  - class: resampled_value
+    rule: resample_status_values
+    impact: [contract-only]
+    location.table: history
+    location.column: value
+    location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "172800000000000"]]
+
+  - class: resampled_value
+    rule: resample_status_values
+    impact: [none]
+    location.table: history
+    location.column: value
+    location.row.keys: [[fork_path, trunk], [kind, team], [record_id, t001], [property, status], [sim_time, "86400000000000"]]

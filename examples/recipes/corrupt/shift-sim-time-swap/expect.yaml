@@ -6,6 +6,13 @@ impact_union:
 
 contains_defects:
   - class: reordered_event
-    rule: swap_name_anchor
+    rule: swap_alice_status_anchor
     impact: [C6]
     location.table: history
+    location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "172800000000000"]]
+
+  - class: reordered_event
+    rule: swap_alice_status_anchor
+    impact: [C6]
+    location.table: history
+    location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "259200000000000"]]

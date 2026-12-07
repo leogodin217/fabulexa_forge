@@ -1,6 +1,5 @@
 defect_counts:
   whitespace_pad: 3
-  truncated_value: 1
 
 impact_union:
   - C6
@@ -8,13 +7,22 @@ impact_union:
 
 contains_defects:
   - class: whitespace_pad
+    rule: whitespace_pad_patient_status
+    impact: [C6, C16]
+    location.table: records__patient
+    location.column: prop__status
+    location.row.keys: [[fork_path, trunk], [record_id, p001]]
+
+  - class: whitespace_pad
+    rule: whitespace_pad_patient_status
+    impact: [C6, C16]
+    location.table: records__patient
+    location.column: prop__status
+    location.row.keys: [[fork_path, trunk], [record_id, p002]]
+
+  - class: whitespace_pad
     rule: whitespace_pad_doctor_name
     impact: [none]
     location.table: records__doctor
     location.column: prop__name
-
-  - class: truncated_value
-    rule: truncate_status_value
-    impact: [C6, C16]
-    location.table: records__actor
-    location.column: prop__status
+    location.row.keys: [[fork_path, trunk], [record_id, d001]]

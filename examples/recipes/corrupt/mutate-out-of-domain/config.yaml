@@ -1,9 +1,37 @@
+# Recipe: mutate-out-of-domain
+# ============================================================
+# Teaches: Closed domains on author and engine columns alike. A patient's
+#   `status` (declared by the author, history-tracked) and a queue's `serves`
+#   (written by the engine) each take a value outside their declared options;
+#   the tracked one also fails the round-trip.
+#
+# validate: C6 (the history round-trip) and C16 (a closed-domain value must be
+#   one of the declared options) fail.
+#
+# defects.json: out_of_domain_value x4: p001 `dsicharged` and p002 `epnding`
+#   on `prop__status`, impact C6 and C16 each; q001 `etam` and q002 `bde` on
+#   `prop__serves`, impact C16 each.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   patient.csv `status` reads `dsicharged` (id 0) and `epnding` (id 1). The
+#   queue is hidden: init comments out the `engine__queue` table. Uncomment
+#   it, name it `queue` and export again: queue.csv `serves` reads `etam` and
+#   `bde`.
+
 seed: 3
 operations:
   - kind: mutate_cells
-    name: actor_type_out_of_domain
+    name: patient_status_out_of_domain
     target:
-      table: records__actor
-      columns: [prop__actor_type]
+      table: records__patient
+      columns: [prop__status]
+    amount: { rate: 1.0 }
+    mutation: { kind: out_of_domain }
+  - kind: mutate_cells
+    name: queue_serves_out_of_domain
+    target:
+      table: records__engine__queue
+      columns: [prop__serves]
     amount: { rate: 1.0 }
     mutation: { kind: out_of_domain }

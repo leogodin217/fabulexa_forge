@@ -1,18 +1,54 @@
 defect_counts:
-  missing_value: 4
+  missing_value: 7
 
-impact_union:
-  - C6
+impact_union: []
 
 contains_defects:
-  - class: missing_value
-    rule: null_all_records_names
-    impact: [C6]
-    location.table: records__actor
-    location.column: prop__name
-
   - class: missing_value
     rule: null_all_records_names
     impact: [none]
     location.table: records__doctor
     location.column: prop__name
+    location.row.keys: [[fork_path, trunk], [record_id, d001]]
+
+  - class: missing_value
+    rule: null_all_records_names
+    impact: [none]
+    location.table: records__patient
+    location.column: prop__name
+    location.row.keys: [[fork_path, trunk], [record_id, p001]]
+
+  - class: missing_value
+    rule: null_all_records_names
+    impact: [none]
+    location.table: records__patient
+    location.column: prop__name
+    location.row.keys: [[fork_path, trunk], [record_id, p002]]
+
+  - class: missing_value
+    rule: null_all_records_names
+    impact: [none]
+    location.table: records__staff
+    location.column: prop__name
+    location.row.keys: [[fork_path, trunk], [record_id, s001]]
+
+  - class: missing_value
+    rule: null_all_records_names
+    impact: [none]
+    location.table: records__staff
+    location.column: prop__name
+    location.row.keys: [[fork_path, trunk], [record_id, s002]]
+
+  - class: missing_value
+    rule: null_all_records_names
+    impact: [none]
+    location.table: records__team
+    location.column: prop__name
+    location.row.keys: [[fork_path, trunk], [record_id, t001]]
+
+  - class: missing_value
+    rule: null_all_records_names
+    impact: [none]
+    location.table: records__team
+    location.column: prop__name
+    location.row.keys: [[fork_path, trunk], [record_id, t002]]
