@@ -121,7 +121,7 @@ phases:
           - "tests/port_ledger.yaml"
           - ".claude/skills/corrupt-config/SKILL.md"
   5:
-    status: pending
+    status: complete
     name: "The real-emit kit"
     demo: "docs/sprints/fold-bed-world-recipes/demos/phase_5_kit.py"
     gate: "~/.claude/handoffs/control2/gate --exclusive timeout 3600 ~/.claude/handoffs/corrupters/real-emit/selftest.sh  # ~15 min, mostly gate waits; reason for the 3600 s bound in the status file first; then check_configs.py on both real sidecars (no rows read)"
