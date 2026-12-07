@@ -182,7 +182,7 @@ def _record_state_order(
 
     (created_sim_time, record_id); when the kind's one-row repeat check is
     positive, then every other column the table publishes, in table order, as
-    VARCHAR NULLS FIRST, the _ts siblings excluded (doc decision 19).
+    VARCHAR NULLS FIRST, the _ts siblings excluded (playback.md § Snapshot).
 
     Args:
         emit: The open emit.

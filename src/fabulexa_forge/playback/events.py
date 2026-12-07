@@ -1,7 +1,7 @@
 """The playback event stream: canonical total order, seq, atom identity.
 
-`PlaybackEvent` plus the pull-only bounded read behind `events(S, E)` (design
-doc § Tier-1 bounded reading): one SELECT per selected atom over its unordered
+`PlaybackEvent` plus the pull-only bounded read behind `events(S, E)` (playback.md
+§ Bounded reading): one SELECT per selected atom over its unordered
 fold, restricted in SQL to the selection's instances and to the bounds, with
 the atom's canonical order stated at its outermost SELECT, read in batches on
 a cursor of its own and k-way merged lazily into the seam's canonical total
@@ -662,9 +662,9 @@ def iter_playback_events(
        through Emit.query counts the atom's in-scope fold rows with
        event_sim_time < start_sim_time (instance axis applied). A record atom's count
        reads the fold built with properties=frozenset() and change_scope = the full
-       property set (no after-image; doc decision 18); a membership atom's count reads
-       its fold as the answer builds it. N is their sum. Every count runs before any
-       batch cursor opens.
+       property set (no after-image; playback.md § Canonical total order); a
+       membership atom's count reads its fold as the answer builds it. N is their
+       sum. Every count runs before any batch cursor opens.
     2. Per record atom: the one-row repeat check through Emit.query
        (count(*) - count(DISTINCT record_id) over records__<kind> on fork_path).
     3. Per atom: one SELECT over the fold built with ordered=False, restricted by

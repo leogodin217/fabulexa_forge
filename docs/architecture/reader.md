@@ -584,8 +584,8 @@ membership table is found by the locator, a table's family and kind by its entry
 The one composition the reader keeps is conformance's check that each entry's name
 equals the contract's naming rule (C3). The defect manifest's locators name a table
 verbatim from the source sidecar and are checked against it (`KnownLocatorTable`),
-never parsed. Streaming's routing, `init` and engine, and playback's selection compose
-or match names; each mode's doc carries that as a forward constraint.
+never parsed. Streaming's routing, `init` and engine compose or match names; each
+mode's doc carries that as a forward constraint.
 
 These builders are faithful by construction — they name a base table and return its
 rows narrowed only by branch and author predicates. A read that narrows by a

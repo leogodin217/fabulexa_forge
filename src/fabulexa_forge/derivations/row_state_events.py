@@ -643,7 +643,7 @@ def build_copy_rank_sql(
     properties: frozenset[str],
     record_identity: tuple[str, ...],
 ) -> str:
-    """The rank of each records row among the rows of its record_id (doc decision 24).
+    """The rank of each records row among the rows of its record_id (derivations.md).
 
     One row per records__<kind> row on fork_path: record_id, ROW_ORDINAL_COLUMN and
     COPY_RANK_COLUMN (BIGINT). row_ordinal is numbered exactly as the fold's spine

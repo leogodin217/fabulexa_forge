@@ -1,4 +1,4 @@
-"""The copy rank of a repeated record_id's records rows (doc decision 24).
+"""The copy rank of a repeated record_id's records rows (derivations.md).
 
 `build_copy_rank_sql` run on spanning variants whose `records__customer`
 repeats `k01`: the exact copy (`DUPLICATED_K01_ROW`), the record_index-7 copy

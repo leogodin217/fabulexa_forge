@@ -1,7 +1,7 @@
 """Tests for fabulexa_forge.playback.selection.resolve_selection.
 
-One positive + one negative case per business rule (design doc § Validation
-Rules), plus the effective-set resolution behaviours the Phase 5 spec calls
+One positive + one negative case per business rule (playback.md §
+Validation Rules), plus the effective-set resolution behaviours the Phase 5 spec calls
 out: properties=None / fields=None full-set resolution, the empty-tuple
 identity-only form, named-tuple order independence, unknown record_ids
 passing resolution, and the package's layer-direction invariant.
@@ -816,7 +816,7 @@ def test_undeclared_identity_name_refuses_beside_declared_one(tmp_path: Path) ->
 @_UNDECLARED_ORIGIN_NUMBER_MARK
 def test_identity_available_by_declaration_negative(tmp_path: Path) -> None:
     """A named surface records__<kind> does not declare raises the
-    IdentityAvailable message naming the table (doc § Business Rules)."""
+    IdentityAvailable message naming the table (playback.md § Validation Rules)."""
     with pytest.raises(PlaybackError) as excinfo:
         resolve_selection(
             _badge_sidecar(tmp_path, _UNDECLARED_ORIGIN_NUMBER),

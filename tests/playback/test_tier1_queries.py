@@ -1,11 +1,11 @@
-"""What tier 1's event statements read (doc decisions 3 and 24).
+"""What tier 1's event statements read (playback.md § Canonical total order).
 
 A spy on `Emit.query_batches` and `Emit.query` records every statement a play
 runs; each answer statement's columns are read back through
 `Emit.query_arrow` at `LIMIT 0`.
 
 - On a conformant emit no batch statement joins `copy_rank`: the no-repeat
-  path reads the plain fold (doc decision 3: the copy order is computed only
+  path reads the plain fold (playback.md: the copy order is computed only
   where a `record_id` repeats; mutant: always the copy-ranked fold).
   On `CONFLICTING_K01_ROW` exactly the repeated kind's (`customer`) statement
   does.
@@ -13,7 +13,7 @@ runs; each answer statement's columns are read back through
   VARCHAR payload, never as outermost sort keys; the membership answer carries
   `join_index` as one BIGINT payload column and as its last sort component.
 - The record `seq` count statement carries no `prop__` and no identity column
-  (doc decision 18; mutant: the count over the answer's fold).
+  (playback.md § Canonical total order; mutant: the count over the answer's fold).
 """
 
 from __future__ import annotations

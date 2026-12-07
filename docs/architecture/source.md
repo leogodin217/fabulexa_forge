@@ -40,7 +40,7 @@ source config: tables + events (declared; `init --mode source` proposes)
    │  check_kind_declared — declaration → its kind (shared exporter layer)
    ▼
 build_source_plan → per-table plans + the event-log plan (all gates run here)
-   ▼  build_source_query_specs (full) · build_windowed_source_query_specs (per horizon)
+   ▼  build_source_query_specs (full) · build_source_horizon_specs (per horizon: window, shaped state)
         tables[].kind        ──▶ state render     (one current row per record)
         tables[].membership  ──▶ junction render  (one row per membership interval)
         events               ──▶ event-log render (one polymorphic audit table)
@@ -62,7 +62,7 @@ writers (CSV | DuckDB — both via Emit.query_arrow)
 | [`exporters/source/renders.py`](../../src/fabulexa_forge/exporters/source/renders.py) | `build_state_render_sql` / `build_junction_render_sql` — the thing-table renders, each carrying its total `ORDER BY` and wallclock rendering through the shared anchor renderer |
 | [`exporters/selection_spine.py`](../../src/fabulexa_forge/exporters/selection_spine.py) | The mode-neutral row-selection spine source composes — `WhereEntry`, `build_selection_spine_sql` (the parent lookup every owner-keyed narrowing reads through), `where_predicate_elements`, `declared_domain`, `check_where_values_declared`. Shared with streaming; its contract is owned by [`selection-spine.md`](selection-spine.md) |
 | [`exporters/source/events.py`](../../src/fabulexa_forge/exporters/source/events.py) | `SourceEventSourcePlan`, `SourceEventLogPlan`, `build_event_log_sql` — the event-log render: the row-state-events and membership-events folds composed with the previous-after-image diff and the deterministic JSON `changes` assembly, all rendered in SQL |
-| [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `export_source`, `build_source_query_specs` — plan → per-table render → optional windowing → dispatch to the shared writer. The compile is connection-free and pure; it carries no `base_relations` parameter — the playback seam applies its truncated-relation mapping as a post-compile SQL rewrite ([`playback.md`](playback.md) § The compile indirection) |
+| [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `export_source`, `build_source_query_specs` — plan → per-table render → optional windowing → dispatch to the shared writer. The compile is connection-free and pure; it carries no `base_relations` parameter. `build_source_horizon_specs` is the compile at one inclusive position: it opens the truncated tape and wraps the plain specs so their base reads resolve to the tape's relations (§ Incremental composition; [`playback.md`](playback.md) § The compile indirection) |
 | [`exporters/source/init.py`](../../src/fabulexa_forge/exporters/source/init.py) | `generate_source_init_config` — the `init --mode source` proposal engine |
 | [`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py) | `QuerySpec`, `write_query_specs` — the mode-neutral compiled-table shape and write dispatch every mode shares |
 | [`exporters/reserved_names.py`](../../src/fabulexa_forge/exporters/reserved_names.py) | `is_reserved_table_name` / `is_reserved_column_name` — the cross-mode bookkeeping-name check |
@@ -768,8 +768,7 @@ many `changes` keys carry the kind.
 | Entry point | Check |
 |---|---|
 | `export_source` | At the tape's end, after compiling; order: plan notices, overlay validation, elected-key notices, `keys-not-declarable-csv`, then data |
-| The windowed compile (`build_windowed_source_query_specs`) — the incremental driver and shaped playback's `window()` | Once, at the end horizon over the truncated tape, after every horizon compile of the invocation, over the relations the units it *returns* render: a kind only an unselected unit renders is not checked, and each notice names only selected tables |
-| The connection-free compile (`build_source_query_specs`) — shaped playback's `state(T)` | None: it holds no emit, and the playback seam rewrites its relations afterwards ([`playback.md`](playback.md) § Forward constraints) |
+| The horizon compile (`build_source_horizon_specs`) — the windowed compile (the incremental driver, shaped playback's `window()`) and shaped playback's `state(T)` | Once per invocation or ask, at its position over the truncated tape, after the compile, over the relations the units it *returns* render: a kind only an unselected unit renders is not checked, and each notice names only selected tables. `state(T)` therefore gives exactly the notices `window(…, T + 1)` gives over the same selection |
 
 A creation-constant surface unique over a horizon's rows is unique over any
 earlier horizon's, so one end-horizon check covers both horizons of a windowed
@@ -969,13 +968,25 @@ type is read as for any column. One example line, a state table `patient` listin
 `--next` / `--from` / `--to` work over source exports through the cross-mode
 driver (see [`incremental.md`](incremental.md)) — window math, cursor,
 fingerprint, drained detection, labels, empty-window emission, and staging are
-its shared mechanics. The source mode contributes its horizon compile
-(`build_windowed_source_query_specs`): the plan is built whole-config and the
-full-export renders compiled over the **truncated tape** at the cutoff
-`end_ns − 1` — one horizon, whatever units are delivered
-([`derivations.md`](derivations.md) § The truncated-tape surface,
-[`incremental.md`](incremental.md) § Horizon windowing); each unit is
-delivered by a static class:
+its shared mechanics. The source mode contributes its horizon compile, one entry
+point at an inclusive position:
+`build_source_horizon_specs(emit, config, anchor, election, at_sim_time,
+log_from_sim_time, notice_sink, *, tables)`. It opens the **truncated tape** at
+`at_sim_time`, builds the plan whole-config against the tape's sidecar view (plan
+notices to the sink), compiles every unit's full-export render with its base reads
+shadowed by the tape's relations, keeps the event log's rows from
+`log_from_sim_time` on (each with its whole-tape `id`; `0` keeps every row), then
+runs the elected-key check over the selected units against the tape, its notices
+after the plan's ([`derivations.md`](derivations.md) § The truncated-tape surface,
+[`incremental.md`](incremental.md) § Horizon windowing). Below the tape's first
+event instant — a negative position included — the tape is empty. It has two
+callers: the windowed compile (`build_windowed_source_query_specs`, the
+incremental driver's and shaped `window()`'s), which calls it at the cutoff
+`end_ns − 1` with the log kept from the window's start and sets the delivery write
+modes; and shaped playback's `state(T)` over a source shape, which calls it at T
+with the log kept from instant 0 ([`playback.md`](playback.md) § Shaped state). So
+a source shape's `state` and `window` are one compile: one horizon, whatever units
+are delivered. Each unit of a window is delivered by a static class:
 
 | Render | Class | Window k delivers |
 |---|---|---|

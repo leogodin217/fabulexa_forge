@@ -1,6 +1,5 @@
 """Tier-1 playback on a bundle `corrupt` marked: the marked-bundle rule for atom
-selections (design doc § The marked-bundle rule for atom selections; claims
-15-17, doc decisions 22-23).
+selections (playback.md § Over a marked bundle).
 
 The marked bundle is the spanning fixture after one `corrupt` run dropping
 `courier.prop__name` and the holders table's `elem__claim`; the Defect bundle

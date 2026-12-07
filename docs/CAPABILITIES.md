@@ -40,12 +40,10 @@ by `mode: base`.
 Every mode reads the vendored contract's declared record types one kind at a time.
 How each mode presents the columns the contract adds — lifecycle state, origins,
 capacity and booking, any-kind references, membership join order — is that mode's
-port. The dimensional, source, base and streaming modes are ported, as are the
-derivations layer, incremental export, the companion artifacts, stream playback, the
-mixer and the corrupters; in playback's primitive and shaped tiers, until its
-port lands, those columns reach output only through the existing dispatch for their
-role (each doc's § Forward constraints). Tests that await a
-port run as strict expected failures listed in the port ledger
+port. Every mode is ported, as are the derivations layer, incremental export, the
+companion artifacts, playback (both tiers and the stream head), the mixer and the
+corrupters. Tests that await a port — the demo presets and one datasets test — run as
+strict expected failures listed in the port ledger
 ([`architecture/README.md`](architecture/README.md) § The port ledger).
 
 ---
@@ -312,7 +310,8 @@ Each mode reads the same emit and writes a different target shape.
   sidecar-derived value. **Bounded memory:** each stream is one query read in batches
   from its own cursor and merged lazily, so neither the verb, stream playback nor the
   mixer holds a tape — security-logs' 1.2-million-event `init` proposal streams in
-  2.63 GiB peak. The CLI verb is delivered over the playback seam's
+  2.63 GiB peak; on a corrupted bundle a duplicated record's copies stream in one
+  fixed order, ranked once per records row (2.92 GiB with 19 duplicated hosts). The CLI verb is delivered over the playback seam's
   stream head + render surface, which also offers (library-only, no CLI or YAML
   surface) bounded replay (`events(T1, T2)`), mid-tape join (`seek(T, end)` —
   Debezium snapshot-then-stream with `r` read events, the live phase bounded
@@ -413,17 +412,39 @@ Each mode reads the same emit and writes a different target shape.
   incremental / merge ETL, landing zones, late-arriving data, building SCD-2
   yourself.*
 - ✓ **Playback seam** *(Stage 3; a library surface, no CLI verb of its own)* —
-  drive an emit as a tape from Python. Tier 1: `open_playback` → `events` /
-  `snapshot` / `seek` over atom populations. Tier 2: `open_shaped_playback` →
-  `window(T1, T2, tables=…)` / `state(T, tables=…)` over a declared dimensional
-  or source shape, each answer tagged with its static delivery class
-  (`snapshot` / `upsert` / `append`), with per-ask table selection — any subset
-  of `tables()`, answered identically however the tables are grouped, and a
-  selection with no delta table opening one horizon. Pull-only, deterministic,
-  stateless; every static rule runs at open, so every table that opens can be
-  windowed. See [`architecture/playback.md`](architecture/playback.md).
+  drive an emit as a tape from Python. Tier 1: `open_playback(emit, selection,
+  anchor, notice_sink)` → `events` / `snapshot` / `seek` over atom populations —
+  each kind (declared types and `engine__<name>` kinds alike) and each collection,
+  named as the engine names it (`capacity__holders`, `waiters`, `roles__bound`).
+  It reads in bounded memory (per-atom SQL in batches, merged lazily; Python's peak
+  does not grow with the tape) and numbers `seq` the same from any entry point.
+  Every answer shows what the bundle holds: each record's identity — `record_id`,
+  `presentation_id`, its creation order `record_index` and its cause `origin` /
+  `origin_number` (narrow with `identity`) — engine-written state such as
+  `state__<L>` and `capacity__*` in the default property set, an any-kind reference
+  as the `prop__<p>` / `ref_kind__<p>` pair, and `join_index` on every membership
+  answer, so two stays of one member in one owner are told apart and a `leave`
+  pairs with its `join`. `snapshot` honours the selection's instance ids. A
+  corrupted bundle plays too: a duplicated record's copies replay in the same order
+  every run, and on a `corrupt`-marked bundle a property or field the bundle lacks
+  is omitted with a `column-absent-from-corrupted-bundle` notice instead of an
+  error. Tier 2: `open_shaped_playback` → `window(T1, T2, tables=…)` /
+  `state(T, tables=…)` over a declared dimensional or source shape, each answer
+  tagged with its static delivery class (`snapshot` / `upsert` / `append`), with
+  per-ask table selection — any subset of `tables()`, answered identically however
+  the tables are grouped, and a selection with no delta table opening one horizon.
+  A source shape's `state(T)` is the same compile as its `window()`, so it gives
+  the same `elected-key-duplicate` notice on a corrupted key. Pull-only,
+  deterministic, stateless; every static rule runs at open, so every table that
+  opens can be windowed. At real scale (composite's security-logs and nhs emits,
+  four DuckDB threads, the 3 GiB limit, THP `madvise`) every call peaks under
+  4 GiB — highest 3.52 GiB, security-logs' source `state(slice_at)` — with shaped
+  asks taking about 1–15 s, tier-1 `snapshot` under 3 s and `events` / `seek` under
+  30 s. See [`architecture/playback.md`](architecture/playback.md); loom's view of
+  the surface, with every figure, is
+  [`migrations/loom-base-format-15.md`](migrations/loom-base-format-15.md).
   *Teaches: CDC replay, point-in-time reconstruction, feeding a live consumer
-  from a finished run at its own cadence.*
+  from a finished run at its own cadence, reading a corrupted feed.*
 - ✓ **Timestamp rebasing** *(Stage 2)* — map `sim_time` (ns offset) to wallclock
   through the resolved effective anchor: an author-chosen origin (`rebase.base_date` /
   `--base-date`) and zone (`rebase.timezone` / `--timezone`), falling back to the
@@ -594,8 +615,9 @@ Each mode reads the same emit and writes a different target shape.
   *Teaches: the calendar dimension every star schema joins its fact instants
   to for by-month / by-weekday / by-quarter analysis.*
 - ✓ **Notice channel** — deterministic, non-fatal informational records (`Notice`)
-  through a required caller-supplied sink; CLI renders one line per notice to stderr,
-  off stdout. See [`architecture/notices.md`](architecture/notices.md).
+  through a required caller-supplied sink, in every mode and every playback head; CLI
+  renders one line per notice to stderr, off stdout. A library caller imports
+  `Notice` / `NoticeSink` from `fabulexa_forge.playback` (or `fabulexa_forge.notices`). See [`architecture/notices.md`](architecture/notices.md).
 - ○ **Dry-run / combine** — preview without writing; compose multiple emits.
 
 ### Queue-state export *(Stage 5)*
@@ -710,8 +732,8 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   `base.json` it writes and recomputes `row_census` from the written rows. On a marked
   bundle, a column an export or stream config names but the bundle lacks gives a
   `column-absent-from-corrupted-bundle` notice and the export carries on without it, in
-  dimensional, source, base, streaming and incremental; an unmarked bundle raises as
-  always.
+  dimensional, source, base, streaming, incremental and playback (a tier-1 selection's
+  properties and fields too); an unmarked bundle raises as always.
 - ✓ **Corrupt at scale** — every DuckDB instance runs under the reader's thread cap,
   memory limit and spill directory; impact resolves in a fixed number of statements per
   operation. On security-logs, 21 operations at about 1 % (53,118 defects) take 51.9 s

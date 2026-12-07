@@ -108,13 +108,15 @@ Every derivation — the resident and any future one — obeys six rules:
    order), or a `NULL` with exactly one declared meaning. Nothing is invented.
 5. **Determinism.** Same emit + same parameters + same code version → an identical
    relation. A fold — a relation read in its own right — declares its own `ORDER BY`
-   and is identical under it. The row-state-events, membership-events and state-at
-   builders take a required keyword `ordered`: `True` returns the statement with its
-   declared `ORDER BY`; `False` returns the same statement without its trailing
-   `ORDER BY`, for a caller that states the order at its own outermost `SELECT` — the
-   streaming engine's per-stream query and seek snapshot, so a stream is sorted once
-   ([`streaming.md`](streaming.md) § Bounded reading). Every other caller passes
-   `True`. The columns, rows and cardinality are the same either way. A **join relation** — reference-resolution,
+   and is identical under it. The row-state-events, membership-events, state-at and
+   membership-state-at builders take a required keyword `ordered`: `True` returns the
+   statement with its declared `ORDER BY`; `False` returns the same statement without
+   its trailing `ORDER BY`, for a caller that filters and orders at its own outermost
+   `SELECT` — the streaming engine's per-stream query and seek snapshot, so a stream
+   is sorted once ([`streaming.md`](streaming.md) § Bounded reading), and the playback
+   seam's tier-1 event queries and snapshot tables, which apply the instance axis,
+   the bounds and the copy order there ([`playback.md`](playback.md) § Bounded
+   reading). Every other caller passes `True`. The columns, rows and cardinality are the same either way. A **join relation** — reference-resolution,
    record-index — is deterministic as a set and declares no `ORDER BY`: a consumer
    `LEFT JOIN`s it rather than reading it ordered, and the reading mode's own order
    governs the result.
@@ -250,7 +252,7 @@ untouched and renders no condition of its own. Behavioral cases are exercised in
 ### The row-state-events derivation
 
 `build_row_state_events_sql(sidecar, fork_path, kind, properties, change_scope, *,
-ordered, with_row_ordinal)` produces one event row per records row and instant at which
+ordered, with_row_ordinal, record_identity)` produces one event row per records row and instant at which
 a record of `kind` changes state — on a conformant emit, where each record has one
 row, one per `(record_id, sim_time)` — the per-record `c`/`u`/`d` change-event stream
 the streaming exporter replays
@@ -268,10 +270,10 @@ stream's declared `properties`, which is
 what makes a stream's event set a fact of its population rather than of its column
 selection (see [`streaming.md`](streaming.md) § Events are the facts). Canonical
 columns are `ROW_STATE_EVENT_COLUMNS` — `record_id`, `event_sim_time` (raw ns),
-`event_class`, `op` — followed by `presentation_id` when the kind carries it and one
-`prop__<p>` after-image column per projected property, in the kind's sidecar
-column-declaration order — an any-kind reference's `prop__<p>` followed by its
-`ref_kind__<p>` (below). Rows are ordered `(event_sim_time, event_class, record_id)`.
+`event_class`, `op` — followed by `presentation_id` when the kind carries it, the
+`record_identity` columns, and one `prop__<p>` after-image column per projected
+property, in the kind's sidecar column-declaration order — an any-kind reference's
+`prop__<p>` followed by its `ref_kind__<p>` (below). Rows are ordered `(event_sim_time, event_class, record_id)`.
 It reads `history` (filtered to the kind and each scope's history-tracked subset) and
 `records__<kind>` (lifecycle spine, current values, column order). It is distinct from
 versioned-intervals: it anchors a genesis event on `created_sim_time`, carries type-1
@@ -298,7 +300,16 @@ event's `sim_time = t`, every column cast to codec `VARCHAR` so the whole map is
 - **identity** — `record_id`, and `presentation_id` when the kind carries it (the
   base-format optional slot immediately after `record_id`, read from the event's own
   records row), cast to codec `VARCHAR` (a
-  `BIGINT` `presentation_id` is cast, not assumed already-string).
+  `BIGINT` `presentation_id` is cast, not assumed already-string); then the
+  `record_identity` columns.
+- **`record_identity`** — a required keyword: the identity columns to carry from
+  the event's own records row, a subset of `RECORD_IDENTITY_COLUMNS`
+  (`record_index`, `origin`, `origin_number`) each present in the kind's sidecar
+  column list, emitted in contract order whatever the order given, cast to codec
+  `VARCHAR`. `()` carries none. The event set and its order never depend on it.
+  Only the playback seam's tier 1 carries identity; streaming, source and base pass
+  `()`. A column outside the subset, or one the kind's table does not declare,
+  raises `ExportError`.
 - **selected type-2 property** — its as-of value at `t`, inclusive (§ The as-of rule;
   codec `VARCHAR`; `NULL` when no row is at or before), the same rule versioned-intervals
   reads at `version_start`.
@@ -324,8 +335,8 @@ fold's memory does not grow with the after-image's width. The carry is total and
 write-order independent: `NULL` is carried as `NULL`, and same-instant ties resolve to
 the least value, a non-`NULL` value beating `NULL`.
 
-On a `d` row every after-image column (`presentation_id` and each `prop__<p>` and
-`ref_kind__<p>`) projects `NULL`: a canonical after-only delete, the terminal state already delivered by the
+On a `d` row every after-image column (`presentation_id`, the `record_identity`
+columns, and each `prop__<p>` and `ref_kind__<p>`) projects `NULL`: a canonical after-only delete, the terminal state already delivered by the
 preceding `c`/`u`. The after-image keys are the fold's output column names verbatim —
 `record_id`, `presentation_id`, and `prop__<name>` per selected property (the same
 `prop__` prefix the base table uses), so a property selected by its bare config name
@@ -414,19 +425,43 @@ column.
 **Order among a record's copies.** The declared order `(event_sim_time, event_class,
 record_id)` ties a record's copies. Identical copies give byte-identical event rows, so
 their order cannot show; a conflicting copy's rows differ, and the determinism
-invariant needs a total order there, which each consumer states: streaming's
-conditional repeat tail orders tied rows by their after-image columns
-([`streaming.md`](streaming.md) § Bounded reading); source's event log numbers the
-copies in row-ordinal order; playback reads the fold in its own order and inherits the
-tie ([`playback.md`](playback.md) § Forward constraints).
+invariant needs a total order there, which each consumer states at its own outermost
+`SELECT`: the playback seam's tier 1 and the streaming engine's live query order
+copies by `copy_rank` ([`playback.md`](playback.md) § Canonical total order,
+[`streaming.md`](streaming.md) § Bounded reading); the streaming seek snapshot by its
+after-image columns ([`stream-playback.md`](stream-playback.md) § Seek); source's
+event log by row ordinal.
+
+**The copy rank.** `build_copy_rank_sql(sidecar, fork_path, kind, properties,
+record_identity)` returns one row per records row of the kind on the branch:
+`record_id`, `row_ordinal` and `copy_rank` (`BIGINT`), unordered. `row_ordinal` is
+numbered by the spine's own builder, so the two cannot drift. `copy_rank` is the
+`dense_rank()` of the row among the rows of its `record_id`, ordered by the columns the
+fold reads off a records row, in fold column order, each as the after-image renders it
+(codec `VARCHAR`), ascending, `NULLS FIRST`: `presentation_id` when the kind mints
+one, the `record_identity` columns, then each current-value property of `properties`,
+an any-kind one followed by its `ref_kind__<p>`. Tracked properties never enter the
+rank: copies read one `history`, so at one instant their tracked values are equal and
+cannot decide the comparison. So the rank orders copies exactly as the full after-image
+tail would, at every instant, and copies equal in every rank column share a rank (and
+give byte-identical events). An unrepeated `record_id` ranks 1.
+`build_copy_ranked_row_state_events_sql(sidecar, fork_path, kind, properties,
+change_scope, record_identity)` is the one joined form every head that ranks copies
+reads: the fold (`ordered=False`, `with_row_ordinal=True`, carrying `record_identity`)
+joined on `(record_id, row_ordinal)` to the rank over the same `properties` and
+`record_identity` — one rank row per fold row, so the join neither drops nor fans out
+an event — with `copy_rank` as its last column. The ranked identity is the carried
+identity, so the rank orders copies as the published tail would. Its readers build it
+only when the kind repeats a `record_id`.
 
 **One column-order producer.** The after-image column order — `record_id`, then
 `presentation_id` when the kind carries a surrogate, then each projected `prop__<p>` in
 sidecar column-declaration order, an any-kind one followed by its `ref_kind__<p>` — is
 produced by the single function
-`resolve_stream_columns(sidecar, kind, properties)`. It takes a sidecar, a bare kind,
-and a property set (the projection scope — `change_scope` plays no part in column
-order) and imports no config, so every consumer of that order calls it: the fold's
+`resolve_stream_columns(sidecar, kind, properties, record_identity)`, which places the
+`record_identity` columns after `presentation_id` in contract order. It takes a
+sidecar, a bare kind, a property set (the projection scope — `change_scope` plays no
+part in column order) and the carried identity, and imports no config, so every consumer of that order calls it: the fold's
 SELECT ordering, the streaming engine's after-image keying, and the Debezium
 value-schema builder — the latter two once per declared stream (see
 [`streaming.md`](streaming.md)). The fold — itself a derivation-layer module that
@@ -436,13 +471,14 @@ kind column in the fold relation, whether or not it presents it (streaming skips
 [`streaming.md`](streaming.md) § Output names and `rename`). One producer, three
 callers, pinned by a test: a single producer is what keeps the after-image key order and the fold's SELECT
 order identical by construction, so a kind whose sidecar interleaves history-tracked
-and current properties cannot mis-pair after-image keys with their values. The engine's
-fold-row column list is `ROW_STATE_EVENT_COLUMNS` plus this list past `record_id`.
+and current properties cannot mis-pair after-image keys with their values. The fold
+row's column names are `fold_row_column_names(sidecar, kind, properties,
+record_identity)`: `ROW_STATE_EVENT_COLUMNS` plus this list past `record_id`.
 
 ### The membership-events derivation
 
-`build_membership_events_sql(sidecar, fork_path, owner_kind, property_name, fields)`
-produces one `join`/`leave` event row per membership interval over a single
+`build_membership_events_sql(sidecar, fork_path, owner_kind, property_name, fields, *,
+ordered, with_join_index)` produces one `join`/`leave` event row per membership interval over a single
 `membership__<owner_kind>__<property_name>` table — the event stream the streaming
 exporter replays for `content: membership-events` (see [`streaming.md`](streaming.md)).
 Canonical columns are `MEMBERSHIP_EVENT_COLUMNS` — `record_id` (the collection owner),
@@ -459,10 +495,17 @@ drives all discovery); its name is never composed. An absent pair raises
 truncated membership presenter and the reader's own membership relation locate their
 table the same way.
 
-The output carries no `join_index`. The fold's order is total over the projected
-values — two rows tied on every ordered column are identical in every projected column
-— so the relation is deterministic without it; the junction render and the dimensional
-membership grain present `join_index` where an author reads it.
+`with_join_index` is a required keyword. `True` carries the row's `join_index`
+(`BIGINT`, never cast) as the first payload column after `op` and appends it as the
+last component of the `ORDER BY`, so ties the field tail leaves — one owner holding
+equal members at one instant — come in `join_index` order and are told apart; only the
+playback seam's tier 1 passes it. `False` carries no `join_index`: the fold's order is
+then total over the projected values — two rows tied on every ordered column are
+identical in every projected column — so the relation is deterministic without it.
+Streaming passes `False`; the junction render and the dimensional membership grain
+present `join_index` where an author reads it. The fold row's column names are
+membership-events' own `fold_row_column_names(sidecar, owner_kind, property_name,
+fields, *, with_join_index)`, `join_index` after `op` when carried.
 
 **Interval → events (the unpivot).** Each membership interval row contributes one or two
 events:
@@ -538,8 +581,8 @@ defending against a non-conformant table carrying both.
 
 ### The state-at derivation
 
-`build_state_at_sql(sidecar, fork_path, kind, properties, horizon_ns)`
-reconstructs one row per record of the kind, alive or deactivated, as of an
+`build_state_at_sql(sidecar, fork_path, kind, properties, horizon_ns, *, ordered,
+record_identity)` reconstructs one row per record of the kind, alive or deactivated, as of an
 exclusive horizon — the point-in-time counterpart to versioned-intervals' per-version
 rows. A row reflects every event with `sim_time < horizon_ns` and nothing
 at-or-after; the exclusive horizon aligns the fold with half-open window
@@ -550,7 +593,9 @@ table raises `TableNotFoundError`.
 
 Canonical columns are `STATE_AT_COLUMNS` — `record_id`, `presentation_id` when the
 kind carries it, `created_sim_time`, `active`, `deactivated_at` (both
-horizon-rendered, raw ns) — followed by one `prop__<p>` per selected property in
+horizon-rendered, raw ns) — then the `record_identity` columns (as for
+row-state-events, but carried from the row's own records row at their raw type, not
+cast; `()` carries none) — followed by one `prop__<p>` per selected property in
 sidecar column-declaration order: a history-tracked property as its as-of value
 strictly before the horizon (§ The as-of rule; codec `VARCHAR`; `NULL` when none),
 an untracked property as its current records value (the declared
@@ -616,20 +661,22 @@ presenter's own relation and form a cycle. Behavioral cases are exercised in
 ### The membership-state-at derivation
 
 `build_membership_state_at_sql(sidecar, fork_path, owner_kind, property_name,
-fields, horizon_ns)` is the point-in-time counterpart to membership-events —
+fields, horizon_ns, *, ordered)` is the point-in-time counterpart to membership-events —
 interval containment at an exclusive horizon, under the same six-rule layer
-contract. One row per `membership__<owner_kind>__<property_name>` interval
-(discovered through the sidecar, filtered to `fork_path`) satisfying
+contract. One row per interval of the owner's membership table (the entry
+`Sidecar.membership_table` returns, filtered to `fork_path`) satisfying
 `joined_sim_time < horizon_ns AND (left_sim_time IS NULL OR left_sim_time >=
 horizon_ns)`. Canonical columns are `MEMBERSHIP_STATE_AT_COLUMNS` — `record_id`
-(the owner), `joined_sim_time` (raw ns) — followed by each selected
+(the owner), `joined_sim_time` (raw ns), `join_index` (`BIGINT`; with `record_id` the
+row's key) — followed by each selected
 element-schema field's column shape in `resolve_membership_columns` order
 (`elem__<f>` for a scalar field, the `member__<f>__kind` / `member__<f>__id`
 pair for a reference field), each cast to codec `VARCHAR`. **`left_sim_time` is
 never projected**: for a contained interval it is `NULL` or strictly-future
 state relative to the horizon, and carrying it would break temporal honesty.
-Declared order is `(joined_sim_time, record_id, <field tail>)`, the tail
-compared `CAST(... AS VARCHAR) NULLS FIRST` (the membership-events tail rule).
+Declared order is `(joined_sim_time, record_id, <field tail>, join_index)`, the tail
+compared `CAST(... AS VARCHAR) NULLS FIRST` (the membership-events tail rule) and
+`join_index` breaking only the ties the fields leave.
 The event-time key is the constant horizon; every projected field value is
 interval-constant by the same upstream guarantee membership-events relies on, so
 the fold is temporally honest. Totality holds as for every resident: an inverted
@@ -1042,9 +1089,22 @@ filter on; it raises `ExportError` on zero or more than one branch.
 - **The fold's own order is not widened.** Appending the after-image columns to the
   fold's `ORDER BY` would give every consumer a total order among a record's copies,
   but it widens the sort key of every ordered fold, on conformant emits too, where the
-  declared key is already injective. Streaming avoids that cost with a tail it adds
-  only when a kind repeats a `record_id`, and source needs the copies told apart, not
-  only ordered, which the ordinal gives it.
+  declared key is already injective. Its readers order copies only when a kind repeats
+  a `record_id` — tier 1 and the streaming live query by `copy_rank` — and source needs
+  the copies told apart, not only ordered, which the ordinal gives it.
+- **Copies rank once per records row.** The after-image columns in an event query's
+  `ORDER BY` sort every event of a repeating kind on every column: on security-logs
+  with 19 duplicated hosts that sort peaked at 4.47 GiB in tier 1 (DuckDB at its 3 GiB
+  limit) and 4.30 GiB in the streaming live query. `copy_rank` gives the same order as
+  one `BIGINT` per event — 2.94 and 2.92 GiB, output identical — because tracked
+  columns cannot tell copies apart at one instant, so only the row-read columns rank,
+  once per row. The rank lives beside the spine because it must number rows exactly as
+  the spine does, and its consumers may not reach the spine's private builder.
+- **Identity and `join_index` are opt-in, required keywords.** `record_identity` and
+  `with_join_index` serve the one consumer that publishes them (playback's tier 1);
+  every other caller states the off value and its output is byte-identical to the fold
+  without the keyword. Membership-state-at, whose only consumer is tier 1, carries
+  `join_index` unconditionally.
 - **The membership locator, not name composition.** The contract identifies a table by
   its sidecar entry; names are composed by the producer and never parsed by a
   consumer, since a kind or property may itself contain `__`. Reading the entry gives
@@ -1133,11 +1193,12 @@ filter on; it raises `ExportError` on zero or more than one branch.
   simplification of two implementations of one idea; it is not required by either
   surface's contract, and each is independently tested. The folds themselves remain
   narrower than both: the only identity columns state-at or row-state-events emits
-  are `record_id`, `presentation_id`, and the `ref_kind__<p>` beside a selected
-  any-kind `prop__<p>`; no fold reads or emits `ref_index__`, `origin` or
-  `origin_number`. State-at's column set is `STATE_AT_COLUMNS`, `presentation_id`
-  when carried, then the selected `prop__` columns, each any-kind one followed by
-  its kind column.
+  are `record_id`, `presentation_id`, the `record_identity` columns a caller names
+  (`record_index`, `origin`, `origin_number`, read off the row's own records row), and
+  the `ref_kind__<p>` beside a selected any-kind `prop__<p>`; no fold reads or emits
+  `ref_index__`. State-at's column set is `STATE_AT_COLUMNS`, `presentation_id`
+  when carried, the `record_identity` columns, then the selected `prop__` columns,
+  each any-kind one followed by its kind column.
 - **A `slice_only` column has no faithful point-in-time read.** State-at and the
   row-state-events after-image render a type-1 column's *current* `records__` value
   at every horizon — the declared temporal-honesty exception. For a `constant` column

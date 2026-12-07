@@ -400,6 +400,22 @@ and [`playback/stream_render.py`](../../src/fabulexa_forge/playback/stream_rende
   seam would require an anchor identity the surface otherwise never needs;
   the verb threads one anchor, and a composing caller does the same.
 
+## Forward constraints
+
+- **The seek snapshot orders copies by the after-image tail, not `copy_rank`.** On a
+  kind that repeats a `record_id`, the live phase orders copies by `copy_rank`
+  ([`streaming.md`](streaming.md) § Bounded reading) while the `r` phase sorts by the
+  full projected after-image tail (§ Seek): two mechanisms for one order, with the same
+  output, because the copies' tracked values are equal at one instant. The state-at fold
+  has no row ordinal to join the rank on, and the phase sorts one row per live record,
+  not per event (121 `host` rows at `slice_at/2` on security-logs; the seek peaks at
+  2.98 GiB on a duplicated bundle, in its drain and live phase). *Retirement trigger:* a
+  stream over a kind with both a wide after-image and a live-record count at T near an
+  event sort's scale (`engine__decision` holds 438,499 records on security-logs)
+  measured at or above 4 GiB on a duplicated bundle — then give state-at a row ordinal
+  and rank the phase with `copy_rank` (vault finding
+  `the-stream-head-s-seek-snapshot-still-orders-a-duplicated-record-s-copies-by-the-full-after-image-tail-not-copy-rank`).
+
 ## Boundaries
 
 - **No author-facing bounds.** Bounds and seek are library-call arguments,

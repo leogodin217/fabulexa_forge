@@ -689,7 +689,7 @@ pull; from then on it holds one cursor per stream until it is exhausted or close
 
 | Stream shape | Order key |
 |---|---|
-| kind (`state-changes`) | `event_sim_time`, `event_class`, `record_id`; then, only for a kind whose records table repeats a `record_id`, each after-image column of the fold in fold column order, compared as `VARCHAR`, `NULLS FIRST` |
+| kind (`state-changes`) | `event_sim_time`, `event_class`, `record_id`; then, only for a kind whose records table repeats a `record_id`, the fold row's `copy_rank` — the order of its after-image columns in fold column order, compared as `VARCHAR`, `NULLS FIRST`, computed once per records row ([`derivations.md`](derivations.md) § The row-state-events derivation) |
 | membership (`membership-events`) | `event_sim_time`, `event_class`, `record_id`, then each selected field column in element-schema order, compared as `VARCHAR`, `NULLS FIRST` (a reference field by its kind, then its id) — the membership fold's own key |
 
 **The repeat tail is conditional.** At a kind stream's first pull the engine reads one
@@ -697,10 +697,17 @@ row, `count(*) - count(DISTINCT record_id)` over the kind's records on the branc
 20 ms over security-logs' 438,499 decisions). A tie on `(event_sim_time, event_class,
 record_id)` needs a repeated `record_id` — `u` events are distinct per
 `(record_id, sim_time)` — so when the count is 0, as on every conformant emit, the short
-key is already total and the stream sorts on three columns. When it is positive the tail
-follows, and ties remain only between rows whose output is identical, so the order among
-a corrupted emit's repeated events never reaches the bytes: a conflicting copy's events
-sort by their after-image values. How many events a repeated records row yields is the
+key is already total and the stream sorts on three columns. When it is positive the
+stream reads the copy-ranked fold (`build_copy_ranked_row_state_events_sql`, over the
+stream's projected properties and no carried identity) and sorts on `copy_rank` after
+the three columns; ties remain only between rows whose output is identical, so the order
+among a corrupted emit's repeated events never reaches the bytes: a conflicting copy's
+events sort by their after-image values. The rank is that order computed once per
+records row rather than as after-image sort keys on every event: at full projection on
+security-logs with 19 duplicated hosts the after-image tail peaked at 4.30 GiB, the
+rank at 2.92 GiB, output byte-identical. The seek snapshot orders its one row per live
+record by the after-image columns themselves ([`stream-playback.md`](stream-playback.md)
+§ Seek). How many events a repeated records row yields is the
 fold's, and does not depend on the projection (§ Per-stream folds and after-images). The
 check runs at the first pull, not at open, so opening a stream head reads no row.
 

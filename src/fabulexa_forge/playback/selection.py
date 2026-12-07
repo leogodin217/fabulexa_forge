@@ -374,7 +374,7 @@ def _check_identity_available(
     kind_has_presentation_id: bool,
     declared_identity: tuple[str, ...],
 ) -> None:
-    """IdentityAvailable (doc § Business Rules): presentation_id only on a
+    """IdentityAvailable (playback.md § Validation Rules): presentation_id only on a
     minting kind; record_index / origin / origin_number only where
     records__<kind> declares them.
 
@@ -398,8 +398,8 @@ def _resolve_identity(
     kind_has_presentation_id: bool,
     declared_identity: tuple[str, ...],
 ) -> tuple[str, ...]:
-    """Resolve a RecordAtomSelection.identity axis (design doc § Validation
-    Rules).
+    """Resolve a RecordAtomSelection.identity axis (playback.md §
+    Validation Rules).
 
     A surface is available when the kind's records table declares it:
     record_id always, presentation_id on a minting kind, each
@@ -509,7 +509,7 @@ def resolve_selection(
 ) -> ResolvedSelection:
     """Validate a selection against the sidecar and resolve its effective sets.
 
-    Applies every selection business rule (design doc § Validation Rules:
+    Applies every selection business rule (playback.md § Validation Rules:
     SelectionNonEmpty, RecordKindResolvable, PropertiesResolvable,
     PropertiesNotSliceOnly, MembershipResolvable, MembershipFieldsResolvable,
     AtomsUnique,
@@ -517,8 +517,8 @@ def resolve_selection(
     domain, identity spine, identity available, properties disjoint from
     identity) — sidecar-only, no data reads.
 
-    The marked-bundle rule (design doc § The marked-bundle rule for atom
-    selections), through notices.BundleTableSites: on a bundle whose
+    The marked-bundle rule (playback.md § Over a marked
+    bundle), through notices.BundleTableSites: on a bundle whose
     base.json carries forge_corruption, a named property the kind's
     records__<kind> lacks (site "record atom '<kind>' (properties)") or a
     named field that does not field_resolve on the located membership table

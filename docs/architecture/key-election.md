@@ -602,10 +602,11 @@ data-touching rule, raising `ElectedKeyDuplicate`.
   imports no config; its identity control is projection alone, and it runs no
   publication gate — permissive totality obliges it to deliver a corrupted
   tape's colliding surrogate rather than refuse it (§ Identity publication;
-  [`playback.md`](playback.md)). `record_index` is outside the tier-1 domain
-  for the same layer reason: tier 1 composes no election relations, so
-  offering a surface it cannot source would be an empty option — a caller
-  wanting index identity uses tier 2, which inherits the modes'.
+  [`playback.md`](playback.md)). Its identity domain is the records row's own
+  columns — `record_id`, `presentation_id`, `record_index`, `origin`,
+  `origin_number` — published verbatim from the row, so tier 1 sources every
+  surface without composing an election relation; a caller wanting elected
+  rendering uses tier 2, which inherits the modes'.
 - **No new notice codes.** Election's failure modes are errors, not
   degradations; `rename`, `exclude`, `slice_only`, anchor resolution, and the
   notice channel compose with their own semantics.

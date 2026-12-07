@@ -1761,7 +1761,10 @@ built without the column is omitted together with every foreign key into it. Eac
 states its sites, results and strict sites: [`dimensional.md`](dimensional.md),
 [`source.md`](source.md), [`streaming.md`](streaming.md), [`base.md`](base.md);
 [`incremental.md`](incremental.md) inherits its mode's rule, so a drip of a marked bundle
-equals its one-shot export, notices included. On an unmarked bundle every such name raises
+equals its one-shot export, notices included. The playback seam applies it too: shaped
+playback and the stream head through their modes' shared code, and tier 1 at its own
+`properties` and `fields` sites ([`playback.md`](playback.md) § Over a marked bundle).
+On an unmarked bundle every such name raises
 the error it always raises.
 
 The rule's edges, common to every mode:
@@ -2368,9 +2371,7 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
 
 The constraints this subsystem raises in other subsystems' docs are stated there: an export
 blanks a reference it cannot resolve on a corrupted bundle with no notice
-([`source.md`](source.md) § Forward constraints); playback's own selections over a marked
-bundle, and its order among a duplicated record's copies ([`playback.md`](playback.md) §
-Forward constraints); composite's C3 accepting a second fixed table
+([`source.md`](source.md) § Forward constraints); composite's C3 accepting a second fixed table
 ([`conformance.md`](conformance.md) § Forward constraints); the export writers opening
 DuckDB outside the reader's settings ([`writers.md`](writers.md) § Forward constraints).
 
