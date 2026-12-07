@@ -222,6 +222,18 @@ def test_membership_fields_resolvable_duplicate_field(sidecar: "Sidecar") -> Non
         )
 
 
+def test_properties_unique_duplicate_property(sidecar: "Sidecar") -> None:
+    with pytest.raises(PlaybackError, match="duplicate property 'status'"):
+        resolve_selection(
+            sidecar,
+            PlaybackSelection(
+                records=(_record("patient", properties=("status", "status")),),
+                memberships=(),
+            ),
+            discard_notice_sink,
+        )
+
+
 # ---------------------------------------------------------------------------
 # AtomsUnique
 # ---------------------------------------------------------------------------

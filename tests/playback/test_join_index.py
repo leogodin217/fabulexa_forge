@@ -41,10 +41,11 @@ from ._golden_cases import (
     FIXTURES,
     GoldenCase,
     GoldenFixture,
+    apply_event,
     case_selection,
     live_instants,
+    snapshot_state,
 )
-from .test_consistency import apply_event, snapshot_state
 
 if TYPE_CHECKING:
     from pathlib import Path
