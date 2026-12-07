@@ -354,7 +354,8 @@ That order is computed once per records row, not per event (decision 24):
 - `copy_rank` is the `dense_rank()` of a records row among the rows of its `record_id`,
   ordered by the columns the fold reads off the row itself: `presentation_id`, the
   identity surfaces and the current-value properties (each any-kind one with its
-  `ref_kind__<p>`), in fold column order, as `VARCHAR`, `NULLS FIRST`.
+  `ref_kind__<p>`), in fold column order, each as the after-image renders it (the fold's
+  codec `VARCHAR`), `NULLS FIRST`.
 - The key continues with `copy_rank`, one `BIGINT`.
 - This is the same order as the full after-image tail. Copies read one `history`, so at
   one instant their tracked columns are equal and cannot decide the comparison; the first
@@ -1141,8 +1142,10 @@ When a record atom's kind repeats a `record_id`, the event query also needs each
 fold's rows on `(record_id, row_ordinal)`, so that query builds the fold with
 `with_row_ordinal=True` and drops `row_ordinal` and `copy_rank` from the published row.
 On a conformant emit neither is built. The rank must number rows exactly as the fold's
-own spine does: the planner puts it in the derivations layer beside that spine (a helper,
-or a keyword on the fold), not in tier 1, which may not reach the spine's private builder.
+own spine does, so it lives in the derivations layer beside that spine, not in tier 1,
+which may not reach the spine's private builder. The cut makes it a helper,
+`build_copy_rank_sql(sidecar, fork_path, kind, properties, record_identity)`, rather than a
+keyword on the fold (`docs/sprints/playback-over-declared-types-cut.md`, cut decision 3).
 The probe prototyped it with that builder.
 
 ### The notice channel
@@ -1634,7 +1637,8 @@ Each claim maps to a test (synthetic) or to the real-emit check (named).
     after the fold keywords and the notice move. Streaming's, source's and base's fold
     calls pass the off values.
 22. Every playback test emit passes conformance C1–C20, including the four reconstruction
-    files'. The `playback` ledger area is empty from the first sprint's mechanical port on.
+    files'. The `playback` ledger area is empty from the end of the first sprint on (its
+    phase 3 ledgers the ratio and read-spy tests as failing until the bounded read lands).
 23. **Real-emit check** (one run per item, before the fold; § The real-emit check):
     - every listed call is under its peak bound, and under its time bound or reported to
       control with its figure (§ Real-emit bounds);
@@ -1655,7 +1659,7 @@ at scale:
 | 6, 7 | 1 | 6 |
 | 9 | 1 (cause 2's expectation) | — |
 | 8, 10, 11, 16, 17 | 2 | — |
-| 12 | 1 (records, golden scenario); 2 (`join_index`, instance restriction) | 3 |
+| 12 | 1 (records and memberships, golden scenario: the ledgered consistency tests); 2 (`join_index`, the spanning fixture, instance restriction) | 3 |
 | 13 | 2 | 3 |
 | 14 | 1 (the rename); 2 (the locator) | — |
 | 15 | 2 | 5 |
