@@ -40,12 +40,12 @@ from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import ExportConfig, SchemaDrift, Target
 from fabulexa_forge.exporters.dimensional.engine import export_dimensional
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
-from fabulexa_forge.exporters.notices import (
+from fabulexa_forge.incremental.driver import export_window
+from fabulexa_forge.incremental.windows import Window
+from fabulexa_forge.notices import (
     COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE,
     Notice,
 )
-from fabulexa_forge.incremental.driver import export_window
-from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
 _RECIPES = Path(__file__).resolve().parents[3] / "examples" / "recipes"

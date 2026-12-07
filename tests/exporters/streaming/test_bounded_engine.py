@@ -71,8 +71,8 @@ if TYPE_CHECKING:
     import duckdb
 
     from fabulexa_forge.errors import ExportError
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.streaming.types import StreamEvent
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.playback.stream import StreamPlayback
     from fabulexa_forge.reader.emit import Emit
 

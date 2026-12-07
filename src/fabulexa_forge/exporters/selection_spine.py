@@ -16,7 +16,7 @@ of a predicate a marked bundle's absent column empties, in every mode.
 
 Layer-direction invariant: imports the reader (`build_records_relation_sql`,
 the records-column prefixes, `Sidecar`), `fabulexa_forge._sql`
-(`render_predicate_condition`), and `fabulexa_forge.exporters.notices`
+(`render_predicate_condition`), and `fabulexa_forge.notices`
 (`Notice`, `NoticeSink`). Never imports `exporters.source.*` or
 `exporters.streaming.*` — both modes import this module, never each other
 through it.
@@ -29,11 +29,11 @@ from functools import partial
 from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import render_predicate_condition
-from fabulexa_forge.exporters.notices import Notice
+from fabulexa_forge.notices import Notice
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
     RECORDS_TABLE_PREFIX,

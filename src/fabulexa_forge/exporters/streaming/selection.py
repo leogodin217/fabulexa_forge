@@ -21,7 +21,7 @@ only), config.models (`MembershipStream` at runtime for the shape
 `exporters.selection_spine` (`WhereEntry`, `build_selection_spine_sql`,
 `check_where_values_declared`, `is_where_key`, `where_gate_column`,
 `where_predicate_elements`, `matching_no_row_sql`), `errors`, and
-`exporters.notices` (`BundleTableSites`, `MATCHES_NO_ROW`; `NoticeSink`
+`notices` (`BundleTableSites`, `MATCHES_NO_ROW`; `NoticeSink`
 TYPE_CHECKING only). Never imports `exporters.source.*`.
 """
 
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from fabulexa_forge.config.models import KindStream, PredicateValue
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import cast_predicate_element
@@ -43,7 +43,6 @@ from fabulexa_forge.errors import (
     StreamWhereNotConstant,
     StreamWhereValueUncastable,
 )
-from fabulexa_forge.exporters.notices import MATCHES_NO_ROW, BundleTableSites
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
     build_selection_spine_sql,
@@ -53,6 +52,7 @@ from fabulexa_forge.exporters.selection_spine import (
     where_gate_column,
     where_predicate_elements,
 )
+from fabulexa_forge.notices import MATCHES_NO_ROW, BundleTableSites
 
 
 def _resolve_stream_where(

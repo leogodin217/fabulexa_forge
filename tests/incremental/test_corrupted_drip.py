@@ -46,9 +46,9 @@ from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import ExportConfig, IncrementalConfig
 from fabulexa_forge.exporters.base.engine import export_base
 from fabulexa_forge.exporters.dimensional.engine import export_dimensional
-from fabulexa_forge.exporters.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.incremental.driver import export_incremental_next
+from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
@@ -56,7 +56,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.exporters.notices import Notice
+    from fabulexa_forge.notices import Notice
 
 _NAME_DROPPED = "patient_name_dropped"
 _LOYALTY = "customer_loyalty_renamed"

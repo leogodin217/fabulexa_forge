@@ -27,7 +27,7 @@ Layer-direction invariant: unlike the rest of `fabulexa_forge.playback`, this
 module is the seam's one crossing into `exporters.*` / `config` — tier 2 wraps
 the exporters' own compile surfaces rather than reimplementing their business
 rules. Imports the reader, `derivations.guard`, `derivations.truncated_tape`,
-`config.models`, `exporters.notices`, the dimensional validation/engine
+`config.models`, `notices`, the dimensional validation/engine
 modules, the source plan/engine modules, `exporters.query_spec`,
 `exporters.supplements`, `incremental.windows`, `fabulexa_forge.errors`,
 `fabulexa_forge.playback.errors`, and stdlib.
@@ -88,9 +88,9 @@ if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import DimensionalConfig, ExportConfig
     from fabulexa_forge.exporters.election import Election
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.query_spec import QuerySpec
     from fabulexa_forge.exporters.supplements import ResolvedSupplement
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.sidecar import Sidecar
 
 _SOURCE_ANCHOR_REQUIRED_MSG = (

@@ -32,18 +32,18 @@ from fabulexa_forge.errors import (
     ExportRuntimeError,
     KafkaBootstrapUnresolvable,
 )
-from fabulexa_forge.exporters.notices import record_notice
 from fabulexa_forge.exporters.streaming.engine import build_topic_set
 from fabulexa_forge.exporters.streaming.types import StreamOutcome
+from fabulexa_forge.notices import record_notice
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import StreamConfig
-    from fabulexa_forge.exporters.notices import Notice, NoticeSink
     from fabulexa_forge.exporters.streaming.pacer import ResolvedClock
     from fabulexa_forge.exporters.streaming.types import StreamEvent
+    from fabulexa_forge.notices import Notice, NoticeSink
     from fabulexa_forge.reader.emit import Emit
 
 _KAFKA_REQUIRES_ANCHOR_MSG = (

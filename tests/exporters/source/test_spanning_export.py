@@ -67,9 +67,9 @@ if TYPE_CHECKING:
     from _support.sidecar_builder import Defect
 
     from fabulexa_forge.config.models import ExportConfig, KeySurface
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.query_spec import QuerySpec
     from fabulexa_forge.incremental.windows import Window
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
 
 # ---------------------------------------------------------------------------

@@ -1,10 +1,11 @@
-"""Tests for the mode-neutral notice channel (`exporters/notices.py`) and its
+"""Tests for the mode-neutral notice channel (`notices.py`) and its
 threading through the dimensional compile, the incremental driver, and the
 CLI `export` verb.
 """
 
 from __future__ import annotations
 
+import importlib
 import json
 import warnings
 from dataclasses import FrozenInstanceError
@@ -29,17 +30,17 @@ from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
     export_dimensional,
 )
-from fabulexa_forge.exporters.notices import (
-    COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE,
-    Notice,
-    column_absent_notice,
-    render_notice_stderr,
-)
 from fabulexa_forge.exporters.query_spec import NOTICE_KEYS_NOT_DECLARABLE_CSV
 from fabulexa_forge.exporters.selection_spine import PREDICATE_VALUE_OUTSIDE_DOMAIN
 from fabulexa_forge.exporters.source.elected_keys import ELECTED_KEY_DUPLICATE_CODE
 from fabulexa_forge.incremental.driver import export_incremental_next, export_window
 from fabulexa_forge.incremental.windows import Window
+from fabulexa_forge.notices import (
+    COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE,
+    Notice,
+    column_absent_notice,
+    render_notice_stderr,
+)
 from fabulexa_forge.reader.emit import open_emit
 
 # ---------------------------------------------------------------------------
@@ -571,3 +572,21 @@ def test_cli_export_run_twice_byte_identical_notice_sequence(
     second_err = capsys.readouterr().err
 
     assert first_err == second_err == f"notice: {_ADMIN_OUTSIDE_MESSAGE}\n"
+
+
+# ---------------------------------------------------------------------------
+# Location: the package root, re-exported by playback
+# ---------------------------------------------------------------------------
+
+
+def test_playback_re_exports_the_notice_channel_and_the_old_path_is_gone() -> None:
+    """`fabulexa_forge.playback` re-exports the channel's own `Notice` and
+    `NoticeSink`; `fabulexa_forge.exporters.notices` no longer exists.
+    """
+    channel = importlib.import_module("fabulexa_forge.notices")
+    playback = importlib.import_module("fabulexa_forge.playback")
+
+    assert playback.Notice is channel.Notice
+    assert playback.NoticeSink is channel.NoticeSink
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("fabulexa_forge.exporters.notices")

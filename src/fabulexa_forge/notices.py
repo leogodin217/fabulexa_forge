@@ -1,4 +1,6 @@
-"""The mode-neutral notice channel.
+"""The mode-neutral notice channel, at the package root beside `errors` and
+`anchor`: it imports nothing from any mode, so every mode and tier-1 playback
+share it.
 
 `Notice` is one informational, non-fatal fact about an export plan; `NoticeSink`
 is the caller-supplied receiver every policing surface calls synchronously as a

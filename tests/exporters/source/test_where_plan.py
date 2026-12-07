@@ -62,8 +62,8 @@ from ._source_emits import (
 )
 
 if TYPE_CHECKING:
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.source.plan import SourcePlan
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
 
 # ---------------------------------------------------------------------------

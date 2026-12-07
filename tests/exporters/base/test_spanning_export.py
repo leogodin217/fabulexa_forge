@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Literal
 
-    from fabulexa_forge.exporters.notices import Notice
+    from fabulexa_forge.notices import Notice
 
 #: The `slice_at` every sliced case uses: after o03's creation (20) and before
 #: its lifecycle starts (50) and q02's head moves to k02 (60).

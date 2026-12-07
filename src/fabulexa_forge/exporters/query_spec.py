@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
-from fabulexa_forge.exporters.notices import Notice
+from fabulexa_forge.notices import Notice
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping

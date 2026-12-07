@@ -34,12 +34,12 @@ from exporters._corrupted_bundles import (
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.exporters.base.engine import export_base
-from fabulexa_forge.exporters.notices import (
+from fabulexa_forge.incremental.driver import export_window
+from fabulexa_forge.incremental.windows import Window
+from fabulexa_forge.notices import (
     COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE,
     Notice,
 )
-from fabulexa_forge.incremental.driver import export_window
-from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:

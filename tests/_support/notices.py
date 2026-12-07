@@ -7,7 +7,7 @@ notice sequence and content.
 
 from __future__ import annotations
 
-from fabulexa_forge.exporters.notices import Notice
+from fabulexa_forge.notices import Notice
 
 
 def discard_notice_sink(notice: Notice) -> None:

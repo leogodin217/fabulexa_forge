@@ -16,9 +16,10 @@ also re-exports what a downstream needs to reach a head from two files and a
 config — `open_emit` / `Emit`, `load_export_config` / `load_stream_config`,
 `load_supplements` / `ResolvedSupplement` (what `open_shaped_playback`'s
 `supplements` parameter takes), `resolve_effective_anchor` /
-`EffectiveAnchor`, and `StreamEvent` (the element type of `StreamPlayback`'s
-streams) — so `fabulexa_forge.playback` is one import surface; the names are
-the owning modules' own, not copies.
+`EffectiveAnchor`, `StreamEvent` (the element type of `StreamPlayback`'s
+streams), and the notice channel's `Notice` / `NoticeSink` — so
+`fabulexa_forge.playback` is one import surface; the names are the owning
+modules' own, not copies.
 
 Layer-direction invariant: tier 1 (`types`, `errors`, `selection`, `events`,
 `head`, `snapshot`) imports no `exporters.*` / `config` name. Tier 2
@@ -34,6 +35,7 @@ from fabulexa_forge.anchor import EffectiveAnchor, resolve_effective_anchor
 from fabulexa_forge.config.loader import load_export_config, load_stream_config
 from fabulexa_forge.exporters.streaming.types import StreamEvent
 from fabulexa_forge.exporters.supplements import ResolvedSupplement, load_supplements
+from fabulexa_forge.notices import Notice, NoticeSink
 from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.events import PlaybackEvent
 from fabulexa_forge.playback.head import Playback, open_playback
@@ -60,6 +62,8 @@ __all__ = [
     "Emit",
     "MembershipAtom",
     "MembershipAtomSelection",
+    "Notice",
+    "NoticeSink",
     "Playback",
     "PlaybackError",
     "PlaybackEvent",

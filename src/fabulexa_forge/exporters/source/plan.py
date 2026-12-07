@@ -61,8 +61,8 @@ if TYPE_CHECKING:
         SourceTableDecl,
     )
     from fabulexa_forge.exporters.election import Election
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -98,13 +98,6 @@ from fabulexa_forge.errors import (
     SourceWhereValueUncastable,
 )
 from fabulexa_forge.exporters.election import rendered_reference_type
-from fabulexa_forge.exporters.notices import (
-    CONTRIBUTES_NO_UPDATE,
-    MATCHES_NO_ROW,
-    OMITTED_FROM_OUTPUT,
-    BundleTableSites,
-    Notice,
-)
 from fabulexa_forge.exporters.populations import check_kind_declared
 from fabulexa_forge.exporters.query_spec import (
     KindValueEntry,
@@ -137,6 +130,13 @@ from fabulexa_forge.exporters.source.events import (
     DEACTIVATION_CHANGES_KEYS,
     SourceEventLogPlan,
     SourceEventSourcePlan,
+)
+from fabulexa_forge.notices import (
+    CONTRIBUTES_NO_UPDATE,
+    MATCHES_NO_ROW,
+    OMITTED_FROM_OUTPUT,
+    BundleTableSites,
+    Notice,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (

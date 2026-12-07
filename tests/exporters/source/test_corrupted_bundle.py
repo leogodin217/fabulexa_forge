@@ -33,12 +33,12 @@ from exporters._corrupted_bundles import (
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import ExportConfig
-from fabulexa_forge.exporters.notices import (
+from fabulexa_forge.exporters.source.engine import export_source
+from fabulexa_forge.exporters.source.init import generate_source_init_config
+from fabulexa_forge.notices import (
     COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE,
     Notice,
 )
-from fabulexa_forge.exporters.source.engine import export_source
-from fabulexa_forge.exporters.source.init import generate_source_init_config
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:

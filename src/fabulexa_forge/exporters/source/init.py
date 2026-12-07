@@ -25,12 +25,12 @@ from fabulexa_forge.exporters.init_annotations import (
     scenario_comment_lines,
 )
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
-from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.exporters.slice_only import is_slice_only
+from fabulexa_forge.notices import Notice
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PREFIX
 
 if TYPE_CHECKING:
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar, TypeEntry
 

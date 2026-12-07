@@ -35,9 +35,9 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.derivations.truncated_tape import TruncatedTape
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.query_spec import ExportReport
     from fabulexa_forge.incremental.windows import Window
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 

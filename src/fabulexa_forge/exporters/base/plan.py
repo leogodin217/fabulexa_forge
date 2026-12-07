@@ -61,8 +61,8 @@ if TYPE_CHECKING:
         RenderElection,
     )
     from fabulexa_forge.exporters.election import Election
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge.config.models import (
@@ -91,7 +91,6 @@ from fabulexa_forge.exporters.election import (
     rendered_reference_type,
     resolve_election,
 )
-from fabulexa_forge.exporters.notices import BundleTableSites, Notice
 from fabulexa_forge.exporters.query_spec import TableKeys, build_carried_provenance
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
@@ -99,6 +98,7 @@ from fabulexa_forge.exporters.reserved_names import (
     is_reserved_table_name,
 )
 from fabulexa_forge.exporters.slice_only import is_slice_only
+from fabulexa_forge.notices import BundleTableSites, Notice
 from fabulexa_forge.reader.records_columns import structural_instant_columns
 
 #: Prefix marking a records-category column as a reconstructable property.

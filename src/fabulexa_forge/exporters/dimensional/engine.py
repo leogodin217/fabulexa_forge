@@ -38,10 +38,10 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import ExportConfig, TableDecl
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.election import Election
-    from fabulexa_forge.exporters.notices import Notice, NoticeSink
     from fabulexa_forge.exporters.query_spec import ExportReport
     from fabulexa_forge.exporters.supplements import ResolvedSupplement
     from fabulexa_forge.incremental.windows import Window
+    from fabulexa_forge.notices import Notice, NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -81,13 +81,13 @@ from fabulexa_forge.exporters.election import (
     resolve_election,
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
-from fabulexa_forge.exporters.notices import record_notice
 from fabulexa_forge.exporters.query_spec import QuerySpec, write_query_specs
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.exporters.supplements import (
     check_supplement_sources_not_outputs,
     compile_supplement_specs,
 )
+from fabulexa_forge.notices import record_notice
 from fabulexa_forge.writers.csv import csv_output_paths
 
 __all__ = ["QuerySpec", "build_query_specs", "export_dimensional"]

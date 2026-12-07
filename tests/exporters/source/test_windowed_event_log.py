@@ -39,7 +39,6 @@ from fabulexa_forge.derivations import open_truncated_tape, require_single_branc
 from fabulexa_forge.exporters.base_relations import shadow_base_relations
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
-from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.exporters.source import engine as source_engine
 from fabulexa_forge.exporters.source.engine import (
     build_source_query_specs,
@@ -54,13 +53,14 @@ from fabulexa_forge.exporters.source.events import (
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.incremental.driver import export_incremental_next
 from fabulexa_forge.incremental.windows import Window, derive_window
+from fabulexa_forge.notices import Notice
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 

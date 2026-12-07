@@ -55,7 +55,7 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.playback.shaped import ShapedPlayback
 
 

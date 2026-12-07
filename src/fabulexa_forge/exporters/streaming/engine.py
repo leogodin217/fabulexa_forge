@@ -93,11 +93,6 @@ from fabulexa_forge.exporters.election import (
     check_surface_declared,
     resolve_election,
 )
-from fabulexa_forge.exporters.notices import (
-    CONTRIBUTES_NO_UPDATE,
-    OMITTED_FROM_OUTPUT,
-    BundleTableSites,
-)
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.exporters.streaming.presentation import (
     KEY_SURFACE_NAMES,
@@ -118,6 +113,11 @@ from fabulexa_forge.exporters.streaming.routing import (
 )
 from fabulexa_forge.exporters.streaming.selection import resolve_stream_selection
 from fabulexa_forge.exporters.streaming.types import StreamEvent
+from fabulexa_forge.notices import (
+    CONTRIBUTES_NO_UPDATE,
+    OMITTED_FROM_OUTPUT,
+    BundleTableSites,
+)
 from fabulexa_forge.reader.emit import pin_session_timezone
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
@@ -133,7 +133,7 @@ if TYPE_CHECKING:
         StreamRenderElection,
     )
     from fabulexa_forge.exporters.election import Election
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 

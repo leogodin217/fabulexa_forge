@@ -37,8 +37,8 @@ from fabulexa_forge.playback.errors import PlaybackError
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import StreamConfig
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.streaming.types import StreamEvent
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
 
 

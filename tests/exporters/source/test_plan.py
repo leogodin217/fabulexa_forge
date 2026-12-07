@@ -72,8 +72,8 @@ if TYPE_CHECKING:
     import duckdb
 
     from fabulexa_forge.config.models import KeySurface
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.source.plan import SourcePlan
+    from fabulexa_forge.notices import NoticeSink
 
 # ---------------------------------------------------------------------------
 # Config + plan-build helpers

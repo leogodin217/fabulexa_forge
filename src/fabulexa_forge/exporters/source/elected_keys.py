@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
 
     from fabulexa_forge.config.models import KeySurface
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.source.events import SourceEventLogPlan
     from fabulexa_forge.exporters.source.plan import (
         SourceEdgeSurface,
@@ -34,6 +33,7 @@ if TYPE_CHECKING:
         SourcePlan,
         SourceStateTablePlan,
     )
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
 
 from fabulexa_forge.exporters.base_relations import shadow_base_relations
@@ -42,8 +42,8 @@ from fabulexa_forge.exporters.election import (
     _identity_relation_end_sql,
     elected_key_counts,
 )
-from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.exporters.source.plan import SourceStateTablePlan
+from fabulexa_forge.notices import Notice
 
 ELECTED_KEY_DUPLICATE_CODE = "elected-key-duplicate"
 """The notice code (doc § Source: the elected-key uniqueness notice)."""

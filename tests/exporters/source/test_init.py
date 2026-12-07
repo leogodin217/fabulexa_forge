@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     from _support.sidecar_builder import TemporalClass, TypeDecl
 
     from fabulexa_forge.config.models import ExportConfig
-    from fabulexa_forge.exporters.notices import Notice
+    from fabulexa_forge.notices import Notice
 
 #: The spanning fixture's types, in name order.
 _SPANNING_TYPES = ["courier", "customer", "depot", "order", "parcel"]

@@ -25,7 +25,7 @@ from _support.spanning import write_spanning
 from exporters._corrupted_bundles import SPANNING_DRIFTS, write_drifted_bundle
 from exporters.streaming._helpers import write_positional_emit
 from fabulexa_forge.cli import cmd_stream
-from fabulexa_forge.exporters.notices import (
+from fabulexa_forge.notices import (
     OMITTED_FROM_OUTPUT,
     column_absent_notice,
 )

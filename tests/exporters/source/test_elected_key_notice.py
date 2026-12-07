@@ -40,7 +40,6 @@ from fabulexa_forge.exporters.election import (
     elected_key_counts,
     resolve_election,
 )
-from fabulexa_forge.exporters.notices import Notice
 from fabulexa_forge.exporters.source.elected_keys import ELECTED_KEY_DUPLICATE_CODE
 from fabulexa_forge.exporters.source.engine import (
     build_source_query_specs,
@@ -48,6 +47,7 @@ from fabulexa_forge.exporters.source.engine import (
     export_source,
 )
 from fabulexa_forge.exporters.source.plan import build_source_plan
+from fabulexa_forge.notices import Notice
 from fabulexa_forge.playback.shaped import open_shaped_playback
 from fabulexa_forge.reader.emit import open_emit
 
@@ -70,7 +70,7 @@ if TYPE_CHECKING:
     import duckdb
 
     from fabulexa_forge.config.models import ExportConfig, KeySurface
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.notices import NoticeSink
 
 # ---------------------------------------------------------------------------
 # Configs, defects and helpers

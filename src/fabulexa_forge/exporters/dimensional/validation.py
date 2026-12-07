@@ -51,7 +51,7 @@ if TYPE_CHECKING:
         TableDecl,
     )
     from fabulexa_forge.exporters.election import Election
-    from fabulexa_forge.exporters.notices import Notice, NoticeSink
+    from fabulexa_forge.notices import Notice, NoticeSink
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 from fabulexa_forge.config.models import (
@@ -87,11 +87,6 @@ from fabulexa_forge.exporters.dimensional.populations import (
 )
 from fabulexa_forge.exporters.dimensional.scd import projected_tracked_props
 from fabulexa_forge.exporters.election import check_surface_declared, resolve_election
-from fabulexa_forge.exporters.notices import (
-    MATCHES_NO_ROW,
-    OMITTED_FROM_OUTPUT,
-    column_absent_notice,
-)
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
     is_reserved_table_name,
@@ -103,6 +98,11 @@ from fabulexa_forge.exporters.selection_spine import (
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
     slice_only_refusal_message,
+)
+from fabulexa_forge.notices import (
+    MATCHES_NO_ROW,
+    OMITTED_FROM_OUTPUT,
+    column_absent_notice,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (

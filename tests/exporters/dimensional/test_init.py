@@ -45,7 +45,7 @@ from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.notices import NoticeSink
 
 _SECTION_HEADER = "    # --- "
 """The comment line opening every stub of the `tables:` list."""

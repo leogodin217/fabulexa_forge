@@ -61,9 +61,9 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import ExportConfig, StreamConfig
     from fabulexa_forge.corrupters.state import CorruptReport
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
-    from fabulexa_forge.exporters.notices import Notice, NoticeSink
     from fabulexa_forge.exporters.query_spec import ExportReport
     from fabulexa_forge.exporters.supplements import ResolvedSupplement
+    from fabulexa_forge.notices import Notice, NoticeSink
     from fabulexa_forge.reader.conformance import CheckResult
     from fabulexa_forge.reader.emit import Emit
 
@@ -348,7 +348,7 @@ def cmd_export(
         prefixed by the window label); 3 when --next finds the run drained;
         1 on any handled error.
     """
-    from fabulexa_forge.exporters.notices import render_notice_stderr
+    from fabulexa_forge.notices import render_notice_stderr
 
     # Usage-error checks before the emit opens
     if next_window and (range_from is not None or range_to is not None):
@@ -436,7 +436,7 @@ def cmd_init(
     Returns:
         Process exit code (1 on ReaderError / ExporterError, else 0).
     """
-    from fabulexa_forge.exporters.notices import render_notice_stderr
+    from fabulexa_forge.notices import render_notice_stderr
 
     try:
         with open_emit(emit_dir) as emit:
@@ -558,9 +558,9 @@ def cmd_stream(
     from typing import Literal, cast
 
     from fabulexa_forge.config.loader import load_stream_config
-    from fabulexa_forge.exporters.notices import render_notice_stderr
     from fabulexa_forge.exporters.streaming.driver import stream_export
     from fabulexa_forge.exporters.streaming.pacer import resolve_clock
+    from fabulexa_forge.notices import render_notice_stderr
 
     # Flag-level usage checks — before the funnel
     if fmt not in ("jsonl", "debezium"):
@@ -844,7 +844,6 @@ def cmd_mixer(
 
     from fabulexa_forge.config.loader import load_stream_config
     from fabulexa_forge.errors import ExportError
-    from fabulexa_forge.exporters.notices import render_notice_stderr
     from fabulexa_forge.exporters.streaming.engine import build_topic_set
     from fabulexa_forge.exporters.streaming.kafka_sink import resolve_bootstrap_servers
     from fabulexa_forge.exporters.streaming.mixer.run_state import MixerRunState
@@ -853,6 +852,7 @@ def cmd_mixer(
         seed_mixer_run,
     )
     from fabulexa_forge.exporters.streaming.mixer.serve import serve_mixer
+    from fabulexa_forge.notices import render_notice_stderr
     from fabulexa_forge.playback.stream_render import resolve_stream_render
 
     # Flag-level usage checks — before the funnel
