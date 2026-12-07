@@ -2,7 +2,7 @@ sprint: bounded-tier-one
 parent_branch: base-format-15
 baseline_sha: 5472bbdc5a4842daadc058eb974a649daa616455
 started: 2026-12-07
-current_phase: 4
+current_phase: 5
 capabilities:
   - playback: [tier-1 bounded events/seek (SQL bounds, instance axis, order; batched reads; lazy merge; SQL seq offset), total copy order in events and record_state]
   - derivations: [build_copy_rank_sql beside the row-state-events spine]
@@ -67,7 +67,7 @@ phases:
         files:
           - "tests/playback/test_events.py"
   4:
-    status: pending
+    status: complete
     name: "The bounded read"
     demo: "docs/sprints/bounded-tier-one/demos/phase_4_bounded_read.py"
     gate: "uv run pytest tests/playback -q  # ~1.5 min"

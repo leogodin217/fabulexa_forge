@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -37,6 +38,9 @@ from ._golden_cases import (
     event_instants,
     open_case_playback,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 # ---------------------------------------------------------------------------
 # Shared column shapes
@@ -656,22 +660,36 @@ class TestLaziness:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, _full_selection(), None)
-            calls = {"n": 0}
+            calls: list[str] = []
             original_query = emit.query
+            original_query_batches = emit.query_batches
 
             def _tracking_query(
                 sql: str, parameters: tuple[object, ...]
             ) -> list[tuple[object, ...]]:
-                calls["n"] += 1
+                calls.append("query")
                 return original_query(sql, parameters)
 
+            def _tracking_query_batches(
+                sql: str, parameters: tuple[object, ...], batch_rows: int
+            ) -> Iterator[list[tuple[object, ...]]]:
+                calls.append("query_batches")
+                return original_query_batches(sql, parameters, batch_rows)
+
             monkeypatch.setattr(emit, "query", _tracking_query)
+            monkeypatch.setattr(emit, "query_batches", _tracking_query_batches)
 
             iterator = playback.events(None, None)
-            assert calls["n"] == 0
+            bounded = playback.events(12, None)
+            assert calls == []
 
             next(iterator)
-            assert calls["n"] > 0
+            assert "query_batches" in calls
+            calls.clear()
+
+            next(bounded)
+            assert "query" in calls
+            assert "query_batches" in calls
 
     def test_two_iterators_advance_independently(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)

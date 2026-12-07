@@ -7,7 +7,9 @@ each) compares today's capture to its golden directory through
 bounded answers derive from the golden full play: `events(S, E)` is it
 filtered to `S <= event_sim_time < E` with `seq` unchanged; `seek(T).events()`
 is it after `T`; `seek(T).snapshot()` renders as `snapshot(T)`'s golden
-tables wherever those are captured.
+tables wherever those are captured. Every golden comparison runs at a tier-1
+batch of 1 row, of 2 rows and of the default `_BATCH_ROWS` (monkeypatched): no
+output depends on the batch.
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ from typing import TYPE_CHECKING
 import pytest
 from _support.conformant import assert_conformant
 from _support.golden import assert_matches_golden_dir
+
+from fabulexa_forge.playback import events as playback_events
 
 from ._golden_cases import (
     CASES,
@@ -48,6 +52,17 @@ def emit_dirs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         fixture.name: fixture.build(tmp_path_factory.mktemp(fixture.name))
         for fixture in FIXTURES
     }
+
+
+BATCH_ROWS = (1, 2, playback_events._BATCH_ROWS)
+"""The tier-1 batch sizes every golden comparison runs at: one row, two rows,
+and the default."""
+
+
+@pytest.fixture(params=BATCH_ROWS, ids=("batch_rows=1", "batch_rows=2", "default"))
+def batch_rows(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Set tier 1's rows per batch to the parameter for one test."""
+    monkeypatch.setattr(playback_events, "_BATCH_ROWS", request.param)
 
 
 def _fixture_id(fixture: GoldenFixture) -> str:
@@ -84,6 +99,7 @@ def test_instance_restriction_is_strict_subset(fixture: GoldenFixture) -> None:
         assert ids < ids_by_kind[kind], kind
 
 
+@pytest.mark.usefixtures("batch_rows")
 @pytest.mark.parametrize("case", CASES, ids=_case_id)
 def test_capture_matches_golden(emit_dirs: dict[str, Path], case: GoldenCase) -> None:
     """Today's full play and snapshot tables equal the case's golden files."""
@@ -92,6 +108,7 @@ def test_capture_matches_golden(emit_dirs: dict[str, Path], case: GoldenCase) ->
     )
 
 
+@pytest.mark.usefixtures("batch_rows")
 @pytest.mark.parametrize("case", CASES, ids=_case_id)
 def test_bounded_events_are_the_filtered_full_play(
     emit_dirs: dict[str, Path], case: GoldenCase
@@ -111,6 +128,7 @@ def test_bounded_events_are_the_filtered_full_play(
             assert actual == expected, f"events({start}, {end})"
 
 
+@pytest.mark.usefixtures("batch_rows")
 @pytest.mark.parametrize("case", CASES, ids=_case_id)
 def test_seek_is_the_golden_tail_and_snapshot(
     emit_dirs: dict[str, Path], case: GoldenCase
