@@ -79,12 +79,16 @@ cannot report a notice at all.
 - **The any-kind pair is split between the two halves.** `snapshot().record_state(
   "engine__queue")` carries `prop__head` and `ref_kind__head`. The event after-image
   carries `prop__head: 'o03'` with no kind. The fold emits `ref_kind__head`, but tier 1's
-  after-image projection drops every column that does not start with `prop__`.
-- **A membership `leave` cannot be paired with its `join`** when one owner holds equal
-  members twice. The bed world's t002 holds s001 twice. In format 15, `(record_id,
-  join_index)` identifies a membership row, but no tier-1 answer carries `join_index`.
-  The consistency algebra's "a `leave` removes the row matching `(record_id, payload)`"
-  is ambiguous in exactly that case.
+  after-image projection keeps only `presentation_id` and the selected `prop__` columns.
+- **No tier-1 answer names a membership row.** In format 15, `(record_id, join_index)`
+  identifies a membership row, but no tier-1 answer carries `join_index`.
+  - When one owner holds two equal rows at once (the contract permits overlapping equal
+    intervals; `test_events.py`'s duplicate-interval test builds one), a `leave` cannot be
+    paired with its `join`. The consistency algebra's "a `leave` removes the row matching
+    `(record_id, payload)`" is ambiguous in exactly that case.
+  - The bed world's t002 holds s001 twice in sequence (`join_index` 0, then 1). There the
+    payload match is unambiguous, but nothing in either half says the second holding is a
+    new row.
 - **Identity stops at `record_id` / `presentation_id`.** `record_index` (dense creation
   order) and `origin` / `origin_number` (the record's cause: listed, generated, arrived on
   a stream, made by a parent) appear in no tier-1 answer. Base and source exports carry
@@ -152,12 +156,30 @@ Measured in design: the horizon-compile `state(T)` on both real emits, under
 | security-logs dimensional (`docs/examples/security-logs/dimensional.yaml`), unchanged path | — (not measured before) | 1.90 GiB, 7.8 s |
 | nhs dimensional (Doc 5's `init` proposal), unchanged path | — | 1.11 GiB, 2.7 s |
 
+The probe pass ran the same horizon compile at the other horizons (same conditions):
+
+| Shape | slice_at/4 | slice_at/2 (design) | 3·slice_at/4 | slice_at |
+|---|---|---|---|---|
+| security-logs source | 1.21 GiB, 2.6 s; `versions` 195,933 | 2.03 GiB, 4.3 s | 2.75 GiB, 5.8 s; 574,890 | **3.36 GiB**, 7.2 s; 753,252 |
+| nhs source | 0.86 GiB, 1.3 s; 47,318 | 1.10 GiB, 1.9 s | 1.35 GiB, 3.2 s; 166,880 | not run |
+
+The security-logs peak grows about 0.7 GiB per quarter of the tape. At `slice_at` it is
+3.36 GiB, above the one-shot export of the same shape (2.79 GB), with 0.64 GiB of headroom
+under the 4 GiB rule. `slice_at` is where a board that plays to the end asks, so the
+real-emit check measures it (decision 26).
+
 On the spanning fixture, the horizon compile's `state(T)` equals today's, table for table:
 - conformant emit, at T = 0, 20, 30, 50, 60 and 100;
 - conflicting-copy emit, at T = 20, 50 and 100.
 
 On the conflicting-copy emit it also gives one `elected-key-duplicate` notice where today's
-gives none. The truncated tape needs no redesign, so no split is needed (control's ruling
+gives none. The probe pass repeated the comparison at T = 0, 5, 30, 50, 99, 100 and 150 on
+both spanning emits: every table equal, and on the conflicting-copy emit exactly one
+`elected-key-duplicate` per `state` ask, the count `window(T − 20, T + 1)` gives at every
+T. On the bed world (the `source-event-log` recipe, whose log starts at day 1) `state(0)`,
+`state(49)` and `state(50)` give an empty log on both paths.
+
+The truncated tape needs no redesign, so no split is needed (control's ruling
 1).
 
 ## Affected Subsystems
@@ -196,6 +218,10 @@ gives none. The truncated tape needs no redesign, so no split is needed (control
   - Membership-state-at always carries `join_index`, as the last component of its order,
     and gains the required `ordered` keyword every other fold has. Playback is its only
     consumer.
+  - A copy rank beside the row-state-events fold's spine (decision 24): one `BIGINT` per
+    records row of a repeated `record_id`, numbered as the spine numbers rows. Only tier 1
+    reads it, and only when a kind repeats a `record_id`. It is a derivations change, so
+    the phase that lands it gates on the full check.
 - **The notice channel.**
   - The module moves whole from under `exporters` to a mode-neutral module beside `errors`
     and `anchor`. It imports nothing from any mode, and tier 1 may import no mode code.
@@ -257,7 +283,11 @@ yielded.
   depends only on its change scope, never on its projection (derivations.md § The
   row-state-events derivation), so this count equals the count over the full fold row, and
   it skips the as-of carry over `history`. A membership atom's count reads its fold as
-  built for the answer, unordered; the fold is one scan of its table.
+  built for the answer, unordered; the fold is two scans of its table (the join and leave
+  arms).
+- Probe pass: on security-logs the count over the no-after-image fold equals the event
+  count of the full fold (756,968 for `host`; 1,407,867 for `host` +
+  `host.roles__bound`).
 - The first event yielded carries `seq = N + 1`. Later events count up from there.
 - This equals the whole-tape numbering because `event_sim_time` leads the canonical key.
   Every in-scope event before `start` precedes every event at or after it, whatever the
@@ -285,19 +315,54 @@ yielded.
   - each atom's sort holds that atom's in-range rows, and the merge keeps every atom's
     query open, so a selection of k atoms holds k sorts at once;
   - all of it shares the one memory limit (3 GiB by default).
-- So the process peak is DuckDB's limit plus Python's bounded share, whatever the tape
-  length. This is the stream head's posture (2.79 GiB on security-logs `host`); the
-  real-emit check measures it for one atom and for two.
+- The limit does not bound the process at 4 GiB. Measured in the probe pass, the process
+  sits 1.1–1.5 GiB above DuckDB's buffer-managed memory (`duckdb_memory()`), and that
+  margin is not Python's heap (about 40 MiB by `tracemalloc`). It is DuckDB's untracked
+  allocations, the allocator's retained pages and the interpreter. A query that drives
+  DuckDB to its limit therefore takes the process past 4 GiB. The 4 GiB rule is held by
+  measurement on the real emits, not by the limit.
+- This is the stream head's posture (2.79 GiB on security-logs `host`).
+
+Measured in the probe pass with the bounded read prototyped (security-logs, `gate
+--exclusive`, four threads, the 3 GiB limit, THP `madvise`):
+
+| Call | Events | Peak | DuckDB buffers | Wall | Today |
+|---|---|---|---|---|---|
+| `events(None, None)`, `host` | 756,968 | **2.52 GiB** | 1.28 GiB | 13.7 s | 3.75 GiB, 14.1 s |
+| `events(None, None)`, `host` + `host.roles__bound` | 1,407,867 | **2.61 GiB** | 1.28 GiB | 18.2 s | not measured |
+| `seek(slice_at/2)`: snapshot, then the tail | 372,263 | **1.69 GiB** | 1.14 GiB | 8.5 s | 3.71 GiB, 13.6 s |
+| `events(None, None)`, `host`, duplicated bundle, copy key of decision 24 | 866,806 | **2.94 GiB** | 1.34 GiB | 21.4 s | — |
+| the same, with the full after-image tail in the `ORDER BY` | 866,806 | **4.47 GiB** | 2.95 GiB | 17.5 s | — |
+
+What still grows with the tape is DuckDB's share. On a scaled synthetic `host` (120
+records, 20 tracked properties), quadrupling the tape took the Python heap from 38.8 to
+38.9 MiB, DuckDB's buffers from 0.05 to 0.21 GiB and the process from 0.34 to 0.64 GiB.
+Today's code at the same two sizes: 100 and 404 MiB of Python heap (a ratio of 4.0).
 
 ### Canonical order and copies
 
 Within a record atom the order key is `(event_sim_time, event_class, record_id)`. When the
-kind's records table repeats a `record_id` on the branch, the key continues with every
-after-image column of the full fold row, in fold column order, compared as `VARCHAR`,
-`NULLS FIRST`. That tail is the stream head's repeat tail, taken over tier 1's full fold
-row. It is computed only when a `record_id` repeats, checked once per atom at first pull
-by the stream engine's one-row count (`count(*) - count(DISTINCT record_id)`). On a
-conformant emit the key and the output are exactly today's.
+kind's records table repeats a `record_id` on the branch, copies at one
+`(event_sim_time, event_class)` come in the order of their full fold row's after-image
+columns, in fold column order, compared as `VARCHAR`, `NULLS FIRST`: the stream head's
+repeat tail, taken over tier 1's full fold row. The repeat is checked once per atom at
+first pull by the stream engine's one-row count (`count(*) - count(DISTINCT
+record_id)`). On a conformant emit the key and the output are exactly today's.
+
+That order is computed once per records row, not per event (decision 24):
+
+- `copy_rank` is the `dense_rank()` of a records row among the rows of its `record_id`,
+  ordered by the columns the fold reads off the row itself: `presentation_id`, the
+  identity surfaces and the current-value properties (each any-kind one with its
+  `ref_kind__<p>`), in fold column order, as `VARCHAR`, `NULLS FIRST`.
+- The key continues with `copy_rank`, one `BIGINT`.
+- This is the same order as the full after-image tail. Copies read one `history`, so at
+  one instant their tracked columns are equal and cannot decide the comparison; the first
+  column that differs is a row-read column, the same at every instant.
+- Copies that tie on every row-read column take one rank and give byte-identical events.
+- Measured in the probe pass on a duplicated security-logs bundle: the full tail in the
+  `ORDER BY` peaks at 4.47 GiB (DuckDB at its limit); `copy_rank` gives the same events
+  (equal hash) at 2.94 GiB.
 
 Within a membership atom the key is the fold's own key,
 `(event_sim_time, event_class, record_id, <field tail>)`, followed by `join_index`.
@@ -326,17 +391,27 @@ are equal too. Copies can differ only in their own rows' current-value propertie
 two copies apart is the same at every instant, and a copy that leads at one instant leads
 at every instant where both copies have an event. Copies that differ only in a column the
 fold does not carry (a tracked column's records cell, a `slice_only` or provenance column)
-give byte-identical events: the "n identical copies" row.
+give byte-identical events: the "n identical copies" row. The probe pass confirmed it on
+both worlds: a `mutate_cells` on a tracked property's records cell (`patient.status` on
+the bed world, `host.breadth` on security-logs) leaves the copies' events identical,
+because the fold reads tracked values from `history`. Only a difference in a row-read
+column (a constant property such as `name`, or `presentation_id`) makes copies conflict.
 
 **What a student sees.** A duplicated record's events come n at a time, one per copy, with
 consecutive `seq`, in the same order every run. Where the copies agree in every published
 field the student sees the same event n times; where they differ the copies come sorted by
-their values. The manifest (`defects.json`) says which record was duplicated.
+their values. The manifest (`defects.json`) says which record was duplicated. On the
+probe's corrupted bed world, Alice (p001) has three copies, one whose `name` a typo made
+`Alcie`. Each of her three events (created, admitted, discharged) comes three times, with
+consecutive `seq`: the `Alcie` copy first, then the same `Alice` event twice, in every run.
+Today's code gave three different orders in 30 runs of the same bundle.
 
 **How this compares with the other surfaces on the same record.**
 - The stream head sorts a kind stream's copies by its own projected after-image, so it
-  agrees with tier 1 when the stream projects the kind's full property set (identity
-  columns never differ between copies). Under a narrower projection the two can order
+  agrees with tier 1 when the stream projects the kind's full property set
+  (`record_index`, `origin` and `origin_number` never differ between copies, and
+  `presentation_id`, which a corrupter may mutate, leads both tails). Under a narrower
+  projection the two can order
   copies differently. Tier 1 cannot follow the stream head there: its order and `seq` must
   not depend on `properties`.
 - Source's event log numbers copies by their records-row ordinal, which sorts whole
@@ -389,6 +464,12 @@ table carry the same identity surfaces, in contract column order, ahead of the p
   4. the selected properties in sidecar order, each any-kind `prop__<p>` followed by its
      `ref_kind__<p>`;
   5. the `_ts` siblings.
+- This moves `presentation_id`. Today `record_state` carries it after `deactivated_at`
+  (the state-at fold's own order); in the new order it sits second, as in the contract
+  and in the `after` map (decision 25). Tier 1 states this order at its own outermost
+  `SELECT`; the state-at fold keeps `presentation_id` after `deactivated_at` and puts
+  `record_identity` after it. nhs `patient` mints a `presentation_id`, so loom's nhs board
+  sees the move.
 - `after` map key order: `record_id`, `presentation_id`, `record_index`, `origin`,
   `origin_number` (each when published), then the selected `prop__<p>` keys, each any-kind
   one followed by `ref_kind__<p>`.
@@ -397,9 +478,11 @@ table carry the same identity surfaces, in contract column order, ahead of the p
 
 **The default property set** (`properties=None`) stays the kind's full tracked + constant
 set in sidecar order. Engine-written properties ride it like author properties:
-`state__<L>`, `run__<L>`, `capacity__units` / `allocated` / `queue` and
-`booking__next_opening`. `slice_only` ones stay out (`entered__<L>`, `capacity__retiring`,
-the booking constants). A named property may be engine-written, named bare
+`state__<L>`, `run__<L>`, `capacity__units`, `capacity__queue`, `booking__next_opening`,
+and `capacity__allocated` where the sidecar declares it tracked (the spanning fixture;
+the bed world declares it `slice_only`). `slice_only` ones stay out (`entered__<L>`,
+`capacity__retiring`, the booking constants). The rule is the sidecar's temporal class,
+never a list of names. A named property may be engine-written, named bare
 (`state__fulfilment`), as today.
 
 **The any-kind pair.**
@@ -428,7 +511,7 @@ the booking constants). A named property may be engine-written, named bare
 |---|---|
 | An owner holds equal members twice (bed t002 holds s001 twice) | The two `join`s carry different `join_index`; each `leave` carries the `join_index` of the row it closes |
 | A same-owner, same-instant tie on every field | Ordered by `join_index` |
-| ⊕ on a `leave` | Removes the containment row matching `(record_id, join_index)`. This is exact where today's `(record_id, payload)` match was ambiguous |
+| ⊕ on a `leave` | Removes the containment row matching `(record_id, join_index)`. This is exact where today's `(record_id, payload)` match was ambiguous: two equal rows of one owner open at once |
 | `seek(T)`: a containment row in its snapshot, and the row's later `leave` in its events | Both carry the same `join_index` |
 
 **Collections are named as the engine names them.**
@@ -468,16 +551,29 @@ raises the `PlaybackError` it raises today.
   `prop__<name>` column: on a marked bundle the marked-bundle rule wins, so the name gives
   the notice and is omitted. The bundle may have dropped an author property of that name,
   and the ruling covers any name the bundle lacks. On an unmarked bundle
-  `PropertiesDisjointFromIdentity` refuses it with its remedy, as today.
+  `PropertiesDisjointFromIdentity` refuses it with its remedy. (Today `origin` is not an
+  identity surface, so the same name raises `kind … has no property 'origin'`.)
 - A reference field is present only when both its columns (`member__<f>__kind`,
-  `member__<f>__id`) are. A field missing either is absent for this rule: named, it gives
-  the notice and is omitted whole; under `fields=None` it is not in the set. The surviving
-  half is never published, because a reference is never half-present.
+  `member__<f>__id`) are (`field_resolves`, the predicate the fold already uses). A field
+  missing either is absent for this rule: named, it gives the notice and is omitted whole;
+  under `fields=None` it is not in the set. The surviving half is never published,
+  because a reference is never half-present.
+  - The same predicate builds the full field set the fold is invoked over, not only the
+    named fields. Today's full set keys off `member__<f>__kind` alone, so on a bundle
+    missing `member__<f>__id` the head opens and the first pull raises `ExportError` from
+    the fold (probe pass, hand-made bundle). A named-field omission alone would not fix
+    that.
+  - `corrupt` cannot produce this case: `schema_drift` refuses every reference column
+    ("touches only non-reference prop__ / elem__ columns"). It arises only on a
+    hand-edited bundle (decision 23).
 - The notice names the bundle table (`records__<kind>`, or the located membership table)
   and the name as the selection spells it (bare).
 - Each `(table, column, site)` gives one notice.
-- The event set and `seq` are unchanged by an omission, because the fold reads the bundle's
-  full declared set.
+- The event set and `seq` are the same whether or not the selection names the absent
+  column, because the fold reads the bundle's full declared set. Against the clean bundle
+  they differ: a dropped tracked column leaves the change scope, so its `u` events are gone
+  (on the probe's bed world, dropping `patient.status` left each patient its `c` event
+  only).
 - A tracked column dropped by `schema_drift` leaves its `history` rows orphaned. They are
   not reconstructed: the bundle's own declared break, delivered as it is.
 
@@ -552,7 +648,7 @@ its `window` never does.
 |---|---|---|
 | `open_playback(…, notice_sink)` | Passes the sink its opener already holds (one argument at its `open_playback` call) | Nothing new on a clean bundle |
 | Selections keyword-only | Its one positional test call; `sub_types` / `owner_sub_types` and `kind: actor` go anyway (Doc 4, format 15) | Nothing |
-| `record_state` gains `record_index`, `origin`, `origin_number`, engine-written `prop__state__<L>` / `prop__run__<L>` / `prop__capacity__*`, and `ref_kind__<p>` | Columns pass through; its test asserting `sub_type` changes. A DuckDB or Postgres target provisioned under the old pin fails loom's column-name check and is provisioned afresh | The feature-row extract shows each record's creation order, its cause (e.g. `arrives:referrals`), its lifecycle state and run, a bed's capacity, and which kind an any-kind reference names |
+| `record_state` gains `record_index`, `origin`, `origin_number`, engine-written `prop__state__<L>` / `prop__run__<L>` / `prop__capacity__*`, and `ref_kind__<p>`; `presentation_id` moves from after `deactivated_at` to second (nhs `patient` mints one) | Columns pass through; its test asserting `sub_type` changes. A DuckDB or Postgres target provisioned under the old pin fails loom's column-name check and is provisioned afresh | The feature-row extract shows each record's creation order, its cause (e.g. `arrives:referrals`), its lifecycle state and run, a bed's capacity, and which kind an any-kind reference names |
 | `membership_state` / membership events gain `join_index` | Nothing, beyond provisioning a target afresh as above | Membership extracts gain the column; two stays of one patient in one bed are told apart |
 | A selection naming a column a corrupted bundle lacks | Nothing | The column is missing from the extract and a notice is printed, instead of a plan error |
 | `snapshot` honours `record_ids` / `owner_record_ids` | Nothing (fixes a silent loom bug) | Only the records the plan selected |
@@ -586,10 +682,10 @@ under principle 3, not a fold blocker, unless control rules otherwise.
 
 | Call | Peak | Time | Why |
 |---|---|---|---|
-| tier-1 `events(None, None)`, largest kind by events (security-logs `host`) | < 4 GiB | ≤ 30 s (today 14.1 s) | the bounded read must not cost more than 2× today's |
+| tier-1 `events(None, None)`, largest kind by events (security-logs `host`), on the clean emit and on a bundle that duplicates `host` rows | < 4 GiB | ≤ 30 s (today 14.1 s) | the bounded read must not cost more than 2× today's; a repeated `record_id` switches the copy key on (probe: 2.52 and 2.94 GiB) |
 | tier-1 `seek(T)` at slice_at × ¼, ½, ¾ (snapshot plus the whole tail) | < 4 GiB | ≤ 30 s each | as above; it includes the SQL count |
 | tier-1 `snapshot(T)` at the same positions | < 4 GiB | ≤ 5 s each (today 0.5 s) | loom asks it on the tick when an atom one-shot strip fires or re-arms |
-| shaped `window` and `state` over a source and a dimensional shape at the same positions | < 4 GiB | ≤ 60 s each (today's working calls 1.9–7.8 s) | loom asks `window` on each cadenced flush and `state` on each one-shot strip, on the tick |
+| shaped `window` and `state` over a source and a dimensional shape at the same positions, and `state` at `slice_at` | < 4 GiB | ≤ 60 s each (today's working calls 1.9–7.8 s) | loom asks `window` on each cadenced flush and `state` on each one-shot strip, on the tick; a board played to its end asks `state` at `slice_at` (probe: 3.36 GiB on security-logs, the largest peak measured) |
 
 ## Configuration
 
@@ -974,9 +1070,11 @@ def build_state_at_sql(
     """... (unchanged contract) ...
 
     record_identity: as for row-state-events — carried verbatim from the row's
-        own records row after deactivated_at and before the prop__ columns,
-        contract order, raw type (not cast). () is byte-identical to the fold
-        before this parameter.
+        own records row after deactivated_at and presentation_id (when the kind
+        mints one) and before the prop__ columns, contract order, raw type (not
+        cast). () is byte-identical to the fold before this parameter. Tier 1's
+        record_state states its own column order (presentation_id second) at
+        its outermost SELECT.
     """
 
 
@@ -1037,6 +1135,15 @@ def build_membership_state_at_sql(
 Tier 1's snapshot builds both state folds with `ordered=False` and states, at its own
 outermost `SELECT`, the instance semi-join and the table's order (§ Canonical order and
 copies). Tier 1's event queries build both event folds with `ordered=False` likewise.
+
+When a record atom's kind repeats a `record_id`, the event query also needs each event's
+`copy_rank` (decision 24). It is computed over the kind's records rows and joined to the
+fold's rows on `(record_id, row_ordinal)`, so that query builds the fold with
+`with_row_ordinal=True` and drops `row_ordinal` and `copy_rank` from the published row.
+On a conformant emit neither is built. The rank must number rows exactly as the fold's
+own spine does: the planner puts it in the derivations layer beside that spine (a helper,
+or a keyword on the fold), not in tier 1, which may not reach the spine's private builder.
+The probe prototyped it with that builder.
 
 ### The notice channel
 
@@ -1131,6 +1238,10 @@ Ask-time rules (unchanged): `AskBoundsValid` (negative bound, `start > end`, neg
      stream head's does; neither option makes them agree in general.
    - The tail is computed only where a `record_id` repeats, so conformant emits are
      unchanged.
+   - The probe pass kept the order and changed how it is computed (decision 24): one
+     `copy_rank` per records row instead of the after-image columns in the `ORDER BY`.
+     That gives the chosen order the row ordinal's one-integer cost too, so cost no longer
+     separates the options and the teaching argument decides alone.
    - What would change the call: playback gaining a change payload (a before-image). It
      would then pair events by `(record_id, row_ordinal)`, as source's log does, and the
      row ordinal would become the order too.
@@ -1368,12 +1479,71 @@ Decisions 18–23 were taken in review round 1.
       the mistake stays visible.
     - On an unmarked bundle the refusal and its remedy stand.
     - What would change the call: the author name grammar reserving the identity names.
-23. **A reference field with only one of its two columns is absent.**
+23. **A reference field with only one of its two columns is absent, in the named fields
+    and in the full field set alike.**
     - A reference is never half-present (C7), so publishing the surviving half would
       present a value the contract says cannot exist. Absent, it takes the rule's notice
       when named and leaves the `None` set.
-    - What would change the call: a corrupter rule refusing a half-drop of a reference
-      pair, which would make the case unreachable.
+    - Probe pass, DISAGREEMENT with the round-1 reasoning (not the outcome). Its "what
+      would change the call" already holds: `schema_drift` refuses every reference column,
+      so `corrupt` cannot make the case. The decision stands on a different reason. One
+      predicate, `field_resolves` (both columns), decides presence for the named fields,
+      for `fields=None` and for the full set the fold is invoked over. Today the full set
+      keys off `member__<f>__kind` alone, so a hand-edited bundle missing
+      `member__<f>__id` opens and then fails at the first pull with an `ExportError` from
+      the fold. One predicate removes that failure and costs nothing.
+    - Options considered: drop the rule as unreachable. It lost: a hand-edited bundle is
+      still input, and the alternative is a fold error at pull time instead of a notice at
+      open.
+    - What would change the call: the reader refusing a half-present reference pair at
+      open (a C7 gate), which would make the case unreachable on every bundle.
+
+Decisions 24–26 were taken in the probe pass.
+
+24. **Copies are ordered by a `copy_rank` computed once per records row, not by the
+    after-image columns in the event query's `ORDER BY`.** The order is decision 3's; this
+    decides how it is computed.
+    - Measured on a security-logs bundle with 19 duplicated hosts (`corrupt`: Doc 6's
+      duplicates-only config, a conflicting duplicate on `name`, a `mutate_cells` on the
+      tracked `breadth`): `events(host)` with the full after-image tail in the `ORDER BY`
+      peaks at 4.47 GiB, DuckDB at 2.95 GiB of its 3 GiB limit. Once one `record_id`
+      repeats, every one of the kind's 866,806 rows sorts on about 45 extra `VARCHAR` keys.
+      That breaches the 4 GiB rule on the real-emit check's own item 6.
+    - With `copy_rank` (a `dense_rank()` over the copies' row-read columns, § Canonical
+      order and copies) the same call peaks at 2.94 GiB, 21.4 s, and its events hash equals
+      the full tail's (`7f86b66b38dbb5fb`, over all 866,806 events, twice). It also gives
+      events equal to the full tail's on six synthetic copy fixtures, under `properties=None`
+      and `()`.
+    - Options considered:
+      - The full tail, as designed. It lost: it breaches the peak bound, and a peak breach
+        is a defect.
+      - The tail only on the repeated `record_id`s (a `CASE` that is `NULL` elsewhere). It
+        lost: every row still carries the extra sort-key columns, so it cuts the payload but
+        not the key width. It was not measured, because `copy_rank` is exact and cheaper.
+      - The fold's `row_ordinal`. It lost on decision 3's teaching grounds, which still
+        decide alone now that the costs are equal.
+    - The stream head's repeat tail has the same shape over its projected after-image. It
+      is outside this doc. At full projection on a duplicated bundle it is unmeasured
+      (Doc 6 measured `[name]` and `[]` projections only); it is listed for control.
+    - What would change the call: a fold whose copies can differ in a tracked column at
+      one instant, which the shared-`history` rule forbids.
+25. **`record_state` publishes identity in contract column order, so `presentation_id`
+    moves from after `deactivated_at` to second.**
+    - The `after` map and `record_state` then list the same identity block in the same
+      order, and it is `base.json`'s order. With three new identity surfaces, one rule
+      for both halves reads better than the fold's historical position.
+    - Options considered: keep `presentation_id` where the fold puts it and add the new
+      surfaces after it. It lost: the two halves would order identity differently.
+    - Cost: a column-position change loom sees on a minting kind (nhs `patient`). Loom
+      lands columns by name; a target provisioned under the old pin is provisioned afresh
+      anyway (§ What a student sees in loom).
+    - What would change the call: a consumer that reads `record_state` positionally.
+26. **The real-emit check asks shaped `state` at `slice_at` as well as ¼, ½ and ¾.**
+    - The source horizon compile's peak grows with T: 1.21, 2.03, 2.75 and 3.36 GiB on
+      security-logs at ¼, ½, ¾ and `slice_at`. The largest peak is at the end of the
+      tape, where a board played to its end asks, and the doc's horizons stopped at ¾.
+    - What would change the call: a shape whose peak is not monotone in T, which would
+      need a scan of horizons rather than the end point.
 
 ## Claims
 
@@ -1388,30 +1558,50 @@ Each claim maps to a test (synthetic) or to the real-emit check (named).
    the golden scenario.
 3. The Python-side peak (tracemalloc) of consuming `events(None, None)` on a synthetic
    kind at 4× the tape is at most 1.5× the peak at 1×. Before the change the ratio is
-   about 4.
+   about 4. The probe's kind (120 records, 20 tracked properties, 30,120 and 120,120
+   events) gave 4.03 before and 1.00 with the bounded read prototyped; the tape must
+   exceed a few batches (8,192 rows) at 1× for the ratio to separate.
 4. A bounded `events(S, E)` reads no fold row outside `[S, E)` into Python. A spy on
-   `Emit.query_batches` sees only in-range rows, and `Emit.query` runs only counts.
+   `Emit.query_batches` sees only in-range rows, and `Emit.query` runs only the `seq`
+   counts and the one-row repeat check.
 5. `seq` of the first event of `events(S, None)` is `1 +` the number of in-scope events
    before S, for S before, inside and after the tape, and under an instance restriction.
-6. Thirty runs of `events()` over the spanning fixture's conflicting-copy defect give one
-   order. The copies order by their full fold row, and a copy that leads at one instant
-   leads at every instant both copies share. A projection (`properties=()`) keeps the
-   order and `seq`.
-7. `record_state` over a duplicated kind has the same row order across 30 runs, sorted by
-   its published columns after `(created_sim_time, record_id)`.
+6. On spanning variants whose k01 copies differ in a row-read column, the copies' events
+   at every `(event_sim_time, event_class)` come in ascending after-image order
+   (`VARCHAR`, `NULLS FIRST`) with consecutive `seq`, in each of 30 runs. The variants:
+   - a copy whose `segment` sorts before the original's, inserted after it, so physical
+     order and the stated order disagree;
+   - three copies, two of them identical;
+   - `CONFLICTING_K01_ROW` (the copies differ in `record_index` only).
+   A copy that leads at one instant leads at every instant both copies share.
+   `properties=()` and `identity=("record_id",)` keep every event's `op`, `record_id`,
+   `event_sim_time` and `seq`. A copy that differs only in a tracked column's records cell
+   gives byte-identical events. Run counts alone do not decide this claim: today's code
+   also gave one order in 30 runs on the two-copy variants (two orders on the three-copy
+   one, three on the bed world's), so the deciding assertion is the stated order.
+7. `record_state` over a duplicated kind is sorted by its published columns after
+   `(created_sim_time, record_id)` (asserted on the same variants, not only by repetition),
+   with the same row order across 30 runs.
 8. A selected any-kind property carries `ref_kind__<p>` in the event after-image, equal
    to `record_state`'s at the same instant (`engine__queue.head` on the spanning fixture).
-9. `properties=None` includes `state__<L>`, `run__<L>`, `capacity__units` / `allocated` /
-   `queue` and excludes `entered__<L>` and `capacity__retiring`.
+9. On the spanning fixture, `properties=None` includes `state__<L>`, `run__<L>`,
+   `capacity__units` / `allocated` / `queue` and excludes `entered__<L>` and
+   `capacity__retiring`. On the bed world, where `capacity__allocated` is `slice_only`, it
+   excludes `capacity__allocated`.
 10. `identity=None` publishes `record_id`, `presentation_id` (when minted), `record_index`,
     `origin` and `origin_number` in contract order in both the after map and
-    `record_state`. A narrower `identity` narrows both and changes no event, order or
+    `record_state`; on a minting kind `record_state`'s second column is
+    `presentation_id`. A narrower `identity` narrows both and changes no event, order or
     `seq`.
-11. Membership events and `membership_state` carry `join_index`. On a fixture where an
-    owner holds equal members twice, each `leave` carries the `join_index` of its `join`,
-    and ⊕ keyed on `(record_id, join_index)` reproduces the later snapshot. On a fixture
-    where an owner gains two members with different fields at one instant,
-    `membership_state`'s row order equals today's (field tail first, `join_index` last).
+11. Membership events and `membership_state` carry `join_index`.
+    - On a fixture where one owner holds two equal rows at once and one of them leaves,
+      ⊕ keyed on `(record_id, payload)` cannot choose the row, and ⊕ keyed on
+      `(record_id, join_index)` reproduces the later snapshot.
+    - On the bed world (t002 holds s001 twice in sequence) each `leave` carries the
+      `join_index` of its `join`.
+    - On the spanning fixture at T = 30, `membership_state(courier, capacity__holders)`
+      lists o01 (`join_index` 1) before o02 (`join_index` 0), today's row order, and the
+      two `join` events come in the same order.
 12. The consistency algebra holds on the golden scenario and on the spanning fixture for
     every `(T1, T2)` drawn from their event instants, records and memberships, with and
     without an instance restriction.
@@ -1425,8 +1615,11 @@ Each claim maps to a test (synthetic) or to the real-emit check (named).
     `column-absent-from-corrupted-bundle` notice per absent name, with the stated site
     labels, and the answers omit the columns. On the same bundle unmarked, it raises
     today's `PlaybackError`. A marked bundle that dropped an author property named like an
-    identity surface gives the notice for it (decision 22); a reference field with one
-    column dropped is absent whole (decision 23).
+    identity surface gives the notice for it (decision 22). A reference field with one
+    column missing is absent whole (decision 23). `corrupt` cannot drop a reference
+    column, so that bundle is hand-made through the builder's `Defect` hook. On it the
+    named field gives the notice, `fields=None` omits the field, and `events(None, None)`
+    plays without error.
 16. An identity name, a kind or a membership pair absent on a marked bundle still raises.
 17. `open_playback` without a sink is a type error. Tier-1 asks deliver no notice.
 18. Shaped `state(T)` over a source shape equals the previous `state(T)` value, table by
@@ -1479,16 +1672,18 @@ The check runs once, before the fold, on composite `5f64ab82`'s emits
 `gate --exclusive` at the default four threads and the 3 GiB DuckDB limit, with THP
 recorded beside every figure. Every script first passes a fast test against a small
 synthetic emit of the same shape, with a mutant killed by an assertion. Horizons are
-T ∈ {slice_at/4, slice_at/2, 3·slice_at/4}.
+T ∈ {slice_at/4, slice_at/2, 3·slice_at/4}, and shaped `state` also at `slice_at`
+(decision 26). A `seq`-offset check needs a horizon whose T + 1 is an event instant to
+kill a `<` / `≤` mutant; the probe's first choice of T missed it.
 
 | # | Calls | Must show |
 |---|---|---|
 | 1 | tier-1 `events(None, None)` over security-logs `host` (756,968 events today), `engine__decision` (438,499 records), the collection `host.roles__bound` (325,792 rows), and one selection of `host` + `host.roles__bound`; nhs `patient`, `engine__decision`, `patient.roles__bound` | Each under 4 GiB and 30 s; the event count equals the fold's row count; `seq` runs 1..n with no gap |
 | 2 | tier-1 `seek(T)` (snapshot, then the whole tail) and `snapshot(T)` at the three horizons, same selections | Each under 4 GiB; seek ≤ 30 s, snapshot ≤ 5 s; the tail's first `seq` = 1 + the count of events ≤ T |
 | 3 | The consistency algebra on real data: for each selection in 2, `snapshot(T2)` = `snapshot(T1)` ⊕ `events(T1 + 1, T2 + 1)`, for (¼, ½) and (½, ¾) | Exact equality (both emits are clean) |
-| 4 | Shaped `window(T − slice_at/10, T)` and `state(T)` at the three horizons, over a source shape (security-logs `docs/examples/security-logs/source.yaml`; nhs Doc 5's `init --mode source` proposal) and a dimensional shape (security-logs `docs/examples/security-logs/dimensional.yaml`; nhs Doc 5's `init` proposal) | Each under 4 GiB and 60 s; `state`'s log has the expected row count and is the leading prefix of the one-shot export's log |
-| 5 | A marked bundle: a fresh `corrupt` of security-logs with a `schema_drift` that drops one author property of `host` and one element field of a membership table, then `open_playback` naming both | Opens; one notice per absent name with the stated site; the answers omit the columns; the same selection on the clean emit raises nothing; on the corrupted bundle with its marker removed it raises `PlaybackError` |
-| 6 | A duplicated record: a fresh `corrupt` with Doc 6's duplicates-only host config plus a `mutate_cells` on one tracked property of the duplicated hosts, so copies conflict; `events` over `host`, twice, and `snapshot(T)` twice | Two runs byte-identical; each duplicated host yields n·(1 + U + D) events; copies at one instant order by after-image |
+| 4 | Shaped `window(T − slice_at/10, T)` and `state(T)` at the three horizons (and `state(slice_at)`), over a source shape (security-logs `docs/examples/security-logs/source.yaml`; nhs Doc 5's `init --mode source` proposal) and a dimensional shape (security-logs `docs/examples/security-logs/dimensional.yaml`; nhs Doc 5's `init` proposal) | Each under 4 GiB and 60 s; `state`'s log has the expected row count and is the leading prefix of the one-shot export's log |
+| 5 | A marked bundle: a fresh `corrupt` of security-logs with a `schema_drift` that drops one non-reference author property of `host` (e.g. `prop__zone`) and one element field of `host.roles__bound` (e.g. `elem__run`; `schema_drift` admits an engine-written table's `elem__` columns, never a `member__` column), then `open_playback` naming both | Opens; one notice per absent name with the stated site; the answers omit the columns; the same selection on the clean emit raises nothing; on the corrupted bundle with its marker removed it raises `PlaybackError` |
+| 6 | A duplicated record: a fresh `corrupt` with Doc 6's duplicates-only host config, plus a `duplicate_rows` in `mutation` mode on a constant property (`prop__name`, `typo`), so copies conflict, plus a `mutate_cells` on a tracked property's records cell (`prop__breadth`), whose copies stay byte-identical in every tier-1 answer. A tracked-cell mutation alone makes no copy conflict, because the fold reads tracked values from `history`. `events` over `host`, twice, and `snapshot(T)` twice | Each under 4 GiB and 30 s; two runs byte-identical; each duplicated host yields n·(1 + U + D) events, n times its event count on the clean emit; copies at one instant come in after-image order with consecutive `seq`; the hosts whose copies differ only in the tracked cell give identical events. Probe pass, with decision 24's copy key: 2.94 GiB, 21.4 s, 19 duplicated hosts, 6 conflicting |
 | 7 | Determinism: item 1's `host` events, item 2's `seek(slice_at/2)` and item 4's `state(slice_at/2)` on both shapes, repeated | A hash of every event (all fields) and of every table equal across runs |
 
 The check is evidence for claims 1–23 at scale. A breach of a peak bound is a defect,
@@ -1496,16 +1691,38 @@ fixed before the fold.
 
 ## The probe pass
 
-After review, the probe pass runs a real-emit probe of every bounded read and ordering
-this doc adds or changes, each after a synthetic run of the same command:
+Run after review round 1 (session f-d7p). Everything ran in scratch: tier 1 was
+prototyped beside today's code, nothing in `src/` or `tests/` changed. Each real-emit run
+went once through `gate --exclusive` at four threads and the 3 GiB limit, THP `madvise`,
+after the same script passed on a synthetic emit and killed a mutant. Logs and scripts:
+`~/.cache/forge-control/doc7-probe/`.
 
-- tier-1 `events` and `seek` over security-logs `host` with the bounded read prototyped
-  (the riskiest decision: the SQL count plus per-atom sorts within the shared memory
-  limit);
-- the copy order on a conflicting-copy corrupted security-logs bundle (step 2b: the
-  corrupted-emit probe);
-- the source horizon-compile `state(T)` at the three horizons, since this design measured
-  only the midpoint.
+- **The bounded read equals today's output.** The prototype (per-atom SQL bounds,
+  instance axis and order, batches of 8,192, a lazy `heapq.merge`, the `seq` offset from
+  the no-after-image count) gave events identical to today's `events(S, E)` and
+  `seek(T).events()` in 663 checks. The checks covered the golden scenario, the spanning
+  fixture and the bed world, under a full, an instance-restricted and a one-kind
+  selection, with every (S, E) over the event instants and every seek T. Three mutants
+  (count `≤` for `<`, the count without the instance axis, `seq` off by one) were killed.
+- **Peaks and times** are in § Tier-1 bounded reading and § Solution. On security-logs:
+  `events(host)` 2.52 GiB / 13.7 s (today 3.75 / 14.1); `host` + `host.roles__bound`
+  2.61 / 18.2 s; `seek(slice_at/2)` 1.69 / 8.5 s (today 3.71 / 13.6). The ratio test's
+  Python heap: 4.03 before, 1.00 after.
+- **Copy order** held on six synthetic copy fixtures, on the bed world corrupted by
+  `corrupt`, and on security-logs corrupted by `corrupt` (19 duplicated hosts), twice:
+  events and `record_state` byte-identical across runs, n·(1 + U + D) per host,
+  consecutive `seq`, after-image order. The full after-image tail breached 4 GiB there,
+  which decision 24 fixes with an equal-output key.
+- **Shaped `state(T)`** matched today's at every T tried, and drew `elected-key-duplicate`
+  exactly where `window()` does. Its horizons, `slice_at` included, peak at 0.86–3.36 GiB
+  (§ Solution; decision 26).
+- **The marked bundle** (bed world, `schema_drift` drops of `patient.status` and the
+  holders' `claim`) gave the two notices at the stated sites with the columns omitted.
+  With the marker removed, it raised today's `PlaybackError`. The hand-made half-present
+  reference pair exposed the full-field-set gap that decision 23 now covers.
+- **`membership_state` order** (decision 20): with `join_index` last, the spanning
+  fixture's snapshot keeps today's order and matches the event order; with `join_index`
+  before the field tail it would flip o01 and o02.
 
 ## Loom migration note (written at the fold)
 
@@ -1526,6 +1743,8 @@ forge sprint. The fold writes one migration note for loom covering Docs 4–7. I
 - **Columns, per answer:**
   - `record_state` and the record after-image: identity surfaces, engine-written
     properties, the any-kind pair;
+  - `record_state` on a minting kind (nhs `patient`): `presentation_id` moves to the
+    second column (decision 25);
   - `membership_state` and membership events: `join_index`;
   - a DuckDB or Postgres target provisioned under the old pin no longer matches, and loom's
     column-name check refuses it, so it is provisioned afresh.
@@ -1539,8 +1758,9 @@ forge sprint. The fold writes one migration note for loom covering Docs 4–7. I
   - `unknown kind` unchanged.
 - **Latency at real scale**, measured on composite 5f64ab82's emits at the default four
   threads and the 3 GiB limit (the real-emit check's figures replace these at the fold):
-  - shaped `state` and `window`: about 2–8 s per ask (source `state` 4.3 s on
-    security-logs and 1.9 s on nhs; dimensional `state` 7.8 s and 2.7 s);
+  - shaped `state` and `window`: about 1–8 s per ask (source `state` 2.6–7.2 s on
+    security-logs from slice_at/4 to slice_at and 1.3–3.2 s on nhs from ¼ to ¾;
+    dimensional `state` 7.8 s and 2.7 s at ½);
   - tier-1 `snapshot`: about 0.5 s;
   - loom's spec runs each of these asks on its 50 ms tick, so each stalls the board for its
     length. Forge does not make them fit a tick; where loom runs them is loom's design.
