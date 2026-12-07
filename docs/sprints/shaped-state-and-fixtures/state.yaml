@@ -2,7 +2,7 @@ sprint: shaped-state-and-fixtures
 parent_branch: base-format-15
 baseline_sha: 42ba796b915413904ddd45c89082e8080112c041
 started: 2026-12-07
-current_phase: 1
+current_phase: 2
 capabilities:
   - source: [build_source_horizon_specs, the one horizon compile; the windowed compile its caller with SQL unchanged]
   - playback: [shaped state(T) over a source shape on the horizon compile, materialized log wrap and the elected-key check]
@@ -20,7 +20,7 @@ gates:
     - "uv run pytest tests/playback -q"
 phases:
   1:
-    status: pending
+    status: complete
     name: "The source horizon compile"
     demo: "docs/sprints/shaped-state-and-fixtures/demos/phase_1_horizon_compile.py"
     gate: "uv run pytest tests/exporters/source tests/incremental tests/playback tests/exporters/test_base_relations.py tests/test_version_literal_hygiene.py -q (~5 min) -> ~/.claude/handoffs/control2/gate make check  # shared surface; ~23 min"

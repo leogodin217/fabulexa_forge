@@ -9,11 +9,10 @@ the every-base-read-binds-physical binding rule (self-read and cross-read,
 the latter so a kind-reference cycle cannot become a circular CTE graph);
 total shadowing across a
 dimensional FK hop (via `build_query_specs`'s own `base_relations`
-parameter) and a source change-log read (history + records spine, via the
-playback seam's post-compile `_rewrite_specs_base_relations` — the source
-engine itself carries no `base_relations` parameter, per § 2 of the
-source-declared-tables design doc), with an unmapped name falling back
-physical.
+parameter) and a source change-log read (history + records spine, each
+compiled spec wrapped by `shadow_base_relations` — the source engine itself
+carries no `base_relations` parameter, per § 2 of the source-declared-tables
+design doc), with an unmapped name falling back physical.
 """
 
 from __future__ import annotations
@@ -56,7 +55,6 @@ from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.exporters.source.renders import build_state_render_sql
-from fabulexa_forge.playback.shaped import _rewrite_specs_base_relations
 from fabulexa_forge.reader.emit import open_emit
 
 _MS = 1_000_000
@@ -337,8 +335,8 @@ def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
 
 
 def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
-    """The event log's history read resolves through the mapping (applied by
-    the playback seam's `_rewrite_specs_base_relations`, § 2 — the source
+    """The event log's history read resolves through the mapping (each
+    compiled spec wrapped by `shadow_base_relations`, § 2 — the source
     engine itself carries no `base_relations` parameter); the unmapped
     records spine (identity/lifecycle) falls back physical."""
     emit_dir = build_source_test_emit(tmp_path)
@@ -374,13 +372,11 @@ def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
                 f"{150 * _MS})"
             )
         }
-        specs_shadowed = _rewrite_specs_base_relations(
-            list(build_source_query_specs(plan)), base_relations
-        )
-        visit_shadowed = next(
-            s for s in specs_shadowed if s.table_name == "visit_events"
-        )
-        rows_shadowed = emit.query_arrow(visit_shadowed.sql, ()).to_pydict()
+        sql_shadowed = {
+            s.table_name: shadow_base_relations(s.sql, base_relations)
+            for s in build_source_query_specs(plan)
+        }
+        rows_shadowed = emit.query_arrow(sql_shadowed["visit_events"], ()).to_pydict()
 
     # Physical: v001 create; v002 create, update; v003 create, delete -> 5 rows.
     assert len(rows_physical["item_id"]) == 5

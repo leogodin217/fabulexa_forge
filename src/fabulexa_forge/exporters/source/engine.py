@@ -8,11 +8,12 @@ one `QuerySpec` per plan unit
 (`exporters.source.renders.build_state_render_sql` /
 `build_junction_render_sql`, `exporters.source.events.build_event_log_sql`),
 tables in plan order, the event log last. Full export (`window is None`)
-tags every spec `write_mode='create'`; windowed tags `state` / `junction`
-`replace`, the event log `append` (§ Incremental composition). The engine
-carries no `base_relations` parameter — that compile-indirection rewrite is
-now the playback seam's own post-compile step
-(`playback.shaped._rewrite_specs_base_relations`, § 2).
+tags every spec `write_mode='create'`. The horizon compile
+(`build_source_horizon_specs`) runs that same compile at one truncated-tape
+position, every base read shadowed by the tape's relations — shaped
+`state(T)` calls it directly, the windowed compile
+(`build_windowed_source_query_specs`) at a window's end, tagging `state` /
+`junction` `replace` and the event log `append` (§ Incremental composition).
 
 Layer-direction invariant: imports the reader (TYPE_CHECKING only), the
 mode-neutral election module (`resolve_election`), the sibling source
@@ -33,7 +34,6 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import ExportConfig
-    from fabulexa_forge.derivations.truncated_tape import TruncatedTape
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.query_spec import ExportReport
     from fabulexa_forge.incremental.windows import Window
@@ -148,9 +148,9 @@ def build_source_query_specs(plan: SourcePlan) -> tuple[QuerySpec, ...]:
     Compile the plan to one full-export QuerySpec per output table.
 
     Connection-free and pure: every resolution already ran at
-    `build_source_plan`, so this composes SQL only. A windowed export runs
-    this same compile at the window's end horizon, the event log's SQL then
-    narrowed to the window (`build_windowed_source_query_specs`).
+    `build_source_plan`, so this composes SQL only. The horizon compile
+    (`build_source_horizon_specs`) runs this same compile over a truncated
+    tape, the event log's SQL then kept from a start instant.
 
     Args:
         plan: The resolved source plan.
@@ -211,52 +211,91 @@ def source_window_delivery(
     return "snapshot"
 
 
-def _compile_at(
+def build_source_horizon_specs(
     emit: "Emit",
     config: "ExportConfig",
     anchor: "EffectiveAnchor",
     election: Election,
+    at_sim_time: int,
+    log_from_sim_time: int,
     notice_sink: "NoticeSink",
-    fork_path: str,
-    window: "Window",
-) -> "tuple[SourcePlan, list[QuerySpec], TruncatedTape]":
-    """The one horizon compile of the windowed source export.
+    *,
+    tables: "Collection[str] | None",
+) -> list[QuerySpec]:
+    """The source mode's compile at one inclusive position, optionally a selection.
 
-    Opens the truncated tape at the window's end cutoff (`end_ns - 1`),
-    builds the whole-config plan against its sidecar view (plan notices
-    reach the sink), and compiles it (`build_source_query_specs`) with every
-    spec's base reads shadowed by the tape's relations. A state or junction
-    unit's spec is its full-export render under the inlined wrap, which
-    derives no relation the unit does not read. The event log's SQL is
-    swapped for `build_event_log_window_sql` from the window's `start_ns` —
-    the end horizon's log narrowed to the window's events, each with its
-    whole-tape `id` — under a materialized wrap: its arms read a source
-    kind's truncated records relation at many sites, each of which would
-    otherwise re-derive it (docs/architecture/source.md § Incremental
-    composition).
+    The one horizon compile both the windowed export (`window()`, the
+    incremental driver) and shaped `state(T)` run. Requires the single branch
+    (`require_single_branch`). Opens one truncated tape, at `at_sim_time`
+    (`open_truncated_tape`), and no other. Builds the whole-config plan once
+    against the tape's sidecar view (`Emit.with_sidecar`), so its plan notices
+    reach `notice_sink` once per call; the plan is the mode's unit of
+    validation, and `tables` decides only which units' specs are returned.
+    Compiles the plan (`build_source_query_specs`) with every base read
+    shadowed by the tape's relations (`shadow_base_relations`):
+    - a `state` or `junction` unit's spec is its full-export render under the
+      plain wrap, which derives only the relations the unit reads;
+    - the event log's spec is `build_event_log_window_sql(...,
+      log_from_sim_time)`: the log numbered over every row the tape at
+      `at_sim_time` gives and kept from `log_from_sim_time`, each kept row
+      with its whole-tape `id`, under the materialized wrap (its arms read a
+      source kind's truncated records relation at many sites; a plain CTE
+      would re-derive it at each).
+    Then runs the elected-key check (`check_source_elected_keys`) once over
+    the plan's selected units against the tape's `base_relations`, so its
+    `elected-key-duplicate` notices follow the plan notices. Every returned
+    spec carries `write_mode='create'`; a caller that delivers windows sets
+    its own write modes.
 
     Args:
         emit: The open physical emit.
-        config: The full export config (mode: source).
+        config: The export config (mode: source).
         anchor: The resolved wallclock anchor.
         election: The resolved key-election view.
-        notice_sink: Receiver for the plan's notices.
-        fork_path: The sole branch.
-        window: The half-open window to compile.
+        at_sim_time: The inclusive position the tape is truncated at (ns).
+            Any int: at or past the branch's `slice_at` the tape is the whole
+            emit in value; below its first event instant (a negative value
+            included) the tape is empty, so every state and junction table
+            and the log are empty. A window [0, 0) compiles at -1.
+        log_from_sim_time: The event log keeps the rows whose
+            `event_sim_time` is at or after this instant; 0 keeps every row
+            (shaped `state`), a window's `start_ns` keeps the window's events
+            (the windowed compile).
+        notice_sink: Receiver for the plan notices, then the elected-key
+            notices, each once.
+        tables: The output table names to return (set semantics), or None
+            for every unit. Each must be an output table of the plan (both
+            callers validate first); an unknown name fails an `assert`.
 
     Returns:
-        (the end horizon's plan, its shadowed specs in plan order, the tape),
-        every spec `write_mode='create'`.
+        One QuerySpec per selected unit, plan order, the event log last.
+
+    Raises:
+        ExportError: The single-branch guard, or a source business rule for
+            the plan at this position.
+        TemporalClassUnavailableError: A consulted column's temporal pair is
+            unavailable (non-conformant emit).
+        RunDatabaseError: The elected-key check's aggregate fails
+            (propagated).
     """
-    tape = open_truncated_tape(emit.sidecar, fork_path, window.end_ns - 1)
+    fork_path = require_single_branch(emit.sidecar)
+    tape = open_truncated_tape(emit.sidecar, fork_path, at_sim_time)
     plan = build_source_plan(
         emit.with_sidecar(tape.sidecar), config, anchor, election, notice_sink
     )
+    if tables is not None:
+        declared = {unit.name for unit in plan.tables}
+        if plan.events is not None:
+            declared.add(plan.events.name)
+        assert declared.issuperset(tables), (
+            f"tables selects undeclared name(s): {sorted(set(tables) - declared)}"
+        )
+
     log_sql = (
         None
         if plan.events is None
         else build_event_log_window_sql(
-            plan.sidecar, plan.fork_path, plan.events, plan.anchor, window.start_ns
+            plan.sidecar, plan.fork_path, plan.events, plan.anchor, log_from_sim_time
         )
     )
     specs = [
@@ -269,8 +308,11 @@ def _compile_at(
             ),
         )
         for spec in build_source_query_specs(plan)
+        if tables is None or spec.table_name in tables
     ]
-    return plan, specs, tape
+
+    check_source_elected_keys(emit, plan, tables, tape.base_relations, notice_sink)
+    return specs
 
 
 def build_windowed_source_query_specs(
@@ -283,22 +325,13 @@ def build_windowed_source_query_specs(
     *,
     tables: "Collection[str] | None",
 ) -> list[QuerySpec]:
-    """The source mode's horizon compile, optionally a selection.
+    """The source mode's windowed compile: the horizon compile at the window's end.
 
-    Opens one horizon, the truncated tape at `window.end_ns - 1`, never the
-    start horizon (`_compile_at`): the tape's sidecar view for column
-    enumeration (`Emit.with_sidecar`), its `base_relations` for every base
-    read (`shadow_base_relations`). The plan builds whole-config once per
-    call — the plan is the mode's unit of validation, and its notices are
-    plan-scoped, not per output table — so its plan notices reach the sink
-    once. `tables` decides only which units' specs are returned. A `state` /
-    `junction` unit's spec is its end-horizon query with write_mode
-    'replace'; the event log's is the end horizon's log narrowed to the
-    window's events (`build_event_log_window_sql` from `window.start_ns`)
-    with write_mode 'append'. After the compile, the elected-key check
-    (`check_source_elected_keys`) runs once over the end plan's selected
-    units against the end horizon's truncated tape, so its notices follow
-    the plan notices.
+    `build_source_horizon_specs` at `window.end_ns - 1`, its event log kept
+    from `window.start_ns`, with `write_mode` set per spec: 'append' on the
+    spec whose `event_log` is True (the plan's event-log unit, the one
+    construction site that sets it), 'replace' on every other spec — the
+    delivery classes `source_window_delivery` reports at `tables()`.
 
     Args:
         emit: The open physical emit.
@@ -317,38 +350,20 @@ def build_windowed_source_query_specs(
         One QuerySpec per selected unit, declared order, the event log last.
 
     Raises:
-        ExportError: A source business rule fails for the end horizon's plan.
+        As `build_source_horizon_specs`.
     """
-    fork_path = require_single_branch(emit.sidecar)
-
-    end_plan, end_specs, end_tape = _compile_at(
-        emit, config, anchor, election, notice_sink, fork_path, window
-    )
-    units: list[SourceStateTablePlan | SourceJunctionTablePlan | SourceEventLogPlan] = (
-        list(end_plan.tables)
-    )
-    if end_plan.events is not None:
-        units.append(end_plan.events)
-
-    if tables is not None:
-        declared = {unit.name for unit in units}
-        assert declared.issuperset(tables), (
-            f"tables selects undeclared name(s): {sorted(set(tables) - declared)}"
-        )
-
-    check_source_elected_keys(
-        emit, end_plan, tables, end_tape.base_relations, notice_sink
-    )
-
     return [
-        replace(
-            spec,
-            write_mode=(
-                "replace" if source_window_delivery(unit) == "snapshot" else "append"
-            ),
+        replace(spec, write_mode="append" if spec.event_log else "replace")
+        for spec in build_source_horizon_specs(
+            emit,
+            config,
+            anchor,
+            election,
+            window.end_ns - 1,
+            window.start_ns,
+            notice_sink,
+            tables=tables,
         )
-        for unit, spec in zip(units, end_specs, strict=True)
-        if tables is None or unit.name in tables
     ]
 
 

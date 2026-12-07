@@ -11,17 +11,17 @@ compile verbatim — the same `build_query_specs` / `build_source_query_specs`
 call the driver's `export_window` makes, executed against the head's emit
 connection instead of written to a file, optionally narrowed to a `tables`
 selection (`_resolve_selection`) — so window content is the shipped compile's,
-never reimplemented. `ShapedPlayback.state()` runs the same
-mode's full-export compile (window=None) against the truncated tape: the
+never reimplemented. `ShapedPlayback.state()` over a dimensional shape runs
+the mode's full-export compile (window=None) against the truncated tape: the
 compile indirection's `base_relations` mapping (one entry per sidecar base
 table, built from the derivations-owned truncated-tape builders) plus the
 truncated sidecar view (a second `Emit` composed over the head's own open
 connection), so every faithful builder enumerates exactly the columns the
 truncated relations carry and the mode never sees a horizon — the bridging
-theorem's realization. Dimensional's engine takes `base_relations` directly;
-the source engine carries no such parameter (§ 2), so this seam applies the
-rewrite itself, post-compile, over the source engine's plain specs
-(`_rewrite_specs_base_relations`).
+theorem's realization. Over a source shape it runs the source mode's horizon
+compile (`build_source_horizon_specs`) at T with the event log kept from
+instant 0 — the same compile `window()` runs at a window's end — so its plan
+notices and `elected-key-duplicate` notices are `window()`'s.
 
 Layer-direction invariant: unlike the rest of `fabulexa_forge.playback`, this
 module is the seam's one crossing into `exporters.*` / `config` — tier 2 wraps
@@ -53,12 +53,11 @@ static tables skips the mode compile entirely, so it opens no horizon
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.derivations.truncated_tape import open_truncated_tape
-from fabulexa_forge.exporters.base_relations import apply_base_relations
 from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
@@ -69,7 +68,7 @@ from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.horizon import WindowDelivery
 from fabulexa_forge.exporters.source.engine import (
-    build_source_query_specs,
+    build_source_horizon_specs,
     build_windowed_source_query_specs,
     require_source_anchor,
     source_window_delivery,
@@ -81,7 +80,7 @@ from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.reader.emit import Emit, pin_session_timezone
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Collection, Sequence
 
     import pyarrow as pa
 
@@ -373,75 +372,33 @@ def _compile_window_specs(
     )
 
 
-def _rewrite_specs_base_relations(
-    specs: "list[QuerySpec]",
-    base_relations: "Mapping[str, str]",
-) -> "list[QuerySpec]":
-    """Apply the base-relations rewrite to every compiled spec.
-
-    playback/shaped.py — the state() seam's post-compile step, replacing
-    the engine-side rewrite the old source engine's `base_relations`
-    parameter performed (§ 2: the source engine loses that parameter
-    entirely — `apply_base_relations` is a pure post-compile SQL rewrite,
-    so hoisting it to its one non-None caller loses nothing). Rewrites
-    every spec's `sql` via `apply_base_relations`, rebuilding the frozen
-    QuerySpecs; every other field passes through unchanged.
-
-    Args:
-        specs: The mode engine's compiled specs, compile order.
-        base_relations: Physical base-table name -> replacing relation
-            SELECT, one entry per sidecar base table
-            (the truncated tape's).
-
-    Returns:
-        The rewritten specs, input order.
-    """
-    return [
-        replace(spec, sql=apply_base_relations(spec.sql, base_relations))
-        for spec in specs
-    ]
-
-
-def _compile_state_specs(
-    truncated_emit: "Emit",
-    config: "ExportConfig",
+def _compile_dimensional_state_specs(
+    emit: "Emit",
+    config: "DimensionalConfig",
     anchor: "EffectiveAnchor | None",
+    at_sim_time: int,
     notice_sink: "NoticeSink",
-    base_relations: "Mapping[str, str]",
     election: "Election",
     tables: frozenset[str] | None,
 ) -> "list[QuerySpec]":
-    """Dispatch a shape's state(T) compile to its mode's full-export engine,
-    over a selection.
+    """A dimensional shape's state(T) compile, over a selection.
 
-    The mode's full-export compile (window=None — write_mode='create' on
-    every spec, the full-export tag both modes already emit) against the
-    truncated emit view. Dimensional keeps its own `base_relations`
-    parameter (mapping every sidecar base table to its truncated-at-T
-    replacement, § The compile indirection — the mode never sees a
-    horizon); the engine compiles the selected tables only. A source
-    shape's engine carries no `base_relations` parameter at all (§ 2) and
-    no selection: its plan builds whole-config against the truncated emit
-    view directly (`windowed=False`), the full compile runs
-    (`build_source_query_specs(plan)`), and this seam keeps the specs
-    whose `table_name` is in `tables` (every spec when None) before
-    applying the same rewrite itself (`_rewrite_specs_base_relations`) —
-    so the elected-key uniqueness guard, having moved to plan time,
-    executes against the truncated *view*'s physical tape through its
-    shared connection: sound (uniqueness of a creation-constant surface is
-    monotone under row-subsetting) but conservatively strict — a collision
-    existing only among rows the truncation drops would still refuse. A
-    state-only shape never runs the windowed rules (WindowKeyDuplicate):
-    window=None is the full-export compile.
+    Opens the truncated tape at `at_sim_time` and runs the mode's full-export
+    compile (window=None — write_mode='create' on every spec) against the
+    truncated emit view, with the engine's `base_relations` parameter
+    mapping every sidecar base table to its truncated-at-T replacement
+    (§ The compile indirection — the mode never sees a horizon); the engine
+    compiles the selected tables only. A state-only ask never runs the
+    windowed rules (WindowKeyDuplicate): window=None is the full-export
+    compile.
 
     Args:
-        truncated_emit: The truncated emit view (§ Shaped state).
-        config: The target shape.
+        emit: The open emit.
+        config: The shape's dimensional section.
         anchor: The resolved effective anchor, or None.
+        at_sim_time: The inclusive position T (ns).
         notice_sink: Receiver for plan notices.
-        base_relations: Physical base-table name -> replacing relation SELECT,
-            one entry per sidecar base table.
-        election: The resolved election, threaded to both modes' engines.
+        election: The resolved election.
         tables: The already-validated selected names, or None for every
             declared table.
 
@@ -450,36 +407,20 @@ def _compile_state_specs(
         compile order.
 
     Raises:
-        ExportError: A config business rule fails for the shape.
-        SourceAnchorRequired: A source shape's anchor is None.
+        ExportError: A config business rule fails for the shape, or
+            ElectedKeyDuplicate on a selected table's guarded edge.
         TemporalClassUnavailableError: A consulted column's temporal pair is
             unavailable (non-conformant emit).
     """
-    if config.mode == "source":
-        resolved_anchor = require_source_anchor(anchor)
-        plan = build_source_plan(
-            truncated_emit,
-            config,
-            resolved_anchor,
-            election,
-            notices=notice_sink,
-        )
-        specs = list(build_source_query_specs(plan))
-        if tables is not None:
-            declared = {spec.table_name for spec in specs}
-            assert declared.issuperset(tables), (
-                f"tables selects undeclared name(s): {sorted(set(tables) - declared)}"
-            )
-            specs = [spec for spec in specs if spec.table_name in tables]
-        return _rewrite_specs_base_relations(specs, base_relations)
-    assert config.dimensional is not None
+    sidecar = emit.sidecar
+    tape = open_truncated_tape(sidecar, require_single_branch(sidecar), at_sim_time)
     return build_query_specs(
-        truncated_emit,
-        config.dimensional,
+        emit.with_sidecar(tape.sidecar),
+        config,
         anchor,
         None,
         notice_sink,
-        base_relations=base_relations,
+        base_relations=tape.base_relations,
         election=election,
         tables=tables,
     )
@@ -759,8 +700,16 @@ class ShapedPlayback:
     ) -> tuple[ShapedTable, ...]:
         """The selected tables as if the emit's slice ended at T (inclusive).
 
-        The mode's full-export compile over the truncated tape, for the
-        selected tables only; delivery is 'snapshot' on every table.
+        Over a dimensional shape, the mode's full-export compile over the
+        truncated tape, for the selected tables only. Over a source shape,
+        the source mode's horizon compile at T with the log kept from
+        instant 0 (`build_source_horizon_specs(..., at_sim_time, 0, ...)`,
+        over the selected declared names): each table equals the plain
+        full-export compile over the truncated tape, row for row, and the ask
+        delivers the plan notices, then one `elected-key-duplicate` per
+        affected unit and key, exactly as `window(..., T + 1)` over the same
+        selection does; a source shape's `state` never refuses for data.
+        Delivery is 'snapshot' on every table.
         state(T_slice, tables=S) equals the full export restricted to S (the
         bridging theorem under projection). When `date_dimension` is
         present, the compiled specs are checked against the declared range
@@ -792,7 +741,7 @@ class ShapedPlayback:
                 trail the view presents, honest at T.
             ExportError: ElectedKeyDuplicate on a selected table's guarded
                 edge or a dim it reaches (dimensional); a source business
-                rule for the plan over the truncated view (source). The ask
+                rule for the plan at T (source). The ask
                 is atomic: any of these refuses every selected table.
             TemporalClassUnavailableError: A consulted column's temporal pair
                 is absent or out of enum (non-conformant emit).
@@ -808,18 +757,28 @@ class ShapedPlayback:
 
         dimensional_tables: tuple[ShapedTable, ...] = ()
         if compile_dimensional:
-            sidecar = self._emit.sidecar
-            fork_path = require_single_branch(sidecar)
-            tape = open_truncated_tape(sidecar, fork_path, at_sim_time)
-            specs = _compile_state_specs(
-                self._emit.with_sidecar(tape.sidecar),
-                self._config,
-                self._anchor,
-                self._notice_sink,
-                tape.base_relations,
-                self._election,
-                dimensional_names,
-            )
+            if self._config.mode == "source":
+                specs = build_source_horizon_specs(
+                    self._emit,
+                    self._config,
+                    require_source_anchor(self._anchor),
+                    self._election,
+                    at_sim_time,
+                    0,
+                    self._notice_sink,
+                    tables=dimensional_names,
+                )
+            else:
+                assert self._config.dimensional is not None
+                specs = _compile_dimensional_state_specs(
+                    self._emit,
+                    self._config.dimensional,
+                    self._anchor,
+                    at_sim_time,
+                    self._notice_sink,
+                    self._election,
+                    dimensional_names,
+                )
             if self._config.date_dimension is not None:
                 check_date_refs_in_range(self._emit, specs, self._config.date_dimension)
             dimensional_tables = tuple(

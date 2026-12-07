@@ -1,7 +1,8 @@
 """The source elected-key check (`exporters/source/elected_keys.py`) and the
 identity it guards (doc § Source: the elected-key uniqueness notice;
-Decisions 13, 26, 28, 29, 31, 32, 33): claims 43-47, 49-51, 52 (table and
-event halves) and 53.
+Decisions 13, 26, 28, 29, 31, 32, 33): claims 43-47, 49-51 (51 as sprint
+shaped-state-and-fixtures's claim 19 revises it), 52 (table and event halves)
+and 53.
 
 Full exports run `export_source` to a DuckDB file and read the written
 tables back; windowed compiles run `build_windowed_source_query_specs`;
@@ -495,13 +496,18 @@ def test_log_renderings_end_item_id_then_changes_once(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Claim 51: shaped playback
+# Claim 51, as sprint shaped-state-and-fixtures's claim 19 revises it: shaped
+# playback
 # ---------------------------------------------------------------------------
 
 
-def test_shaped_playback_window_notices_and_state_does_not(tmp_path: Path) -> None:
-    """Shaped playback's `window()` over a source shape emits the notice; its
-    `state(T)` emits none (claim 51)."""
+def test_shaped_playback_state_notices_as_the_window_ending_at_t_plus_1(
+    tmp_path: Path,
+) -> None:
+    """Shaped playback's `window()` over a source shape emits the notice once,
+    and its `state(T)` emits the same notice once, as the window ending at
+    T + 1 does (claim 51, reversed by shaped-state-and-fixtures's claim 19:
+    `state` runs the windowed compile's horizon compile)."""
     emit_dir = _spanning(tmp_path, CONFLICTING_K01_ROW)
     config = source_config(_CUSTOMERS, _ORDERS, keys=_CUSTOMER_INDEX)
     sink = RecordingNoticeSink()
@@ -511,9 +517,12 @@ def test_shaped_playback_window_notices_and_state_does_not(tmp_path: Path) -> No
         )
         window = final_window(emit)
         head.state(window.end_ns - 1)
-        assert _elected_key_notices(sink) == []
+        stated = _elected_key_notices(sink)
         head.window(window.start_ns, window.end_ns)
-    assert len(_elected_key_notices(sink)) == 1
+    windowed = _elected_key_notices(sink)[len(stated) :]
+    assert len(stated) == 1
+    assert len(windowed) == 1
+    assert windowed == stated
 
 
 # ---------------------------------------------------------------------------
