@@ -2,7 +2,7 @@ sprint: shaped-state-and-fixtures
 parent_branch: base-format-15
 baseline_sha: 42ba796b915413904ddd45c89082e8080112c041
 started: 2026-12-07
-current_phase: 5
+current_phase: 6
 capabilities:
   - source: [build_source_horizon_specs, the one horizon compile; the windowed compile its caller with SQL unchanged]
   - playback: [shaped state(T) over a source shape on the horizon compile, materialized log wrap and the elected-key check]
@@ -104,7 +104,7 @@ phases:
           - "tests/derivations/test_truncated_records.py"
           - "tests/exporters/dimensional/test_windowing.py"
   5:
-    status: pending
+    status: complete
     name: "The real-emit kit"
     demo: "docs/sprints/shaped-state-and-fixtures/demos/phase_5_real_emit_kit.py"
     gate: "~/.claude/handoffs/playback/real-emit/selftest.sh (every item's mutant killed) -> check_shapes.py once via ~/.claude/handoffs/control2/gate --exclusive  # no repo code change"
