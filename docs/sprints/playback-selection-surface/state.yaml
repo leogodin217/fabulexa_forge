@@ -175,7 +175,7 @@ phases:
           - "tests/playback/test_join_index.py"
           - "tests/playback/test_tier1_queries.py"
   5:
-    status: pending
+    status: complete
     name: "Tier 1 re-measured on security-logs"
     demo: "docs/sprints/playback-selection-surface/demos/phase_5_real_emit.py"
     gate: "bash ~/.claude/handoffs/playback/measure/selftest.sh (8 mutants killed; ~5 min) -> p7-clean-events, p7-copies-events, p7-clean-seek-half, p7-clean-roles once each via run.sh (~/.claude/handoffs/control2/gate --exclusive)  # no repo code change; ~2 min of runs"
