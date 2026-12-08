@@ -1,0 +1,47 @@
+sprint: nhs-examples
+parent_branch: base-format-15
+baseline_sha: f4b5595b476c6d58e4d7e2d4dbc785d13c107ef4
+started: 2026-12-08
+current_phase: 1
+capabilities:
+  - examples: [nhs dimensional, README overlay, source, base, stream, demo preset, corrupt, expected-empty]
+  - dimensional-init: [test for the fixed-reference-to-a-fact candidate branch]
+  - recipes: [demo-preset join test runs without a bundle]
+gates:
+  # Pre-commit is run by the implementer and reviewer on the files they touch.
+  # Area suites per phase, shuffled (never -p no:randomly); each phase's own gate is
+  # under phases.<N>.gate. The full `~/.claude/handoffs/control2/gate make check` runs
+  # once at the sprint end (RULES v2), not per phase. Real-emit runs are in the spec.
+  tests:
+    - "uv run pytest tests/exporters/dimensional tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
+phases:
+  1:
+    status: pending
+    name: "The nhs warehouse"
+    demo: "docs/sprints/nhs-examples/demos/phase_1_nhs_warehouse.py"
+    gate: "uv run pytest tests/exporters/dimensional tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
+    steps:
+      - kind: source
+        summary: "init.py:280 test on write_edges_emit (mutant killed on a copy), nhs dimensional.yaml from init + atlas with complex_queries' names where they hold, and the phase demo"
+      - kind: source
+        summary: "README-overlay.md rewritten for the new warehouse, expected-empty.yaml (dimensional section), the one evidence export + run_gates + overlay name check; skill feedback"
+  2:
+    status: pending
+    name: "The operational extract and the answer key"
+    demo: "docs/sprints/nhs-examples/demos/phase_2_nhs_source_base.py"
+    gate: "uv run pytest tests/recipes tests/datasets"
+    steps:
+      - kind: source
+        summary: "nhs source.yaml from init + atlas (event log, bindings, appointments, consultant assignments, ignore: kept), expected-empty source section, the demo, its evidence run"
+      - kind: source
+        summary: "nhs base.yaml (excludes nothing, domain renames), expected-empty base section, its evidence run; skill feedback"
+  3:
+    status: pending
+    name: "The live feed, its preset and the corrupted extract"
+    demo: "docs/sprints/nhs-examples/demos/phase_3_nhs_stream_corrupt.py"
+    gate: "uv run pytest tests/recipes tests/datasets"
+    steps:
+      - kind: source
+        summary: "nhs stream.yaml in source's words, demo.yaml with fact->patient joins, test_demo_presets.py without the bundle skip, the dev/demo README nhs row, the demo, the stream run"
+      - kind: source
+        summary: "nhs corrupt.yaml with the corrupt-config skill (three lessons on format-15 tables), the corrupt run and the dimensional export of its output; skill feedback"
