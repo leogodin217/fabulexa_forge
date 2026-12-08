@@ -358,10 +358,12 @@ Each mode reads the same emit and writes a different target shape.
   active journey fact per lifecycle (`fact_<T>_<L>`, a `history_interval` over its
   state); then one commented-out stub per engine kind, its name left to the author
   beside the kind's description, so no active table is named for the base layer's
-  vocabulary. `origin` is proposed on a multi-origin type. Reference edges and
-  membership reference fields are offered as comment candidates that follow the
-  target's declared role — an `fk` to a dimension, a correlation key to a fact — any-kind
-  references included; the active part exports unedited. Each SCD-2 column proposal states its versions-per-record ratio
+  vocabulary. `origin` is proposed on a multi-origin type. A fact stub's constant
+  fixed references to other types are proposed **active**, following the target's
+  declared role — an `fk` to a dimension, a correlation key to a fact — so the
+  unedited proposal's facts join their dimensions. Every other reference edge (on a
+  dimension stub, tracked, any-kind, or into an engine kind) and every membership
+  reference field is offered as a comment candidate; the active part exports unedited. Each SCD-2 column proposal states its versions-per-record ratio
   from the sidecar's advisory `row_census` — the evidence that a tracked column is
   operational state rather than a slowly-changing attribute — and says so
   explicitly when the emit carries no census. Source proposes one state table per records kind, one junction table per
