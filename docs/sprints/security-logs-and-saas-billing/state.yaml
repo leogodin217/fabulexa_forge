@@ -1,0 +1,42 @@
+sprint: security-logs-and-saas-billing
+parent_branch: base-format-15
+baseline_sha: c814e2ee4496c0e9694d495a90540ac4e2c43bb7
+started: 2026-12-07
+current_phase: 1
+capabilities:
+  - qa-gates: [scd2 gate reads Type-2 tables from the config, label check]
+  - dimensional-init: [fact stubs carry constant fixed edges active]
+  - examples: [security-logs two tiers, saas-billing dimensional, parent-child base]
+gates:
+  # Pre-commit is run by the implementer and reviewer on the files they touch.
+  # Area suites per phase, shuffled (never -p no:randomly). Phase 1 measured at
+  # 2.5 min on c814e2e. The full `~/.claude/handoffs/control2/gate make check` runs
+  # once at the sprint end (RULES v2), not per phase. Real-emit runs are in the spec.
+  tests:
+    - "uv run pytest tests/qa tests/exporters/dimensional tests/test_cli_init.py tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
+phases:
+  1:
+    status: pending
+    name: "The QA surface — config-driven SCD-2 gate, joining init facts"
+    demo: "docs/sprints/security-logs-and-saas-billing/demos/phase_1_qa_surface.py"
+    gate: "uv run pytest tests/qa tests/exporters/dimensional tests/test_cli_init.py tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
+  2:
+    status: pending
+    name: "security-logs in two tiers"
+    demo: "docs/sprints/security-logs-and-saas-billing/demos/phase_2_security_logs_tiers.py"
+    gate: "uv run pytest tests/qa tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
+    steps:
+      - kind: source
+        summary: "tools/qa/label_free.py, tests/qa/test_label_free.py (synthetic emits, JSON-quoted mutant killed), and the phase demo"
+      - kind: source
+        summary: "security-logs pack contents: labels.yaml, source/stream/dimensional/README/expected-empty edits, corrupt.yaml promoted; real-emit runs; skill feedback"
+  3:
+    status: pending
+    name: "saas-billing warehouse and parent-child base"
+    demo: "docs/sprints/security-logs-and-saas-billing/demos/phase_3_saas_billing_parent_child.py"
+    gate: "uv run pytest tests/recipes tests/datasets"
+    steps:
+      - kind: source
+        summary: "saas-billing dimensional from scratch, README overlay, custom_tier supplement, expected-empty; the demo; real-emit export and gates"
+      - kind: source
+        summary: "parent-child base.yaml and expected-empty.yaml; real-emit export and gates; skill feedback"
