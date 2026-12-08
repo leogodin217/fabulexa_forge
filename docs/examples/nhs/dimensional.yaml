@@ -1,368 +1,229 @@
-# ExportConfig — NHS bundle, dimensional mode (star schema)
-# ============================================================
-# `fabulexa-forge export docs/examples/nhs/bundle docs/examples/nhs/dimensional.yaml <out> --fmt duckdb`
+# ExportConfig: NHS acute trust, dimensional mode (the performance-pack warehouse)
+# =============================================================================
+# uv run fabulexa-forge export <emit_dir> docs/examples/nhs/dimensional.yaml <out>.duckdb --fmt duckdb
 #
-# Started from `fabulexa-forge init docs/examples/nhs/bundle`, then curated
-# against the atlas into the star an NHS trust warehouse would actually run.
-# Curation decisions (the author judgment init can't make):
+# Written for base format 15 from `fabulexa-forge init --mode dimensional` on the
+# 5f64ab82 nhs emit, its ATLAS.md and the export-config skill. Every count below
+# was queried on that emit (row_census, or run.duckdb opened read-only).
 #
-#   DROPPED  queue — scheduler state (specialty priority queues), no clinical
-#            row grain. Declared under `exclude` as a guard.
-#   RESTORED tick_decision (117,499 rows). An earlier revision excluded it as
-#            "engine bookkeeping" from the kind name alone; `record_roles`
-#            declares it a fact kind and its decision_type values ARE the
-#            clinical event stream (ed_arrival, triage, admission,
-#            surgery_performed, ...). Decide from the atlas, not the name.
-#   SPLIT    tick_decision -> one fact per clinical process, at decision
-#            grain, each selected by a list-valued `filter` over its
-#            process's decision types. The decision types cluster 1:1 under
-#            journey_instance.journey_type (verified: every type maps to
-#            exactly one journey type, except waiting_list_deterioration),
-#            so the domain partition is expressible as named tables — which
-#            is what an NHS warehouse actually ships (ECDS, APC, Outpatient,
-#            DM01, CWT), never a single "clinical events" table.
-#            The 999 waiting_list_deterioration events span THREE pathways
-#            (cancer / outpatient / surgical) and would cross-contaminate
-#            any process fact's filter, so they are their own cross-pathway
-#            fact carrying `pathway` via lookup.
-#   BRIDGES  the five binding roles of membership__tick_decision__bindings
-#            (24,032 rows) become five bridge facts, one per role
-#            (`where: {elem__role_name: ...}`), each declaring a real FK to
-#            its reference catalogue: dx_test -> fact_diagnostic_test,
-#            admitted_meds -> fact_medication_administration (multi-pick —
-#            up to three medications per decision, so binding grain is
-#            forced; dimensional.md § Membership-grain facts), spell_ward ->
-#            fact_ward_stay, surgery_procedure -> fact_procedure,
-#            surgery_theatre -> fact_theatre_session. These are the only
-#            link from clinical events to the five catalogue dims, which
-#            previously had no inbound FK at all.
-#   SPLIT    entity -> dim_ward / dim_theatre / dim_diagnostic_test /
-#            dim_procedure / dim_medication. The kind is polymorphic (five
-#            unrelated reference catalogues behind one `entity_type`
-#            discriminator); one conformed dim would be a sparse mostly-NULL
-#            table no real warehouse ships. The sidecar's `sub_type_columns`
-#            partition names each sub-type's own columns, so each dim below
-#            projects exactly its sub-type's surface.
-#   RENAMED  actor -> dim_patient, resource -> dim_consultant, diary ->
-#            dim_appointment_book: output names are the domain's, never the
-#            engine ontology's.
-#   KEPT     diary CONFORMED (not split): its three sub-types share an
-#            identical column set, and fact_booking's diary reference is
-#            polymorphic across them — an fk lands on ONE destination dim, so
-#            a split would strand two-thirds of the bookings. `book_type`
-#            carries the discriminator instead.
-#   DIM->T1  consultant: init proposed SCD-2 because `allocated` (patients
-#            currently held) is history-tracked. That is operational STATE,
-#            not a slowly-changing attribute — the dim is Type-1 reference
-#            data (capacity, grade, specialty), and the caseload timeline
-#            enters the star at its own grain as fact_consultant_caseload
-#            (the same judgment ride-sharing-marketplace's fact_loyalty_band
-#            cites as its precedent).
-#   DIM->T1  appointment_book: same logic — `next_opening` (the book's next
-#            free slot) is operational state, not a dim attribute; dropped,
-#            and the dim is Type-1.
-#   STATE    patient (QA F3): dim_patient carried the state of whatever
-#            episode the patient was currently in — 18 of its 29 columns —
-#            so clinical churn, not attribute change, drove 56,075 SCD-2
-#            windows over 14,999 patients (up to 27 versions of one person).
-#            Split three ways on measured evidence:
-#            - TIMELINES -> facts. status (45,175 intervals), hai_status
-#              (19,295 intervals) and the FFT rating (2,149 recorded
-#              outcomes — the fft_invited event's context is stage-only,
-#              so this history series is the ONLY record of the answer)
-#              enter the star at their own grain: fact_patient_status,
-#              fact_hai_status, fact_fft_response below.
-#            - EVENT MIRRORS -> dropped. admission_count (2,875 flips =
-#              the 2,875 admission events), cancer_referred (2,266 = the
-#              cancer_referral events), surgical_referred (1,856 flips ~
-#              1,860 surgeon_assigned events), fft_invited (set on only
-#              269 of 1,824 invited patients; 1,542 carry a recorded
-#              outcome under fft_invited='no'). The clinical event facts
-#              already carry these processes at event grain.
-#            - SCRIPT FLAGS -> dropped as generator inputs (the same
-#              judgment as quality_rating below): pathway_type,
-#              diagnostic_required, outpatient_diagnostic_required,
-#              diagnostic_test_type, suspicious_finding,
-#              surgical_indicated, procedure_code, readmission_risk,
-#              admission_disposition are the patient's pre-assigned route,
-#              contradicted by outcomes — procedure_code on all 14,999
-#              patients while surgical_indicated='no' on 13,234;
-#              admission_disposition set on all 14,999 while only 1,944
-#              were ever admitted. What actually happened lives in the
-#              event facts and bridges.
-#            What remains on the dim is the patient: identity, demographics
-#            and the constant clinical attributes the atlas names (primary
-#            condition, comorbidities, frailty).
-#   NO DIM   journey_instance: its records table is a tombstone (terminal
-#            state + completion flag; everything else slice_only). The value
-#            is its `history` series — current_state is the richest series in
-#            the bundle (~183k transitions) — so the kind enters the star as
-#            fact_pathway_state (below), not as a dimension.
+# The world (ATLAS.md): patients arrive in one stream, are routed by
+# patient_intake, and run up to nine lifecycles on the patient (A&E, inpatient
+# spell, outpatient, diagnostics, cancer, surgery, post-discharge follow-up, the
+# Friends and Family Test). They compete for consultants (unit capacity, one
+# priority queue per specialty) and for three kinds of booking diary.
 #
-# Facts — every grain family the bundle carries:
-#   fact_booking             (records grain)          appointment bookings
-#   fact_patient_intake / fact_emergency_care / fact_outpatient /
-#   fact_diagnostics / fact_admitted_care / fact_cancer_pathway /
-#   fact_surgical_pathway / fact_post_discharge / fact_fft /
-#   fact_waiting_list_deterioration
-#                            (records grain)          the clinical event stream,
-#                            one fact per clinical process at decision grain —
-#                            all 117,499 decisions, each in exactly one fact
-#   fact_diagnostic_test / fact_medication_administration / fact_ward_stay /
-#   fact_procedure / fact_theatre_session
-#                            (membership grain)       the five binding-role
-#                            bridges, clinical event -> reference catalogue
-#   fact_pathway_state       (history_interval grain) one row per state-occupancy
-#                            interval of a care episode — time-in-state analytics
-#                            (ED 4-hour breaches, 2WW waits, LoS by state)
-#   fact_consultant_allocation (membership grain)     one row per interval a
-#                            patient held a consultant — utilisation/caseload
-#   fact_consultant_caseload (history_interval grain) one row per constant-caseload
-#                            interval of a consultant — caseload-as-it-stood, read
-#                            via interval join from fact_consultant_allocation
-#   fact_patient_status      (history_interval grain) one row per interval of the
-#                            patient's cross-episode care position
-#   fact_hai_status          (history_interval grain) one row per infection-status
-#                            interval (clear / colonized) — HAI burden over time
-#   fact_fft_response        (history_point grain)    one row per recorded FFT
-#                            survey rating
+# Decision log
+# ------------
+# - The proposal: ten Type-2 dims (every type is role: dimension and each has
+#   a tracked column; for five catalogue types it is only a once-written
+#   `name`), nine journey facts with an active patient_id, five engine-kind
+#   stubs commented out. No type is fact-role, so
+#   the proposal has no active fact edge outside the journeys: every care fact
+#   below comes from engine__decision and its bindings, and is wired here.
+# - keys: the seven types that mint a presentation_id (patient, consultant,
+#   ward, theatre, diagnostic, procedure, medication) elect it, so a patient
+#   reads PAT_0000001 and a ward WARD_002. The three clinic books mint none and
+#   elect record_index. Every fact reaches a dim through `fk`; fact ids
+#   (event_id, booking_id) are the engine's record_id.
+# - dim_patient (records__patient 15,313 rows) stays Type 2: status (45,883
+#   history rows, 3.0x), hai_status (19,694, 1.3x), admission_count (18,150,
+#   1.2x), surgical_referred and cancer_referred (1.1x, 1.2x) are attributes a
+#   query asks "as of when". The routing pre-rolls (admission_disposition,
+#   diagnostic_required, suspicious_finding, ...) are the simulation's dice,
+#   not trust records: left off.
+# - Catalogue dims (consultant 30, ward 10, theatre 5, diagnostic 12,
+#   procedure 30, medication 10) are Type 1: their only tracked column is
+#   `name`, written once (1.0x). consultant.capacity__allocated (25,661 rows,
+#   855.4x) is a timeline: fact_consultant_caseload, not a dim column.
+#   capacity__queue references engine__queue (6 rows of queue settings; no
+#   patient ever waited: membership__engine__queue__waiters 0 rows): not shipped.
+# - The three clinic books (outpatient_clinic, cancer_clinic, operating_list,
+#   5 rows each) are Type 1 dims of their specialty. Their tracked
+#   booking__next_opening (1,072.8x, 468.4x, 372.6x) is the diary's booking
+#   cursor, a timeline of engine state: left out of the dims and not shipped.
+#   Their free_list and supply_modulations collections are all 0 rows.
+# - Care facts: one records-grain table per clinical process over
+#   engine__decision (118,764 rows, 30 decision types; waiting_list_deterioration
+#   fires in three lifecycles), each a list `filter` on
+#   prop__decision_type. Columns: event_id, patient_id (any-kind `subject`),
+#   episode_number (the lifecycle's run: patient_id + episode_number is one
+#   attendance, spell or referral), milestone, occurred_at, occurred_date_key.
+#   prop__context is dropped: on every row it holds only {"stage": ...}, the
+#   lifecycle state the journey facts already carry.
+# - Catalogue bridges: engine__decision.bindings (23,974 rows), one membership
+#   table per elem__role_name, keyed (event_id, join_index); event_id joins the
+#   care fact of the same decision.
+# - Bookings: engine__booking (9,554) is fact_booking. Its any-kind `supply`
+#   becomes one fk per book type, so each row fills exactly one of the three.
+#   status is the value at the horizon (history: 16,574 rows, 1.7x).
+#   attended_at is slice_only (refused here); rebooked_from is NULL on every
+#   row: neither ships. opening_at has no date key: 897 bookings still
+#   confirmed at the horizon open after it, up to 2028-10-17.
+# - date_dimension: 2023-01-01 .. 2025-12-31. runtime.start_datetime is
+#   2023-01-01T00:00:00+00:00 and the horizon (slice_at 94,608,000,000,000,000
+#   ns) is 1,095 days later, 2025-12-31T00:00, so dim_date holds 1,096 dates
+#   (2024 is a leap year).
+# - Not shipped: engine__pairing and engine__waiter (0 rows each), engine__queue
+#   (above), patient.roles__bound (38,170) and roles__output (1,482): their
+#   rows repeat the decision bindings, the consultant holds (12,865) and the
+#   bookings (9,554) that fact_* tables above already carry.
 #
-# SCD-2   dim_patient (re-curated from Type-1 for the NHS performance-pack
-#         teaching track — the complex-queries flagship needs real as-of-join
-#         material and the classic SCD-2 traps on the patient dim). Versions
-#         window on the KIND's history, not the projected columns: 56,075
-#         version rows over 14,999 patients in this emit (verified: distinct
-#         change instants across all of actor's tracked properties). `status`
-#         is the ONE tracked property projected, so a large share of adjacent
-#         versions are identical in every visible column — hai_status, FFT
-#         bookkeeping, and the event-mirror flips drive windows this
-#         projection does not show. Counting rows is not counting patients;
-#         counting versions is not counting status changes; a patient
-#         attribute at event time is the [valid_from, valid_to) as-of join,
-#         never the current (valid_to IS NULL) version. All deliberate, all
-#         documented as traps in the README overlay. fact_patient_status
-#         remains the clean status timeline at its own grain; the dim's
-#         status column is the warehouse-realistic denormalization of it.
-#   ELECTED dim_patient windows at TIMESTAMP grain: clinical state moves
-#           within a day — 12,693 patient-days carry more than one version
-#           (up to 3), so date-grain windows would force a wider key and
-#           zero-length versions here. The instants need no such repair.
-#   KEYED   dim_patient on [patient_id, valid_from]: zero same-microsecond
-#           collisions across the kind's combined change instants, so the
-#           two-column key is unique over the full export AND at every
-#           windowed horizon (verified: a bounded --from/--to render passes
-#           the WindowKeyDuplicate guard with zero duplicate keys). At DAY
-#           grain the same pair is NOT unique — that is the overlay's
-#           same-day trap, by design, not a key defect. Contrast
-#           saas-billing's dims, whose date-grain windows need status in
-#           the key.
+# Names: complex_queries' vendored nhs warehouse (format 12, 31 tables)
+# ----------------------------------------------------------------------
+# Rule (saas-billing's decision 6): a name is kept when the table's grain and
+# meaning hold on this emit; a name that no longer fits is renamed, and its
+# replacements are listed. Count = this config's rows on 5f64ab82.
 #
-# Not every omission below is an author choice. `temporal_class: slice_only`
-# columns cannot be projected in any mode — that is why booking.attended_at
-# and journey_instance.state_entry_time / complete appear nowhere here (the
-# export's `notice:` lines are the authoritative list). consultant.queue is
-# an ordinary tracked reference into the excluded queue kind; it is simply
-# not projected by dim_consultant's column list.
+# | old name                        | verdict | count  | reason |
+# |---------------------------------|---------|--------|--------|
+# | dim_patient                     | kept    | 54,741 | one row per patient version (54,741 versions of 15,313 patients) |
+# | dim_consultant                  | kept    | 30     | one row per consultant |
+# | dim_ward                        | kept    | 10     | one row per ward |
+# | dim_theatre                     | kept    | 5      | one row per theatre |
+# | dim_diagnostic_test             | kept    | 12     | one row per catalogue test (type `diagnostic`) |
+# | dim_procedure                   | kept    | 30     | one row per OPCS-4 procedure |
+# | dim_medication                  | kept    | 10     | one row per formulary medication |
+# | dim_appointment_book            | renamed | 15     | one dim over three books cannot hold three types: dim_outpatient_clinic (5), dim_cancer_clinic (5), dim_operating_list (5) |
+# | dim_date                        | kept    | 1,096  | generated calendar over the emit's span |
+# | fact_patient_intake             | kept    | 17,308 | intake decisions |
+# | fact_emergency_care             | kept    | 34,184 | ed_arrival, triage, ed_assessment, ed_diagnosis (8,546 each) |
+# | fact_admitted_care              | kept    | 16,562 | the eight inpatient_spell decision types |
+# | fact_outpatient                 | kept    | 10,530 | referral_created, appointment_attended, appointment_dna |
+# | fact_diagnostics                | kept    | 15,781 | diagnostic_ordered, diagnostic_performed, diagnostic_result_communicated |
+# | fact_cancer_pathway             | kept    | 8,251  | cancer_referral, cancer_first_seen, cancer_diagnosis_confirmed, cancer_treatment_decision |
+# | fact_surgical_pathway           | kept    | 10,026 | pre_op_assessment, surgeon_assigned, surgery_performed, recovery_started |
+# | fact_post_discharge             | kept    | 2,729  | post_discharge_check decisions |
+# | fact_fft                        | kept    | 2,315  | fft_invited decisions |
+# | fact_fft_response               | kept    | 2,192  | patient.fft_outcome changes to a score or no_response |
+# | fact_waiting_list_deterioration | kept    | 1,078  | the decision type in three lifecycles; `pathway` names which |
+# | fact_ward_stay                  | kept    | 2,837  | spell_ward bindings: one ward per admitted spell |
+# | fact_medication_administration  | kept    | 5,790  | admitted_meds bindings, up to several per decision |
+# | fact_diagnostic_test            | kept    | 10,523 | dx_test bindings on order (5,264) and test (5,259) |
+# | fact_procedure                  | kept    | 3,342  | surgery_procedure bindings on pre-op (1,860) and operation (1,482) |
+# | fact_theatre_session            | kept    | 1,482  | surgery_theatre bindings |
+# | fact_booking                    | kept    | 9,554  | one row per booking; book_id becomes three fks, one per book type |
+# | fact_consultant_allocation      | kept    | 12,865 | consultant.capacity__holders: one row per hold |
+# | fact_consultant_caseload        | kept    | 25,661 | consultant.capacity__allocated intervals |
+# | fact_hai_status                 | kept    | 19,694 | patient.hai_status intervals |
+# | fact_patient_status             | kept    | 45,883 | patient.status intervals |
+# | fact_pathway_state              | renamed | 307,855 | history_interval reads one property, so one table per lifecycle: the nine fact_<lifecycle>_state below |
 #
-# Generator parameters are DROPPED, on purpose, and this is the note that keeps
-# them from being added back as "attributes we already have":
-#   dim_consultant.quality_rating   a per-clinician score, 20 distinct values
-#                                   over 30 named consultants. A simulator input;
-#                                   attaching one to a named individual would be
-#                                   a governance problem in a real trust.
-#   ...min_lead, ...window          empty on all 15 books.
-#   ...horizon, ...booking_discipline
-#                                   one distinct value across all 15 — a global
-#                                   engine setting materialized per row, carrying
-#                                   no analytic information.
-#   ...slot_interval                3 values, but raw sim-time ns (~17h, ~58h).
-#                                   An engine tick scale, not a clinic slot.
-# What survives on the book is book_type + main_specialty, which is the honest
-# extent of its real catalogue content.
+# Kept 29, renamed 2, dropped 0.
 #
-# capacity is KEPT. It is a real job-plan attribute and the denominator
-# fact_consultant_allocation needs to express utilisation — the analysis that
-# fact exists for.
+# fact_pathway_state's nine replacements (rows; rows with a state): their
+# UNION ALL is the old table, and `pathway` (state__<lifecycle>) says which
+# lifecycle each row is. Each patient's first interval has state NULL, from
+# arrival until that lifecycle first starts (dimensional.md § History point vs
+# interval): a query over a lifecycle's states reads WHERE state IS NOT NULL.
+#   fact_patient_intake_state           34,616 / 34,616
+#   fact_ed_attendance_state            58,043 / 42,730
+#   fact_inpatient_spell_state          31,179 / 15,866
+#   fact_outpatient_pathway_state       40,316 / 25,003
+#   fact_diagnostic_request_state       42,250 / 26,937
+#   fact_cancer_pathway_state           32,597 / 17,284
+#   fact_surgical_pathway_state         25,296 /  9,983
+#   fact_post_discharge_followup_state  23,634 /  8,321
+#   fact_fft_survey_state               19,924 /  4,611
 #
-# KEYS (realism QA): the `keys:` block elects, per population, which identity
-# surface presents as each table's id:
-#   actor -> presentation_id. The registry mints PAT_-prefixed hospital numbers
-#            (counter, width 7, single sub-type — union-safe), and the hospital
-#            number IS how a trust identifies a patient. dim_patient keys on it
-#            and every patient FK — reference, membership, and the zero-hop
-#            self edges on the patient-timeline facts — renders it. The
-#            engine's 64-hex actor record_id appears nowhere.
-#   resource / entity / diary -> record_index. Compact BIGINT surrogate keys,
-#            each dim keeping its NATURAL domain code (consultant_code C0001,
-#            ward_code W001, opcs4_code, ...) as an attribute beside the
-#            surrogate — the classic warehouse pair. The registry's CON_/WARD_/
-#            DIAG_-prefixed presentation counters are dropped as a third
-#            spelling of the same identity carrying no domain information.
-#   tick_decision / journey_instance / booking are NOT elected: events and
-#            episodes join fact-to-fact on their verbatim record ids (digit
-#            strings), which every grain that carries them can project.
-#   The consultant facts (allocation, caseload) and patient-timeline facts
-#   (status, hai, fft) render their subject through a zero-hop `fk:` self edge
-#   to the subject's own dim, so both sides of those joins carry the elected
-#   surface.
-#
-# HYGIENE (realism QA): the raw `*_ns` sim-epoch twin columns are gone — every
-# instant renders once, as a wallclock TIMESTAMP. The interval facts key on
-# their rendered TIMESTAMPs instead: measured zero same-microsecond collisions
-# within any keyed series (episode state, patient status, hai, fft, caseload,
-# allocation), so the ns->µs truncation costs no key uniqueness. Interval joins
-# against the state facts use the TIMESTAMP columns directly.
-#
-# DESCRIPTIONS (desc-override round): per-column `description:` overrides
-# replace the engine-voiced inherited prose (identity minting, sim-time
-# lifecycle, decision/membership mechanics) with learner-voice descriptions,
-# and give every FK and derived measure a description of its own. Table-level
-# blurbs are overridden the same way — every table below declares its own
-# `description:`, so no engine narration remains in the generated README or
-# manifest (the table-blurb leak an earlier revision of this header flagged
-# is closed; verified against the generated companions).
-#
-# Timestamps: no `rebase:` block, so the effective anchor is the sidecar's own
-# `runtime` (2023-01-01T00:00 UTC). `derived: {timestamp: ...}` columns render
-# wallclock TIMESTAMP through it.
-#   ELECTED  dim_patient.birth_date is a plain VARCHAR property, not a
-#            derived timestamp — the producer mints it upstream as a date
-#            string, never involving sim_time or the anchor. Verified all
-#            14,999 values match `%Y-%m-%d` with no exceptions
-#            (1922-03-28..2007-04-20), so it is declared via `date_parse`
-#            and reinterpreted as a real DATE rather than passed through as
-#            text.
-#
-# CALENDAR: dim_date spans 2023-01-01 .. 2028-12-31. The tape covers the three
-# calendar years 2023-2025 (UTC); the three years past it exist for
-# fact_booking.opening_date_key — 877 of the 9,322 bookings (all `confirmed`)
-# book an appointment slot opening after tape's end, the latest on
-# 2028-07-25, and a key outside dim_date is a refusal (DateRefOutOfRange), not
-# a NULL. Every instant in the star carries a date key beside it, named for
-# its stem (occurred_at -> occurred_date_key, entered_at -> entered_date_key),
-# NULL exactly where the instant is (an interval still open at tape's end), so
-# per-day / per-month / weekday counts read off the calendar by key.
-# dim_patient's SCD-2 window carries its own pair (valid_from_date_key /
-# valid_to_date_key); the other dims are Type-1 with no version window.
-# birth_date is NOT keyed: it is decades before the range — compare it as a
-# DATE.
+# What each fact teaches the performance-pack track
+# -------------------------------------------------
+#   fact_emergency_care, fact_ed_attendance_state: the A&E 4-hour standard
+#     (arrival to discharged_home or admitted, per patient_id + episode_number)
+#   fact_admitted_care, fact_inpatient_spell_state, fact_ward_stay, dim_ward:
+#     length of stay, bed occupancy, delayed transfers of care, ICU escalation
+#   fact_outpatient, fact_booking, dim_outpatient_clinic: referral-to-appointment
+#     waits and DNA rates
+#   fact_diagnostics, fact_diagnostic_test, dim_diagnostic_test: the DM01
+#     six-week diagnostic wait, by modality
+#   fact_cancer_pathway, fact_cancer_pathway_state, dim_cancer_clinic: the
+#     two-week-wait and 62-day cancer standards
+#   fact_surgical_pathway, fact_procedure, fact_theatre_session,
+#     dim_operating_list: referral-to-treatment for surgery, theatre use, tariff
+#   fact_consultant_allocation, fact_consultant_caseload: consultant
+#     utilisation against case_capacity
+#   fact_post_discharge, fact_post_discharge_followup_state: emergency
+#     readmissions
+#   fact_fft, fact_fft_response: Friends and Family Test response and
+#     recommend rates
+#   fact_waiting_list_deterioration, fact_hai_status, fact_patient_status:
+#     harm while waiting, infection control, the patient's care-status trail
+#   fact_patient_intake, fact_patient_intake_state: arrivals by route
 
 mode: dimensional
 
-readme_overlay: README-overlay.md
+keys:
+  patient: presentation_id
+  consultant: presentation_id
+  ward: presentation_id
+  theatre: presentation_id
+  diagnostic: presentation_id
+  procedure: presentation_id
+  medication: presentation_id
+  outpatient_clinic: record_index
+  cancer_clinic: record_index
+  operating_list: record_index
 
 date_dimension:
   from: "2023-01-01"
-  to: "2028-12-31"
+  to: "2025-12-31"
 
-keys:
-  actor: presentation_id
-  resource: record_index
-  entity: record_index
-  diary: record_index
+readme_overlay: README-overlay.md
 
 dimensional:
-  exclude:
-    kinds: [queue]
-
   tables:
-    # --- dim: patient — the star's one SCD-2 dimension (see the SCD-2
-    #     header note): identity, demographics, constant clinical
-    #     attributes, plus `status` as the as-of surface; the clean state
-    #     timelines still export at their own grain (the STATE note) ---
+    # ---- dimensions -------------------------------------------------------
     - name: dim_patient
       role: dim
       scd: type2
-      source:
-        grain: records
-        kind: actor
-        filter: {prop__actor_type: default}
+      description: "One row per version of a patient: a new version opens whenever status, admission_count, hai_status or a referral flag changes."
+      source: {grain: records, kind: patient}
       key: [patient_id, valid_from]
-      description: "One row per patient version: identity, demographics, the
-        constant clinical attributes the atlas names, and the care status the
-        patient held while this version was current. Versions follow the
-        upstream record, not visible attribute change — adjacent versions can
-        be identical in every column but the validity window."
       columns:
-        # the elected surface: the PAT_-prefixed hospital number (KEYS note)
-        - {name: patient_id, from: presentation_id,
-           description: "Hospital number identifying the patient (PAT-prefixed)."}
+        - {name: patient_id, from: presentation_id}
         - {name: full_name, from: prop__full_name}
-        - name: birth_date
-          derived: {date_parse: {from: prop__birth_date, format: "%Y-%m-%d"}}
+        - {name: birth_date, from: prop__birth_date}
+        - {name: age, from: prop__age}
         - {name: gender_code, from: prop__gender_code}
         - {name: ethnic_category, from: prop__ethnic_category}
         - {name: imd_decile, from: prop__imd_decile}
         - {name: gp_practice_code, from: prop__gp_practice_code}
         - {name: primary_condition, from: prop__primary_condition}
-        - {name: comorbidity_count, from: prop__comorbidity_count,
-           description: "Count of significant comorbid conditions, banded 0 to
-             4-plus; a heavier burden raises clinical priority and readmission
-             risk."}
+        - {name: comorbidity_count, from: prop__comorbidity_count}
         - {name: frailty_band, from: prop__frailty_band}
-        # the one tracked property projected: the as-of surface of the
-        # fact_patient_status timeline (the SCD-2 header note)
-        - {name: status, from: prop__status,
-           description: "Care status the patient held while this version was
-             current (active, in_ed, admitted, ... recovered, deceased) — the
-             as-of surface of the fact_patient_status timeline. Read it
-             through the [valid_from, valid_to) window, never off the current
-             version."}
-        - {name: valid_from, derived: {scd_window: valid_from},
-           description: "When this version of the patient row took effect."}
-        - {name: valid_from_date_key, date_ref: {scd_window: valid_from},
-           description: "dim_date.date_key of the day this version took
-             effect."}
-        - {name: valid_to, derived: {scd_window: valid_to},
-           description: "When this version was superseded; NULL on the
-             patient's current version."}
-        - {name: valid_to_date_key, date_ref: {scd_window: valid_to},
-           description: "dim_date.date_key of the day this version was
-             superseded; NULL on the patient's current version."}
+        - {name: pathway_type, from: prop__pathway_type}
+        - {name: status, from: prop__status}
+        - {name: admission_count, from: prop__admission_count}
+        - {name: hai_status, from: prop__hai_status}
+        - {name: surgical_referred, from: prop__surgical_referred}
+        - {name: cancer_referred, from: prop__cancer_referred}
+        - {name: valid_from, derived: {scd_window: valid_from}}
+        - {name: valid_to, derived: {scd_window: valid_to}}
+        - {name: valid_from_date_key, date_ref: {scd_window: valid_from}}
 
-    # --- dim: consultant — Type-1 (allocated = state -> fact_consultant_caseload;
-    #     queue = engine scheduler reference, not projected) ---
     - name: dim_consultant
       role: dim
       scd: type1
-      source:
-        grain: records
-        kind: resource
-        filter: {prop__resource_type: consultant}
+      source: {grain: records, kind: consultant}
       key: [consultant_id]
-      description: "One row per consultant: identity, specialty, and
-        job-plan capacity."
       columns:
-        - {name: consultant_id, from: record_index,
-           description: "Surrogate key for this consultant."}
+        - {name: consultant_id, from: presentation_id}
         - {name: consultant_code, from: prop__entity_code}
-        - {name: main_specialty, from: prop__main_specialty,
-           description: "NHS main specialty code this consultant works under."}
+        - {name: main_specialty, from: prop__main_specialty}
         - {name: grade, from: prop__grade}
-        # capacity is the denominator fact_consultant_allocation needs for
-        # utilisation/caseload — kept. quality_rating is DROPPED: see the
-        # generator-parameter note in the header.
-        - {name: capacity, from: prop__capacity,
-           description: "Maximum number of patients this consultant can carry
-             at once — the utilisation denominator for
-             fact_consultant_allocation."}
+        - {name: quality_rating, from: prop__quality_rating}
+        - name: case_capacity
+          from: prop__capacity__units
+          description: "How many patients this consultant can carry at once (A&E attendances, inpatient spells and operations together)."
 
-    # --- dims: the entity catalogue split per sub-type (sidecar sub_type_columns) ---
     - name: dim_ward
       role: dim
       scd: type1
-      source:
-        grain: records
-        kind: entity
-        filter: {prop__entity_type: ward}
+      source: {grain: records, kind: ward}
       key: [ward_id]
-      description: "One row per hospital ward."
       columns:
-        - {name: ward_id, from: record_index,
-           description: "Surrogate key for this ward."}
-        - {name: ward_code, from: prop__entity_code,
-           description: "NHS ward code from the trust's estate catalogue."}
-        - {name: name, from: prop__name, description: "Ward name."}
+        - {name: ward_id, from: presentation_id}
+        - {name: ward_code, from: prop__entity_code}
+        - {name: name, from: prop__name}
         - {name: main_specialty, from: prop__main_specialty}
         - {name: ward_type, from: prop__ward_type}
         - {name: total_beds, from: prop__total_beds}
@@ -372,37 +233,25 @@ dimensional:
     - name: dim_theatre
       role: dim
       scd: type1
-      source:
-        grain: records
-        kind: entity
-        filter: {prop__entity_type: theatre}
+      source: {grain: records, kind: theatre}
       key: [theatre_id]
-      description: "One row per operating theatre."
       columns:
-        - {name: theatre_id, from: record_index,
-           description: "Surrogate key for this operating theatre."}
-        - {name: theatre_code, from: prop__entity_code,
-           description: "Theatre code from the trust's estate catalogue."}
-        - {name: name, from: prop__name, description: "Theatre name."}
+        - {name: theatre_id, from: presentation_id}
+        - {name: theatre_code, from: prop__entity_code}
+        - {name: name, from: prop__name}
+        - {name: main_specialty, from: prop__main_specialty}
         - {name: theatre_specialty, from: prop__theatre_specialty}
         - {name: sessions_per_day, from: prop__sessions_per_day}
 
     - name: dim_diagnostic_test
       role: dim
       scd: type1
-      source:
-        grain: records
-        kind: entity
-        filter: {prop__entity_type: diagnostic}
-      key: [test_id]
-      description: "One row per diagnostic test type in the trust's
-        diagnostics catalogue."
+      source: {grain: records, kind: diagnostic}
+      key: [diagnostic_test_id]
       columns:
-        - {name: test_id, from: record_index,
-           description: "Surrogate key for this diagnostic test type."}
-        - {name: test_code, from: prop__entity_code,
-           description: "Test code from the trust's diagnostics catalogue."}
-        - {name: name, from: prop__name, description: "Test name."}
+        - {name: diagnostic_test_id, from: presentation_id}
+        - {name: test_code, from: prop__entity_code}
+        - {name: name, from: prop__name}
         - {name: main_specialty, from: prop__main_specialty}
         - {name: test_type, from: prop__test_type}
         - {name: turnaround_days, from: prop__turnaround_days}
@@ -411,18 +260,12 @@ dimensional:
     - name: dim_procedure
       role: dim
       scd: type1
-      source:
-        grain: records
-        kind: entity
-        filter: {prop__entity_type: procedure}
+      source: {grain: records, kind: procedure}
       key: [procedure_id]
-      description: "One row per surgical procedure in the OPCS-4 catalogue."
       columns:
-        - {name: procedure_id, from: record_index,
-           description: "Surrogate key for this surgical procedure."}
-        - {name: opcs4_code, from: prop__entity_code,
-           description: "OPCS-4 code identifying this procedure."}
-        - {name: name, from: prop__name, description: "Procedure name."}
+        - {name: procedure_id, from: presentation_id}
+        - {name: opcs4_code, from: prop__entity_code}
+        - {name: name, from: prop__name}
         - {name: main_specialty, from: prop__main_specialty}
         - {name: specialty_group, from: prop__specialty_group}
         - {name: hrg_code, from: prop__hrg_code}
@@ -432,780 +275,578 @@ dimensional:
     - name: dim_medication
       role: dim
       scd: type1
-      source:
-        grain: records
-        kind: entity
-        filter: {prop__entity_type: medication}
+      source: {grain: records, kind: medication}
       key: [medication_id]
-      description: "One row per medication in the trust's formulary."
       columns:
-        - {name: medication_id, from: record_index,
-           description: "Surrogate key for this medication."}
-        - {name: medication_code, from: prop__entity_code,
-           description: "Medication code from the trust's formulary."}
-        - {name: name, from: prop__name, description: "Medication name."}
+        - {name: medication_id, from: presentation_id}
+        - {name: medication_code, from: prop__entity_code}
+        - {name: name, from: prop__name}
         - {name: main_specialty, from: prop__main_specialty}
         - {name: specialty_group, from: prop__specialty_group}
         - {name: drug_class, from: prop__drug_class}
 
-    # --- dim: appointment book — Type-1, CONFORMED across the three diary
-    #     sub-types (identical schemas; fact_booking's reference is polymorphic) ---
-    - name: dim_appointment_book
+    - name: dim_outpatient_clinic
       role: dim
       scd: type1
+      description: "One row per specialty outpatient clinic book (the diary routine referrals are booked into)."
+      source: {grain: records, kind: outpatient_clinic}
+      key: [outpatient_clinic_id]
+      columns:
+        - {name: outpatient_clinic_id, from: record_index}
+        - {name: main_specialty, from: prop__main_specialty}
+
+    - name: dim_cancer_clinic
+      role: dim
+      scd: type1
+      description: "One row per specialty two-week-wait cancer clinic book."
+      source: {grain: records, kind: cancer_clinic}
+      key: [cancer_clinic_id]
+      columns:
+        - {name: cancer_clinic_id, from: record_index}
+        - {name: main_specialty, from: prop__main_specialty}
+
+    - name: dim_operating_list
+      role: dim
+      scd: type1
+      description: "One row per specialty elective operating-list book."
+      source: {grain: records, kind: operating_list}
+      key: [operating_list_id]
+      columns:
+        - {name: operating_list_id, from: record_index}
+        - {name: main_specialty, from: prop__main_specialty}
+
+    # ---- clinical milestone facts: engine__decision, one filter per process ----
+    - name: fact_patient_intake
+      role: fact
+      description: "Front-door routing: one row per intake decision."
       source:
         grain: records
-        kind: diary
-      key: [book_id]
-      description: "One row per appointment book: its type and specialty,
-        conformed across outpatient, cancer two-week-wait, and elective
-        operating lists."
+        kind: engine__decision
+        filter: {prop__decision_type: intake}
+      key: [event_id]
       columns:
-        # Every scheduler setting the diary carries is DROPPED — see the
-        # generator-parameter note in the header. What is left is the book's
-        # real catalogue identity, and it is the whole of it.
-        - {name: book_id, from: record_index,
-           description: "Surrogate key for this appointment book."}
-        - {name: book_type, from: prop__diary_type,
-           description: "Which kind of appointment book this is: outpatient
-             clinic, two-week-wait cancer clinic, or elective operating
-             list."}
-        - {name: main_specialty, from: prop__main_specialty,
-           description: "Specialty this appointment book serves."}
+        - {name: event_id, from: record_id}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - {name: episode_number, from: prop__run}
+        - {name: milestone, from: prop__decision_type}
+        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
+        - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
-    # --- fact: booking (records grain) — one row per appointment booking ---
-    - name: fact_booking
+    - name: fact_emergency_care
       role: fact
+      description: "A&E milestones: one row per arrival, triage, assessment or diagnosis decision."
       source:
         grain: records
-        kind: booking
-      key: [booking_id]
-      description: "One row per appointment booking against a diary slot."
+        kind: engine__decision
+        filter: {prop__decision_type: [ed_arrival, triage, ed_assessment, ed_diagnosis]}
+      key: [event_id]
       columns:
-        - {name: booking_id, from: record_id,
-           description: "Surrogate key for this booking."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The patient the appointment was booked for
-             (dim_patient)."}
-        - {name: book_id, fk: {to: dim_appointment_book, via: reference},
-           description: "The appointment book the slot was drawn from
-             (dim_appointment_book)."}
-        # Event time as an anchored wallclock TIMESTAMP. Patient-state-as-of-
-        # booking is an interval join against the state facts, e.g.:
-        #   JOIN fact_patient_status s ON s.patient_id = f.patient_id
-        #                    AND f.requested_at >= s.entered_at
-        #                    AND (s.exited_at IS NULL OR f.requested_at < s.exited_at)
-        - {name: requested_at, derived: {timestamp: {source: prop__requested_at}},
-           description: "When the booking was requested."}
-        - {name: requested_date_key, date_ref: {source: prop__requested_at},
-           description: "dim_date.date_key of the day the booking was
-             requested."}
-        - {name: opening_at, derived: {timestamp: {source: prop__opening_at}},
-           description: "When the booked appointment slot opens."}
-        - {name: opening_date_key, date_ref: {source: prop__opening_at},
-           description: "dim_date.date_key of the day the booked appointment
-             slot opens."}
-        - {name: status, from: prop__status}
+        - {name: event_id, from: record_id}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - {name: episode_number, from: prop__run}
+        - {name: milestone, from: prop__decision_type}
+        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
+        - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
-    # --- fact: pathway state (history_interval grain) — one row per
-    #     state-occupancy interval of a care episode. THE time-in-state fact:
-    #     ED 4-hour breaches, 2WW waits, time-to-theatre, LoS by state. ---
-    - name: fact_pathway_state
+    - name: fact_admitted_care
       role: fact
+      description: "Inpatient spell milestones: one row per admitted-care decision."
       source:
-        grain: history_interval
-        kind: journey_instance
-        property: current_state
-      key: [episode_id, entered_at]
-      description: "One row per state-occupancy interval of a care episode —
-        the time-in-state fact for ED 4-hour breaches, 2WW waits, and LoS by
-        state."
+        grain: records
+        kind: engine__decision
+        filter: {prop__decision_type: [admission, ward_assignment, specialty_care_start, medication_administered, safety_incident, icu_care, medically_fit, dtoc_assessment]}
+      key: [event_id]
       columns:
-        - {name: episode_id, from: record_id,
-           description: "Surrogate key for the care episode; joins the event
-             facts' episode_id."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The patient this episode belongs to (dim_patient)."}
-        # the episode's pathway is a type-1 property of the episode itself — a
-        # zero-hop self-lookup enriches the history grain with it. Renamed
-        # from the engine's journey_type to the domain's pathway_type,
-        # matching source.yaml.
-        - {name: pathway_type, lookup: {property: journey_type},
-           description: "Which care pathway this episode runs: A&E attendance,
-             inpatient spell, outpatient referral, diagnostics, cancer,
-             surgical, post-discharge follow-up, or FFT survey."}
-        - {name: state, from: value,
-           description: "State the episode occupied during this interval."}
-        - {name: entered_at, derived: {timestamp: {source: sim_time}},
-           description: "When the patient entered this state."}
-        - {name: entered_date_key, date_ref: {source: sim_time},
-           description: "dim_date.date_key of the day the patient entered this
-             state."}
-        # lead_sim_time = LEAD(sim_time): NULL on the episode's last (open) state.
-        - {name: exited_at, derived: {timestamp: {source: lead_sim_time}},
-           description: "When the patient left this state; NULL while the
-             episode is still in it at the end of the extract."}
-        - {name: exited_date_key, date_ref: {source: lead_sim_time},
-           description: "dim_date.date_key of the day the patient left this
-             state; NULL while the episode is still in it at the end of the
-             extract."}
+        - {name: event_id, from: record_id}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - {name: episode_number, from: prop__run}
+        - {name: milestone, from: prop__decision_type}
+        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
+        - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
-    # --- fact: consultant allocation (membership grain) — one row per interval
-    #     a patient held a consultant slot; utilisation and caseload. ---
-    - name: fact_consultant_allocation
+    - name: fact_outpatient
       role: fact
+      description: "Outpatient milestones: one row per referral, attendance or DNA decision."
+      source:
+        grain: records
+        kind: engine__decision
+        filter: {prop__decision_type: [referral_created, appointment_attended, appointment_dna]}
+      key: [event_id]
+      columns:
+        - {name: event_id, from: record_id}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - {name: episode_number, from: prop__run}
+        - {name: milestone, from: prop__decision_type}
+        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
+        - {name: occurred_date_key, date_ref: {source: created_sim_time}}
+
+    - name: fact_diagnostics
+      role: fact
+      description: "Diagnostic-request milestones: one row per order, test or result decision."
+      source:
+        grain: records
+        kind: engine__decision
+        filter: {prop__decision_type: [diagnostic_ordered, diagnostic_performed, diagnostic_result_communicated]}
+      key: [event_id]
+      columns:
+        - {name: event_id, from: record_id}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - {name: episode_number, from: prop__run}
+        - {name: milestone, from: prop__decision_type}
+        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
+        - {name: occurred_date_key, date_ref: {source: created_sim_time}}
+
+    - name: fact_cancer_pathway
+      role: fact
+      description: "Suspected-cancer milestones: one row per referral, first-seen, diagnosis or decision-to-treat decision."
+      source:
+        grain: records
+        kind: engine__decision
+        filter: {prop__decision_type: [cancer_referral, cancer_first_seen, cancer_diagnosis_confirmed, cancer_treatment_decision]}
+      key: [event_id]
+      columns:
+        - {name: event_id, from: record_id}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - {name: episode_number, from: prop__run}
+        - {name: milestone, from: prop__decision_type}
+        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
+        - {name: occurred_date_key, date_ref: {source: created_sim_time}}
+
+    - name: fact_surgical_pathway
+      role: fact
+      description: "Elective surgery milestones: one row per pre-op, surgeon, operation or recovery decision."
+      source:
+        grain: records
+        kind: engine__decision
+        filter: {prop__decision_type: [pre_op_assessment, surgeon_assigned, surgery_performed, recovery_started]}
+      key: [event_id]
+      columns:
+        - {name: event_id, from: record_id}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - {name: episode_number, from: prop__run}
+        - {name: milestone, from: prop__decision_type}
+        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
+        - {name: occurred_date_key, date_ref: {source: created_sim_time}}
+
+    - name: fact_post_discharge
+      role: fact
+      description: "Post-discharge follow-up: one row per at-home check decision."
+      source:
+        grain: records
+        kind: engine__decision
+        filter: {prop__decision_type: post_discharge_check}
+      key: [event_id]
+      columns:
+        - {name: event_id, from: record_id}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - {name: episode_number, from: prop__run}
+        - {name: milestone, from: prop__decision_type}
+        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
+        - {name: occurred_date_key, date_ref: {source: created_sim_time}}
+
+    - name: fact_fft
+      role: fact
+      description: "Friends and Family Test invitations: one row per invitation."
+      source:
+        grain: records
+        kind: engine__decision
+        filter: {prop__decision_type: fft_invited}
+      key: [event_id]
+      columns:
+        - {name: event_id, from: record_id}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - {name: episode_number, from: prop__run}
+        - {name: milestone, from: prop__decision_type}
+        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
+        - {name: occurred_date_key, date_ref: {source: created_sim_time}}
+
+    # ---- catalogue bridges: engine__decision.bindings, one table per role ----
+    - name: fact_ward_stay
+      role: fact
+      description: "Ward allocations: one row per ward bound to an admitted spell."
       source:
         grain: membership
-        kind: resource
-        property: holders
-      key: [consultant_id, patient_id, allocated_at]
-      description: "One row per interval a patient held a consultant's
-        caseload slot — utilisation and caseload at that patient's grain."
+        kind: engine__decision
+        property: bindings
+        where: {elem__role_name: spell_ward}
+      key: [event_id, join_index]
       columns:
-        # zero-hop self edge: the binding's owner IS the consultant, rendered
-        # in the dim's elected surrogate key
-        - {name: consultant_id, fk: {to: dim_consultant, via: reference},
-           description: "The consultant the patient was allocated to
-             (dim_consultant)."}
-        - {name: patient_id, fk: {to: dim_patient, via: membership, member_field: actor},
-           description: "The patient under the consultant's care
-             (dim_patient)."}
-        - {name: priority, from: elem__priority,
-           description: "Clinical priority the patient carried for this
-             allocation; a heavier comorbidity burden ranks higher."}
-        - {name: slots_held, from: elem__slots_held,
-           description: "How many of the consultant's slots this patient
-             occupies."}
-        - {name: allocated_at, derived: {timestamp: {source: joined_sim_time}},
-           description: "When the patient was allocated to the consultant."}
-        - {name: allocated_date_key, date_ref: {source: joined_sim_time},
-           description: "dim_date.date_key of the day the patient was allocated
-             to the consultant."}
-        # NULL while the patient still holds the consultant at tape's end.
-        - {name: released_at, derived: {timestamp: {source: left_sim_time}},
-           description: "When the allocation ended; NULL while the patient is
-             still under the consultant's care at the end of the extract."}
-        - {name: released_date_key, date_ref: {source: left_sim_time},
-           description: "dim_date.date_key of the day the allocation ended; NULL
-             while the patient is still under the consultant's care at the end
-             of the extract."}
+        - {name: event_id, correlation: record_id}
+        - {name: join_index, from: join_index}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - name: ward_id
+          fk: {to: dim_ward, via: membership, member_field: bound}
+        - {name: assigned_at, derived: {timestamp: {source: joined_sim_time}}}
+        - {name: assigned_date_key, date_ref: {source: joined_sim_time}}
 
-    # --- fact: consultant caseload (history_interval grain) — one row per
-    #     constant-caseload interval of a consultant. `allocated` is operational
-    #     state (see the DIM->T1 note), so it enters the star at its own grain;
-    #     caseload-as-it-stood at any event is a three-predicate interval join:
-    #       JOIN fact_consultant_caseload c ON c.consultant_id = f.consultant_id
-    #                            AND f.allocated_at >= c.entered_at
-    #                            AND (c.exited_at IS NULL OR f.allocated_at < c.exited_at)
+    - name: fact_medication_administration
+      role: fact
+      description: "Medicines given: one row per medication picked for a spell."
+      source:
+        grain: membership
+        kind: engine__decision
+        property: bindings
+        where: {elem__role_name: admitted_meds}
+      key: [event_id, join_index]
+      columns:
+        - {name: event_id, correlation: record_id}
+        - {name: join_index, from: join_index}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - name: medication_id
+          fk: {to: dim_medication, via: membership, member_field: bound}
+        - {name: administered_at, derived: {timestamp: {source: joined_sim_time}}}
+        - {name: administered_date_key, date_ref: {source: joined_sim_time}}
+
+    - name: fact_diagnostic_test
+      role: fact
+      description: "Tests ordered and performed: one row per catalogue test bound to a diagnostic order or test decision."
+      source:
+        grain: membership
+        kind: engine__decision
+        property: bindings
+        where: {elem__role_name: dx_test}
+      key: [event_id, join_index]
+      columns:
+        - {name: event_id, correlation: record_id}
+        - {name: join_index, from: join_index}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - name: diagnostic_test_id
+          fk: {to: dim_diagnostic_test, via: membership, member_field: bound}
+        - {name: recorded_at, derived: {timestamp: {source: joined_sim_time}}}
+        - {name: recorded_date_key, date_ref: {source: joined_sim_time}}
+
+    - name: fact_procedure
+      role: fact
+      description: "Procedures planned and performed: one row per catalogue procedure bound to a pre-op or operation decision."
+      source:
+        grain: membership
+        kind: engine__decision
+        property: bindings
+        where: {elem__role_name: surgery_procedure}
+      key: [event_id, join_index]
+      columns:
+        - {name: event_id, correlation: record_id}
+        - {name: join_index, from: join_index}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - name: procedure_id
+          fk: {to: dim_procedure, via: membership, member_field: bound}
+        - {name: recorded_at, derived: {timestamp: {source: joined_sim_time}}}
+        - {name: recorded_date_key, date_ref: {source: joined_sim_time}}
+
+    - name: fact_theatre_session
+      role: fact
+      description: "Theatre use: one row per theatre bound to an operation."
+      source:
+        grain: membership
+        kind: engine__decision
+        property: bindings
+        where: {elem__role_name: surgery_theatre}
+      key: [event_id, join_index]
+      columns:
+        - {name: event_id, correlation: record_id}
+        - {name: join_index, from: join_index}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - name: theatre_id
+          fk: {to: dim_theatre, via: membership, member_field: bound}
+        - {name: used_at, derived: {timestamp: {source: joined_sim_time}}}
+        - {name: used_date_key, date_ref: {source: joined_sim_time}}
+
+    - name: fact_waiting_list_deterioration
+      role: fact
+      description: "Deteriorations while waiting: one row per patient whose condition worsened on a cancer, outpatient or surgical waiting list."
+      source:
+        grain: records
+        kind: engine__decision
+        filter: {prop__decision_type: waiting_list_deterioration}
+      key: [event_id]
+      columns:
+        - {name: event_id, from: record_id}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - {name: pathway, from: prop__lifecycle}
+        - {name: episode_number, from: prop__run}
+        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
+        - {name: occurred_date_key, date_ref: {source: created_sim_time}}
+
+    # ---- bookings -----------------------------------------------------------
+    - name: fact_booking
+      role: fact
+      description: "One row per appointment booking against an outpatient clinic, a cancer clinic or an operating list."
+      source: {grain: records, kind: engine__booking}
+      key: [booking_id]
+      columns:
+        - {name: booking_id, from: record_id}
+        - name: patient_id
+          fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
+        - name: outpatient_clinic_id
+          fk: {to: dim_outpatient_clinic, via: reference, path: [{column: prop__supply, kind: outpatient_clinic}]}
+        - name: cancer_clinic_id
+          fk: {to: dim_cancer_clinic, via: reference, path: [{column: prop__supply, kind: cancer_clinic}]}
+        - name: operating_list_id
+          fk: {to: dim_operating_list, via: reference, path: [{column: prop__supply, kind: operating_list}]}
+        - {name: requested_at, derived: {timestamp: {source: prop__requested_at}}}
+        - {name: requested_date_key, date_ref: {source: prop__requested_at}}
+        - name: opening_at
+          derived: {timestamp: {source: prop__opening_at}}
+          description: "The appointment slot assigned. 897 bookings still confirmed at the horizon open after it (up to 2028), so this column has no dim_date key."
+        - name: status
+          from: prop__status
+          description: "The booking's status at the horizon (attended, no_show or still confirmed); the earlier statuses it passed through are not in this table."
+
+    # ---- consultants --------------------------------------------------------
+    - name: fact_consultant_allocation
+      role: fact
+      description: "One row per hold of a consultant by a patient: an A&E attendance, an inpatient spell or an operation."
+      source: {grain: membership, kind: consultant, property: capacity__holders}
+      key: [consultant_id, join_index]
+      columns:
+        - {name: consultant_id, fk: {to: dim_consultant, via: reference}}
+        - {name: join_index, from: join_index}
+        - {name: patient_id, fk: {to: dim_patient, via: membership, member_field: subject}}
+        - name: seized_by
+          from: elem__claim
+          description: "The step that took the consultant: <lifecycle>:<state>:<rule>, so ed_attendance, inpatient_spell and surgical_pathway holds can be told apart."
+        - {name: priority, from: elem__priority}
+        - {name: slots_held, from: elem__slots_held}
+        - {name: allocated_at, derived: {timestamp: {source: joined_sim_time}}}
+        - {name: allocated_date_key, date_ref: {source: joined_sim_time}}
+        - name: released_at
+          derived: {timestamp: {source: left_sim_time}}
+          description: "When the consultant was released; NULL while the hold is still open at the horizon."
+
     - name: fact_consultant_caseload
       role: fact
-      source:
-        grain: history_interval
-        kind: resource
-        property: allocated
+      description: "One row per interval over which a consultant carried a constant number of patients."
+      source: {grain: history_interval, kind: consultant, property: capacity__allocated}
       key: [consultant_id, entered_at]
-      description: "One row per constant-caseload interval of a consultant —
-        caseload as it stood over time."
       columns:
-        # zero-hop self edge (see fact_consultant_allocation)
-        - {name: consultant_id, fk: {to: dim_consultant, via: reference},
-           description: "The consultant whose caseload this interval describes
-             (dim_consultant)."}
-        # history.value arrives VARCHAR: the history_interval grain's `from:
-        # value` does not cast back to the sidecar type (BIGINT here) — cast at
-        # query time.
-        - {name: caseload, from: value,
-           description: "Number of patients the consultant carried throughout
-             this interval (text-encoded — cast to a number at query time)."}
-        - {name: entered_at, derived: {timestamp: {source: sim_time}},
-           description: "When the consultant's caseload changed to this
-             value."}
-        - {name: entered_date_key, date_ref: {source: sim_time},
-           description: "dim_date.date_key of the day the consultant's caseload
-             changed to this value."}
-        # NULL on the consultant's current (open) caseload interval.
-        - {name: exited_at, derived: {timestamp: {source: lead_sim_time}},
-           description: "When the caseload next changed; NULL on the
-             consultant's current interval."}
-        - {name: exited_date_key, date_ref: {source: lead_sim_time},
-           description: "dim_date.date_key of the day the caseload next changed;
-             NULL on the consultant's current interval."}
+        - {name: consultant_id, fk: {to: dim_consultant, via: reference}}
+        - name: caseload
+          from: value
+          description: "Patients held over this interval. Exported as VARCHAR (the history value verbatim): cast it to compare with dim_consultant.case_capacity."
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - {name: entered_date_key, date_ref: {source: sim_time}}
+        - name: exited_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the caseload next changed; NULL on the interval still open at the horizon."
 
-    # ------------------------------------------------------------------
-    # Patient state timelines — the tracked clinical state moved OUT of
-    # dim_patient (the STATE header note). Same judgment as
-    # fact_consultant_caseload: operational state enters the star at its
-    # own grain. patient_id is the zero-hop self edge to dim_patient,
-    # rendered in the elected hospital number like every other patient FK.
-    # ------------------------------------------------------------------
-
-    # --- fact: patient status (history_interval grain) — one row per
-    #     interval of the patient's cross-episode care position (active,
-    #     in_ed, admitted, ... recovered, deceased). Coarser than
-    #     fact_pathway_state and patient-scoped: it spans episodes (a
-    #     patient is `active` between them, `deceased` terminally), which
-    #     no episode-grain table can express. ---
+    # ---- patient timelines --------------------------------------------------
     - name: fact_patient_status
       role: fact
-      source:
-        grain: history_interval
-        kind: actor
-        property: status
+      description: "One row per interval a patient held one care-status label."
+      source: {grain: history_interval, kind: patient, property: status}
       key: [patient_id, entered_at]
-      description: "One row per interval of the patient's cross-episode care
-        position (active, in_ed, admitted, ... recovered, deceased)."
       columns:
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The patient whose care status this interval describes
-             (dim_patient)."}
-        - {name: status, from: value,
-           description: "Care status the patient held during this interval
-             (active, in_ed, admitted, ... recovered, deceased)."}
-        - {name: entered_at, derived: {timestamp: {source: sim_time}},
-           description: "When the patient entered this status."}
-        - {name: entered_date_key, date_ref: {source: sim_time},
-           description: "dim_date.date_key of the day the patient entered this
-             status."}
-        # NULL on the patient's current (open) status interval.
-        - {name: exited_at, derived: {timestamp: {source: lead_sim_time}},
-           description: "When the patient left this status; NULL on their
-             current status at the end of the extract."}
-        - {name: exited_date_key, date_ref: {source: lead_sim_time},
-           description: "dim_date.date_key of the day the patient left this
-             status; NULL on their current status at the end of the extract."}
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - {name: status, from: value}
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - {name: entered_date_key, date_ref: {source: sim_time}}
+        - name: exited_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the status next changed; NULL on the interval still open at the horizon."
 
-    # --- fact: HAI status (history_interval grain) — one row per
-    #     infection-status interval (clear / colonized): the trust's
-    #     hospital-acquired-infection burden over time. This timeline
-    #     exists nowhere else: safety_incident events (651) are not the
-    #     colonization changes (4,296). ---
     - name: fact_hai_status
       role: fact
-      source:
-        grain: history_interval
-        kind: actor
-        property: hai_status
+      description: "One row per interval a patient held one healthcare-associated-infection status (clear or colonized)."
+      source: {grain: history_interval, kind: patient, property: hai_status}
       key: [patient_id, entered_at]
-      description: "One row per infection-status interval (clear /
-        colonized) — the trust's hospital-acquired-infection burden over
-        time."
       columns:
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The patient whose infection status this interval
-             describes (dim_patient)."}
-        - {name: hai_status, from: value,
-           description: "Infection status the patient held during this
-             interval: clear or colonized."}
-        - {name: entered_at, derived: {timestamp: {source: sim_time}},
-           description: "When the patient entered this infection status."}
-        - {name: entered_date_key, date_ref: {source: sim_time},
-           description: "dim_date.date_key of the day the patient entered this
-             infection status."}
-        # NULL on the patient's current (open) infection-status interval.
-        - {name: exited_at, derived: {timestamp: {source: lead_sim_time}},
-           description: "When the patient left this infection status; NULL on
-             their current status at the end of the extract."}
-        - {name: exited_date_key, date_ref: {source: lead_sim_time},
-           description: "dim_date.date_key of the day the patient left this
-             infection status; NULL on their current status at the end of the
-             extract."}
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - {name: hai_status, from: value}
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - {name: entered_date_key, date_ref: {source: sim_time}}
+        - name: exited_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the status next changed; NULL on the interval still open at the horizon."
 
-    # --- fact: FFT response (history_point grain) — one row per recorded
-    #     Friends & Family Test rating. A response is a point event, and
-    #     the `value:` predicate drops the 14,999 `not_given` seed
-    #     intervals, leaving the 2,149 recorded outcomes. The rating lives
-    #     ONLY in this history series: the fft_invited event's context is
-    #     stage-only, so fact_fft has the invite but never the answer. ---
     - name: fact_fft_response
       role: fact
+      description: "One row per Friends and Family Test outcome recorded: a score, or no_response."
       source:
         grain: history_point
-        kind: actor
+        kind: patient
         property: fft_outcome
         value: [very_good, good, neutral, poor, very_poor, no_response]
       key: [patient_id, recorded_at]
-      description: "One row per recorded Friends and Family Test response."
       columns:
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The patient who returned the survey (dim_patient)."}
-        - {name: outcome, from: value,
-           description: "Recorded FFT satisfaction rating: very_good to
-             very_poor, or no_response."}
-        - {name: recorded_at, derived: {timestamp: {source: sim_time}},
-           description: "When the response was recorded."}
-        - {name: recorded_date_key, date_ref: {source: sim_time},
-           description: "dim_date.date_key of the day the response was
-             recorded."}
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - {name: outcome, from: value}
+        - {name: recorded_at, derived: {timestamp: {source: sim_time}}}
+        - {name: recorded_date_key, date_ref: {source: sim_time}}
 
-    # ------------------------------------------------------------------
-    # The clinical event stream: one fact per clinical process, at decision
-    # grain (see the RESTORED / SPLIT header notes). Shared shape: event_id,
-    # episode_id (joins fact_pathway_state.episode_id — the state timeline),
-    # patient_id (the two-hop decision -> journey_instance -> actor
-    # pathfind), milestone where the process has more than one, and the
-    # anchored event time. `context` is projected only where it carries
-    # information milestone does not (verified 1:1 elsewhere).
-    # ------------------------------------------------------------------
-
-    # --- fact: patient intake — front-door triage routing each arrival ---
-    - name: fact_patient_intake
+    # ---- pathway journeys: fact_pathway_state, one table per lifecycle ------
+    - name: fact_patient_intake_state
       role: fact
-      source:
-        grain: records
-        kind: tick_decision
-        filter: {prop__decision_type: intake}
-      key: [event_id]
-      description: "One row per patient routed at the front door to their
-        care pathway — emergency, elective outpatient, cancer, or
-        surgical."
+      description: "The patient_intake journey: one row per state interval of one patient."
+      source: {grain: history_interval, kind: patient, property: state__patient_intake}
+      key: [patient_id, entered_at]
       columns:
-        - {name: event_id, from: record_id,
-           description: "Surrogate key for this intake event."}
-        - {name: episode_id, from: prop__journey_instance,
-           description: "The care episode this event belongs to; joins
-             fact_pathway_state.episode_id."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The patient being routed (dim_patient)."}
-        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}},
-           description: "When the patient was triaged to a pathway at the
-             front door."}
-        - {name: occurred_date_key, date_ref: {source: created_sim_time},
-           description: "dim_date.date_key of the day the patient was triaged to
-             a pathway at the front door."}
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - name: pathway
+          from: property
+          description: "The grain's property, state__patient_intake: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
+        - name: state
+          from: value
+          description: "The patient_intake state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the patient left the state; NULL on the interval still open at the horizon."
 
-    # --- fact: emergency care (ECDS shape, decision grain) — A&E milestones ---
-    - name: fact_emergency_care
+    - name: fact_ed_attendance_state
       role: fact
-      source:
-        grain: records
-        kind: tick_decision
-        filter:
-          prop__decision_type: [ed_arrival, triage, ed_assessment, ed_diagnosis]
-      key: [event_id]
-      description: "One row per A&E milestone — arrival, triage, assessment,
-        or diagnosis — on the path to discharge home or admission."
+      description: "The ed_attendance journey: one row per state interval of one patient."
+      source: {grain: history_interval, kind: patient, property: state__ed_attendance}
+      key: [patient_id, entered_at]
       columns:
-        - {name: event_id, from: record_id,
-           description: "Surrogate key for this A&E event."}
-        - {name: episode_id, from: prop__journey_instance,
-           description: "The A&E attendance this event belongs to; joins
-             fact_pathway_state.episode_id."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The patient attending A&E (dim_patient)."}
-        - {name: milestone, from: prop__decision_type,
-           description: "Which clinical milestone this event records:
-             ed_arrival, triage, ed_assessment, or ed_diagnosis."}
-        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}},
-           description: "When the milestone occurred."}
-        - {name: occurred_date_key, date_ref: {source: created_sim_time},
-           description: "dim_date.date_key of the day the milestone occurred."}
-        # The four-hour-breach metric in its native form: minutes from this
-        # attendance's ed_arrival to this milestone (0 on the arrival row).
-        - name: minutes_from_arrival
-          description: "Minutes since the patient's A&E arrival — the
-            four-hour-standard clock (0 on the arrival row)."
-          derived:
-            elapsed:
-              correlate_on: prop__journey_instance
-              other_where: {prop__decision_type: ed_arrival}
-              start_source: created_sim_time
-              end_source: created_sim_time
-              unit: minutes
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - name: pathway
+          from: property
+          description: "The grain's property, state__ed_attendance: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
+        - name: state
+          from: value
+          description: "The ed_attendance state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the patient left the state; NULL on the interval still open at the horizon."
 
-    # --- fact: outpatient — referral, attendance, DNA ---
-    - name: fact_outpatient
+    - name: fact_inpatient_spell_state
       role: fact
-      source:
-        grain: records
-        kind: tick_decision
-        filter:
-          prop__decision_type: [referral_created, appointment_attended, appointment_dna]
-      key: [event_id]
-      description: "One row per outpatient milestone — referral, attendance,
-        or a missed appointment (DNA) — on an elective clinic referral."
+      description: "The inpatient_spell journey: one row per state interval of one patient."
+      source: {grain: history_interval, kind: patient, property: state__inpatient_spell}
+      key: [patient_id, entered_at]
       columns:
-        - {name: event_id, from: record_id,
-           description: "Surrogate key for this outpatient event."}
-        - {name: episode_id, from: prop__journey_instance,
-           description: "The outpatient referral this event belongs to; joins
-             fact_pathway_state.episode_id."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The referred patient (dim_patient)."}
-        - {name: milestone, from: prop__decision_type,
-           description: "Which clinical milestone this event records:
-             referral_created, appointment_attended, or appointment_dna."}
-        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}},
-           description: "When the milestone occurred."}
-        - {name: occurred_date_key, date_ref: {source: created_sim_time},
-           description: "dim_date.date_key of the day the milestone occurred."}
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - name: pathway
+          from: property
+          description: "The grain's property, state__inpatient_spell: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
+        - name: state
+          from: value
+          description: "The inpatient_spell state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the patient left the state; NULL on the interval still open at the horizon."
 
-    # --- fact: diagnostics (DM01 shape) — order, perform, communicate ---
-    - name: fact_diagnostics
+    - name: fact_outpatient_pathway_state
       role: fact
-      source:
-        grain: records
-        kind: tick_decision
-        filter:
-          prop__decision_type:
-            [diagnostic_ordered, diagnostic_performed, diagnostic_result_communicated]
-      key: [event_id]
-      description: "One row per diagnostic-test milestone — order,
-        performance, or result communication — for a test running
-        alongside an A&E or outpatient episode."
+      description: "The outpatient_pathway journey: one row per state interval of one patient."
+      source: {grain: history_interval, kind: patient, property: state__outpatient_pathway}
+      key: [patient_id, entered_at]
       columns:
-        - {name: event_id, from: record_id,
-           description: "Surrogate key for this diagnostics event."}
-        - {name: episode_id, from: prop__journey_instance,
-           description: "The diagnostic request this event belongs to; joins
-             fact_pathway_state.episode_id."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The patient the test is for (dim_patient)."}
-        - {name: milestone, from: prop__decision_type,
-           description: "Which clinical milestone this event records:
-             diagnostic_ordered, diagnostic_performed, or
-             diagnostic_result_communicated."}
-        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}},
-           description: "When the milestone occurred."}
-        - {name: occurred_date_key, date_ref: {source: created_sim_time},
-           description: "dim_date.date_key of the day the milestone occurred."}
-        # Turnaround: hours from this request's diagnostic_ordered event.
-        - name: hours_from_order
-          description: "Hours since this request's diagnostic_ordered event —
-            the test-turnaround clock (0 on the order row)."
-          derived:
-            elapsed:
-              correlate_on: prop__journey_instance
-              other_where: {prop__decision_type: diagnostic_ordered}
-              start_source: created_sim_time
-              end_source: created_sim_time
-              unit: hours
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - name: pathway
+          from: property
+          description: "The grain's property, state__outpatient_pathway: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
+        - name: state
+          from: value
+          description: "The outpatient_pathway state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the patient left the state; NULL on the interval still open at the horizon."
 
-    # --- fact: admitted patient care (APC shape) — the inpatient spell's
-    #     milestones. `context` is kept HERE only: safety_incident is the one
-    #     milestone whose context adds information (the care stage — ICU vs
-    #     specialty ward — the incident occurred in). ---
-    - name: fact_admitted_care
+    - name: fact_diagnostic_request_state
       role: fact
-      source:
-        grain: records
-        kind: tick_decision
-        filter:
-          prop__decision_type:
-            [admission, ward_assignment, specialty_care_start,
-             medication_administered, medically_fit, dtoc_assessment,
-             safety_incident, icu_care]
-      key: [event_id]
-      description: "One row per inpatient-spell milestone — admission, ward
-        assignment, specialty or ICU care, medical fitness, delayed
-        transfer, or discharge."
+      description: "The diagnostic_request journey: one row per state interval of one patient."
+      source: {grain: history_interval, kind: patient, property: state__diagnostic_request}
+      key: [patient_id, entered_at]
       columns:
-        - {name: event_id, from: record_id,
-           description: "Surrogate key for this inpatient-care event."}
-        - {name: episode_id, from: prop__journey_instance,
-           description: "The inpatient spell this event belongs to; joins
-             fact_pathway_state.episode_id."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The admitted patient (dim_patient)."}
-        - {name: milestone, from: prop__decision_type,
-           description: "Which clinical milestone this event records:
-             admission, ward_assignment, specialty_care_start,
-             medication_administered, medically_fit, dtoc_assessment,
-             safety_incident, or icu_care."}
-        - {name: context, from: prop__context,
-           description: "Extra event detail as JSON text — for
-             safety_incident events, the stage of care the incident occurred
-             in."}
-        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}},
-           description: "When the milestone occurred."}
-        - {name: occurred_date_key, date_ref: {source: created_sim_time},
-           description: "dim_date.date_key of the day the milestone occurred."}
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - name: pathway
+          from: property
+          description: "The grain's property, state__diagnostic_request: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
+        - name: state
+          from: value
+          description: "The diagnostic_request state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the patient left the state; NULL on the interval still open at the horizon."
 
-    # --- fact: cancer pathway (CWT shape) — 2WW / 62-day milestones ---
-    - name: fact_cancer_pathway
+    - name: fact_cancer_pathway_state
       role: fact
-      source:
-        grain: records
-        kind: tick_decision
-        filter:
-          prop__decision_type:
-            [cancer_referral, cancer_first_seen, cancer_diagnosis_confirmed,
-             cancer_treatment_decision]
-      key: [event_id]
-      description: "One row per suspected-cancer pathway milestone —
-        referral, first appointment, diagnosis confirmation, or treatment
-        decision — tracked against the two-week-wait and 62-day standards."
+      description: "The cancer_pathway journey: one row per state interval of one patient."
+      source: {grain: history_interval, kind: patient, property: state__cancer_pathway}
+      key: [patient_id, entered_at]
       columns:
-        - {name: event_id, from: record_id,
-           description: "Surrogate key for this cancer-pathway event."}
-        - {name: episode_id, from: prop__journey_instance,
-           description: "The cancer pathway this event belongs to; joins
-             fact_pathway_state.episode_id."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The referred patient (dim_patient)."}
-        - {name: milestone, from: prop__decision_type,
-           description: "Which clinical milestone this event records:
-             cancer_referral, cancer_first_seen, cancer_diagnosis_confirmed,
-             or cancer_treatment_decision."}
-        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}},
-           description: "When the milestone occurred."}
-        - {name: occurred_date_key, date_ref: {source: created_sim_time},
-           description: "dim_date.date_key of the day the milestone occurred."}
-        # The waiting-time standards in native form: hours from this
-        # pathway's cancer_referral (2WW = 336, 62-day = 1488).
-        - name: hours_from_referral
-          description: "Hours since this pathway's cancer_referral — the
-            cancer waiting-time-standards clock (two-week wait = 336, 62-day
-            target = 1488)."
-          derived:
-            elapsed:
-              correlate_on: prop__journey_instance
-              other_where: {prop__decision_type: cancer_referral}
-              start_source: created_sim_time
-              end_source: created_sim_time
-              unit: hours
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - name: pathway
+          from: property
+          description: "The grain's property, state__cancer_pathway: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
+        - name: state
+          from: value
+          description: "The cancer_pathway state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the patient left the state; NULL on the interval still open at the horizon."
 
-    # --- fact: surgical pathway — pre-op, assignment, surgery, recovery ---
-    - name: fact_surgical_pathway
+    - name: fact_surgical_pathway_state
       role: fact
-      source:
-        grain: records
-        kind: tick_decision
-        filter:
-          prop__decision_type:
-            [surgeon_assigned, pre_op_assessment, surgery_performed,
-             recovery_started]
-      key: [event_id]
-      description: "One row per elective surgical-pathway milestone —
-        surgeon assignment, pre-operative assessment, the operation, or the
-        start of recovery."
+      description: "The surgical_pathway journey: one row per state interval of one patient."
+      source: {grain: history_interval, kind: patient, property: state__surgical_pathway}
+      key: [patient_id, entered_at]
       columns:
-        - {name: event_id, from: record_id,
-           description: "Surrogate key for this surgical-pathway event."}
-        - {name: episode_id, from: prop__journey_instance,
-           description: "The surgical pathway this event belongs to; joins
-             fact_pathway_state.episode_id."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The patient listed for surgery (dim_patient)."}
-        - {name: milestone, from: prop__decision_type,
-           description: "Which clinical milestone this event records:
-             surgeon_assigned, pre_op_assessment, surgery_performed, or
-             recovery_started."}
-        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}},
-           description: "When the milestone occurred."}
-        - {name: occurred_date_key, date_ref: {source: created_sim_time},
-           description: "dim_date.date_key of the day the milestone occurred."}
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - name: pathway
+          from: property
+          description: "The grain's property, state__surgical_pathway: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
+        - name: state
+          from: value
+          description: "The surgical_pathway state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the patient left the state; NULL on the interval still open at the horizon."
 
-    # --- fact: post-discharge follow-up — the check at home ---
-    - name: fact_post_discharge
+    - name: fact_post_discharge_followup_state
       role: fact
-      source:
-        grain: records
-        kind: tick_decision
-        filter: {prop__decision_type: post_discharge_check}
-      key: [event_id]
-      description: "One row per post-discharge follow-up check, resolving to
-        recovery or an emergency readmission."
+      description: "The post_discharge_followup journey: one row per state interval of one patient."
+      source: {grain: history_interval, kind: patient, property: state__post_discharge_followup}
+      key: [patient_id, entered_at]
       columns:
-        - {name: event_id, from: record_id,
-           description: "Surrogate key for this follow-up event."}
-        - {name: episode_id, from: prop__journey_instance,
-           description: "The post-discharge follow-up this event belongs to;
-             joins fact_pathway_state.episode_id."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The discharged patient being checked (dim_patient)."}
-        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}},
-           description: "When the post-discharge check happened."}
-        - {name: occurred_date_key, date_ref: {source: created_sim_time},
-           description: "dim_date.date_key of the day the post-discharge check
-             happened."}
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - name: pathway
+          from: property
+          description: "The grain's property, state__post_discharge_followup: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
+        - name: state
+          from: value
+          description: "The post_discharge_followup state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the patient left the state; NULL on the interval still open at the horizon."
 
-    # --- fact: FFT — Friends and Family Test invitations ---
-    - name: fact_fft
+    - name: fact_fft_survey_state
       role: fact
-      source:
-        grain: records
-        kind: tick_decision
-        filter: {prop__decision_type: fft_invited}
-      key: [event_id]
-      description: "One row per Friends and Family Test invitation sent to a
-        discharged patient."
+      description: "The fft_survey journey: one row per state interval of one patient."
+      source: {grain: history_interval, kind: patient, property: state__fft_survey}
+      key: [patient_id, entered_at]
       columns:
-        - {name: event_id, from: record_id,
-           description: "Surrogate key for this invitation event."}
-        - {name: episode_id, from: prop__journey_instance,
-           description: "The FFT survey episode this event belongs to; joins
-             fact_pathway_state.episode_id."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The invited patient (dim_patient)."}
-        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}},
-           description: "When the FFT invitation was sent."}
-        - {name: occurred_date_key, date_ref: {source: created_sim_time},
-           description: "dim_date.date_key of the day the FFT invitation was
-             sent."}
-
-    # --- fact: waiting-list deterioration — the one decision type that spans
-    #     THREE pathways (cancer / outpatient / surgical), so it is its own
-    #     cross-pathway fact rather than a contaminant in three process
-    #     facts' filters. `pathway` names which waiting list. ---
-    - name: fact_waiting_list_deterioration
-      role: fact
-      source:
-        grain: records
-        kind: tick_decision
-        filter: {prop__decision_type: waiting_list_deterioration}
-      key: [event_id]
-      description: "One row per waiting-list deterioration event, spanning the
-        cancer, outpatient, and surgical pathways."
-      columns:
-        - {name: event_id, from: record_id,
-           description: "Surrogate key for this deterioration event."}
-        - {name: episode_id, from: prop__journey_instance,
-           description: "The waiting episode this event belongs to; joins
-             fact_pathway_state.episode_id."}
-        - {name: patient_id, fk: {to: dim_patient, via: reference},
-           description: "The waiting patient (dim_patient)."}
-        - {name: pathway, lookup: {to: journey_instance, property: journey_type},
-           description: "Which waiting list the patient deteriorated on: the
-             cancer, outpatient, or surgical pathway."}
-        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}},
-           description: "When the deterioration was recorded."}
-        - {name: occurred_date_key, date_ref: {source: created_sim_time},
-           description: "dim_date.date_key of the day the deterioration was
-             recorded."}
-
-    # ------------------------------------------------------------------
-    # The five binding-role bridges (see the BRIDGES header note): clinical
-    # event -> reference catalogue, one bridge per role, each a real
-    # gate-checkable FK edge. Join event_id to the owning process fact for
-    # the milestone and patient. left_sim_time is not projected: no binding
-    # is ever released within the run (0 of 23,708).
-    # ------------------------------------------------------------------
-
-    # --- bridge: diagnostic event -> test catalogue. One row per test bound
-    #     to a diagnostic_ordered or diagnostic_performed event (1:1). ---
-    - name: fact_diagnostic_test
-      role: fact
-      source:
-        grain: membership
-        kind: tick_decision
-        property: bindings
-        where: {elem__role_name: dx_test}
-      key: [event_id]
-      description: "One row per diagnostic test bound to its ordering or
-        performing event, from the diagnostics catalogue."
-      columns:
-        - {name: event_id, from: record_id,
-           description: "The clinical event this link belongs to; joins
-             fact_diagnostics.event_id."}
-        - {name: test_id, fk: {to: dim_diagnostic_test, via: membership, member_field: entity},
-           description: "The test performed, from the diagnostics catalogue
-             (dim_diagnostic_test)."}
-        - {name: recorded_at, derived: {timestamp: {source: joined_sim_time}},
-           description: "When the test was linked to its ordering or
-             performing event."}
-        - {name: recorded_date_key, date_ref: {source: joined_sim_time},
-           description: "dim_date.date_key of the day the test was linked to its
-             ordering or performing event."}
-
-    # --- bridge: medication administration -> formulary. MULTI-PICK: up to
-    #     three medications per medication_administered decision, ordered by
-    #     position, so binding grain is forced (dimensional.md
-    #     § Membership-grain facts) and position joins the key. ---
-    - name: fact_medication_administration
-      role: fact
-      source:
-        grain: membership
-        kind: tick_decision
-        property: bindings
-        where: {elem__role_name: admitted_meds}
-      key: [event_id, medication_id, position]
-      description: "One row per medication administered to an inpatient, up
-        to three per event, from the trust's formulary."
-      columns:
-        - {name: event_id, from: record_id,
-           description: "The clinical event this link belongs to; joins
-             fact_admitted_care.event_id."}
-        - {name: medication_id, fk: {to: dim_medication, via: membership, member_field: entity},
-           description: "The medication given, from the formulary
-             (dim_medication)."}
-        - {name: position, from: elem__pick_index,
-           description: "Order of this medication within the administration
-             (0 = first) — up to three per event."}
-        - {name: administered_at, derived: {timestamp: {source: joined_sim_time}},
-           description: "When the medication was administered."}
-        - {name: administered_date_key, date_ref: {source: joined_sim_time},
-           description: "dim_date.date_key of the day the medication was
-             administered."}
-
-    # --- bridge: ward assignment -> ward catalogue (1:1 per spell) ---
-    - name: fact_ward_stay
-      role: fact
-      source:
-        grain: membership
-        kind: tick_decision
-        property: bindings
-        where: {elem__role_name: spell_ward}
-      key: [event_id]
-      description: "One row per ward a patient was assigned to during an
-        inpatient spell."
-      columns:
-        - {name: event_id, from: record_id,
-           description: "The clinical event this link belongs to; joins
-             fact_admitted_care.event_id."}
-        - {name: ward_id, fk: {to: dim_ward, via: membership, member_field: entity},
-           description: "The ward the patient was placed on (dim_ward)."}
-        - {name: assigned_at, derived: {timestamp: {source: joined_sim_time}},
-           description: "When the patient was assigned to the ward."}
-        - {name: assigned_date_key, date_ref: {source: joined_sim_time},
-           description: "dim_date.date_key of the day the patient was assigned
-             to the ward."}
-
-    # --- bridge: surgical procedure -> OPCS-4 catalogue. Bound at BOTH
-    #     pre_op_assessment (planned) and surgery_performed (performed) —
-    #     join event_id to fact_surgical_pathway.milestone to tell which. ---
-    - name: fact_procedure
-      role: fact
-      source:
-        grain: membership
-        kind: tick_decision
-        property: bindings
-        where: {elem__role_name: surgery_procedure}
-      key: [event_id]
-      description: "One row per surgical procedure bound to its planning or
-        performing event, from the OPCS-4 catalogue."
-      columns:
-        - {name: event_id, from: record_id,
-           description: "The clinical event this link belongs to; joins
-             fact_surgical_pathway.event_id."}
-        - {name: procedure_id, fk: {to: dim_procedure, via: membership, member_field: entity},
-           description: "The procedure planned or performed, from the OPCS-4
-             catalogue (dim_procedure)."}
-        - {name: recorded_at, derived: {timestamp: {source: joined_sim_time}},
-           description: "When the procedure was linked to its planning or
-             performing event."}
-        - {name: recorded_date_key, date_ref: {source: joined_sim_time},
-           description: "dim_date.date_key of the day the procedure was linked
-             to its planning or performing event."}
-
-    # --- bridge: theatre session -> theatre catalogue (surgery_performed
-    #     events only) ---
-    - name: fact_theatre_session
-      role: fact
-      source:
-        grain: membership
-        kind: tick_decision
-        property: bindings
-        where: {elem__role_name: surgery_theatre}
-      key: [event_id]
-      description: "One row per theatre used for an operation."
-      columns:
-        - {name: event_id, from: record_id,
-           description: "The clinical event this link belongs to; joins
-             fact_surgical_pathway.event_id."}
-        - {name: theatre_id, fk: {to: dim_theatre, via: membership, member_field: entity},
-           description: "The theatre the operation ran in (dim_theatre)."}
-        - {name: used_at, derived: {timestamp: {source: joined_sim_time}},
-           description: "When the theatre was used for the operation."}
-        - {name: used_date_key, date_ref: {source: joined_sim_time},
-           description: "dim_date.date_key of the day the theatre was used for
-             the operation."}
+        - {name: patient_id, fk: {to: dim_patient, via: reference}}
+        - name: pathway
+          from: property
+          description: "The grain's property, state__fft_survey: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
+        - name: state
+          from: value
+          description: "The fft_survey state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the patient left the state; NULL on the interval still open at the horizon."

@@ -2,7 +2,7 @@ sprint: nhs-examples
 parent_branch: base-format-15
 baseline_sha: f4b5595b476c6d58e4d7e2d4dbc785d13c107ef4
 started: 2026-12-08
-current_phase: 1
+current_phase: 2
 capabilities:
   - examples: [nhs dimensional, README overlay, source, base, stream, demo preset, corrupt, expected-empty]
   - dimensional-init: [test for the fixed-reference-to-a-fact candidate branch]
@@ -16,7 +16,7 @@ gates:
     - "uv run pytest tests/exporters/dimensional tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
 phases:
   1:
-    status: pending
+    status: complete
     name: "The nhs warehouse"
     demo: "docs/sprints/nhs-examples/demos/phase_1_nhs_warehouse.py"
     gate: "uv run pytest tests/exporters/dimensional tests/recipes tests/datasets tests/test_version_literal_hygiene.py"

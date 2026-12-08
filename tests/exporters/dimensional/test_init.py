@@ -687,10 +687,11 @@ def test_fact_stub_constant_reference_to_a_fact_type_is_an_active_correlation(
 def write_edges_emit(dest: Path) -> None:
     """A rowless emit of the edges `init` must leave as candidates: a fact type
     `visit` with a tracked fixed reference `zone` to the dimension type `zone`,
-    an any-kind reference `about` (`zone`, `visit`) and a constant fixed
-    reference `desk` to the dimension-role engine kind `engine__desk`; and a
-    type-1 dimension `zone` with a constant fixed reference `region` to the
-    dimension type `region`."""
+    a tracked fixed reference `follows` to the fact type `visit` itself, an
+    any-kind reference `about` (`zone`, `visit`) and a constant fixed reference
+    `desk` to the dimension-role engine kind `engine__desk`; and a type-1
+    dimension `zone` with a constant fixed reference `region` to the dimension
+    type `region`."""
     listed = (OriginDecl("listed", "listed"),)
     write_emit(
         dest,
@@ -702,6 +703,12 @@ def write_edges_emit(dest: Path) -> None:
                 properties=(
                     *reference_columns(
                         "zone", "zone", history_tracked=True, temporal_class="tracked"
+                    ),
+                    *reference_columns(
+                        "follows",
+                        "visit",
+                        history_tracked=True,
+                        temporal_class="tracked",
                     ),
                     *any_kind_reference_columns(
                         "about",
@@ -769,6 +776,18 @@ def test_fact_stub_tracked_reference_stays_a_candidate(edges_text: str) -> None:
     assert "zone_id" not in column_names(stub.table)
 
 
+def test_tracked_reference_to_a_fact_stays_a_correlation_candidate(
+    edges_text: str,
+) -> None:
+    """`visit`'s tracked reference `follows` names the fact type `visit`, so it
+    is a commented `correlation` candidate, never an active column."""
+    stub = stub_named(edges_text, "fact_visit")
+    assert {"name": "follows_id", "correlation": "prop__follows"} in candidates(
+        stub.lines
+    )
+    assert "follows_id" not in column_names(stub.table)
+
+
 def test_fact_stub_any_kind_and_engine_kind_edges_stay_candidates(
     edges_text: str,
 ) -> None:
@@ -781,6 +800,7 @@ def test_fact_stub_any_kind_and_engine_kind_edges_stay_candidates(
             "name": "zone_id",
             "fk": {"to": "dim_zone", "via": "reference", "path": ["prop__zone"]},
         },
+        {"name": "follows_id", "correlation": "prop__follows"},
         {
             "name": "about_zone_id",
             "fk": {

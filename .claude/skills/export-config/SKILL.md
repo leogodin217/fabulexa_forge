@@ -568,6 +568,13 @@ by the shape of a name.
   (`status_from` / `status_to` here, `admitted_at` on a stay): no output column name
   carries `sim_time`, `lead_sim_time` or `joined_sim_time`.
 
+  A history fact's rows are *changes* of value, never writes: the producer drops a
+  write that repeats the current value. A `history_point` fact over an answer, an
+  outcome or a reading therefore loses every repeat (on the nhs emit, a patient who
+  gives the same Friends and Family answer twice appears once: 104 of 2,296 survey
+  answers). When each event must count, read the lifecycle's journey or the
+  decisions instead, or say in the header and overlay that the fact counts changes.
+
 - **A tracked attribute with many versions per record is a timeline too.** The same
   ratio rule applies to every tracked column, engine-written ones included: a
   capacity counter (`capacity__allocated`) written hundreds of times per record is
@@ -787,6 +794,16 @@ before you rely on it.
   EOF
   ```
 
+  The history's span is not every instant a `date_ref` can read. A `prop__` instant
+  column can lie past the horizon: a booking's `prop__opening_at` is the slot
+  assigned, and a booking still `confirmed` at the horizon opens after it (on the
+  nhs emit, years after). Before giving any `prop__` column a `date_ref`, query its
+  `max` against `slice_at`; when it overshoots, either widen the range to cover it
+  (and say why in the header) or keep that column a `timestamp` with no date key.
+  The export refuses a key outside the range (`date key ... lies outside
+  date_dimension`). The calendar holds one row per date, both bounds included: a
+  span of N whole days that ends at midnight touches N + 1 dates.
+
 **Source.** Things get tables, events get the log
 (`docs/architecture/source.md`). `source.tables` entries are `state` tables (`kind:`)
 or `junction` tables (`membership: {kind, property}`); `source.events` is the one
@@ -952,6 +969,11 @@ grep "Maximum resident" export.log
 render: check each table once against the atlas's intent — every fact's row is the
 unit the atlas names, every dim's row is one record (not one version of one), every
 FK names its target key, and any `readme_overlay` describes what this config builds.
+The export checks only the overlay's `## table:` slot names, not the tables and
+columns its prose and SQL cite, so check those yourself: list every
+`dim_*` / `fact_*` / `bridge_*` token and every `table.column` token in the overlay
+and look each up in `duckdb_columns()` of the export (and run each derivation's
+numbers there before you write them).
 
 ## Hard rules
 
