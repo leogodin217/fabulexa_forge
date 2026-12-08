@@ -519,7 +519,11 @@ assets, or `datasets get` hands users bundles the reader refuses.
 | Config runs (7 worlds: profile, validate, committed configs, init proposals and their exports, QA gates; each step `gate --exclusive`) | `run_world.sh` (scratch) | 7.1 | as tabled |
 | Streaming init proposals (7 runs, `gate --exclusive`) | `fabulexa-forge stream … --fast` | 1.1 | all streamed |
 | Init-check script against the spanning fixture, and its mutant | scratch | < 0.1 | instance found; mutant killed |
-| Final ledger check | `~/.claude/handoffs/control2/gate make check` on the report commit | (filled in after the run) | |
+| Final ledger check | `~/.claude/handoffs/control2/gate make check` on 68bfb5a (the report commit) | 24.4 | rc 0; 8,905 passed, 19 skipped (the four ledgered demo presets among them), 1 xfailed (the datasets entry) |
+
+- The commit after 68bfb5a edits only this table, to record the result.
+- For TRIAL.md: the full `make check` caught nothing the area suites missed (the
+  triage changed no test or source file).
 
 ## Decisions
 
