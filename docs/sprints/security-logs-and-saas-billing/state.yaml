@@ -31,7 +31,7 @@ phases:
       - kind: source
         summary: "security-logs pack contents: labels.yaml, source/stream/dimensional/README/expected-empty edits, corrupt.yaml promoted; real-emit runs; skill feedback"
   3:
-    status: pending
+    status: complete
     name: "saas-billing warehouse and parent-child base"
     demo: "docs/sprints/security-logs-and-saas-billing/demos/phase_3_saas_billing_parent_child.py"
     gate: "uv run pytest tests/recipes tests/datasets"

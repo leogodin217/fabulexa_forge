@@ -1,11 +1,12 @@
 ## overview
 
-The billing scenario for the inherited-complex-query teaching track. The
-warehouse carries every billing **fact** the simulation emits — plan terms,
-the per-SKU rate ladder, negotiated commercial terms per account, promotions,
-credits, seats and usage — and none of the **outcomes**: there is no invoice
-table, no commit balance, no applied-credit residue. Those are the reference
-query's job, and the spec below is what that query implements.
+The billing scenario for the inherited-complex-query teaching track: five
+years (2026–2030) of a B2B SaaS vendor. The warehouse carries every billing
+**input** the simulation emits — plan terms, the per-SKU rate ladder,
+negotiated commercial terms per account, promotions, credits, seats and
+usage — and none of the **outcomes**: there is no invoice table, no commit
+balance, no applied-credit residue. Those are the reference query's job, and
+the spec below is what that query implements.
 
 The exercises themselves — a clean reference query and an inherited one per
 tier, the pinned conventions, and a grader that needs only the DuckDB CLI —
@@ -13,14 +14,20 @@ live in [fabulexa_complex_queries](https://github.com/leogodin217/fabulexa_compl
 which also publishes this warehouse as a ready-made DuckDB file so the track
 can be run without forge.
 
+At a glance: 533 companies, each with one account (83 enterprise, 196
+professional, 254 starter; 294 churn during the run), 9,749 seats, 474,354
+usage sessions, 406 credits, 7 SKUs, 10 rate bands, 5 spring promotions.
+
 ### Billing spec — the reference query's stage order
 
 One invoice per account per calendar month. Stages run in this order; each
 consumes the previous stage's output.
 
 1. **Billable seats** — seats whose `dim_user_status` interval overlaps the
-   month in a billable state (`active` or `using`), prorated by seat-days
-   over the month's days. `provisioned` and `offboarded` days are not billed.
+   month in the `active` state, prorated by seat-days over the month's days.
+   `provisioned` and `offboarded` days are not billed. A seat inside a usage
+   session stays `active` in this table (the session is on
+   `fact_seat_lifecycle_interval` as `using`).
 2. **Seat charge** — billable seats × `dim_account_terms.seat_price` as of
    month end.
 3. **Usage per account / SKU / month** — the `volume` leaf of
@@ -46,7 +53,8 @@ consumes the previous stage's output.
    band: it is applied to `dim_sku.standard_rate`, and the account's own
    `pct_of_list_rate` is not applied on top.
 8. **Flat add-ons** — `dim_sku.flat_fee` for each `flat` SKU the account
-   subscribes to (`dim_account.addon_sso` / `addon_support`).
+   subscribes to (`dim_account.addon_sso` → SSO, `SKU-005`;
+   `addon_support` → Premium Support, `SKU-006`).
 9. **Commit drawdown** — for an enterprise account with `term_commit` > 0,
    usage charges draw the commit down across the term's months (a term is
    the interval between consecutive `dim_account_terms` versions whose
@@ -60,9 +68,9 @@ consumes the previous stage's output.
 **Conventions.** Month-end attribute values (stage 2, 5, 7) are the
 `dim_account_terms` version whose `[valid_from, valid_to)` contains the
 last instant of the month. The month an instant belongs to is read through
-its `*_date_key` on `dim_date` (the local date in the export's zone), and a
-month's length is the calendar's row count for that month. Volume is in the
-SKU's own units; the ladder bounds are inclusive on both ends.
+its `*_date_key` on `dim_date` (the local date in the export's zone, UTC),
+and a month's length is the calendar's row count for that month. Volume is
+in the SKU's own units; the ladder bounds are inclusive on both ends.
 
 ### Deliberate ambiguities
 
@@ -72,14 +80,15 @@ of the inherited query should be able to say which one it implements.
 - **Price as of when?** — month end (above) vs the instant of each usage
   event. They differ whenever terms change mid-month.
 - **Band bounds and the repriced Analytics band** — `dim_rate_tier` has two
-  rows for Analytics band 2, one deactivated on the day the other starts.
-  "Effective at month end" and "effective at event time" give different
-  rates for the changeover month.
+  rows for Analytics band 2: `RT-005` (0.20) retired at 2028-07-01 00:00 and
+  `RT-010` (0.22) starting at that same instant. "Effective at month end"
+  and "effective at event time" give different rates for the changeover
+  month.
 - **Allowance before or after promotion** — the spec removes promo volume
   first; netting the allowance first is the common mistake.
-- **Commit terms** — read off `term_commit` version boundaries (988
-  changes across the run) or off the review cadence itself
-  (`fact_lifecycle_interval` rows in state `reviewed`, 2,977 of them); the
+- **Commit terms** — read off `term_commit` version boundaries (462 changes
+  after the 533 opening values) or off the review cadence itself
+  (`fact_lifecycle_interval` rows in state `reviewed`, 2,680 of them); the
   two disagree whenever a review leaves the commit unchanged.
 
 ### Known traps
@@ -89,14 +98,14 @@ of the inherited query should be able to say which one it implements.
   nothing.
 - Renewal reviews never touch `dim_company.status` (onboarding / active /
   churned only). The review timeline — and each credit's issuing review —
-  is on `fact_lifecycle_interval` under `lifecycle_type =
-  company_lifecycle`, states `reviewed` and `credit_issued`.
-- Three quarters of `dim_account_terms` versions change nothing you can
-  see: 10,189 of 13,591 rows carry the same seat price, discount, commit
-  and allowance as the row before them (the upstream system re-versioned
-  the account on an attribute this warehouse does not carry). Counting
-  versions does not count amendments; `LAG` over the four terms columns
-  does. The as-of-month-end rule is unaffected.
+  is on `fact_lifecycle_interval`, states `reviewed` and `credit_issued`.
+  That table is the account lifecycle only; the seat lifecycle is
+  `fact_seat_lifecycle_interval`.
+- Counting `dim_account_terms` versions does not count commit terms: of its
+  3,101 versions, 995 open a new `term_commit` (the 533 opening values
+  included); the rest change only the seat price, discount or allowance.
+  Seat price moves on every plan, the other three only on enterprise
+  accounts.
 - There is no churn column on the account or its terms. Churn is the
   `dim_company` version whose `status` is `churned`, one hop away through
   `dim_account.company_id`; its `valid_from` is the cancellation date.
@@ -104,8 +113,9 @@ of the inherited query should be able to say which one it implements.
   company_id` and `fact_credit.company_id` point at the **company**
   (`CMP-`). Both are "the company" in plain English. A credit reaches its
   account through `dim_account.company_id`, not the other way round.
-- `Workflow` (`SKU-007`) launched mid-run and has no `dim_rate_tier` rows.
-  An inner join to the ladder silently drops every Workflow session.
+- `Workflow` (`SKU-007`) launched mid-run (2028-06-01) and has no
+  `dim_rate_tier` rows. An inner join to the ladder silently drops every
+  Workflow session (15,646 of them).
 - The Analytics band-2 repricing is a **new row** in `dim_rate_tier` with
   its own `effective_from`, not a change to the old one — filter by
   effective window or you will double-count the band.
@@ -114,27 +124,35 @@ of the inherited query should be able to say which one it implements.
   ladder row for an id that does not exist joins to zero rows and is never
   reported.
 - `dim_date` spans 2025-12-01 to 2031-12-31: the five run years (2026–2030),
-  the month before the first account was provisioned (the anchor month of a
-  month-recursive credit ledger), and the year after the run, so a credit's
-  expiry or a term end a year out still keys into the calendar. A computed
-  date outside that range has no `date_key`; compare such dates as dates or
-  instants rather than keying into the calendar. A month spine grouped over
-  all of `dim_date` includes December 2025 and all of 2031, which have no
-  billing activity; take the spine from the months that have data when that
-  matters.
+  the month before the first account was provisioned (2026-01-04; the
+  anchor month of a month-recursive credit ledger), and the year after the
+  run, so a credit's expiry or a term end a year out still keys into the
+  calendar. A computed date outside that range has no `date_key`; compare
+  such dates as dates or instants rather than keying into the calendar. A
+  month spine grouped over all of `dim_date` includes December 2025 and all
+  of 2031, which have no billing activity; take the spine from the months
+  that have data when that matters.
   `fact_lifecycle_interval.ended_date_key` is NULL on an interval still open
   at the extract's end, like `ended_at`.
 - `dim_account.size_band` is the customer's **headcount** band (employees),
   not its seat count. Seats are read off `dim_user_status`; a segmentation
   by `size_band` will not track billable seats and is not meant to.
-- `(company_id, valid_from)` is **not unique** on `dim_company`, nor
-  `(user_id, valid_from)` on `dim_user_status`: their version windows are
-  date-grained, and a same-day status change (onboard-and-activate on one
-  day, offboard on the activation day) puts two versions on the same date —
-  the earlier one zero-length (`valid_from = valid_to`), so a half-open
-  `[valid_from, valid_to)` as-of join still matches exactly one row. The
-  version's identity is the three-part key `(id, valid_from, status)`;
-  deduping on id + date drops real history.
+- `(company_id, valid_from)` is **not unique** on `dim_company` (218
+  repeated days), nor `(user_id, valid_from)` on `dim_user_status` (3,599):
+  their version windows are date-grained, and a same-day status change
+  (onboard-and-activate on one day, offboard on the activation day) puts two
+  versions on the same date — the earlier one zero-length
+  (`valid_from = valid_to`), so a half-open `[valid_from, valid_to)` as-of
+  join still matches exactly one row. `CMP-00022` onboards, activates and
+  churns on 2026-04-13: three versions on one day, two of them zero-length.
+  The version's identity is
+  `(id, valid_from, status)`; deduping on id + date drops real history.
+- `fact_account_engagement` is a health signal, not a billing input: no
+  stage reads it. Its rows are intervals of one score; the score on a day is
+  the row whose `[score_from, score_to)` contains it. `engagement_score` is
+  text (the history value verbatim): cast it before comparing or averaging,
+  and expect NULL on each account's first interval, before its first daily
+  roll-up.
 
 ## table: custom_tier
 
@@ -153,23 +171,26 @@ price, replaces the band's `dim_rate_tier.rate`) or `pct_of_list` (a
 percentage applied to `dim_sku.standard_rate` for volume in that band,
 replacing the account's `pct_of_list_rate` — not stacked with it).
 
-**Selection.** The four accounts are the top enterprise accounts by total
-usage volume over the run (`ACC-00002`, `ACC-00095`, `ACC-00027`,
-`ACC-00096`); their ladders were authored by hand, with each
+**Selection.** The four accounts are the enterprise accounts with the
+largest total usage volume over the run (the summed `volume` of their
+seats' sessions): `ACC-00045` (3.67M units), `ACC-00036` (3.08M),
+`ACC-00088` (2.49M), `ACC-00006` (1.74M). Their ladders were authored by
+hand — the bands and rates are the author's data — with each
 `effective_from` on one of that account's real renewal-review dates.
 
 **Irregularities to expect.**
 
-- `ACC-00002` has two Core ladders in sequence — five bands until
-  2028-05-24, four bands from 2028-05-25 — with `ordinal` restarting at 1 in
+- `ACC-00036` has two Core ladders in sequence — five bands until
+  2028-06-29, four bands from 2028-06-30 — with `ordinal` restarting at 1 in
   the second window. Its Analytics and API ladders have a single open
   window; Storage and Workflow have no custom rows.
-- `ACC-00095`'s ladder starts mid-life (2027-07-04); earlier months rate on
-  `dim_rate_tier`.
-- `ACC-00027`'s Analytics ladder has a **coverage gap**: no band covers
+- `ACC-00088`'s ladder starts mid-life (2028-04-16; the account opened
+  2026-12-29); earlier months rate on `dim_rate_tier`.
+- `ACC-00045`'s Analytics ladder has a **coverage gap**: no band covers
   10,001–12,000 units. The spec does not say what happens to volume in the
   gap; the reference query must choose (and document) a rule.
-- `ACC-00096`'s Core ladder is in `pct_of_list` form, and the account also
+- `ACC-00006`'s Core ladder is in `pct_of_list` form, and the account also
   carries its own negotiated `pct_of_list_rate` on `dim_account_terms`.
-- `ACC-00027` and `ACC-00096` churned; their windows close on the churn
-  date. `ACC-00002` and `ACC-00095` are open at the end of the extract.
+- `ACC-00045` and `ACC-00006` churned; their windows close on the churn
+  date (2030-10-15 and 2028-05-19). `ACC-00036` and `ACC-00088` are open at
+  the end of the extract.

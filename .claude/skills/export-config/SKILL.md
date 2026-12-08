@@ -108,7 +108,7 @@ copying a recipe and, when you change a block, reading that model class via ccls
 |---|---|---|
 | `docs/recipes/README.md` | **The recipe index: the primary copy-adapt source.** One narrow recipe per capability, every one run by a test against the recipe fixture (the bed world: patients wait in a bed queue and hold beds; the index's § The recipe world lists every row). Dimensional: SCD-2 / Type-1 dims, the discriminator split, facts from records / history / history interval / membership, FK via reference or membership with the `path` hint, `lookup`, derived columns, `exclude`, `rebase`, renames, descriptions, supplements, the generated calendar. Source: state tables, junctions, the event log, `columns` / `ignore` / `rename`, `kind_labels`, render elections. Base: the bare dump, `exclude`, `rename`, `slice_at`, render. Streaming: state-changes, membership-events, `where`, `only` / `ignore`, `rename`, `kind_labels`, debezium, pacing. | `tools/mdnav docs/recipes/README.md`, pick the recipe whose capability matches, copy its `config.yaml`. |
 | `src/fabulexa_forge/config/models.py` | **Every config type: fields, types, required / optional, cross-field rules.** Its field types and validators are authoritative; its docstring prose is checked against a running recipe (Code Is Truth). | Locate the class with cclsp `find_workspace_symbols` / `find_definition` (`TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, `LookupClause`, `ExcludeDecl`, `SourceConfig`, `SourceTableDecl`, `SourceEventSourceDecl`, `BaseConfig`, `RenameEntry`, `StreamConfig`, `KindStream`, `MembershipStream`, `MembershipRef`), then read that class's body from the returned line with an offset and a limit: field types, attribute docstrings (field meaning) and `@model_validator` docstrings (the rules). `get_hover` returns only the class docstring. A first-call timeout means the index is warming: retry. **Never read the whole file to find one field.** |
-| `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out, and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) with no `where` on the role they bind. Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It also proposes what § Decision rules rejects: a Type-2 dim for any type with a tracked column (a capacity counter at hundreds of versions per record included), and a lifecycle fact named `fact_<type>_<lifecycle>` keyed `from: record_id`. Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a bare `mode: base` is already complete. |
+| `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out, and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) with no `where` on the role they bind. Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It also proposes what § Decision rules rejects: a Type-2 dim for any type with a tracked column (a capacity counter at hundreds of versions per record included; so is a column whose census series is 1.0x, written once at creation and `temporal_class: constant`, which starts no version: make that dim Type-1), and a lifecycle fact named `fact_<type>_<lifecycle>` keyed `from: record_id`. Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a bare `mode: base` is already complete. |
 | `uv run fabulexa-forge export` / `uv run fabulexa-forge stream` | The **mechanical** gate: the YAML load plus the full reshape against an emit. It judges grammar, never meaning. | Run until exit 0, then profile (§ Workflow step 5). There is no config-only `validate` verb for export configs. |
 | `docs/examples/<world>/` | Curated full-world configs with a header decision log. | Optional: § Decision logs carries a worked header of its own. Read as a model of *reasoning*, never copy their claims. A curated config that names a column or kind this emit's sidecar lacks was written for another emit or format: it teaches nothing about this one. |
 
@@ -343,6 +343,61 @@ keys (§ Per mode, Dimensional).
        --fmt jsonl --sink file --out <out-stream>
    ```
 
+   On a large real emit, where each export is a measured run, check the whole config
+   against the sidecar first. This runs the mode's full open validation (every
+   kind, column, fk path, key election, supplement cast and overlay slot) and reads
+   no table data, so iterate on it instead of re-exporting:
+
+   ```bash
+   uv run python - <emit_dir> my-config.yaml <<'EOF'
+   import sys
+   from pathlib import Path
+   from fabulexa_forge.anchor import resolve_effective_anchor
+   from fabulexa_forge.config.loader import load_export_config
+   from fabulexa_forge.exporters.companion import load_readme_overlay
+   from fabulexa_forge.exporters.companion.overlay import validate_overlay_tables
+   from fabulexa_forge.exporters.supplements import load_supplements
+   from fabulexa_forge.playback.shaped import open_shaped_playback
+   from fabulexa_forge.reader import open_emit
+   emit_dir, cfg = Path(sys.argv[1]), Path(sys.argv[2])
+   config = load_export_config(cfg)
+   supplements = load_supplements(config, cfg.parent)
+   with open_emit(emit_dir) as emit:
+       anchor = resolve_effective_anchor(emit.sidecar.runtime(), config.rebase, None, None)
+       head = open_shaped_playback(emit, config, anchor, print, supplements)
+       names = [t.name for t in head.tables()]
+   if config.readme_overlay:
+       validate_overlay_tables(load_readme_overlay(cfg.parent / config.readme_overlay), names)
+   print("valid:", ", ".join(names))
+   EOF
+   ```
+
+   Data guards (a duplicate elected key, a `date_ref` outside the calendar) still
+   run only in the export.
+
+   That check opens a dimensional or source shape; `mode: base` has no playback
+   head (`open_shaped_playback` fails its `config.dimensional` assertion). For base,
+   compile the plan instead: it resolves every `exclude`, `rename` and `render` key
+   and the `keys` election against the sidecar, prints each `slice-only-column-omitted`
+   notice, and reads no table data:
+
+   ```bash
+   uv run python - <emit_dir> my-config.yaml <<'EOF'
+   import sys
+   from pathlib import Path
+   from fabulexa_forge.anchor import resolve_effective_anchor
+   from fabulexa_forge.config.loader import load_export_config
+   from fabulexa_forge.exporters.base.engine import build_base_query_specs
+   from fabulexa_forge.reader import open_emit
+   emit_dir, cfg = Path(sys.argv[1]), Path(sys.argv[2])
+   config = load_export_config(cfg)
+   with open_emit(emit_dir) as emit:
+       anchor = resolve_effective_anchor(emit.sidecar.runtime(), config.rebase, None, None)
+       specs = build_base_query_specs(emit, config, anchor, None, print)
+   print("valid:", ", ".join(s.table_name for s in specs))
+   EOF
+   ```
+
    **A `.duckdb` target must not exist yet**: an export onto an earlier run's file
    fails (`Table with name ... already exists`). Before each re-run delete
    `<out>.duckdb`, or write a fresh path. Beside a `.duckdb` target the export also
@@ -518,7 +573,13 @@ by the shape of a name.
   capacity counter (`capacity__allocated`) written hundreds of times per record is
   utilisation over time, not a dimension attribute. Leave it off the dim (or make the
   dim Type-1 without it) and answer the utilisation question from the collection that
-  records each hold (`capacity__holders`) or from the history series.
+  records each hold (`capacity__holders`) or from the history series. An author
+  property at many versions per record (a daily score) ships as a `history_interval`
+  fact over that property, keyed on its dim's fk plus the interval start. Its
+  `value` column is the history value verbatim, so it exports as `VARCHAR` whatever
+  the property's declared type, and a property with no value at creation gives each
+  record a first interval whose `value` is NULL: say both in the column's
+  `description`.
 
 - **An fk targets a dimension, and a keyed population reaches other tables only
   through one.** An `fk`'s `to:` names a declared `role: dim` table of this config
@@ -692,6 +753,17 @@ before you rely on it.
   active (`fk` to a dimension type, `correlation` to a fact type) and leaves
   any-kind, tracked, engine-kind and membership edges as commented candidates: wire
   those yourself (a membership edge needs the role `where`).
+- **A Type-2 table carries no `fk`, `lookup`, `correlation`, `ordinal` or `elapsed`
+  column** (refused at export: each is a cross-row read). Its id column is `from:`
+  the elected surface (`{name: account_id, from: presentation_id}`), the same value
+  its Type-1 sibling's key carries, so a query joins the two on it. Key it
+  `[<id>, valid_from]` and nothing more: the SCD-2 gate reads the key less
+  `valid_from` as the entity whose versions it checks, so adding a version
+  attribute (`status`) partitions by it and fails the one-open-version check.
+  Under `as: date`, same-day versions share `(id, valid_from)`; the key is then
+  not unique (say so in the header and overlay), and a windowed render of that
+  table refuses (`WindowKeyDuplicate`). Elect `as: date` only when the consumer
+  wants day grain; TIMESTAMP windows keep the key unique.
 - **`date_dimension`** (`from` / `to`, ISO dates) generates `dim_date`
   (`examples/recipes/date-dimension/config.yaml`); `date_ref` columns key into it. Its
   range must cover every date a `date_ref` produces. For the simulated span, read

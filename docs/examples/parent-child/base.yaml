@@ -1,110 +1,122 @@
-# ExportConfig — parent-child bundle, base mode (flat current-state dump)
+# ExportConfig — parent-child bundle, base mode (flat state at the tape's end)
 # ============================================================
-# `fabulexa-forge export docs/examples/parent-child/bundle docs/examples/parent-child/base.yaml <out> --fmt duckdb`
+# `fabulexa-forge export <emit_dir> docs/examples/parent-child/base.yaml <out> --fmt duckdb`
 #
-# parent-child is the smallest fixture — a deliberately minimal example for
-# UNDERSTANDING the bundle shape, not a domain showcase. It carries three
-# domain kinds and no simulation-mechanism kinds (no tick_decision, no queue),
-# so the base mode's faithful flat dump needs no author-declared exclusions.
-# (Author exclusions are the only thing being waived here: `slice_only` columns
-# are ALWAYS auto-omitted with a `slice-only-column-omitted` notice, whatever the
-# author excludes or does not exclude.) The kinds, renamed to the domain:
-#   actor            -> members      (the child records)
-#   entity           -> groups       (the parent records)
-#   journey_instance -> memberships  (the tiny lifecycle spine; status tracked)
+# Base format 15. Every count below was queried on the published emit of
+# composite 5f64ab82 (world parent-child): its sidecar's row_census first,
+# then read-only SELECTs against run.duckdb.
 #
-# One flat table per kind, reconstructed at the tape's end; `record_id` -> `id`.
+# WHAT THIS SHOWS: the bundle's own shape. parent-child is the smallest world,
+# built for learning how a membership reference reads in the base layer: five
+# groups exist from the start, members arrive over a short horizon and join
+# one group for life, and a rare second stream makes members with no group.
+# Base writes one flat table per records kind, reconstructed at the tape's
+# end (slice_at 5,000,000,000,000 ns), so every table here is a kind of the
+# emit and every row one record of it.
+#
+# Census (trunk):
+#   records__group             12  5 generated at sim time 0, 7 founded mid-run
+#                                  by group_arrivals (48,690,338,340 ns to
+#                                  3,909,886,058,137 ns). None deactivated;
+#                                  label NULL on all 12 (name is the identity).
+#   records__member            27  23 from member_arrivals, each with a group;
+#                                  4 from solo_arrivals, group NULL. None
+#                                  deactivated; all 27 in state `joined`, run 1.
+#   records__engine__decision   0  no lifecycle step records a decision.
+#   records__engine__pairing    0  the world declares no match.
+#   history                   186  name + domain 12 each (one per group);
+#                                  six member series, 27 each (one per member).
+#   membership__* (3 tables)    0  engine__decision.bindings,
+#                                  member.roles__bound, member.roles__output.
 #
 # Author decisions:
 #
-#   RENAME   every table and every prop__ column to domain-native names, and
-#            supply learner-voice descriptions for the columns whose inherited
-#            prose speaks engine ontology (surrogate keys, lifecycle columns,
-#            the sub-type discriminators). `columns` / `descriptions` are keyed
-#            by state-at SOURCE identity: `record_id`, `record_index`,
-#            `ref_index__<p>`, `created_sim_time`, `prop__<p>` — never the
-#            derived output name.
-#   EXCLUDE  nothing. All three kinds are domain data.
+#   EXCLUDE  nothing. Base ships every records kind, and the two engine kinds
+#            ship empty: that they are empty is a fact of this world (no
+#            decision is recorded, nothing is matched), and expected-empty.yaml
+#            allowlists both with their census lines. Base writes no
+#            membership-category table at all (no junctions in a flat
+#            projection), so the three empty collections above reach no
+#            output and need no allowlist entry.
+#   RENAME   the two domain kinds: records__group -> groups (`group` is a
+#            reserved word in SQL; `groups` is not) and records__member ->
+#            members. Their identity columns take domain names: record_id ->
+#            group_id / member_id, record_index -> group_key / member_key, and
+#            the member's group reference prop__group -> group_id, so the one
+#            join reads
+#                members.group_id  ->  groups.group_id   (opaque hex ids)
+#                members.group_key ->  groups.group_key  (record_index integers)
+#            On this emit 23 members resolve to 10 of the 12 groups, 0
+#            dangling; the 4 solo members carry NULL in both, an honest
+#            absence, not a broken join. Every prop__ column loses its prefix;
+#            the lifecycle's engine-written columns become membered_state /
+#            membered_run.
+#   KEEP     engine__decision and engine__pairing under their contract names
+#            and columns: base is kind-shaped, and an empty kind has no domain
+#            meaning to name. The structural columns keep the bundle's names
+#            on every table (created_sim_time, active, deactivated_at, origin,
+#            origin_number): origin tells a generated group from a founded one,
+#            and a member_arrivals member from a solo one.
+#   KEYS     no `keys:` block. Every table presents both identity surfaces the
+#            bundle carries: the id-space record_id (64-hex-digit strings, so
+#            ids are visibly opaque, never ordinals) and the record_index key
+#            beside it.
 #
-# The membership join in the OUTPUT. Base emits the STATE_AT_COLUMNS prefix
-# (`record_id` -> `id`, `created_sim_time`, `active`, `deactivated_at`) plus one
-# `prop__<p>` per surviving property and one `<p>_key` per surviving reference —
-# after the renames below the one id-space join the exported tables support is
-#     members.group_id  ->  groups.id
-# On this bundle that resolves cleanly: 30 members, 28 with a group (0
-# dangling) and 2 honest NULLs — the group-less `solo_arrivals` stream. The `groups.id`
-# values are the record ids as-is: '0'..'4' for the five groups that exist from
-# the start, and hex digests for the mid-run `group_arrivals`, so the join
-# key is visibly an opaque string, which is the point of the fixture.
+# Columns dropped, but not by us: member's prop__entered__membered is
+# `temporal_class: slice_only` and is always omitted with a
+# `slice-only-column-omitted` notice.
 #
-# Timestamps: this emit's sidecar carries NO `runtime` anchor and there is no
-# `rebase:` block, so no effective anchor resolves and the lifecycle columns
-# (`created_at`, `deactivated_at`) stay raw sim-time ns as BIGINT. That is
-# the contrast case — see docs/examples/ride-sharing-marketplace/base.yaml, whose
-# sidecar DOES carry an anchor and whose same two columns land as TIMESTAMP. Add
-# a `rebase:` block here to supply an origin instant and zone and get wallclock
-# dates out of this bundle.
+# Timestamps: RAW SIM-TIME INTEGERS. This emit's sidecar carries no `runtime`
+# block, and this config declares no `rebase:`, so no anchor resolves and base
+# writes every instant (created_sim_time, deactivated_at) as the raw sim-time
+# BIGINT: nanoseconds from the run's start, the integer the bundle stores. A
+# `rebase:` date would be a date this world does not have; the world exists to
+# show the bundle's own shape, so none is declared. A teacher who wants
+# wallclock adds an origin instant and zone of their own, and says in the
+# header that the date is theirs:
+#     rebase:
+#       base_date: <ISO datetime>   # e.g. 2030-06-15T00:00:00
+#       timezone: <IANA zone>       # e.g. UTC
+# (or passes --base-date / --timezone to `export`); the same two columns then
+# land as TIMESTAMP.
 
 mode: base
 
 base:
   rename:
-    - table: records__actor
+    - table: records__group
+      name: groups
+      description: >-
+        The parent record: one row per group. Groups exist to be referenced by
+        members; five exist from the start and the rest are founded mid-run.
+      columns:
+        record_index: group_key
+        record_id: group_id
+        prop__label: label
+        prop__name: name
+        prop__domain: domain
+      descriptions:
+        record_index: "Integer key of this group; members join it through group_key."
+        record_id: "Identifier of this group, an opaque hex string; members join it through group_id."
+    - table: records__member
       name: members
-      description: "The child record. Joins exactly one group at creation, or none at all for the rare group-less arrivals."
+      description: >-
+        The child record: one row per member. A member joins exactly one group
+        at creation and stays for life, or, for the rare solo arrivals, joins
+        none.
       columns:
         record_index: member_key
-        created_sim_time: created_at
+        record_id: member_id
+        prop__state__membered: membered_state
+        prop__run__membered: membered_run
         prop__group: group_id
-        prop__actor_type: member_type
+        ref_index__group: group_key
         prop__first_name: first_name
         prop__last_name: last_name
         prop__group_domain: group_domain
         prop__email: email
       descriptions:
-        record_index: "Surrogate key for this member, stable across exports."
-        record_id: "Unique identifier for this member; treat as an opaque string."
-        created_sim_time: "When this member was created."
-        active: "TRUE while the member record still exists; FALSE once removed."
-        deactivated_at: "When the member record was removed; NULL while active."
-        prop__group: "Identifier of the group this member joined at signup; joins to groups.id. NULL for members in no group."
-        ref_index__group: "Surrogate key of the member's group; NULL when the member has no group."
-        prop__actor_type: "Kind of member record; always 'member' in this dataset."
-    - table: records__entity
-      name: groups
-      description: "The parent record. Exists to be referenced by members; carries no mechanism traits of its own."
-      columns:
-        record_index: group_key
-        created_sim_time: created_at
-        prop__label: label
-        prop__entity_type: group_type
-        prop__name: name
-        prop__domain: domain
-      descriptions:
-        record_index: "Surrogate key for this group, stable across exports."
-        record_id: "Unique identifier for this group; treat as an opaque string. Members reference it through their group_id column."
-        created_sim_time: "When this group was created."
-        active: "TRUE while the group record still exists; FALSE once removed."
-        deactivated_at: "When the group record was removed; NULL while active."
-        prop__label: "Always NULL; use `name` for the group's readable identity."
-        prop__entity_type: "Kind of group record; always 'group' in this dataset."
-    - table: records__journey_instance
-      name: memberships
-      description: "The membership record. Tracks one member's status, assigned once at creation and never revisited."
-      columns:
-        record_index: membership_key
-        created_sim_time: created_at
-        prop__actor: member_id
-        ref_index__actor: member_key
-        prop__journey_type: membership_type
-        prop__current_state: status
-      descriptions:
-        record_index: "Surrogate key for this membership record, stable across exports."
-        record_id: "Unique identifier for this membership record; treat as an opaque string."
-        created_sim_time: "When this membership record was created."
-        active: "TRUE while the membership record still exists; FALSE once removed."
-        deactivated_at: "When the membership record was removed; NULL while active."
-        prop__actor: "The member this record tracks; joins to members.id."
-        ref_index__actor: "Surrogate key of the member this record tracks."
-        prop__journey_type: "How this membership was established; always 'membered' here — assigned once at signup."
-        prop__current_state: "Membership status; always 'joined' here — members stay in their group for life."
+        record_index: "Integer key of this member."
+        record_id: "Identifier of this member, an opaque hex string."
+        prop__group: "The group this member joined at creation; joins groups.group_id. NULL for members in no group."
+        ref_index__group: "Integer key of the member's group; joins groups.group_key. NULL for members in no group."
