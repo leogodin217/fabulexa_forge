@@ -312,3 +312,21 @@ def test_unreadable_config_is_ungated(
     assert code == 3, report
     assert report["gated"] is False
     assert "config" in str(report["reason"])
+
+
+def test_malformed_type2_declaration_is_ungated(
+    records_export: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """Valid YAML whose Type-2 table lacks `key`: exit 3 with a reason naming
+    the missing key, never a traceback."""
+    _, dataset = records_export
+    text = recipe_config_text("dim-scd2-from-records").replace(
+        "      key: [patient_id, valid_from]\n", ""
+    )
+    assert "key:" not in text
+    config = tmp_path / "no_key.yaml"
+    config.write_text(text, encoding="utf-8")
+    code, report = run_gate(_GATE, config, dataset)
+    assert code == 3, report
+    assert report["gated"] is False
+    assert "missing `key`" in str(report["reason"])

@@ -114,6 +114,11 @@ def text_columns(con: duckdb.DuckDBPyConnection) -> list[tuple[str, str]]:
     return [(str(table), str(column)) for table, column in rows]
 
 
+def _quote(identifier: str) -> str:
+    """A DuckDB-quoted identifier."""
+    return '"' + identifier.replace('"', '""') + '"'
+
+
 def column_hits(
     con: duckdb.DuckDBPyConnection, table: str, column: str, tokens: Mapping[str, str]
 ) -> dict[str, int]:
@@ -123,8 +128,8 @@ def column_hits(
     rows = con.execute(
         "WITH vocab AS ("
         " SELECT unnest(?::VARCHAR[]) AS token, unnest(?::VARCHAR[]) AS quoted),"
-        f' cells AS (SELECT CAST("{column}" AS VARCHAR) AS cell FROM "{table}"'
-        f' WHERE "{column}" IS NOT NULL)'
+        f" cells AS (SELECT CAST({_quote(column)} AS VARCHAR) AS cell"
+        f" FROM {_quote(table)} WHERE {_quote(column)} IS NOT NULL)"
         " SELECT token, count(*) FROM cells, vocab"
         " WHERE cell = token OR contains(cell, quoted)"
         " GROUP BY token ORDER BY token",

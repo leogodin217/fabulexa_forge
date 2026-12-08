@@ -44,9 +44,12 @@ from __future__ import annotations
 import argparse
 import json
 from dataclasses import dataclass
+from typing import TypeVar
 
 import duckdb
 import yaml
+
+_T = TypeVar("_T")
 
 #: Exit code for "could not gate". Distinct from 1 so a harness never reports
 #: an unreadable dataset as an invariant violation.
@@ -79,16 +82,39 @@ class Type2Table:
     date_grain: bool
 
 
-def _window_bound(column: dict) -> tuple[str, bool] | None:
+def _field(mapping: object, key: str, kind: type[_T], where: str) -> _T:
+    """`mapping[key]`, checked to be a `kind`.
+
+    Raises:
+        ValueError: `mapping` is not a mapping, lacks `key`, or its value is not
+            a `kind` (main: exit 3), naming `where` and `key`.
+    """
+    if not isinstance(mapping, dict) or key not in mapping:
+        raise ValueError(f"{where}: missing `{key}`")
+    value = mapping[key]
+    if not isinstance(value, kind):
+        raise ValueError(f"{where}: `{key}` must be a {kind.__name__}")
+    return value
+
+
+def _window_bound(column: dict, where: str) -> tuple[str, bool] | None:
     """(bound, elects `as: date`) of a `derived: {scd_window: ...}` column, or
     None for any other column (a `date_ref: {scd_window: ...}` calendar key
-    included)."""
+    included).
+
+    Raises:
+        ValueError: The object form lacks a string `bound`, or the bare form is
+            not a string.
+    """
     derived = column.get("derived")
     if not isinstance(derived, dict) or "scd_window" not in derived:
         return None
     window = derived["scd_window"]
     if isinstance(window, dict):
-        return window["bound"], window.get("as") == "date"
+        bound = _field(window, "bound", str, f"{where} `scd_window`")
+        return bound, window.get("as") == "date"
+    if not isinstance(window, str):
+        raise ValueError(f"{where}: `scd_window` must be a str or a mapping")
     return window, False
 
 
@@ -96,25 +122,32 @@ def _type2_table(decl: dict) -> Type2Table:
     """The gate's view of one `scd: type2` table declaration.
 
     Raises:
-        ValueError: The table declares no valid_from window column.
+        ValueError: The declaration lacks a string `name`, a list of mapping
+            `columns` each with a string `name`, or a list of string `key`, or
+            declares no valid_from window column.
     """
+    name = _field(decl, "name", str, "scd: type2 table")
+    where = f"scd: type2 table '{name}'"
     windows: dict[str, str] = {}
     date_grain = False
-    for column in decl["columns"]:
-        bound = _window_bound(column)
+    for column in _field(decl, "columns", list, where):
+        column_name = _field(column, "name", str, f"{where} column")
+        bound = _window_bound(column, f"{where} column '{column_name}'")
         if bound is None:
             continue
-        windows[bound[0]] = column["name"]
+        windows[bound[0]] = column_name
         date_grain = date_grain or bound[1]
     if "valid_from" not in windows:
         raise ValueError(
-            f"scd: type2 table '{decl['name']}' declares no"
-            " `derived: {scd_window: valid_from}` column"
+            f"{where} declares no `derived: {{scd_window: valid_from}}` column"
         )
     valid_from = windows["valid_from"]
+    key = _field(decl, "key", list, where)
+    if not all(isinstance(k, str) for k in key):
+        raise ValueError(f"{where}: every `key` entry must be a str")
     return Type2Table(
-        name=decl["name"],
-        entity_key=tuple(k for k in decl["key"] if k != valid_from),
+        name=name,
+        entity_key=tuple(k for k in key if k != valid_from),
         valid_from=valid_from,
         valid_to=windows.get("valid_to"),
         date_grain=date_grain,
@@ -137,19 +170,23 @@ def load_type2_tables(config_path: str) -> list[Type2Table]:
     Raises:
         OSError / yaml.YAMLError: The config cannot be read or parsed (main turns
             either into exit 3).
-        ValueError: A declared Type-2 table has no valid_from window column (main:
-            exit 3).
+        ValueError: `dimensional.tables` is not a list of mappings, or a declared
+            Type-2 table is malformed (a missing or wrong-typed `name`, `columns`,
+            column `name`, `key` or window `bound`) or has no valid_from window
+            column (main: exit 3).
     """
     with open(config_path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     dimensional = cfg.get("dimensional") if isinstance(cfg, dict) else None
     if dimensional is None:
         return []
-    return [
-        _type2_table(decl)
-        for decl in dimensional["tables"]
-        if decl.get("scd") == "type2"
-    ]
+    declared: list[Type2Table] = []
+    for decl in _field(dimensional, "tables", list, "dimensional"):
+        if not isinstance(decl, dict):
+            raise ValueError("dimensional.tables: every entry must be a mapping")
+        if decl.get("scd") == "type2":
+            declared.append(_type2_table(decl))
+    return declared
 
 
 def _quote(identifier: str) -> str:

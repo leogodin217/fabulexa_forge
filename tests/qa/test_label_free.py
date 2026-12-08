@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import duckdb
 import pytest
 from _support.emit_rows import history_row, role_elements, structural_row
 from _support.sidecar_builder import (
@@ -328,3 +329,18 @@ def test_empty_stream_dir_is_ungated(labels: Path, tmp_path: Path) -> None:
     assert code == 3, report
     assert report["gated"] is False
     assert "no *.jsonl" in str(report["reason"])
+
+
+def test_column_name_with_a_quote_is_scanned(labels: Path, tmp_path: Path) -> None:
+    """A column named with a `"` is still scanned: holding a token, exit 1 with
+    the hit; holding none, exit 0."""
+    quoted = 'say "hi"'
+    for name, value, expected in (("leaky", "probing", 1), ("clean", "gw01", 0)):
+        dataset = tmp_path / f"{name}.duckdb"
+        with duckdb.connect(str(dataset)) as con:
+            con.execute('CREATE TABLE "a""b" ("say ""hi""" VARCHAR)')
+            con.execute('INSERT INTO "a""b" VALUES (?)', [value])
+        code, report = run_gate(_GATE, "--labels", labels, "--dataset", dataset)
+        assert code == expected, report
+        hits = [{"table": 'a"b', "column": quoted, "token": "probing", "count": 1}]
+        assert report["hits"] == (hits if expected else [])
