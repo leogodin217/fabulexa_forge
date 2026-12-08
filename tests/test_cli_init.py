@@ -1,8 +1,8 @@
 """Tests for the `fabulexa-forge init` CLI verb.
 
-The engine's proposal (stub order, journey facts, candidates by target role,
-collisions) is decided in `tests/exporters/dimensional/test_init.py`; these
-cases keep the CLI's subjects: file and stdout output, `main` dispatch,
+The engine's proposal (stub order, journey facts, active fact edges and
+candidates by target role, collisions) is decided in
+`tests/exporters/dimensional/test_init.py`; these cases keep the CLI's subjects: file and stdout output, `main` dispatch,
 `--mode`, stderr notices, the scenario / table / column annotations, census
 evidence on a tracked column, the `presentation_keys` advisory and the `keys`
 block, loadability, and determinism through the CLI.
@@ -11,9 +11,9 @@ Every dimensional case builds its emit through
 `_support.sidecar_builder.write_emit` from type declarations, with no rows:
 a dimension type `location` (one constant column, so `scd: type1`), a
 dimension type `sensor` (a constant `label` and a tracked `status`, so
-`scd: type2`), a fact type `event` with a fixed reference to `location`, and a
-fact-role engine kind `engine__zone` owning a `zones` collection whose
-reference field `entity` lists `location` and `event`.
+`scd: type2`), a fact type `event` with a constant fixed reference to
+`location`, and a fact-role engine kind `engine__zone` owning a `zones`
+collection whose reference field `entity` lists `location` and `event`.
 """
 
 from __future__ import annotations
@@ -74,11 +74,12 @@ _SLICE_ONLY_REGION = prop_column(
     "prop__region", "VARCHAR", history_tracked=False, temporal_class="slice_only"
 )
 
-_FK_CANDIDATE = (
-    "# - {name: location_id, fk: {to: dim_location, via: reference,"
-    " path: [prop__location]}}  # candidate: reference to dimension-role 'location'"
+_ACTIVE_FK = (
+    "        - {name: location_id, fk: {to: dim_location, via: reference,"
+    " path: [prop__location]}}  # proposal: constant reference to dimension-role"
+    " 'location'"
 )
-"""`event`'s commented `fk` candidate for its fixed reference to `location`."""
+"""`event`'s active `fk` line for its constant fixed reference to `location`."""
 
 
 # ---------------------------------------------------------------------------
@@ -378,12 +379,13 @@ def test_fact_type_proposes_fact_stub(tmp_path: Path) -> None:
     assert "{name: id, from: record_id}" in content
 
 
-def test_fixed_reference_to_dimension_offers_fk_candidate(tmp_path: Path) -> None:
-    """A fixed reference to a dimension-role type is offered as a commented
-    `fk` candidate naming its path, never as an active column."""
+def test_constant_fixed_reference_to_dimension_is_an_active_fk(tmp_path: Path) -> None:
+    """A fact type's constant fixed reference to a dimension-role type is
+    proposed as an active `fk` naming its path, never as a candidate."""
     content = _init_text(build_fact_type_emit(tmp_path / "emit"), tmp_path)
-    assert _FK_CANDIDATE in content
-    assert _column_names(_active_table(content, "fact_event")) == ["id"]
+    assert _ACTIVE_FK in content.splitlines()
+    assert "# candidate:" not in content
+    assert _column_names(_active_table(content, "fact_event")) == ["id", "location_id"]
 
 
 # ---------------------------------------------------------------------------
@@ -738,15 +740,16 @@ def test_undeclared_kind_proposes_record_index_scalar(tmp_path: Path) -> None:
     _assert_proposal_passes_its_own_gates(tmp_path / "candidate.yaml", emit_dir)
 
 
-def test_fk_candidates_remain_target_key_free(tmp_path: Path) -> None:
-    """FK-candidate comments never carry target_key, regardless of election."""
+def test_proposed_fks_remain_target_key_free(tmp_path: Path) -> None:
+    """A proposed `fk` (here the booking fact's active edge to `actor`) never
+    carries target_key, regardless of election."""
     emit_dir = build_actor_with_referencing_booking_emit(
         tmp_path / "emit", _ACTOR_PRESENTATION_KEYS
     )
     content = _init_text(emit_dir, tmp_path)
     assert "  # actor: presentation_id\n" in content
     assert (
-        "# - {name: actor_id, fk: {to: dim_actor, via: reference,"
+        "- {name: actor_id, fk: {to: dim_actor, via: reference,"
         " path: [prop__actor]}}" in content
     )
     assert "target_key" not in content

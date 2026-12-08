@@ -1048,7 +1048,7 @@ comes from a type or lifecycle the scenario named.
 |---|---|
 | role `dimension`, ≥ 1 tracked proposed column | `role: dim`, `scd: type2`, records grain, `key: [id, valid_from]`, `id` from `record_index`, the proposed columns, `valid_from` / `valid_to` |
 | role `dimension`, no tracked proposed column | `role: dim`, `scd: type1`, records grain, `key: [id]`, `id` from `record_index`, the proposed columns |
-| role `fact` | `role: fact`, records grain, `key: [id]`, `id` from `record_id`, the proposed columns |
+| role `fact` | `role: fact`, records grain, `key: [id]`, `id` from `record_id`, the proposed columns, then its active fact edges (below) |
 | type `T` running lifecycle `L` | a journey fact: `role: fact`, `grain: history_interval`, `kind: T`, `property: state__<L>`, `key: [<T>_id, entered_sim_time]`; columns `<T>_id` (an `fk` to `dim_<T>` via `reference` when `T` is a dimension, else `from: record_id`), `state` from `value`, `entered_sim_time` from `sim_time`, `entered_at` and `left_at` as `derived: timestamp` of `sim_time` and `lead_sim_time` |
 
 A dimension stub is type-2 exactly when a column it proposes is tracked. A type's
@@ -1062,15 +1062,34 @@ fact is never type-2, so they cost one value per record.
 **Proposed columns.** On every records stub, the kind's payload and presentation
 columns in sidecar order, less `slice_only` columns (one `slice-only-column-omitted`
 notice each), reference columns (a `prop__` column carrying `references` or
-`references_kinds`), which become candidates, and — on a dimension stub — the type's
+`references_kinds`), which become active fact edges or candidates, and — on a dimension stub — the type's
 lifecycle columns (those the sidecar marks `engine_written` `lifecycle_state`,
 `lifecycle_run` or `lifecycle_entered`). On a type with more than one origin entry,
 `{name: origin, from: origin}` is proposed, its comment listing each origin id with its
 form and name.
 
+**Active fact edges.** On a fact-role type's records stub, after the proposed columns,
+each fixed (single-target) reference `prop__<p>` of `temporal_class: constant` whose
+target `T` is a declared type is proposed **active**, in sidecar column order, so the
+unedited proposal's facts carry their dimension keys:
+
+| Edge | Active column |
+|---|---|
+| constant fixed reference `prop__<p>` to a dimension-role type `T` | `{name: <p>_id, fk: {to: dim_<T>, via: reference, path: [prop__<p>]}}  # proposal: constant reference to dimension-role '<T>'` |
+| constant fixed reference `prop__<p>` to a fact-role type `T` | `{name: <p>_id, correlation: prop__<p>}  # proposal: constant reference to fact-role '<T>'` |
+
+Every other edge of a fact type stays a candidate: an any-kind reference, a tracked
+reference (the records grain would read the record's last value, not the fact's), a
+reference into an engine kind (its stub is commented out and its name is the author's),
+and every membership edge (it fans the fact out per binding without the role `where`,
+whose values are data `init` does not read). Dimension stubs, journey facts and
+engine-kind stubs gain no active edge. The `fk` renders the target's `record_index`
+election and the correlation stays `record_id`-space, as the dim and fact ids do
+([`key-election.md`](key-election.md) § Boundaries), so the two agree.
+
 **Candidates.** On each records stub that is not type-2, one comment candidate per
-reference edge of the kind, read through the same reference graph and membership
-locator the export uses:
+reference edge of the kind not proposed active, read through the same reference graph
+and membership locator the export uses:
 
 | Edge | Candidate |
 |---|---|
@@ -1087,9 +1106,11 @@ target kind alone.
 **Gate-clean by construction.** The active part of the proposal — every type stub and
 every journey fact, unedited — loads and exports without error on a conformant emit:
 every active column reads a declared column of its grain, no active column is a mode a
-type-2 table refuses (no candidate is active and no identity sibling is proposed), the
-journey fact's `fk` is the zero-hop edge to a stub `init` itself proposed, and every
-key column is horizon-invariant.
+type-2 table refuses (no candidate is active, no active fact edge sits on a type-2
+stub, and no identity sibling is proposed), the journey fact's `fk` and every active
+fact edge's `fk` is a zero-hop `via: reference` edge to a stub `init` itself proposed,
+every active correlation is a raw `prop__` reference to a fact type, and every key column
+is horizon-invariant.
 
 **Every SCD-2 column proposal carries its versions-per-record evidence.** A tracked
 column with many versions per record is operational state wearing an attribute's
@@ -1135,8 +1156,8 @@ cross-mode `keys` election block — `record_index` active for every kind, each
 kind's resolvable alternatives (`record_id` always, `presentation_id` where the
 kind carries a claim) offered as swap-not-join comments — and aligns its dim
 stubs with it: every proposed dim's `id` column sources `from: record_index`, so
-the dim-key agreement check holds by construction; FK candidates are comments,
-`target_key`-free ([`key-election.md`](key-election.md) § `init` proposals).
+the dim-key agreement check holds by construction; proposed `fk`s, active or
+candidate, are `target_key`-free ([`key-election.md`](key-election.md) § `init` proposals).
 `init` consults the reader's strict accessor and shares its strict-on-read
 behavior — an incoherent present block refuses `init` too
 ([`reader.md`](reader.md) § The presentation-keys registry is strict on read,
@@ -1412,6 +1433,15 @@ always receives a validated `Literal["csv","duckdb"]`.
 - **`init`'s candidates follow the target's declared role.** A reference to a
   fact-role kind cannot be an `fk` (`FkTargetIsDim`), so offering one would propose an
   error; the degenerate correlation key is the warehouse's shape for it.
+- **A fact type's constant fixed edges are proposed active.** With every edge a
+  comment, the unedited star's facts carried no dimension key and joined nothing. A
+  constant fixed reference to a type is safe to activate: a zero-hop edge to a stub
+  `init` proposed, read at the fact's own grain. Tracked references stay candidates (a
+  records-grain fact would read the last value, not the fact's), as do any-kind,
+  engine-kind and membership edges (no target name yet, or a role `where` `init`
+  cannot read). Keying fact stubs `from: record_index` instead was rejected: fact ids
+  and correlations are `record_id`-space by contract, so it would break fact-to-fact
+  joins.
 - **A dimension stub proposes no lifecycle columns.** The journey facts carry each
   lifecycle's states over time; proposing them on the dimension made every
   lifecycle-bearing dimension type-2 and versioned at every state change. An author who

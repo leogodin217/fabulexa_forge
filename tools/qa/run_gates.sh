@@ -168,7 +168,7 @@ gate_dataset() {  # row, config, dataset, bundle, allowlist, re-export hint
     return
   fi
 
-  uv run python tools/qa/scd2_windows.py "$ds" >"$GATE_TMP"/qa_scd2_"${tag}".json 2>"$GATE_TMP"/qa_scd2_"${tag}".err
+  uv run python tools/qa/scd2_windows.py "$cfg" "$ds" >"$GATE_TMP"/qa_scd2_"${tag}".json 2>"$GATE_TMP"/qa_scd2_"${tag}".err
   local ec_scd2=$?
 
   uv run python tools/qa/refs_resolve.py "$cfg" "$ds" >"$GATE_TMP"/qa_refs_"${tag}".json 2>"$GATE_TMP"/qa_refs_"${tag}".err

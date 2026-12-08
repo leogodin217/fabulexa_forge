@@ -31,6 +31,8 @@ from _support.sidecar_builder import (
     OriginDecl,
     StateDecl,
     TypeDecl,
+    any_kind_reference_columns,
+    reference_columns,
     write_emit,
 )
 from _support.spanning import constant_property
@@ -637,39 +639,183 @@ def test_type_with_one_origin_proposes_no_origin_column(spanning_text: str) -> N
 
 
 # ---------------------------------------------------------------------------
-# Claims 59-62: edge candidates
+# Claims 59-62: active fact edges and edge candidates
 # ---------------------------------------------------------------------------
 
 
-def test_fixed_reference_to_a_dimension_offers_an_fk_candidate(
+def _edge_line(spec: str, role: str, target: str) -> str:
+    """An active fact-edge line exactly as `init` writes it."""
+    return f"        - {spec}  # proposal: constant reference to {role}-role '{target}'"
+
+
+def test_fact_stub_constant_reference_to_a_dimension_type_is_active(
     spanning_text: str,
 ) -> None:
-    """Claim 59: `fact_order`'s fixed references to the dimension-role
-    `customer` and `courier` are `fk` candidates naming their hop."""
-    assert candidates(stub_named(spanning_text, "fact_order").lines) == [
+    """`fact_order`'s constant fixed references to the dimension-role
+    `customer` and `courier` are active `fk` lines with their comments, and
+    neither is offered again as a commented candidate."""
+    stub = stub_named(spanning_text, "fact_order")
+    lines = list(stub.lines)
+    for prop in ("customer", "courier"):
+        expected = _edge_line(
+            f"{{name: {prop}_id, fk: {{to: dim_{prop}, via: reference,"
+            f" path: [prop__{prop}]}}}}",
+            "dimension",
+            prop,
+        )
+        assert expected in lines
+    assert column_names(stub.table)[-2:] == ["customer_id", "courier_id"]
+    assert candidates(stub.lines) == []
+
+
+def test_fact_stub_constant_reference_to_a_fact_type_is_an_active_correlation(
+    spanning_text: str,
+) -> None:
+    """`fact_parcel`'s `shipment` names the fact-role `order`, so it is an
+    active `correlation` column, not a candidate."""
+    stub = stub_named(spanning_text, "fact_parcel")
+    assert (
+        _edge_line("{name: shipment_id, correlation: prop__shipment}", "fact", "order")
+        in stub.lines
+    )
+    assert {"name": "shipment_id", "correlation": "prop__shipment"} in columns_of(
+        stub.table
+    )
+    assert candidates(stub.lines) == []
+
+
+def write_edges_emit(dest: Path) -> None:
+    """A rowless emit of the edges `init` must leave as candidates: a fact type
+    `visit` with a tracked fixed reference `zone` to the dimension type `zone`,
+    an any-kind reference `about` (`zone`, `visit`) and a constant fixed
+    reference `desk` to the dimension-role engine kind `engine__desk`; and a
+    type-1 dimension `zone` with a constant fixed reference `region` to the
+    dimension type `region`."""
+    listed = (OriginDecl("listed", "listed"),)
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="visit",
+                role="fact",
+                origins=listed,
+                properties=(
+                    *reference_columns(
+                        "zone", "zone", history_tracked=True, temporal_class="tracked"
+                    ),
+                    *any_kind_reference_columns(
+                        "about",
+                        ("visit", "zone"),
+                        history_tracked=False,
+                        temporal_class="constant",
+                    ),
+                    *reference_columns(
+                        "desk",
+                        "engine__desk",
+                        history_tracked=False,
+                        temporal_class="constant",
+                    ),
+                ),
+            ),
+            TypeDecl(
+                name="zone",
+                role="dimension",
+                origins=listed,
+                properties=(
+                    constant_property("label", "VARCHAR"),
+                    *reference_columns(
+                        "region",
+                        "region",
+                        history_tracked=False,
+                        temporal_class="constant",
+                    ),
+                ),
+            ),
+            TypeDecl(
+                name="region",
+                role="dimension",
+                origins=listed,
+                properties=(constant_property("label", "VARCHAR"),),
+            ),
+        ),
+        engine_kinds=(
+            EngineKindDecl(
+                name="engine__desk",
+                role="dimension",
+                description="A desk",
+                columns=(),
+            ),
+        ),
+        rows={},
+    )
+
+
+@pytest.fixture(scope="module")
+def edges_text(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """`init`'s proposal over the edges emit."""
+    dest = tmp_path_factory.mktemp("edges")
+    write_edges_emit(dest)
+    return propose(dest)
+
+
+def test_fact_stub_tracked_reference_stays_a_candidate(edges_text: str) -> None:
+    """`visit`'s tracked reference to `zone` is a commented `fk` candidate,
+    never an active column: the records grain would read its last value."""
+    stub = stub_named(edges_text, "fact_visit")
+    assert {
+        "name": "zone_id",
+        "fk": {"to": "dim_zone", "via": "reference", "path": ["prop__zone"]},
+    } in candidates(stub.lines)
+    assert "zone_id" not in column_names(stub.table)
+
+
+def test_fact_stub_any_kind_and_engine_kind_edges_stay_candidates(
+    edges_text: str,
+) -> None:
+    """`visit`'s any-kind `about` and its constant reference into the engine
+    kind `engine__desk` stay commented candidates; the stub proposes no edge
+    column active."""
+    stub = stub_named(edges_text, "fact_visit")
+    assert candidates(stub.lines) == [
         {
-            "name": "customer_id",
+            "name": "zone_id",
+            "fk": {"to": "dim_zone", "via": "reference", "path": ["prop__zone"]},
+        },
+        {
+            "name": "about_zone_id",
             "fk": {
-                "to": "dim_customer",
+                "to": "dim_zone",
                 "via": "reference",
-                "path": ["prop__customer"],
+                "path": [{"column": "prop__about", "kind": "zone"}],
             },
         },
+        {"name": "about_id", "correlation": "prop__about"},
+        {"name": "about_kind", "from": "ref_kind__about"},
         {
-            "name": "courier_id",
-            "fk": {"to": "dim_courier", "via": "reference", "path": ["prop__courier"]},
+            "name": "desk_id",
+            "fk": {
+                "to": "<name of the engine__desk table>",
+                "via": "reference",
+                "path": ["prop__desk"],
+            },
         },
     ]
+    assert column_names(stub.table) == ["id"]
 
 
-def test_fixed_reference_to_a_fact_offers_a_correlation_candidate(
-    spanning_text: str,
-) -> None:
-    """Claim 59: `fact_parcel`'s `shipment` names the fact-role `order`, so it
-    is a `correlation` candidate."""
-    assert candidates(stub_named(spanning_text, "fact_parcel").lines) == [
-        {"name": "shipment_id", "correlation": "prop__shipment"},
+def test_dimension_stub_reference_candidates_unchanged(edges_text: str) -> None:
+    """The type-1 dimension `zone`'s constant fixed reference to the dimension
+    `region` stays a commented `fk` candidate; only fact stubs gain active
+    edges."""
+    stub = stub_named(edges_text, "dim_zone")
+    assert stub.table["scd"] == "type1"
+    assert candidates(stub.lines) == [
+        {
+            "name": "region_id",
+            "fk": {"to": "dim_region", "via": "reference", "path": ["prop__region"]},
+        },
     ]
+    assert column_names(stub.table) == ["id", "label"]
 
 
 def test_any_kind_reference_offers_per_dimension_fk_then_correlation(
@@ -840,6 +986,76 @@ def test_unedited_proposal_loads_and_exports(
     assert _exported_tables(out, fmt) == sorted(
         str(table["name"]) for table in active_tables(spanning_text)
     )
+
+
+def _records_table_of(tables: list[dict[str, object]], kind: str) -> str:
+    """The active records-grain table sourcing `kind`."""
+    (name,) = (
+        str(t["name"])
+        for t in tables
+        if source_of(t) == {"grain": "records", "kind": kind}
+    )
+    return name
+
+
+def _orphans(conn: duckdb.DuckDBPyConnection, edge: tuple[str, str, str]) -> int:
+    """Non-NULL values of `table.column` that are no `id` of `target`."""
+    table, column, target = edge
+    row = conn.execute(
+        f'SELECT count(*) FROM "{table}" WHERE "{column}" IS NOT NULL'
+        f' AND "{column}" NOT IN (SELECT id FROM "{target}")'
+    ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def test_unedited_proposal_facts_join_their_dimensions(
+    spanning_dir: Path, spanning_text: str, tmp_path: Path
+) -> None:
+    """The unedited proposal's every active `fk` column's non-NULL values are
+    keys of its target dim, every active correlation's values are ids of the
+    target fact (0 orphans each), and `fact_order` carries both fk columns."""
+    config_path = tmp_path / "dimensional.yaml"
+    config_path.write_text(spanning_text, encoding="utf-8")
+    out = tmp_path / "out.duckdb"
+    with open_emit(spanning_dir) as emit:
+        export_dimensional(
+            emit,
+            load_export_config(config_path),
+            out,
+            "duckdb",
+            None,
+            discard_notice_sink,
+            None,
+            supplements=(),
+        )
+        sidecar = emit.sidecar
+        tables = active_tables(spanning_text)
+        edges: list[tuple[str, str, str]] = []
+        for table in tables:
+            for column in columns_of(table):
+                fk = column.get("fk")
+                if isinstance(fk, dict):
+                    edges.append((str(table["name"]), str(column["name"]), fk["to"]))
+                elif "correlation" in column:
+                    target_kind = sidecar.column(
+                        f"{RECORDS_TABLE_PREFIX}{source_of(table)['kind']}",
+                        str(column["correlation"]),
+                    ).references
+                    assert target_kind is not None
+                    edges.append(
+                        (
+                            str(table["name"]),
+                            str(column["name"]),
+                            _records_table_of(tables, target_kind),
+                        )
+                    )
+    assert {("fact_order", "customer_id"), ("fact_order", "courier_id")} <= {
+        (table, column) for table, column, _ in edges
+    }
+    assert ("fact_parcel", "shipment_id", "fact_order") in edges
+    with duckdb.connect(str(out), read_only=True) as conn:
+        assert {edge: _orphans(conn, edge) for edge in edges} == dict.fromkeys(edges, 0)
 
 
 def test_proposal_is_deterministic(spanning_dir: Path) -> None:

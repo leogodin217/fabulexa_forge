@@ -27,6 +27,9 @@ Five runs, one test:
   junction; and a log of two disjoint `customer` sources split by `origin`
   plus `order`.
 
+A sixth test plants an overlap in a Type-2 recipe dataset and expects the
+scd2 cell to FAIL.
+
 Order: the bundle, then the config, then the DuckDB export, so no input is
 newer than the dataset. The dimensional runs populate every table, so they
 and both source runs populate every table, so they pass no `--expected-empty`
@@ -53,6 +56,7 @@ from _support.sidecar_builder import (
     write_emit,
 )
 from _support.spanning import constant_property
+from recipes._recipe_fixture import build_recipe_emit
 
 from exporters.dimensional._spanning import spanning_dimensional_config_text
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
@@ -64,6 +68,7 @@ from qa._gate_runs import (
     run_gates_command,
     write_spanning_bundle,
 )
+from qa.test_scd2_windows import PLANT_OVERLAP, recipe_config_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -391,3 +396,28 @@ def test_five_gates_pass(tmp_path: Path, build: Callable[[Path], _Run]) -> None:
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert matrix_cells(proc.stdout, label) == ["PASS"] * len(_GATES), proc.stdout
+
+
+def test_dataset_mode_scd2_fails_on_planted_overlap(tmp_path: Path) -> None:
+    """`run_gates.sh --dataset` over the `dim-scd2-from-records` recipe export
+    with an overlap planted in `dim_patient` (keyed `patient_id`): the scd2
+    cell is FAIL and the run exits nonzero, so the config reaches the gate."""
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    build_recipe_emit(bundle)
+    config, dataset = export_to_duckdb(
+        bundle, recipe_config_text("dim-scd2-from-records"), tmp_path
+    )
+    with duckdb.connect(str(dataset)) as con:
+        con.execute(PLANT_OVERLAP)
+    label = "planted"
+
+    proc = subprocess.run(
+        run_gates_command(bundle, config, dataset, label, None),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode >= 1, proc.stdout + proc.stderr
+    assert matrix_cells(proc.stdout, label)[0] == "FAIL", proc.stdout

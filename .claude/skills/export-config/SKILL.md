@@ -108,7 +108,7 @@ copying a recipe and, when you change a block, reading that model class via ccls
 |---|---|---|
 | `docs/recipes/README.md` | **The recipe index: the primary copy-adapt source.** One narrow recipe per capability, every one run by a test against the recipe fixture (the bed world: patients wait in a bed queue and hold beds; the index's § The recipe world lists every row). Dimensional: SCD-2 / Type-1 dims, the discriminator split, facts from records / history / history interval / membership, FK via reference or membership with the `path` hint, `lookup`, derived columns, `exclude`, `rebase`, renames, descriptions, supplements, the generated calendar. Source: state tables, junctions, the event log, `columns` / `ignore` / `rename`, `kind_labels`, render elections. Base: the bare dump, `exclude`, `rename`, `slice_at`, render. Streaming: state-changes, membership-events, `where`, `only` / `ignore`, `rename`, `kind_labels`, debezium, pacing. | `tools/mdnav docs/recipes/README.md`, pick the recipe whose capability matches, copy its `config.yaml`. |
 | `src/fabulexa_forge/config/models.py` | **Every config type: fields, types, required / optional, cross-field rules.** Its field types and validators are authoritative; its docstring prose is checked against a running recipe (Code Is Truth). | Locate the class with cclsp `find_workspace_symbols` / `find_definition` (`TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, `LookupClause`, `ExcludeDecl`, `SourceConfig`, `SourceTableDecl`, `SourceEventSourceDecl`, `BaseConfig`, `RenameEntry`, `StreamConfig`, `KindStream`, `MembershipStream`, `MembershipRef`), then read that class's body from the returned line with an offset and a limit: field types, attribute docstrings (field meaning) and `@model_validator` docstrings (the rules). `get_hover` returns only the class docstring. A first-call timeout means the index is warming: retry. **Never read the whole file to find one field.** |
-| `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out, and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) with no `where` on the role they bind. Dimensional `init` also proposes what § Decision rules rejects: a `keys:` block electing `record_index` for every population while its fact stubs key `from: record_id` (§ Per mode, `keys:`), a Type-2 dim for any type with a tracked column (a capacity counter at hundreds of versions per record included), and a lifecycle fact named `fact_<type>_<lifecycle>` keyed `from: record_id`. Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a bare `mode: base` is already complete. |
+| `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out, and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) with no `where` on the role they bind. Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It also proposes what § Decision rules rejects: a Type-2 dim for any type with a tracked column (a capacity counter at hundreds of versions per record included), and a lifecycle fact named `fact_<type>_<lifecycle>` keyed `from: record_id`. Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a bare `mode: base` is already complete. |
 | `uv run fabulexa-forge export` / `uv run fabulexa-forge stream` | The **mechanical** gate: the YAML load plus the full reshape against an emit. It judges grammar, never meaning. | Run until exit 0, then profile (§ Workflow step 5). There is no config-only `validate` verb for export configs. |
 | `docs/examples/<world>/` | Curated full-world configs with a header decision log. | Optional: § Decision logs carries a worked header of its own. Read as a model of *reasoning*, never copy their claims. A curated config that names a column or kind this emit's sidecar lacks was written for another emit or format: it teaches nothing about this one. |
 
@@ -389,30 +389,12 @@ keys (§ Per mode, Dimensional).
 
    Then check the joins are writable, which the profile cannot see: every FK names its
    target's key column, and for an SCD-2 target the fact carries a timestamp comparable
-   to `valid_from` / `valid_to`. For each SCD-2 dim, check its windows (dataset, table
-   and the record's key column as arguments; the QA gate does not do this for a
-   domain-named key, § Publishing an example):
+   to `valid_from` / `valid_to`. Every SCD-2 dim's windows are checked by the SCD-2
+   gate, which reads your config (§ Publishing an example); run it now:
+   `uv run python tools/qa/scd2_windows.py my-config.yaml <out>.duckdb` must exit 0
+   with every Type-2 table in `scd2_tables_checked`.
 
-   ```bash
-   uv run python - <out>.duckdb <dim_table> <record_key_column> <<'EOF'
-   import sys, duckdb
-   db, table, key = sys.argv[1:4]
-   c = duckdb.connect(db, read_only=True)
-   overlaps = c.execute(
-       f'select count(*) from (select valid_to, lead(valid_from) over'
-       f' (partition by "{key}" order by valid_from) as nxt from "{table}")'
-       " where nxt is not null and (valid_to is null or nxt < valid_to)").fetchone()[0]
-   inverted = c.execute(f'select count(*) from "{table}"'
-                        " where valid_to is not null and valid_to <= valid_from").fetchone()[0]
-   not_one_open = c.execute(
-       f'select count(*) from (select "{key}" from "{table}" group by 1'
-       " having count(*) filter (where valid_to is null) <> 1)").fetchone()[0]
-   print(f"{table}: overlapping {overlaps}, inverted {inverted},"
-         f" keys without exactly one open row {not_one_open}")
-   EOF
-   ```
-
-   All three must be 0. Then read the generated `<out>-<mode>-readme.md`: its table
+   Then read the generated `<out>-<mode>-readme.md`: its table
    and column descriptions are inherited from the sidecar, so they speak of the
    *type* and its engine bookkeeping, not your table. A collection fact reads as the
    collection ("every record currently waiting"), a fact and a dim over one type both
@@ -697,8 +679,15 @@ before you rely on it.
   `presentation_keys` mints one and an analyst should read it, `record_index` for a
   dense creation-order number), key its dim `from:` the same surface, and reach it
   from every other table through `fk`. `init` elects `record_index` for every
-  population, engine kinds included, while its fact stubs key `from: record_id`:
-  those two disagree, so re-decide both.
+  population, engine kinds included, and keys its fact stubs `from: record_id`;
+  the two agree. Dims and every `fk` render the election (`record_index`), while
+  fact ids and `correlation` columns are `record_id`-space by contract
+  (`docs/architecture/key-election.md` § Boundaries), so a fact-to-fact correlation
+  joins the target fact's `id`. The election reaches a fact-role kind only through
+  an `fk` into a thin dim over it. `init` proposes a fact's constant fixed edges
+  active (`fk` to a dimension type, `correlation` to a fact type) and leaves
+  any-kind, tracked, engine-kind and membership edges as commented candidates: wire
+  those yourself (a membership edge needs the role `where`).
 - **`date_dimension`** (`from` / `to`, ISO dates) generates `dim_date`
   (`examples/recipes/date-dimension/config.yaml`); `date_ref` columns key into it. Its
   range must cover every date a `date_ref` produces. For the simulated span, read
@@ -816,11 +805,13 @@ is then empty, and any empty table fails). Ship at 5/5 PASS. A `STALE`, `UNGATED
 `UNSTABLE` or `MISSING` cell is not a data defect but is not a pass either: rebuild
 and re-gate.
 
-**Know what each PASS covers.** The SCD-2 gate checks only tables carrying columns
-named exactly `id`, `valid_from` and `valid_to`. A domain-named dim key
-(`driver_id`, as § Naming requires) puts every Type-2 dim outside it, and a dataset
-with no Type-2 dim at all gives it nothing to check: both PASS having checked
-nothing. Step 5's window check is what covers your Type-2 dims.
+**Know what each PASS covers.** The SCD-2 gate reads the config and checks every
+table it declares `scd: type2`, whatever its key and window columns are named
+(`driver_id`, `effective_from`), honouring an `as: date` election (same-day versions
+collapse to `valid_from = valid_to` and pass). A declared Type-2 table it cannot
+check (absent from the dataset, a declared column missing, no `valid_to` declared)
+is UNGATED, never PASS. A config declaring no Type-2 table passes with
+`scd2_tables_declared: []`: an absence of coverage, not evidence.
 
 **`expected-empty.yaml`** is the zero-row gate's allowlist, keyed by mode, each entry
 a table name and the world fact that makes it empty. Every other empty table fails

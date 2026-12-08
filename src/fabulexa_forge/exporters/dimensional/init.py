@@ -3,8 +3,9 @@
 Reads the sidecar's `types`, `lifecycles`, `engine_kinds` and origin
 registries and emits a commented candidate config the author edits: one stub
 per type followed by its journey facts, then one commented stub per engine
-kind whose name the author supplies. Reference edges are offered as comment
-candidates that follow the target's declared role, read through the same
+kind whose name the author supplies. A fact type's constant fixed references to
+other types are proposed active; every other reference edge is offered as a
+comment candidate. Both follow the target's declared role, read through the same
 reference graph and membership locator the export uses, so the proposal and
 the export never disagree on what an edge is.
 """
@@ -303,6 +304,64 @@ def _reference_candidates(sidecar: Sidecar, hops: Sequence[ReferenceHop]) -> lis
     return lines
 
 
+def _active_fact_edges(
+    sidecar: Sidecar,
+    kind: str,
+    hops: Sequence[ReferenceHop],
+) -> tuple[list[str], tuple[ReferenceHop, ...]]:
+    """The edge columns a fact-role type's records stub proposes active.
+
+    A fixed (single-target) reference column of `temporal_class: constant` whose
+    target is a declared type becomes an active column, in sidecar column order:
+    to a dimension-role type `{name: <p>_id, fk: {to: dim_<T>, via: reference,
+    path: [prop__<p>]}}` with the comment `# proposal: constant reference to
+    dimension-role '<T>'`; to a fact-role type `{name: <p>_id, correlation:
+    prop__<p>}` with `# proposal: constant reference to fact-role '<T>'`. These are
+    the same entries `_reference_candidates` writes as comments.
+
+    Every other hop stays a candidate: an any-kind reference, a tracked reference
+    (the records grain would read its last value, not the fact's), and a reference
+    into an engine kind (its stub is commented out and its name is the author's).
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The fact-role type (`Sidecar.role_of(kind) == "fact"`, in `types()`).
+        hops: The kind's reference-graph hops, in sidecar column order.
+
+    Returns:
+        (active column lines, the hops `_reference_candidates` still offers).
+    """
+    table_name = f"{RECORDS_TABLE_PREFIX}{kind}"
+    types = sidecar.types()
+    active: list[str] = []
+    remaining: list[ReferenceHop] = []
+    for hop in hops:
+        column_name = hop.column.name
+        target = hop.target_kind
+        if (
+            hop.kind_column is not None
+            or target not in types
+            or sidecar.temporal_class(table_name, column_name) != "constant"
+        ):
+            remaining.append(hop)
+            continue
+        prop = column_name.removeprefix(PROP_PREFIX)
+        role = sidecar.role_of(target)
+        if role == "dimension":
+            entry = (
+                f"{{name: {prop}_id, fk: {{to: {_target_stub_name(sidecar, target)},"
+                f" via: reference, path: [{column_name}]}}}}"
+            )
+        else:
+            entry = f"{{name: {prop}_id, correlation: {column_name}}}"
+        active.append(
+            _column_line(
+                f"{entry}  # proposal: constant reference to {role}-role '{target}'"
+            )
+        )
+    return active, tuple(remaining)
+
+
 def _membership_candidates(
     sidecar: Sidecar, kind: str, collections: Sequence[str]
 ) -> list[str]:
@@ -353,7 +412,9 @@ def _records_stub(
 ) -> list[str]:
     """The records-grain stub of one type or engine kind, uncommented.
 
-    `scd` is decided by `_is_type2` over the proposed columns.
+    `scd` is decided by `_is_type2` over the proposed columns. On a fact-role
+    type, the active edge lines (`_active_fact_edges`) follow the proposed
+    columns and `_reference_candidates` receives only the remaining hops.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -411,6 +472,9 @@ def _records_stub(
         )
         lines.append(_column_line("{name: valid_to, derived: {scd_window: valid_to}}"))
     else:
+        if kind in sidecar.types() and sidecar.role_of(kind) == "fact":
+            active, hops = _active_fact_edges(sidecar, kind, hops)
+            lines += active
         lines += _reference_candidates(sidecar, hops)
         lines += _membership_candidates(sidecar, kind, collections)
     return lines
@@ -635,10 +699,19 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     `reference` when `T` is a dimension, else `from: record_id`), `state`,
     `entered_sim_time`, `entered_at` and `left_at`.
 
+    Active fact edges (`_active_fact_edges`), on a fact type's records stub
+    after its proposed columns: each fixed reference of `temporal_class:
+    constant` to a type is an active `{name: <p>_id, fk: {to: dim_<T>, via:
+    reference, path: [prop__<p>]}}` (dimension-role `T`) or `{name: <p>_id,
+    correlation: prop__<p>}` (fact-role `T`), so the unedited proposal's facts
+    join its dimensions.
+
     Candidates (comments, never active), on every records stub that is not
-    type-2, from `build_reference_graph` hops of the kind and the kind's
-    collections: `fk` candidates to dimension-role targets, `correlation`
-    candidates to fact-role targets, and `fk via: membership` candidates per
+    type-2, from `build_reference_graph` hops of the kind not proposed active
+    and the kind's collections: `fk` candidates to dimension-role targets,
+    `correlation` candidates to fact-role targets (any-kind, tracked and
+    engine-kind edges of a fact type stay here), and `fk via: membership`
+    candidates per
     dimension-role kind of a reference field (`find_membership_table`,
     `reference_fields`). A target's stub name is `dim_<T>` for a type and
     `<name of the K table>` for an engine kind `K`. No candidate carries
