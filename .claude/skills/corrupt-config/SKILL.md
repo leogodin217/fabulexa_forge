@@ -109,7 +109,11 @@ series long enough for every `history` operation. Pick by the lesson:
 
 Several lessons only show in an export once one line of the source proposal is
 uncommented (a membership junction such as the bed holders or the queue waiters); the
-recipe's **In an export** part names the line.
+recipe's **In an export** part names the line. A lesson on a reference into a kind the
+proposal comments out (`prop__capacity__queue` into `engine__queue`) also needs the
+`ignore:` entries `init --mode source` writes for that reference deleted, on the
+state table and on its `versions` source; unedited, the proposal does not export the
+column at all.
 
 ## Impact: what `defects.json` declares
 
@@ -238,7 +242,8 @@ all keeps its own message (`… matches no <kind>-eligible column in any resolve
    `@model_validator` docstrings, one symbol at a time.
 
 3. **Run-iterate until the manifest declares what you meant.** Build or reuse an emit
-   (a real one, or the bed world, `build_recipe_emit`, for every operation). Then:
+   (a real one, or the bed world for every operation, built with the command in
+   `docs/recipes/README.md` § Running a recipe). Then:
    ```bash
    fabulexa-forge corrupt /tmp/some-emit --config my-corrupt.yaml --out /tmp/corrupt-out
    cat /tmp/corrupt-out/defects.json

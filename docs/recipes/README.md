@@ -88,11 +88,12 @@ container, so all four corpora nest under one tree.
 
 ## Running a recipe
 
-First build the recipe fixture emit (one-time); the dimensional, source, base and
-streaming families all run against it:
+First build the recipe fixture emit (one-time, into a directory that does not exist
+yet; `PYTHONPATH=tests` resolves the fixture's test-support imports); the dimensional,
+source, base and streaming families all run against it:
 
 ```bash
-uv run python - <<'EOF'
+PYTHONPATH=tests uv run python - <<'EOF'
 from pathlib import Path
 from tests.recipes._recipe_fixture import build_recipe_emit
 build_recipe_emit(Path("/tmp/recipe-emit"))
@@ -195,8 +196,8 @@ Everything in the fixture is hand-traceable:
 | `records__team` | 2 | `t001` Alpha (surgical), `t002` Bravo (nursing); the only kind with **two** history-tracked properties, `prop__status` and `prop__shift`, which change at different instants. Unit capacity, served by queue `q001` |
 | `membership__bed__capacity__holders` | 1 | `b001` held by `p001`, claim `inpatient`, joined 2×DAY, left 3×DAY, `join_index` 0. `b002` is never held |
 | `membership__engine__queue__waiters` | 2 | owner `q002`: `p001` priority `2`, joined 1×DAY, left 2×DAY, `join_index` 0; `p002` priority `1`, joined 2×DAY, open, `join_index` 1. The join of `p002` and the leave of `p001` coincide at 2×DAY (the join-before-leave order case) |
-| `membership__team__capacity__holders` | 2 | `t001` holds `s002` with claim `lead` (open); `t002` holds `s001` with claim `float` (closed at 3×DAY) |
-| `history` | 18 | `patient.status`: p001 pending@1×DAY, active@2×DAY, discharged@3×DAY; p002 pending@2×DAY. `team.status`: t001 forming@1×DAY, active@2×DAY; t002 forming@2×DAY. `team.shift`: t001 day@1×DAY, night@3×DAY; t002 day@2×DAY. Plus the creation seeds of each unit-capacity record's `capacity__units` and `capacity__queue` (b001, b002 at 50 ns; t001 at 1×DAY, t002 at 2×DAY) |
+| `membership__team__capacity__holders` | 3 | `t001` holds `s002` with claim `lead` (open, `join_index` 0); `t002` holds `s001` twice with claim `float`: 2×DAY to 2.5×DAY (`join_index` 0), then 2.75×DAY to 3×DAY (`join_index` 1) |
+| `history` | 21 | `patient.status`: p001 pending@1×DAY, active@2×DAY, discharged@3×DAY; p002 pending@2×DAY. `team.status`: t001 forming@1×DAY, active@2×DAY; t002 forming@2×DAY. `team.shift`: t001 day@1×DAY, night@3×DAY; t002 day@2×DAY. `team.headcount`: t001 4@1×DAY, 6@2×DAY; t002 3@2×DAY. Plus the creation seeds of each unit-capacity record's `capacity__units` and `capacity__queue` (b001, b002 at 50 ns; t001 at 1×DAY, t002 at 2×DAY) |
 
 Every collection's member pair is `member__subject__kind` / `member__subject__id` —
 the engine's own element field name — with `elem__claim` on the holders and
@@ -322,7 +323,7 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | [`dim-scd2-from-records`](../../examples/recipes/dim-scd2-from-records/config.yaml) | SCD-2 dimension from a history-tracked `records__<kind>` source; `valid_to: null` identifies the open current version |
 | [`dim-scd2-date-window`](../../examples/recipes/dim-scd2-date-window/config.yaml) | `scd_window`'s object form electing a date-grained validity window (`{bound, as: date}`) instead of the default TIMESTAMP bounds; the open version's `valid_to: null` still holds under the election |
 | [`dim-type1-from-records`](../../examples/recipes/dim-type1-from-records/config.yaml) | Type-1 (current-snapshot) dimension from a records source with no history tracking; one row per record, no version history |
-| [`dim-type1-subtype-split`](../../examples/recipes/dim-type1-subtype-split/config.yaml) | Split one polymorphic kind into per-sub-type Type-1 dimensions via a records-grain `filter` on a discriminator column |
+| [`dim-type1-filter-split`](../../examples/recipes/dim-type1-filter-split/config.yaml) | Split one type into Type-1 dimensions, one per value of a discriminator property, via a records-grain `filter` (`prop__staff_type: nurse` / `physician`); a population the scenario declares as its own type already has its own table and needs no filter |
 
 **Facts**
 

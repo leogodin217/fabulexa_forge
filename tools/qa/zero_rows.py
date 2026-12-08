@@ -6,7 +6,7 @@ table is named on an *expected-empty allowlist*. Also fails when the dataset
 holds no tables at all.
 
 Why this gate exists: an export can write a table with the right columns and
-no rows (a `where` that matches nothing, a sub-type with no live records, a
+no rows (a `where` that matches nothing, a type with no live records, a
 membership that never fires) and every other gate passes vacuously — no
 SCD-2 windows to violate, no FKs to dangle, no values to trace. The empty
 table is then first noticed by whoever compares the render to the previous

@@ -3,8 +3,8 @@
 # `source.kind_labels` renames engine and type names wherever a kind name
 # renders as a *value* — an events source's default item-type, a
 # `<f>_kind` entry inside `changes`, and a junction `member__<f>__kind`
-# cell — never identity values, table names, or sub-type discriminator
-# values (source.md § Domain vocabulary). This recipe declares two labels
+# cell — never identity values, table names, or discriminator values
+# (source.md § Domain vocabulary). This recipe declares two labels
 # and exercises all three call sites at once, plus the two per-source
 # overrides (`item_type`, `rename`) that sit alongside the map:
 #

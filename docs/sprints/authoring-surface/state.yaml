@@ -35,7 +35,7 @@ phases:
           - "tests/exporters/source/test_init.py"
           - "tests/exporters/source/test_corrupted_bundle.py"
   2:
-    status: pending
+    status: complete
     name: "The authoring surface: skills, recipe name, dead folders"
     demo: "docs/sprints/authoring-surface/demos/phase_2_authoring_surface.py"
     steps:

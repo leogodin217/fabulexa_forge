@@ -1,12 +1,14 @@
-# Recipe: dim-type1-subtype-split
+# Recipe: dim-type1-filter-split
 # ============================================================
-# Demonstrates splitting one polymorphic kind into several Type-1
-# dimensions, one per sub-type, using a discriminator `filter`.
+# Demonstrates splitting one type into several Type-1 dimensions, one per
+# value of a discriminator property, using a records-grain `filter`.
 #
-# A single base-layer kind sometimes carries a sub-type discriminator
-# property (e.g. staff with prop__staff_type ∈ {nurse, physician}). Rather
-# than one wide dim with mostly-irrelevant columns, you emit one narrow
-# dimension per sub-type by filtering the records grain on the discriminator.
+# A type sometimes carries a property whose value names what kind of thing
+# each record is (e.g. staff with prop__staff_type ∈ {nurse, physician}).
+# When the warehouse wants one dimension per value, filter the records grain
+# on that property: each table keeps only the records holding its value.
+# (A population the scenario declares as its own type needs no filter — it
+# already has its own records__<type> table.)
 #
 # The records-grain `filter`:
 #   filter: { <prop column>: <value> }  — keep only records whose column

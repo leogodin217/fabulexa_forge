@@ -1,0 +1,12 @@
+
+======================== GATE MATRIX ========================
+dataset                                       scd2      refs      trace     zero
+out/rs                                        PASS      PASS      PASS      PASS
+
+=================== DETERMINISM ====================
+out/rs                                        PASS
+
+total failing gate invocations:  0   (data defects)
+total ungated gate invocations:  0   (dataset unreadable, changing, or stale)
+gate detail JSON/logs were under /tmp/tmp.GYB3sfqyuO/ (removed on exit; rerun with QA_KEEP_TMP=1 to inspect)
+run_gates.sh exit code: 0

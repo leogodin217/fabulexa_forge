@@ -336,7 +336,8 @@ class FkClause(StrictBaseModel):
     """A dimension foreign key resolved by a labeled-edge pathfind."""
 
     to: str
-    """The kind whose dimension row this FK resolves to."""
+    """The name of the declared `role: dim` output table whose row this FK
+    resolves to (e.g. `dim_patient`), not a kind name."""
     via: Literal["reference", "membership"]
     """Which edge to pathfind along — a declared reference, or a membership interval."""
     where: dict[str, PredicateValue] | None = None
@@ -648,7 +649,8 @@ class ElapsedSpec(StrictBaseModel):
     """A cross-row elapsed time-delta between two correlated events."""
 
     correlate_on: str
-    """The output column that links this row to its counterpart event row."""
+    """The source-table column (a base column such as `record_id`, not an output
+    column name) that links this row to its counterpart event row."""
     other_where: dict[str, PredicateValue]
     """Predicate identifying the counterpart event row(s); the earliest
     matching interval start per correlation key is the one correlated."""
