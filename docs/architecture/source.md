@@ -210,6 +210,25 @@ default set projects. A `columns` / `rename` entry naming the `ref_kind__<p>` of
 a `slice_only` property is refused under its sibling's rule
 (`SourceSliceOnlyRead`).
 
+Per-table `ignore` (optional) states the same choice from the other side: the
+default set less the named columns, default order kept. It is for dropping a
+few columns from a wide table without listing the rest. Entries are source
+column names, the same vocabulary as `columns` and `rename`; `columns` and
+`ignore` together are refused at load (`table_shape` — they state one set two
+ways). `ignore` never adds a column. Each entry passes the checks a `columns`
+entry passes (unknown → `SourceColumnUnresolved`; a mechanism column or the
+elected identity surface → `SourceColumnNotAddressable`; a `slice_only` column
+or the kind column beside one → `SourceSliceOnlyRead`), and must name a column
+of the default set: a real, addressable column outside it (`origin`,
+`origin_number`) is `SourceColumnUnresolved` ("not among this table's default
+columns; ignore removes default columns"), since an entry that changes nothing
+would teach the author it did something. An ignored column is outside the
+projection, so a `rename`, `descriptions` or `render` key naming it fails as
+for a column outside `columns`; `where` is independent of projection. Ignoring
+a reference property drops its edge with it (the edge surfaces derive from the
+projected columns); ignoring `prop__<p>` alone leaves `<p>_kind`, as `columns`
+would.
+
 Per-table `rename` (optional) overrides the default output name of any projected
 column, keyed on the source column name (never a derived output name, so a
 default-name collision is always resolvable). The **identity column's** rename
@@ -252,10 +271,12 @@ names exactly that (an ordered association's `position` moves when a member
 leaves), and `rename` relabels it. It is the junction's row key with the owner,
 which is why it leads the junction's order (§ Ordering and determinism).
 
-Per-table `columns` / `rename` apply to the membership surface the same way: the
-owner column always projects and is addressed by its source name `record_id`
-(it always renders, whatever surface it carries); the interval columns, element
-fields, and member fields are selectable and omittable. The member pair's two
+Per-table `columns` / `ignore` / `rename` apply to the membership surface the
+same way: the owner column always projects and is addressed by its source name
+`record_id` (it always renders, whatever surface it carries; naming it in
+`columns` or `ignore` is `SourceColumnNotAddressable`); the interval columns,
+element fields, and member fields are selectable and omittable, and every one of
+them is in the default set, so any of them may be ignored. The member pair's two
 columns (`member__<f>__kind` / `member__<f>__id`) select and rename
 independently by their own source names — keeping `<f>_id` while omitting
 `<f>_kind` is a legal restricted extract (per-row election resolution consults
@@ -1076,6 +1097,7 @@ untouched.
 | Every kind | One `keys` entry per the key-election `init` contract ([`key-election.md`](key-election.md) § `init` proposals) |
 | A proposed name equal to an earlier active proposal's | The later one emitted commented-out with a comment naming the collision. Active table names are distinct type names, so the reachable case is the `versions` stub beside a type named `versions` |
 | `slice_only` columns | Never proposed; one `slice-only-column-omitted` notice each |
+| A type's non-`slice_only` reference property `prop__<p>` whose every target kind (`references`, or a non-empty `references_kinds`) gets no active state table — shipped kinds are the types, so today a reference into engine kinds only | The type's state table carries `ignore:` listing `prop__<p>` (plus `ref_kind__<p>` for an any-kind reference), and its active `versions` source carries `ignore:` listing `<p>`, sidecar column order across such properties; each `ignore:` line is preceded, per property, by a comment naming the property, its target kind(s), that their table is proposed commented out, and that the entry is deleted when that table is uncommented. A reference with at least one shipped target is kept (§ Boundaries' restricted extract); commented-out entries get no `ignore:` |
 
 No active name carries the base layer's machinery vocabulary: every active
 `tables` entry is named for a type the scenario named, and the active `versions`
@@ -1083,15 +1105,26 @@ events stub keeps its mode-definitional name. The active part, unedited, parses,
 plans and exports clean on a conformant emit — the key-election `init`
 self-gating posture.
 
-**Known limitation: a reference into a commented-out table.** An unedited
-proposal keeps a type's reference column even when every kind it can name is
-proposed only commented out — on the shared spanning fixture,
-`courier.capacity__queue` names `engine__queue`, whose state table is commented.
-The column still exports correct ids (§ Boundaries: references are not closed over
-declared tables), but the extract carries an edge into a table it does not ship.
-Two remedies are open, and neither is built: `init` writes a `columns` / `ignore`
-list that leaves such a column out, or the source grammar gains a per-table
-`exclude` list for the author to name it.
+**A reference into a commented-out table is ignored.** An unedited proposal
+ships no column and no `changes` key referencing a kind it ships no table for:
+on the shared spanning fixture `courier.capacity__queue` names only
+`engine__queue`, whose state table is proposed commented out, so the proposal
+writes
+
+```yaml
+    - name: courier
+      kind: courier
+      # capacity__queue references engine__queue, whose table is proposed commented out below; delete this entry if you uncomment it
+      ignore: [prop__capacity__queue]
+...
+      - kind: courier
+        # capacity__queue references engine__queue, whose table is proposed commented out above; delete this entry if you uncomment it
+        ignore: [capacity__queue]
+```
+
+The two entries speak their own declarations' vocabularies (a table's source
+column name, an events source's bare property name). An author who uncomments
+the queue table deletes both lines and the edge returns.
 
 ## Invariants
 
@@ -1209,7 +1242,7 @@ The rules below state *what* is rejected and *when*.
 | Validator | Rejects |
 |---|---|
 | `source_section_required` (`SourceConfig`) | A `mode: source` config declaring no output — no `tables` entry and no `events` block (two-sided with the other modes' sections; there is no bare zero-config dump) |
-| `table_shape` (`SourceTableDecl`) · `source_shape` (`SourceEventSourceDecl`) | Anything but exactly one of `kind` / `membership` per declaration; empty `name` / `columns` / `rename` / `only` / `ignore`; non-distinct entries; non-distinct `rename` values; `only` and `ignore` together; an events source's empty `item_type`; a `rename` or `where` mapping present-but-empty or carrying an empty key (and, for `rename`, an empty value). Per-entry `where` value emptiness and duplication ride `PredicateValue` ([`row-predicates.md`](row-predicates.md)) and are reported at the offending entry's path |
+| `table_shape` (`SourceTableDecl`) · `source_shape` (`SourceEventSourceDecl`) | Anything but exactly one of `kind` / `membership` per declaration; empty `name` / `columns` / `rename` / `only` / `ignore` (a table's or an events source's); non-distinct entries; non-distinct `rename` values; a table's `columns` and `ignore` together; an events source's `only` and `ignore` together; an events source's empty `item_type`; a `rename` or `where` mapping present-but-empty or carrying an empty key (and, for `rename`, an empty value). Per-entry `where` value emptiness and duplication ride `PredicateValue` ([`row-predicates.md`](row-predicates.md)) and are reported at the offending entry's path |
 | `events_shape` (`SourceEventsDecl`) | An empty log `name`; an empty `sources` list. The single log is structural — `events` is one optional field, never a list |
 | `table_source_exclusive` (`SourceConfig`) | Two `tables` entries sharing one `name` — the cross-declaration check the per-declaration validators cannot see |
 | `kind_labels_shape` (`SourceConfig`) | An empty `kind_labels` map; an empty key or value; two kinds mapping to one label |
@@ -1228,13 +1261,13 @@ for a `tables` entry, `events source #<n>` (1-based, declaration order) for an
 | `SourceWhereValueUncastable` | Every `where` element casts to its resolved column's sidecar-declared DuckDB type, constant-evaluated on every `where`-bearing unit (§ Row selection); the disjointness gate reuses these typed results | `"{owner}: where value '{element}' for '{key}' does not cast to {type}"` |
 | `predicate-value-outside-domain` (notice, per element) | Each `where` element inside its column's declared domain (§ Row selection: `enum_domains`, a type's origin ids or `engine` for `origin`, the sibling's `references_kinds` for `ref_kind__<p>`); outside, one notice per element in config element order — never an error; a column with no declared domain is unchecked. A scalar, or a list no element of which is in the domain, states the unit will render no rows; a partially-covered list states only that the element contributes none | Through the [notice channel](notices.md), naming `{owner}`, `{key}`, and the element |
 | `SourceTableMembershipUnknown` | Every `membership` reference resolves through the reader's membership locator | `"{owner}: no membership table for ({kind}, {property})"` |
-| `SourceColumnUnresolved` | Every `columns` / `rename` key resolves on the table's source surface — the projectable set, `origin`, `origin_number`, `ref_kind__<p>` and a junction's `join_index` included; a state table's identity column by its elected surface's contract name only, the junction owner column by its source name `record_id` whatever surface it carries; every `only` / `ignore` entry names a property (element field) of its source; an events source's `rename` key names an audited property (element field) of its source, surviving `only` / `ignore` narrowing | `"{owner}: '{entry}' not a column of its source"` (the unrendered-surface and narrowed-away-rename-key cases name the election / `only`-or-`ignore` entry) |
-| `SourceColumnNotAddressable` | No `columns` / `rename` entry names `fork_path` / `ref_index__*`, or `record_index` other than as the table's elected surface; no `columns` entry names the table's elected surface (identity is election-governed) — a non-elected, unrendered surface name (`record_id` under a `presentation_id` election) is `SourceColumnUnresolved` instead | `"table '{name}': '{column}' is not addressable here"`, naming why |
+| `SourceColumnUnresolved` | Every `columns` / `ignore` / `rename` key resolves on the table's source surface — the projectable set, `origin`, `origin_number`, `ref_kind__<p>` and a junction's `join_index` included; a state table's identity column by its elected surface's contract name only, the junction owner column by its source name `record_id` whatever surface it carries; every `only` / `ignore` entry names a property (element field) of its source; an events source's `rename` key names an audited property (element field) of its source, surviving `only` / `ignore` narrowing; a state table's `ignore` entry names a column of the default set (`origin` / `origin_number` are refused there) | `"{owner}: '{entry}' not a column of its source"` (the unrendered-surface and narrowed-away-rename-key cases name the election / `only`-or-`ignore` entry); a table `ignore` entry outside the default set: `"table '{name}': '{entry}' is not among this table's default columns; ignore removes default columns"` |
+| `SourceColumnNotAddressable` | No `columns` / `ignore` / `rename` entry names `fork_path` / `ref_index__*`, or `record_index` other than as the table's elected surface; no `columns` or `ignore` entry names the table's elected surface (identity is election-governed) or a junction's owner column `record_id` — a non-elected, unrendered surface name (`record_id` under a `presentation_id` election) is `SourceColumnUnresolved` instead | `"table '{name}': '{column}' is not addressable here"`, naming why |
 | `SourceEventSourceOverlap` | Two `events.sources` auditing one item space — records sources of one kind, or membership sources of one `(kind, property)` — are disjoint via a common predicated column with typed-value-disjoint value sets (§ The event log — selection-aware disjointness) | `"events: sources overlap on population '{kind}'; selections do not establish disjointness"` |
 | `SourceKindLabelUnknown` | Every `kind_labels` key is a kind of the emit — a type or an engine kind | `"kind_labels: kind '{kind}' not in this emit"` |
 | `SourceKindLabelCollision` | After labeling, kind → rendered name is injective over the emit's whole kind universe (a label equals no other kind's label and no unlabeled kind's own name) | `"kind_labels: label '{label}' collides with kind '{kind}'"` |
 | `SourceItemTypeCollision` | Resolved item-types are pairwise distinct across sources, except that sources auditing one item space may share one — records sources of one kind, and membership sources of one `(kind, property)`; and no resolved item-type equals the rendered name of another kind (of any kind, for a membership source) — ranged over the emit's whole kind universe (§ Domain vocabulary) | `"events: sources #{m} and #{n} resolve one item_type '{item_type}' over two audited item spaces"`; the rendered-name clause: `"events source #{n}: item_type '{item_type}' collides with kind '{kind}'"` |
-| `SourceSliceOnlyRead` | No `columns` / `rename` / `only` / `ignore` entry names a `slice_only` column or the `ref_kind__<p>` beside one. `where` keys are outside this rule's population — `SourceWhereNotConstant` refuses them, with the message the selection surface needs | Names the entry, the column, and the omission reason; a kind column's message names both columns |
+| `SourceSliceOnlyRead` | No table `columns` / `ignore` / `rename` or events-source `only` / `ignore` entry names a `slice_only` column or the `ref_kind__<p>` beside one. `where` keys are outside this rule's population — `SourceWhereNotConstant` refuses them, with the message the selection surface needs | Names the entry, the column, and the omission reason; a kind column's message names both columns |
 | `SourceUnclassifiedColumn` | Every projected records column classifies to a taxonomy role ([`reader.md`](reader.md) § The records-column taxonomy) | Names the table and column |
 | `SourceAnchorRequired` | An `EffectiveAnchor` resolved | `"source export renders wallclock timestamps and requires a resolved anchor: the emit declares no runtime block; supply rebase.base_date/timezone or --base-date/--timezone"` |
 | `RenderKeyResolves` | A declared-table `render` key resolves in its value form's domain: the bare shorthand names an instant-carrying structural column of the table's category (reader-sourced); the typed forms name payload columns of the table's kind (`elem__<f>` element columns on a junction; the member pair columns are outside the domain); the event log's key domain is mode-definitional (`event_sim_time` only). A key must also name a column the render emits ([`temporal-elections.md`](temporal-elections.md); [`value-rendering-elections.md`](value-rendering-elections.md)) | Per-form message shapes, e.g. `"render key '{column}' on '{table}': not an instant-carrying structural column of this table"` |
@@ -1245,7 +1278,7 @@ for a `tables` entry, `events source #<n>` (1-based, declaration order) for an
 | Reserved-name check (`exporters/reserved_names.py`, raised as `ExportError`) | No output table name collides with bookkeeping names / suffixes; no output column named `last_mutation_sim_time` (§ Presentation-name posture) — checked at plan build over all output names, so a full export and a later `--next` on the same target agree | — |
 | `ElectionKindUnknown` / `ElectionPresentationUndeclared` | Resolved once per export, before the plan: every `keys` entry names a records kind, and a `presentation_id` election names a kind carrying a `presentation_keys` claim (§ Identity and key election) | Per [`key-election.md`](key-election.md) |
 | `elected-key-duplicate` (notice) | Before any write, every rendered `(kind, non-record_id surface)` identity relation is a bijection on `record_id` with no `NULL` value (§ Identity and key election); a failure is reported, never refused | Through the [notice channel](notices.md): the kind, the surface, the four counts, the rendering tables and columns |
-| `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A `columns`, `rename`, `descriptions`, `render` or `where` name of a table, or an `only`, `ignore`, `rename` or `where` name of an events source, that the bundle's table lacks; on a marked bundle the name is dropped with its site's result (§ Over a corrupted bundle) in place of the resolution error an unmarked bundle raises for it (`SourceColumnUnresolved` for a `columns` or `rename` name) | Through the [notice channel](notices.md): the bundle table, the column, the site label and the result |
+| `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A `columns`, `ignore`, `rename`, `descriptions`, `render` or `where` name of a table, or an `only`, `ignore`, `rename` or `where` name of an events source, that the bundle's table lacks; on a marked bundle the name is dropped with its site's result (§ Over a corrupted bundle) in place of the resolution error an unmarked bundle raises for it (`SourceColumnUnresolved` for a `columns`, `ignore` or `rename` name); a table `ignore` name's result is "omitted from the output", like `columns` | Through the [notice channel](notices.md): the bundle table, the column, the site label and the result |
 | `TemporalClassUnavailableError` (reader-owned; see [`reader.md`](reader.md)) | Every consulted flagged column declares an in-enum `temporal_class` — audited-set resolution and the row-selection gate alike — a C13 breach surfaced on the consuming path | `"… declares history_tracked but no temporal_class; the emit is non-conformant (C13). Run \`fabulexa-forge validate\`."` |
 | Single-branch guard (`derivations/guard.py`, cross-mode) | Exactly one branch | — |
 
@@ -1513,6 +1546,33 @@ writer semantics, CSV posture, and incremental gating are owned by
   engine-written collections have no domain name for `init` to propose, so they
   are offered commented with the name left to the author, as dimensional's
   `init` does for engine kinds.
+- **A table's `ignore` speaks source column names and excludes `columns`.**
+  Bare property names (the events-source vocabulary) cannot name the structural
+  columns an author drops most (`deactivated_at`, `presentation_id`,
+  `ref_kind__<p>`, a junction's `join_index`), and would give one table
+  declaration two vocabularies beside `columns`, `rename`, `where`,
+  `descriptions` and `render`. Together, `columns` and `ignore` state one set two
+  ways and invite a contradiction, so they are refused together, as an events
+  source's `only` and `ignore` are.
+- **An `ignore` name that changes nothing is refused.** An unknown name, or a
+  real column outside the default set (`origin`, `origin_number`), is
+  `SourceColumnUnresolved` at plan time, matching `columns` and an events
+  source's `ignore`: a misspelt or stale name fails before a row is written
+  instead of shipping the column it meant to drop, and an entry that removes
+  nothing would teach the author it did something. On a marked bundle the
+  absent-column notice posture applies (§ Over a corrupted bundle).
+- **`ignore` applies to junction tables too.** It is one field on the one
+  declaration model with the rules `columns` already has there; a state-only
+  field would need an extra validator and an asymmetry `columns` does not have.
+- **`init` ignores an unshipped reference on the table and on its event-log
+  source.** A `tracked` reference into a commented-out kind (on the fixture, nhs
+  and ride-sharing, `capacity__queue` into `engine__queue`) reaches the unedited
+  `versions` log's `changes` as well as the state table; ignoring only the table
+  column would leave half the edge. Each entry uses its declaration's vocabulary,
+  so the two adjacent lines show the author the difference. A reference with a
+  shipped target stays (the restricted extract, § Boundaries); proposing the
+  engine kind's table active instead is not `init`'s design (engine kinds are
+  offered commented).
 
 ## Forward constraints
 

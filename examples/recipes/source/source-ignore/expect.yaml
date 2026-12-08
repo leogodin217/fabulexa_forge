@@ -1,0 +1,18 @@
+tables:
+  # The default projection of records__bed less prop__capacity__queue
+  # (output `capacity__queue`); the slice_only capacity columns are never
+  # projected, and ref_index__capacity__queue is a mechanism column.
+  bed:
+    columns: [id, created_at, active, deactivated_at, updated_at, capacity__units, ward]
+    row_count: 2
+    contains_rows:
+      - id: b001
+        active: true
+        deactivated_at: null
+        capacity__units: 1
+        ward: north
+      - id: b002
+        active: true
+        deactivated_at: null
+        capacity__units: 1
+        ward: south

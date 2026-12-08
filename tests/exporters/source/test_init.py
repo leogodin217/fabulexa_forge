@@ -15,6 +15,11 @@ Covers:
 - Claim 74: the active proposal, unedited, exports clean on spanning to
   DuckDB and CSV, every active table named for a type (plus `versions`),
   with no `elected-key-duplicate` notice.
+- References into commented kinds: a type's reference whose every target
+  kind gets no active table is written as an `ignore:` on its state stub and
+  its active `versions` source, each under a comment naming the property and
+  its targets; a reference with a shipped target, or a `slice_only` one, is
+  not; the unedited proposal ships no edge into an unshipped kind.
 - Kept rules: no `where` / `columns` proposed; `slice_only` columns never
   proposed, one notice each; the keys proposal and the incoherent
   `presentation_keys` raise; the scenario comment iff declared; a type named
@@ -26,15 +31,25 @@ builders, and test-local `write_emit` emits of one listed-origin type.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, cast
 
+import duckdb
 import pytest
 import yaml
 from _support.emit_rows import history_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
-from _support.sidecar_builder import Defect, key_space, partition_key, write_emit
+from _support.sidecar_builder import (
+    Defect,
+    EngineKindDecl,
+    any_kind_reference_columns,
+    key_space,
+    partition_key,
+    reference_columns,
+    write_emit,
+)
 from _support.spanning import write_spanning
 
 from fabulexa_forge.anchor import resolve_effective_anchor
@@ -63,12 +78,14 @@ from ._source_emits import (
 from ._spanning_helpers import duckdb_content
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from _support.sidecar_builder import TemporalClass, TypeDecl
 
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.notices import Notice
+    from fabulexa_forge.reader.sidecar import ColumnSpec
 
 #: The spanning fixture's types, in name order.
 _SPANNING_TYPES = ["courier", "customer", "depot", "order", "parcel"]
@@ -108,6 +125,20 @@ _SPANNING_SLICE_ONLY = [
     ),
     ("order", "prop__entered__fulfilment"),
 ]
+
+#: The spanning fixture's per-type state-table `ignore:` proposal: `courier`'s
+#: `capacity__queue` references only `engine__queue`, whose table is
+#: proposed commented out.
+_SPANNING_TABLE_IGNORES: dict[str, dict[str, object]] = {
+    "courier": {"ignore": ["prop__capacity__queue"]}
+}
+
+#: The comment above each `courier` `ignore:` line; `{where}` is `below` on
+#: the state stub, `above` on the `versions` source.
+_QUEUE_COMMENT = (
+    "# capacity__queue references engine__queue, whose table is proposed"
+    " commented out {where}; delete this entry if you uncomment it"
+)
 
 _COMMENTED_STATE_STUB = re.compile(r"^    # - name: <name this (\S+) table>")
 _COMMENTED_JUNCTION_STUB = re.compile(
@@ -260,9 +291,13 @@ def _widget_row(presentation_id: object = None) -> dict[str, object]:
 
 def test_one_active_state_stub_per_type_named_for_it(spanning: Path) -> None:
     """The active `tables` are one stub per type, `name` = `kind` = the type,
-    in type-name order — no engine kind and no junction (claim 70)."""
+    in type-name order — no engine kind and no junction (claim 70); `courier`
+    alone carries the `ignore:` of its reference into a commented kind."""
     tables = _active_tables(_generate(spanning))
-    assert tables == [{"name": name, "kind": name} for name in _SPANNING_TYPES]
+    assert tables == [
+        {"name": name, "kind": name, **_SPANNING_TABLE_IGNORES.get(name, {})}
+        for name in _SPANNING_TYPES
+    ]
 
 
 def test_engine_kind_and_junction_stubs_commented_without_name(spanning: Path) -> None:
@@ -388,13 +423,16 @@ def test_declared_type_description_is_written(tmp_path: Path) -> None:
 def test_versions_stub_active_for_tracked_types_rest_commented(spanning: Path) -> None:
     """`versions` has one active source per type with a tracked column; the
     untracked `parcel`, every engine kind (`engine__queue`'s tracked `head`
-    included) and every membership source are commented (claim 72)."""
+    included) and every membership source are commented (claim 72); `courier`'s
+    source carries the `ignore:` of its reference into a commented kind."""
     content = _generate(spanning)
     assert content.endswith(
         "  events:\n"
         "    name: versions\n"
         "    sources:\n"
         "      - kind: courier\n"
+        f"        {_QUEUE_COMMENT.format(where='above')}\n"
+        "        ignore: [capacity__queue]\n"
         "      - kind: customer\n"
         "      - kind: depot\n"
         "      - kind: order\n"
@@ -614,3 +652,227 @@ def test_type_named_versions_comments_events_stub(tmp_path: Path) -> None:
         "  #     - kind: versions\n"
     )
     _assert_plans_clean(emit_dir, content, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# References into commented kinds: the `ignore:` proposal
+# ---------------------------------------------------------------------------
+
+_ENGINE_A = EngineKindDecl(
+    name="engine__a",
+    role="fact",
+    description="Engine kind a",
+    columns=(prop("note", "VARCHAR", "constant"),),
+)
+_ENGINE_B = EngineKindDecl(
+    name="engine__b",
+    role="fact",
+    description="Engine kind b",
+    columns=(prop("note", "VARCHAR", "constant"),),
+)
+_GADGET = listed_type("gadget", (prop("label", "VARCHAR", "constant"),))
+
+
+def _write_reference_emit(dest: Path, columns: Sequence[dict[str, object]]) -> Path:
+    """Write a row-less emit: a `widget` type carrying `columns` and a tracked
+    `status`, a `gadget` type, and the engine kinds `engine__a` /
+    `engine__b`. Creates `dest`."""
+    dest.mkdir()
+    widget = listed_type("widget", (*columns, prop("status", "VARCHAR", "tracked")))
+    write_emit(
+        dest,
+        types=(widget, _GADGET),
+        engine_kinds=(_ENGINE_A, _ENGINE_B),
+        rows={},
+        branches=(
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 100 * MS,
+                "replication": "",
+            },
+        ),
+    )
+    return dest
+
+
+def _active_sources(content: str) -> list[dict[str, object]]:
+    """The parsed active `source.events.sources` of a generated config."""
+    parsed = cast(
+        "dict[str, dict[str, dict[str, list[dict[str, object]]]]]",
+        yaml.safe_load(content),
+    )
+    return parsed["source"]["events"]["sources"]
+
+
+def _following(lines: list[str], line: str, count: int) -> list[str]:
+    """The `count` lines directly after the one line equal to `line`."""
+    at = lines.index(line)
+    return lines[at + 1 : at + 1 + count]
+
+
+def test_reference_into_commented_kind_gets_table_ignore(spanning: Path) -> None:
+    """The `courier` stub carries `ignore: [prop__capacity__queue]`, preceded
+    by a comment naming `capacity__queue` and `engine__queue`."""
+    lines = _generate(spanning).splitlines()
+    assert _following(lines, "      kind: courier", 3) == [
+        f"      {_QUEUE_COMMENT.format(where='below')}",
+        "      ignore: [prop__capacity__queue]",
+        "    # origin ids: listed (form listed);"
+        " arrives:signup (form arrives, name signup)",
+    ]
+
+
+def test_reference_into_commented_kind_gets_events_ignore(spanning: Path) -> None:
+    """The active `- kind: courier` source carries `ignore:
+    [capacity__queue]`, under its comment."""
+    lines = _generate(spanning).splitlines()
+    assert _following(lines, "      - kind: courier", 3) == [
+        f"        {_QUEUE_COMMENT.format(where='above')}",
+        "        ignore: [capacity__queue]",
+        "      - kind: customer",
+    ]
+    assert _active_sources(_generate(spanning))[0] == {
+        "kind": "courier",
+        "ignore": ["capacity__queue"],
+    }
+
+
+def test_reference_into_shipped_type_kept(spanning: Path) -> None:
+    """`order` (references `customer`, `courier`) and `parcel` (references
+    `order`) carry no `ignore:`, on their state stub or `versions` source."""
+    content = _generate(spanning)
+    tables = {table["name"]: table for table in _active_tables(content)}
+    assert tables["order"] == {"name": "order", "kind": "order"}
+    assert tables["parcel"] == {"name": "parcel", "kind": "parcel"}
+    assert {"kind": "order"} in _active_sources(content)
+    with open_emit(spanning) as emit:
+        assert _reference_targets(
+            emit.sidecar.column("records__order", "prop__courier")
+        ) == ("courier",)
+
+
+def test_any_kind_reference_into_commented_kinds_ignores_pair(
+    tmp_path: Path,
+) -> None:
+    """An any-kind reference over two engine kinds -> the table `ignore` lists
+    `prop__slot, ref_kind__slot` and the events `ignore` lists `slot`."""
+    columns = any_kind_reference_columns(
+        "slot",
+        ("engine__a", "engine__b"),
+        history_tracked=True,
+        temporal_class="tracked",
+    )
+    content = _generate(_write_reference_emit(tmp_path / "emit", columns))
+    assert _active_tables(content)[1] == {
+        "name": "widget",
+        "kind": "widget",
+        "ignore": ["prop__slot", "ref_kind__slot"],
+    }
+    assert _active_sources(content) == [{"kind": "widget", "ignore": ["slot"]}]
+    assert (
+        "      # slot references engine__a, engine__b, whose tables are proposed"
+        " commented out below; delete this entry if you uncomment them"
+        in content.splitlines()
+    )
+
+
+def test_any_kind_reference_with_a_shipped_target_kept(tmp_path: Path) -> None:
+    """An any-kind reference over one type (`gadget`) and one engine kind ->
+    no `ignore:` anywhere."""
+    columns = any_kind_reference_columns(
+        "slot",
+        ("engine__a", "gadget"),
+        history_tracked=True,
+        temporal_class="tracked",
+    )
+    content = _generate(_write_reference_emit(tmp_path / "emit", columns))
+    assert "ignore:" not in content
+    assert _active_tables(content)[1] == {"name": "widget", "kind": "widget"}
+
+
+def test_slice_only_reference_not_named(tmp_path: Path) -> None:
+    """A `slice_only` reference into an engine kind -> no `ignore:` entry,
+    and its one `slice-only-column-omitted` notice."""
+    columns = reference_columns(
+        "hold", "engine__a", history_tracked=False, temporal_class="slice_only"
+    )
+    emit_dir = _write_reference_emit(tmp_path / "emit", columns)
+    content = _generate(emit_dir)
+    assert "ignore:" not in content
+    assert "hold" not in content
+    assert [(n.code, n.message) for n in _generate_notices(emit_dir)] == [
+        (
+            "slice-only-column-omitted",
+            "kind 'widget': column 'prop__hold' is temporal_class: slice_only;"
+            " omitted from the source init proposal",
+        )
+    ]
+
+
+def _reference_targets(column: ColumnSpec) -> tuple[str, ...]:
+    """A column's declared target kinds; empty for a non-reference."""
+    if column.references is not None:
+        return (column.references,)
+    return column.references_kinds or ()
+
+
+def _unshipped_properties(
+    emit_dir: Path, kind: str, shipped: frozenset[str]
+) -> list[str]:
+    """`kind`'s reference properties `<p>` whose every (declared) target kind
+    is outside `shipped`, read from the sidecar."""
+    with open_emit(emit_dir) as emit:
+        return [
+            column.name.removeprefix("prop__")
+            for column in emit.sidecar.columns(f"records__{kind}")
+            if column.name.startswith("prop__")
+            and (targets := _reference_targets(column))
+            and shipped.isdisjoint(targets)
+        ]
+
+
+def _export_duckdb(emit_dir: Path, content: str, tmp_path: Path) -> Path:
+    """Export the generated YAML over `emit_dir` to a DuckDB file."""
+    config = _load(content, tmp_path)
+    out = tmp_path / "out.duckdb"
+    with open_emit(emit_dir) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        export_source(emit, config, out, "duckdb", anchor, discard_notice_sink, None)
+    return out
+
+
+def test_unedited_proposal_ships_no_edge_into_an_unshipped_kind(
+    spanning: Path, tmp_path: Path
+) -> None:
+    """Export the unedited proposal: no state table has an output column for
+    a reference whose targets are all unshipped, and no `versions.changes`
+    carries such a key (the proposal's closure; `courier.capacity__queue`
+    into `engine__queue` is the fixture's case)."""
+    content = _generate(spanning)
+    tables = _active_tables(content)
+    shipped = frozenset(str(table["kind"]) for table in tables)
+    unshipped = {
+        str(table["kind"]): _unshipped_properties(spanning, str(table["kind"]), shipped)
+        for table in tables
+    }
+    assert unshipped["courier"] == ["capacity__queue"]
+
+    out = _export_duckdb(spanning, content, tmp_path)
+
+    with duckdb.connect(str(out), read_only=True) as conn:
+        for table in tables:
+            name, kind = str(table["name"]), str(table["kind"])
+            columns = {
+                str(row[0]) for row in conn.execute(f'DESCRIBE "{name}"').fetchall()
+            }
+            for prop_name in unshipped[kind]:
+                assert prop_name not in columns, (name, prop_name)
+                assert f"{prop_name}_kind" not in columns, (name, prop_name)
+        changes = conn.execute(
+            'SELECT "item_type", "changes" FROM "versions"'
+        ).fetchall()
+    assert changes
+    for item_type, cell in changes:
+        keys = set(json.loads(str(cell))) if cell is not None else set()
+        assert not keys & set(unshipped.get(str(item_type), ())), (item_type, keys)

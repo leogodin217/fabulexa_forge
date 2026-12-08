@@ -693,7 +693,7 @@ def _check_state_column_name(
     *,
     allow_identity: bool,
 ) -> None:
-    """Validate one `columns` / `rename` entry names an addressable state column.
+    """Validate one `columns` / `ignore` / `rename` entry names a state column.
 
     Args:
         name: The entry's source-column name.
@@ -705,7 +705,8 @@ def _check_state_column_name(
         table_name: The table's output name, for errors.
         allow_identity: True for `rename` (the identity's rename key is the
             elected surface's contract name); False for `columns` (identity
-            is election-governed, never selection-governed).
+            is election-governed, never selection-governed); False for
+            `ignore` likewise.
 
     Raises:
         SourceColumnUnresolved: `name` is not a real column, or is
@@ -812,6 +813,68 @@ def _apply_state_table_columns_decl(
         for src, out, _default in candidate
         if src == identity_surface or src in selected
     )
+
+
+def _apply_state_table_ignore_decl(
+    columns: tuple[tuple[str, str], ...],
+    candidate: tuple[tuple[str, str, bool], ...],
+    decl_ignore: "tuple[str, ...] | None",
+    identity_surface: "KeySurface",
+    sidecar: "Sidecar",
+    kind: str,
+    table_name: str,
+    all_source_columns: frozenset[str],
+) -> tuple[tuple[str, str], ...]:
+    """Remove a state table's `ignore` names from its resolved projection.
+
+    Runs after `_apply_state_table_columns_decl` (the two fields are exclusive
+    at parse time, so at most one narrows). Absent `ignore`, `columns` is
+    returned unchanged.
+
+    Args:
+        columns: The (source, output) pairs after `columns` selection.
+        candidate: The table's projectable (source, output, in the default
+            set) triples, for the default-membership check.
+        decl_ignore: The `tables[].ignore` entry (marked-bundle absent names
+            already dropped), or None.
+        identity_surface: The table's gated elected identity surface.
+        sidecar: The open emit's sidecar.
+        kind: The table's record kind.
+        table_name: The table's output name, for errors.
+        all_source_columns: Every real column name of the kind's records
+            table.
+
+    Returns:
+        `columns` less every pair whose source is named, order kept.
+
+    Raises:
+        SourceColumnUnresolved, SourceColumnNotAddressable,
+            SourceSliceOnlyRead: Propagated from `_check_state_column_name`
+            (`allow_identity=False`).
+        SourceColumnUnresolved: A real, addressable name outside the default
+            projection ("not among this table's default columns; ignore
+            removes default columns").
+    """
+    if decl_ignore is None:
+        return columns
+    default_sources = frozenset(src for src, _out, default in candidate if default)
+    for name in decl_ignore:
+        _check_state_column_name(
+            name,
+            identity_surface,
+            all_source_columns,
+            sidecar,
+            kind,
+            table_name,
+            allow_identity=False,
+        )
+        if name not in default_sources:
+            raise SourceColumnUnresolved(
+                f"table '{table_name}': '{name}' is not among this table's"
+                " default columns; ignore removes default columns"
+            )
+    ignored = frozenset(decl_ignore)
+    return tuple((src, out) for src, out in columns if src not in ignored)
 
 
 def _apply_state_table_rename(
@@ -1274,7 +1337,7 @@ def _check_junction_column_name(
     *,
     allow_owner: bool,
 ) -> None:
-    """Validate one `columns` / `rename` entry names an addressable junction column.
+    """Validate one `columns` / `ignore` / `rename` entry names a junction column.
 
     Args:
         name: The entry's source-column name.
@@ -1282,7 +1345,8 @@ def _check_junction_column_name(
         table_name: The table's output name, for errors.
         allow_owner: True for `rename` (the owner's rename key is its source
             name `record_id`, whatever surface it carries); False for
-            `columns` (the owner always projects — not selection-governed).
+            `columns` and `ignore` (the owner always projects — not
+            selection-governed).
 
     Raises:
         SourceColumnUnresolved: `name` is not a real column.
@@ -1335,6 +1399,41 @@ def _apply_junction_columns_decl(
     return tuple(
         (src, out) for src, out in candidate if src == "record_id" or src in selected
     )
+
+
+def _apply_junction_ignore_decl(
+    columns: tuple[tuple[str, str], ...],
+    decl_ignore: "tuple[str, ...] | None",
+    table_name: str,
+    all_source_columns: frozenset[str],
+) -> tuple[tuple[str, str], ...]:
+    """Remove a junction table's `ignore` names from its resolved projection.
+
+    Every addressable junction column other than the owner is in the default
+    set, so the name check alone gates an entry.
+
+    Args:
+        columns: The (source, output) pairs after `columns` selection.
+        decl_ignore: The `tables[].ignore` entry (marked-bundle absent names
+            already dropped), or None.
+        table_name: The table's output name, for errors.
+        all_source_columns: Every real column name of the membership table.
+
+    Returns:
+        `columns` less every pair whose source is named, order kept.
+
+    Raises:
+        SourceColumnUnresolved, SourceColumnNotAddressable: Propagated from
+            `_check_junction_column_name` (`allow_owner=False`).
+    """
+    if decl_ignore is None:
+        return columns
+    for name in decl_ignore:
+        _check_junction_column_name(
+            name, all_source_columns, table_name, allow_owner=False
+        )
+    ignored = frozenset(decl_ignore)
+    return tuple((src, out) for src, out in columns if src not in ignored)
 
 
 def _apply_junction_rename(
@@ -1742,7 +1841,9 @@ def _build_state_table_plan(
         SourceTableKindUnknown: The kind has no records table.
         SourceUnclassifiedColumn, SourceColumnUnresolved,
             SourceColumnNotAddressable, SourceSliceOnlyRead: Column
-            resolution fails.
+            resolution fails (`columns`, `ignore`, `rename` or
+            `descriptions`), including an `ignore` name outside the
+            default projection.
         PresentationKeysInvalidError: `declare_keys` and the block is
             present and incoherent.
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
@@ -1769,6 +1870,16 @@ def _build_state_table_plan(
     columns = _apply_state_table_columns_decl(
         candidate,
         bundle_table.drop_names(decl.columns, "columns", OMITTED_FROM_OUTPUT),
+        identity_surface,
+        sidecar,
+        kind,
+        decl.name,
+        all_source_columns,
+    )
+    columns = _apply_state_table_ignore_decl(
+        columns,
+        candidate,
+        bundle_table.drop_names(decl.ignore, "ignore", OMITTED_FROM_OUTPUT),
         identity_surface,
         sidecar,
         kind,
@@ -1866,7 +1977,8 @@ def _build_junction_table_plan(
             no sidecar table.
         SourceTableKindUnknown: The owner kind has no records table.
         SourceColumnUnresolved, SourceColumnNotAddressable: Column
-            resolution fails.
+            resolution fails (`columns`, `ignore`, `rename` or
+            `descriptions`), including an `ignore` naming the owner column.
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
             SourceWhereValueUncastable: `where`
             resolution fails (the constant-column gate, applied to the owner
@@ -1897,6 +2009,12 @@ def _build_junction_table_plan(
     columns = _apply_junction_columns_decl(
         candidate,
         bundle_table.drop_names(decl.columns, "columns", OMITTED_FROM_OUTPUT),
+        decl.name,
+        all_source_columns,
+    )
+    columns = _apply_junction_ignore_decl(
+        columns,
+        bundle_table.drop_names(decl.ignore, "ignore", OMITTED_FROM_OUTPUT),
         decl.name,
         all_source_columns,
     )
@@ -3230,12 +3348,14 @@ def build_source_plan(
     Raises:
         SourceTableKindUnknown, SourceTableMembershipUnknown: a
             declaration does not resolve in the sidecar.
-        SourceColumnUnresolved: a `columns` / `rename` / `only` / `ignore`
-            entry names no column / property of its source surface.
-        SourceColumnNotAddressable: a `columns` / `rename` entry names a
-            mechanism column.
-        SourceSliceOnlyRead: a `columns` / `rename` / `only` / `ignore`
-            entry names a slice_only column.
+        SourceColumnUnresolved: a `columns` / `rename` / table `ignore` /
+            event `only` / event `ignore` entry names no column / property of
+            its source surface.
+        SourceColumnNotAddressable: a `columns` / `rename` / table `ignore`
+            entry names a mechanism column (table `ignore` also: an identity
+            surface or a junction owner column).
+        SourceSliceOnlyRead: a `columns` / `rename` / table `ignore` / event
+            `only` / event `ignore` entry names a slice_only column.
         SourceEventSourceOverlap: two events sources audit one item space
             that no declared selection disjoins.
         SourceUnclassifiedColumn: a projected records column resolves no

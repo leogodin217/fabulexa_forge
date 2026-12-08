@@ -1333,7 +1333,14 @@ class SourceTableDecl(StrictBaseModel):
     membership: MembershipRef | None = None
     """A membership-table address, exclusive with `kind`."""
     columns: tuple[str, ...] | None = None
-    """Source-column selection; absent = full classified projection."""
+    """Source-column selection; absent = full classified projection. Mutually
+    exclusive with `ignore`."""
+    ignore: tuple[str, ...] | None = None
+    """Source-column exclusion: source column names (the `columns` / `rename`
+    vocabulary) removed from the table's default projection, default order
+    kept. Mutually exclusive with `columns`. Absent = the default projection.
+    Names resolved at plan time (unknown, opt-in-only, identity, mechanism
+    and slice_only names refused)."""
     rename: dict[str, str] | None = None
     """Source column name -> output name overrides."""
     where: dict[str, PredicateValue] | None = None
@@ -1366,8 +1373,9 @@ class SourceTableDecl(StrictBaseModel):
 
         Raises:
             ValueError: `name` is empty; not exactly one of `kind` /
-                `membership` is set; `columns` is
-                present-but-empty or carries a duplicate entry; `rename` is
+                `membership` is set; `columns` / `ignore` is
+                present-but-empty or carries a duplicate entry; both
+                `columns` and `ignore` are set; `rename` is
                 present-but-empty or two keys share a target value; `where` is
                 present-but-empty or has an empty key; `render` is
                 present-but-empty or has an empty key; `descriptions` is
@@ -1381,6 +1389,9 @@ class SourceTableDecl(StrictBaseModel):
         label = f"table {self.name!r}"
         _require_exactly_one_population_source(self.kind, self.membership, label)
         _require_distinct_nonempty(self.columns, "SourceTableDecl.columns")
+        _require_distinct_nonempty(self.ignore, "SourceTableDecl.ignore")
+        if self.columns is not None and self.ignore is not None:
+            raise ValueError(f"{label}: 'columns' and 'ignore' are mutually exclusive")
         _require_rename_map_valid(self.rename, "SourceTableDecl.rename")
         _require_where_map_valid(self.where, "SourceTableDecl.where")
         _require_render_map_valid(self.render, "SourceTableDecl.render")

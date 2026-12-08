@@ -200,7 +200,9 @@ Each mode reads the same emit and writes a different target shape.
   table: *things get tables; events get the log.* A source config declares every
   output table through the declared-table grammar — author-verbatim name, source
   population (a `kind` or a `membership` reference),
-  optional per-table `columns` / `rename`, and optional row selection. A records declaration renders as a
+  optional per-table `columns` or `ignore` / `rename` (`columns` enumerates the
+  projection, `ignore` drops a few source columns from the default projection;
+  both keyed on source column names), and optional row selection. A records declaration renders as a
   `state` thing-table (one current row per record, soft-delete lifecycle:
   `created_at` / `updated_at` / `active` / `deactivated_at`, `updated_at` the recorded
   trail in every export and window); a membership
@@ -231,7 +233,10 @@ Each mode reads the same emit and writes a different target shape.
   legal only where a common predicated column's typed value sets are disjoint.
   `init` proposes from the registries: an active state table per type, named for it,
   engine kinds and collections commented with the name left to the author, the
-  `versions` event log over each type with a tracked column, and never a `where`. An author-declared domain vocabulary
+  `versions` event log over each type with a tracked column, and never a `where`;
+  a type's reference whose every target kind it proposes commented out is written
+  as a commented `ignore:` on the type's table and its `versions` source, so the
+  unedited proposal ships no edge into a table it does not ship. An author-declared domain vocabulary
   resolves kind names and `changes` keys that would otherwise render engine
   vocabulary as data: `source.kind_labels` (engine kind → domain label,
   applied wherever a kind name renders as a value — item-type defaults,

@@ -3,9 +3,9 @@
 On a marked bundle (`base.json` carries `forge_corruption`) a column a source
 config names but the bundle lacks is one `column-absent-from-corrupted-bundle`
 notice per (bundle table, column, config site), resolved per the spec's source
-rows: a state table's `columns` entry is omitted, a `rename` / `render` entry
-is dropped, a table or event-source `where` matches no row, and an event
-source's `only` / `ignore` entry contributes no update. On the same bundle
+rows: a state table's `columns` or `ignore` entry is omitted, a `rename` /
+`render` entry is dropped, a table or event-source `where` matches no row, and
+an event source's `only` / `ignore` entry contributes no update. On the same bundle
 with the marker removed every config raises exactly today's error (claim 50);
 today's texts were probed on the sprint's start commit.
 
@@ -130,6 +130,16 @@ source:
         ignore: [{bare}]
 """
 """An event source's `ignore`."""
+
+_TABLE_IGNORE = """
+mode: source
+source:
+  tables:
+    - name: {kind}_state
+      kind: {kind}
+      ignore: [{column}]
+"""
+"""A state table's `ignore`."""
 
 _RENDER = """
 mode: source
@@ -416,5 +426,45 @@ def test_misspelt_column_on_clean_bed_world_raises_todays_error(
     error_class, message = _TODAYS_ERRORS[template]
 
     raised = _raised(bed_bundles["clean"], _config(template, kind, column), tmp_path)
+
+    assert raised == (error_class, _fill(message, kind, column))
+
+
+# ---------------------------------------------------------------------------
+# A state table's `ignore` naming the vanished column
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", list(SPANNING_DRIFTS))
+def test_marked_bundle_ignore_absent_name_notice(
+    name: str, spanning_bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """A state table's `ignore` naming the vanished column on the marked
+    bundle: one notice, site `table '<t>' (ignore)`, result "omitted from the
+    output"; the export completes, the column absent from the table."""
+    kind, column = _SPANNING_VANISHED[name]
+
+    notices = _export(
+        spanning_bundles[name], _config(_TABLE_IGNORE, kind, column), tmp_path
+    )
+
+    assert notices == [
+        _absent(kind, column, f"table '{kind}_state' (ignore)", _OMITTED)
+    ]
+    header = _header(tmp_path / f"{kind}_state.csv")
+    assert "id" in header
+    assert column.removeprefix("prop__") not in header
+
+
+@pytest.mark.parametrize("name", list(SPANNING_DRIFTS))
+def test_unmarked_bundle_ignore_absent_name_refused(
+    name: str, unmarked: dict[str, Path], tmp_path: Path
+) -> None:
+    """The same `ignore` on the bundle with its marker removed raises
+    `SourceColumnUnresolved`, naming the table and the entry."""
+    kind, column = _SPANNING_VANISHED[name]
+    error_class, message = _STATE_COLUMN_ERROR
+
+    raised = _raised(unmarked[name], _config(_TABLE_IGNORE, kind, column), tmp_path)
 
     assert raised == (error_class, _fill(message, kind, column))

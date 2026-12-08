@@ -428,3 +428,47 @@ def test_event_source_decl_sub_types_refused_at_load(tmp_path: Path) -> None:
                 }
             },
         )
+
+
+# ---------------------------------------------------------------------------
+# `tables[].ignore`: source-column exclusion (parse-time shape)
+# ---------------------------------------------------------------------------
+
+
+def _table(**fields: object) -> dict[str, object]:
+    """A `source` section of one `courier` state table carrying `fields`."""
+    return {"tables": [{"name": "couriers", "kind": "courier", **fields}]}
+
+
+def test_table_ignore_parses() -> None:
+    """A `tables` entry with `ignore: [prop__a]` loads; the field holds the
+    tuple."""
+    source = SourceConfig.model_validate(_table(ignore=["prop__a"]))
+    assert source.tables[0].ignore == ("prop__a",)
+
+
+def test_table_ignore_empty_refused() -> None:
+    """`ignore: []` is refused, naming `SourceTableDecl.ignore`."""
+    with pytest.raises(
+        ValidationError, match=r"SourceTableDecl\.ignore must be non-empty"
+    ):
+        SourceConfig.model_validate(_table(ignore=[]))
+
+
+def test_table_ignore_duplicate_refused() -> None:
+    """A duplicated `ignore` entry is refused, naming the duplicate."""
+    with pytest.raises(
+        ValidationError,
+        match=r"SourceTableDecl\.ignore entries must be distinct: \['prop__a'\]",
+    ):
+        SourceConfig.model_validate(_table(ignore=["prop__a", "prop__a"]))
+
+
+def test_table_columns_and_ignore_together_refused() -> None:
+    """`columns` and `ignore` on one table are refused; the message names
+    both fields."""
+    with pytest.raises(
+        ValidationError,
+        match=r"table 'couriers': 'columns' and 'ignore' are mutually exclusive",
+    ):
+        SourceConfig.model_validate(_table(columns=["prop__a"], ignore=["prop__b"]))
