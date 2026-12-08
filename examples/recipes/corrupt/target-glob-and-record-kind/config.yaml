@@ -21,7 +21,7 @@
 #   No defect reaches it: the proposal comments out the engine__queue table
 #   and every holders junction, and ignores `capacity__queue` on bed, so
 #   bed.csv has no `capacity__queue` column. Uncomment the engine__queue
-#   table and delete the bed's `ignore:` entries (table and events), and
+#   table and delete the bed's `ignore:` entries (table and events), then
 #   bed.csv `capacity__queue` is blank on both rows (it was 1), with no
 #   notice: export blanks a reference it cannot resolve.
 

@@ -40,6 +40,7 @@ from fabulexa_forge.exporters.source.plan import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
+from ._source_emits import REBOOKING_KIND, build_slice_only_kind_column_emit
 from ._spanning_helpers import resolved_anchor, source_config
 
 if TYPE_CHECKING:
@@ -195,10 +196,30 @@ def test_state_ignore_mechanism_column_refused(spanning: Path) -> None:
 def test_state_ignore_slice_only_refused(spanning: Path) -> None:
     """The `slice_only` `prop__capacity__retiring` -> `SourceSliceOnlyRead`
     naming the table and the column."""
-    error, message = _refusal(spanning, _couriers(("prop__capacity__retiring",)))
-    assert error is SourceSliceOnlyRead
-    assert "'couriers'" in message
-    assert "'prop__capacity__retiring'" in message
+    assert _refusal(spanning, _couriers(("prop__capacity__retiring",))) == (
+        SourceSliceOnlyRead,
+        "table 'couriers': column 'prop__capacity__retiring' reads"
+        " 'records__courier.prop__capacity__retiring' which is temporal_class:"
+        " slice_only; its value is known only at the emit's slice and cannot be"
+        " presented as an as-of value",
+    )
+
+
+def test_state_ignore_slice_only_siblings_kind_column_refused(
+    tmp_path: Path,
+) -> None:
+    """`ignore: [ref_kind__rebooked_to]` beside its slice_only
+    `prop__rebooked_to` -> `SourceSliceOnlyRead` naming both."""
+    decl = SourceTableDecl(
+        name="bookings", kind=REBOOKING_KIND, ignore=("ref_kind__rebooked_to",)
+    )
+    assert _refusal(build_slice_only_kind_column_emit(tmp_path), decl) == (
+        SourceSliceOnlyRead,
+        "table 'bookings': column 'ref_kind__rebooked_to' reads"
+        f" 'records__{REBOOKING_KIND}.prop__rebooked_to' which is"
+        " temporal_class: slice_only; its value is known only at the emit's"
+        " slice and cannot be presented as an as-of value",
+    )
 
 
 def test_rename_key_on_ignored_column_refused(spanning: Path) -> None:
@@ -242,6 +263,23 @@ def test_junction_ignore_owner_column_refused(spanning: Path) -> None:
     error, message = _refusal(spanning, _holders(("record_id",)))
     assert error is SourceColumnNotAddressable
     assert message.startswith("table 'holders': 'record_id'")
+
+
+def test_junction_ignore_unknown_name_refused(spanning: Path) -> None:
+    """A junction entry naming no column of the membership table ->
+    `SourceColumnUnresolved`."""
+    assert _refusal(spanning, _holders(("nope",))) == (
+        SourceColumnUnresolved,
+        "table 'holders': 'nope' not a column of its source",
+    )
+
+
+def test_junction_ignore_fork_path_refused(spanning: Path) -> None:
+    """`ignore: [fork_path]` on a junction -> `SourceColumnNotAddressable`."""
+    assert _refusal(spanning, _holders(("fork_path",))) == (
+        SourceColumnNotAddressable,
+        "table 'holders': 'fork_path' is not addressable here (a mechanism column)",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -304,11 +342,10 @@ def test_ignore_export_matches_unignored_less_the_column(
             assert ignoring[name] == content, name
     plain_rows = _csv_rows(plain["courier"])
     ignoring_rows = _csv_rows(ignoring["courier"])
-    assert plain_rows
+    assert [row["capacity__queue"] for row in plain_rows] == ["q01", "q02"]
     assert list(ignoring_rows[0]) == [
         column for column in plain_rows[0] if column != "capacity__queue"
     ]
-    assert len(list(plain_rows[0])) == len(list(ignoring_rows[0])) + 1
     assert ignoring_rows == [
         {column: value for column, value in row.items() if column != "capacity__queue"}
         for row in plain_rows

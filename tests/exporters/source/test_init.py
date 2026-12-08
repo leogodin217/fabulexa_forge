@@ -872,7 +872,7 @@ def test_unedited_proposal_ships_no_edge_into_an_unshipped_kind(
         changes = conn.execute(
             'SELECT "item_type", "changes" FROM "versions"'
         ).fetchall()
-    assert changes
+    assert len(changes) == 16
     for item_type, cell in changes:
         keys = set(json.loads(str(cell))) if cell is not None else set()
         assert not keys & set(unshipped.get(str(item_type), ())), (item_type, keys)
