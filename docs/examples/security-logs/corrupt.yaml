@@ -1,0 +1,163 @@
+# CorruptConfig — security-logs bundle, the data-quality hunt
+# ============================================================
+# uv run fabulexa-forge corrupt <emit_dir> --config docs/examples/security-logs/corrupt.yaml --out <corrupt_dir>
+# uv run fabulexa-forge export <corrupt_dir> docs/examples/security-logs/source.yaml <out>.duckdb --fmt duckdb
+#
+# Base format 15. Every count below was queried on, or written by `corrupt`
+# over, the published emit of composite 5f64ab82 (world security-logs).
+#
+# Teaches: a SIEM's own data is dirty before any attacker touches it. At about
+#   1 % of each large table and a handful of rows of each small one, this
+#   config injects every corrupter operation family into the base layer:
+#   missing and mutated cells, duplicate / deleted / phantom rows, dangling
+#   and mispointed references, dropped, frozen and shifted history events,
+#   gapped / overlapping / inverted membership intervals, and one retyped
+#   column. Its targets include an engine kind's records table
+#   (records__engine__decision), engine-written columns
+#   (prop__state__dispatch, prop__run__dispatch), an engine-written
+#   membership table (roles__bound) and the any-kind decision subject.
+#
+# What a student hunts for, in any export of the corrupted bundle: events
+#   whose source host is no host (dangled subject) or the wrong one
+#   (mispointed), the same event logged twice, accounts gone from the
+#   inventory and accounts owned by a host that does not exist, hosts listed
+#   twice (ws01, a hand-authored host, among them) and five hosts nobody
+#   provisioned, misspelt account names, a session state no lifecycle
+#   declares, audit entries missing or out of order. Which of these is the
+#   collector's fault and which the intrusion's is the exercise: the
+#   corruption is not the attack, and the attack is not in defects.json.
+#
+# The answer key is `<corrupt_dir>/defects.json`: one entry per injected
+#   defect (53,118 here), each naming its operation (`rule`), its class, the
+#   row or cell it touched, and the conformance checks it breaks (`impact`).
+#   `corrupt` refuses (exit 1) an output that fails a check it did not
+#   declare, so the declared impacts are exactly what breaks.
+#
+# Checks it breaks (counts.by_impact): C6 history round-trip 101, C9 pinned
+#   ids 2, C10 membership integrity 3,237, C13 temporal class 79, C16 enum
+#   domain 1, C17 reference resolution 4,908, C18 lifecycle state 10,578,
+#   C19 origin 16, C20 join order 6,475; contract-only 23,379 (a contract
+#   rule no check reads: duplicate decisions, collided and most shifted
+#   ticks) and none 12,367 (the typos, most dropped events and gaps, the 8
+#   overlaps). No healing operation is composed, so the declared codes are
+#   the validate failing set. Sizing: counts on the small tables
+#   (records__host 121 rows, records__account 117), rates on the large ones
+#   (history 903,617; roles__bound 325,792; engine__decision 438,499). A
+#   second `duplicate_rows` names ws01 (`pinned_ids.host.ws01`) by record_id
+#   because all 17 pinned hosts are listed-origin and a 12-host draw misses
+#   every one of them 14.8 % of the time. The retype runs last so no later
+#   operation reads the drifted schema.
+#
+# Not here: the structural drift (column renames and drops: a rename of
+#   prop__state__dispatch, drops of prop__entered__dispatch and prop__subnet)
+#   stays a separate kit config. prop__subnet is a column the dimensional,
+#   source and base configs here name, so that drift is a lesson about
+#   configs meeting a drifted schema, not part of this data-quality hunt.
+
+seed: 7
+operations:
+  # records__host (121 rows)
+  - kind: null_cells
+    name: null_host_dispatch_state
+    target: {table: records__host, columns: [prop__state__dispatch]}
+    amount: {count: 2}
+  - kind: mutate_cells
+    name: out_of_domain_host_session_state
+    target: {table: records__host, columns: [prop__state__session_developer]}
+    amount: {count: 2}
+    mutation: {kind: out_of_domain}
+  # records__account (117 rows)
+  - kind: mutate_cells
+    name: typo_account_name
+    target: {table: records__account, columns: [prop__account_name]}
+    amount: {count: 2}
+    mutation: {kind: typo}
+  # membership__host__roles__bound (325,792 rows)
+  - kind: mutate_cells
+    name: scale_role_run
+    target: {table: membership__host__roles__bound, columns: [elem__run]}
+    amount: {rate: 0.01}
+    mutation: {kind: scale, factor: 10}
+  # duplicates: C9 on pinned hosts, C17 through account.prop__owner, C19 on generated hosts
+  - kind: duplicate_rows
+    name: duplicate_hosts
+    target: {table: records__host}
+    amount: {count: 12}
+  - kind: duplicate_rows
+    name: duplicate_pinned_host_ws01
+    target:
+      table: records__host
+      where: {record_id: 8cecd2f1c063e27bd94adfe8a7fb5ae7e6cd2b4251cf890302a5be7e5128bf82}
+    amount: {count: 1}
+  - kind: duplicate_rows
+    name: duplicate_decisions
+    target: {table: records__engine__decision}
+    amount: {rate: 0.01}
+  - kind: delete_rows
+    name: delete_accounts
+    target: {table: records__account}
+    amount: {count: 3}
+  - kind: delete_rows
+    name: delete_role_bindings
+    target: {table: membership__host__roles__bound}
+    amount: {rate: 0.01}
+  - kind: insert_rows
+    name: phantom_hosts
+    target: {table: records__host}
+    amount: {count: 5}
+  # references: a fixed one and the any-kind decision subject
+  - kind: dangle_reference
+    name: dangle_account_owner
+    target: {table: records__account, columns: [prop__owner]}
+    amount: {count: 2}
+  - kind: dangle_reference
+    name: dangle_decision_subject
+    target: {table: records__engine__decision, columns: [prop__subject]}
+    amount: {rate: 0.01}
+  - kind: mispoint_reference
+    name: mispoint_decision_subject
+    target: {table: records__engine__decision, columns: [prop__subject]}
+    amount: {rate: 0.01}
+  # history (903,617 rows)
+  - kind: drop_events
+    name: drop_history_events
+    target: {table: history}
+    amount: {rate: 0.01}
+  - kind: freeze_series
+    name: freeze_dispatch_series
+    target: {table: history, where: {kind: host, property: state__dispatch}}
+    amount: {count: 2}
+    cut: random
+  - kind: shift_sim_time
+    name: offset_history_ticks
+    target: {table: history}
+    amount: {rate: 0.01}
+    shift:
+      kind: offset
+      # one hour to one day, in sim_time nanoseconds
+      distribution: {shape: uniform, low: 3600000000000, high: 86400000000000}
+  - kind: shift_sim_time
+    name: collide_history_ticks
+    target: {table: history}
+    amount: {rate: 0.01}
+    shift: {kind: collide}
+  # membership__host__roles__bound: all three interval modes (273 multi-row timelines)
+  - kind: distort_intervals
+    name: gap_role_bindings
+    mode: gap
+    target: {table: membership__host__roles__bound}
+    amount: {rate: 0.01}
+  - kind: distort_intervals
+    name: overlap_role_bindings
+    mode: overlap
+    target: {table: membership__host__roles__bound}
+    amount: {rate: 0.01}
+  - kind: distort_intervals
+    name: invert_role_bindings
+    mode: left_before_join
+    target: {table: membership__host__roles__bound}
+    amount: {rate: 0.01}
+  - kind: schema_drift
+    name: retype_host_dispatch_run
+    target: {table: records__host}
+    retype_to: {prop__run__dispatch: DOUBLE}

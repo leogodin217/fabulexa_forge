@@ -1,0 +1,86 @@
+# Label vocabulary for the security-logs unlabeled tier (tools/qa/label_free.py)
+# ============================================================
+# uv run python tools/qa/label_free.py --labels docs/examples/security-logs/labels.yaml --dataset <source>.duckdb
+# uv run python tools/qa/label_free.py --labels docs/examples/security-logs/labels.yaml --stream-dir <stream_dir>
+#
+# The source database and the live feed promise that no row names the attack.
+# This file is what "names the attack" means, as tokens: a cell equal to one,
+# or holding one as a JSON string (a key or a value), is a leaked label and
+# fails the check (exit 1). Matching is exact or JSON-quoted, never a
+# substring, so `state__session_developer` in the audit log or a hostname
+# containing a token is not a hit. The warehouse (dimensional) and the answer
+# key (base) are the labeled tier: they carry these tokens on purpose and are
+# not checked.
+#
+# Every token is queried from base.json of the 5f64ab82 emit:
+#   - the 11 lifecycle names `lifecycles` declares: the three approach_* walks
+#     are the four external hosts' intrusion, and a column that names any
+#     session's lifecycle sorts every event into attack or benign;
+#   - the 11 states only the approach_* lifecycles declare (no session_* or
+#     dispatch state shares a name with them): each one names a step of the
+#     intrusion walk.
+#
+# Dropped: `external`, the host role that flags the four attackers
+# (records__host.prop__host_role, 4 rows). It collides with a legitimate value
+# of three shipped columns: the network zone the source tier keeps
+# (records__host.prop__zone and prop__subnet are 'external' on the same 4
+# hosts, managed_hosts.zone / subnet) and the firewall rule source zone
+# (records__fw_rule.prop__src_zone, 2 of 9 rules, firewall_rules.src_zone).
+# Where a host sits on the network is what a SIEM sees, not the answer; the
+# host_role column itself is dropped by source.yaml and never streamed.
+tokens:
+  # --- lifecycle names (the session type an event belongs to) ---
+  approach_anytime: >-
+    Lifecycle: an external host working through the perimeter, on no
+    calendar. One of the three intrusion walks.
+  approach_burst: >-
+    Lifecycle: the same approach, worked through in one sitting rather than
+    over weeks. One of the three intrusion walks.
+  approach_business_hours: >-
+    Lifecycle: the same approach, confined to working hours, arriving inside
+    the crowd. One of the three intrusion walks.
+  dispatch: >-
+    Lifecycle: routes each host to the session lifecycle for its role; a
+    column carrying lifecycle names is the attack/benign split.
+  session_developer: >-
+    Lifecycle: developer workstation session; a benign session type, so a
+    column naming it marks every other value as suspect.
+  session_finance: >-
+    Lifecycle: finance workstation session; a benign session type.
+  session_kiosk: >-
+    Lifecycle: shared kiosk session; a benign session type.
+  session_service_account: >-
+    Lifecycle: batch service account session; a benign session type.
+  weekend_developer: >-
+    Lifecycle: developer working at the weekend; a benign session type.
+  weekend_finance: >-
+    Lifecycle: finance working at the weekend; a benign session type.
+  weekend_kiosk: >-
+    Lifecycle: kiosk used at the weekend; a benign session type.
+  # --- states only the approach_* lifecycles declare ---
+  probing: >-
+    Intrusion state: the host picks a destination and tries it.
+  resolve_probe: >-
+    Intrusion state: the perimeter evaluates the probe's connection.
+  probe_again: >-
+    Intrusion state: that route was shut; the host decides whether to keep
+    looking.
+  presenting_credentials: >-
+    Intrusion state: the host offers credentials for an account it does not
+    own.
+  attempt_rejected: >-
+    Intrusion state: the credentials were refused; the counter advances.
+  persisting: >-
+    Intrusion state: the host decides whether to try again or come back
+    another time.
+  locked_out: >-
+    Intrusion state: the account stopped accepting attempts.
+  inside: >-
+    Intrusion state: the credentials were accepted.
+  staging: >-
+    Intrusion state: an ordinary session, on an unusual destination for this
+    host.
+  moving: >-
+    Intrusion state: a second session, larger, outbound.
+  away: >-
+    Intrusion state: the host is not doing anything observable.

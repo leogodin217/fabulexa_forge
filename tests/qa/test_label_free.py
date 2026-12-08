@@ -1,0 +1,330 @@
+"""Tests for the label check, `tools/qa/label_free.py`.
+
+The check is a data-only script (duckdb + yaml + stdlib; never imports
+`fabulexa_forge`), so it is run the way the harness runs it: as a subprocess,
+judged on its exit code and JSON report.
+
+Datasets are source exports of a synthetic builder emit shaped like
+security-logs (`build_label_emit`): a `host` type running the intrusion
+lifecycle `approach_scan` (`probing` -> `inside`), whose hostname
+`probing-gw01` and audit-key value `state__approach_scan` hold tokens only
+inside longer names, and an `engine__decision` row naming that host, carrying
+the lifecycle in `prop__lifecycle` and a lifecycle state in its JSON
+`prop__context`. Streams are JSONL files written by the test.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+import pytest
+from _support.emit_rows import history_row, role_elements, structural_row
+from _support.sidecar_builder import (
+    EngineKindDecl,
+    LifecycleDecl,
+    OriginDecl,
+    StateDecl,
+    TypeDecl,
+    any_kind_reference_columns,
+    write_emit,
+)
+from _support.spanning import constant_property
+
+from qa._gate_runs import export_to_duckdb, run_gate
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+_GATE = "label_free.py"
+
+LABELS = """\
+tokens:
+  approach_scan: the intrusion walk's lifecycle name
+  probing: a state only the intrusion walk declares
+  inside: a state only the intrusion walk declares
+  external: the host role that flags the attackers
+"""
+"""The test vocabulary: the lifecycle, both its states, and a host role."""
+
+_APPROACH_SCAN = LifecycleDecl(
+    name="approach_scan",
+    initial_state="probing",
+    states=(
+        StateDecl("probing"),
+        StateDecl("inside", terminal=True, deactivates_record=False),
+    ),
+)
+
+
+def _host_type() -> TypeDecl:
+    """`host`: a dimension type running `approach_scan`, with a hostname and
+    the audit key its tracker last wrote."""
+    return TypeDecl(
+        name="host",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(
+            constant_property("name", "VARCHAR"),
+            constant_property("tracker", "VARCHAR"),
+        ),
+        lifecycles=("approach_scan",),
+        element_columns={
+            "roles__bound": role_elements(),
+            "roles__output": role_elements(),
+        },
+    )
+
+
+def _decision_kind() -> EngineKindDecl:
+    """`engine__decision`: constant lifecycle, run, JSON context and the
+    any-kind `subject` over `host`."""
+    return EngineKindDecl(
+        name="engine__decision",
+        role="fact",
+        description="A decision made on a record's lifecycle run",
+        columns=(
+            constant_property("lifecycle", "VARCHAR"),
+            constant_property("run", "BIGINT"),
+            constant_property("context", "VARCHAR"),
+            *any_kind_reference_columns(
+                "subject", ("host",), history_tracked=False, temporal_class="constant"
+            ),
+        ),
+    )
+
+
+def build_label_emit(dest: Path) -> Path:
+    """Write the label emit into the new directory `dest`; return `dest`.
+
+    h01 (`probing-gw01`) enters `probing` at 0 and `inside` at 20; decision
+    x01 at 20 names h01's `approach_scan` run 1, its context
+    `{"stage": "probing", "bytes": 512}`. A UTC `runtime` anchor from
+    2024-01-01; the trunk is sliced at 100.
+    """
+    dest.mkdir()
+    write_emit(
+        dest,
+        types=(_host_type(),),
+        lifecycles=(_APPROACH_SCAN,),
+        engine_kinds=(_decision_kind(),),
+        rows={
+            "records__host": [
+                {
+                    **structural_row("h01", 0, 0, 20, "listed", None),
+                    "prop__state__approach_scan": "inside",
+                    "prop__run__approach_scan": 1,
+                    "prop__entered__approach_scan": 20,
+                    "prop__name": "probing-gw01",
+                    "prop__tracker": "state__approach_scan",
+                },
+            ],
+            "records__engine__decision": [
+                {
+                    **structural_row("x01", 0, 20, 20, "engine", None),
+                    "prop__lifecycle": "approach_scan",
+                    "prop__run": 1,
+                    "prop__context": '{"stage": "probing", "bytes": 512}',
+                    "prop__subject": "h01",
+                    "ref_kind__subject": "host",
+                    "ref_index__subject": 0,
+                },
+            ],
+            "history": [
+                history_row("host", "h01", "state__approach_scan", 0, "probing"),
+                history_row("host", "h01", "run__approach_scan", 0, "1"),
+                history_row("host", "h01", "state__approach_scan", 20, "inside"),
+            ],
+        },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+        ),
+        extra={
+            "runtime": {
+                "timezone": "UTC",
+                "start_datetime": "2024-01-01T00:00:00+00:00",
+            }
+        },
+    )
+    return dest
+
+
+def source_config(decision_columns: str, host_columns: str | None = None) -> str:
+    """A source config: `security_events` over the decision kind with
+    `decision_columns`, plus `hosts` with `host_columns` when given."""
+    hosts = (
+        ""
+        if host_columns is None
+        else f"    - {{name: hosts, kind: host, columns: [{host_columns}]}}\n"
+    )
+    return (
+        "mode: source\n"
+        "source:\n"
+        "  tables:\n"
+        "    - name: security_events\n"
+        "      kind: engine__decision\n"
+        f"      columns: [{decision_columns}]\n"
+        f"{hosts}"
+    )
+
+
+#: Keeps the lifecycle, drops the context.
+LIFECYCLE_KEPT = source_config("created_sim_time, prop__lifecycle, prop__run")
+
+#: Keeps the JSON context, drops the lifecycle.
+CONTEXT_KEPT = source_config("created_sim_time, prop__run, prop__context")
+
+#: Drops both; keeps the hosts, whose values hold tokens only inside names.
+CLEAN = source_config("created_sim_time, prop__run", "prop__name, prop__tracker")
+
+
+@pytest.fixture(scope="module")
+def bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The label emit."""
+    return build_label_emit(tmp_path_factory.mktemp("label") / "emit")
+
+
+@pytest.fixture(scope="module")
+def labels(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The test vocabulary file."""
+    path = tmp_path_factory.mktemp("labels") / "labels.yaml"
+    path.write_text(LABELS, encoding="utf-8")
+    return path
+
+
+def export(bundle: Path, config_text: str, root: Path) -> Path:
+    """Export `config_text` from `bundle` into the new directory `root`;
+    return the dataset path."""
+    root.mkdir()
+    return export_to_duckdb(bundle, config_text, root)[1]
+
+
+def write_stream(stream_dir: Path, *events: dict[str, object]) -> Path:
+    """Write `events` as one JSONL file under the new `stream_dir`; return it."""
+    stream_dir.mkdir()
+    lines = "".join(json.dumps(event) + "\n" for event in events)
+    (stream_dir / "security_events.jsonl").write_text(lines, encoding="utf-8")
+    return stream_dir
+
+
+def test_lifecycle_column_is_a_hit(bundle: Path, labels: Path, tmp_path: Path) -> None:
+    """A source export keeping the decision's lifecycle: exit 1, the hit
+    names table, column, token and count."""
+    dataset = export(bundle, LIFECYCLE_KEPT, tmp_path / "export")
+    code, report = run_gate(_GATE, "--labels", labels, "--dataset", dataset)
+    assert code == 1, report
+    assert report["pass"] is False
+    assert report["hits"] == [
+        {
+            "table": "security_events",
+            "column": "lifecycle",
+            "token": "approach_scan",
+            "count": 1,
+        }
+    ]
+
+
+def test_json_context_state_is_a_hit(
+    bundle: Path, labels: Path, tmp_path: Path
+) -> None:
+    """Keeping only the JSON context: its `"probing"` value is a hit, exit 1."""
+    dataset = export(bundle, CONTEXT_KEPT, tmp_path / "export")
+    code, report = run_gate(_GATE, "--labels", labels, "--dataset", dataset)
+    assert code == 1, report
+    assert report["hits"] == [
+        {
+            "table": "security_events",
+            "column": "context",
+            "token": "probing",
+            "count": 1,
+        }
+    ]
+
+
+def test_token_inside_a_longer_name_is_not_a_hit(
+    bundle: Path, labels: Path, tmp_path: Path
+) -> None:
+    """A value `state__approach_scan` and a hostname `probing-gw01`: exit 0."""
+    config = source_config("prop__run", "prop__name, prop__tracker")
+    dataset = export(bundle, config, tmp_path / "export")
+    code, report = run_gate(_GATE, "--labels", labels, "--dataset", dataset)
+    assert code == 0, report
+    assert report["hits"] == []
+
+
+def test_clean_export_passes(bundle: Path, labels: Path, tmp_path: Path) -> None:
+    """Lifecycle and context both dropped: exit 0, every token checked."""
+    dataset = export(bundle, CLEAN, tmp_path / "export")
+    code, report = run_gate(_GATE, "--labels", labels, "--dataset", dataset)
+    assert code == 0, report
+    assert report["pass"] is True
+    assert report["tokens_checked"] == [
+        "approach_scan",
+        "external",
+        "inside",
+        "probing",
+    ]
+
+
+def test_stream_key_and_value_hits(labels: Path, tmp_path: Path) -> None:
+    """JSONL with a token as a value and as a key: exit 1; a clean file: exit 0."""
+    labeled = write_stream(
+        tmp_path / "labeled",
+        {"op": "c", "after": {"lifecycle": "approach_scan", "bytes": 512}},
+        {"op": "c", "after": {"context": {"probing": True}, "host": "probing-gw01"}},
+    )
+    code, report = run_gate(_GATE, "--labels", labels, "--stream-dir", labeled)
+    assert code == 1, report
+    assert report["hits"] == [
+        {"file": "security_events.jsonl", "token": "approach_scan", "count": 1},
+        {"file": "security_events.jsonl", "token": "probing", "count": 1},
+    ]
+
+    clean = write_stream(
+        tmp_path / "clean",
+        {"op": "c", "after": {"tracker": "state__approach_scan", "bytes": 512}},
+    )
+    code, report = run_gate(_GATE, "--labels", labels, "--stream-dir", clean)
+    assert code == 0, report
+
+
+def test_stream_json_text_leaf_is_a_hit(labels: Path, tmp_path: Path) -> None:
+    """A string leaf holding JSON text with a lifecycle state is a hit, exit 1;
+    `state__approach_scan` and a hostname `probing-gw01` stay non-hits."""
+    stream = write_stream(
+        tmp_path / "stream",
+        {
+            "op": "c",
+            "after": {
+                "context": '{"stage": "probing", "bytes": 512}',
+                "tracker": "state__approach_scan",
+                "host": "probing-gw01",
+            },
+        },
+    )
+    code, report = run_gate(_GATE, "--labels", labels, "--stream-dir", stream)
+    assert code == 1, report
+    assert report["hits"] == [
+        {"file": "security_events.jsonl", "token": "probing", "count": 1},
+    ]
+
+
+def test_malformed_labels_is_ungated(bundle: Path, tmp_path: Path) -> None:
+    """A token without a reason: exit 3, named malformed."""
+    dataset = export(bundle, CLEAN, tmp_path / "export")
+    bad = tmp_path / "labels.yaml"
+    bad.write_text("tokens:\n  probing:\n", encoding="utf-8")
+    code, report = run_gate(_GATE, "--labels", bad, "--dataset", dataset)
+    assert code == 3, report
+    assert report["gated"] is False
+    assert "malformed" in str(report["reason"])
+
+
+def test_empty_stream_dir_is_ungated(labels: Path, tmp_path: Path) -> None:
+    """A stream directory with no `*.jsonl` file: exit 3."""
+    empty = tmp_path / "stream"
+    empty.mkdir()
+    code, report = run_gate(_GATE, "--labels", labels, "--stream-dir", empty)
+    assert code == 3, report
+    assert report["gated"] is False
+    assert "no *.jsonl" in str(report["reason"])

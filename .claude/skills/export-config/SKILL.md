@@ -353,7 +353,11 @@ keys (§ Per mode, Dimensional).
    missing field or a violated cross-field rule, or an export error for a name the
    sidecar does not have (a kind, a column, an edge). A `notice:` line on stderr is
    not a failure but is never noise: a `slice_only` column omitted, a column absent
-   from a corrupted bundle. Read each one.
+   from a corrupted bundle. Read each one. The `slice_only` notice is printed for
+   every such column of the kind (a lifecycle's `prop__entered__<L>`), once per
+   table and per `versions` source over it, even when your `columns:` never named
+   it: on a kind with many lifecycles it is dozens of lines that change nothing.
+   Read past them for any other notice.
 
 5. **Profile the output: the semantic gate.** Exit 0 means the grammar was legal, not
    that the dataset is right:
@@ -788,6 +792,28 @@ discriminator value is one `where` per stream. Engine kinds stay active in strea
       kind_label: bed_queue
   ```
 
+- **One config carries one `content`.** Every stream of a config is a `KindStream`
+  (`state-changes`) or every one a `MembershipStream` (`membership-events`). A
+  kind's collection (an event's `bindings`: which server, account or rule it
+  involved) cannot ride beside that kind's records topic: it is a second config.
+  Say in the header which one ships and where the other lives (the source
+  export's junction).
+- **Keys and names on the wire.** Without a `keys:` block every identity renders
+  `record_id`; elect the same surface as the batch export the feed is joined to
+  (`record_index` in both), or the feed's ids join nothing there. `rename` takes
+  the elected surface's contract name as a key (`record_index: event_id`), so the
+  topic's key is domain-named. An any-kind reference `<p>` publishes `<p>` and
+  `<p>_kind`; renaming it to `<r>` yields `<r>` and `<r>_kind`, so pick an `<r>`
+  that reads well with the suffix (`subject: source_host` gives `source_host` /
+  `source_host_kind`). `init --mode streaming` proposes one stream per kind with
+  every property, engine kinds and empty kinds included: delete what the feed
+  does not need.
+- **A `u` event is a fact even when its payload is not.** A kind stream emits a
+  `u` for every change in its change scope (all audited properties, unless `only`
+  / `ignore` narrows it), whatever `properties` projects. Streaming a kind for its
+  constants still publishes the time of every lifecycle step it takes; narrow the
+  scope with `only`, or do not stream the kind.
+
 ## Publishing an example
 
 A dataset is published only through the five QA gates
@@ -803,7 +829,9 @@ tools/qa/run_gates.sh --dataset <out>.duckdb --config my-config.yaml \
 `--expected-empty` is optional: leave it out when no table is empty (the allowlist
 is then empty, and any empty table fails). Ship at 5/5 PASS. A `STALE`, `UNGATED`,
 `UNSTABLE` or `MISSING` cell is not a data defect but is not a pass either: rebuild
-and re-gate.
+and re-gate. `STALE` compares modification times: a config edited after the export
+you gate, a header comment included, makes that dataset stale. Finish the header
+(its counts come from sidecar queries, not from the export) before the gated run.
 
 **Know what each PASS covers.** The SCD-2 gate reads the config and checks every
 table it declares `scd: type2`, whatever its key and window columns are named
@@ -812,6 +840,19 @@ collapse to `valid_from = valid_to` and pass). A declared Type-2 table it cannot
 check (absent from the dataset, a declared column missing, no `valid_to` declared)
 is UNGATED, never PASS. A config declaring no Type-2 table passes with
 `scd2_tables_declared: []`: an absence of coverage, not evidence.
+
+**An unlabeled tier is checked on what was written.** When an example promises
+that no row names the answer (a source database or feed students hunt in), the
+five gates do not test it. Write the example's `labels.yaml` (`tokens:` each label
+value queried from the sidecar, with its reason; drop a token that is also a
+legitimate value of a shipped column, and say so in its header) and run
+`tools/qa/label_free.py --labels labels.yaml --dataset <out>.duckdb` (or
+`--stream-dir <dir>`): exit 0 or the tier is not unlabeled. Dropping the label
+column is not enough: a kept JSON column can carry it (a decision's `context`
+records its lifecycle state), and no surface drops one JSON key, so the whole
+column goes and the header says what left with it. Both scans match a token
+that is a whole value or JSON-quoted inside JSON text (a dataset cell, a stream
+string leaf); a token inside a longer name is not a hit.
 
 **`expected-empty.yaml`** is the zero-row gate's allowlist, keyed by mode, each entry
 a table name and the world fact that makes it empty. Every other empty table fails

@@ -2,7 +2,7 @@ sprint: security-logs-and-saas-billing
 parent_branch: base-format-15
 baseline_sha: c814e2ee4496c0e9694d495a90540ac4e2c43bb7
 started: 2026-12-07
-current_phase: 2
+current_phase: 3
 capabilities:
   - qa-gates: [scd2 gate reads Type-2 tables from the config, label check]
   - dimensional-init: [fact stubs carry constant fixed edges active]
@@ -21,7 +21,7 @@ phases:
     demo: "docs/sprints/security-logs-and-saas-billing/demos/phase_1_qa_surface.py"
     gate: "uv run pytest tests/qa tests/exporters/dimensional tests/test_cli_init.py tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
   2:
-    status: pending
+    status: complete
     name: "security-logs in two tiers"
     demo: "docs/sprints/security-logs-and-saas-billing/demos/phase_2_security_logs_tiers.py"
     gate: "uv run pytest tests/qa tests/recipes tests/datasets tests/test_version_literal_hygiene.py"

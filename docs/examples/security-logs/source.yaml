@@ -1,10 +1,14 @@
 # ExportConfig — security-logs bundle, source mode (SIEM backing store)
 # ============================================================
-# `fabulexa-forge export <emit_dir> docs/examples/security-logs/source.yaml <out> --fmt duckdb`
+# `uv run fabulexa-forge export <emit_dir> docs/examples/security-logs/source.yaml <out>.duckdb --fmt duckdb`
 #
-# Base format 15. Written for the real-emit check against a fresh published
-# emit of composite d03cd379 (world security-logs); every count below was
-# queried on that emit, and holds on the re-pinned emit of composite 5f64ab82.
+# Base format 15. Every count below was queried on the published emit of
+# composite 5f64ab82 (world security-logs).
+#
+# The UNLABELED tier. This is the database students hunt in: no row names the
+# attack, and `tools/qa/label_free.py --labels labels.yaml` proves it on the
+# written dataset (exit 0). The labeled warehouse (dimensional.yaml) and the
+# answer key (base.yaml) are for evaluation.
 #
 # Source mode declares its own output shape (docs/architecture/source.md):
 # each `tables[]` entry is a state table (current state, one row per record)
@@ -21,44 +25,63 @@
 #            fleet_hosts carries `origin_number` (the provisioning ordinal,
 #            0..103) as fleet_number: the fleet's natural key beside the id.
 #   EVENTS   security_events is the decision kind (438,499 rows), one
-#            immutable row per collected event, so it keeps no lifecycle
-#            columns. Its source host is the any-kind `subject` reference,
+#            immutable row per collected event: when, which host, which event
+#            type (destination_chosen 111,565, firewall_evaluated 111,565,
+#            account_presented 111,125, session_opened 98,290, auth_rejected
+#            5,954). Its source host is the any-kind `subject` reference,
 #            projected as the polymorphic pair subject_id / subject_type
 #            (every value names a host; subject_type renders 'host').
 #   LINKS    event_entities is the decision's `bindings` collection: which
 #            server, account or firewall rule an event involved, as the
 #            polymorphic pair entity_type / entity_id (entity_type through
 #            kind_labels). join_index orders an event's bindings; every
-#            event here carries exactly one, so it is 0 on all 325,939 rows.
+#            event here carries at most one, so it is 0 on all 325,939 rows.
 #   AUDIT    `versions` is the endpoint agent's session tracker: each host's
 #            routing and session lifecycle state and run count, plus the
 #            server port changes (mail_maintenance). A lifecycle that never
 #            started on a host carries no entry at create (64 of the 104
-#            fleet workstations never run session_developer).
-#   SIEM-REALISTIC (the bundle's premise: the attack signal is behavioral,
-#            never a label). Dropped everywhere:
-#            - hosts: host_role ('external' labels the four attackers) and
-#              the generator internals no device logs (home_service,
-#              stale_service, breadth, auth_reliability, failed_attempts,
-#              pending_dst_zone, pending_dst_port, subnet_octet, last_octet);
-#              the lifecycle state/run columns live in the audit log only.
-#            - the audit log: the approach_* lifecycles (they name the four
-#              intrusion walks), host_role, and the generator internals
-#              above. A `create` entry carries every audited property,
-#              constants included, so the constant ones are ignored too.
-#            - event_entities: elem__role_name (dest_stale / probe_target /
-#              victim_account are generator ground truth) and
-#              elem__pick_index (0 on every row).
-#            Ground truth stays in the base export, deliberately.
-#            KNOWN LEAK (from composite 5f64ab82): security_events.details
-#            carries the recording lifecycle state as `stage`, and
-#            attempt_rejected / staging / moving occur only on the approach_*
-#            lifecycles. No source-mode surface drops one JSON key.
+#            fleet workstations never run session_developer). The four
+#            external hosts run no session lifecycle, so their audit holds
+#            their routing and nothing else: an absence to notice, not a label.
+#
+# DROPPED (the unlabeled tier's decision). The decision kind records which
+# lifecycle made each event, and that is the answer:
+#   - security_events drops session_type (prop__lifecycle: approach_* on the
+#     2,687 intrusion events, a session_* or weekend_* name on every other),
+#     session_number (prop__run: that lifecycle's run count, meaningless
+#     without it) and details (prop__context: its `stage` key is the
+#     recording state, and attempt_rejected 448, staging 3 and moving 3 are
+#     states only the approach_* lifecycles declare).
+#   - bytes_transferred leaves with details: it is the other key of that JSON
+#     column (on the 98,290 session_opened events), and no export surface
+#     drops one JSON key. The volume signal of the exfiltration (`moving`, "a
+#     second session, larger, outbound") is not in this tier.
+#   - SESSIONS are now found, not given. With no lifecycle or run column, a
+#     session is what a student reconstructs: order one host's events by
+#     occurred_at and cut where the gap between them is long (sessionizing).
+#     A session opens with destination_chosen; the emit holds 110,734
+#     (host, lifecycle, run) sessions, the warehouse's answer.
+#   - hosts: host_role ('external' labels the four attackers) and the
+#     generator internals no device logs (home_service, stale_service,
+#     breadth, auth_reliability, failed_attempts, pending_dst_zone,
+#     pending_dst_port, subnet_octet, last_octet); the lifecycle state/run
+#     columns live in the audit log only. zone and subnet stay: 'external' is
+#     where the four hosts sit on the network, which a SIEM sees.
+#   - the audit log: the approach_* lifecycles (they name the four intrusion
+#     walks), host_role, and the generator internals above. A `create` entry
+#     carries every audited property, constants included, so the constant
+#     ones are ignored too.
+#   - event_entities: elem__role_name (dest_stale / probe_target /
+#     victim_account are generator ground truth) and elem__pick_index (0 on
+#     every row).
+#
 #   FAITHFUL deactivated_at is NULL on every host / account / rule, but not on
-#            servers: metrics01..03 are soft-deleted mid-run. Do not "fix"
-#            the sparse column. engine__pairing (0 rows; the world declares
-#            no match) and the host role-binding collections are not
-#            exported: an app database has no surface for them.
+#            servers: metrics01..03 are soft-deleted mid-run (2026-02-14). Do
+#            not "fix" the sparse column. engine__pairing (0 rows; the world
+#            declares no match) and the host role-binding collections
+#            (roles__bound 325,792 rows: the lifecycle and role of every
+#            binding; roles__output 0) are not exported: an app database has
+#            no surface for them, and roles__bound names each lifecycle.
 #
 # KEYS: every kind elects record_index, so each table's id is a compact
 # BIGINT and every reference column renders its target's index:
@@ -167,15 +190,12 @@ source:
     - name: security_events
       kind: engine__decision
       columns: [created_sim_time, prop__subject, ref_kind__subject,
-                prop__lifecycle, prop__run, prop__decision_type, prop__context]
+                prop__decision_type]
       rename:
         created_sim_time: occurred_at
         prop__subject: subject_id
         ref_kind__subject: subject_type
-        prop__lifecycle: session_type
-        prop__run: session_number
         prop__decision_type: event_type
-        prop__context: details
       description: >-
         One immutable log row for one event the collector recorded: a
         connection attempt, firewall evaluation, authentication attempt or
@@ -188,20 +208,12 @@ source:
           Host that originated the event; join to managed_hosts.id or
           fleet_hosts.id.
         ref_kind__subject: The kind of record subject_id names; always 'host'.
-        prop__lifecycle: >-
-          The session type the event belongs to; with subject_id and
-          session_number it identifies one session.
-        prop__run: The host's run count of that session type.
         prop__decision_type: >-
           Event category, in the collector's raw vocabulary:
           destination_chosen (a connection attempt), firewall_evaluated (an
           allow/deny firewall decision), account_presented (an authentication
           attempt), auth_rejected (a failed authentication), session_opened
           (a session established).
-        prop__context: >-
-          Raw JSON detail; carries stage and bytes_transferred on
-          session_opened events, stage on auth_rejected events, '{}'
-          otherwise.
 
     # --- polymorphic event -> entity link ---
     - name: event_entities

@@ -1,10 +1,20 @@
 # ExportConfig — security-logs bundle, dimensional mode (SIEM star schema)
 # ============================================================
-# `fabulexa-forge export <emit_dir> docs/examples/security-logs/dimensional.yaml <out> --fmt duckdb`
+# `uv run fabulexa-forge export <emit_dir> docs/examples/security-logs/dimensional.yaml <out>.duckdb --fmt duckdb`
 #
-# Base format 15. Written for the payoff slice against a fresh emit of composite
-# d03cd379 (world security-logs); every count below was queried on that emit,
-# and holds on the re-pinned emit of composite 5f64ab82.
+# Base format 15. Every count below was queried on the published emit of
+# composite 5f64ab82 (world security-logs).
+#
+# The LABELED tier. This warehouse keeps the sessions and the intrusion
+# journeys by name: fact_security_event carries session_type /
+# session_number (the decision's lifecycle and run) and details (its JSON
+# context, whose `stage` is the recording state), dim_host carries host_role
+# ('external' flags the four attackers), and the three fact_host_approach_*
+# tables are the intrusion walks state by state. It is for supervised
+# exercises and evaluation: label a detector's training set, score a hunt,
+# explain a finding. It is not a student product for unsupervised hunting;
+# students hunt in the unlabeled tier (source.yaml, stream.yaml), where
+# `tools/qa/label_free.py` checks that no row names the attack.
 #
 # A 90-day SIEM corpus: 121 hosts (117 internal, 4 external) run session
 # lifecycles against 42 servers behind a 9-rule firewall. The star is ONE
@@ -17,14 +27,16 @@
 #            (all five declared values mapped; no NULLs). The source host is
 #            the any-kind `subject` edge, resolved to dim_host in one hop.
 #   SESSION  a session is (host_id, session_type, session_number): the
-#            decision's lifecycle and the host's run count of it. No session
-#            record exists in format 15, so there is no single session key.
+#            decision's lifecycle and the host's run count of it (110,734
+#            sessions; 2,687 events belong to an approach_* session). No
+#            session record exists in format 15, so there is no single
+#            session key.
 #   SPARSE   by design (the SIEM shape): each decision carries at most one
-#            `bindings` row (verified: max 1 per decision), so the three
-#            membership FKs sit inline with no fan-out. dst_server_id lands on
-#            connection_attempt rows, rule_id on firewall_decision rows (NULL
-#            there = no rule matched, default deny), account_id on
-#            auth_attempt rows.
+#            `bindings` row (325,939 bindings over 438,499 decisions; max 1
+#            per decision), so the three membership FKs sit inline with no
+#            fan-out. dst_server_id lands on connection_attempt rows, rule_id
+#            on firewall_decision rows (NULL on 8,316 of 111,565 = no rule
+#            matched, default deny), account_id on auth_attempt rows.
 #   COALESCED the four destination roles (dest_habitual / dest_stale /
 #            dest_explore / probe_target) into dst_server_id and account +
 #            victim_account into account_id: a log shows where a host
@@ -49,8 +61,9 @@
 #            facts), so dim_host is Type-1 over constant attributes.
 #            engine__pairing is not kept: the world declares no match, and the
 #            table has 0 rows.
-#   SCD-2    dim_server: prop__port changes mid-run (mail_maintenance; 48
-#            versions over 42 servers). Point-in-time join:
+#   SCD-2    dim_server: prop__port changes mid-run (mail_maintenance: mail01..03
+#            move 25 -> 9999 on 2026-03-06 and back on 2026-03-07; 48 versions
+#            over 42 servers), checked by the SCD-2 gate. Point-in-time join:
 #              JOIN dim_server s ON s.server_id = f.dst_server_id
 #                AND f.occurred_at >= s.valid_from
 #                AND (s.valid_to IS NULL OR f.occurred_at < s.valid_to)

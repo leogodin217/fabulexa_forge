@@ -2,19 +2,24 @@
 # mode -> {table: reason}. A table named here may export empty; every other
 # empty table fails the zero-row gate.
 #
-# dimensional: none. Every table dimensional.yaml declares carries rows on the
-# composite d03cd379 emit. The one empty population in that emit,
-# engine__pairing (the world declares no match), is not exported, so it needs
-# no entry.
+# Census of the 5f64ab82 emit (base.json row_census): two tables are empty,
+# records__engine__pairing (0 rows: the world declares no match) and
+# membership__host__roles__output (0 rows: no lifecycle makes an output-only
+# select). Every other table carries rows.
 #
-# source: none. source.yaml declares no table over engine__pairing or the
-# empty host roles__output collection.
+# dimensional: none. dimensional.yaml declares no table over engine__pairing
+# or roles__output, and every table it declares reads a populated one.
+#
+# source: none. source.yaml declares no table over engine__pairing or
+# roles__output.
 #
 # base: engine__pairing. base.yaml excludes no kind, and base ships a flat
-# table for every kind, so the empty pairing kind lands as an empty table.
+# table for every records kind, so the empty pairing kind lands as an empty
+# table. (Base ships no membership table, so roles__output needs no entry.)
 dimensional: {}
 source: {}
 base:
   engine__pairing: >-
-    The world declares no match, so no pairing record is ever created; base
-    ships every kind's table, empty ones included.
+    The census counts 0 rows in records__engine__pairing: the world declares
+    no match, so no pairing record is ever created; base ships every kind's
+    table, empty ones included.
