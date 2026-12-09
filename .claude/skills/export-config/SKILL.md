@@ -81,7 +81,14 @@ from the vocabulary these two ship.
   dim on `id` (which `init` proposes: rename it). Source mode is the one exception:
   a state table's identity renders as `id`, the app-database idiom (`patients.id`,
   joined from `appointments.patient_id`), and the event log's `id` is its published
-  contract. Name every *referencing* column `<target>_id` there too.
+  contract. Name every *referencing* column `<target>_id` there too. When the
+  world's live feed already fixes the key words (a `stream.yaml` header naming
+  `riders` keyed `rider_id`), the extract takes them instead: rename the
+  identity (`rename: {presentation_id: rider_id}`, or `record_index:` under
+  that election), so a consumer joins feed and extract on one word. A property
+  whose bare name would collide with the renamed key (a driver's own
+  `prop__driver_id` account code) takes another name in the table and in its
+  `versions` source.
 - **An FK carries a role-prefixed name, `<role>_<target key>`, when the role carries
   meaning.** Always when two FKs on one table target the same dim (a role-playing
   dimension), and when an FK through a `roles__bound` binding names a role whose
@@ -539,7 +546,11 @@ by the shape of a name.
   states only when its census line has the same rows as `state__<L>`'s and step 1's
   history comparison shows the same values with the same counts; its description is
   not evidence. A status that never records one state (a `matching` the engine
-  passes through) silently drops every interval spent there. A type whose only tracked
+  passes through) silently drops every interval spent there. The state history can
+  miss a state too: one entered and left at the same instant is never written, though
+  the atlas and `lifecycles` still declare it. Compare the declared states with the
+  history's values (step 1's comparison script) before a header or an overlay names
+  a state as where something happens. A type whose only tracked
   values are its lifecycle is a fact even when its `role` says `dimension`; a thin
   Type-1 dim for its constant attributes is optional. The pattern is
   `examples/recipes/fact-from-history-interval/config.yaml`:
@@ -588,7 +599,12 @@ by the shape of a name.
   `value` column is the history value verbatim, so it exports as `VARCHAR` whatever
   the property's declared type, and a property with no value at creation gives each
   record a first interval whose `value` is NULL: say both in the column's
-  `description`.
+  `description`. A tracked *reference* (a driver's current zone) is the exception:
+  a tracked fixed reference's history `value` is the target's `record_id` text,
+  and a tracked any-kind reference's is `<kind>:<id>`. No dim keyed on a
+  `presentation_id` or `record_index` election carries either, so an interval
+  fact over it joins nothing. Answer its question from a series the target kind carries
+  (a per-zone supply count), or leave it out and say why in the header.
 
   A tracked column at a low ratio, where most records never change it (a
   lifetime order count most customers leave at zero), is a judgement, not a
@@ -780,7 +796,13 @@ before you rely on it.
   an `fk` into a thin dim over it. `init` proposes a fact's constant fixed edges
   active (`fk` to a dimension type, `correlation` to a fact type) and leaves
   any-kind, tracked, engine-kind and membership edges as commented candidates: wire
-  those yourself (a membership edge needs the role `where`).
+  those yourself (a membership edge needs the role `where`). An any-kind reference
+  reaches a dim through a typed hop naming the kind,
+  `fk: {to: dim_rider, via: reference, path: [{column: prop__requester, kind: rider}]}`,
+  and a hop chain continues past it to that kind's own constant references
+  (`[{column: prop__requester, kind: rider}, prop__zone]`). `init` proposes such an
+  edge only as a `correlation` when its target kind's `role` is `fact`; when you make
+  that kind a dim, write the `fk` instead.
 - **A Type-2 table carries no `fk`, `lookup`, `correlation`, `ordinal` or `elapsed`
   column** (refused at export: each is a cross-row read). Its id column is `from:`
   the elected surface (`{name: account_id, from: presentation_id}`), the same value

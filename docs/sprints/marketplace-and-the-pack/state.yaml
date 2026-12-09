@@ -2,7 +2,7 @@ sprint: marketplace-and-the-pack
 parent_branch: base-format-15
 baseline_sha: 0b5af79a369a528714b8ff1466c9949cd68e1f6a
 started: 2026-12-09
-current_phase: 1
+current_phase: 2
 capabilities:
   - examples: [ride-sharing-marketplace dimensional/source/base/corrupt + expected-empty + README, nhs and security-logs base in the domain's words, security-logs README + two tier overlays]
   - recipes: [bundle-free guard over every docs/examples config (five rules, committed negatives), topic test widened]
@@ -17,7 +17,7 @@ gates:
     - "uv run pytest tests/recipes tests/datasets tests/test_cli_datasets.py tests/test_version_literal_hygiene.py"
 phases:
   1:
-    status: pending
+    status: complete
     name: "The marketplace"
     demo: "docs/sprints/marketplace-and-the-pack/demos/phase_1_marketplace.py"
     gate: "uv run pytest tests/recipes tests/datasets tests/test_version_literal_hygiene.py"

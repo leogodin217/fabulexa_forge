@@ -1,439 +1,361 @@
-# ExportConfig — ride-sharing marketplace, dimensional mode (star schema)
-# ============================================================
-# `fabulexa-forge export docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/dimensional.yaml <out> --fmt duckdb`
+# ExportConfig: ride-sharing marketplace, dimensional mode (the marketplace analytics star)
+# ========================================================================================
+# uv run fabulexa-forge export docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/dimensional.yaml <out>.duckdb --fmt duckdb
 #
-# Started from `fabulexa-forge init docs/examples/ride-sharing-marketplace/bundle`,
-# then curated against the atlas. This is a TWO-SIDED COUPLED MARKET, so the star
-# is: both sides as dimensions, the match between them as a fact, and each side's
-# lifecycle as a state-timeline fact. Every count in this log was measured against
-# THIS emit.
+# Written from `fabulexa-forge init --mode dimensional` on the 5f64ab82
+# ride-sharing-marketplace emit, its ATLAS.md and the export-config skill.
+# Every count below was queried on that emit (row_census, or run.duckdb opened
+# read-only).
 #
-# Curation decisions (the author judgment init can't make):
+# The world (ATLAS.md): a two-sided ride-hailing market across three city
+# zones over 30 days. Riders (demand) and drivers (supply) arrive per zone and
+# each run their own lifecycle on one clock; a match pairs a seeking rider
+# with an available driver, and each zone publishes a demand and a supply
+# pressure signal that together read as local surge. Wait, match success,
+# supply deserts, surge episodes and loyalty-driven churn all emerge from the
+# moment-to-moment balance; none is written into the data.
 #
-#   SPLIT    actor -> dim_rider + dim_driver. `sub_type_columns.actor` partitions
-#            into rider (23 columns) and driver (20), sharing only identity,
-#            status, zone, loyalty_band and basic contact. Measured 2,533 riders
-#            and 2,048 drivers. One conformed actor dim would be NULL for the
-#            other side's columns on every row.
-#   DIM      ...and both sides are DIMENSIONS, not facts. `record_roles` declares
-#            actor `{driver: fact, rider: fact}` — that is the simulation's
-#            ontology, where riders and drivers are the active agents on the clock.
-#            It is not the warehouse's. Each side carries ~20 descriptive
-#            attributes (names, contact, home address, payment card; vehicle make/
-#            model/year/colour, licence plate) and is the thing you slice BY. The
-#            measurable events of this market are the matches and the lifecycle
-#            transitions, and those are the facts below. Making the agents
-#            dimensions is also what lets fact_pairing carry real FKs instead of
-#            bare id columns.
-#   DIM->T1  ...and both are TYPE-1, carrying each agent's constant description
-#            plus its current tier. This is the one call worth explaining, because
-#            the obvious choice is SCD-2 and it is wrong here.
-#            An SCD-2 dim versions on every tracked change the RECORD makes, not
-#            merely on the columns the table happens to project — so it cannot be
-#            narrowed by leaving churny columns out. Measured directly: SCD-2 over
-#            these agents yields 20,643 versions for 2,533 riders (8.1 each) and
-#            12,105 for 2,048 drivers, and removing the running counters from the
-#            projection changes neither number. The versions are driven by
-#            `status` (29,642 history rows) and `zone` (7,691) — operational
-#            state, exactly the NHS `resource.allocated` judgment.
-#            So the agents are Type-1 reference data and their timelines become
-#            facts: lifecycle state in fact_session_state, tier movement in
-#            fact_loyalty_band. Nothing is lost — every version still exists, at
-#            the grain where it belongs.
-#   KEYS     actor and entity elect `record_index`. The engine's `record_id` for
-#            actor is a 64-hex content hash — simulator identity, not anything an
-#            operator's database would key riders on — and the registry's
-#            presentation keys for rider and driver are bare prefixless counters,
-#            union-unsafe with each other (both count 1,2,3...), so
-#            `presentation_id` cannot serve either a combined edge or a uniform
-#            election. `record_index` gives every agent and zone a compact
-#            integer key; the dims key on it and every FK edge inherits it. The
-#            bare-counter presentation columns (rider_code / driver_code /
-#            zone_code) are dropped outright — a second integer spelling of the
-#            same identity, carrying no domain information beside the elected key.
-#   HYGIENE  Dropped from the star: the zone selection weights (origin_weight /
-#            dest_weight / base_weight — the generator's draw weights, not zone
-#            attributes; measured origin_weight == base_weight on all 3 zones),
-#            rider `propensity` and driver `strategy` (the generator's behavior
-#            classes steering loyalty accrual and dispatch acceptance — simulation
-#            machinery, invisible to an operator), and rider `home_subdivision`
-#            (measured equal to `home_state` on all 2,533 riders; the survivor
-#            keeps the domain name home_state). The raw `*_ns` sim-epoch twins
-#            are gone too: every instant renders once, as a TIMESTAMP via the
-#            anchor, and the interval facts key on `entered_at` — measured zero
-#            sessions or agents with two state changes in the same microsecond,
-#            so the truncation from nanoseconds costs no key uniqueness.
-#   FACT     actor.loyalty_band -> fact_loyalty_band, history_interval grain. The
-#            loyalty ladder is the churn story the atlas is built around ("bad
-#            service drives churn"), and at interval grain each row is one tenure
-#            in one band, with entered/exited. Measured 1,940 band changes beyond
-#            genesis across 4,581 agents.
-#            `ride_count` (riders, measured range 0..17) and `session_rides`
-#            (drivers, 0..9) stay out of the star entirely: they are running
-#            counters advancing once per completed trip (3,118 changes each) —
-#            measures recoverable by counting facts, not descriptive attributes.
-#   FACT     journey_instance -> fact_session_state, NOT a dimension. Measured:
-#            8,574 sessions against 53,253 `current_state` history rows — 6.2
-#            versions each. Its only tracked property is a state-machine position,
-#            so its value is the timeline. This is where the market's emergent
-#            quantities live — measured off this fact: rider wait is time in
-#            `waiting` (2,147 occupancies, mean 594s), idle supply is driver time
-#            in `available` (8,302, mean 1,245s), dispatch hesitation is
-#            `reviewing` (4,963 — exactly one per match, mean 10s), and churn is
-#            arrival in `lapsed` (3,408).
-#            NOTE the atlas documents a rider `seeking` state, but this run never
-#            enters it: the 14 state values actually present are requesting,
-#            waiting, enroute, arrived, on_trip, tally, idle, penalty, lapsed and
-#            the five driver states. Read the data, not only the atlas.
-#   ONE      fact_session_state is ONE table, not one per side. The two lifecycles
-#            have disjoint state vocabularies (measured: 2,048 driver_journey and
-#            6,526 rider_journey rows) but an identical shape — id, state, entered,
-#            exited — so conforming them costs no NULL columns. `session_type`
-#            rides on the fact to separate them, and `filter` is records-only so it
-#            could not split them at this grain anyway. Its agent identity is the
-#            rider_id / driver_id FK pair over the session's `prop__actor` edge:
-#            each edge resolves only inside its own dim's population, so exactly
-#            one of the pair is set per row — filter by session_type (or by which
-#            FK is non-NULL) and join that side's dim.
-#   FACT     pairing -> fact_pairing, the rider<->driver match — the distinctive
-#            join of this marketplace. Measured 4,963 matches; every one has a
-#            rider as `requester` and a driver as `counterpart`, so both FKs are
-#            safe and neither dangles.
-#   DIM->T1  entity -> dim_zone, Type-1. init proposed SCD-2 because
-#            demand_pressure / supply_pressure are history-tracked, but those are
-#            the per-zone surge SIGNAL — operational state that moves every tick,
-#            not a descriptive attribute. Dropped from the star (they are what the
-#            stream and source exports carry); what remains is constant reference
-#            data. Measured 3 zones. `entity_type` is dropped as well: entity has
-#            exactly one sub-type here, so the column is a constant on all 3 rows.
-#   DROPPED  journey_instance.bound_roles / output_roles — internal coupling
-#            bookkeeping, opaque, no domain meaning. state_entry_time and complete
-#            are slice_only and not projectable in any mode.
+# Census
+# ------
+#   rider        2,369 (pickup zone Downtown 970, Midtown 821, Riverside 578),
+#                all still active at the horizon. 6,786 trip requests
+#                (run__rider_journey).
+#   driver       2,162 (base zone Downtown 828, Midtown 764, Riverside 570);
+#                2,153 logged off for good, 9 online at the horizon.
+#   zone_market  3, listed: Downtown, Midtown, Riverside.
+#   engine__pairing  6,233 matches, one per rider-to-driver match, the rider
+#                the requester and the driver the counterpart on every row.
+#                6,230 released; 3 still held at the horizon.
+#   history      184,650 rows. The timelines read here: rider
+#                state__rider_journey 35,607, driver state__driver_journey
+#                23,203, rider loyalty_band 4,824, zone supply_pressure 1,328
+#                and demand_pressure 620.
+#   engine__decision 0: the world makes no decisions; its events are the
+#                matches. Every membership table is 0 rows (rider and driver
+#                roles__bound and roles__output, the decision bindings): no
+#                lifecycle binds a role. So there is no decision fact and no
+#                membership fact here.
 #
-# DESCRIPTIONS: per-column `description:` overrides replace the engine-voiced
-# inherited prose (creation-order ordinals, sim-time phrasing, copy-pasted place
-# blobs) with domain sentences a data-engineering learner can read cold.
+# Decision log
+# ------------
+# - keys: rider, driver and zone_market elect presentation_id, the number the
+#   world mints for each from 1 (the live feed's rider_id, driver_id and
+#   zone_id are the same numbers). Every fact reaches a dim through `fk`.
+# - dim_rider, dim_driver, dim_zone are Type 1. The sidecar roles say rider
+#   and driver are facts (they are the simulation's agents) and init proposed
+#   both as facts; here they are what the market is sliced by, and every
+#   column they carry is constant (1.0 history rows per record). init
+#   proposed dim_zone Type 2 because demand_pressure and supply_pressure are
+#   tracked: those are the surge signal at 207 and 443 versions per zone, a
+#   timeline, so each is its own fact below and dim_zone keeps the place.
+# - The riders' two zones are both constant references to the zone: zone
+#   (where the rider hails, pickup_zone_id) and dest_zone (where its trips
+#   end, dropoff_zone_id), role-prefixed because both target dim_zone. The
+#   driver's base_zone is constant (base_zone_id); its current zone is not
+#   (below).
+# - Not on the dims: the tracked operational state. Rider status, ride_count
+#   and loyalty_band and driver status and session_rides change through the
+#   run; a Type-2 dim would version a rider on every trip step. loyalty_band
+#   is its own fact; ride_count and session_rides count completed trips,
+#   which fact_rider_journey's on_trip -> tally rows and fact_match already
+#   record. Also dropped: propensity and strategy (the generator's
+#   behaviour classes, which no operator's database holds), dest_weight (a
+#   generator draw weight), home_place_subdivision (equal to home_state on
+#   all 2,369 riders), full_name (first_name and last_name on all 2,162
+#   drivers) and match_type ('ride_match' on every match).
+# - fact_match: records grain over engine__pairing, one row per match
+#   (6,233). match_id is the record_index, the match's creation-order number
+#   from 0 (the live feed's match_id). rider_id and driver_id follow the
+#   any-kind requester and counterpart references, each pinned to its one
+#   kind; pickup_zone_id and dropoff_zone_id hop on through the rider to its
+#   two constant zones, so a match is sliced by zone without a second join.
+# - fact_rider_journey and fact_driver_journey: history_interval over each
+#   lifecycle's state, one row per state a rider or driver occupied. Not
+#   status: the rider's status never records waiting, so a status timeline
+#   drops every long wait; the driver's never records reviewing or
+#   repositioning.
+# - fact_zone_demand_pressure and fact_zone_supply_pressure: history_interval
+#   over each pressure series, one row per interval a zone held a value. Two
+#   tables because each series changes at its own instants.
+# - fact_rider_loyalty: history_interval over loyalty_band, one row per
+#   tenure in a band (new, silver, gold). The churn story: bands climb on
+#   completed trips and drop one tier on every bad outcome.
+# - Not shipped: the driver's current zone (zone, 5,694 history rows). Its
+#   history value is the zone's engine record_id, which no dim key carries
+#   under the presentation election, so an interval fact over it would join
+#   nothing. Supply by zone is fact_zone_supply_pressure.
+# - date_dimension: the emit's span, runtime.start_datetime 2026-01-09T00:00
+#   UTC to the horizon (slice_at 2,592,000,000,000,000 ns = 30 days),
+#   2026-02-08: 31 dates. Every instant carries a date key named for its stem.
 #
-# TIME: the sidecar carries a `runtime` anchor (2026-01-09T00:00:00 UTC), so no
-# `rebase:` block is needed. A records grain accepts three structural instant
-# sources — `created_sim_time`, `deactivated_at` and `last_mutation_sim_time` — so
-# fact_pairing carries both the instant a match opened and the instant it closed,
-# and their difference is match duration. Measured: all 4,963 matches are closed
-# at tape's end, so `closed_at` is never NULL in this emit.
+# What each table teaches
+# -----------------------
+#   fact_rider_journey: the rider's wait and match success. A request opens in
+#     requesting; it is matched (enroute, 5,973 at once, mean 0.38 minutes) or
+#     finds no free driver and waits (813). Of the waits, 260 are matched
+#     (mean 7.1 minutes) and 552 give up (mean 10.3 minutes); 1 is open at the
+#     horizon. Outcomes are read from the state a trip leaves into penalty:
+#     waiting (abandoned, 552), enroute (the driver declined, 1,918), arrived
+#     (no-show, 417); on_trip -> tally is a completed ride (3,895).
+#   fact_match, dim_rider, dim_driver, dim_zone: matches by zone, hour and
+#     side. 6,233 matches of 6,786 requests.
+#   fact_driver_journey: supply. Time available before a match (6,233
+#     matches, mean 40.1 minutes) against time driving, reviewing a dispatch
+#     (mean 0.17 minutes), repositioning home (1,055) and logging off (2,153).
+#   fact_zone_demand_pressure, fact_zone_supply_pressure: surge and deserts.
+#     Each zone's pending riders and available drivers through a transfer
+#     curve (1.0 is neutral); read the two together at the same instant for
+#     local surge. Trips end in Downtown far more often (1,420 riders' drop-off
+#     zone) than they start there, which drains supply from the other zones.
+#   fact_rider_loyalty: churn. 2,887 bad outcomes each drop a rider to lapsed
+#     (1,613 distinct riders); 1,679 lapses were followed by a new request.
 #
-# Because the agent dims are Type-1, joining a fact to them is a plain equi-join
-# on the agent key — no point-in-time predicate needed. Where an analyst wants the
-# tier an agent held AT the moment of a match, that is the interval fact:
-#   JOIN fact_loyalty_band b ON b.rider_id = f.rider_id
-#                           AND f.matched_at >= b.entered_at
-#                           AND (b.exited_at IS NULL OR f.matched_at < b.exited_at)
-#
-# ELECTED: dim_rider.date_of_birth / dim_driver.date_of_birth are plain VARCHAR
-# properties, not derived timestamps — minted upstream as date strings, never
-# touching sim_time or the anchor. Verified clean `%Y-%m-%d` values for both
-# populations, so each is declared via `date_parse` and reinterpreted as a real
-# DATE. Both dims are Type-1, so the election is the plain records-grain case;
-# retail's dim_customer applies the same election on a `scd: type2` table.
-#
-# CALENDAR: dim_date spans January-February 2026 (2026-01-01 .. 2026-02-28);
-# the tape runs 2026-01-09 .. 2026-02-07 UTC, declared as its whole months so
-# the calendar has no mid-month edge. Every fact instant carries a date key
-# beside it, named for its stem (matched_at -> matched_date_key, entered_at ->
-# entered_date_key), NULL exactly where the instant is, so per-day match and
-# tier-change counts read off the calendar by key. date_of_birth is NOT
-# keyed: it is decades before the range, and a key outside dim_date is a
-# refusal (DateRefOutOfRange), not a NULL — compare it as a DATE.
+# Traps
+# -----
+# - The atlas documents a rider state `seeking`; the journey never records
+#   it. The rider passes through it at the instant its request resolves, so
+#   the wait is the requesting interval plus any waiting interval.
+# - The rider's status does record `seeking`, but from that same resolving
+#   instant (into enroute or waiting), never from the request: its seeking
+#   interval is not the wait.
+# - lapsed is not the end of a rider: the lifecycle restarts it.
+# - The pressure and loyalty values are the history value verbatim, so they
+#   export as VARCHAR; cast the pressures to DOUBLE before comparing.
+# - Three matches (one rider en route, two on a trip) and one waiting rider
+#   are still open at the horizon: their released_at / exited_at is NULL.
 
 mode: dimensional
 
-date_dimension:
-  from: "2026-01-01"
-  to: "2026-02-28"
-
 keys:
-  actor: record_index
-  entity: record_index
+  rider: presentation_id
+  driver: presentation_id
+  zone_market: presentation_id
+
+date_dimension:
+  from: "2026-01-09"
+  to: "2026-02-08"
 
 dimensional:
   tables:
-    # --- dim: zone (the spatial grain) — Type-1; pressure signals are state ---
+    # ---- dimensions -------------------------------------------------------
     - name: dim_zone
       role: dim
       scd: type1
-      description: "A city zone — the spatial grain of the market."
-      source:
-        grain: records
-        kind: entity
+      description: "One row per city zone of the market: its name and the place it covers."
+      source: {grain: records, kind: zone_market}
       key: [zone_id]
       columns:
-        - name: zone_id
-          from: record_index
-          description: Unique integer identifier of the zone.
+        - {name: zone_id, from: presentation_id}
         - name: zone_name
           from: prop__name
-          description: "The zone's display name: Downtown, Midtown, or Riverside."
-        - name: place_city
+          description: "The zone's reporting label: Downtown, Midtown or Riverside."
+        - name: neighborhood
           from: prop__place_city
-          description: City the zone covers.
-        - name: place_subdivision
-          from: prop__place_subdivision
-          description: Two-letter state code of the zone's city.
-        - name: place_postal_code
-          from: prop__place_postal_code
-          description: Postal code of the zone.
-        - name: place_area_code
-          from: prop__place_area_code
-          description: Phone area code of the zone.
+          description: "The neighborhood the zone covers."
+        - {name: state, from: prop__place_subdivision, description: "Two-letter state code of the zone."}
+        - {name: postal_code, from: prop__place_postal_code, description: "Postal code of the zone."}
+        - {name: area_code, from: prop__place_area_code, description: "Phone area code of the zone."}
 
-    # --- dim: rider (demand side) — Type-1; tier movement is fact_loyalty_band ---
     - name: dim_rider
       role: dim
       scd: type1
-      description: >-
-        A rider — a demand-side user hailing rides — with their constant
-        profile and current loyalty tier; tier history is fact_loyalty_band.
-      source:
-        grain: records
-        kind: actor
-        filter: {prop__actor_type: rider}
+      description: "One row per rider account: contact, home and payment details, and the two zones the rider's trips run between."
+      source: {grain: records, kind: rider}
       key: [rider_id]
       columns:
-        - name: rider_id
-          from: record_index
-          description: Unique integer identifier of the rider.
-        - {name: account_id, from: prop__account_id}
+        - {name: rider_id, from: presentation_id}
+        - {name: account_id, from: prop__account_id, description: "The rider's app account identifier (UUID)."}
         - {name: first_name, from: prop__first_name}
         - {name: last_name, from: prop__last_name}
         - {name: email, from: prop__email}
         - {name: phone, from: prop__phone}
         - name: date_of_birth
           derived: {date_parse: {from: prop__date_of_birth, format: "%Y-%m-%d"}}
+          description: "The rider's date of birth."
+        - {name: age, from: prop__age, description: "The rider's age at signup."}
         - {name: home_street, from: prop__home_street}
+        - {name: home_city, from: prop__home_place_city, description: "City of the rider's home."}
         - {name: home_state, from: prop__home_state}
-        - name: home_city
-          from: prop__home_place_city
-          description: City of the rider's home address.
-        - name: home_postal_code
-          from: prop__home_place_postal_code
-          description: Postal code of the rider's home address.
-        - name: home_area_code
-          from: prop__home_place_area_code
-          description: Phone area code of the rider's home address.
+        - {name: home_postal_code, from: prop__home_place_postal_code, description: "Postal code of the rider's home."}
+        - {name: home_area_code, from: prop__home_place_area_code, description: "Phone area code of the rider's home."}
         - {name: payment_card, from: prop__payment_card}
         - {name: app_user_agent, from: prop__app_user_agent}
-        # current tier; its history is fact_loyalty_band
-        - name: loyalty_band
-          from: prop__loyalty_band
-          description: >-
-            The rider's current loyalty tier — new, silver, or gold. It climbs
-            with completed rides and drops after a no-show, decline, or
-            abandoned request; tier history is in fact_loyalty_band.
-        # habitual destination zone (constant)
-        - name: dest_zone_id
+        - name: pickup_zone_id
+          fk: {to: dim_zone, via: reference, path: [prop__zone]}
+          description: "The zone the rider hails from; joins dim_zone.zone_id."
+        - name: dropoff_zone_id
           fk: {to: dim_zone, via: reference, path: [prop__dest_zone]}
-          description: >-
-            The zone where the rider's trips usually end; joins
-            dim_zone.zone_id.
+          description: "The zone the rider's trips end in; joins dim_zone.zone_id."
 
-    # --- dim: driver (supply side) — Type-1; tier movement is fact_loyalty_band ---
     - name: dim_driver
       role: dim
       scd: type1
-      description: >-
-        A driver — a supply-side user serving trips — with their constant
-        profile and current loyalty tier; tier history is fact_loyalty_band.
-      source:
-        grain: records
-        kind: actor
-        filter: {prop__actor_type: driver}
+      description: "One row per driver account: contact details, vehicle and home base zone."
+      source: {grain: records, kind: driver}
       key: [driver_id]
       columns:
-        - name: driver_id
-          from: record_index
-          description: Unique integer identifier of the driver.
-        # the operator's own driver reference, distinct from the record identity
-        - {name: driver_reference, from: prop__driver_id}
-        - {name: full_name, from: prop__full_name}
+        - {name: driver_id, from: presentation_id}
+        - {name: account_id, from: prop__driver_id, description: "The driver's app account identifier (UUID)."}
         - {name: first_name, from: prop__first_name}
         - {name: last_name, from: prop__last_name}
-        - name: phone
-          from: prop__phone
-          description: The driver's phone number.
+        - {name: phone, from: prop__phone}
         - name: date_of_birth
           derived: {date_parse: {from: prop__date_of_birth, format: "%Y-%m-%d"}}
+          description: "The driver's date of birth."
+        - {name: age, from: prop__age, description: "The driver's age at first log-on."}
         - {name: vehicle_make, from: prop__vehicle_make}
         - {name: vehicle_model, from: prop__vehicle_model}
         - {name: vehicle_year, from: prop__vehicle_year}
         - {name: vehicle_color, from: prop__vehicle_color}
         - {name: license_plate, from: prop__license_plate}
-        # current tier; its history is fact_loyalty_band
-        - name: loyalty_band
-          from: prop__loyalty_band
-          description: >-
-            The driver's current loyalty tier — new, silver, or gold; tier
-            history is in fact_loyalty_band.
-        # home base zone (constant)
         - name: base_zone_id
           fk: {to: dim_zone, via: reference, path: [prop__base_zone]}
-          description: >-
-            The driver's home zone — where they log on and return when idle;
-            joins dim_zone.zone_id.
+          description: "The driver's home zone, where it logs on and repositions back to; joins dim_zone.zone_id."
 
-    # --- fact: pairing (the match) — grain: one rider<->driver match ---
-    - name: fact_pairing
+    # ---- the matches ---------------------------------------------------------
+    - name: fact_match
       role: fact
-      description: >-
-        A rider paired with a driver for one trip, held from the moment
-        they're matched to when the trip finishes or falls through.
-      source:
-        grain: records
-        kind: pairing
-      key: [pairing_id]
+      description: "One row per rider-to-driver match: who was paired, in which zones, and when the match was made and released."
+      source: {grain: records, kind: engine__pairing}
+      key: [match_id]
       columns:
-        - name: pairing_id
+        - name: match_id
           from: record_index
-          description: Unique integer identifier of the match.
-        # requester is always a rider, counterpart always a driver (measured
-        # across all 4,963 matches), so both edges resolve
+          description: "The match's number in creation order, from 0."
         - name: rider_id
-          fk: {to: dim_rider, via: reference, path: [prop__requester]}
-          description: The matched rider; joins dim_rider.rider_id.
+          fk: {to: dim_rider, via: reference, path: [{column: prop__requester, kind: rider}]}
+          description: "The rider who was matched; joins dim_rider.rider_id."
         - name: driver_id
-          fk: {to: dim_driver, via: reference, path: [prop__counterpart]}
-          description: The matched driver; joins dim_driver.driver_id.
-        - name: match_type
-          from: prop__match_type
-          description: >-
-            What kind of match this is; every match in this dataset is a
-            ride_match — one rider dispatched to one driver for one trip.
-        # opened and closed — their difference is how long the match was held
+          fk: {to: dim_driver, via: reference, path: [{column: prop__counterpart, kind: driver}]}
+          description: "The driver who was matched; joins dim_driver.driver_id."
+        - name: pickup_zone_id
+          fk: {to: dim_zone, via: reference, path: [{column: prop__requester, kind: rider}, prop__zone]}
+          description: "The rider's pickup zone; joins dim_zone.zone_id."
+        - name: dropoff_zone_id
+          fk: {to: dim_zone, via: reference, path: [{column: prop__requester, kind: rider}, prop__dest_zone]}
+          description: "The rider's drop-off zone; joins dim_zone.zone_id."
         - name: matched_at
           derived: {timestamp: {source: created_sim_time}}
-          description: When the rider and driver were matched.
+          description: "When the rider and driver were matched."
         - name: matched_date_key
           date_ref: {source: created_sim_time}
-          description: >-
-            dim_date.date_key of the day the rider and driver were matched.
-        - name: closed_at
+          description: "dim_date.date_key of the day of the match."
+        - name: released_at
           derived: {timestamp: {source: deactivated_at}}
-          description: >-
-            When the match was released — the trip finished or fell through;
-            NULL if still open.
-        - name: closed_date_key
+          description: "When the match was released: the trip completed, the driver declined, or the rider did not show. NULL on a match still held at the horizon."
+        - name: released_date_key
           date_ref: {source: deactivated_at}
-          description: >-
-            dim_date.date_key of the day the match was released — the trip
-            finished or fell through; NULL if still open.
+          description: "dim_date.date_key of the day the match was released; NULL on a match still held at the horizon."
 
-    # --- fact: session state (history_interval grain) — one row per state
-    #     occupancy, both sides of the market. Rider wait = time in waiting;
-    #     idle supply = driver time in available; churn = reaching lapsed.
-    - name: fact_session_state
+    # ---- the two journeys ----------------------------------------------------
+    - name: fact_rider_journey
       role: fact
-      description: >-
-        One row per state occupancy in a rider's trip or a driver's shift
-        session, from when it entered until it exited (or NULL if still in
-        it).
-      source:
-        grain: history_interval
-        kind: journey_instance
-        property: current_state
-      key: [session_id, entered_at]
+      description: "The rider journey: one row per lifecycle state a rider occupied. requesting and waiting are the wait for a driver; the state a trip leaves into penalty names its bad outcome."
+      source: {grain: history_interval, kind: rider, property: state__rider_journey}
+      key: [rider_id, entered_at]
       columns:
-        - name: session_id
-          from: record_id
-          description: Unique identifier of the session this state belongs to.
-        # the session's agent, rendered in its own dim's elected key: exactly one
-        # of the pair is set per row (a rider on rider_journey rows, a driver on
-        # driver_journey rows) — filter by session_type, then join that dim.
-        - name: rider_id
-          fk: {to: dim_rider, via: reference, path: [prop__actor]}
-          description: >-
-            The rider whose session this is; set on rider_journey rows, NULL
-            on driver_journey rows. Joins dim_rider.rider_id.
-        - name: driver_id
-          fk: {to: dim_driver, via: reference, path: [prop__actor]}
-          description: >-
-            The driver whose session this is; set on driver_journey rows, NULL
-            on rider_journey rows. Joins dim_driver.driver_id.
-        - name: session_type
-          lookup: {property: journey_type}
-          description: >-
-            Which side's session this is — rider_journey (a rider's trip
-            through the app) or driver_journey (a driver's shift).
-        - name: state
-          from: value
-          description: >-
-            The lifecycle state the session occupied during this interval —
-            e.g. waiting, enroute, or on_trip for riders; available or driving
-            for drivers.
-        - name: entered_at
-          derived: {timestamp: {source: sim_time}}
-          description: When the session entered this state.
-        - name: entered_date_key
-          date_ref: {source: sim_time}
-          description: >-
-            dim_date.date_key of the day the session entered this state.
-        # lead_sim_time = LEAD(sim_time): NULL on the session's last (open) state
-        - name: exited_at
-          derived: {timestamp: {source: lead_sim_time}}
-          description: When the session left this state; NULL if still in it.
-        - name: exited_date_key
-          date_ref: {source: lead_sim_time}
-          description: >-
-            dim_date.date_key of the day the session left this state; NULL if
-            still in it.
-
-    # --- fact: loyalty band (history_interval grain) — one row per tenure in one
-    #     tier. The churn ladder: how long an agent held a band, which band it fell
-    #     to after a bad outcome, and how tier movement tracks lapse.
-    - name: fact_loyalty_band
-      role: fact
-      description: >-
-        One row per tenure a rider or driver held in one loyalty tier, from
-        when they entered it until they left (or NULL if it's their current
-        tier).
-      source:
-        grain: history_interval
-        kind: actor
-        property: loyalty_band
-      key: [rider_id, driver_id, entered_at]
-      columns:
-        # the agent itself, rendered in its own dim's elected key: the fk is the
-        # zero-hop self edge, resolving only inside each dim's population, so
-        # exactly one of the pair is set per row
         - name: rider_id
           fk: {to: dim_rider, via: reference}
-          description: >-
-            The rider who held this tier; NULL on driver rows. Joins
-            dim_rider.rider_id.
-        - name: driver_id
-          fk: {to: dim_driver, via: reference}
-          description: >-
-            The driver who held this tier; NULL on rider rows. Joins
-            dim_driver.driver_id.
-        # rider or driver — join the matching dim
-        - name: user_type
-          lookup: {property: actor_type}
-          description: "Which side of the market this row describes: rider or driver."
-        - name: loyalty_band
+          description: "The rider; joins dim_rider.rider_id."
+        - name: state
           from: value
-          description: "The loyalty tier held during this interval: new, silver, or gold."
+          description: "requesting, waiting, enroute, arrived, on_trip, tally, idle, penalty or lapsed. penalty after waiting is an abandoned request, after enroute a driver's decline, after arrived a no-show; on_trip then tally is a completed ride."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
-          description: When the rider or driver entered this tier.
+          description: "When the rider entered the state."
         - name: entered_date_key
           date_ref: {source: sim_time}
-          description: >-
-            dim_date.date_key of the day the rider or driver entered this tier.
-        # NULL on the agent's current (open) band
+          description: "dim_date.date_key of the day the rider entered the state."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: >-
-            When the rider or driver left this tier; NULL if it is still their
-            current tier.
-        - name: exited_date_key
-          date_ref: {source: lead_sim_time}
-          description: >-
-            dim_date.date_key of the day the rider or driver left this tier;
-            NULL if it is still their current tier.
+          description: "When the rider left the state; NULL on the state the rider holds at the horizon."
+
+    - name: fact_driver_journey
+      role: fact
+      description: "The driver journey: one row per lifecycle state a driver occupied, from log-on (available) to log-off (offline)."
+      source: {grain: history_interval, kind: driver, property: state__driver_journey}
+      key: [driver_id, entered_at]
+      columns:
+        - name: driver_id
+          fk: {to: dim_driver, via: reference}
+          description: "The driver; joins dim_driver.driver_id."
+        - name: state
+          from: value
+          description: "available (idle supply), reviewing (deciding on a dispatch), driving, repositioning (deadheading home) or offline (logged off for good)."
+        - name: entered_at
+          derived: {timestamp: {source: sim_time}}
+          description: "When the driver entered the state."
+        - name: entered_date_key
+          date_ref: {source: sim_time}
+          description: "dim_date.date_key of the day the driver entered the state."
+        - name: exited_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the driver left the state; NULL on the state the driver holds at the horizon (offline is always open)."
+
+    # ---- surge -----------------------------------------------------------------
+    - name: fact_zone_demand_pressure
+      role: fact
+      description: "Each zone's demand pressure over time: one row per interval the zone held a value, from the riders seeking a match there."
+      source: {grain: history_interval, kind: zone_market, property: demand_pressure}
+      key: [zone_id, entered_at]
+      columns:
+        - name: zone_id
+          fk: {to: dim_zone, via: reference}
+          description: "The zone; joins dim_zone.zone_id."
+        - name: demand_pressure
+          from: value
+          description: "The zone's pending-rider count through the transfer curve (1.0 neutral, higher is more demand). Exported as VARCHAR (the history value verbatim): cast to DOUBLE."
+        - name: entered_at
+          derived: {timestamp: {source: sim_time}}
+          description: "When the zone's demand pressure took this value."
+        - name: entered_date_key
+          date_ref: {source: sim_time}
+          description: "dim_date.date_key of the day the value began."
+        - name: exited_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the value next changed; NULL on the value held at the horizon."
+
+    - name: fact_zone_supply_pressure
+      role: fact
+      description: "Each zone's supply pressure over time: one row per interval the zone held a value, from the drivers available there."
+      source: {grain: history_interval, kind: zone_market, property: supply_pressure}
+      key: [zone_id, entered_at]
+      columns:
+        - name: zone_id
+          fk: {to: dim_zone, via: reference}
+          description: "The zone; joins dim_zone.zone_id."
+        - name: supply_pressure
+          from: value
+          description: "The zone's available-driver count through the transfer curve (1.0 neutral, higher is more supply). Exported as VARCHAR (the history value verbatim): cast to DOUBLE."
+        - name: entered_at
+          derived: {timestamp: {source: sim_time}}
+          description: "When the zone's supply pressure took this value."
+        - name: entered_date_key
+          date_ref: {source: sim_time}
+          description: "dim_date.date_key of the day the value began."
+        - name: exited_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the value next changed; NULL on the value held at the horizon."
+
+    # ---- churn -----------------------------------------------------------------
+    - name: fact_rider_loyalty
+      role: fact
+      description: "The rider's loyalty band over time: one row per tenure in a band. Bands climb on completed rides and drop one tier on each bad outcome."
+      source: {grain: history_interval, kind: rider, property: loyalty_band}
+      key: [rider_id, entered_at]
+      columns:
+        - name: rider_id
+          fk: {to: dim_rider, via: reference}
+          description: "The rider; joins dim_rider.rider_id."
+        - name: loyalty_band
+          from: value
+          description: "new, silver or gold."
+        - name: entered_at
+          derived: {timestamp: {source: sim_time}}
+          description: "When the rider entered the band."
+        - name: entered_date_key
+          date_ref: {source: sim_time}
+          description: "dim_date.date_key of the day the rider entered the band."
+        - name: exited_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the rider left the band; NULL on the band held at the horizon."

@@ -206,7 +206,12 @@ choosing it, and say in the header where a student sees the defect:
 - `drop_events`, `freeze_series` and `shift_sim_time` change only `history`. They show
   where an export reads a series over time (a Type-2 dim, a history-grain fact, a
   source `versions` log, a stream's `u` events); a column read only at the horizon
-  shows nothing of a lost middle event.
+  shows nothing of a lost middle event. One `drop_events` operation declares a mix
+  of impacts, decided per lost row: `none` for a middle row, C13 for a series'
+  first row (written at the record's creation), C6 for its last row (the records
+  row no longer matches its history), `contract-only` (R2) where the loss brings
+  two equal values together. Read `counts.by_impact` and say the mix in the
+  header; do not promise one impact per operation.
 - `null_cells` on a tracked column changes the records row, not its history: a source
   state table shows the gap, while base carries the column's latest history value and
   shows none. A column no export config projects shows the defect nowhere but the
