@@ -36,7 +36,7 @@ phases:
       - kind: source
         summary: "nhs base.yaml (excludes nothing, domain renames), expected-empty base section, its evidence run; skill feedback"
   3:
-    status: pending
+    status: complete
     name: "The live feed, its preset and the corrupted extract"
     demo: "docs/sprints/nhs-examples/demos/phase_3_nhs_stream_corrupt.py"
     gate: "uv run pytest tests/recipes tests/datasets"

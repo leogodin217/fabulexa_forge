@@ -1,8 +1,10 @@
 """Guard test: demo.yaml joins resolve against each preset's routed topic set.
 
 Covers every committed preset under docs/examples/ that has both a stream.yaml
-and a demo.yaml.  A preset whose bundle/ directory is absent (gitignored in CI)
-is skipped rather than failed.
+and a demo.yaml.  No test here needs the preset's bundle/ (gitignored, absent
+from most checkouts): build_topic_set is a pure function of the stream config
+(the declared stream names), so the join check runs everywhere.  Only
+test_entity_not_in_marketplace_topic_set still skips without its bundle.
 
 Validated constraints per preset:
 - Every joins[].fact and joins[].dim is in build_topic_set(config).
@@ -29,7 +31,10 @@ _PRESET_NAMES = ("nhs", "retail", "ride-sharing", "ride-sharing-marketplace")
 # Declared join structure per preset.  Pure read-back presets have no fact→dim
 # edges; a future edit that silently adds or removes joins must fail here.
 _EXPECTED_JOINS: dict[str, list[dict[str, str]]] = {
-    "nhs": [],
+    "nhs": [
+        {"fact": "nhs.appointment", "dim": "nhs.patient"},
+        {"fact": "nhs.clinical_event", "dim": "nhs.patient"},
+    ],
     "retail": [],
     "ride-sharing": [],
     "ride-sharing-marketplace": [
@@ -62,14 +67,8 @@ def _load_demo(name: str) -> dict[str, Any]:
 def test_demo_joins_resolve_against_topic_set(name: str) -> None:
     """Every join fact/dim in demo.yaml is in the preset's routed topic set.
 
-    Skips when the bundle is absent (gitignored; not every CI checkout has it).
+    Needs no bundle: the topic set is the stream config's declared names.
     """
-    bundle = _preset_bundle(name)
-    run_db = bundle / "run.duckdb"
-    base_js = bundle / "base.json"
-    if not run_db.exists() or not base_js.exists():
-        pytest.skip(f"bundle absent for preset '{name}' — skipping")
-
     demo = _load_demo(name)
     config = load_stream_config(_preset_config(name))
     topic_set = set(build_topic_set(config))

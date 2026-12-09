@@ -933,6 +933,16 @@ discriminator value is one `where` per stream. Engine kinds stay active in strea
   / `ignore` narrows it), whatever `properties` projects. Streaming a kind for its
   constants still publishes the time of every lifecycle step it takes; narrow the
   scope with `only`, or do not stream the kind.
+- **A mixer preset is `demo.yaml` beside `stream.yaml`** (`docs/examples/<world>/`,
+  read by `dev/demo/run.sh`, never by `fabulexa-forge`): `windows` (positive ms),
+  `joins` and `consumer_offset`. A join names two TOPICS (`stream.yaml`'s `name`s,
+  never kinds), `{fact: <topic>, dim: <topic>}`, one per fact topic whose payload
+  carries the dimension topic's key (an appointment's `patient_id` -> the patient
+  topic). It is a timing dependency only (the consumer never matches keys), so a
+  lagging dimension strip drives the join's null rate up. Write it in block form
+  (`- fact: ...` / `  dim: ...`; the launcher parses lines, not flow maps), and pin
+  the join list in `tests/recipes/test_demo_presets.py::_EXPECTED_JOINS`, which
+  checks every join against `build_topic_set` (the declared names; no bundle).
 
 ## Publishing an example
 

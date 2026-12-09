@@ -1,95 +1,155 @@
-# StreamConfig — NHS bundle, mixer/stream preset
+# StreamConfig: NHS acute trust, the live feed
 # ============================================================
-# Drives `fabulexa-forge mixer docs/examples/nhs/bundle <this>` (and `fabulexa-forge stream …`
-# for a non-Kafka dry run). The NHS bundle is primarily a *non-streaming* fixture
-# (its main use is dimensional export / conformance); this config exists so the
-# `EXAMPLE=nhs` mixer preset is complete and runnable, not as a showcase.
+# uv run fabulexa-forge stream <emit_dir> docs/examples/nhs/stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
+# uv run fabulexa-forge mixer  <emit_dir> docs/examples/nhs/stream.yaml --fmt jsonl --bootstrap-servers localhost:9092
 #
-#   content: state-changes  — `history` replayed as an ordered c/u/d CDC stream.
+# Written for base format 15 from `fabulexa-forge init --mode streaming` on the
+# 5f64ab82 nhs emit, its ATLAS.md and the export-config skill. Every count below
+# was queried on that emit (run.duckdb opened read-only).
 #
-# VOCABULARY (parity with source.yaml): the stream speaks the same domain the
-# app database does — same names, same identity surfaces — so a consumer can
-# join the feed against the source export without ever seeing an engine noun.
-#   - `kind_labels` is source.yaml's own map, verbatim (actor -> patient,
-#     resource -> consultant, journey_instance -> pathway_episode,
-#     diary -> appointment_book): every envelope `kind` is a domain word.
-#   - `keys:` mirrors source.yaml's elections for the streamed kinds: patient
-#     events key on the PAT_ hospital number (`patient.id` in the app
-#     database), everything else on the same compact record_index its state
-#     table presents. Payload references render their target's surface, so
-#     pathway_episode's patient_id carries PAT_ ids too.
-#   - Per-stream `rename` keeps payload keys in step with the renamed
-#     state-table columns (actor -> patient_id, journey_type -> pathway_type —
-#     source.yaml's own renames on pathway_episode).
+#   content: state-changes — the tape replayed as an ordered c/u/d CDC stream.
 #
-# Domain-named topics — one declared stream per kind:
-#   nhs.patient (actor), nhs.appointment_book (diary), nhs.pathway_episode
-#   (journey_instance), nhs.consultant (resource). `actor`'s only sub-type
-#   discriminator value is the degenerate `actor_type = "default"`, so its
-#   stream omits `sub_types` (the full — single-value — domain).
+# The feed is the trust's app database (source.yaml) going live: each topic is
+# named nhs.<the source table's word>, its ids elect the same key surfaces
+# (patient_id reads PAT_0000001, the patients.id it joins), and its payload keys
+# use the source table's column names, so a consumer joins the feed against the
+# source export without meeting an engine noun.
 #
-# Topic set: nhs.patient, nhs.appointment_book, nhs.pathway_episode,
-# nhs.consultant — four channel strips.
+# Topic set (four topics, events on 5f64ab82)
+# -------------------------------------------
+#   nhs.patient          189,420  the patient register's state changes:
+#                                 15,313 c, 174,027 u, 80 d (died in hospital)
+#   nhs.appointment       16,574  appointments: 9,554 c, 7,020 u (status)
+#   nhs.consultant        25,661  consultant allocation: 30 c, 25,631 u
+#                                 (every u an active_cases change)
+#   nhs.clinical_event   118,764  the clinical event log: c only
 #
-# Streamable surface (only history-tracked kinds carry a state-changes stream;
-# event counts measured from this emit's run):
-#   patient (actor)            — clinical-pathway flags over time (55,876 events).
-#   appointment_book (diary)   — next_opening drift (9,378 events).
-#   pathway_episode (journey_instance)
-#                              — current_state -> c/u/d; the busiest strip
-#                                (218,827 events).
-#   consultant (resource)      — `allocated` over time (25,166 events over 30
-#                                consultants). `ignore: [queue]` keeps the
-#                                engine's scheduling-queue reference out of the
-#                                change scope, exactly as source.yaml's
-#                                audit_log ignores it — capacity stays audited.
+# - nhs.patient: the after-image is the patients table's row: demographics,
+#   clinical attributes, care status, and each lifecycle's state__<pathway>
+#   (current state, NULL until it starts) and run__<pathway> (episode number).
+#   The change scope is the kind's full audited set: every pathway step, status
+#   or flag change is a `u`. Not projected, as in source: the pathway dice the
+#   simulation pre-rolls at arrival (admission_disposition, diagnostic_required,
+#   outpatient_diagnostic_required, diagnostic_test_type, suspicious_finding,
+#   surgical_indicated, procedure_code; constants, so they spawn no `u`) and
+#   fft_invited, the survey's re-invite guard. fft_invited stays in the change
+#   scope: it never changes at an instant nothing else on the patient changes
+#   (0 such instants), so ignoring it would drop no event.
+# - nhs.appointment: who (patient_id), which diary (book_id, joining the source
+#   table book_id_kind names: outpatient_clinic, cancer_clinic or
+#   operating_list), requested_at, appointment_at and status (confirmed,
+#   attended, no_show). The `u` events are the status changes. rebooked_from and
+#   rebooked_to are NULL on every row and are not projected.
+# - nhs.consultant: the consultants table's row, with active_cases (how many
+#   patients the consultant carries now) the field that moves.
+#   `ignore: [capacity__queue]`: the queue reference points at engine__queue,
+#   six records of engine configuration the source extract does not ship (its
+#   header says why: no patient ever waited in this emit), so it stays out of
+#   the change scope and the payload. Each consultant's queue is stamped once,
+#   at creation (30 history rows, all at the genesis instant).
+# - nhs.clinical_event: one `c` per decision a pathway made (the kind has no
+#   tracked property): event_id (the source's clinical_events.id), patient_id,
+#   pathway, episode_number and event_type. Not projected, as in source:
+#   context (on every row only {"stage": ...}, the pathway state nhs.patient
+#   already carries).
 #
-# One deliberate divergence from source.yaml: streaming auto-includes a kind's
-# `presentation_id` on every after-image (mode contract, not a knob), so
-# consultant events carry the CON_ counter source.yaml drops as a second
-# spelling of the identity.
+# An any-kind reference `<r>` publishes `<r>` and `<r>_kind`: patient_id_kind is
+# 'patient' on every event (the subject of every booking and decision is a
+# patient), and book_id_kind is the diary's table word.
 #
-# Deliberately excluded:
-#   entity, queue, tick_decision — no history-tracked property, so no state-changes.
-#   booking           — appears in `history` but has no streamed selection here;
-#                       the mixer demo mixes the four dimension strips.
+# Not streamed, and why (the init proposal streams fifteen kinds):
+#   - The three clinic books' next_opening drift (outpatient_clinic 5,364,
+#     cancer_clinic 2,342, operating_list 1,863 history rows). After the 15
+#     creates, every cursor move happens at the instant an appointment is
+#     booked in that diary (9,554 of 9,554 moves), so the three topics would
+#     replay nhs.appointment's `c` events with no fact of their own; a
+#     consumer reads the diaries from the source export's outpatient_clinics,
+#     cancer_clinics and operating_lists. A world whose diaries reuse freed
+#     slots or modulate supply (both collections are empty here) would move
+#     the cursor apart from its bookings, and would stream them.
+#   - The catalogues (ward 10, theatre 5, diagnostic 12, procedure 30,
+#     medication 10): constants, creates at seed only; consumers take them from
+#     the source export.
+#   - engine__queue (above), engine__pairing and engine__waiter (0 rows each).
+#   - The consultant assignments and the clinical events' resources: both are
+#     collections (consultant.capacity__holders, engine__decision.bindings).
+#     A config carries one `content`, so they cannot ride beside these
+#     state-changes topics; they would be a `content: membership-events`
+#     config, and the source export's consultant_assignments and
+#     clinical_event_resources carry them.
 #
-# The paired demo.yaml declares no consumer joins (a valid pure read-back preset,
-# like retail and ride-sharing). Anchor resolves from the sidecar runtime (start
-# 2023-01-01, UTC); bootstrap is supplied at the CLI
-# (`--bootstrap-servers localhost:9092`).
+# Timestamps: no `rebase:`. The anchor is the sidecar runtime
+# (2023-01-01T00:00:00 UTC); the tape runs 1,095 days to 2025-12-31T00:00.
 
 content: state-changes
 
-# source.yaml's kind_labels, verbatim — the envelope `kind` values.
 kind_labels:
-  actor: patient
-  resource: consultant
-  journey_instance: pathway_episode
-  diary: appointment_book
+  engine__decision: clinical_event
+  engine__booking: appointment
 
-# source.yaml's elections for the streamed kinds — stream identities join the
-# app database's ids.
+# source.yaml's elections: every id on the wire is the id its source table
+# shows.
 keys:
-  actor: presentation_id
-  resource: record_index
-  diary: record_index
-  journey_instance: record_index
+  patient: presentation_id
+  consultant: presentation_id
+  outpatient_clinic: record_index
+  cancer_clinic: record_index
+  operating_list: record_index
+  engine__decision: record_index
+  engine__booking: record_index
 
 streams:
   - name: nhs.patient
-    kind: actor
-    properties: [status, hai_status, admission_count, cancer_referred, fft_outcome, surgical_referred, fft_invited]
-  - name: nhs.appointment_book
-    kind: diary
-    properties: [next_opening]
-  - name: nhs.pathway_episode
-    kind: journey_instance
-    properties: [current_state, journey_type, actor]
+    kind: patient
+    properties: [state__patient_intake, run__patient_intake,
+                 state__ed_attendance, run__ed_attendance,
+                 state__inpatient_spell, run__inpatient_spell,
+                 state__outpatient_pathway, run__outpatient_pathway,
+                 state__diagnostic_request, run__diagnostic_request,
+                 state__cancer_pathway, run__cancer_pathway,
+                 state__surgical_pathway, run__surgical_pathway,
+                 state__post_discharge_followup, run__post_discharge_followup,
+                 state__fft_survey, run__fft_survey,
+                 gender_code, imd_decile, primary_condition, pathway_type,
+                 status, admission_count, ethnic_category, comorbidity_count,
+                 frailty_band, gp_practice_code, age, surgical_referred,
+                 cancer_referred, fft_outcome, hai_status, forename, surname,
+                 full_name, birth_date]
     rename:
-      actor: patient_id
-      journey_type: pathway_type
+      presentation_id: patient_id
+
+  - name: nhs.appointment
+    kind: engine__booking
+    properties: [subject, supply, requested_at, opening_at, status]
+    rename:
+      record_index: appointment_id
+      subject: patient_id
+      supply: book_id
+      opening_at: appointment_at
+    render:
+      requested_at: {instant: timestamp}
+      opening_at: {instant: timestamp}
+
   - name: nhs.consultant
-    kind: resource
-    properties: [allocated]
-    ignore: [queue]
+    kind: consultant
+    properties: [entity_code, main_specialty, grade, quality_rating,
+                 capacity__units, capacity__allocated, capacity__retiring]
+    # capacity__queue references engine__queue, which the source export does
+    # not ship (header)
+    ignore: [capacity__queue]
+    rename:
+      presentation_id: consultant_id
+      entity_code: consultant_code
+      capacity__units: case_capacity
+      capacity__allocated: active_cases
+      capacity__retiring: retiring
+
+  - name: nhs.clinical_event
+    kind: engine__decision
+    properties: [subject, lifecycle, run, decision_type]
+    rename:
+      record_index: event_id
+      subject: patient_id
+      lifecycle: pathway
+      run: episode_number
+      decision_type: event_type

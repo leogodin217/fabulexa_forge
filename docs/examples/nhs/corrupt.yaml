@@ -2,36 +2,55 @@
 # ============================================================
 # `fabulexa-forge corrupt docs/examples/nhs/bundle --config docs/examples/nhs/corrupt.yaml --out <corrupt_dir>`
 #
-# Purpose (realism QA, step 4): the clean emit's zero-mess signature — no NULL
-# outside SCD-2 open intervals, no duplicate rows, no lost events — is itself
-# the strongest synthetic-data tell. This config injects a small, labeled dose
-# of the defects every real trust dataset carries, at rates low enough that the
-# star and the app-database exports stay analyzable. The output is a
-# corrupted base emit every exporter reads; compose it with any export config:
+# Purpose: the clean emit's zero-mess signature (no NULL outside open
+# intervals, no duplicate rows, no lost events) is itself the strongest
+# synthetic-data tell. This config injects a small, labelled dose of the
+# defects every real trust dataset carries, at rates low enough that the star
+# and the app-database exports stay analysable. The output is a corrupted base
+# emit every exporter reads; compose it with any export config:
 #
 #   fabulexa-forge corrupt docs/examples/nhs/bundle --config docs/examples/nhs/corrupt.yaml --out /tmp/nhs-corrupt
-#   fabulexa-forge export /tmp/nhs-corrupt docs/examples/nhs/dimensional.yaml /tmp/nhs-messy.duckdb --fmt duckdb
+#   fabulexa-forge export /tmp/nhs-corrupt docs/examples/nhs/dimensional.yaml /tmp/nhs-messy --fmt duckdb
 #
-# `defects.json` in the output dir is the deterministic ground truth naming
-# every injected defect.
+# `defects.json` in the output dir is the deterministic answer key naming
+# every injected defect, its class and the checks it breaks.
 #
-# The dose (rates sized against this emit's populations):
-#   - incomplete demographics, MNAR: ethnicity coding is famously patchy, and
-#     patchiest for emergency arrivals (weighted 3x; ~6% of 15,060 patients);
-#     ~2% of GP practice codes are missing uniformly.
-#   - duplicate bookings: 25 of the 9,363 booking records duplicated verbatim —
-#     the double-keyed clinic entry.
-#   - an interface outage: episode state-change events dropped inside two
-#     one-day windows — the ADT feed was down; pathways jump states there.
-#     (count: 500 is a cap; the two drawn windows hold 324 events, all dropped.)
+# The dose (sized against this emit: 15,313 patients, of whom 6,551 arrived
+# as emergencies; 9,554 bookings; 31,179 inpatient-spell history rows over
+# the run's three years, 15,313 of them the empty creation rows):
+#   1. Incomplete demographics, missing not at random: ethnicity coding is
+#      famously patchy, and patchiest for emergency arrivals. 6% of patients
+#      (918) lose `ethnic_category`, the draw weighted 3x toward
+#      `pathway_type = emergency`: 623 of the 918 losses (68%) are
+#      emergencies, against their 43% share of patients.
+#   2. Missing GP practice codes: 2% of patients (306), drawn uniformly.
+#      Both columns are declared required, so each loss breaks the
+#      declaration (`contract-only`); no conformance check reads them.
+#   3. Double-keyed appointments: 26 booking records copied verbatim (about
+#      0.27% of 9,554), the clinic clerk keying one referral twice. Each copy
+#      shares its original's record id (`contract-only`: one row per id).
+#   4. An ADT feed outage: the admission/discharge/transfer interface was
+#      down twice, about two days each (two windows of a one-day half-width).
+#      Every inpatient-spell state change inside them is lost, so spells jump
+#      states there. `count: 500` is a cap above what the two windows hold
+#      (123 events, all dropped). A lost change whose spell moved on later is
+#      invisible (`none`, 69); a lost latest change leaves the history
+#      disagreeing with the record (C6, 6); a lost creation row breaks the
+#      creation-row census (C13, 48).
+#
+# In the dimensional export above: `dim_patient` rows with an empty
+# `ethnic_category`; `fact_booking` (one row per booking status change) holds
+# 26 (booking_id, status) pairs twice; `fact_inpatient_spell_state` is 123
+# rows short of the clean export's.
 
 seed: 12
 
 operations:
+  # 1. ethnicity missing, weighted toward emergency arrivals
   - kind: null_cells
     name: mnar_missing_ethnicity_emergency
     target:
-      table: records__actor
+      table: records__patient
       columns: [prop__ethnic_category]
     amount: { rate: 0.06 }
     placement:
@@ -40,27 +59,30 @@ operations:
       value: emergency
       weight: 3.0
 
+  # 2. GP practice code missing, uniformly
   - kind: null_cells
     name: missing_gp_practice_code
     target:
-      table: records__actor
+      table: records__patient
       columns: [prop__gp_practice_code]
     amount: { rate: 0.02 }
 
+  # 3. bookings keyed twice
   - kind: duplicate_rows
-    name: double_keyed_bookings
+    name: double_keyed_appointments
     target:
-      table: records__booking
-    amount: { count: 25 }
+      table: records__engine__booking
+    amount: { count: 26 }
 
+  # 4. inpatient-spell state changes lost in two feed outages
   - kind: drop_events
     name: adt_feed_outage
     target:
       table: history
-      where: { kind: journey_instance, property: current_state }
+      where: { kind: patient, property: state__inpatient_spell }
     amount: { count: 500 }
     placement:
       kind: clustered_temporal
       column: sim_time
       clusters: 2
-      width: 43200000000000   # 12h half-width: two ~1-day outage windows
+      width: 86400000000000   # one-day half-width: two ~2-day outage windows
