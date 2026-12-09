@@ -23,9 +23,10 @@ declaring none: an absence of coverage, not evidence of sanity. A declared
 Type-2 table the gate cannot check (absent from the dataset, a declared key or
 window column absent, no valid_to column declared) is UNGATED, never PASS.
 
-This script imports ONLY `duckdb`, `yaml` (pyyaml) and Python stdlib. It must
-never import `fabulexa_forge` — it verifies exporter *output*, so trusting the
-exporter's own code would make the check circular.
+This script imports ONLY `duckdb`, `yaml` (pyyaml), Python stdlib and its
+stdlib-only sibling `qa_sql`. It must never import `fabulexa_forge` — it
+verifies exporter *output*, so trusting the exporter's own code would make the
+check circular.
 
 Usage:
     scd2_windows.py <config.yaml> <dataset.duckdb>
@@ -48,6 +49,7 @@ from typing import TypeVar
 
 import duckdb
 import yaml
+from qa_sql import quote_identifier
 
 _T = TypeVar("_T")
 
@@ -189,11 +191,6 @@ def load_type2_tables(config_path: str) -> list[Type2Table]:
     return declared
 
 
-def _quote(identifier: str) -> str:
-    """A DuckDB-quoted identifier."""
-    return '"' + identifier.replace('"', '""') + '"'
-
-
 def unchecked_reason(con: duckdb.DuckDBPyConnection, table: Type2Table) -> str | None:
     """Why a declared Type-2 table cannot be checked, or None when it can.
 
@@ -213,7 +210,8 @@ def unchecked_reason(con: duckdb.DuckDBPyConnection, table: Type2Table) -> str |
     if table.name not in present:
         return "the table is absent from the dataset"
     columns = {
-        row[0] for row in con.execute(f"DESCRIBE {_quote(table.name)}").fetchall()
+        row[0]
+        for row in con.execute(f"DESCRIBE {quote_identifier(table.name)}").fetchall()
     }
     wanted = [*table.entity_key, table.valid_from, table.valid_to]
     missing = [c for c in wanted if c not in columns]
@@ -267,9 +265,9 @@ def check_table(con: duckdb.DuckDBPyConnection, table: Type2Table) -> dict[str, 
         column to its value.
     """
     assert table.valid_to is not None
-    name = _quote(table.name)
-    vf, vt = _quote(table.valid_from), _quote(table.valid_to)
-    key_cols = ", ".join(_quote(c) for c in table.entity_key)
+    name = quote_identifier(table.name)
+    vf, vt = quote_identifier(table.valid_from), quote_identifier(table.valid_to)
+    key_cols = ", ".join(quote_identifier(c) for c in table.entity_key)
     width = len(table.entity_key)
 
     null_row = con.execute(f"SELECT count(*) FROM {name} WHERE {vt} IS NULL").fetchone()

@@ -490,16 +490,16 @@ def declares_prose_tokens(labels: Path) -> bool:
 
 
 def companion_args(row: MatrixRow, work: Path) -> list[str]:
-    """`--readme` and `--manifest` for an export row whose run wrote both
-    companions beside its dataset (named by the companion writer); none for a
-    stream row, or when either file is missing."""
+    """`--readme` and `--manifest` for an export row: the companions its run
+    writes beside its dataset (named by the companion writer), passed whether
+    or not they exist, so a missing one makes `label_free.py` exit 3 (the
+    cell UNGATED) and unchecked prose never reads PASS; none for a stream
+    row."""
     if row.row not in EXPORT_ROWS:
         return []
     assert row.config is not None
     mode = str(yaml.safe_load(row.config.read_text(encoding="utf-8"))["mode"])
     readme, manifest = companion_artifact_paths(row_output(work, row), mode, "duckdb")
-    if not (readme.is_file() and manifest.is_file()):
-        return []
     return ["--readme", str(readme), "--manifest", str(manifest)]
 
 

@@ -8,9 +8,10 @@ skill's semantic gate made a tool: each signature it lists is a thing to read
 against the world's atlas, never a verdict (an open interval's end column is
 legitimately NULL; a dimension's rows exceed its records by design).
 
-This script imports ONLY `duckdb` and Python stdlib. It must never import
-`fabulexa_forge` — it describes exporter *output*, so trusting the exporter's
-own code would make the description circular.
+This script imports ONLY `duckdb`, Python stdlib and its stdlib-only sibling
+`qa_sql`. It must never import `fabulexa_forge` — it describes exporter
+*output*, so trusting the exporter's own code would make the description
+circular.
 
 Usage:
     profile.py (--dataset <x.duckdb> | --stream-dir <dir>) --title T --out PAGE.md
@@ -33,6 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import duckdb
+from qa_sql import quote_identifier
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -72,11 +74,6 @@ class TopicProfile:
     ops: dict[str, int]  # op letter -> count, as the events carry it
 
 
-def _quote(identifier: str) -> str:
-    """A DuckDB-quoted identifier."""
-    return '"' + identifier.replace('"', '""') + '"'
-
-
 def _table_columns(con: duckdb.DuckDBPyConnection) -> dict[str, list[tuple[str, str]]]:
     """table -> its (column, data type) pairs in column order, tables in name
     order, over the dataset's `main` schema."""
@@ -96,10 +93,11 @@ def profile_table(
 ) -> TableProfile:
     """One table's profile, read in one scan: its rows, the distinct values of
     its first column, and each column's NULL fraction."""
-    counts = ", ".join(f"count({_quote(name)})" for name, _ in columns)
-    first = _quote(columns[0][0])
+    counts = ", ".join(f"count({quote_identifier(name)})" for name, _ in columns)
+    first = quote_identifier(columns[0][0])
     row = con.execute(
-        f"SELECT count(*), count(DISTINCT {first}), {counts} FROM {_quote(table)}"
+        f"SELECT count(*), count(DISTINCT {first}), {counts}"
+        f" FROM {quote_identifier(table)}"
     ).fetchone()
     assert row is not None
     rows, distinct, *non_null = (int(value) for value in row)
@@ -158,7 +156,8 @@ def profile_stream(stream_dir: Path) -> tuple[TopicProfile, ...]:
 
     Raises:
         FileNotFoundError: The directory holds no `*.jsonl` file (main: exit 3).
-        ValueError: A line is not a JSON object (main: exit 3).
+        ValueError: A non-blank line is not a JSON object carrying a string
+            `op` (main: exit 3).
     """
     files = sorted(stream_dir.glob("*.jsonl"))
     if not files:

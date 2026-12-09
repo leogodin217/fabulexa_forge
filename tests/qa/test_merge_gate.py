@@ -18,10 +18,11 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import duckdb
 import pytest
 
 from qa._matrix_worlds import (
@@ -776,3 +777,180 @@ def test_peak_bound_makes_the_row_not_clean(
     assert result.exit_code == 0
     assert not merge_gate.clean(result, 0.001)
     assert [c.split(" peak ")[0] for c in merge_gate.causes(result, 0.001)] == ["run"]
+
+
+# --- fail-closed branches ---------------------------------------------------
+
+
+def _unlabeled_source_row(tmp_path: Path, labels: str) -> tuple[object, Path]:
+    """The bed world's `source` row declared unlabeled by `labels`, over a
+    one-cell dataset carrying no token, with no companion written; and the
+    work directory."""
+    work = tmp_path / "work"
+    link = merge_gate.world_link(work, WORLD)
+    link.mkdir(parents=True)
+    (link / "labels.yaml").write_text(labels, encoding="utf-8")
+    config = tmp_path / "source.yaml"
+    config.write_text("mode: source\n", encoding="utf-8")
+    row = merge_gate.MatrixRow(WORLD, "source", "init", config, ())
+    with duckdb.connect(str(merge_gate.row_output(work, row))) as con:
+        con.execute("CREATE TABLE t AS SELECT 'clean' AS v")
+    return row, work
+
+
+@pytest.mark.parametrize(
+    ("written", "label"),
+    [
+        pytest.param((), "UNGATED", id="neither"),
+        pytest.param(("readme",), "UNGATED", id="no_manifest"),
+        pytest.param(("manifest",), "UNGATED", id="no_readme"),
+        pytest.param(("readme", "manifest"), "PASS", id="both"),
+    ],
+)
+def test_label_check_missing_a_companion_is_ungated(
+    written: tuple[str, ...], label: str, tmp_path: Path
+) -> None:
+    """With `prose_tokens:` declared, an export row whose README or manifest
+    is missing reads UNGATED, never PASS on its data cells alone, and the
+    label is the row's one cause; with both written (no phrase in them) it
+    reads PASS."""
+    row, work = _unlabeled_source_row(tmp_path, _PROSE_LEAKING_LABELS)
+    readme, manifest = merge_gate.companion_artifact_paths(
+        merge_gate.row_output(work, row), "source", "duckdb"
+    )
+    files = {"readme": (readme, "clean\n"), "manifest": (manifest, "{}\n")}
+    for name in written:
+        path, text = files[name]
+        path.write_text(text, encoding="utf-8")
+
+    cell = merge_gate._label_check(row, work, [], merge_gate.STEP_TIMEOUT_S)
+
+    assert cell == label
+    result = replace(_row_result("source", {}), label=cell)
+    expected = [] if label == "PASS" else ["label UNGATED"]
+    assert merge_gate.causes(result, merge_gate.PEAK_BOUND_GIB) == expected
+
+
+def test_wrap_that_never_measures_is_unmeasured_and_not_clean(tmp_path: Path) -> None:
+    """A wrap that exits without running the self-invocation leaves no
+    measure line: the step reads `unmeasured` with a NaN peak, which is never
+    under the bound."""
+    code, peak, seconds, thp = merge_gate.measure(
+        [sys.executable, "-c", "pass"], ["true"], tmp_path / "measure.log", 60
+    )
+
+    assert (code, thp) == (0, "unmeasured")
+    assert math.isnan(peak)
+    assert math.isnan(seconds)
+    result = replace(_row_result("validate", {}), peak_gib=peak, gates_peak_gib=None)
+    assert merge_gate.causes(result, merge_gate.PEAK_BOUND_GIB) == [
+        "run peak nan GiB not under 4.0 GiB"
+    ]
+
+
+def _fake_measure(exit_code: int | None, log_text: str) -> object:
+    """A `measure` stand-in: writes `log_text` to the step's log and returns
+    `exit_code` (None: killed at the bound), a 0.1 GiB peak and 1 s."""
+
+    def fake(
+        command: Sequence[str], wrap: Sequence[str], log: Path, step_timeout_s: float
+    ) -> tuple[int | None, float, float, str]:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(log_text, encoding="utf-8")
+        return exit_code, 0.1, 1.0, "madvise"
+
+    return fake
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "log_text", "cause"),
+    [
+        pytest.param(
+            None,
+            "",
+            "timed out at the 1800 s step bound",
+            id="gates_timed_out",
+        ),
+        pytest.param(
+            0,
+            f"{WORLD}/source PASS PASS PASS PASS\n",
+            "UNREPORTED",
+            id="four_cells",
+        ),
+        pytest.param(0, "", "UNREPORTED", id="no_cells"),
+    ],
+)
+def test_gates_without_five_cells_are_not_clean(
+    exit_code: int | None,
+    log_text: str,
+    cause: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """run_gates.sh killed at the step bound, or a log not carrying all five
+    cells, makes every gate cell a cause: never a clean row."""
+    monkeypatch.setattr(merge_gate, "measure", _fake_measure(exit_code, log_text))
+    row, work = _unlabeled_source_row(tmp_path, _DATA_ONLY_LABELS)
+
+    gates, _, _ = merge_gate._gate_export(
+        row, work, tmp_path / "bundle", [], merge_gate.STEP_TIMEOUT_S
+    )
+
+    result = _row_result("source", gates)
+    assert merge_gate.causes(result, merge_gate.PEAK_BOUND_GIB) == [
+        f"gate {gate} {cause}" for gate in merge_gate.GATE_NAMES
+    ]
+
+
+def test_label_check_timed_out_is_not_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A label check killed at the step bound reads `timeout` and names the
+    bound as the row's one cause."""
+    monkeypatch.setattr(merge_gate, "measure", _fake_measure(None, ""))
+    row, work = _unlabeled_source_row(tmp_path, _DATA_ONLY_LABELS)
+
+    cell = merge_gate._label_check(row, work, [], merge_gate.STEP_TIMEOUT_S)
+
+    assert cell == merge_gate.TIMED_OUT
+    result = replace(_row_result("source", {}), label=cell)
+    assert merge_gate.causes(result, merge_gate.PEAK_BOUND_GIB) == [
+        "label timed out at the 1800 s step bound"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("make_work", "only", "message"),
+    [
+        pytest.param(True, [], "must not exist", id="work_exists"),
+        pytest.param(False, ["nope"], "--only names no world: ['nope']", id="only"),
+    ],
+)
+def test_usage_errors_exit_2_and_run_nothing(
+    make_work: bool,
+    only: list[str],
+    message: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An existing `--work`, or an `--only` naming no world, exits 2 and
+    writes no report."""
+    examples = tmp_path / "examples"
+    for file in ("source.yaml", "bundle/base.json"):
+        (examples / WORLD / file).parent.mkdir(parents=True, exist_ok=True)
+        (examples / WORLD / file).write_text("{}", encoding="utf-8")
+    work = tmp_path / "work"
+    if make_work:
+        work.mkdir()
+    report = tmp_path / "report"
+
+    with pytest.raises(SystemExit) as exit_info:
+        merge_gate.main(
+            ["--work", str(work), "--report", str(report)]
+            + ["--examples", str(examples)]
+            + [arg for name in only for arg in ("--only", name)]
+        )
+
+    assert exit_info.value.code == 2
+    assert message in capsys.readouterr().err
+    assert not report.exists()

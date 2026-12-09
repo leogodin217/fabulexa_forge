@@ -24,6 +24,7 @@ from fabulexa_forge.config.models import CorruptConfig
 from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.reader import open_emit
 from fabulexa_forge.reader.emit import compute_sidecar_sha256
+from fabulexa_forge.reader.sidecar import TableSpec
 from qa._matrix_worlds import load_tool, write_item_emit, write_world
 
 if TYPE_CHECKING:
@@ -111,6 +112,15 @@ def test_two_calls_write_identical_yaml(bed: Path, tmp_path: Path) -> None:
     assert first == second
 
 
+#: The item emit's `distort_intervals` reason: no eligible target, and the
+#: validator's refusal of its first candidate.
+_DISTORT_REASON = (
+    "no eligible target; first refusal records__item: operation 0"
+    " (distort_intervals): target must resolve to membership-category tables"
+    " only; got 'records__item'"
+)
+
+
 def test_no_membership_table_reports_distort_intervals_ineligible(item: Path) -> None:
     """Without a membership table `distort_intervals` has no target and a
     reason; the config over the rest still validates."""
@@ -118,7 +128,7 @@ def test_no_membership_table_reports_distort_intervals_ineligible(item: Path) ->
 
     distort = next(c for c in coverage if c.operation == "distort_intervals")
     assert distort.target is None
-    assert distort.reason
+    assert distort.reason == _DISTORT_REASON
     assert "every_distort_intervals" not in {op["name"] for op in mapping["operations"]}
     with open_emit(item) as emit:
         validate_corrupt_config(CorruptConfig.model_validate(mapping), emit.sidecar)
@@ -251,3 +261,46 @@ def test_config_names_the_emit_by_content_not_location(
     assert one == two
     assert f"# emit: base.json sha256 {digest}\n".encode() in one
     assert str(tmp_path).encode() not in one
+
+
+def test_written_header_names_an_ineligible_operation_and_its_reason(
+    item: Path, tmp_path: Path
+) -> None:
+    """The written config's header lists an operation with no target as
+    `ineligible -- <reason>`."""
+    text = _write_config(item, tmp_path / "every.yaml").read_text(encoding="utf-8")
+
+    assert f"#   distort_intervals: ineligible -- {_DISTORT_REASON}\n" in text
+
+
+@pytest.mark.parametrize(
+    ("category", "rows", "amount"),
+    [
+        pytest.param("fixed", 10_001, {"rate": 0.01}, id="history_over"),
+        pytest.param("membership", 10_001, {"rate": 0.01}, id="membership_over"),
+        pytest.param("membership", 10_000, {"count": 3}, id="membership_at"),
+        pytest.param("records", 10_001, {"count": 3}, id="records_over"),
+    ],
+)
+def test_dose_takes_a_rate_on_a_large_history_or_membership_table(
+    category: str, rows: int, amount: dict[str, float | int]
+) -> None:
+    """A history or membership table over 10,000 rows takes a rate of 0.01;
+    one at 10,000 rows, or a records table of any size, takes a count."""
+    table = TableSpec("t", category, None, None, (), rows)
+
+    assert every_operation.dose(table) == amount
+
+
+def test_unreadable_emit_exits_1_and_writes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An emit directory that cannot be opened is a ReaderError: exit 1, an
+    `ERROR:` line, no config written."""
+    out = tmp_path / "every.yaml"
+
+    code = every_operation.main([str(tmp_path / "no-emit"), str(out)])
+
+    assert code == 1
+    assert capsys.readouterr().err.startswith("ERROR: ")
+    assert not out.exists()

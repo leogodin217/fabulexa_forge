@@ -42,9 +42,10 @@ it as a JSON string (`"<token>"`, a key or a value of JSON text it carries).
 - stream: the strings are each JSONL event's string leaves; an object key of
   the event itself hits only when it equals a token.
 
-This script imports ONLY `duckdb`, `yaml` (pyyaml), and Python stdlib. It
-must never import `fabulexa_forge` — it verifies exporter *output*, so
-trusting the exporter's own code would make the check circular.
+This script imports ONLY `duckdb`, `yaml` (pyyaml), Python stdlib and its
+stdlib-only sibling `qa_sql`. It must never import `fabulexa_forge` — it
+verifies exporter *output*, so trusting the exporter's own code would make the
+check circular.
 
 Usage:
     label_free.py --labels <labels.yaml> (--dataset <x.duckdb> | --stream-dir <dir>)
@@ -70,6 +71,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import yaml
+from qa_sql import quote_identifier
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -141,11 +143,6 @@ def text_columns(con: duckdb.DuckDBPyConnection) -> list[tuple[str, str]]:
     return [(str(table), str(column)) for table, column in rows]
 
 
-def _quote(identifier: str) -> str:
-    """A DuckDB-quoted identifier."""
-    return '"' + identifier.replace('"', '""') + '"'
-
-
 def column_hits(
     con: duckdb.DuckDBPyConnection, table: str, column: str, tokens: Mapping[str, str]
 ) -> dict[str, int]:
@@ -155,8 +152,8 @@ def column_hits(
     rows = con.execute(
         "WITH vocab AS ("
         " SELECT unnest(?::VARCHAR[]) AS token, unnest(?::VARCHAR[]) AS quoted),"
-        f" cells AS (SELECT CAST({_quote(column)} AS VARCHAR) AS cell"
-        f" FROM {_quote(table)} WHERE {_quote(column)} IS NOT NULL)"
+        f" cells AS (SELECT CAST({quote_identifier(column)} AS VARCHAR) AS cell"
+        f" FROM {quote_identifier(table)} WHERE {quote_identifier(column)} IS NOT NULL)"
         " SELECT token, count(*) FROM cells, vocab"
         " WHERE cell = token OR contains(cell, quoted)"
         " GROUP BY token ORDER BY token",

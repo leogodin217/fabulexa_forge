@@ -12,6 +12,7 @@ import json
 from typing import TYPE_CHECKING
 
 import duckdb
+import pytest
 
 from qa._matrix_worlds import load_tool
 
@@ -124,3 +125,29 @@ def test_dataset_that_is_not_a_database_exits_3(tmp_path: Path) -> None:
 
     assert code == 3
     assert not page.exists()
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        pytest.param("[1, 2]", id="not_an_object"),
+        pytest.param('{"after": {"id": 1}}', id="no_op"),
+        pytest.param('{"op": 1}', id="op_not_a_string"),
+    ],
+)
+def test_event_without_a_string_op_exits_3(event: str, tmp_path: Path) -> None:
+    """A topic line that is not a JSON object carrying a string `op` is
+    unreadable input: exit 3 naming the file and line, no page."""
+    _write_topic(tmp_path / "a.jsonl", ["c"])
+    with (tmp_path / "a.jsonl").open("a", encoding="utf-8") as f:
+        f.write(event + "\n")
+    page = tmp_path / "out" / "page.md"
+
+    code = profile.main(
+        ["--stream-dir", str(tmp_path), "--title", "T", "--out", str(page)]
+    )
+
+    assert code == 3
+    assert not page.exists()
+    with pytest.raises(ValueError, match=r"a\.jsonl:2: not a JSON object carrying"):
+        profile.profile_topic(tmp_path / "a.jsonl")

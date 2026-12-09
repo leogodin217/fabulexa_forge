@@ -1130,5 +1130,7 @@ def test_init_proposal_ending_in_an_engine_kind_stub_ends_with_one_newline(
     blank line for an end-of-file fixer to strip."""
     write_local_emit(tmp_path)
     text = propose(tmp_path)
+    last_section = text.rsplit("\n\n", 1)[1]
+    assert last_section.startswith("    # --- engine kind engine__slot: ")
     assert text.endswith("\n")
     assert not text.endswith("\n\n")

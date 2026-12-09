@@ -145,7 +145,8 @@ def profile_stream(stream_dir: Path) -> tuple[TopicProfile, ...]:
 
     Raises:
         FileNotFoundError: The directory holds no `*.jsonl` file (main: exit 3).
-        ValueError: A line is not a JSON object (main: exit 3).
+        ValueError: A non-blank line is not a JSON object carrying a string
+            `op` (main: exit 3).
     """
 
 def signatures(tables: Sequence[TableProfile]) -> list[str]:
@@ -300,7 +301,8 @@ def run_row(row: MatrixRow, work: Path, report: Path, wrap: Sequence[str],
     `label_free.py` on its output: its data cells, and, on an export row when the
     world declares `prose_tokens:`, the companion README and manifest the export
     wrote beside its dataset (`--readme` / `--manifest`, named by the companion
-    writer's `companion_artifact_paths`; one label cell covers both). A row whose run fails skips its checks (cells
+    writer's `companion_artifact_paths`; one label cell covers both, UNGATED when
+    either is missing). A row whose run fails skips its checks (cells
     `skipped`)."""
 
 def clean(result: RowResult, peak_bound_gib: float) -> bool:
@@ -308,15 +310,17 @@ def clean(result: RowResult, peak_bound_gib: float) -> bool:
     is not counted), and the label check PASS where one ran."""
 
 def write_report(results: Sequence[RowResult], report: Path,
-                 kept: Sequence[Mapping[str, str]]) -> list[dict[str, str]]:
+                 kept: Sequence[Mapping[str, str]],
+                 step_timeout_s: float) -> list[dict[str, str]]:
     """`report/matrix.tsv`: `kept` (an earlier report's rows) with each re-run row
     replaced by its result (keyed by world and row), in matrix order, the
     not-clean causes as its last column; `report/matrix.md` rendered from those
     rows: the table (world, row, config kind, config, exit, peak GiB, gates peak
     GiB, seconds, gates seconds, THP, gates, label, profile, args, notes, clean),
-    then the not-clean rows with causes; profiles under `report/profiles/`,
-    generated and `init` configs under `report/configs/<world>/`. Returns the
-    rows written."""
+    then the not-clean rows with causes, under a preamble stating the run's
+    step bound `step_timeout_s`; profiles under `report/profiles/`, generated
+    and `init` configs under `report/configs/<world>/`. Returns the rows
+    written."""
 
 def main(argv: Sequence[str]) -> int:
     """`merge_gate.py --work DIR --report DIR [--wrap CMD] [--step-timeout SECONDS]
@@ -727,15 +731,29 @@ minutes and anything this run caught that a phase gate missed.
 
 ## What Doesn't Change
 
-- `tools/run_all_exports.sh` and `tools/qa/run_gates.sh` are unchanged; the runner
-  calls `run_gates.sh --dataset` as it is.
-- `tools/qa/label_free.py`, `zero_rows.py`, `scd2_windows.py`, `refs_resolve.py`,
-  `trace_domain.py` and `determinism.sh` are unchanged.
-- No `src/` file changes, except a fix the Phase 3 findings rule proves necessary.
-- Curated example configs are unchanged (no new curated configs for missing pairs).
+The end state, after the control rulings recorded in the phase commits; each
+named change entered by a ruling, not by this spec's plan.
+
+- `tools/run_all_exports.sh` is unchanged. `tools/qa/run_gates.sh` and
+  `determinism.sh` changed only to take `--base-date` / `--timezone`, passed
+  verbatim to the determinism gate's export runs (an anchorless emit's source rows).
+- `tools/qa/label_free.py` gained `--readme` / `--manifest`, checked against the
+  labels file's `prose_tokens:`. `zero_rows.py`, `refs_resolve.py` and
+  `trace_domain.py` are unchanged; `label_free.py`, `profile.py` and
+  `scd2_windows.py` share one stdlib-only identifier quoter, `tools/qa/qa_sql.py`.
+- `src/` changed only by ruling: the readme_overlay `## scenario` slot (README and
+  manifest), the optional events-source `description:` (a label's README gloss,
+  exempt from the incremental fingerprint), the companion manifest's
+  `scenario_description_origin`, and `init`'s single trailing newline.
+- Curated example configs are unchanged except security-logs' (source, stream,
+  READMEs, `labels.yaml`), changed by ruling to stop the unlabeled tier leaking the
+  answer; saas-billing gained `expected-empty.yaml` entries. No new curated configs
+  for missing pairs.
 - `tests/_support/conformance_sweep.py` stays a plugin in `tests/conftest.py`.
 - `docs/sprints/` archives stay as written.
-- The dataset packs, the manifest and the datasets workflow are unchanged.
+- The datasets workflow is unchanged. The security-logs pack was rebuilt and
+  replaced, and `datasets/manifest.yaml` restamped for it; every other pack is
+  unchanged.
 
 ## Module Changes Summary
 

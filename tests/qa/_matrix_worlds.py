@@ -65,10 +65,16 @@ ITEM_RECORDS = 40
 
 def load_tool(relative: str, name: str) -> ModuleType:
     """`REPO_ROOT / relative` loaded as the module `name`, registered in
-    `sys.modules` (its dataclasses resolve their module through it)."""
+    `sys.modules` (its dataclasses resolve their module through it). The
+    tool's directory is appended to `sys.path`, as running it as a script puts
+    it first, so it imports its siblings (`tools/qa/qa_sql.py`); appended, so
+    a tool named like a stdlib module (`profile.py`) shadows nothing."""
     if name in sys.modules:
         return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / relative)
+    path = REPO_ROOT / relative
+    if str(path.parent) not in sys.path:
+        sys.path.append(str(path.parent))
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
