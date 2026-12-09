@@ -9,19 +9,25 @@ Validated constraints per preset:
 - Every joins[].fact and joins[].dim is in build_topic_set(config).
 - Every windows[] entry is a positive int.
 - consumer_offset (when present) is "earliest" or "latest".
-- No topic is named after an engine kind or a format-13 kind.
+- No topic's last dotted segment is kind vocabulary (_support.kind_vocabulary):
+  an engine kind (`engine__*`), a format-13 kind (actor, entity, resource,
+  journey_instance, tick_decision), queue, id, decision or pairing.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+from _support.kind_vocabulary import kind_vocabulary_violation
 
 from fabulexa_forge.config.loader import load_stream_config
 from fabulexa_forge.exporters.streaming.engine import build_topic_set
+
+if TYPE_CHECKING:
+    from fabulexa_forge.config.models import StreamConfig
 
 _EXAMPLES_ROOT = Path(__file__).parent.parent.parent / "docs" / "examples"
 
@@ -46,12 +52,6 @@ _EXPECTED_JOINS: dict[str, list[dict[str, str]]] = {
         {"fact": "marketplace.match", "dim": "marketplace.driver"},
     ],
 }
-
-# The kind names the base layer published before format 15; no topic is
-# named after one.
-_FORMAT_13_KINDS = frozenset(
-    {"actor", "entity", "resource", "journey_instance", "tick_decision"}
-)
 
 
 def _preset_config(name: str) -> Path:
@@ -127,21 +127,44 @@ def test_demo_consumer_offset_valid(name: str) -> None:
         )
 
 
+def topic_vocabulary_violations(config: StreamConfig) -> list[str]:
+    """Each topic whose last dotted segment is kind vocabulary, with the reason.
+
+    The segment is the whole name when the topic has no namespace.
+    """
+    violations: list[str] = []
+    for topic in build_topic_set(config):
+        reason = kind_vocabulary_violation(topic.rsplit(".", 1)[-1])
+        if reason is not None:
+            violations.append(f"topic '{topic}' {reason}")
+    return violations
+
+
 @pytest.mark.parametrize("name", _PRESET_NAMES)
 def test_no_topic_is_an_engine_kind_name(name: str) -> None:
-    """No topic is an engine-kind name or a format-13 kind name.
+    """No topic's last dotted segment is kind vocabulary.
 
-    A topic's last dotted segment (the whole name when it has no namespace)
-    must not start with `engine__` nor equal a format-13 kind. Guards the
-    `name: engine__...` an unedited `init --mode streaming` proposal writes.
-    Needs no bundle: the topic set is the stream config's declared names.
+    Refuses an `engine__` prefix, a format-13 kind, and queue, id, decision
+    and pairing (`kind_vocabulary_violation`). Guards the `name: engine__...`
+    an unedited `init --mode streaming` proposal writes. Needs no bundle: the
+    topic set is the stream config's declared names.
     """
     config = load_stream_config(_preset_config(name))
-    for topic in build_topic_set(config):
-        word = topic.rsplit(".", 1)[-1]
-        assert not word.startswith("engine__"), (
-            f"preset '{name}': topic '{topic}' is named after an engine kind"
-        )
-        assert word not in _FORMAT_13_KINDS, (
-            f"preset '{name}': topic '{topic}' is named after a format-13 kind"
-        )
+    assert topic_vocabulary_violations(config) == [], f"preset '{name}'"
+
+
+@pytest.mark.parametrize("word", ["queue", "id", "decision", "pairing"])
+def test_topic_named_for_kind_vocabulary_is_reported(tmp_path: Path, word: str) -> None:
+    """A marketplace stream renamed `marketplace.<word>` is reported by the check."""
+    document = yaml.safe_load(
+        _preset_config("ride-sharing-marketplace").read_text(encoding="utf-8")
+    )
+    document["streams"][0]["name"] = f"marketplace.{word}"
+    copy = tmp_path / "stream.yaml"
+    copy.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+    violations = topic_vocabulary_violations(load_stream_config(copy))
+
+    assert violations == [
+        f"topic 'marketplace.{word}' is the kind vocabulary word '{word}'"
+    ]

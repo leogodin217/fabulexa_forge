@@ -2,7 +2,7 @@ sprint: marketplace-and-the-pack
 parent_branch: base-format-15
 baseline_sha: 0b5af79a369a528714b8ff1466c9949cd68e1f6a
 started: 2026-12-09
-current_phase: 2
+current_phase: 3
 capabilities:
   - examples: [ride-sharing-marketplace dimensional/source/base/corrupt + expected-empty + README, nhs and security-logs base in the domain's words, security-logs README + two tier overlays]
   - recipes: [bundle-free guard over every docs/examples config (five rules, committed negatives), topic test widened]
@@ -27,7 +27,7 @@ phases:
       - kind: source
         summary: "marketplace source (riders/drivers/zones/matches, no events table), base (excludes nothing; engine__decision empty under contract name), corrupt (three families re-sized), their expected-empty sections, README.md; their runs, the corrupted-output export, README name/SQL check in the commit message; skill feedback"
   2:
-    status: pending
+    status: complete
     name: "The answer keys renamed, the guard and sprint 4's notes"
     demo: "docs/sprints/marketplace-and-the-pack/demos/phase_2_names_and_guard.py"
     gate: "uv run pytest tests/recipes tests/datasets tests/test_version_literal_hygiene.py"

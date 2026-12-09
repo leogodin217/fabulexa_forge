@@ -10,12 +10,18 @@
 # tracked property carries its LATEST history value. No row filtering, no
 # splits, no joins — the faithful landing shape.
 #
-# THIS IS THE GROUND-TRUTH DATASET. The dimensional and source exports are
-# SIEM-realistic on purpose and hide the columns that label the attack
-# (host_role = 'external', breadth, the approach_* lifecycles). Base hides
-# nothing: host carries host_role, every generator internal, and each
-# lifecycle's final state and run count. This is the instructor's answer key
-# beside the students' logs — hand it out accordingly.
+# THIS IS THE GROUND-TRUTH DATASET, the LABELED tier. The world has two
+# tiers. Students hunt in the unlabeled one: the source database
+# (source.yaml) and the live feed (stream.yaml), where no row and no event
+# names the attack (`tools/qa/label_free.py --labels labels.yaml` proves it).
+# The labeled tier is for evaluation: the warehouse (dimensional.yaml) keeps
+# the sessions and the intrusion journeys by name, and base hides nothing:
+# hosts carries host_role ('external' flags the four attackers), breadth,
+# every generator internal, and each lifecycle's final state and run count;
+# security_events carries the approach_* session types. This is the
+# instructor's answer key beside the students' logs: hand it out accordingly.
+# The export's README says so too (readme_overlay: README-evaluate.md, the
+# same overview the warehouse's README carries).
 #
 # Author decisions:
 #
@@ -23,21 +29,29 @@
 #            compact <table>_key alone (base ships no separate id column under
 #            a record_index election), and a reference whose every declared
 #            target elects record_index drops its id column in favour of the
-#            key: account.owner_key, and security_event's subject_kind +
+#            key: accounts.owner_key, and security_events' subject_kind +
 #            subject_key (the any-kind `subject` reference; every value names
-#            a host, so subject_key joins host.host_key).
-#   RENAME   the engine kind names to the domain's: engine__decision ->
-#            security_event, fw_rule -> firewall_rule. Columns lose the prop__
-#            prefix; created_sim_time -> created_at; each lifecycle's
-#            engine-written state and run columns become <lifecycle>_state /
-#            <lifecycle>_run.
+#            a host, so subject_key joins hosts.host_key). The default key
+#            names follow the kind (host_key, account_key, server_key);
+#            fw_rule's and engine__decision's take the domain's
+#            (firewall_rule_key, event_key).
+#   RENAME   every table with rows takes the source database's word for the
+#            same rows, so a teacher grading a student's query meets the
+#            table names the student used: host -> hosts, account ->
+#            accounts, server -> servers, fw_rule -> firewall_rules,
+#            engine__decision -> security_events. (Source splits the hosts by
+#            origin into managed_hosts and fleet_hosts; base keeps one hosts
+#            table, origin a column.) Columns lose the prop__ prefix;
+#            created_sim_time -> created_at; each lifecycle's engine-written
+#            state and run columns become <lifecycle>_state / <lifecycle>_run.
 #   KEEP     origin / origin_number on every table: host and account each
 #            have two origins (listed: hand-authored; generated: the
 #            bulk-provisioned fleet and its accounts), and origin_number is
 #            the fleet's provisioning ordinal. Decisions carry origin 'engine'.
 #   EXCLUDE  nothing. engine__pairing ships empty (the world declares no match;
-#            0 rows) under its contract name: it has no domain meaning to name,
-#            and expected-empty.yaml allowlists it. Its any-kind requester /
+#            0 rows) under its contract name: it has no rows to name, the name
+#            says exactly which engine surface this world never uses, and
+#            expected-empty.yaml allowlists it. Its any-kind requester /
 #            counterpart references declare no targets, so their id columns
 #            ship verbatim and their keys are typed NULL.
 #   RENDER   nothing. No prop__ column holds a date string or a raw sim
@@ -53,6 +67,8 @@
 
 mode: base
 
+readme_overlay: README-evaluate.md
+
 keys:
   account: record_index
   engine__decision: record_index
@@ -64,7 +80,7 @@ keys:
 base:
   rename:
     - table: records__host
-      name: host
+      name: hosts
       description: >-
         One connection-originating machine: an internal workstation, kiosk,
         or service box, or one of the four external approach hosts.
@@ -109,7 +125,7 @@ base:
       descriptions:
         record_index: >-
           Compact integer key for this host; join target of
-          account.owner_key and security_event.subject_key.
+          accounts.owner_key and security_events.subject_key.
         created_sim_time: Time the row was created.
         origin: >-
           How the host entered the inventory: listed (hand-authored) or
@@ -119,10 +135,10 @@ base:
           listed host.
         prop__host_role: >-
           The host's role; 'external' marks the four intrusion hosts. Ground
-          truth the other exports deliberately hide.
+          truth the unlabeled exports (source and stream) hide.
 
     - table: records__account
-      name: account
+      name: accounts
       description: One credential principal owned by one host.
       columns:
         created_sim_time: created_at
@@ -137,13 +153,13 @@ base:
         created_sim_time: Time the row was created.
         ref_index__owner: >-
           Compact integer key of the host this account belongs to; join to
-          host.host_key.
+          hosts.host_key.
         prop__owner_host: >-
           Hostname of the owning host, kept as a readable label; join on
           owner_key.
 
     - table: records__server
-      name: server
+      name: servers
       description: >-
         One destination in the service estate a host can connect to.
       columns:
@@ -158,7 +174,7 @@ base:
         created_sim_time: Time the row was created.
 
     - table: records__fw_rule
-      name: firewall_rule
+      name: firewall_rules
       description: >-
         One entry in the authored firewall ruleset, matching a route to a
         disposition.
@@ -175,7 +191,7 @@ base:
         created_sim_time: Time the row was created.
 
     - table: records__engine__decision
-      name: security_event
+      name: security_events
       description: >-
         One event the collector logged: a connection attempt, firewall
         evaluation, authentication attempt or rejection, or session opening.
@@ -194,10 +210,11 @@ base:
           The kind of record that originated the event; always 'host'.
         ref_index__subject: >-
           Compact integer key of the host that originated the event; join to
-          host.host_key.
+          hosts.host_key.
         prop__lifecycle: >-
           The session type the event belongs to; approach_* marks the
-          intrusion sequences. Ground truth the source export hides.
+          intrusion sequences. Ground truth the unlabeled exports (source and
+          stream) hide.
         prop__run: >-
           The host's run count of that session type; with subject_key and
           session_type it identifies one session.

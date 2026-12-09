@@ -47,10 +47,11 @@
 # Author decisions
 # ----------------
 #   EXCLUDE  nothing, so every kind ships, the engine kinds included.
-#            engine__queue (6 rows) ships because consultants.queue_key points
-#            at it: excluding it would leave that key joining nothing, and the
-#            answer key is where the queues the extract leaves out (see
-#            source.yaml, "The consultant queue") can be read.
+#            engine__queue (6 rows) ships as specialty_queues because
+#            consultants.queue_key points at it: excluding it would leave that
+#            key joining nothing, and the answer key is where the queues the
+#            extract leaves out (see source.yaml, "The consultant queue") can
+#            be read.
 #            engine__pairing and engine__waiter ship empty: that they are
 #            empty is a fact of this world (nothing is
 #            matched; no patient ever waited), and expected-empty.yaml
@@ -68,28 +69,36 @@
 #            every reference ships its <p>_key beside the id: one join surface
 #            in integers, one in readable ids. A reference whose every target
 #            elects record_index drops its id column for the key
-#            (engine__booking's book, consultants' queue).
-#   RENAME   the ten types take source.yaml's table words (patients,
-#            consultants, wards, theatres, diagnostic_tests, procedures,
-#            medications, outpatient_clinics, cancer_clinics, operating_lists).
-#            The engine kinds keep their contract names: base is kind-shaped,
-#            and engine__decision / engine__booking read as clinical_events /
-#            appointments in the extract, not here. Columns lose the prop__
-#            prefix and take source.yaml's column words where it renames one
-#            (consultant_code, case_capacity, active_cases, the diary settings,
+#            (appointments' book, consultants' queue).
+#   RENAME   every table with rows takes the domain's word, so a teacher
+#            grading a student's query meets the table and key words the
+#            student used. The ten types take source.yaml's table words
+#            (patients, consultants, wards, theatres, diagnostic_tests,
+#            procedures, medications, outpatient_clinics, cancer_clinics,
+#            operating_lists); engine__decision and engine__booking take the
+#            extract's words for the same rows, clinical_events and
+#            appointments; engine__queue, which the extract does not ship, is
+#            specialty_queues (one per consultant specialty).
+#            engine__pairing and engine__waiter have no rows to name and keep
+#            their contract names: each says exactly which engine surface
+#            this world never uses. Columns lose the prop__ prefix and take
+#            source.yaml's column words where it renames one (consultant_code,
+#            case_capacity, active_cases, the diary settings, occurred_at,
 #            pathway, episode_number, event_type, appointment_at, book_type);
-#            created_sim_time -> created_at; each table's identity takes a
-#            domain name (patient_id / patient_key, decision_key, booking_key,
-#            queue_key, ...), and a reference to a patient is patient_id /
-#            patient_key wherever it appears.
+#            created_sim_time is otherwise created_at; each table's identity
+#            takes a domain name (patient_id / patient_key, event_key, the key
+#            clinical_event_resources.event_id names in the extract;
+#            appointment_key; queue_key, which consultants.queue_key joins;
+#            ...), and a reference to a patient is patient_id / patient_key
+#            wherever it appears.
 #   KEEP     the patient's pathway dice that source and the warehouse ignore
 #            (admission_disposition, diagnostic_required,
 #            outpatient_diagnostic_required, diagnostic_test_type,
 #            suspicious_finding, surgical_indicated, procedure_code) and
 #            fft_invited: they say which pathways the simulation rolled for
 #            each patient at arrival. Also kept: subject_kind (patient on every
-#            row), engine__decision.context, and origin / origin_number.
-#   RENDER   engine__booking's requested_at and appointment_at and the three
+#            row), clinical_events.context, and origin / origin_number.
+#   RENDER   appointments' requested_at and appointment_at and the three
 #            diaries' next_opening_at are sim instants stored as BIGINT
 #            nanoseconds: elected `instant: timestamp`, as source.yaml does.
 #            engine__waiter's requested_at and deadline stay raw BIGINT: the
@@ -99,7 +108,7 @@
 #
 # Columns dropped, but not by us: a `temporal_class: slice_only` column is
 # always omitted with a notice: the patient's nine entered__<pathway> instants
-# and engine__booking.attended_at. Watch the export's `notice:` lines.
+# and the appointment's attended_at. Watch the export's `notice:` lines.
 #
 # Timestamps: no `rebase:` block. The anchor is the sidecar runtime
 # (2023-01-01T00:00:00 UTC); the tape runs 1,095 days to 2025-12-31T00:00.
@@ -252,7 +261,7 @@ base:
         prop__capacity__allocated: How many patients this consultant carries at the tape's end.
         ref_index__capacity__queue: >-
           The specialty queue a patient waits in when every consultant of
-          this specialty is busy; join to engine__queue.queue_key.
+          this specialty is busy; join to specialty_queues.queue_key.
 
     - table: records__ward
       name: wards
@@ -348,15 +357,16 @@ base:
       columns: *diary_columns
       descriptions: *diary_descriptions
 
-    # ---- the engine kinds (contract names) -----------------------------------
+    # ---- the clinical event log -----------------------------------------------
     - table: records__engine__decision
+      name: clinical_events
       description: >-
         One immutable row per clinical event a care pathway recorded
         (arrival, triage, admission, a test ordered, an operation, a
-        referral); source.yaml ships it as clinical_events.
+        referral): the extract's clinical_events, row for row.
       columns:
-        record_index: decision_key
-        created_sim_time: created_at
+        record_index: event_key
+        created_sim_time: occurred_at
         prop__subject: patient_id
         ref_kind__subject: subject_kind
         ref_index__subject: patient_key
@@ -380,12 +390,14 @@ base:
           Raw JSON detail, {"stage": ...} on every row: the pathway state the
           event was recorded in.
 
+    # ---- appointments ---------------------------------------------------------
     - table: records__engine__booking
+      name: appointments
       description: >-
         One appointment booked in a clinic or operating-list diary, and how it
-        resolved; source.yaml ships it as appointments.
+        resolved: the extract's appointments, row for row.
       columns:
-        record_index: booking_key
+        record_index: appointment_key
         created_sim_time: created_at
         prop__subject: patient_id
         ref_kind__subject: subject_kind
@@ -417,7 +429,9 @@ base:
           tape's last day.
         prop__status: confirmed, attended or no_show.
 
+    # ---- the specialty queues -----------------------------------------------
     - table: records__engine__queue
+      name: specialty_queues
       description: >-
         One consultant specialty's priority queue: where a patient would wait
         when every consultant of the specialty is busy.
@@ -435,6 +449,7 @@ base:
         prop__on_full: What a request does when no consultant is free; queue on every row.
         prop__shared__main_specialty: The specialty whose consultants share this queue.
 
+    # ---- the empty engine kinds (contract names) ------------------------------
     - table: records__engine__pairing
       columns:
         record_index: pairing_key

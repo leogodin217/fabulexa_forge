@@ -212,9 +212,9 @@ choosing it, and say in the header where a student sees the defect:
   row no longer matches its history), `contract-only` (R2) where the loss brings
   two equal values together. Read `counts.by_impact` and say the mix in the
   header; do not promise one impact per operation.
-- `null_cells` on a tracked column changes the records row, not its history: a source
-  state table shows the gap, while base carries the column's latest history value and
-  shows none. A column no export config projects shows the defect nowhere but the
+- `null_cells` on a history-tracked column changes the records row, not its history: a
+  source state table shows the gap, while base carries the column's latest history value
+  and shows none. A column no export config projects shows the defect nowhere but the
   corrupted bundle itself.
 - A `duplicate_rows` copy on a records table is a second record under one id. A source
   state table shows two rows; a dimensional fact over that kind can show more (each

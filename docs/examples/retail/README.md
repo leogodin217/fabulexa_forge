@@ -135,7 +135,7 @@ shoppers have no phone against 2.1% of the rest; 228 street addresses are
 blank, uniformly. The shop database shows both in `customers.phone` and
 `customers.street_address`; group the gaps by `customers.price_segment`. The
 answer key exported from the corrupted copy shows neither: base carries each
-tracked column's latest history value, and the phone and address were
+history-tracked column's latest history value, and the phone and address were
 recorded there when the customer arrived.
 
 Double-fired actions: 245 actions are written twice. Count rows per action id:

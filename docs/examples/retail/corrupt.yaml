@@ -28,7 +28,7 @@
 #     against 118 of 5,733 mainstream and 37 of 1,767 premium (2.1% each).
 #     228 (2%) lose their street address, uniformly. The source extract's
 #     customers.phone and customers.street_address show the gaps; the
-#     warehouse carries neither column, and base carries each tracked
+#     warehouse carries neither column, and base carries each history-tracked
 #     column's latest history value, which still holds the phone and address
 #     recorded at arrival. The lesson: count the missing phones by
 #     price_segment, and the gap is not random.

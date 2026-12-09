@@ -11,6 +11,15 @@ per-host reach, deny rates and failed authentication.
 One emit (`run.duckdb` + `base.json`, with `ATLAS.md` beside them; `<emit>`
 below), five configs, two lessons.
 
+## Getting the emit and the configs
+
+You need no simulator. `fabulexa-forge datasets get security-logs` downloads
+the published pack into `./security-logs/` and prints commands ready to run:
+the emit is the pack's `bundle/` directory (your `<emit>` below), and beside
+it are `source.yaml`, `stream.yaml`, `dimensional.yaml` and `base.yaml` with
+the two README overlays they name. `corrupt.yaml`, `labels.yaml` and this
+README stay in the repository.
+
 ## Lesson 1: hunt (unlabeled: source and stream)
 
 Hand students the **source database** and the **live feed**. No row and no
@@ -47,11 +56,21 @@ for unsupervised hunting.
 | `source.yaml` | unlabeled | The SIEM's backing store: `managed_hosts` / `fleet_hosts` (hosts split by origin), `accounts`, `servers`, `firewall_rules`, `security_events` (438,499 immutable rows: when, which host, which event type), `event_entities` (which server, account or rule each event involved) and `versions` (the endpoint agent's session audit) |
 | `stream.yaml` | unlabeled | The live feed: `security_events` (one create per event: event id, source host, event type) and `server_inventory` (51 CDC events: seed, two port moves of the mail tier, three decommissioned metrics servers) |
 | `dimensional.yaml` | labeled | Star schema: `fact_security_event` over `dim_host` / `dim_fleet_host` / `dim_account` / `dim_server` (SCD-2) / `dim_firewall_rule` / `dim_date`, plus one journey fact per lifecycle (`fact_host_<lifecycle>`) |
-| `base.yaml` | labeled | One flat table per kind, every tracked property at its latest value: the answer key |
+| `base.yaml` | labeled | The answer key: one flat table per kind, every tracked property at its latest value, under the source database's words: `hosts` (one table, `origin` a column), `accounts`, `servers`, `firewall_rules`, `security_events`, and `engine__pairing` (empty, under its contract name: the world declares no match) |
 | `corrupt.yaml` | (either) | A corrupted copy of the emit for a data-quality hunt; its `defects.json` is that hunt's answer key |
 
 Each config's header records what it keeps, what it drops and why, with
 counts from the emit.
+
+## The tiers travel with the exports
+
+Each export's companion `README.md` opens with an overlay that says which
+tier it is, so the lesson reaches whoever opens the export, pack users
+included. `source.yaml` names `README-hunt.md`: the student handout, saying
+this is the unlabeled tier and asking the questions below, with no label in
+it. `dimensional.yaml` and `base.yaml` both name `README-evaluate.md`: this is
+the labeled tier, it gives the answer away, and it is for scoring a hunt or
+labeling a training set, never for hunting in.
 
 ## Running them
 

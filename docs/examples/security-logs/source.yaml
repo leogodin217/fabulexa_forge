@@ -8,7 +8,9 @@
 # The UNLABELED tier. This is the database students hunt in: no row names the
 # attack, and `tools/qa/label_free.py --labels labels.yaml` proves it on the
 # written dataset (exit 0). The labeled warehouse (dimensional.yaml) and the
-# answer key (base.yaml) are for evaluation.
+# answer key (base.yaml) are for evaluation. The export's README opens with
+# README-hunt.md (readme_overlay): the student handout, which says what this
+# tier is and asks the no-spoiler questions.
 #
 # Source mode declares its own output shape (docs/architecture/source.md):
 # each `tables[]` entry is a state table (current state, one row per record)
@@ -95,6 +97,8 @@
 # (2026-01-05T08:00:00 UTC); the tape runs 90 days to 2026-04-05.
 
 mode: source
+
+readme_overlay: README-hunt.md
 
 keys:
   account: record_index

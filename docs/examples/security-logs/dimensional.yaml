@@ -14,7 +14,9 @@
 # exercises and evaluation: label a detector's training set, score a hunt,
 # explain a finding. It is not a student product for unsupervised hunting;
 # students hunt in the unlabeled tier (source.yaml, stream.yaml), where
-# `tools/qa/label_free.py` checks that no row names the attack.
+# `tools/qa/label_free.py` checks that no row names the attack. The export's
+# README opens with README-evaluate.md (readme_overlay), the warning the
+# answer key's README carries too.
 #
 # A 90-day SIEM corpus: 121 hosts (117 internal, 4 external) run session
 # lifecycles against 42 servers behind a 9-rule firewall. The star is ONE
@@ -82,6 +84,8 @@ mode: dimensional
 date_dimension:
   from: "2026-01-01"
   to: "2026-04-30"
+
+readme_overlay: README-evaluate.md
 
 keys:
   host: record_index
