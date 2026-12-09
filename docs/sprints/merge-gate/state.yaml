@@ -1,0 +1,53 @@
+sprint: merge-gate
+parent_branch: base-format-15
+baseline_sha: d3cb49954cf750cedd4b6e18113ecf0a89750cde
+started: 2026-12-09
+current_phase: 1
+capabilities:
+  - test-infrastructure: [port ledger deleted (plugin, YAML, its test, conftest entry, living docs)]
+  - qa-tooling: [merge-gate matrix runner, data-only profiler, every-operation corrupt generator, self-tests with killed mutants]
+  - evidence: [section 6 real run committed under docs/qa/merge-gate, domain reading, section 1 reconciliation]
+gates:
+  # Pre-commit is run by the implementer and reviewer on the files they touch.
+  # Area suites per phase, shuffled (never -p no:randomly); each phase's own gate is
+  # under phases.<N>.gate. Phase 1 changes a shared surface (conftest, tests/_support)
+  # and gates on the full `~/.claude/handoffs/control2/gate make check`; the sprint end
+  # runs it once more as the acceptance gate (RULES v2). Real-emit runs are in the spec.
+  tests:
+    - "uv run pytest tests/qa tests/test_version_literal_hygiene.py"
+phases:
+  1:
+    status: pending
+    name: "The port ledger deleted"
+    demo: "docs/sprints/merge-gate/demos/phase_1_ledger_gone.py"
+    gate: "~/.claude/handoffs/control2/gate make check"
+  2:
+    status: pending
+    name: "The matrix runner, the profiler and the every-operation generator"
+    demo: "docs/sprints/merge-gate/demos/phase_2_matrix_selftest.py"
+    gate: "uv run pytest tests/qa tests/test_version_literal_hygiene.py"
+    steps:
+      - kind: source
+        summary: "tools/qa/profile.py, tools/every_operation.py, tools/merge_gate.py per the contracts; the phase demo on the bed world"
+      - kind: author
+        summary: "tests/qa/test_profile.py, test_every_operation.py, test_merge_gate.py per the spec's cases; the three mutants killed and restored (cmp), recorded for the commit message"
+        files:
+          - "tests/qa/test_profile.py"
+          - "tests/qa/test_every_operation.py"
+          - "tests/qa/test_merge_gate.py"
+  3:
+    status: pending
+    name: "The real run, and the domain reading"
+    demo: "docs/sprints/merge-gate/demos/phase_3_matrix_committed.py"
+    gate: "uv run pytest tests/qa tests/recipes/test_example_configs.py tests/test_version_literal_hygiene.py"
+    note: "The real run is one background command (about 1.5 h) with --wrap the exclusive gate; write the status file with its expected end before it starts. Findings rule in the spec."
+    steps:
+      - kind: source
+        summary: "labels.yaml unlabeled list; the real run on the seven worlds at 5f64ab82 into docs/qa/merge-gate; findings rule; the phase demo"
+      - kind: source
+        summary: "docs/qa/merge-gate/domain-reading.md: every profile read against the world's ATLAS.md, config header and expected-empty.yaml (Decision 5)"
+  4:
+    status: pending
+    name: "Section 1 reconciled"
+    demo: "docs/sprints/merge-gate/demos/phase_4_reconciled.py"
+    gate: "uv run pytest tests/test_version_literal_hygiene.py"
