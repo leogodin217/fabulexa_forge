@@ -592,6 +592,14 @@ by the shape of a name.
   record a first interval whose `value` is NULL: say both in the column's
   `description`.
 
+  A tracked column at a low ratio, where most records never change it (a
+  lifetime order count most customers leave at zero), is a judgement, not a
+  rule. A Type-2 dim versions the few that change and makes every join to the
+  dim point-in-time. When another fact already records each change (the
+  purchase actions that increment the count), keep the dim Type-1 and ship the
+  column as its value at the horizon, saying so in its `description` and the
+  header: the timeline is that fact.
+
 - **An fk targets a dimension, and a keyed population reaches other tables only
   through one.** An `fk`'s `to:` names a declared `role: dim` table of this config
   (`dim_patient`), never a fact and never a kind; an fk into a fact fails the export
@@ -614,7 +622,14 @@ by the shape of a name.
   join instant, and keep `join_index` as a column (it is the queue's join order, so
   a FIFO check compares it with the leave order); the header says why. The pattern is `examples/recipes/fact-from-membership/config.yaml`; a fact's
   FK through a role binding is `examples/recipes/fact-fk-via-membership/config.yaml`
-  with `where: {elem__role_name: <role>}` on the `fk`:
+  with `where: {elem__role_name: <role>}` on the `fk`. A `where` value may be a
+  list: when several single-pick roles name the same target kind and each owner
+  binds at most one of them (a view's viewed product, a cart add's carted
+  product), one fk narrowed to the list is one column that fans nothing out.
+  Check the fan-out first: count each owner's bindings over the listed roles
+  (`group by record_id having count(*) > 1` must return nothing). A role that
+  binds several members per owner (a comparison's two products) is the grain
+  of its own membership fact, never an fk:
 
   ```yaml
   mode: dimensional
@@ -827,7 +842,8 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
 - `name` is author-verbatim and it is the naming surface: nothing defaults it, so
   `name: engine__queue` is a choice, and the wrong one.
 - `columns` and `ignore` say two different things, and a table takes at most one.
-  `columns: [...]` is the whole projection, in your order: use it for a narrow table.
+  `columns: [...]` is the whole projection, in the records table's column order
+  whatever order you list (the identity first): use it for a narrow table.
   `ignore: [...]` drops a few named source columns from the default projection, order
   kept: use it when most columns ship. Both take source column names
   (`prop__<p>`, `created_sim_time`, `deactivated_at`), and every name is checked
@@ -860,6 +876,20 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   `rename` reaches properties only: the update that ends a record carries
   `active` and `deactivated_at` under those names, whatever the table renames
   `deactivated_at` to (a source `rename` of it is refused). Say so in the header.
+- A `versions` row's `item_type` is the type's name, not the table's: when the
+  table's noun is not the type's word (`infrastructure` shipped as
+  `storefront_hosts`), set the source's `item_type:` to the table's singular noun
+  (`storefront_host`). Ignoring a tracked property in a source (`ignore:
+  [state__<L>, run__<L>]`) suppresses its update rows, so the log audits only
+  what the table ships.
+- A type's `roles__bound` is not automatically an app-database collection (a
+  cart, a party list). Before shipping it as a junction, check what releases a
+  binding: query each closed binding's `left_sim_time` against the subject's own
+  actions. A binding released by the subject's next action or next lifecycle run
+  is the lifecycle's working set, and its open rows at the horizon are the last
+  run's, not current contents. When the decisions' `bindings` already record
+  each binding at its action, that junction carries the domain fact; the
+  `roles__bound` one repeats it with an engine release time. Record the call.
 
   ```yaml
   mode: source
@@ -914,6 +944,10 @@ relabels a table (`table: records__<kind>`) or its columns, never splits:
   table names only. Inside its `with open_emit(...)` block, `emit.query(f"DESCRIBE
   ({spec.sql})", [])` per spec returns each table's output names and types without
   reading the data: check renames, elected id columns and render types there.
+- **`render` is a list of `{table, render}` entries** keyed like `rename`
+  (`- table: records__customer` then `render: {prop__birth_date: {date_parse:
+  "%Y-%m-%d"}}`), not a map of tables. Render what the extract renders, so a
+  column reads the same type in both.
 - **Elect the same `keys` as the mode the answer key sits beside** (the source
   extract's or warehouse's), so its ids read and join the same
   (`patients.patient_id` = source's `patients.id`). A reference whose every target

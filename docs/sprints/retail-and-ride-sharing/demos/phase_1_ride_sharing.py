@@ -77,7 +77,8 @@ if TYPE_CHECKING:
 REPO = Path(__file__).resolve().parents[4]
 RIDE_SHARING = REPO / "docs" / "examples" / "ride-sharing"
 
-#: The base layer's kind vocabulary: no table or topic is named after one.
+#: The base layer's kind vocabulary, with the bare nouns of the engine kinds
+#: (export-config skill, Naming): no table or topic is named after one.
 KIND_VOCABULARY = (
     "actor",
     "entity",
@@ -85,6 +86,8 @@ KIND_VOCABULARY = (
     "journey_instance",
     "tick_decision",
     "queue",
+    "decision",
+    "pairing",
     "id",
 )
 
