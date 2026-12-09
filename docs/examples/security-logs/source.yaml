@@ -11,7 +11,10 @@
 # it on the written dataset (exit 0). The labeled warehouse (dimensional.yaml) and the
 # answer key (base.yaml) are for evaluation. The export's README opens with
 # README-hunt.md (readme_overlay): the student handout, which says what this
-# tier is and asks the no-spoiler questions.
+# tier is and asks the no-spoiler questions. Its `## scenario` slot replaces
+# the emit's scenario description (which names the four attacking hosts and
+# their approach) in the README and the manifest; `label_free.py --readme
+# --manifest` checks both against labels.yaml's `prose_tokens`.
 #
 # Source mode declares its own output shape (docs/architecture/source.md):
 # each `tables[]` entry is a state table (current state, one row per record)
@@ -248,6 +251,9 @@ source:
           inventory table entity_type names.
 
   # --- the inventory's change audit ---
+  # The host sources re-voice their item_type glosses: the emit's host
+  # description counts the external hosts and names their approach, which
+  # the handout must not say.
   events:
     name: versions
     sources:
@@ -255,8 +261,15 @@ source:
         where: {origin: listed}
         item_type: managed_host
         only: &host_audit_only [name, ip_address, zone, subnet]
+        description: >-
+          A hand-managed machine of the inventory (a named workstation, a DMZ
+          service box, or a host in the external zone), as provisioning
+          recorded it: hostname, address, zone and subnet.
       - kind: host
         where: {origin: generated}
         item_type: fleet_host
         only: *host_audit_only
+        description: >-
+          A workstation of the bulk-provisioned fleet, as provisioning
+          recorded it: hostname, address, zone and subnet.
       - kind: server

@@ -18,8 +18,10 @@ setting. A step still running at `--step-timeout` seconds has its whole
 process group killed inside the wrap, so the gate slot is released; its exit
 cell is `timeout` and its row is not clean. Exports are gated by `tools/qa/run_gates.sh`
 and profiled by `tools/qa/profile.py`; streams are profiled; a row its world's
-`labels.yaml` names under `unlabeled:` is label-checked. The scd2 and refs
-gates check only what a dimensional config declares (`scd: type2` tables,
+`labels.yaml` names under `unlabeled:` is label-checked: its data cells, and,
+on an export row when the world declares `prose_tokens:`, the companion README
+and manifest the export wrote beside its dataset (one cell covers both). The
+scd2 and refs gates check only what a dimensional config declares (`scd: type2` tables,
 `fk:` columns), so on every other export row a passing cell reads
 `PASS(none-declared)`: it passed with nothing to check. On `corrupted-source`
 the scd2 and refs cells are recorded `info:<cell>`, not counted: a declared
@@ -68,6 +70,7 @@ from typing import TYPE_CHECKING, Final
 
 import yaml
 
+from fabulexa_forge.exporters.companion.artifacts import companion_artifact_paths
 from fabulexa_forge.reader import open_emit
 
 if TYPE_CHECKING:
@@ -479,6 +482,27 @@ def unlabeled_rows(labels: Path) -> list[str]:
     return [str(name) for name in doc.get("unlabeled", [])]
 
 
+def declares_prose_tokens(labels: Path) -> bool:
+    """Whether a world's `labels.yaml` declares `prose_tokens:`, the phrases
+    `label_free.py` reads a README and manifest for."""
+    doc = yaml.safe_load(labels.read_text(encoding="utf-8"))
+    return "prose_tokens" in doc
+
+
+def companion_args(row: MatrixRow, work: Path) -> list[str]:
+    """`--readme` and `--manifest` for an export row whose run wrote both
+    companions beside its dataset (named by the companion writer); none for a
+    stream row, or when either file is missing."""
+    if row.row not in EXPORT_ROWS:
+        return []
+    assert row.config is not None
+    mode = str(yaml.safe_load(row.config.read_text(encoding="utf-8"))["mode"])
+    readme, manifest = companion_artifact_paths(row_output(work, row), mode, "duckdb")
+    if not (readme.is_file() and manifest.is_file()):
+        return []
+    return ["--readme", str(readme), "--manifest", str(manifest)]
+
+
 def count_notices(log: Path) -> int:
     """The `notice:` lines a run printed."""
     return sum(
@@ -603,16 +627,21 @@ def _profile(
 def _label_check(
     row: MatrixRow, work: Path, wrap: Sequence[str], timeout_s: float
 ) -> str:
-    """label_free.py on a declared-unlabeled row's output: its cell."""
+    """label_free.py on a declared-unlabeled row's output: its cell. With
+    `prose_tokens:` declared, an export row's companion README and manifest
+    are read too (label_free.py refuses the companion flags without them)."""
     target = "--dataset" if row.row in EXPORT_ROWS else "--stream-dir"
+    labels = world_link(work, row.world) / "labels.yaml"
+    prose = companion_args(row, work) if declares_prose_tokens(labels) else []
     exit_code, _, _, _ = measure(
         [
             sys.executable,
             str(QA_TOOLS / "label_free.py"),
             "--labels",
-            str(world_link(work, row.world) / "labels.yaml"),
+            str(labels),
             target,
             str(row_output(work, row)),
+            *prose,
         ],
         wrap,
         logs_dir(work, row.world) / f"{row.row}-label.log",
@@ -711,8 +740,9 @@ def run_row(
       `corrupt-every-op` also the injected coverage (`every_op_coverage`);
     - `validate`: the exit only.
     A row named in the world's `labels.yaml` `unlabeled:` list also runs
-    `label_free.py` on its output. A row whose run fails or expires skips its
-    checks (cells `skipped`)."""
+    `label_free.py` on its output (with `prose_tokens:` declared, an export
+    row's companion README and manifest too). A row whose run fails or expires
+    skips its checks (cells `skipped`)."""
     command, bundle = run_command(row, work)
     log = logs_dir(work, row.world) / f"{row.row}.log"
     exit_code, peak, seconds, thp = measure(command, wrap, log, step_timeout_s)
@@ -830,18 +860,31 @@ def _cells(result: RowResult, report: Path) -> dict[str, str]:
     }
 
 
-def render_matrix(rows: Sequence[Mapping[str, str]]) -> str:
-    """`matrix.md` from `matrix.tsv`'s rows: the table, then the not-clean rows
-    with their causes."""
+def render_matrix(rows: Sequence[Mapping[str, str]], step_timeout_s: float) -> str:
+    """`matrix.md` from `matrix.tsv`'s rows: the preamble, the table, then the
+    not-clean rows with their causes.
+
+    The preamble states `step_timeout_s`, the bound of the invocation writing
+    the page. On an `--only` merge that is the re-run's bound: `matrix.tsv`
+    records no per-row bound, so the page names the one it knows and says
+    whose it is."""
     lines = [
         "# Merge-gate matrix",
         "",
-        f"Peak bound {PEAK_BOUND_GIB} GiB. An anchorless emit's source and stream"
+        f"Peak bound {PEAK_BOUND_GIB} GiB. Every measured step runs under"
+        f" `--step-timeout {step_timeout_s:g}` (seconds; the bound of the"
+        f" invocation that wrote this page, default {STEP_TIMEOUT_S:g}): a step"
+        f" that exceeds it is killed, its exit cell reads `{TIMED_OUT}`, and its"
+        " row is not clean. An anchorless emit's source and stream"
         f" rows run with `{' '.join(ANCHOR_ARGS)}`. On `corrupted-source` the scd2 and"
         " refs cells are `info:` (recorded, not counted). The scd2 and refs"
         " gates check only what a dimensional config declares (`scd: type2`"
         " tables, `fk:` columns), so on source and base rows they pass with"
-        f" nothing to check: `{NOTHING_DECLARED}`.",
+        f" nothing to check: `{NOTHING_DECLARED}`. The label cell, on a row"
+        " its world's `labels.yaml` declares unlabeled, is `label_free.py` on"
+        " the row's data cells (dataset or stream events) and, on an export row"
+        " when the world declares `prose_tokens:`, on the companion README and"
+        " manifest the export wrote beside its dataset.",
         "",
         "| " + " | ".join(MATRIX_COLUMNS) + " |",
         "|" + "---|" * len(MATRIX_COLUMNS),
@@ -881,11 +924,15 @@ def _matrix_order(row: Mapping[str, str]) -> tuple[str, int]:
 
 
 def write_report(
-    results: Sequence[RowResult], report: Path, kept: Sequence[Mapping[str, str]]
+    results: Sequence[RowResult],
+    report: Path,
+    kept: Sequence[Mapping[str, str]],
+    step_timeout_s: float,
 ) -> list[dict[str, str]]:
     """`report/matrix.tsv`: `kept` (an earlier report's rows) with each re-run
     row replaced by its result (keyed by world and row), in matrix order;
-    `report/matrix.md` rendered from those rows: the table (world, row, config
+    `report/matrix.md` rendered from those rows: a preamble stating the run's
+    step bound `step_timeout_s`, the table (world, row, config
     kind, config, exit, peak GiB, gates peak GiB, seconds, gates seconds, THP,
     gates, label, profile, args, notes, clean), then the not-clean rows with
     causes; profiles under `report/profiles/`, generated and `init` configs
@@ -895,7 +942,7 @@ def write_report(
         merged[result.row.world, result.row.row] = _cells(result, report)
     rows = sorted(merged.values(), key=_matrix_order)
     report.mkdir(parents=True, exist_ok=True)
-    (report / "matrix.md").write_text(render_matrix(rows), "utf-8")
+    (report / "matrix.md").write_text(render_matrix(rows, step_timeout_s), "utf-8")
     with (report / "matrix.tsv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(_tsv_header())
@@ -993,7 +1040,7 @@ def main(argv: Sequence[str]) -> int:
         args.only,
         args.step_timeout,
     )
-    rows = write_report(results, report, kept)
+    rows = write_report(results, report, kept, args.step_timeout)
     print((report / "matrix.md").read_text(encoding="utf-8"))
     return sum(1 for row in rows if row["clean"] != "yes")
 

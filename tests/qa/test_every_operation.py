@@ -11,6 +11,7 @@ says why. Doses are checked against the sidecar's census rows.
 from __future__ import annotations
 
 import json
+import shutil
 from typing import TYPE_CHECKING
 
 import pytest
@@ -22,6 +23,7 @@ from fabulexa_forge.config.loader import load_corrupt_config
 from fabulexa_forge.config.models import CorruptConfig
 from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.reader import open_emit
+from fabulexa_forge.reader.emit import compute_sidecar_sha256
 from qa._matrix_worlds import load_tool, write_item_emit, write_world
 
 if TYPE_CHECKING:
@@ -229,3 +231,23 @@ def test_no_landing_target_keeps_the_first_and_says_so(
         "#   distort_intervals: membership__team__capacity__holders"
         " -- no target where it can land; first eligible kept\n"
     ) in header
+
+
+def test_config_names_the_emit_by_content_not_location(
+    bed: Path, tmp_path: Path
+) -> None:
+    """The same bundle in two directories gives byte-identical configs whose
+    header names the emit by its sidecar's digest, never by a path."""
+    first = tmp_path / "first" / "bundle"
+    second = tmp_path / "elsewhere" / "deeper" / "bundle"
+    shutil.copytree(bed, first)
+    shutil.copytree(bed, second)
+    with open_emit(bed) as emit:
+        digest = compute_sidecar_sha256(emit)
+
+    one = _write_config(first, tmp_path / "one.yaml").read_bytes()
+    two = _write_config(second, tmp_path / "two.yaml").read_bytes()
+
+    assert one == two
+    assert f"# emit: base.json sha256 {digest}\n".encode() in one
+    assert str(tmp_path).encode() not in one

@@ -94,7 +94,13 @@ def test_write_query_specs_duckdb_arm_forwards_provenance_verbatim(
             source_table="records__entity", source_column="record_id"
         )
     }
-    kind_values = {"item_type": (KindValueEntry(label="Entity", source_kind="entity"),)}
+    kind_values = {
+        "item_type": (
+            KindValueEntry(
+                label="Entity", source_kind="entity", author_description=None
+            ),
+        )
+    }
     author_descriptions = {"id": "The entity's stable identifier."}
     spec = QuerySpec(
         table_name="dim_entity",
@@ -129,7 +135,13 @@ def test_write_query_specs_csv_arm_forwards_provenance_verbatim(
             source_table="records__entity", source_column="record_id"
         )
     }
-    kind_values = {"item_type": (KindValueEntry(label="Entity", source_kind="entity"),)}
+    kind_values = {
+        "item_type": (
+            KindValueEntry(
+                label="Entity", source_kind="entity", author_description=None
+            ),
+        )
+    }
     author_descriptions = {"id": "The entity's stable identifier."}
     spec = QuerySpec(
         table_name="dim_entity",

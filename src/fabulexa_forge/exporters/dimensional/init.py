@@ -758,4 +758,5 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
         )
     for kind in sorted(sidecar.engine_kinds()):
         lines += _engine_kind_section(sidecar, kind, graph, notice_sink)
-    return "\n".join(lines) + "\n"
+    # Each section closes with a blank separator line; the file ends on one newline.
+    return "\n".join(lines).rstrip("\n") + "\n"

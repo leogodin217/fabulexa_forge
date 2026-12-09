@@ -390,6 +390,22 @@ def test_event_source_decl_item_type_empty_rejected() -> None:
         SourceEventSourceDecl(kind="trip", item_type="")
 
 
+def test_event_source_decl_description_parses() -> None:
+    """`description` (the gloss of the source's item-type label) parses
+    verbatim; absent, it is None."""
+    decl = SourceEventSourceDecl(kind="trip", description="One trip's audit.")
+    assert decl.description == "One trip's audit."
+    assert SourceEventSourceDecl(kind="trip").description is None
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_event_source_decl_description_blank_rejected(blank: str) -> None:
+    """A present-but-blank `description` is rejected: the override re-voices,
+    it cannot silence."""
+    with pytest.raises(ValidationError, match="description must be non-empty"):
+        SourceEventSourceDecl(kind="trip", description=blank)
+
+
 def test_event_source_decl_rename_parses_on_records_source() -> None:
     """`rename` parses on a records (kind) source."""
     decl = SourceEventSourceDecl(kind="trip", rename={"full_name": "name"})

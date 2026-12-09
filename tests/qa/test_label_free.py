@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
+import yaml
 from _support.emit_rows import history_row, role_elements, structural_row
 from _support.sidecar_builder import (
     EngineKindDecl,
@@ -35,6 +36,7 @@ from _support.spanning import constant_property
 from qa._gate_runs import REPO_ROOT, export_to_duckdb, run_gate
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 _GATE = "label_free.py"
@@ -454,3 +456,220 @@ def test_column_name_with_a_quote_is_scanned(labels: Path, tmp_path: Path) -> No
         assert code == expected, report
         hits = [{"table": 'a"b', "column": quoted, "token": "probing", "count": 1}]
         assert report["hits"] == (hits if expected else [])
+
+
+PROSE_LABELS = (
+    LABELS
+    + """\
+prose_tokens:
+  approach: the intrusion walk's name, in prose
+  four attackers: the count of the attacking hosts
+"""
+)
+"""The test vocabulary plus prose phrases for the companion README/manifest."""
+
+
+def _clean_dataset(path: Path) -> Path:
+    """A one-cell dataset holding no token; return its path."""
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE TABLE hosts (name VARCHAR)")
+        con.execute("INSERT INTO hosts VALUES ('gw01')")
+    return path
+
+
+def _write_companions(
+    root: Path, readme: str, manifest: dict[str, object]
+) -> tuple[Path, Path]:
+    """Write a README and a manifest into the new directory `root`."""
+    root.mkdir()
+    readme_path = root / "source-readme.md"
+    readme_path.write_text(readme, encoding="utf-8")
+    manifest_path = root / "source-manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return readme_path, manifest_path
+
+
+def test_readme_and_manifest_prose_hits(tmp_path: Path) -> None:
+    """Prose phrases in the README and in any manifest string (a nested value
+    or a key) are hits, case-insensitive, counted per file: exit 1."""
+    labels = tmp_path / "labels.yaml"
+    labels.write_text(PROSE_LABELS, encoding="utf-8")
+    readme, manifest = _write_companions(
+        tmp_path / "leaky",
+        "# Source Export\n\nFour attackers walk an Approach FSM; the approach"
+        " ends inside.\n",
+        {
+            "scenario_description": "Hosts walk an approach toward intrusion.",
+            "tables": [{"name": "hosts", "four attackers": None}],
+        },
+    )
+    code, report = run_gate(
+        _GATE,
+        "--labels",
+        labels,
+        "--dataset",
+        _clean_dataset(tmp_path / "x.duckdb"),
+        "--readme",
+        readme,
+        "--manifest",
+        manifest,
+    )
+    assert code == 1, report
+    assert report["hits"] == [
+        {"file": str(readme), "token": "approach", "count": 2},
+        {"file": str(readme), "token": "four attackers", "count": 1},
+        {"file": str(manifest), "token": "approach", "count": 1},
+        {"file": str(manifest), "token": "four attackers", "count": 1},
+    ]
+    assert report["prose_tokens_checked"] == ["approach", "four attackers"]
+
+
+def test_clean_prose_passes(tmp_path: Path) -> None:
+    """Prose holding no phrase passes, though it carries data tokens as words
+    (`inside`, `external`): data tokens are not prose tokens. Exit 0."""
+    labels = tmp_path / "labels.yaml"
+    labels.write_text(PROSE_LABELS, encoding="utf-8")
+    readme, manifest = _write_companions(
+        tmp_path / "clean",
+        "# Source Export\n\nA firewall log; one external host sits inside the"
+        " perimeter's view. The attack signal is behavioural.\n",
+        {"scenario_description": None, "tables": [{"name": "hosts"}]},
+    )
+    code, report = run_gate(
+        _GATE,
+        "--labels",
+        labels,
+        "--dataset",
+        _clean_dataset(tmp_path / "x.duckdb"),
+        "--readme",
+        readme,
+        "--manifest",
+        manifest,
+    )
+    assert code == 0, report
+    assert report["hits"] == []
+
+
+_SECURITY_LOGS = REPO_ROOT / "docs" / "examples" / "security-logs"
+"""The shipped example whose unlabeled-tier prose the shipped phrases guard."""
+
+
+def _readme_gate(labels: Path, prose: str, root: Path) -> tuple[int, dict[str, object]]:
+    """Run the check on `prose` as a README in the new directory `root`."""
+    readme, _manifest = _write_companions(root, prose, {})
+    return run_gate(
+        _GATE,
+        "--labels",
+        labels,
+        "--dataset",
+        _clean_dataset(root / "x.duckdb"),
+        "--readme",
+        readme,
+    )
+
+
+def test_shipped_prose_tokens_hit_the_pre_fix_prose(tmp_path: Path) -> None:
+    """The shipped security-logs `prose_tokens` catch the prose that leaked
+    before the fix: the world description ("four external hosts walk an
+    approach FSM toward intrusion") and the host audit gloss ("the four
+    external approach hosts"). Deleting or weakening a phrase fails here."""
+    code, report = _readme_gate(
+        _SECURITY_LOGS / "labels.yaml",
+        "After a 30-day clean baseline, four external hosts walk an approach"
+        " FSM toward intrusion.\n\nThe 117 internal workstations plus the four"
+        " external approach hosts.\n",
+        tmp_path / "pre-fix",
+    )
+    assert code == 1, report
+    readme = str(tmp_path / "pre-fix" / "source-readme.md")
+    assert report["hits"] == [
+        {"file": readme, "token": "approach", "count": 2},
+        {"file": readme, "token": "four external", "count": 2},
+    ]
+
+
+def _hunt_scenario() -> str:
+    """The `## scenario` body of the shipped hunt handout overlay."""
+    text = (_SECURITY_LOGS / "README-hunt.md").read_text(encoding="utf-8")
+    return text.split("\n## scenario\n", 1)[1].split("\n## ", 1)[0]
+
+
+def _events_source_descriptions() -> str:
+    """Every `description:` the shipped source config's event sources declare
+    (the host sources re-voice their audit gloss; the others declare none)."""
+    config = yaml.safe_load(
+        (_SECURITY_LOGS / "source.yaml").read_text(encoding="utf-8")
+    )
+    sources = config["source"]["events"]["sources"]
+    return "\n\n".join(s["description"] for s in sources if "description" in s)
+
+
+def _catalog_description() -> str:
+    """The shipped dataset catalog's security-logs description."""
+    catalog = yaml.safe_load(
+        (REPO_ROOT / "src" / "fabulexa_forge" / "datasets" / "manifest.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    (entry,) = [d for d in catalog["datasets"] if d["name"] == "security-logs"]
+    return str(entry["description"])
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [_hunt_scenario, _events_source_descriptions, _catalog_description],
+    ids=["hunt-scenario", "events-source-descriptions", "catalog-description"],
+)
+def test_shipped_unlabeled_prose_passes_shipped_prose_tokens(
+    prose: Callable[[], str], tmp_path: Path
+) -> None:
+    """Each shipped unlabeled-tier text a student reads -- the hunt handout's
+    scenario, the audit's event-source glosses, the catalog entry -- carries
+    no shipped prose phrase: exit 0."""
+    text = prose()
+    assert text.strip()
+    code, report = _readme_gate(
+        _SECURITY_LOGS / "labels.yaml", text, tmp_path / "shipped"
+    )
+    assert code == 0, report
+    assert report["hits"] == []
+
+
+def test_prose_check_without_prose_tokens_is_ungated(
+    labels: Path, tmp_path: Path
+) -> None:
+    """`--readme` against a vocabulary declaring no `prose_tokens`: exit 3,
+    named malformed -- prose is never checked against an absent list."""
+    readme, _manifest = _write_companions(
+        tmp_path / "companions", "# Source Export\n", {}
+    )
+    code, report = run_gate(
+        _GATE,
+        "--labels",
+        labels,
+        "--dataset",
+        _clean_dataset(tmp_path / "x.duckdb"),
+        "--readme",
+        readme,
+    )
+    assert code == 3, report
+    assert "prose_tokens" in str(report["reason"])
+
+
+def test_unparseable_manifest_is_ungated(tmp_path: Path) -> None:
+    """A manifest that is not JSON: exit 3, never a pass."""
+    labels = tmp_path / "labels.yaml"
+    labels.write_text(PROSE_LABELS, encoding="utf-8")
+    manifest = tmp_path / "source-manifest.json"
+    manifest.write_text("{not json", encoding="utf-8")
+    code, report = run_gate(
+        _GATE,
+        "--labels",
+        labels,
+        "--dataset",
+        _clean_dataset(tmp_path / "x.duckdb"),
+        "--manifest",
+        manifest,
+    )
+    assert code == 3, report
+    assert report["gated"] is False

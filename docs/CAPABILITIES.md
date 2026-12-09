@@ -547,8 +547,10 @@ Each mode reads the same emit and writes a different target shape.
   datasets (inside a CSV output directory; as `<db-stem>-<mode>-*` siblings of a
   `.duckdb` file). The README renders from the packaged per-mode template, the
   optional author `readme_overlay` markdown (H2 slots: `## overview`,
-  `## table: <name>` — exact-match grammar, plan-time refusal of notes naming
-  tables the export does not produce), and derived facts (columns/types from the
+  `## scenario` — replaces, or with an empty body withholds, the emit's
+  scenario narrative in README and manifest, the manifest naming the overlay
+  as its origin — and `## table: <name>` — exact-match grammar, plan-time
+  refusal of notes naming tables the export does not produce), and derived facts (columns/types from the
   materialized Arrow schema, declared keys, row counts, anchor, emit identity).
   The manifest embeds the full config and per-table facts under a pinned byte
   form. Artifacts are inert (dataset bytes, notices, exit codes identical with
@@ -567,7 +569,8 @@ Each mode reads the same emit and writes a different target shape.
   companion-writing mode's config (dimensional column entry, source / base
   `descriptions` maps) re-voices a column's rendered description author-first
   — inherited prose replaced, computed columns documentable, units and value
-  lists untouched. An optional table-level `description` on the same modes'
+  lists untouched; a source events source's `description` re-voices its
+  `item_type` label's gloss. An optional table-level `description` on the same modes'
   table-addressing entries (dimensional / source table entries, base rename
   entries) replaces the forwarded `tables[].description` the same way. The
   source event log — whose forge-constructed table and columns inherit

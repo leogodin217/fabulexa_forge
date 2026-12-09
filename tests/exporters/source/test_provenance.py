@@ -265,8 +265,30 @@ def test_event_log_kind_values_ordered_labels_and_source_kind(tmp_path: Path) ->
     assert plan.events is not None
 
     assert plan.events.kind_values["item_type"] == (
-        KindValueEntry(label="VisitLog", source_kind="visit"),
-        KindValueEntry(label="shift", source_kind="shift"),
+        KindValueEntry(label="VisitLog", source_kind="visit", author_description=None),
+        KindValueEntry(label="shift", source_kind="shift", author_description=None),
+    )
+
+
+def test_event_log_kind_values_carry_each_source_description(tmp_path: Path) -> None:
+    """An event source's author `description` rides its `item_type` entry; a
+    source without one carries None."""
+    emit_dir = build_source_test_emit(tmp_path)
+    events = SourceEventsDecl(
+        name="audit",
+        sources=(
+            SourceEventSourceDecl(kind="visit", description="One visit's audit."),
+            SourceEventSourceDecl(kind="shift"),
+        ),
+    )
+    plan = _build_plan(emit_dir, (), events=events)
+    assert plan.events is not None
+
+    assert plan.events.kind_values["item_type"] == (
+        KindValueEntry(
+            label="visit", source_kind="visit", author_description="One visit's audit."
+        ),
+        KindValueEntry(label="shift", source_kind="shift", author_description=None),
     )
 
 

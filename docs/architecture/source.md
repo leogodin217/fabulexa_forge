@@ -640,7 +640,11 @@ engine-verbatim names (no invented mapping — CLAUDE.md Principle #7):
   § Rationale). `rename` maps an audited property (or
   membership element field) bare name to its `changes` output key, mirroring
   the declared-table `rename` grammar; a reference field's entry renames its
-  expanded `<f>_kind` / `<f>_id` pair in place.
+  expanded `<f>_kind` / `<f>_id` pair in place. An optional `description`
+  re-voices the gloss the README gives that source's `item_type` label
+  ([`documentation-channel.md`](documentation-channel.md) § The author
+  description override); it shapes no data and is excluded from the
+  incremental fingerprint.
 - **`SourceConfig.kind_labels`** — one engine-kind → domain-label map,
   applied everywhere a kind name renders **as a value**: the default
   `item_type` of every events source (including the owner half of a
@@ -1242,7 +1246,7 @@ The rules below state *what* is rejected and *when*.
 | Validator | Rejects |
 |---|---|
 | `source_section_required` (`SourceConfig`) | A `mode: source` config declaring no output — no `tables` entry and no `events` block (two-sided with the other modes' sections; there is no bare zero-config dump) |
-| `table_shape` (`SourceTableDecl`) · `source_shape` (`SourceEventSourceDecl`) | Anything but exactly one of `kind` / `membership` per declaration; empty `name` / `columns` / `rename` / `only` / `ignore` (a table's or an events source's); non-distinct entries; non-distinct `rename` values; a table's `columns` and `ignore` together; an events source's `only` and `ignore` together; an events source's empty `item_type`; a `rename` or `where` mapping present-but-empty or carrying an empty key (and, for `rename`, an empty value). Per-entry `where` value emptiness and duplication ride `PredicateValue` ([`row-predicates.md`](row-predicates.md)) and are reported at the offending entry's path |
+| `table_shape` (`SourceTableDecl`) · `source_shape` (`SourceEventSourceDecl`) | Anything but exactly one of `kind` / `membership` per declaration; empty `name` / `columns` / `rename` / `only` / `ignore` (a table's or an events source's); non-distinct entries; non-distinct `rename` values; a table's `columns` and `ignore` together; an events source's `only` and `ignore` together; an events source's empty `item_type`; an events source's blank `description`; a `rename` or `where` mapping present-but-empty or carrying an empty key (and, for `rename`, an empty value). Per-entry `where` value emptiness and duplication ride `PredicateValue` ([`row-predicates.md`](row-predicates.md)) and are reported at the offending entry's path |
 | `events_shape` (`SourceEventsDecl`) | An empty log `name`; an empty `sources` list. The single log is structural — `events` is one optional field, never a list |
 | `table_source_exclusive` (`SourceConfig`) | Two `tables` entries sharing one `name` — the cross-declaration check the per-declaration validators cannot see |
 | `kind_labels_shape` (`SourceConfig`) | An empty `kind_labels` map; an empty key or value; two kinds mapping to one label |

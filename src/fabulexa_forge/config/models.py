@@ -1433,6 +1433,11 @@ class SourceEventSourceDecl(StrictBaseModel):
     beside a `constant` sibling (gated at plan time); entries AND-joined.
     Selects whose events feed this source, orthogonal to `only` /
     `ignore`."""
+    description: str | None = None
+    """Author-supplied gloss for this source's item-type label in the
+    companion README's `item_type` value list. Replaces the gloss the emit's
+    description of the source kind would give. Absent -> that gloss as
+    before."""
 
     @model_validator(mode="after")
     def source_shape(self) -> Self:
@@ -1444,7 +1449,8 @@ class SourceEventSourceDecl(StrictBaseModel):
                 carries a duplicate entry; both `only` and `ignore` are set;
                 `item_type` is empty; `rename` is present-but-empty, has an
                 empty key or value, or two keys share a target value;
-                `where` is present-but-empty or has an empty key.
+                `where` is present-but-empty or has an empty key;
+                `description` is present and empty or whitespace-only.
         """
         label = "events source"
         _require_exactly_one_population_source(self.kind, self.membership, label)
@@ -1457,6 +1463,7 @@ class SourceEventSourceDecl(StrictBaseModel):
         _require_rename_map_valid(self.rename, "SourceEventSourceDecl.rename")
         _require_dict_entries_nonempty(self.rename, "SourceEventSourceDecl.rename")
         _require_where_map_valid(self.where, "SourceEventSourceDecl.where")
+        _require_nonblank_str(self.description, "SourceEventSourceDecl.description")
         return self
 
 

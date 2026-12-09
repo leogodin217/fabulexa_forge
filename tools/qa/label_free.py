@@ -16,8 +16,22 @@ the reason it labels the answer:
       approach_scan: "the intrusion walk's lifecycle name"
       probing: "a state only the intrusion walks declare"
 
-Only `tokens:` is read; another top-level key (the `unlabeled:` list of configs
-the merge-gate matrix label-checks) is ignored.
+The export's companion README and manifest are prose, and prose leaks
+differently: a handout says "four external hosts walk an approach FSM" with no
+identifier in it. `--readme` / `--manifest` check them against a second map,
+`prose_tokens:` (phrase -> reason), required when either flag is given:
+
+    prose_tokens:
+      approach: "the intrusion walk's name, and its generated hosts' gloss"
+
+Prose matching is a case-insensitive substring: a phrase is what leaks in
+prose, so choose phrases the tier's own handout never uses (`intrusion` is
+the hunt's legitimate subject; `approach` is the answer). Data tokens are not
+matched in prose (`inside`, `moving` are English words), nor prose tokens in
+data. The README is one text; the manifest's strings are every JSON key and
+string value. Only `tokens:` and `prose_tokens:` are read; another top-level
+key (the `unlabeled:` list of configs the merge-gate matrix label-checks) is
+ignored.
 
 Matching is exact or JSON-quoted, never a bare substring, so a token inside a
 longer name (`state__session_developer`, a hostname) is not a hit. One rule
@@ -34,12 +48,15 @@ trusting the exporter's own code would make the check circular.
 
 Usage:
     label_free.py --labels <labels.yaml> (--dataset <x.duckdb> | --stream-dir <dir>)
+                  [--readme <readme.md>] [--manifest <manifest.json>]
 
 Exit codes:
-    0  no cell or event carries a token
+    0  no cell, event, README or manifest string carries a token
     1  at least one hit (a label leaked)
-    3  ungated -- the labels file is malformed, the dataset could not be
-       opened read-only, or the stream directory holds no `*.jsonl` file.
+    3  ungated -- the labels file is malformed (or declares no `prose_tokens`
+       for a `--readme` / `--manifest` check), the dataset could not be opened
+       read-only, the stream directory holds no `*.jsonl` file, or a README or
+       manifest could not be read (a manifest that is not JSON).
        NOT a data defect.
 """
 
@@ -79,21 +96,28 @@ def string_hits(value: str, tokens: Mapping[str, str]) -> Iterator[str]:
             yield token
 
 
-def load_labels(path: str) -> dict[str, str]:
-    """The forbidden label vocabulary: token -> the reason it labels the answer.
+def load_labels(path: str, key: str = "tokens") -> dict[str, str]:
+    """One forbidden vocabulary of the labels file: token -> the reason it
+    labels the answer.
 
-    The file is `{tokens: {<token>: <reason>, ...}}`; every reason non-empty.
+    The file is `{tokens: {<token>: <reason>, ...}}`, plus
+    `prose_tokens: {<phrase>: <reason>, ...}` for a README / manifest check;
+    every reason non-empty.
+
+    Args:
+        path: The labels file.
+        key: The vocabulary to read, `tokens` or `prose_tokens`.
 
     Raises:
-        ValueError: Missing `tokens`, an empty map, or an empty reason (main: exit 3).
+        ValueError: Missing `key`, an empty map, or an empty reason (main: exit 3).
     """
     with open(path) as f:
         doc = yaml.safe_load(f)
-    if not isinstance(doc, dict) or "tokens" not in doc:
-        raise ValueError(f"{path}: top level must be a mapping with a 'tokens' key")
-    tokens = doc["tokens"]
+    if not isinstance(doc, dict) or key not in doc:
+        raise ValueError(f"{path}: top level must be a mapping with a '{key}' key")
+    tokens = doc[key]
     if not isinstance(tokens, dict) or not tokens:
-        raise ValueError(f"{path}: 'tokens' must be a non-empty map of token -> reason")
+        raise ValueError(f"{path}: '{key}' must be a non-empty map of token -> reason")
     out: dict[str, str] = {}
     for token, reason in tokens.items():
         if not isinstance(token, str) or not token:
@@ -213,6 +237,53 @@ def scan_stream(stream_dir: str, tokens: Mapping[str, str]) -> list[dict[str, ob
     ]
 
 
+def prose_count(text: str, phrases: Mapping[str, str]) -> Counter[str]:
+    """phrase -> its case-insensitive occurrences in `text`; nonzero only."""
+    folded = text.casefold()
+    return Counter(
+        {phrase: n for phrase in phrases if (n := folded.count(phrase.casefold()))}
+    )
+
+
+def json_strings(value: object) -> Iterator[str]:
+    """Every object key and string leaf of a parsed JSON value."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from json_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from json_strings(item)
+
+
+def scan_companions(
+    readme: str | None, manifest: str | None, phrases: Mapping[str, str]
+) -> list[dict[str, object]]:
+    """Every (file, phrase, count) where the README text or a manifest string
+    (key or value) holds a prose phrase, case-insensitive; README first.
+
+    Raises:
+        OSError: A file could not be read.
+        ValueError: The manifest is not JSON.
+    """
+    counts: list[tuple[str, Counter[str]]] = []
+    if readme is not None:
+        counts.append((readme, prose_count(Path(readme).read_text("utf-8"), phrases)))
+    if manifest is not None:
+        document = json.loads(Path(manifest).read_text("utf-8"))
+        total: Counter[str] = Counter()
+        for string in json_strings(document):
+            total.update(prose_count(string, phrases))
+        counts.append((manifest, total))
+    return [
+        {"file": path, "token": phrase, "count": count}
+        for path, file_counts in counts
+        for phrase, count in sorted(file_counts.items())
+    ]
+
+
 def ungated(target: str, reason: str) -> int:
     """Print the ungated report for `target` and return the ungated exit code."""
     print(json.dumps({"target": target, "gated": False, "reason": reason}, indent=2))
@@ -236,39 +307,49 @@ def scan_target(
 
 
 def main() -> int:
-    """`label_free.py --labels <labels.yaml> (--dataset <x.duckdb> | --stream-dir <dir>)`.
+    """`label_free.py --labels <labels.yaml> (--dataset <x.duckdb> | --stream-dir <dir>)
+    [--readme <readme.md>] [--manifest <manifest.json>]`.
 
-    Prints JSON: target, tokens checked, hits, pass.
+    Prints JSON: target, tokens checked (and prose tokens checked, with a
+    README or manifest), hits, pass.
 
     Returns:
         0 no hit; 1 at least one hit (a label leaked); 3 ungated (labels file
-        malformed, dataset unreadable, no stream files).
+        malformed or without `prose_tokens` for a prose check, dataset
+        unreadable, no stream files, README or manifest unreadable).
     """  # noqa: E501
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--labels", required=True, help="The label vocabulary YAML")
     target_group = parser.add_mutually_exclusive_group(required=True)
     target_group.add_argument("--dataset", help="An exported .duckdb dataset")
     target_group.add_argument("--stream-dir", help="A directory of JSONL streams")
+    parser.add_argument("--readme", help="The export's companion README")
+    parser.add_argument("--manifest", help="The export's companion manifest")
     args = parser.parse_args()
     target = args.dataset if args.dataset is not None else args.stream_dir
+    prose = args.readme is not None or args.manifest is not None
 
     try:
         tokens = load_labels(args.labels)
+        phrases = load_labels(args.labels, "prose_tokens") if prose else {}
     except (OSError, yaml.YAMLError, ValueError) as exc:
         return ungated(target, f"labels file is malformed: {exc}")
 
     try:
         hits = scan_target(args, tokens)
+        hits += scan_companions(args.readme, args.manifest, phrases)
     except (duckdb.Error, OSError, ValueError) as exc:
         return ungated(target, f"target could not be read: {exc}")
 
-    summary = {
+    summary: dict[str, object] = {
         "target": target,
         "labels": args.labels,
         "tokens_checked": sorted(tokens),
         "hits": hits,
         "pass": not hits,
     }
+    if prose:
+        summary["prose_tokens_checked"] = sorted(phrases)
     print(json.dumps(summary, indent=2))
     return 0 if summary["pass"] else 1
 

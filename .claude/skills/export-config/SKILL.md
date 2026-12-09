@@ -1129,6 +1129,21 @@ columns its prose and SQL cite, so check those yourself: list every
 and look each up in `duckdb_columns()` of the export (and run each derivation's
 numbers there before you write them).
 
+**The README repeats the emit's scenario narrative** (`scenario_description`)
+after the overlay's `## overview`, and the manifest mirrors it. When that narrative
+gives away what the export's reader is meant to find (an unlabeled hunt tier
+whose emit says how many hosts attack and how), add a `## scenario` slot to the
+overlay: its text renders, and is mirrored, in place of the emit's; an empty
+`## scenario` withholds it. The manifest then records
+`scenario_description_origin: readme_overlay`, so the text is never mistaken for
+the emit's. Write what the dataset's own handout would say (the system, the
+span, the inventory), never the hosts' intent or counts. Leave the slot out of
+a labeled tier's overlay: there the emit's narrative is the point. The same
+emit prose reaches the README a second way: a source event log's `item_type`
+values are glossed with each source kind's description. Give such an events
+source a `description:` (re-voices that label's gloss) and read the rendered
+`Declared values:` lists before you publish.
+
 ## Hard rules
 
 - **Never invent config values (Principle #7).** Grains, keys, kinds, table and column

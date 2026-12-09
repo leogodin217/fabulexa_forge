@@ -41,9 +41,17 @@
 # Where a host sits on the network is what a SIEM sees, not the answer; the
 # host_role column itself is dropped by source.yaml and never streamed.
 #
+# `prose_tokens:` (end of file) are the phrases the handout must not say:
+# label_free.py checks them against the export's companion README and manifest
+# (`--readme`, `--manifest`), case-insensitive, as substrings. They differ from
+# `tokens:` because prose leaks without an identifier ("four external hosts
+# walk an approach FSM"), and because several tokens (`inside`, `away`,
+# `moving`) are ordinary English words the handout may use.
+#
 # `unlabeled:` names the configs of the unlabeled tier, the outputs this file
 # checks. The merge-gate matrix (tools/merge_gate.py) runs label_free.py on
-# each of their outputs; label_free.py itself reads only `tokens:`.
+# each of their outputs; label_free.py itself reads only `tokens:` and
+# `prose_tokens:`.
 unlabeled: [source.yaml, stream.yaml]
 
 tokens:
@@ -193,3 +201,19 @@ tokens:
     Host property: the weekend_kiosk run count; each increment is a session start.
   entered__weekend_kiosk: >-
     Host property: when the host entered its current weekend_kiosk state.
+
+# Phrases the unlabeled tier's README and manifest must not carry. Judged
+# against the hunt handout's own prose (README-hunt.md): `intrusion` and
+# `attack` are its subject ("an intrusion step", "attack signal") and stay
+# legal; `external` is an observable zone (managed_hosts.zone) and stays legal
+# alone. What may not be said is that the generated hosts approach, or how many
+# attack.
+prose_tokens:
+  approach: >-
+    The intrusion walk's name (approach_*, "an approach FSM", "the four
+    external approach hosts"): it says which hosts attack.
+  attacker: >-
+    Names hosts as attackers (also "attackers"): the answer, stated.
+  four external: >-
+    The count of the external hosts the scenario sends at the network
+    ("four external hosts"): the size of the answer.

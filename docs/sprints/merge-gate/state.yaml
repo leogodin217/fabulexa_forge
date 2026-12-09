@@ -2,7 +2,7 @@ sprint: merge-gate
 parent_branch: base-format-15
 baseline_sha: d3cb49954cf750cedd4b6e18113ecf0a89750cde
 started: 2026-12-09
-current_phase: 3
+current_phase: 4
 capabilities:
   - test-infrastructure: [port ledger deleted (plugin, YAML, its test, conftest entry, living docs)]
   - qa-tooling: [merge-gate matrix runner, data-only profiler, every-operation corrupt generator, self-tests with killed mutants]
@@ -36,7 +36,7 @@ phases:
           - "tests/qa/test_every_operation.py"
           - "tests/qa/test_merge_gate.py"
   3:
-    status: pending
+    status: complete
     name: "The real run, and the domain reading"
     demo: "docs/sprints/merge-gate/demos/phase_3_matrix_committed.py"
     gate: "uv run pytest tests/qa tests/recipes/test_example_configs.py tests/test_version_literal_hygiene.py"

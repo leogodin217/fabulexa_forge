@@ -3147,8 +3147,12 @@ def _build_event_log_plan(
     item_id_type = _resolve_log_item_id_type(sidecar, sources)
     kind_values = {
         "item_type": tuple(
-            KindValueEntry(label=source.item_type, source_kind=source.kind)
-            for source in sources
+            KindValueEntry(
+                label=source.item_type,
+                source_kind=source.kind,
+                author_description=source_decl.description,
+            )
+            for source, source_decl in zip(sources, decl.sources, strict=True)
         )
     }
     return SourceEventLogPlan(

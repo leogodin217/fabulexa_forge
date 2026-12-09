@@ -73,7 +73,10 @@ Each export's companion `README.md` opens with an overlay that says which
 tier it is, so the lesson reaches whoever opens the export, pack users
 included. `source.yaml` names `README-hunt.md`: the student handout, saying
 this is the unlabeled tier and asking the questions below, with no label in
-it. `dimensional.yaml` and `base.yaml` both name `README-evaluate.md`: this is
+it. Its `## scenario` slot replaces the emit's scenario description in the
+README and manifest, which would otherwise tell the student how many hosts
+attack and how; `label_free.py --readme --manifest` checks both against
+`labels.yaml`'s `prose_tokens`. `dimensional.yaml` and `base.yaml` both name `README-evaluate.md`: this is
 the labeled tier, it gives the answer away, and it is for scoring a hunt or
 labeling a training set, never for hunting in.
 

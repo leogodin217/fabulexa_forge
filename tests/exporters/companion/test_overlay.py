@@ -88,6 +88,30 @@ def test_empty_body_is_legal(tmp_path: Path) -> None:
     assert overlay.table_notes["patients"] == ""
 
 
+def test_scenario_slot_with_text_parses_as_replacement(tmp_path: Path) -> None:
+    """A `scenario` slot with a body parses into `scenario`, verbatim."""
+    path = _write(tmp_path, "## overview\nIntro.\n\n## scenario\n\nA firewall log.\n")
+    overlay = load_readme_overlay(path)
+    assert overlay == ReadmeOverlay(
+        overview="Intro.", table_notes={}, scenario="A firewall log."
+    )
+
+
+def test_empty_scenario_slot_parses_as_withheld(tmp_path: Path) -> None:
+    """An empty `scenario` slot parses as the empty string -- withheld, which
+    is distinct from the slot's absence (None)."""
+    path = _write(tmp_path, "## scenario\n\n## overview\nIntro.\n")
+    overlay = load_readme_overlay(path)
+    assert overlay.scenario == ""
+
+
+def test_absent_scenario_slot_parses_as_none(tmp_path: Path) -> None:
+    """No `scenario` slot leaves `scenario` None."""
+    path = _write(tmp_path, "## overview\nIntro.\n")
+    overlay = load_readme_overlay(path)
+    assert overlay.scenario is None
+
+
 # ---------------------------------------------------------------------------
 # load_readme_overlay — grammar rejections
 # ---------------------------------------------------------------------------
@@ -115,6 +139,13 @@ def test_duplicate_overview_slot_rejected(tmp_path: Path) -> None:
     """A second 'overview' slot is a duplicate-key error."""
     path = _write(tmp_path, "## overview\nA.\n\n## overview\nB.\n")
     with pytest.raises(ReadmeOverlayInvalid, match="duplicate slot 'overview'"):
+        load_readme_overlay(path)
+
+
+def test_duplicate_scenario_slot_rejected(tmp_path: Path) -> None:
+    """A second 'scenario' slot is a duplicate-key error."""
+    path = _write(tmp_path, "## scenario\nA.\n\n## scenario\n")
+    with pytest.raises(ReadmeOverlayInvalid, match="duplicate slot 'scenario'"):
         load_readme_overlay(path)
 
 

@@ -258,8 +258,12 @@ def documented_actor_table_report(
         },
         kind_values={
             "kind": (
-                KindValueEntry(label="Actor", source_kind="actor"),
-                KindValueEntry(label="Team", source_kind="team"),
+                KindValueEntry(
+                    label="Actor", source_kind="actor", author_description=None
+                ),
+                KindValueEntry(
+                    label="Team", source_kind="team", author_description=None
+                ),
             )
         },
         author_descriptions=author_descriptions or {},
@@ -316,8 +320,12 @@ def event_log_table_report(
         provenance={},
         kind_values={
             "item_type": (
-                KindValueEntry(label="Actor", source_kind="actor"),
-                KindValueEntry(label="Team", source_kind="team"),
+                KindValueEntry(
+                    label="Actor", source_kind="actor", author_description=None
+                ),
+                KindValueEntry(
+                    label="Team", source_kind="team", author_description=None
+                ),
             )
         },
         author_descriptions={},

@@ -1115,3 +1115,20 @@ def test_init_out_of_enum_role_raises_registry_value_error(tmp_path: Path) -> No
     message = str(excinfo.value)
     assert "'ticket'" in message
     assert "warehouse" in message
+
+
+# ---------------------------------------------------------------------------
+# File ending
+# ---------------------------------------------------------------------------
+
+
+def test_init_proposal_ending_in_an_engine_kind_stub_ends_with_one_newline(
+    tmp_path: Path,
+) -> None:
+    """A proposal whose last section is a commented engine-kind stub (the
+    local emit's `engine__slot`) ends with exactly one newline: no trailing
+    blank line for an end-of-file fixer to strip."""
+    write_local_emit(tmp_path)
+    text = propose(tmp_path)
+    assert text.endswith("\n")
+    assert not text.endswith("\n\n")

@@ -126,14 +126,17 @@ a body; an H2 always starts a new slot.
 | Slot heading | Meaning |
 |---|---|
 | `## overview` | Export-level prose, rendered near the top of the README |
+| `## scenario` | The author's scenario text, rendered — and mirrored in the manifest — in place of the emit's `scenario_description`; an **empty** body withholds the emit's text. For a handout that must not repeat the emit's narrative (an unlabeled tier whose scenario names the answer) |
 | `## table: <name>` | Prose for one output table, rendered in that table's section. `<name>` is the author-facing output-table name (post-rename; an SCD-2 dim's view name where a view exists) |
 
 Heading matching is **exact and case-sensitive**: after stripping trailing
-whitespace, the text following `## ` must be exactly `overview`, or `table: `
+whitespace, the text following `## ` must be exactly `overview`, exactly
+`scenario`, or `table: `
 (one space after the colon) followed by a non-empty `<name>` taken verbatim.
-`## Overview`, `## table:x`, and `## table:  x` (two spaces) all match neither
+`## Overview`, `## table:x`, and `## table:  x` (two spaces) all match no
 slot form and are `ReadmeOverlayInvalid` — never silently normalized. A slot
-with an empty body is legal and renders as if absent; an output table with no
+with an empty body is legal and renders as if absent — except `scenario`,
+whose empty body withholds the emit's narrative; an output table with no
 overlay slot is legal and carries derived facts only — no placeholder, no TODO
 stub. A `table:` slot naming a table the compiled plan does not produce is
 `ReadmeOverlayUnknownTable` — the drift alarm that keeps author prose honest —
@@ -150,7 +153,10 @@ title identifying the mode — suffixed with the emit's `scenario_name` when
 present — and a generated-artifact marker naming the manifest file; the
 overlay's `overview` (when present), then the emit's
 `scenario_description` (when present) — author prose first; either or both may
-be absent, and absence renders nothing; the mode template's semantics
+be absent, and absence renders nothing. An overlay `scenario` slot takes the
+emit's narrative's place: its text renders there instead, and an empty slot
+renders nothing there; without the slot the emit's narrative renders exactly
+as above. Then the mode template's semantics
 prose; one section per output table in plan iteration order — the table's
 overlay note (when present), then the resolved table description (when
 present — author override, forge-pinned event-log prose, or the forwarded
@@ -211,6 +217,23 @@ Normative rules the code conforms to:
   re-derived from SQL, config, or the materialized schema. Absent → JSON
   `null`, the manifest's stable-field-set posture, matching `primary_key`:
   `null` encodes absence faithfully, never a default.
+- **The overlay's `scenario` slot is mirrored and named.** With the slot,
+  `scenario_description` carries the README's text — the author's, or `null`
+  when withheld — and a top-level `scenario_description_origin:
+  "readme_overlay"` says so: the text is the overlay's (the embedded config
+  names the file), never the emit's, and a `null` beside it means withheld,
+  not undeclared. So `scenario_description` holds what the README shows; a
+  consumer that needs the emit's own text reads the bundle's `base.json`,
+  whose SHA-256 `emit` records. The origin key is the one top-level field
+  present only when used, so without the slot the manifest's top-level
+  document is unchanged. The embedded config copy can still grow: a source
+  export's copy carries the source event declarations' new optional
+  `description` key as `null`, which is not a format-version event (the format-version rule below).
+- **Format version.** `manifest_format_version` bumps when a key every
+  manifest carries is added, removed, or changes meaning. An optional key
+  written only when its feature is used (e.g. `scenario_description_origin`)
+  does not bump it. The embedded config copy follows the config models, so a
+  new optional config key appears there (as `null`) without a bump.
 - **Keys are transcribed declarations, never inferences.** `primary_key` /
   `unique` carry only what `declare_keys` declared — a surface the base and
   source modes have and the dimensional mode does not, so a dimensional

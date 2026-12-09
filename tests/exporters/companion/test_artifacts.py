@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from exporters.companion._fixtures import (
+    SCENARIO_DESCRIPTION,
     documented_actor_table_report,
     write_documented_emit,
     write_minimal_emit,
@@ -20,6 +21,7 @@ from fabulexa_forge.exporters.companion.artifacts import (
     is_companion_artifact_name,
     write_companion_artifacts,
 )
+from fabulexa_forge.exporters.companion.overlay import load_readme_overlay
 from fabulexa_forge.exporters.query_spec import ExportReport, TableReport
 from fabulexa_forge.reader.emit import open_emit
 
@@ -223,6 +225,113 @@ def test_documentation_presence_does_not_reshape_the_table_set(
     stripped_full_name = next(c for c in stripped_columns if c["name"] == "full_name")
     assert documented_full_name["description"] is not None
     assert stripped_full_name["description"] is None
+
+
+# ---------------------------------------------------------------------------
+# The overlay's scenario slot -- README and manifest together
+# ---------------------------------------------------------------------------
+
+_MANIFEST_KEYS_WITHOUT_SLOT = {
+    "anchor",
+    "config",
+    "emit",
+    "forge_version",
+    "format",
+    "incremental",
+    "manifest_format_version",
+    "mode",
+    "scenario_description",
+    "scenario_name",
+    "tables",
+}
+"""The manifest's top-level field set for an overlay without a scenario slot."""
+
+
+def _write_with_overlay(
+    tmp_path: Path, overlay_text: str
+) -> tuple[str, dict[str, object]]:
+    """Write companion artifacts over the documented fixture with the overlay
+    file `overlay_text`; return the README text and the parsed manifest."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_documented_emit(emit_dir)
+    overlay_path = tmp_path / "overlay.md"
+    overlay_path.write_text(overlay_text, encoding="utf-8")
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    with open_emit(emit_dir) as emit:
+        write_companion_artifacts(
+            emit=emit,
+            config=ExportConfig(mode="base", readme_overlay="overlay.md"),
+            fmt="csv",
+            anchor=None,
+            report=ExportReport(tables=(documented_actor_table_report(),)),
+            overlay=load_readme_overlay(overlay_path),
+            target=out_dir,
+            windowed=None,
+        )
+    readme = (out_dir / "base-readme.md").read_text(encoding="utf-8")
+    manifest = json.loads((out_dir / "base-manifest.json").read_text(encoding="utf-8"))
+    return readme, manifest
+
+
+def _overview_section(readme: str) -> str:
+    """The README's overview section, up to the mode template's first H2."""
+    return readme[readme.index("## Overview") : readme.index("## Reading this export")]
+
+
+def test_overlay_without_scenario_slot_keeps_the_emit_description(
+    tmp_path: Path,
+) -> None:
+    """No `scenario` slot: the README's overview is the overlay's prose then the
+    emit's scenario_description, and the manifest carries the emit's text under
+    exactly the field set it always had -- no provenance key appears."""
+    readme, manifest = _write_with_overlay(tmp_path, "## overview\nIntro.\n")
+
+    assert _overview_section(readme) == (
+        f"## Overview\n\nIntro.\n\n{SCENARIO_DESCRIPTION}\n\n"
+    )
+    assert manifest["scenario_description"] == SCENARIO_DESCRIPTION
+    assert set(manifest) == _MANIFEST_KEYS_WITHOUT_SLOT
+
+
+def test_scenario_slot_replaces_the_emit_description(tmp_path: Path) -> None:
+    """A `scenario` slot with text renders in the emit description's place; the
+    manifest mirrors the text and names the overlay as its origin; the emit's
+    text appears in neither file."""
+    readme, manifest = _write_with_overlay(
+        tmp_path, "## overview\nIntro.\n\n## scenario\nA firewall log.\n"
+    )
+
+    assert _overview_section(readme) == "## Overview\n\nIntro.\n\nA firewall log.\n\n"
+    assert manifest["scenario_description"] == "A firewall log."
+    assert manifest["scenario_description_origin"] == "readme_overlay"
+    assert SCENARIO_DESCRIPTION not in readme
+    assert SCENARIO_DESCRIPTION not in json.dumps(manifest, ensure_ascii=False)
+
+
+def test_empty_scenario_slot_withholds_the_emit_description(tmp_path: Path) -> None:
+    """An empty `scenario` slot renders no scenario text; the manifest carries a
+    null description and names the overlay as the reason it is null."""
+    readme, manifest = _write_with_overlay(
+        tmp_path, "## overview\nIntro.\n\n## scenario\n"
+    )
+
+    assert _overview_section(readme) == "## Overview\n\nIntro.\n\n"
+    assert manifest["scenario_description"] is None
+    assert manifest["scenario_description_origin"] == "readme_overlay"
+    assert SCENARIO_DESCRIPTION not in readme
+    assert SCENARIO_DESCRIPTION not in json.dumps(manifest, ensure_ascii=False)
+
+
+def test_withheld_scenario_without_overview_renders_no_overview(
+    tmp_path: Path,
+) -> None:
+    """An empty `scenario` slot and no `overview` slot leave nothing to render:
+    no '## Overview' section at all."""
+    readme, _manifest = _write_with_overlay(tmp_path, "## scenario\n")
+
+    assert "## Overview" not in readme
 
 
 def test_unwritable_target_raises_export_runtime_error(tmp_path: Path) -> None:

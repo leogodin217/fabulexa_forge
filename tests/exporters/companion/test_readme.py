@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -31,6 +32,7 @@ from fabulexa_forge.exporters.companion.readme import render_readme
 from fabulexa_forge.exporters.query_spec import (
     ColumnProvenance,
     ExportReport,
+    KindValueEntry,
     TableKeys,
     TableReport,
 )
@@ -396,6 +398,31 @@ def test_kind_name_as_value_column_glosses_present_and_absent(
     assert "- `Actor`: Hospital staff members." in kind_block
     assert "- `Team`\n" in kind_block or kind_block.rstrip().endswith("- `Team`")
     assert "- `Team`:" not in kind_block
+
+
+def test_kind_value_gloss_author_description_wins(tmp_path: Path) -> None:
+    """A label whose entry carries an author description glosses with it, in
+    place of its source kind's table description; a label without one keeps
+    the emit's gloss rule (here: bare)."""
+    report = replace(
+        event_log_table_report(),
+        kind_values={
+            "item_type": (
+                KindValueEntry(
+                    label="Actor", source_kind="actor", author_description="A staffer."
+                ),
+                KindValueEntry(
+                    label="Team", source_kind="team", author_description=None
+                ),
+            )
+        },
+    )
+    text = _render_report(tmp_path, report)
+
+    block = text[text.index("- `item_type`:") :]
+    assert "- `Actor`: A staffer." in block
+    assert ACTOR_TABLE_DESCRIPTION not in block
+    assert "- `Team`:" not in block
 
 
 def _render_report(tmp_path: Path, report: TableReport) -> str:

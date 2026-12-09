@@ -94,8 +94,9 @@ kind, exit, peak GiB, THP, gates.
   [--expected-empty FILE] [--label NAME]` gates DuckDB datasets only (scd2, refs,
   trace, zero, determinism; determinism re-exports twice). Exit 0 clean, N>0 failures,
   3 ungated.
-- `tools/qa/label_free.py --labels FILE (--dataset X | --stream-dir D)`: exit 0 clean,
-  1 hit, 3 ungated. It reads `tokens:` only.
+- `tools/qa/label_free.py --labels FILE (--dataset X | --stream-dir D)
+  [--readme R] [--manifest M]`: exit 0 clean, 1 hit, 3 ungated. It reads `tokens:`
+  for data and `prose_tokens:` (required with either companion flag) for prose.
 - `~/.claude/handoffs/control2/gate --exclusive CMD` takes all three slots and runs
   CMD; it measures nothing.
 - The last `gate make check` (d3cb499) took 25.1 min: 9,035 passed, 14 skipped.
@@ -209,7 +210,9 @@ def propose_every_operation(emit_dir: Path) -> tuple[dict[str, object], list[Cov
 
 def main(argv: Sequence[str]) -> int:
     """`every_operation.py EMIT_DIR OUT.yaml`: writes the config with a header naming
-    the emit and each operation's target or reason, prints the coverage.
+    the emit by content (`# emit: base.json sha256 <hex>`, forge's
+    `compute_sidecar_sha256`; never a path, so the bytes do not depend on where the
+    emit lies) and each operation's target or reason, prints the coverage.
     Exit 0 written (whatever the coverage), 2 usage, 1 on either Raises."""
 ```
 
@@ -294,7 +297,10 @@ def run_row(row: MatrixRow, work: Path, report: Path, wrap: Sequence[str],
       `corrupt-every-op` also the coverage;
     - `validate`: the exit only.
     A row named in the world's `labels.yaml` `unlabeled:` list also runs
-    `label_free.py` on its output. A row whose run fails skips its checks (cells
+    `label_free.py` on its output: its data cells, and, on an export row when the
+    world declares `prose_tokens:`, the companion README and manifest the export
+    wrote beside its dataset (`--readme` / `--manifest`, named by the companion
+    writer's `companion_artifact_paths`; one label cell covers both). A row whose run fails skips its checks (cells
     `skipped`)."""
 
 def clean(result: RowResult, peak_bound_gib: float) -> bool:

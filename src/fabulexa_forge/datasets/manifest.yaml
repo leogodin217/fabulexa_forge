@@ -38,15 +38,15 @@ datasets:
     description: >-
       A 90-day SIEM log corpus over a segmented corporate network — 117
       internal hosts on role-specific routines against a 42-server estate
-      behind an authored firewall ruleset, until four external hosts start
-      working at it after a 30-day clean baseline. Two tiers: the unlabeled
+      behind an authored firewall ruleset, until an intrusion campaign begins
+      after a 30-day clean baseline. Two tiers: the unlabeled
       hunt (the SIEM backing store and its live feed, where no row names the
       attack) and the labeled evaluation (the warehouse and the answer key,
-      which name every attacker and intrusion step; never hand them to
+      which name every attacking host and intrusion step; never hand them to
       students).
     url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v11/security-logs.tar.gz
-    sha256: 7edfb2298d8315046d48e6c7d433114f4180faeaa5f1a037c36fee475b0088d0
-    size_bytes: 43865416
+    sha256: 375fa63919e793b821b4f2f2dc25dc047f67f1a99ceca1aa5a7c309e6e04d34e
+    size_bytes: 43865641
     base_format_version: 15
     configs: [source.yaml, stream.yaml, dimensional.yaml, base.yaml]
     commands:

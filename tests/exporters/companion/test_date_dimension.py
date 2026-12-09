@@ -331,6 +331,7 @@ def _build_document(emit_dir: Path, report: ExportReport) -> "dict[str, object]"
     with open_emit(emit_dir) as emit:
         return build_manifest_document(
             emit=emit,
+            overlay=None,
             config=ExportConfig(mode="base"),
             fmt="duckdb",
             anchor=None,

@@ -51,7 +51,13 @@ unmapped options dropped (they render NULL) — never the source property's
 raw values, which the column does not contain.
 
 **Kind-name-as-value columns.** Resolved straight from `TableReport.kind_values`
--- each rendered label glossed by its source kind's table description.
+-- author-first: a label's entry carrying an author description (an event
+source's `description`) glosses with it; otherwise the label is glossed by
+its source kind's table description.
+
+**Scenario narrative.** The emit's `scenario_description`, unless the
+author's overlay carries a `scenario` slot: its text then stands in the
+emit's place, an empty slot withholding it.
 """
 
 from __future__ import annotations
@@ -66,6 +72,7 @@ from fabulexa_forge.reader.documentation import ColumnDoc, EnumOption
 from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 
 if TYPE_CHECKING:
+    from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.query_spec import ColumnProvenance, TableReport
     from fabulexa_forge.reader.documentation import Documentation
 
@@ -478,15 +485,37 @@ def resolve_kind_value_glosses(
 
     Returns:
         `(label, gloss)` pairs in the column's `kind_values` order -- the
-        gloss is the label's source kind's table description, or None when
-        that kind's table carries no description. Empty when the column has
-        no `kind_values` entry.
+        gloss is the entry's author description when present, else the
+        label's source kind's table description, or None when that kind's
+        table carries no description. Empty when the column has no
+        `kind_values` entry.
     """
     entries = table.kind_values.get(column_name, ())
     return tuple(
         (
             entry.label,
-            doc.table_description(f"{RECORDS_TABLE_PREFIX}{entry.source_kind}"),
+            entry.author_description
+            or doc.table_description(f"{RECORDS_TABLE_PREFIX}{entry.source_kind}"),
         )
         for entry in entries
     )
+
+
+def resolve_scenario_description(
+    doc: "Documentation", overlay: "ReadmeOverlay | None"
+) -> tuple[str | None, bool]:
+    """The export's scenario narrative and whether the author's overlay set it.
+
+    Args:
+        doc: The emit's documentation view.
+        overlay: The parsed overlay, or None.
+
+    Returns:
+        `(text, authored)`. With no overlay `scenario` slot: the emit's
+        `scenario_description` (None when it declares none) and False. With
+        the slot: its body (None when empty -- withheld) and True. The
+        emit's text is never returned beside an authored result.
+    """
+    if overlay is None or overlay.scenario is None:
+        return doc.scenario_description(), False
+    return overlay.scenario or None, True

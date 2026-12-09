@@ -36,3 +36,9 @@ inventory table `entity_type` names:
 
 The labeled tier (the warehouse and the answer key) is built from the same
 emit and names everything above. It is for scoring a hunt, not for doing one.
+
+## scenario
+
+A SIEM backing store: 90 days of firewall and authentication events from a
+segmented corporate network, with the inventory of hosts, accounts, servers
+and firewall rules they involve.
