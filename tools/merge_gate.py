@@ -409,8 +409,9 @@ class _Checks:
 def _gate_export(
     row: MatrixRow, work: Path, bundle: Path, wrap: Sequence[str]
 ) -> tuple[dict[str, str], float]:
-    """run_gates.sh on an export row's dataset: its cells (the corrupted
-    bundle's scd2 and refs as `info:`) and peak."""
+    """run_gates.sh on an export row's dataset, under the row's anchor
+    arguments (its determinism gate re-exports with them): its cells (the
+    corrupted bundle's scd2 and refs as `info:`) and peak."""
     assert row.config is not None
     label = f"{row.world}/{row.row}"
     allowlist = world_link(work, row.world) / "expected-empty.yaml"
@@ -428,6 +429,7 @@ def _gate_export(
             "--label",
             label,
             *(["--expected-empty", str(allowlist)] if allowlist.is_file() else []),
+            *row.extra_args,
         ],
         wrap,
         log,

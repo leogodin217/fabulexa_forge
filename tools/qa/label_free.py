@@ -16,6 +16,9 @@ the reason it labels the answer:
       approach_scan: "the intrusion walk's lifecycle name"
       probing: "a state only the intrusion walks declare"
 
+Only `tokens:` is read; another top-level key (the `unlabeled:` list of configs
+the merge-gate matrix label-checks) is ignored.
+
 Matching is exact or JSON-quoted, never a bare substring, so a token inside a
 longer name (`state__session_developer`, a hostname) is not a hit. One rule
 covers both targets: a string hits a token when it equals the token or contains

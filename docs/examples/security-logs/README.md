@@ -34,7 +34,9 @@ uv run python tools/qa/label_free.py --labels docs/examples/security-logs/labels
 ```
 
 Exit 0 means clean; exit 1 lists every table, column (or file) and token that
-leaked.
+leaked. The file's `unlabeled:` list names the two configs of this tier
+(`source.yaml`, `stream.yaml`); the merge-gate matrix (`tools/merge_gate.py`)
+runs the check on each of their outputs. `label_free.py` reads only `tokens:`.
 
 ## Lesson 2: evaluate (labeled: the warehouse and the answer key)
 

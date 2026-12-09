@@ -13,12 +13,17 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import duckdb
 import yaml
 from _support.spanning import write_spanning
 
 from fabulexa_forge.cli import cmd_export
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from datetime import datetime
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 QA_TOOLS = REPO_ROOT / "tools" / "qa"
@@ -31,8 +36,15 @@ def write_spanning_bundle(dest: Path) -> Path:
     return dest
 
 
-def export_to_duckdb(bundle: Path, config_text: str, root: Path) -> tuple[Path, Path]:
-    """Write `config_text` under `root`, then export it from `bundle` to DuckDB.
+def export_to_duckdb(
+    bundle: Path,
+    config_text: str,
+    root: Path,
+    base_date: datetime | None = None,
+    timezone: str | None = None,
+) -> tuple[Path, Path]:
+    """Write `config_text` under `root`, then export it from `bundle` to DuckDB,
+    under the CLI's `--base-date` / `--timezone` when given.
 
     The config and dataset files are named from the config's `mode`
     (`<mode>.yaml`, `<mode>.duckdb`). The config is written before the export,
@@ -49,7 +61,7 @@ def export_to_duckdb(bundle: Path, config_text: str, root: Path) -> tuple[Path, 
     config = root / f"{mode}.yaml"
     config.write_text(config_text, encoding="utf-8")
     dataset = root / f"{mode}.duckdb"
-    code = cmd_export(bundle, config, dataset, "duckdb")
+    code = cmd_export(bundle, config, dataset, "duckdb", base_date, timezone)
     assert code == 0, f"export of {config} exited {code}"
     return config, dataset
 
@@ -78,10 +90,16 @@ def set_one_cell(dataset: Path, table: str, column: str, value: object) -> None:
 
 
 def run_gates_command(
-    bundle: Path, config: Path, dataset: Path, label: str, expected_empty: Path | None
+    bundle: Path,
+    config: Path,
+    dataset: Path,
+    label: str,
+    expected_empty: Path | None,
+    anchor: Sequence[str] = (),
 ) -> list[str]:
     """The `run_gates.sh` argv gating one dataset under the matrix row `label`,
-    passing `expected_empty` as `--expected-empty` when not None."""
+    passing `expected_empty` as `--expected-empty` when not None, and `anchor`
+    (`--base-date DATE --timezone TZ`) verbatim."""
     allowlist = (
         [] if expected_empty is None else ["--expected-empty", str(expected_empty)]
     )
@@ -97,6 +115,7 @@ def run_gates_command(
         "--label",
         label,
         *allowlist,
+        *anchor,
     ]
 
 

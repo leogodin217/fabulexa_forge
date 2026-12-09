@@ -11,8 +11,13 @@
 # Usage:
 #   tools/qa/determinism.sh <example>     # e.g. nhs, retail, ride-sharing
 #   tools/qa/determinism.sh --bundle DIR --config CONFIG.yaml [--label NAME]
+#                           [--base-date DATE] [--timezone TZ]
 #                                         # one config against one bundle at any
 #                                         # path (run_gates.sh --dataset uses this)
+#
+# --base-date / --timezone are passed verbatim to both export runs. Give them
+# when the dataset was exported with them: an emit with no `runtime` anchor
+# refuses a source export (and any wallclock rendering) without them.
 #
 # Exit code: number of (mode, table) mismatches found (0 = fully deterministic).
 set -uo pipefail
@@ -23,11 +28,13 @@ cd "$REPO_ROOT"
 EX=""
 BUNDLE=""
 ONE_CONFIG=""
+ANCHOR=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bundle) BUNDLE="$2"; shift 2 ;;
     --config) ONE_CONFIG="$2"; shift 2 ;;
     --label)  EX="$2"; shift 2 ;;
+    --base-date|--timezone) ANCHOR+=("$1" "$2"); shift 2 ;;
     -*) echo "unknown flag: $1" >&2; exit 2 ;;
     *) EX="$1"; shift ;;
   esac
@@ -66,11 +73,11 @@ for pair in "${CONFIGS[@]}"; do
   out_a="${WORK}/a-${mode}.duckdb"
   out_b="${WORK}/b-${mode}.duckdb"
 
-  if ! uv run fabulexa-forge export "$BUNDLE" "$cfg" "$out_a" --fmt duckdb >"${WORK}/run_a.log" 2>&1; then
+  if ! uv run fabulexa-forge export "$BUNDLE" "$cfg" "$out_a" --fmt duckdb "${ANCHOR[@]}" >"${WORK}/run_a.log" 2>&1; then
     echo "FAIL ${EX}/${mode}: run A failed"; cat "${WORK}/run_a.log" >&2
     FAILURES=$((FAILURES + 1)); continue
   fi
-  if ! uv run fabulexa-forge export "$BUNDLE" "$cfg" "$out_b" --fmt duckdb >"${WORK}/run_b.log" 2>&1; then
+  if ! uv run fabulexa-forge export "$BUNDLE" "$cfg" "$out_b" --fmt duckdb "${ANCHOR[@]}" >"${WORK}/run_b.log" 2>&1; then
     echo "FAIL ${EX}/${mode}: run B failed"; cat "${WORK}/run_b.log" >&2
     FAILURES=$((FAILURES + 1)); continue
   fi

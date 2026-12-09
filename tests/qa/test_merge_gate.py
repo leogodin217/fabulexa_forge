@@ -19,6 +19,7 @@ import pytest
 
 from qa._matrix_worlds import (
     CURATED_DIMENSIONAL,
+    ITEM_SOURCE_CONFIG,
     load_tool,
     write_item_emit,
     write_world,
@@ -55,16 +56,14 @@ class MatrixRun:
     report: Path
 
 
-def run_matrix(root: Path, files: Mapping[str, str]) -> MatrixRun:
-    """The bed world with committed `files` under `root / "examples"`, run
-    through `merge_gate.py` (no wrap) into `root / "work"` and
-    `root / "report"`."""
-    examples = root / "examples"
-    write_world(examples / WORLD, files)
+def run_runner(root: Path, *only: str) -> MatrixRun:
+    """`merge_gate.py` (no wrap) over the worlds under `root / "examples"`,
+    into `root / "work"` and `root / "report"`, selecting `only`."""
     report = root / "report"
     proc = subprocess.run(
         [sys.executable, str(merge_gate.__file__), "--work", str(root / "work")]
-        + ["--report", str(report), "--examples", str(examples)],
+        + ["--report", str(report), "--examples", str(root / "examples")]
+        + [arg for name in only for arg in ("--only", name)],
         capture_output=True,
         text=True,
         check=False,
@@ -72,6 +71,13 @@ def run_matrix(root: Path, files: Mapping[str, str]) -> MatrixRun:
     with (report / "matrix.tsv").open(encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
     return MatrixRun(proc.returncode, rows, report)
+
+
+def run_matrix(root: Path, files: Mapping[str, str]) -> MatrixRun:
+    """The bed world with committed `files` under `root / "examples"`, run
+    through the whole matrix."""
+    write_world(root / "examples" / WORLD, files)
+    return run_runner(root)
 
 
 def not_clean(run: MatrixRun) -> list[str]:
@@ -164,6 +170,24 @@ def test_measure_reads_a_child_resident_peak(tmp_path: Path) -> None:
 
 
 # --- the full matrix --------------------------------------------------------
+
+
+def test_anchorless_source_row_is_gated_under_its_anchor(tmp_path: Path) -> None:
+    """On an emit with no runtime anchor the source row's export and its
+    gates both run under the anchor arguments: the row is clean and its
+    determinism cell PASS."""
+    world = tmp_path / "examples" / "item"
+    write_item_emit(world / "bundle")
+    (world / "source.yaml").write_text(ITEM_SOURCE_CONFIG, encoding="utf-8")
+
+    run = run_runner(tmp_path, "item/source")
+
+    assert [(r["row"], r["args"]) for r in run.rows] == [
+        ("source", " ".join(merge_gate.ANCHOR_ARGS))
+    ]
+    assert "determinism=PASS" in run.rows[0]["gates"].split()
+    assert not_clean(run) == []
+    assert run.exit_code == 0
 
 
 def test_full_matrix_is_clean(clean_run: MatrixRun) -> None:

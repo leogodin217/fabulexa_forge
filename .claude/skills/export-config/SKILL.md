@@ -1049,11 +1049,16 @@ rows, determinism. For an example under `docs/examples/<world>/` run
 
 ```bash
 tools/qa/run_gates.sh --dataset <out>.duckdb --config my-config.yaml \
-    --bundle <emit_dir> [--expected-empty my-expected-empty.yaml]
+    --bundle <emit_dir> [--expected-empty my-expected-empty.yaml] \
+    [--base-date DATE] [--timezone TZ]
 ```
 
 `--expected-empty` is optional: leave it out when no table is empty (the allowlist
-is then empty, and any empty table fails). Ship at 5/5 PASS. A `STALE`, `UNGATED`,
+is then empty, and any empty table fails). `--base-date` / `--timezone` are for an
+emit with no `runtime` anchor: give the ones you exported with, and the determinism
+gate re-exports under them (without them its re-export is refused and the cell
+reads FAIL). `tools/qa/determinism.sh --bundle DIR --config FILE` takes the same two
+flags. Ship at 5/5 PASS. A `STALE`, `UNGATED`,
 `UNSTABLE` or `MISSING` cell is not a data defect but is not a pass either: rebuild
 and re-gate. `STALE` compares modification times: a config edited after the export
 you gate, a header comment included, makes that dataset stale. Finish the header
@@ -1078,7 +1083,11 @@ column is not enough: a kept JSON column can carry it (a decision's `context`
 records its lifecycle state), and no surface drops one JSON key, so the whole
 column goes and the header says what left with it. Both scans match a token
 that is a whole value or JSON-quoted inside JSON text (a dataset cell, a stream
-string leaf); a token inside a longer name is not a hit.
+string leaf); a token inside a longer name is not a hit. A top-level
+`unlabeled:` list in `labels.yaml` names the configs of the unlabeled tier
+(`unlabeled: [source.yaml, stream.yaml]`): the merge-gate matrix
+(`tools/merge_gate.py`) label-checks each of their outputs. `label_free.py` itself
+reads only `tokens:`.
 
 **`expected-empty.yaml`** is the zero-row gate's allowlist, keyed by mode, each entry
 a table name and the world fact that makes it empty. Every other empty table fails

@@ -47,6 +47,17 @@ dimensional:
           from: prop__name
 """
 
+#: A source config over `write_item_emit`'s one type.
+ITEM_SOURCE_CONFIG = """\
+mode: source
+keys:
+  item: record_index
+source:
+  tables:
+    - name: item
+      kind: item
+"""
+
 #: Records of `write_item_emit`'s one type: 5 % of 40 is 2, under the count
 #: cap of 3, so the share bound is the binding one.
 ITEM_RECORDS = 40

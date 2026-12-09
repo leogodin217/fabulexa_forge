@@ -28,7 +28,9 @@ Five runs, one test:
   plus `order`.
 
 A sixth test plants an overlap in a Type-2 recipe dataset and expects the
-scd2 cell to FAIL.
+scd2 cell to FAIL. A seventh exports an emit with no `runtime` anchor under
+`--base-date` / `--timezone` and gates it with the same two flags: all five
+cells PASS.
 
 Order: the bundle, then the config, then the DuckDB export, so no input is
 newer than the dataset. The dimensional runs populate every table, so they
@@ -39,6 +41,7 @@ allowlist.
 from __future__ import annotations
 
 import subprocess
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import duckdb
@@ -63,11 +66,13 @@ from fabulexa_forge.exporters.dimensional.init import generate_init_config
 from fabulexa_forge.exporters.source.init import generate_source_init_config
 from fabulexa_forge.reader import open_emit
 from qa._gate_runs import (
+    QA_TOOLS,
     export_to_duckdb,
     matrix_cells,
     run_gates_command,
     write_spanning_bundle,
 )
+from qa._matrix_worlds import ITEM_SOURCE_CONFIG, write_item_emit
 from qa.test_scd2_windows import PLANT_OVERLAP, recipe_config_text
 
 if TYPE_CHECKING:
@@ -398,6 +403,43 @@ def test_five_gates_pass(tmp_path: Path, build: Callable[[Path], _Run]) -> None:
     assert matrix_cells(proc.stdout, label) == ["PASS"] * len(_GATES), proc.stdout
 
 
+#: The anchor an emit with no `runtime` block is exported and gated under.
+_BASE_DATE = "2024-01-01"
+_TIMEZONE = "UTC"
+
+
+def test_anchorless_dataset_gates_under_the_given_anchor(tmp_path: Path) -> None:
+    """A source export of an emit with no runtime anchor, exported under
+    `--base-date` / `--timezone` and gated with the same two flags: the
+    determinism gate re-exports under them, so all five cells PASS."""
+    bundle = write_item_emit(tmp_path / "bundle")
+    config, dataset = export_to_duckdb(
+        bundle,
+        ITEM_SOURCE_CONFIG,
+        tmp_path,
+        datetime.fromisoformat(_BASE_DATE),
+        _TIMEZONE,
+    )
+    label = "anchorless"
+
+    proc = subprocess.run(
+        run_gates_command(
+            bundle,
+            config,
+            dataset,
+            label,
+            None,
+            ("--base-date", _BASE_DATE, "--timezone", _TIMEZONE),
+        ),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert matrix_cells(proc.stdout, label) == ["PASS"] * len(_GATES), proc.stdout
+
+
 def test_dataset_mode_scd2_fails_on_planted_overlap(tmp_path: Path) -> None:
     """`run_gates.sh --dataset` over the `dim-scd2-from-records` recipe export
     with an overlap planted in `dim_patient` (keyed `patient_id`): the scd2
@@ -421,3 +463,63 @@ def test_dataset_mode_scd2_fails_on_planted_overlap(tmp_path: Path) -> None:
 
     assert proc.returncode >= 1, proc.stdout + proc.stderr
     assert matrix_cells(proc.stdout, label)[0] == "FAIL", proc.stdout
+
+
+def _run_gates(*argv: str) -> subprocess.CompletedProcess[str]:
+    """`run_gates.sh` under `argv`, output captured."""
+    return subprocess.run(
+        ["bash", str(QA_TOOLS / "run_gates.sh"), *argv],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_anchor_flags_without_dataset_are_a_usage_error() -> None:
+    """`--base-date` / `--timezone` with no `--dataset`: exit 2, naming the
+    flags, before any example is gated."""
+    proc = _run_gates("--base-date", _BASE_DATE, "--timezone", _TIMEZONE)
+
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "given with --dataset only" in proc.stderr
+    assert proc.stdout == ""
+
+
+def test_dataset_mode_without_a_config_file_is_a_usage_error(tmp_path: Path) -> None:
+    """`--dataset` naming a config file that does not exist: exit 2, naming it."""
+    missing = tmp_path / "absent.yaml"
+
+    proc = _run_gates(
+        "--dataset",
+        str(tmp_path / "absent.duckdb"),
+        "--config",
+        str(missing),
+        "--bundle",
+        str(tmp_path),
+    )
+
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert f"no config at {missing}" in proc.stderr
+    assert proc.stdout == ""
+
+
+def test_dataset_mode_without_a_bundle_sidecar_is_a_usage_error(
+    tmp_path: Path,
+) -> None:
+    """`--dataset` naming a bundle directory with no `base.json`: exit 2,
+    naming the missing sidecar."""
+    config = tmp_path / "export.yaml"
+    config.write_text(ITEM_SOURCE_CONFIG)
+
+    proc = _run_gates(
+        "--dataset",
+        str(tmp_path / "absent.duckdb"),
+        "--config",
+        str(config),
+        "--bundle",
+        str(tmp_path),
+    )
+
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert f"no bundle at {tmp_path}/base.json" in proc.stderr
+    assert proc.stdout == ""

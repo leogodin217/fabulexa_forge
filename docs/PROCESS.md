@@ -119,6 +119,17 @@ not only what it adds — the bump becomes a port, run as its own line of work:
   from the new emit's `init` proposal and the `ATLAS.md` guide the emit ships
   beside `run.duckdb` and `base.json`; the old config may be read for the lesson
   it taught, never edited into the new one.
+- **The merge-gate matrix run before the merge.** One command,
+  `uv run python tools/merge_gate.py --work DIR --report DIR [--wrap CMD]`, runs
+  every world under `docs/examples/` through `validate`, every mode (the curated
+  config, else the unedited `init` proposal, else a bare base config), its curated
+  `corrupt.yaml`, an every-operation corrupt config (`tools/every_operation.py`)
+  and the source export of that corrupted bundle. Each export is gated by
+  `tools/qa/run_gates.sh`, each export and stream profiled by
+  `tools/qa/profile.py`, each config a world's `labels.yaml` lists under
+  `unlabeled:` label-checked; every run's resident peak must stay under 4 GiB. It
+  exits 0 only when every row is clean, and its report (`matrix.md`, `matrix.tsv`,
+  profiles, the configs it wrote) is committed under `docs/qa/merge-gate/`.
 - **Dataset packs rebuilt and uploaded before the merge.** The installed wheel pins
   its manifest's release asset URLs, so the rebuilt packs go to a new release,
   marked not-latest until the merge, and the manifest is restamped to them. The
@@ -248,6 +259,6 @@ A feature is verified when its behavior is exercised by the conformance suite an
 
 ## Dataset QA round
 
-A published dataset is judged in the fleet's **dataset QA round**, invoked from the ecosystem repo's `/dataset-qa` skill — two lenses: **mechanism QA** (intent-aware: does the export faithfully reshape what the bundle declares) and **realism QA** (intent-blind reviewers reading the output cold). Forge owns the export half of mechanism QA and is driven only through three stable entry points: `tools/qa/run_gates.sh` (the five mechanical gates — scd2, refs, trace, zero-row, determinism — on an example or, with `--dataset/--config/--bundle`, on a staged pack at any path), `fabulexa-forge export`, and `fabulexa-forge compare` (dataset equality, or `--manifests` for the per-table row-count diff of a fresh render against the previously published one). Nothing else in the repo is a round-facing surface.
+A published dataset is judged in the fleet's **dataset QA round**, invoked from the ecosystem repo's `/dataset-qa` skill — two lenses: **mechanism QA** (intent-aware: does the export faithfully reshape what the bundle declares) and **realism QA** (intent-blind reviewers reading the output cold). Forge owns the export half of mechanism QA and is driven only through three stable entry points: `tools/qa/run_gates.sh` (the five mechanical gates — scd2, refs, trace, zero-row, determinism — on an example or, with `--dataset/--config/--bundle`, on a staged pack at any path; `--base-date/--timezone` carry the anchor a pack of an anchorless emit was exported under into the determinism gate's re-export), `fabulexa-forge export`, and `fabulexa-forge compare` (dataset equality, or `--manifests` for the per-table row-count diff of a fresh render against the previously published one). Nothing else in the repo is a round-facing surface.
 
 Forge triages every finding into one of four buckets: **config error** (fix the export config), **forge gap** (a reshape the grammar cannot express or a defect in the engine — a sprint), **inherited from emit** (the bundle itself carries it — handed to composite through the round, never patched here), or **faithful-and-dropped** (a true reshape of something not worth keeping — closed with a note). The expected-empty allowlist a gate consults lives beside the example's configs (`docs/examples/<example>/expected-empty.yaml`; see `tools/qa/zero_rows.py`); the row-count diff lives in the compare surface ([`architecture/compare.md`](architecture/compare.md) § The manifest row-count diff). The fleet vocabulary above is the round's; forge's own earlier tier A / tier B record stays as written in [`qa/data_qa-round.md`](qa/data_qa-round.md).

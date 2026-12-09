@@ -28,6 +28,12 @@
 # (records__fw_rule.prop__src_zone, 2 of 9 rules, firewall_rules.src_zone).
 # Where a host sits on the network is what a SIEM sees, not the answer; the
 # host_role column itself is dropped by source.yaml and never streamed.
+#
+# `unlabeled:` names the configs of the unlabeled tier, the outputs this file
+# checks. The merge-gate matrix (tools/merge_gate.py) runs label_free.py on
+# each of their outputs; label_free.py itself reads only `tokens:`.
+unlabeled: [source.yaml, stream.yaml]
+
 tokens:
   # --- lifecycle names (the session type an event belongs to) ---
   approach_anytime: >-
