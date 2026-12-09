@@ -1,23 +1,34 @@
-# FabulMixer demo preset — consumer-side flags for the retail demo.
+# FabulMixer demo preset: consumer-side flags for the retail demo.
 # ============================================================
-# Demo glue only — read by the demo launcher (`make mixer-demo EXAMPLE=...`), NEVER
-# by `fabulexa-forge`. Pairs with stream.yaml in this directory; the bundle is at ./bundle.
-# See dev/demo/README.md.
+# Demo glue only: read by the demo launcher (`make mixer-demo
+# EXAMPLE=retail`), never by `fabulexa-forge`. Pairs with stream.yaml in this
+# directory; the bundle is at ./bundle. See dev/demo/README.md.
 #
-# Retail topic set (stream.yaml's declared streams — source.yaml's domain names):
-#   retail.customer          — actor sub-typed to customer (dimension)
-#   retail.product           — entity/product catalogue (dimension)
-#   retail.storefront        — entity/infrastructure health (dimension)
-#   retail.shopping_session  — purchase funnel (dimension)
+# Topic set (stream.yaml's declared streams, named for the source extract's
+# tables):
+#   retail.customer_action  the clickstream (busiest strip): one event per
+#                           visit, view, cart add, comparison, checkout and
+#                           product line bought
+#   retail.customer         the accounts: each new customer, and each
+#                           total_purchases increment
+#   retail.product          the catalogue: each listing and retirement
+#   retail.storefront_host  the incident timeline: status and error_rate
 #
-# entity is sub-typed (its `entity_type` domain is [product, infrastructure]), so it
-# splits into retail.product + retail.storefront — not a single retail.entity.
-# All four topics are dimensions; there are no fact->dimension edges in this config,
-# so joins is empty. This is a valid pure read-back preset.
+# One join: the enriched clickstream. Every retail.customer_action payload
+# carries customer_id, the key of a retail.customer record, so the consumer
+# enriches each action with the customer who acted. A join is a timing
+# dependency on the board: lag the customer strip and the enriched
+# clickstream stalls, its null rate climbing until the customer events catch
+# up. No other payload names another streamed record's key: a customer's
+# storefront host is not projected (it is the one host on every customer),
+# and which product an action touched is the action's bindings, not a field
+# of the action.
 
 windows:
   - 3600000             # 1h tumbling window
 
-joins: []
+joins:
+  - fact: retail.customer_action
+    dim: retail.customer
 
 consumer_offset: earliest

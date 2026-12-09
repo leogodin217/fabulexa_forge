@@ -1,68 +1,103 @@
-# CorruptConfig — retail (TechMart) bundle, light realism pass
+# CorruptConfig: retail, TechMart's extract as a real shop's data arrives
 # ============================================================
-# `fabulexa-forge corrupt docs/examples/retail/bundle --config docs/examples/retail/corrupt.yaml --out <corrupt_dir>`
+# uv run fabulexa-forge corrupt docs/examples/retail/bundle --config docs/examples/retail/corrupt.yaml --out <corrupt_dir>
 #
-# Purpose (realism QA, step 4): the clean emit is TOO clean — the only NULLs
-# anywhere are SCD-2 open-interval ends, ids are dense, and no event is ever
-# lost or double-fired. Real retail data is not like that. This config injects
-# a small, labeled dose of the defects a real site accumulates, at rates low
-# enough that every analysis in the export configs still works. The output is
-# a corrupted base emit every exporter reads; compose it with any export config:
+# Written with the corrupt-config skill against the 5f64ab82 retail emit
+# (populations from its sidecar's row_census) and its ATLAS.md.
 #
-#   fabulexa-forge corrupt docs/examples/retail/bundle --config docs/examples/retail/corrupt.yaml --out /tmp/retail-corrupt
-#   fabulexa-forge export /tmp/retail-corrupt docs/examples/retail/dimensional.yaml /tmp/retail-messy.duckdb --fmt duckdb
+# The clean emit is too clean for a data-quality lesson: every customer has a
+# phone and an address, no action fires twice, and the storefront's health
+# monitor never misses a beat. A real shop's data is not like that. This
+# config injects three labelled defect families, at rates low enough that
+# every analysis in the export configs still works. The output is a
+# corrupted base emit that every export config reads, so compose it with any
+# of them:
 #
-# `defects.json` in the output dir is the deterministic ground truth naming
-# every injected defect — hand it to students as the answer key, or withhold
-# it as the exercise.
+#   uv run fabulexa-forge corrupt docs/examples/retail/bundle --config docs/examples/retail/corrupt.yaml --out <corrupt_dir>
+#   uv run fabulexa-forge export <corrupt_dir> docs/examples/retail/dimensional.yaml <out>.duckdb --fmt duckdb
 #
-# The dose (rates sized against this emit's populations):
-#   - missing contact data, MNAR: budget-segment shoppers are 4x likelier to
-#     have no phone on file (~4% of customers), and ~2% of street
-#     addresses are blank uniformly.
-#   - double-fired clickstream events: ~0.2% of funnel decisions
-#     duplicated verbatim — the classic double-submit.
-#   - a tracking outage: ~300 session state-change events dropped inside two
-#     one-day windows, so sessionization sees gaps there.
+# `defects.json` in <corrupt_dir> names every injected defect, the record it
+# hit and the conformance checks it breaks: hand it to students as the
+# answer key, or withhold it as the exercise.
+#
+# The dose (what the run hits on 5f64ab82)
+# -----------------------------------------
+#   - Missing contact data, missing not at random: 456 of the 11,400
+#     customers (4%) lose their phone, drawn with a budget-segment shopper
+#     weighted four times any other: 301 of 3,900 budget shoppers (7.7%)
+#     against 118 of 5,733 mainstream and 37 of 1,767 premium (2.1% each).
+#     228 (2%) lose their street address, uniformly. The source extract's
+#     customers.phone and customers.street_address show the gaps; the
+#     warehouse carries neither column, and base carries each tracked
+#     column's latest history value, which still holds the phone and address
+#     recorded at arrival. The lesson: count the missing phones by
+#     price_segment, and the gap is not random.
+#   - Double-fired actions: 245 of the 122,886 customer actions (0.2%) are
+#     written twice, a double-submitted click. The base layer then holds two
+#     records under one id, and the warehouse's fact_customer_action shows
+#     each doubled action as four rows under its action_id (123,621 rows,
+#     122,886 distinct action_id); the eight doubled comparisons show as two
+#     rows per side in fact_product_comparison. The source extract's
+#     customer_actions shows each twice (123,131 rows). Count rows per id to
+#     find them; a funnel that counts rows over-counts.
+#   - A monitoring outage: every event the storefront host's health monitor
+#     wrote inside one two-day window is lost from history: 45 events, 15
+#     each of status, error_rate and the health lifecycle's state, at the
+#     onset of the May 2024 incident. The warehouse reads that history:
+#     dim_storefront, the Type-2 incident timeline, has 104 versions instead
+#     of 119, and the May 2024 incident starts on 2024-05-21 at 18:27 instead
+#     of 2024-05-20 at 07:45. A checkout in the lost day and a half joins a
+#     healthy version: the warehouse counts 88 checkouts while degraded,
+#     not 90.
+#
+# defects.json declares 974 defects: missing_value 684 (impact C6: phone and
+# street address are written into history at creation, so the record no
+# longer matches its history), duplicate_row 245 and dropped_event 45 (both
+# contract-only: each breaks a rule the contract states and its conformance
+# checks do not test, one records row per id for the copies).
+# Exporting the corrupted output with dimensional.yaml exits 0.
 
-seed: 11
+seed: 1101
 
 operations:
+  # Budget shoppers leave the phone field blank four times as often.
   - kind: null_cells
     name: mnar_missing_phone_budget_segment
     target:
-      table: records__actor
-      where: { prop__actor_type: customer }
+      table: records__customer
       columns: [prop__phone]
-    amount: { rate: 0.04 }
+    amount: {rate: 0.04}
     placement:
       kind: correlated
       column: prop__segment
       value: budget
       weight: 4.0
 
+  # A blank street address, uniformly.
   - kind: null_cells
     name: missing_street_address
     target:
-      table: records__actor
-      where: { prop__actor_type: customer }
+      table: records__customer
       columns: [prop__street_address]
-    amount: { rate: 0.02 }
+    amount: {rate: 0.02}
 
+  # A double-submitted click: the action written twice, verbatim.
   - kind: duplicate_rows
     name: double_submitted_actions
     target:
-      table: records__tick_decision
-    amount: { rate: 0.002 }
+      table: records__engine__decision
+    amount: {rate: 0.002}
 
+  # The health monitor goes dark for two days: every event in the window is
+  # lost. The count is a cap; the window holds fewer.
   - kind: drop_events
-    name: session_tracking_outage
+    name: storefront_monitoring_outage
     target:
       table: history
-      where: { kind: journey_instance, property: current_state }
-    amount: { count: 300 }
+      where: {kind: infrastructure}
+    amount: {count: 1000}
     placement:
       kind: clustered_temporal
       column: sim_time
-      clusters: 2
-      width: 43200000000000   # 12h half-width: two ~1-day outage windows
+      clusters: 1
+      width: 86400000000000   # one day either side of the outage's centre

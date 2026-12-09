@@ -3,13 +3,13 @@
 Covers every committed preset under docs/examples/ that has both a stream.yaml
 and a demo.yaml.  No test here needs the preset's bundle/ (gitignored, absent
 from most checkouts): build_topic_set is a pure function of the stream config
-(the declared stream names), so the join check runs everywhere.  Only
-test_entity_not_in_marketplace_topic_set still skips without its bundle.
+(the declared stream names), so every check runs everywhere.
 
 Validated constraints per preset:
 - Every joins[].fact and joins[].dim is in build_topic_set(config).
 - Every windows[] entry is a positive int.
 - consumer_offset (when present) is "earliest" or "latest".
+- No topic is named after an engine kind or a format-13 kind.
 """
 
 from __future__ import annotations
@@ -35,19 +35,23 @@ _EXPECTED_JOINS: dict[str, list[dict[str, str]]] = {
         {"fact": "nhs.appointment", "dim": "nhs.patient"},
         {"fact": "nhs.clinical_event", "dim": "nhs.patient"},
     ],
-    "retail": [],
+    "retail": [
+        {"fact": "retail.customer_action", "dim": "retail.customer"},
+    ],
     "ride-sharing": [],
     "ride-sharing-marketplace": [
-        {"fact": "driver", "dim": "zone"},
-        {"fact": "rider", "dim": "zone"},
-        {"fact": "match", "dim": "driver"},
-        {"fact": "match", "dim": "rider"},
+        {"fact": "marketplace.rider", "dim": "marketplace.zone"},
+        {"fact": "marketplace.driver", "dim": "marketplace.zone"},
+        {"fact": "marketplace.match", "dim": "marketplace.rider"},
+        {"fact": "marketplace.match", "dim": "marketplace.driver"},
     ],
 }
 
-
-def _preset_bundle(name: str) -> Path:
-    return _EXAMPLES_ROOT / name / "bundle"
+# The kind names the base layer published before format 15; no topic is
+# named after one.
+_FORMAT_13_KINDS = frozenset(
+    {"actor", "entity", "resource", "journey_instance", "tick_decision"}
+)
 
 
 def _preset_config(name: str) -> Path:
@@ -88,9 +92,9 @@ def test_demo_joins_resolve_against_topic_set(name: str) -> None:
 def test_demo_join_structure_pinned(name: str) -> None:
     """Pin the exact join list per preset.
 
-    Pure read-back presets (retail, ride-sharing) must have no joins; the
-    nhs preset must carry exactly its two declared fact->dim pairs and the
-    marketplace preset exactly its four. A future edit that silently empties
+    The pure read-back preset (ride-sharing) must have no joins; the nhs
+    preset must carry exactly its two declared fact->dim pairs, retail its
+    one and the marketplace preset its four. A future edit that silently empties
     a joined preset's joins, or that adds an unresolved join to a read-back
     preset, must fail this test.
     """
@@ -123,25 +127,21 @@ def test_demo_consumer_offset_valid(name: str) -> None:
         )
 
 
-def test_entity_not_in_marketplace_topic_set() -> None:
-    """'entity' is not in the ride-sharing-marketplace topic set.
+@pytest.mark.parametrize("name", _PRESET_NAMES)
+def test_no_topic_is_an_engine_kind_name(name: str) -> None:
+    """No topic is an engine-kind name or a format-13 kind name.
 
-    The entity kind streams under the declared domain topic 'zone'
-    (source.yaml's table name for entity/zone_market) — never the bare kind
-    'entity'.  This proves the guard tests against the declared topic set,
-    not the raw kind list.
+    A topic's last dotted segment (the whole name when it has no namespace)
+    must not start with `engine__` nor equal a format-13 kind. Guards the
+    `name: engine__...` an unedited `init --mode streaming` proposal writes.
+    Needs no bundle: the topic set is the stream config's declared names.
     """
-    bundle = _preset_bundle("ride-sharing-marketplace")
-    run_db = bundle / "run.duckdb"
-    base_js = bundle / "base.json"
-    if not run_db.exists() or not base_js.exists():
-        pytest.skip("bundle absent for ride-sharing-marketplace — skipping")
-
-    config = load_stream_config(_preset_config("ride-sharing-marketplace"))
-    topic_set = set(build_topic_set(config))
-
-    assert "entity" not in topic_set, (
-        f"'entity' should not be in topic set {sorted(topic_set)}; "
-        "expected the declared domain topic 'zone'"
-    )
-    assert "zone" in topic_set, f"'zone' should be in topic set {sorted(topic_set)}"
+    config = load_stream_config(_preset_config(name))
+    for topic in build_topic_set(config):
+        word = topic.rsplit(".", 1)[-1]
+        assert not word.startswith("engine__"), (
+            f"preset '{name}': topic '{topic}' is named after an engine kind"
+        )
+        assert word not in _FORMAT_13_KINDS, (
+            f"preset '{name}': topic '{topic}' is named after a format-13 kind"
+        )

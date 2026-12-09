@@ -1,8 +1,4 @@
 # The port ledger: tests expected to fail until their area is ported.
 # See docs/architecture/README.md § The port ledger.
-recipes:
-  - "tests/recipes/test_demo_presets.py::test_demo_joins_resolve_against_topic_set[retail]"
-  - "tests/recipes/test_demo_presets.py::test_demo_joins_resolve_against_topic_set[ride-sharing-marketplace]"
-  - "tests/recipes/test_demo_presets.py::test_entity_not_in_marketplace_topic_set"
 datasets:
   - "tests/datasets/test_manifest_hygiene.py::test_shipped_manifest_version_agreement"

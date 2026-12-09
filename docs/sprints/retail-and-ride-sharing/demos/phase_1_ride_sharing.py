@@ -354,8 +354,10 @@ def check_expected_keys(path: Path, mode: str, expected: frozenset[str]) -> list
     return [] if got == expected else [f"{path.name} {mode}: is {got}, not {expected}"]
 
 
-def check_joins(preset: Path, topics: set[str]) -> list[str]:
-    """Every preset join names declared topics; the joins equal the pinned list."""
+def check_joins(
+    preset: Path, topics: set[str], pinned: list[dict[str, str]]
+) -> list[str]:
+    """Every preset join names declared topics; the joins equal `pinned`."""
     joins = yaml.safe_load(preset.read_text(encoding="utf-8")).get("joins") or []
     print(f"    {preset.name} joins: {joins}")
     failures = [
@@ -364,8 +366,8 @@ def check_joins(preset: Path, topics: set[str]) -> list[str]:
         for side in ("fact", "dim")
         if entry[side] not in topics
     ]
-    if joins != PINNED_JOINS:
-        failures.append(f"{preset.name} joins {joins} != pinned {PINNED_JOINS}")
+    if joins != pinned:
+        failures.append(f"{preset.name} joins {joins} != pinned {pinned}")
     return failures
 
 
@@ -460,6 +462,29 @@ def run_readme_sql(text: str, exports: dict[str, Path]) -> list[str]:
     return failures
 
 
+def check_readme(
+    readme: Path,
+    declared: dict[str, dict[str, set[str]]],
+    topics: set[str],
+    exports: Path | None,
+) -> list[str]:
+    """A README's names against the configs, or its names and SQL on exports.
+
+    `declared` maps each export config's file name to its declared tables and
+    columns. With `exports` (a directory holding `<config stem>.duckdb` for
+    each config), the names are looked up in the exports' `duckdb_columns()`
+    instead, and every SQL block runs on the export of the config it names.
+    """
+    text = readme.read_text(encoding="utf-8")
+    if exports is None:
+        print(f"    {readme.name} names against the configs")
+        return check_readme_names(text, declared, topics)
+    print(f"    {readme.name} names and SQL against the exports in {exports}")
+    paths = {name: exports / f"{Path(name).stem}.duckdb" for name in declared}
+    real = {name: export_columns(path) for name, path in paths.items()}
+    return check_readme_names(text, real, topics) + run_readme_sql(text, paths)
+
+
 def check_examples(examples: Path, exports: Path | None) -> list[str]:
     """Parts (f) to (k) on the source, base, stream, preset and README."""
     dimensional = load_export_config(examples / "dimensional.yaml")
@@ -490,16 +515,9 @@ def check_examples(examples: Path, exports: Path | None) -> list[str]:
     failures += check_expected_empty(allow, "source", declared["source.yaml"])
     failures += check_expected_keys(allow, "base", BASE_EMPTY_KINDS)
     print("(j) the mixer preset")
-    failures += check_joins(examples / PRESET, topics)
-    readme = (examples / "README.md").read_text(encoding="utf-8")
-    if exports is None:
-        print("(k) README names against the configs")
-        return failures + check_readme_names(readme, declared, topics)
-    print(f"(k) README names and SQL against the exports in {exports}")
-    paths = {name: exports / f"{Path(name).stem}.duckdb" for name in EXPORT_CONFIGS}
-    real = {name: export_columns(path) for name, path in paths.items()}
-    failures += check_readme_names(readme, real, topics)
-    return failures + run_readme_sql(readme, paths)
+    failures += check_joins(examples / PRESET, topics, PINNED_JOINS)
+    print("(k) the README")
+    return failures + check_readme(examples / "README.md", declared, topics, exports)
 
 
 def main(argv: list[str]) -> int:

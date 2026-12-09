@@ -36,7 +36,7 @@ phases:
       - kind: source
         summary: "retail source.yaml and base.yaml (excludes nothing, domain names incl. engine kinds), their expected-empty sections, their runs (run_gates timeout 900, reason in status first); skill feedback"
   3:
-    status: pending
+    status: complete
     name: "The live feeds, the presets and the corrupted extract"
     demo: "docs/sprints/retail-and-ride-sharing/demos/phase_3_feeds_presets_corrupt.py"
     gate: "uv run pytest tests/recipes tests/datasets tests/test_version_literal_hygiene.py"

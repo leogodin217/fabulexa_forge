@@ -53,9 +53,9 @@ Available presets:
 
 | Name | Description |
 |---|---|
-| `ride-sharing-marketplace` | Ride-sharing marketplace (primary seed) — two-sided market; `driver`/`rider`/`match`/`zone`/`user_session` strips with live fact→dimension join lag. |
+| `ride-sharing-marketplace` | Ride-sharing marketplace (primary seed) — two-sided market; `marketplace.rider`/`marketplace.driver`/`marketplace.match`/`marketplace.zone` strips; rider and driver (fact) → zone (dim) and match → rider and driver joins, so lagging the zone strip stalls the surge enrichment and lagging the driver strip stalls every match. |
 | `ride-sharing` | Ride-sharing — the app database's live feed: `rides.trip`/`rides.driver` strips, demand against supply; pure read-back (no consumer join: a trip's rider, zone and driver are role bindings, not payload fields). |
-| `retail` | Retail domain — `retail.customer`/`retail.product`/`retail.storefront`/`retail.shopping_session` strips; pure read-back (no consumer join). |
+| `retail` | Retail (TechMart) — the shop's live feed: `retail.customer_action`/`retail.customer`/`retail.product`/`retail.storefront_host` strips; `retail.customer_action` (fact) → `retail.customer` (dim) join, so lagging the customer strip stalls the enriched clickstream. |
 | `nhs` | NHS acute trust — the trust's live feed: `nhs.patient`/`nhs.appointment`/`nhs.consultant`/`nhs.clinical_event` strips; `nhs.appointment` and `nhs.clinical_event` (fact) → `nhs.patient` (dim) joins, so lagging the patient strip stalls both. |
 
 Run order with a preset (three terminals, same as the fixture path):

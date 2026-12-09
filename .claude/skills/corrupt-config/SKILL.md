@@ -41,7 +41,7 @@ defects' `rule` in `defects.json` (default `<kind>#<index>`).
 |---|---|
 | `target` | Which tables, rows and columns. Exactly one of `table` / `tables` / `glob` / `category` (`fixed`, `records`, `membership`) / `record_kind`; an optional `where` (exact column = value, every key present in at least one resolved table; no patterns, so a `history` target over several series, such as every `state__*` lifecycle of a kind, takes one operation per `property`); optional `columns` (exact names or fnmatch patterns over the operation's eligible columns). A resolved table lacking a `columns` entry, a `where` key or a placement column contributes nothing, so a class selector stays portable. |
 | `amount` | Exactly one of `rate` (a fraction in (0, 1] of the pooled population; `floor(rate × N)` units) or `count` (at least 1; `min(count, N)` units). |
-| `placement` | Optional biased draw: `entity_scoped` (concentrate on a seeded subset of records), `clustered_temporal` (windows around seeded instants of a BIGINT sim-time column), `correlated` (weight rows where a column equals a value: missing-not-at-random). Omit for a uniform draw. Every operation but `schema_drift` accepts one. Under `clustered_temporal` the draw is confined to the windows, so a `count` above what they hold is a cap: every row in the windows is hit, and `units_selected` reports how many that was (an outage that loses everything in it). |
+| `placement` | Optional biased draw: `entity_scoped` (concentrate on a seeded subset of records), `clustered_temporal` (windows around seeded instants of a BIGINT sim-time column), `correlated` (weight rows where a column equals a value: missing-not-at-random). Omit for a uniform draw. Every operation but `schema_drift` accepts one. Under `clustered_temporal` the draw is confined to the windows, so a `count` above what they hold is a cap: every row in the windows is hit, and `units_selected` reports how many that was (an outage that loses everything in it). Its centres are drawn from the selected rows' own values of the column, so every window holds at least one row, however sparse the series. |
 
 **Selectors reach engine kinds and engine-written tables.** `category`, `record_kind`
 and `glob` resolve over every table in `base.json`. `category: records` on the bed
@@ -198,6 +198,23 @@ export or stream config names that the bundle lacks, author or engine-written, i
 column '<column>' is named by <site> but is absent from this corrupted bundle …`) and
 the export carries on without it, exit 0. On a clean bundle the same config error stays
 an error. Each mode's own `init` proposal, made on the corrupted bundle, exports.
+
+**Aim a defect at what the export reads.** A defect shows downstream only where an
+export reads the cells it hit, so find the export table that reads a target before
+choosing it, and say in the header where a student sees the defect:
+
+- `drop_events`, `freeze_series` and `shift_sim_time` change only `history`. They show
+  where an export reads a series over time (a Type-2 dim, a history-grain fact, a
+  source `versions` log, a stream's `u` events); a column read only at the horizon
+  shows nothing of a lost middle event.
+- `null_cells` on a tracked column changes the records row, not its history: a source
+  state table shows the gap, while base carries the column's latest history value and
+  shows none. A column no export config projects shows the defect nowhere but the
+  corrupted bundle itself.
+- A `duplicate_rows` copy on a records table is a second record under one id. A source
+  state table shows two rows; a dimensional fact over that kind can show more (each
+  join on the record id multiplies it), so count rows per key in the export rather than
+  assuming two.
 
 ## The reference refusal
 

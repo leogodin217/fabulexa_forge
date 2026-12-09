@@ -1,105 +1,118 @@
-# FabulMixer live-perform config — ride-sharing marketplace (primary demo)
+# StreamConfig: ride-sharing marketplace, the live feed (primary mixer demo)
 # ============================================================
-# Drives `fabulexa-forge mixer docs/examples/ride-sharing-marketplace/bundle <this>`
-# (and `fabulexa-forge stream …` for a non-Kafka dry run). Streams a real 30-day
-# two-sided marketplace emit as `state-changes` (113,063 events, measured),
-# producing FIVE Kafka topics — one channel strip per topic on the board:
+# uv run fabulexa-forge stream docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
+# uv run fabulexa-forge mixer  docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/stream.yaml --fmt jsonl --bootstrap-servers localhost:9092
 #
-#   user_session — session-lifecycle DIMENSION (rider trips, driver shifts).
-#                  current_state -> c/u/d, with user_id / session_type on every
-#                  payload. Busiest strip.
-#   rider        — actor sub-type, demand FACT. status + zone (FSM + spatial)
-#                  and the rider scorecard (loyalty_band, ride_count) -> c/u/d.
-#   driver       — actor sub-type, supply FACT. status + zone and the driver
-#                  scorecard (session_rides) -> c/u/d.
-#   match        — pairing FACT. One row per rider<->driver match, with
-#                  rider_id / driver_id on every payload; created at match,
-#                  deactivated at release -> ephemeral c/d. The marketplace
-#                  centerpiece.
-#   zone         — zone-market DIMENSION. supply/demand surge pressure -> c/u.
-#                  Three zones, lowest volume: the laggable dim.
+# Written from `fabulexa-forge init --mode streaming` on the 5f64ab82
+# ride-sharing-marketplace emit, its ATLAS.md and the export-config skill.
+# Every count below was queried on that emit (the sidecar's row_census, and
+# the feed written once with --fast).
 #
-# VOCABULARY (parity with source.yaml): the same mapping the app database
-# applies — actor/rider -> rider, actor/driver -> driver, entity/zone_market ->
-# zone, journey_instance -> user_session, pairing -> match:
-#   - Per-stream `kind_label` mirrors source.yaml's per-source `item_type`;
-#     topics carry the app database's own table names.
-#   - `keys:` is source.yaml's record_index elections verbatim: event keys are
-#     the same compact BIGINTs each state table presents as `id` (the engine's
-#     actor record_id is a 64-hex content hash), and every payload reference
-#     renders its target's index — match.rider_id / driver_id join the rider /
-#     driver topics, rider and driver zone_id joins zone, user_session.user_id
-#     joins rider / driver. Source.yaml's own renames (requester -> rider_id,
-#     counterpart -> driver_id, zone -> zone_id, actor -> user_id,
-#     journey_type -> session_type), applied per stream.
-#   - PARTITIONS: each actor stream projects only its own `sub_type_columns` —
-#     the previous revision projected the driver's session_rides on rider
-#     events and the rider's ride_count on driver events, all-NULL payload
-#     entries on every row (`sub_type_columns` gives the scorecards to one
-#     side each; only status / zone / loyalty_band are shared).
+#   content: state-changes — the tape replayed as an ordered c/u/d CDC stream.
 #
-# `match` payloads surface prop__requester -> rider_id and prop__counterpart ->
-# driver_id — contract-true edges (base.json references; verified all 5,443
-# pairings join a rider requester to a driver counterpart), the same columns
-# source.yaml's match table carries.
-# The producer brackets each match inside the rider's enroute->on_trip->completed
-# user_session.current_state span; the streaming global `seq` (event-time order)
-# preserves that causal nesting automatically. `journey_instance.prop__bound_roles`
-# / `prop__output_roles` are internal coupling bookkeeping (no references) — opaque,
-# not surfaced.
+# The feed is the marketplace's app database going live. Each topic is named
+# marketplace.<the app database's table word>, and the app database's tables
+# and key columns are these words:
 #
-# Demo joins (CLI flags via the paired demo.yaml, not config) — two contract-true
-# fact->dimension dependencies, both laggable on the board:
-#   --join driver:zone --join rider:zone     (actor zone enrichment)
-#   --join match:driver --join match:rider   (a match needs both sides)
-# Mute `zone` -> the surge joins go dark; mute `driver` -> the market goes
-# one-sided and `match` joins stall. One slow stream stalls the pipeline.
-# (See docs/architecture/mixer-consumer.md.)
+#   table     key        the rows
+#   riders    rider_id   the demand side: one row per rider account
+#   drivers   driver_id  the supply side: one row per driver account
+#   zones     zone_id    the three city zones and their pressure signals
+#   matches   match_id   one row per rider-to-driver match
+#
+# An extract of this world names its tables and columns with these words, so
+# a consumer joins the feed against it without meeting an engine noun. The
+# ids are the extract's ids: a rider, driver or zone is its presentation
+# number (from 1), a match its creation-order number (from 0), and every
+# payload reference renders the id of the record it names.
+#
+# Topic set (four topics, events on 5f64ab82)
+# -------------------------------------------
+#   marketplace.rider   22,289  the demand side (busiest strip): 2,369 c,
+#                               19,920 u; no rider leaves
+#   marketplace.driver  16,150  the supply side: 2,162 c, 11,835 u, 2,153 d
+#                               (a driver logging off for good)
+#   marketplace.match   12,463  the matches: 6,233 c, 6,230 d (three still
+#                               held at the tape's end), no u
+#   marketplace.zone     1,543  the surge signal: 3 c, 1,540 u
+#
+# - marketplace.rider: the trip stage (status: requesting, seeking, on_trip,
+#   then completed, declined, abandoned or no_show), the earned ride_count
+#   and loyalty_band, and the rider's two zones: pickup_zone_id (where the
+#   rider hails, fixed at signup) and dropoff_zone_id (where its trips end).
+#   Both are keys of marketplace.zone records.
+# - marketplace.driver: the online stage (status: available, driving,
+#   offline), current_zone_id (where the driver is now: each trip moves it
+#   to the rider's drop-off zone, each deadhead back to base), base_zone_id
+#   (its home zone) and session_rides. current_zone_id and base_zone_id are
+#   keys of marketplace.zone records.
+# - marketplace.zone: name, demand_pressure (from the riders seeking a
+#   match) and supply_pressure (from the drivers available); each change is
+#   a `u`. Local surge is read from the two together. Three zones: the
+#   laggable dimension strip.
+# - marketplace.match: rider_id and driver_id, the two sides of the match
+#   (with rider_id_kind and driver_id_kind beside them: each side is an
+#   any-kind reference, so its kind rides along; rider and driver on every
+#   event). A match is `c` when it is made and `d` when it is released; it
+#   never changes in between.
+#
+# Change scope: the rider and driver strips leave out each lifecycle's state
+# and run (the riders' rider_journey, the drivers' driver_journey). Status
+# is the stage the app shows; the journey's state repeats it with the
+# engine's own steps (waiting, enroute, arrived, tally, ...), and every one
+# would be a `u` on the account.
+#
+# Not streamed, and why (the init proposal streams five kinds):
+#   - engine__decision (0 rows: the world records no decision).
+# Not projected: each account's identity columns (names, phone, address,
+#   payment card, vehicle), the zone's place and dest_weight, the rider's
+#   propensity and the driver's strategy (constants the board never moves),
+#   and the match's match_type (ride_match on every match).
+#
+# Timestamps: no `rebase:`. The anchor is the sidecar runtime
+# (2026-01-09T00:00 UTC); the tape runs 30 days.
 
 content: state-changes
 
-# source.yaml's elections, verbatim — stream identities join the app database.
+# The app database's elections: every id on the wire is the id its table
+# shows.
 keys:
-  actor: record_index
-  entity: record_index
-  journey_instance: record_index
-  pairing: record_index
+  rider: presentation_id
+  driver: presentation_id
+  zone_market: presentation_id
+  engine__pairing: record_index
 
 streams:
-  - name: rider
-    kind: actor
-    sub_types: [rider]
-    # status + zone (FSM + spatial) plus the rider scorecard — rider's own
-    # sub_type_columns only.
-    properties: [status, zone, loyalty_band, ride_count]
+  - name: marketplace.rider
+    kind: rider
+    properties: [status, ride_count, loyalty_band, zone, dest_zone]
+    ignore: [state__rider_journey, run__rider_journey]
     rename:
-      zone: zone_id
-    kind_label: rider
-  - name: driver
-    kind: actor
-    sub_types: [driver]
-    properties: [status, zone, loyalty_band, session_rides]
+      presentation_id: rider_id
+      zone: pickup_zone_id
+      dest_zone: dropoff_zone_id
+
+  - name: marketplace.driver
+    kind: driver
+    properties: [status, zone, base_zone, session_rides]
+    ignore: [state__driver_journey, run__driver_journey]
     rename:
-      zone: zone_id
-    kind_label: driver
-  - name: zone
-    kind: entity
-    sub_types: [zone_market]
-    properties: [demand_pressure, supply_pressure]
+      presentation_id: driver_id
+      zone: current_zone_id
+      base_zone: base_zone_id
+
+  - name: marketplace.zone
+    kind: zone_market
     kind_label: zone
-  - name: user_session
-    kind: journey_instance
-    properties: [current_state, actor, journey_type]
+    properties: [name, demand_pressure, supply_pressure]
     rename:
-      actor: user_id
-      journey_type: session_type
-    kind_label: user_session
-  - name: match
-    kind: pairing
-    # No history-tracked property -> pure create/delete lifecycle (match /
-    # release), with both sides of the market on the payload.
+      presentation_id: zone_id
+
+  - name: marketplace.match
+    kind: engine__pairing
+    kind_label: match
     properties: [requester, counterpart]
     rename:
+      record_index: match_id
       requester: rider_id
       counterpart: driver_id
-    kind_label: match

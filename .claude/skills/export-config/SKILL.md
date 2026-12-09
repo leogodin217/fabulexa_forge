@@ -574,9 +574,7 @@ by the shape of a name.
 
   A history fact's rows are *changes* of value, never writes: the producer drops a
   write that repeats the current value. A `history_point` fact over an answer, an
-  outcome or a reading therefore loses every repeat (on the nhs emit, a patient who
-  gives the same Friends and Family answer twice appears once: 104 of 2,296 survey
-  answers). When each event must count, read the lifecycle's journey or the
+  outcome or a reading therefore loses every repeat: a repeated answer appears once. When each event must count, read the lifecycle's journey or the
   decisions instead, or say in the header and overlay that the fact counts changes.
 
 - **A tracked attribute with many versions per record is a timeline too.** The same
@@ -826,8 +824,7 @@ before you rely on it.
 
   The history's span is not every instant a `date_ref` can read. A `prop__` instant
   column can lie past the horizon: a booking's `prop__opening_at` is the slot
-  assigned, and a booking still `confirmed` at the horizon opens after it (on the
-  nhs emit, years after). Before giving any `prop__` column a `date_ref`, query its
+  assigned, and a booking still `confirmed` at the horizon opens after it. Before giving any `prop__` column a `date_ref`, query its
   `max` against `slice_at`; when it overshoots, either widen the range to cover it
   (and say why in the header) or keep that column a `timestamp` with no date key.
   The export refuses a key outside the range (`date key ... lies outside
@@ -989,7 +986,12 @@ discriminator value is one `where` per stream. Engine kinds stay active in strea
   against the source export without translating. An any-kind reference `<p>` publishes `<p>` and
   `<p>_kind`; renaming it to `<r>` yields `<r>` and `<r>_kind`, so pick an `<r>`
   that reads well with the suffix (`subject: source_host` gives `source_host` /
-  `source_host_kind`). `init --mode streaming` proposes one stream per kind with
+  `source_host_kind`). Two references to one kind on a payload take the FK rule's
+  role-prefixed names (§ Naming): a rider's `zone` and `dest_zone` publish as
+  `pickup_zone_id` and `dropoff_zone_id`, never one bare `zone_id`. An election
+  renders as the sidecar has it: `record_index` counts from 0, a
+  `presentation_id` counter from its `key_space.start`; say which in the header,
+  since a consumer reads the first id. `init --mode streaming` proposes one stream per kind with
   every property, engine kinds and empty kinds included: delete what the feed
   does not need.
 - **A `u` event is a fact even when its payload is not.** A kind stream emits a
@@ -1007,6 +1009,10 @@ discriminator value is one `where` per stream. Engine kinds stay active in strea
   (`- fact: ...` / `  dim: ...`; the launcher parses lines, not flow maps), and pin
   the join list in `tests/recipes/test_demo_presets.py::_EXPECTED_JOINS`, which
   checks every join against `build_topic_set` (the declared names; no bundle).
+  The same module's `test_no_topic_is_an_engine_kind_name` refuses, in every
+  preset, a topic whose last dotted segment starts with `engine__` or is a
+  format-13 kind name (`actor`, `entity`, ...): the lazy `name: engine__pairing`
+  an unedited proposal writes fails there, so rename it (`marketplace.match`).
   When no streamed payload names another streamed record's key (a trip's
   driver is a role binding, not a field of the trip), the preset is read-back:
   write no `joins:` key, pin `[]`, and say why in its header. Never add a join

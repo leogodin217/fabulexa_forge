@@ -1,0 +1,190 @@
+# retail — TechMart's clickstream, three years
+
+TechMart Electronics sells consumer electronics online from 2022-03-01 to
+2025-01-01. 11,400 customers arrive over the three years and make 31,148
+visits; each visit funnels from landing through product views, cart adds and
+comparisons to checkout and purchase, and 1,866 of them end in an order. One
+storefront host serves the shop, and five incidents degrade it; while it is
+degraded, checkout completion collapses.
+
+Six configs read the same emit. The warehouse (`dimensional.yaml`) and the
+shop database (`source.yaml`) carry the clickstream, the catalogue and the
+storefront's health; the answer key (`base.yaml`) carries every column; the
+live feed (`stream.yaml`) and its mixer preset (`demo.yaml`) replay the
+clickstream; and `corrupt.yaml` breaks the emit the way a real shop's data
+arrives. Open `dimensional.yaml` first: its header is the world's census and
+its tables are the lessons.
+
+## The bundle
+
+Every command reads one emit (`run.duckdb` + `base.json`, with `ATLAS.md`
+beside them) from `docs/examples/retail/bundle`. The bundle is not committed.
+Build it with the simulation repo's `tools/regen_example_bundles.sh retail`,
+or point the commands at any retail emit.
+
+## The configs
+
+| Config | Shape | What it teaches |
+|---|---|---|
+| `dimensional.yaml` | The analytics star: `dim_customer`, `dim_product`, `dim_storefront` (the host's health, one row per version), `dim_date`, `fact_customer_action` (the clickstream) and `fact_product_comparison` (one row per product compared) | Funnel conversion, incident impact on checkout, the October 2024 VIP push, Black Friday |
+| `source.yaml` | The shop's database: `customers`, `products`, `storefront_hosts`, `customer_actions`, `customer_action_products` (which product each action touched) and the `versions` audit log | A normalized schema: an action's products live in a link table |
+| `base.yaml` | The answer key: one table per kind, every column, the same ids as `source.yaml` (`customers`, `products`, `storefront_hosts`, `customer_actions`, `engine__pairing`) | Checking a student's answer row by row, the shopping session's state included |
+| `stream.yaml` | The live feed: `retail.customer_action` (the clickstream), `retail.customer`, `retail.product` and `retail.storefront_host` (the incident timeline) | A clickstream as it arrives, one event per action |
+| `demo.yaml` | The mixer preset beside `stream.yaml`: one join, `retail.customer_action` to `retail.customer` | The enriched clickstream stalls when the customer strip lags |
+| `corrupt.yaml` | A corrupted copy of the emit: missing phones and addresses, double-fired actions, a storefront monitoring outage; `defects.json` names every defect | Finding the defects a real extract carries, with the answer key beside it |
+
+`expected-empty.yaml` is the zero-row gate's allowlist: base's
+`engine__pairing` is the one table any config writes empty (this world
+declares no match). Each config's header records what it keeps, what it
+drops and why, with counts from the emit.
+
+## Running them
+
+From the repo root; output paths are yours. A `.duckdb` target must not exist
+yet, a stream's output directory must, and a corrupt output directory must
+not hold an emit.
+
+```bash
+uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/dimensional.yaml out/warehouse.duckdb --fmt duckdb
+uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/source.yaml      out/shopdb.duckdb    --fmt duckdb
+uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/base.yaml        out/answers.duckdb   --fmt duckdb
+mkdir -p out/feed
+uv run fabulexa-forge stream docs/examples/retail/bundle docs/examples/retail/stream.yaml --fmt jsonl --sink file --out out/feed --fast
+make mixer-demo EXAMPLE=retail    # the live board; see dev/demo/README.md
+```
+
+Timestamps render as wallclock through the emit's own anchor
+(2022-03-01T00:00 UTC); no `rebase:` is needed.
+
+## Lesson 1: funnel conversion by channel
+
+`fact_customer_action` holds one row per action, and
+`fact_customer_action.session_key` names the visit it belongs to, so a
+funnel counts distinct visits at each step. `dim_customer.acquisition_source`
+is the channel the customer arrived through:
+
+```sql
+-- on the dimensional.yaml export
+select acquisition_source,
+       count(distinct session_key) as sessions,
+       count(distinct session_key) filter (where action_type = 'add_to_cart') as carted,
+       count(distinct session_key) filter (where action_type = 'begin_checkout') as checked_out,
+       count(distinct session_key) filter (where action_type = 'purchase') as bought,
+       round(100.0 * bought / sessions, 1) as conversion_pct
+from fact_customer_action
+join dim_customer using (customer_id)
+group by acquisition_source
+order by acquisition_source;
+-- organic      12,701 sessions, 7,434 carted, 852 checked out, 669 bought (5.3%)
+-- paid_search   9,276 sessions, 7,091 carted, 742 checked out, 547 bought (5.9%)
+-- referral      3,056 sessions, 2,065 carted, 250 checked out, 184 bought (6.0%)
+-- social        6,115 sessions, 5,435 carted, 617 checked out, 466 bought (7.6%)
+```
+
+Social shoppers deep-link past the product pages and cart eagerly (89% of
+their visits cart something, against 59% of organic visits), and they convert
+best. Organic shoppers browse first and are choosier.
+
+## Lesson 2: checkout completion during an incident
+
+`dim_storefront` holds one row per version of the host's health, from
+`dim_storefront.valid_from` to `dim_storefront.valid_to` (NULL on the version
+open at the horizon); the degraded versions are the five incidents. Join each
+checkout to the version open at its `fact_customer_action.occurred_at` and
+count the visits that went on to buy:
+
+```sql
+-- on the dimensional.yaml export
+select status,
+       count(*) as checkouts,
+       count(*) filter (where session_key in (
+           select session_key from fact_customer_action where action_type = 'purchase'
+       )) as bought,
+       round(100.0 * bought / checkouts, 1) as completion_pct
+from fact_customer_action
+join dim_storefront
+  on occurred_at >= valid_from and (occurred_at < valid_to or valid_to is null)
+where action_type = 'begin_checkout'
+group by status
+order by status;
+-- degraded     90 checkouts,    28 bought (31.1%)
+-- healthy   2,371 checkouts, 1,838 bought (77.5%)
+```
+
+In the shop database the same timeline is the `versions` rows whose
+`item_type` is `storefront_host`; `storefront_hosts.status` is only the
+health at the horizon.
+
+## The corrupted extract
+
+`corrupt.yaml` writes a corrupted copy of the emit, and every export config
+reads it:
+
+```bash
+uv run fabulexa-forge corrupt docs/examples/retail/bundle --config docs/examples/retail/corrupt.yaml --out out/corrupt
+uv run fabulexa-forge export out/corrupt docs/examples/retail/dimensional.yaml out/warehouse-corrupt.duckdb --fmt duckdb
+uv run fabulexa-forge validate out/corrupt    # fails C6, the one check defects.json declares
+```
+
+`out/corrupt/defects.json` lists 974 defects, each with the record it hit and
+the checks it breaks, in three families.
+
+Missing contact data, missing not at random: 456 phones are blank, drawn with
+a budget-segment shopper weighted four times any other, so 7.7% of budget
+shoppers have no phone against 2.1% of the rest; 228 street addresses are
+blank, uniformly. The shop database shows both in `customers.phone` and
+`customers.street_address`; group the gaps by `customers.price_segment`. The
+answer key exported from the corrupted copy shows neither: base carries each
+tracked column's latest history value, and the phone and address were
+recorded there when the customer arrived.
+
+Double-fired actions: 245 actions are written twice. Count rows per action id:
+
+```sql
+-- on the dimensional.yaml export
+select count(*) as action_rows, count(distinct action_id) as actions
+from fact_customer_action;
+-- clean: 122,886 rows, 122,886 actions
+-- corrupted: 123,621 rows, 122,886 actions (each doubled action shows four times)
+```
+
+A monitoring outage: two days at the onset of the May 2024 incident, 45
+health events lost from history. `dim_storefront` drops from 119 versions to
+104, the incident starts on 2024-05-21 at 18:27 instead of 2024-05-20 at
+07:45, and Lesson 2's degraded checkouts fall from 90 to 88:
+
+```sql
+-- on the dimensional.yaml export
+select count(*) as versions,
+       count(*) filter (where status = 'degraded') as degraded_versions
+from dim_storefront;
+-- clean: 119 versions, 59 degraded; corrupted: 104 versions, 51 degraded
+```
+
+Hand `defects.json` to students as the answer key, or withhold it as the
+exercise.
+
+## Traps
+
+- A purchase row is one product line, not one order: count distinct
+  `fact_customer_action.session_key` for orders (1,866), rows for lines
+  (3,071).
+- `fact_customer_action.product_id` is NULL on a comparison: its two
+  products are in `fact_product_comparison`, one row per side.
+- `dim_storefront` has 119 rows for one host: join on time, not on
+  `dim_storefront.storefront_id` alone.
+- `dim_customer.total_purchases` is the count at the horizon, not at the
+  time of an action.
+- `fact_customer_action.session_key` is the engine's own name for the visit:
+  group by it, do not parse it.
+- On the live feed, `retail.customer_action` names its customer in
+  `customer_id` beside `customer_id_kind` (always `customer`), and a
+  `retail.customer` update is a total_purchases increment, nothing else.
+
+## Pointers
+
+- `docs/examples/retail/bundle/ATLAS.md`: the world's own description of its
+  types, lifecycles, streams and calendar events.
+- `docs/architecture/`: `source.md`, `streaming.md`, `dimensional.md` and
+  `base.md` for each mode's semantics; `docs/recipes/README.md` for the
+  corrupter recipes.
