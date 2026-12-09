@@ -101,10 +101,15 @@ not only what it adds — the bump becomes a port, run as its own line of work:
 - **A long-lived port branch.** It branches off main, and main never merges into
   it. Main keeps shipping, but takes fixes only; each fix is carried to the port
   branch by hand. The port branch merges to main once, when the port is done.
-- **A port ledger.** A file lists, by test area, the tests expected to fail until
-  their area is ported; a collection hook runs each as a strict expected failure,
-  so a listed test that starts passing fails the run. An entry is removed only by
-  the port that makes its test pass, and the ledger is empty before the merge.
+- **A port ledger, built for the port and deleted before its merge.** A file
+  lists, by test area, the tests expected to fail until their area is ported; a
+  collection hook runs each as a strict expected failure, so a listed test that
+  starts passing fails the run. An entry is removed only by the port that makes
+  its test pass. Once the ledger is empty, the file, the hook and its tests are
+  deleted before the port branch merges; no ledger lives on main between ports.
+  The last implementation is at commit `d3cb499` (`tests/port_ledger.yaml`,
+  `tests/_support/port_ledger.py` and its tests); restore it from there for the
+  next port.
 - **One design per mode or area,** each probed against real emits of the new
   format before its sprint starts, so the design is written on what the emits
   hold, not on what the contract text suggests.

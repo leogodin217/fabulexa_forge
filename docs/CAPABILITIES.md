@@ -42,8 +42,7 @@ How each mode presents the columns the contract adds — lifecycle state, origin
 capacity and booking, any-kind references, membership join order — is that mode's
 port. Every mode is ported, as are the derivations layer, incremental export, the
 companion artifacts, playback (both tiers and the stream head), the mixer and the
-corrupters, and so are the datasets: the port ledger
-([`architecture/README.md`](architecture/README.md) § The port ledger) is empty.
+corrupters, and so are the datasets.
 
 ---
 

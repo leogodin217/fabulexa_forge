@@ -352,45 +352,6 @@ version bump should surface, never version-integer or sidecar-shape churn:
   against an explicit allowlist; a historical-rationale mention (where the version
   *is* the content) is allowlisted with its reason.
 
-### The port ledger
-
-[`tests/port_ledger.yaml`](../../tests/port_ledger.yaml) lists, by test area, the
-node ids of tests expected to fail until their area is ported to the vendored
-contract. A collection hook
-([`tests/_support/port_ledger.py`](../../tests/_support/port_ledger.py)) marks each
-listed test as a strict expected failure, its reason naming the area ("awaits the
-<area> port"), and keeps the ledger exact in both directions:
-
-| Condition | Result |
-|---|---|
-| a listed test fails or errors (setup included) | reported as an expected failure |
-| a listed test passes | the run fails (strict): the port that fixed it removes the entry |
-| a listed id's file does not exist, or the file was collected whole and yielded no such id | the session fails at collection, naming the stale id |
-| a listed id's file was not collected, or was narrowed to some of its tests by node id | no effect |
-| a listed test is filtered out by keyword, marker or `--deselect` | no effect |
-| last-failed selection (`--lf`) is active | collected listed tests are still marked; the stale-id check is not run |
-| a test module cannot be imported | a collection error — a module is never ledgered whole, and every module stays importable |
-| a test exercises a deleted capability | deleted with the capability, never ledgered |
-
-Staleness is judged on the collection before keyword, marker and `--deselect`
-filtering, so those filters never make an id stale. Last-failed selection differs:
-pytest narrows a file to its previously failed tests, and empties a file with none,
-while collecting it — before any collection-modify hook sees the items — and records
-a strict expected failure as skipped, never as failed. Under `--lf` the hook cannot
-tell a stale id from a narrowed one, so the stale-id check is suspended for that
-session. A file is collected whole when it was named by path or found under a named
-directory, not narrowed by node id.
-
-Areas are test areas, one per test directory, so every failing test has one:
-dimensional, source, base, streaming and companion (`tests/exporters/<mode>/`),
-exporters (the shared modules directly under `tests/exporters/`), playback,
-derivations, incremental, corrupters, writers, cli (`tests/test_cli*`), recipes,
-datasets, integration. The reader, conformance, fixture-builder, dimensional, source,
-base, streaming, companion, exporters, derivations, incremental, corrupters, writers,
-cli, recipes, integration, playback and datasets areas carry no entries: every area is
-ported, and the ledger is empty. An entry is removed only by the port that makes its
-test pass, and added only by a design that states why.
-
 ## Status
 
 | Area | Status |
@@ -438,4 +399,3 @@ test pass, and added only by a design that states why.
 | Queue-state export (`membership__*` → wait time, FIFO/priority) | Planned (Stage 5) — the point-in-time prong is retired, shipped as `mode: base` + `slice_at` |
 | Branch-aware export + provenance lineage | Parked — needs a multi-branch / provenance contract |
 | Fixture builder (`write_emit` over type / lifecycle / engine-kind declarations, both files of every fixture emit) + spanning and negative fixtures + the opt-in conformance sweep (`conformant_emits` / `nonconformant_emit`; `tests/playback` and the four reconstruction files) | Implemented — § Inputs and fixtures |
-| Port ledger — `tests/port_ledger.yaml` + the strict-xfail collection hook; reader, conformance, fixture-builder, dimensional, source, base, streaming, companion, exporters, playback, derivations, incremental, corrupters, writers, cli, recipes, integration and datasets areas ported; the ledger is empty | Implemented — § The port ledger |
