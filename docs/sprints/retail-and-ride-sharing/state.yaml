@@ -2,7 +2,7 @@ sprint: retail-and-ride-sharing
 parent_branch: base-format-15
 baseline_sha: 8037c18ff8dfb32433152e984124807687b3f68b
 started: 2026-12-08
-current_phase: 1
+current_phase: 2
 capabilities:
   - examples: [ride-sharing all modes + preset + README, retail all modes + preset + corrupt + README, marketplace stream + preset, expected-empty per world]
   - recipes: [demo-preset ledger entries removed (5 -> 1), format-15 topic-name test replaces the entity test]
@@ -16,7 +16,7 @@ gates:
     - "uv run pytest tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
 phases:
   1:
-    status: pending
+    status: complete
     name: "ride-sharing"
     demo: "docs/sprints/retail-and-ride-sharing/demos/phase_1_ride_sharing.py"
     gate: "uv run pytest tests/recipes tests/datasets tests/test_version_literal_hygiene.py"

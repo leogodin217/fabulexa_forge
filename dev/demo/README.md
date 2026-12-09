@@ -54,7 +54,7 @@ Available presets:
 | Name | Description |
 |---|---|
 | `ride-sharing-marketplace` | Ride-sharing marketplace (primary seed) — two-sided market; `driver`/`rider`/`match`/`zone`/`user_session` strips with live fact→dimension join lag. |
-| `ride-sharing` | Ride-sharing — `trip`/`trip_lifecycle` strips; pure read-back (no consumer join). |
+| `ride-sharing` | Ride-sharing — the app database's live feed: `rides.trip`/`rides.driver` strips, demand against supply; pure read-back (no consumer join: a trip's rider, zone and driver are role bindings, not payload fields). |
 | `retail` | Retail domain — `retail.customer`/`retail.product`/`retail.storefront`/`retail.shopping_session` strips; pure read-back (no consumer join). |
 | `nhs` | NHS acute trust — the trust's live feed: `nhs.patient`/`nhs.appointment`/`nhs.consultant`/`nhs.clinical_event` strips; `nhs.appointment` and `nhs.clinical_event` (fact) → `nhs.patient` (dim) joins, so lagging the patient strip stalls both. |
 

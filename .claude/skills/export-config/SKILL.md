@@ -72,8 +72,9 @@ from the vocabulary these two ship.
   `engine__queue`, `queue`, `decision` or `pairing` because the engine kind is. Name
   what the rows mean in the domain: the waiters of the queue in front of a ward's
   beds are `fact_bed_wait`; a decision recording which clinician an admission was
-  assigned is `fact_clinician_assignment`. Only `mode: base` keeps kind names, because base is
-  kind-shaped by definition.
+  assigned is `fact_clinician_assignment`. `mode: base` names engine kinds in the
+  domain's words too (§ Per mode, Base); only an empty engine kind keeps its
+  contract name there.
 - **Keys are domain-named, and an FK carries its target key's name by default.** A
   dim keyed on `patient_id` is joined from every fact by a column called `patient_id`.
   Never ship a bare `id` or `record_id` as an output column name, and never key every
@@ -607,7 +608,11 @@ by the shape of a name.
   `fk: {via: reference}`**, never a plain `from: record_id`, which ships the raw
   engine id and joins nothing keyed on an election (§ Per mode, `keys:`). An
   engine-kind owner (the queue in front of the beds) gets a domain-named dim of its
-  own. The pattern is `examples/recipes/fact-from-membership/config.yaml`; a fact's
+  own when the kind holds several records a query tells apart. When the census
+  counts one (every unit shares one queue), that dim is a single row and its fk the
+  same value on every wait: leave the owner out, key the fact on the member and its
+  join instant, and keep `join_index` as a column (it is the queue's join order, so
+  a FIFO check compares it with the leave order); the header says why. The pattern is `examples/recipes/fact-from-membership/config.yaml`; a fact's
   FK through a role binding is `examples/recipes/fact-fk-via-membership/config.yaml`
   with `where: {elem__role_name: <role>}` on the `fk`:
 
@@ -776,9 +781,13 @@ before you rely on it.
   wants day grain; TIMESTAMP windows keep the key unique.
 - **`date_dimension`** (`from` / `to`, ISO dates) generates `dim_date`
   (`examples/recipes/date-dimension/config.yaml`); `date_ref` columns key into it. Its
-  range must cover every date a `date_ref` produces. For the simulated span, read
-  the anchor and the history's first and last `sim_time` (this opens `run.duckdb`);
-  widen the range for any parsed date column (a birth date) outside it:
+  range must cover every date a `date_ref` produces. Span the emit, not its
+  history: from the anchor (`runtime.start_datetime`) to the horizon (the anchor
+  plus the branch's `slice_at`). The history's last `sim_time` falls short of the
+  horizon whenever the world goes quiet before it, and a calendar cut there ends
+  before the emit does. The script prints both and proposes the emit's span (it
+  opens `run.duckdb`); widen the range for any parsed date column (a birth date)
+  outside it:
 
   ```bash
   uv run python - <emit_dir> <<'EOF'
@@ -788,12 +797,15 @@ before you rely on it.
   s = json.load(open(f"{sys.argv[1]}/base.json"))
   rt = s["runtime"]
   start = datetime.fromisoformat(rt["start_datetime"]).astimezone(ZoneInfo(rt["timezone"]))
+  (branch,) = s["branches"]                  # exactly one branch per emit
   c = duckdb.connect(f"{sys.argv[1]}/run.duckdb", read_only=True)
   lo, hi = c.execute("select min(sim_time), max(sim_time) from history").fetchone()
-  first, last = (start + timedelta(microseconds=ns // 1000) for ns in (lo, hi))
+  first, last, horizon = (start + timedelta(microseconds=ns // 1000)
+                          for ns in (lo, hi, branch["slice_at"]))
   print(f"anchor {start} ({rt['timezone']}); sim_time is integer nanoseconds from it")
   print(f"history spans sim_time {lo} .. {hi} = {first} .. {last}")
-  print(f'date_dimension: {{from: "{first.date()}", to: "{last.date()}"}}')
+  print(f"horizon (slice_at {branch['slice_at']}) = {horizon}")
+  print(f'date_dimension: {{from: "{start.date()}", to: "{horizon.date()}"}}')
   EOF
   ```
 
@@ -834,12 +846,20 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   on every row: leave `ref_kind__<p>` out of `columns` (or `ignore` it) and name the
   id after its one target (`patient_id`). A junction's member pair is the same:
   drop `member__<f>__kind` when its targets are one kind.
+- A junction over a `roles__bound` collection cannot be split by role: a source
+  `where` keys owner columns only, never an `elem__` field. Ship one junction
+  with the role as a column (`elem__role_name` renamed `role_name`) and, when the
+  roles bind different kinds, the member's kind as the column saying which table
+  its id joins.
 - A table `rename` and its `versions` source's `rename` take different keys: the
   table's are source column names (`prop__capacity__units`), the source's are bare
   property names (`capacity__units`). Rename a column in both, or the log's
   `changes` keys disagree with the table's columns; one YAML anchor cannot serve
   both. A table's `render` election reaches the log on its own (the `changes`
-  values of a render-elected property are in the elected form).
+  values of a render-elected property are in the elected form). A source's
+  `rename` reaches properties only: the update that ends a record carries
+  `active` and `deactivated_at` under those names, whatever the table renames
+  `deactivated_at` to (a source `rename` of it is refused). Say so in the header.
 
   ```yaml
   mode: source
@@ -873,9 +893,16 @@ relabels a table (`table: records__<kind>`) or its columns, never splits:
   base:
     rename:
       - table: records__engine__queue
-        name: bed_queue
+        name: bed_queues
   ```
 
+- **Name every table in the domain's words, engine kinds included.** A base table
+  takes the plural noun the world's source extract uses for the same rows (the
+  answer key is read beside the student's extract, so the same rows carry the same
+  noun); where source splits a kind, base takes the noun of the whole; where source
+  does not ship a non-empty kind, the noun the atlas gives it. A kind with no rows
+  keeps its contract name (`engine__pairing`): it has no rows to name, and the name
+  tells a reader exactly which engine surface the world never uses.
 - **Base's default column names are not domain names.** Only the table loses its
   prefix (`records__patient` -> `patient`); every `prop__<p>` keeps its prefix, and
   the key columns follow the *kind*, not the renamed table: renaming
@@ -922,7 +949,10 @@ discriminator value is one `where` per stream. Engine kinds stay active in strea
   `record_id`; elect the same surface as the batch export the feed is joined to
   (`record_index` in both), or the feed's ids join nothing there. `rename` takes
   the elected surface's contract name as a key (`record_index: event_id`), so the
-  topic's key is domain-named. An any-kind reference `<p>` publishes `<p>` and
+  topic's key is domain-named. Name each topic `<namespace>.<the source table's
+  word, singular>` (`clinic.patient` for a `patients` table), with the source
+  table's column words as `rename` targets, so a consumer joins the feed
+  against the source export without translating. An any-kind reference `<p>` publishes `<p>` and
   `<p>_kind`; renaming it to `<r>` yields `<r>` and `<r>_kind`, so pick an `<r>`
   that reads well with the suffix (`subject: source_host` gives `source_host` /
   `source_host_kind`). `init --mode streaming` proposes one stream per kind with
@@ -943,6 +973,10 @@ discriminator value is one `where` per stream. Engine kinds stay active in strea
   (`- fact: ...` / `  dim: ...`; the launcher parses lines, not flow maps), and pin
   the join list in `tests/recipes/test_demo_presets.py::_EXPECTED_JOINS`, which
   checks every join against `build_topic_set` (the declared names; no bundle).
+  When no streamed payload names another streamed record's key (a trip's
+  driver is a role binding, not a field of the trip), the preset is read-back:
+  write no `joins:` key, pin `[]`, and say why in its header. Never add a join
+  for the demo's sake.
 
 ## Publishing an example
 

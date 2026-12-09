@@ -1,0 +1,29 @@
+# Zero-row allowlist for the ride-sharing exports (tools/qa/zero_rows.py):
+# mode -> {table: reason}. A table named here may export empty; every other
+# empty table fails the zero-row gate.
+#
+# Census of the 5f64ab82 emit (base.json row_census): two tables are empty,
+# records__engine__pairing (the world declares no match) and
+# membership__trip__roles__output (no output-only select fired). Every other
+# table carries rows; the smallest are records__engine__queue (1) and
+# records__zone (5).
+#
+# dimensional: none. dimensional.yaml declares no table over either empty
+# one, and every table it declares reads a populated one: the smallest are
+# dim_zone (5 rows) and dim_driver (6); the generated dim_date has 8 rows.
+# The block stays, empty, so every world's gate run reads the same
+# convention.
+dimensional: {}
+#
+# source: none. source.yaml declares no table over either empty one (its
+# header says why each is left out), and every table it declares reads a
+# populated one: the smallest is dispatch_queues (1 row, the one queue). The
+# block stays, empty, for the same reason as dimensional's.
+source: {}
+#
+# base: the one empty records kind. base.yaml excludes nothing, so every kind
+# ships, and engine__pairing ships empty under its contract name (a world
+# fact, not a broken export). Base writes no membership-category table, so the
+# empty trip.roles__output reaches no output.
+base:
+  engine__pairing: "the census counts 0 rows in records__engine__pairing: the world declares no match; base ships every kind"
