@@ -47,7 +47,7 @@ phases:
       - kind: source
         summary: "docs/qa/merge-gate/domain-reading.md: every profile read against the world's ATLAS.md, config header and expected-empty.yaml (Decision 5)"
   4:
-    status: pending
+    status: complete
     name: "Section 1 reconciled"
     demo: "docs/sprints/merge-gate/demos/phase_4_reconciled.py"
     gate: "uv run pytest tests/test_version_literal_hygiene.py"
