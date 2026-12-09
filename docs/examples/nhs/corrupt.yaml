@@ -39,8 +39,8 @@
 #      creation-row census (C13, 48).
 #
 # In the dimensional export above: `dim_patient` rows with an empty
-# `ethnic_category`; `fact_booking` (one row per booking status change) holds
-# 26 (booking_id, status) pairs twice; `fact_inpatient_spell_state` is 123
+# `ethnic_category`; `fact_booking` (one row per booking, its status at the
+# horizon) holds 26 booking_ids twice; `fact_inpatient_spell_state` is 123
 # rows short of the clean export's.
 
 seed: 12

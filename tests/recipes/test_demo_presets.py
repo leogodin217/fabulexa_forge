@@ -89,9 +89,10 @@ def test_demo_join_structure_pinned(name: str) -> None:
     """Pin the exact join list per preset.
 
     Pure read-back presets (retail, ride-sharing) must have no joins; the
-    marketplace preset must carry exactly the four declared fact->dim pairs.
-    A future edit that silently empties marketplace's joins, or that adds an
-    unresolved join to a read-back preset, must fail this test.
+    nhs preset must carry exactly its two declared fact->dim pairs and the
+    marketplace preset exactly its four. A future edit that silently empties
+    a joined preset's joins, or that adds an unresolved join to a read-back
+    preset, must fail this test.
     """
     demo = _load_demo(name)
     actual = demo.get("joins") or []

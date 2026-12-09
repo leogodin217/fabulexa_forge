@@ -19,7 +19,8 @@
 # Here: `patient` elects `record_index` (this fixture mints no
 # presentation keys; the rendering rule is identical for a
 # presentation_id election — see docs/examples/nhs/dimensional.yaml,
-# whose `keys:` block elects actor -> presentation_id).
+# whose `keys:` block elects presentation_id for the seven types that
+# mint one, patient among them, and record_index for the clinic books).
 # The wait fact is membership grain over the engine-written waiters of
 # the queue that serves the beds (engine__queue.waiters), keyed on the
 # contract's membership row key (owner, join_index) — a patient may
