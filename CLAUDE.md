@@ -42,8 +42,9 @@ supported `base_format_version`, defined by `contract/base-format.md` +
   coupling. The standalone `.venv` makes this physical — anything outside the contract
   is unresolvable, and mypy-strict and the tests surface any stray import.
 - **Read the sidecar, not this spec.** `base.json` is the authoritative, *per-emit*
-  table and column list. The spec is the *minimum* — producers add provenance columns
-  and future-version fields. Never hard-code column lists from the spec.
+  table and column list. The spec is the *minimum* — each emit carries its own kinds
+  and value columns, and its sidecar may carry fields the spec does not list. Never
+  hard-code column lists from the spec.
 - **Version-gate.** Refuse any `base_format_version` the vendored contract does not
   define. No auto-upgrade.
 - **Vendored, not linked.** `contract/` holds copies, re-synced when the spec version
@@ -206,7 +207,7 @@ one external surface: adapting to its version bumps is versioning, not a shim.)
 
 | Stage | Scope | Status |
 |---|---|---|
-| 1 | Reader + conformance (C1–C15), trunk-only | Shipped |
+| 1 | Reader + conformance (`validate` runs C1–C13 and C15–C20; the contract has no C14), trunk-only | Shipped |
 | 2 | Dimensional exporter, config envelope, CSV/DuckDB writers, anchor, `export` + `init` | Shipped |
 | 3 | Source + base + streaming exporters, derivations layer, incremental driver, playback, mixer | Shipped |
 | 4 | Corrupter family + defect manifest | Shipped |
@@ -222,8 +223,9 @@ parked pending a contract extension.
 
 These come from the bundle contract (`contract/`) — **never alias them**: emit, base layer, sidecar
 (`base.json`), `fork_path`, branch, trunk, slice / `slice_at`, pin / `pinned_ids`,
-`runtime` anchor, firing, history (long-form SCD-2), membership interval,
-fixed-category / records-category / membership-category table, provenance opt-in.
+`runtime` anchor, history (long-form SCD-2), membership interval,
+fixed-category / records-category / membership-category table, declared type, engine
+kind, collection, lifecycle.
 
 Repo-local terms: **exporter** (base → different shape), **corrupter** (base → broken
 base), **export config**, **target shape**, **fidelity**, **reader**, **recipe**

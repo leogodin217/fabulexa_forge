@@ -95,6 +95,32 @@ A `base_format_version` bump is adopted in two phases, each its own unit of work
    attribute consulted, a fold redesigned around a new guarantee). Each is its own
    design and its own sprint.
 
+When phase 1 cannot go green additively — the bump changes what the format means,
+not only what it adds — the bump becomes a port, run as its own line of work:
+
+- **A long-lived port branch.** It branches off main, and main never merges into
+  it. Main keeps shipping, but takes fixes only; each fix is carried to the port
+  branch by hand. The port branch merges to main once, when the port is done.
+- **A port ledger.** A file lists, by test area, the tests expected to fail until
+  their area is ported; a collection hook runs each as a strict expected failure,
+  so a listed test that starts passing fails the run. An entry is removed only by
+  the port that makes its test pass, and the ledger is empty before the merge.
+- **One design per mode or area,** each probed against real emits of the new
+  format before its sprint starts, so the design is written on what the emits
+  hold, not on what the contract text suggests.
+- **A triage before the examples.** Every shipped example and recipe is sorted by
+  what the new format does to it before any is touched.
+- **Examples rewritten, never converted.** Each example config is written afresh
+  from the new emit's `init` proposal and the `ATLAS.md` guide the emit ships
+  beside `run.duckdb` and `base.json`; the old config may be read for the lesson
+  it taught, never edited into the new one.
+- **Dataset packs rebuilt and uploaded before the merge.** The installed wheel pins
+  its manifest's release asset URLs, so the rebuilt packs go to a new release,
+  marked not-latest until the merge, and the manifest is restamped to them. The
+  datasets workflow is skipped on the port branch while its packs carry the old
+  format, which the port's reader refuses; the skip is removed with the restamp, so
+  the merge PR runs the real `datasets get` and every printed command.
+
 Three costs attend a re-vendor; only the third deserves thought, and the fixture
 invariants exist so the first two cannot bury it (see
 [`architecture/README.md`](architecture/README.md) § Inputs and fixtures):

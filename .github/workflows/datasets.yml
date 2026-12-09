@@ -32,10 +32,6 @@ concurrency:
 jobs:
   manifest:
     name: list manifest entries
-    # The base-format-15 port reads only format-15 emits, and the published packs are
-    # format 13 until the port's format-15 pack ships, so this job is red by design on
-    # that branch. Skipping it here skips `dataset` too (it needs this job).
-    if: github.head_ref != 'base-format-15'
     runs-on: ubuntu-latest
     outputs:
       names: ${{ steps.names.outputs.names }}
@@ -118,7 +114,7 @@ jobs:
           cat "$RUNNER_TEMP/commands.txt"
 
       # Every command is attempted so one run reports every broken config.
-      # stdout goes to a file (streams emit up to ~100 MB); stderr stays in
+      # stdout goes to a file (streams emit up to ~300 MB); stderr stays in
       # the log. Outputs land outside the checkout, so `uv run` is pointed at
       # the project explicitly — from runner.temp it would find no venv.
       - name: Run the printed commands

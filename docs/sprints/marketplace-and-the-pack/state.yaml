@@ -45,7 +45,7 @@ phases:
     gate: "uv run pytest tests/recipes tests/datasets tests/test_cli_datasets.py tests/test_version_literal_hygiene.py"
     note: "After the phase commit, STOP: end the turn with 'Control session: UPLOAD NEEDED' (archive paths, sizes, sha256s, the commit, proposed release notes). Phase 4 waits for control's asset URLs."
   4:
-    status: pending
+    status: complete
     name: "The release restamped, the ledger emptied, the docs"
     demo: "docs/sprints/marketplace-and-the-pack/demos/phase_4_release.py"
     gate: "uv run pytest tests/recipes tests/datasets tests/test_cli_datasets.py tests/test_version_literal_hygiene.py tests/_support/test_port_ledger.py"

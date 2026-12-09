@@ -11,10 +11,10 @@ datasets:
       cycling between use and idleness, a metered usage firehose rated
       through per-SKU tier ladders, promotions and post-renewal credits; the
       facts of a monthly invoice, never the invoice itself.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v10/saas-billing.tar.gz
-    sha256: d92a3759bb16969c724f04b9d20a9b0de6995e8633eeb0454503dc08bac21019
-    size_bytes: 41037239
-    base_format_version: 13
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v11/saas-billing.tar.gz
+    sha256: 1591c7c223906e649a3d25e03855ad0c0fd8748f63a968377c566fc4d0092515
+    size_bytes: 64665989
+    base_format_version: 15
     configs: [dimensional.yaml]
     commands:
       - fabulexa-forge export {dir}/bundle {dir}/dimensional.yaml saas-billing-star.duckdb --fmt duckdb
@@ -24,10 +24,10 @@ datasets:
       from one arrivals stream through A&E, wards, outpatient clinics,
       diagnostics, cancer and surgical pathways, competing for consultants,
       beds, theatres and clinic slots under seasonal demand pressure.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v10/nhs.tar.gz
-    sha256: 27e5028544338f765f2f0dfa5a6377ca498e0fa2be1ef42734364471eb58897d
-    size_bytes: 11297745
-    base_format_version: 13
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v11/nhs.tar.gz
+    sha256: 06a0c725c5a7e75d35fda8e8d7f3d943729ccc951c919c9c99b1ebcb22e640a9
+    size_bytes: 16138090
+    base_format_version: 15
     configs: [dimensional.yaml, source.yaml, base.yaml, stream.yaml]
     commands:
       - fabulexa-forge export {dir}/bundle {dir}/dimensional.yaml nhs-star.duckdb --fmt duckdb
@@ -45,9 +45,9 @@ datasets:
       which name every attacker and intrusion step; never hand them to
       students).
     url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v11/security-logs.tar.gz
-    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
-    size_bytes: 1
-    base_format_version: 1
+    sha256: 0e9852226f0d908392da2b57b1da96877cc29ac20970c7f1cee63e82c355463f
+    size_bytes: 43865302
+    base_format_version: 15
     configs: [source.yaml, stream.yaml, dimensional.yaml, base.yaml]
     commands:
       - fabulexa-forge export {dir}/bundle {dir}/source.yaml security-logs-siem-unlabeled.duckdb --fmt duckdb

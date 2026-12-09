@@ -42,9 +42,8 @@ How each mode presents the columns the contract adds — lifecycle state, origin
 capacity and booking, any-kind references, membership join order — is that mode's
 port. Every mode is ported, as are the derivations layer, incremental export, the
 companion artifacts, playback (both tiers and the stream head), the mixer and the
-corrupters. The one test that awaits a port — a datasets test — runs as a
-strict expected failure listed in the port ledger
-([`architecture/README.md`](architecture/README.md) § The port ledger).
+corrupters, and so are the datasets: the port ledger
+([`architecture/README.md`](architecture/README.md) § The port ledger) is empty.
 
 ---
 
@@ -77,9 +76,9 @@ See [`architecture/reader.md`](architecture/reader.md) and
   (`FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT`), and a per-process spill directory under the
   system temp directory (`FABULEXA_FORGE_DUCKDB_TEMP_DIR`). None changes a result; a
   query that cannot finish within the limit fails naming the variable. Every measured
-  run of every mode on the two real emits peaks under 4 GiB at the defaults. A batched
-  read surface (`query_batches`, one cursor per answer) sits beside the row-tuple and
-  columnar ones. See [`architecture/reader.md`](architecture/reader.md) § DuckDB
+  run of every mode on the security-logs and nhs emits peaks under 4 GiB at the
+  defaults. A batched read surface (`query_batches`, one cursor per answer) sits
+  beside the row-tuple and columnar ones. See [`architecture/reader.md`](architecture/reader.md) § DuckDB
   resources.
 - ✓ **Sidecar parse + version-gate** — typed view of `base.json`; refuse any
   `base_format_version` the vendored contract does not define (no auto-upgrade).
@@ -797,7 +796,10 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   example commands. A hygiene test pins every entry's `base_format_version` to
   `SUPPORTED_BASE_FORMAT_VERSION`, so an install can only list datasets its own
   reader opens. Packs are built by a deterministic repo-side builder
-  (`tools/build_dataset_pack.py`). The shipped catalog is currently empty. See
+  (`tools/build_dataset_pack.py`). The shipped catalog lists three packs:
+  `saas-billing` (a dimensional billing warehouse), `nhs` (dimensional, source,
+  base and stream configs over an acute hospital trust) and `security-logs` (a
+  SIEM corpus in two tiers — the unlabeled hunt and the labeled evaluation). See
   [`architecture/datasets.md`](architecture/datasets.md).
 
 ## CLI

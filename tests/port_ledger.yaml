@@ -1,4 +1,3 @@
 # The port ledger: tests expected to fail until their area is ported.
 # See docs/architecture/README.md § The port ledger.
-datasets:
-  - "tests/datasets/test_manifest_hygiene.py::test_shipped_manifest_version_agreement"
+{}
