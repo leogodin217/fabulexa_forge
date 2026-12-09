@@ -21,9 +21,9 @@ datasets:
   - name: nhs
     description: >-
       An acute NHS hospital trust — emergency and elective patients flowing
-      from one arrivals stream through A&E, wards, clinics, diagnostics and
-      surgical pathways, competing for consultants, beds and theatres under
-      seasonal demand pressure.
+      from one arrivals stream through A&E, wards, outpatient clinics,
+      diagnostics, cancer and surgical pathways, competing for consultants,
+      beds, theatres and clinic slots under seasonal demand pressure.
     url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v10/nhs.tar.gz
     sha256: 27e5028544338f765f2f0dfa5a6377ca498e0fa2be1ef42734364471eb58897d
     size_bytes: 11297745
@@ -34,3 +34,23 @@ datasets:
       - fabulexa-forge export {dir}/bundle {dir}/source.yaml nhs-app.duckdb --fmt duckdb
       - fabulexa-forge export {dir}/bundle {dir}/base.yaml nhs-base.duckdb --fmt duckdb
       - fabulexa-forge stream {dir}/bundle {dir}/stream.yaml --fmt jsonl --sink stdout
+  - name: security-logs
+    description: >-
+      A 90-day SIEM log corpus over a segmented corporate network — 117
+      internal hosts on role-specific routines against a 42-server estate
+      behind an authored firewall ruleset, until four external hosts start
+      working at it after a 30-day clean baseline. Two tiers: the unlabeled
+      hunt (the SIEM backing store and its live feed, where no row names the
+      attack) and the labeled evaluation (the warehouse and the answer key,
+      which name every attacker and intrusion step; never hand them to
+      students).
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v11/security-logs.tar.gz
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    size_bytes: 1
+    base_format_version: 1
+    configs: [source.yaml, stream.yaml, dimensional.yaml, base.yaml]
+    commands:
+      - fabulexa-forge export {dir}/bundle {dir}/source.yaml security-logs-siem-unlabeled.duckdb --fmt duckdb
+      - fabulexa-forge stream {dir}/bundle {dir}/stream.yaml --fmt jsonl --sink stdout
+      - fabulexa-forge export {dir}/bundle {dir}/dimensional.yaml security-logs-warehouse-labeled.duckdb --fmt duckdb
+      - fabulexa-forge export {dir}/bundle {dir}/base.yaml security-logs-answer-key.duckdb --fmt duckdb

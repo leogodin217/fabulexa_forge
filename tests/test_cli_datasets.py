@@ -85,6 +85,7 @@ def test_datasets_list_json_shipped_catalog(
     assert [entry["name"] for entry in document["datasets"]] == [
         "saas-billing",
         "nhs",
+        "security-logs",
     ]
     assert set(document) == {"datasets"}
     assert captured.err == ""
