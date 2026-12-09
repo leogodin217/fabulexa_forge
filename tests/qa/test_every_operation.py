@@ -14,6 +14,8 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.sidecar_builder import Defect
+from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.cli import cmd_corrupt
 from fabulexa_forge.config.loader import load_corrupt_config
@@ -24,6 +26,8 @@ from qa._matrix_worlds import load_tool, write_item_emit, write_world
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import duckdb
 
 every_operation = load_tool("tools/every_operation.py", "every_operation")
 
@@ -38,6 +42,27 @@ def bed(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def item(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """`write_item_emit`'s bundle."""
     return write_item_emit(tmp_path_factory.mktemp("item") / "bundle")
+
+
+def _unlandable_first_targets(conn: duckdb.DuckDBPyConnection) -> None:
+    """Empty the bed world's first eligible `null_cells` column
+    (`records__admission.deactivated_at`, kept conformant by marking every
+    admission active) and open every interval of its first membership table
+    (`membership__team__capacity__holders`)."""
+    conn.execute("UPDATE records__admission SET deactivated_at = NULL, active = TRUE")
+    conn.execute("UPDATE membership__team__capacity__holders SET left_sim_time = NULL")
+
+
+@pytest.fixture(scope="module")
+def unlandable(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The bed world with its first eligible `null_cells` column all NULL and
+    its first membership table all open; later eligible targets keep values
+    and closed intervals."""
+    bundle = tmp_path_factory.mktemp("unlandable") / "bundle"
+    build_recipe_emit(
+        bundle, Defect("unlandable-first-targets", database=_unlandable_first_targets)
+    )
+    return bundle
 
 
 def _write_config(emit: Path, out: Path) -> Path:
@@ -120,3 +145,87 @@ def test_no_count_exceeds_five_percent_of_census_rows(
         if not 1 <= amount["count"] <= min(3, max(1, rows[table] * 5 // 100))
     ]
     assert over == []
+
+
+@pytest.fixture(scope="module")
+def unlandable_run(
+    unlandable: Path, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[dict[str, object], dict[str, int]]:
+    """The `unlandable` world's generated config and, per rule, the defects
+    a real `corrupt` on it declares."""
+    work = tmp_path_factory.mktemp("unlandable-run")
+    config = _write_config(unlandable, work / "every.yaml")
+    out = work / "corrupted"
+    assert cmd_corrupt(unlandable, config, out) == 0
+    manifest = json.loads((out / "defects.json").read_text(encoding="utf-8"))
+    declared: dict[str, int] = {}
+    for defect in manifest["defects"]:
+        declared[defect["rule"]] = declared.get(defect["rule"], 0) + 1
+    mapping, _ = every_operation.propose_every_operation(unlandable)
+    return mapping, declared
+
+
+def _target(mapping: dict[str, object], operation: str) -> dict[str, object]:
+    """The `target` block of `mapping`'s `every_<operation>` entry."""
+    operations = mapping["operations"]
+    assert isinstance(operations, list)
+    entry = next(op for op in operations if op["kind"] == operation)
+    target: dict[str, object] = entry["target"]
+    return target
+
+
+def test_null_cells_skips_an_all_null_first_column(
+    unlandable_run: tuple[dict[str, object], dict[str, int]],
+) -> None:
+    """The first eligible `null_cells` column is all NULL: the config targets
+    a populated column instead and `corrupt` declares a missing value."""
+    mapping, declared = unlandable_run
+
+    target = _target(mapping, "null_cells")
+    assert (target["table"], target["columns"]) != (
+        "records__admission",
+        ["deactivated_at"],
+    )
+    assert declared.get("every_null_cells", 0) >= 1
+
+
+def test_distort_intervals_skips_an_all_open_first_table(
+    unlandable_run: tuple[dict[str, object], dict[str, int]],
+) -> None:
+    """The first eligible membership table holds only open intervals: the
+    config targets one with closed intervals and `corrupt` declares a
+    distorted interval."""
+    mapping, declared = unlandable_run
+
+    assert _target(mapping, "distort_intervals")["table"] != (
+        "membership__team__capacity__holders"
+    )
+    assert declared.get("every_distort_intervals", 0) >= 1
+
+
+def _open_every_interval(conn: duckdb.DuckDBPyConnection) -> None:
+    """Open every interval of the bed world's three membership tables."""
+    for table in (
+        "membership__bed__capacity__holders",
+        "membership__engine__queue__waiters",
+        "membership__team__capacity__holders",
+    ):
+        conn.execute(f'UPDATE "{table}" SET left_sim_time = NULL')
+
+
+def test_no_landing_target_keeps_the_first_and_says_so(
+    tmp_path: Path,
+) -> None:
+    """Every membership interval is open: `distort_intervals` keeps its first
+    eligible table and the header says no target can land there."""
+    bundle = tmp_path / "bundle"
+    build_recipe_emit(
+        bundle, Defect("every-interval-open", database=_open_every_interval)
+    )
+
+    header = _write_config(bundle, tmp_path / "every.yaml").read_text(encoding="utf-8")
+
+    assert (
+        "#   distort_intervals: membership__team__capacity__holders"
+        " -- no target where it can land; first eligible kept\n"
+    ) in header

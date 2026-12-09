@@ -45,8 +45,8 @@ datasets:
       which name every attacker and intrusion step; never hand them to
       students).
     url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v11/security-logs.tar.gz
-    sha256: 0e9852226f0d908392da2b57b1da96877cc29ac20970c7f1cee63e82c355463f
-    size_bytes: 43865302
+    sha256: 7edfb2298d8315046d48e6c7d433114f4180faeaa5f1a037c36fee475b0088d0
+    size_bytes: 43865416
     base_format_version: 15
     configs: [source.yaml, stream.yaml, dimensional.yaml, base.yaml]
     commands:

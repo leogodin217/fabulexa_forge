@@ -177,7 +177,8 @@ OPERATIONS: Final[tuple[str, ...]]
 class Coverage:
     operation: str
     target: str | None            # "<table>[.<column>]" when injected
-    reason: str | None            # why no target was eligible; None when injected
+    reason: str | None            # why no target was eligible, or why the kept one
+                                  # cannot land; None when injected where it can land
 
 def propose_every_operation(emit_dir: Path) -> tuple[dict[str, object], list[Coverage]]:
     """A corrupt config covering every operation the emit has an eligible target for.
@@ -186,7 +187,9 @@ def propose_every_operation(emit_dir: Path) -> tuple[dict[str, object], list[Cov
     For each operation, walks candidate targets in a fixed order (records tables by
     census rows descending then name; columns in sidecar order; history; membership
     tables by rows descending) and keeps the first that forge's
-    `validate_corrupt_config` accepts as a one-operation config; the mutation kind of
+    `validate_corrupt_config` accepts as a one-operation config (an operation that
+    can land nothing on it preferring an eligible target where it can, read from the
+    emit's data); the mutation kind of
     `mutate_cells`, the `shift` kind and the `distort_intervals` mode come from the
     target's column type and table class. Doses are small and bounded: a count of at
     most 3 and at most 5 % of a table's census rows (at least 1) on records tables, a
@@ -323,9 +326,10 @@ def main(argv: Sequence[str]) -> int:
 `profile.py`, its `label_free.py`) runs under `--step-timeout SECONDS`, default
 1800 (`STEP_TIMEOUT_S`). The default is control's 30-minute bound on any one
 measured step: each step holds the exclusive gate, whose three slots composite's
-sessions share, so a hung step must release it within half an hour; the longest
-step of the first real run, recorded in the report's seconds columns, is far
-under it. The bound is enforced inside the wrap by the `--measure`
+sessions share, so a hung step must release it within half an hour. It is far
+above any real step: the longest measured step of the full real run on the seven
+worlds at 5f64ab82 is nhs dimensional's gates at 142.5 s (its run 69.5 s), so the
+default is about 12 times it (seconds columns of `docs/qa/merge-gate/matrix.md`). The bound is enforced inside the wrap by the `--measure`
 self-invocation, which starts the step in its own process group and kills the
 whole group at the bound (a step may be `run_gates.sh` with grandchildren), so
 the gate slot is released; the expired step's exit cell is `timeout`, its row is
@@ -628,6 +632,8 @@ minutes and anything this run caught that a phase gate missed.
      rules. The risk, a validator that wrongly refuses an eligible target hiding
      coverage, is visible: every ineligible operation is reported with the
      validator's reason, and the bed world self-test requires twelve of twelve.
+     Among eligible targets the generator prefers one where the operation can land,
+     read from the emit's data.
    - Doses follow Doc 6's real-emit config (counts on small tables, 1 % on large ones),
      bounded at 5 % of a table, so no small table empties and the export after it has
      something to read.

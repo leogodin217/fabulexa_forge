@@ -5,10 +5,15 @@ Corrupt configs name tables and columns, and worlds share none beyond
 `history`, so no static file can cover every operation on every world. This
 tool applies one rule to a sidecar instead: for each of the twelve operation
 kinds it walks the emit's tables (and their columns) in a fixed order and keeps
-the first target forge's own `validate_corrupt_config` accepts as a
-one-operation config. Eligibility is forge's; an operation no target accepts is
-reported with the validator's reason. Doses are small and bounded so no table
-empties and an export of the corrupted bundle has something to read.
+a target forge's own `validate_corrupt_config` accepts as a one-operation
+config. Eligibility is forge's; an operation no target accepts is reported with
+the validator's reason. Among eligible targets the generator prefers one where
+the operation can land, read from the emit's data through forge's reader: a
+NULL cell is never nulled, mutated or dangled, and `distort_intervals`' `gap`
+shortens only closed intervals, so an all-NULL column or an all-open membership
+table would inject nothing. When no eligible target can land, the first is kept
+and the header says so. Doses are small and bounded so no table empties and an
+export of the corrupted bundle has something to read.
 
 Repo-side only, run through this repo's venv (it imports forge's reader and
 corrupt validator):
@@ -24,13 +29,15 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import itertools
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 import yaml
 
+from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.config.models import CorruptConfig
 from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.errors import CorruptValidationError
@@ -39,15 +46,16 @@ from fabulexa_forge.reader import ReaderError, open_emit
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
-    from fabulexa_forge.reader import ColumnSpec, Sidecar, TableSpec
+    from fabulexa_forge.reader import ColumnSpec, Emit, Sidecar, TableSpec
 
-#: The check's fixed seed: the generated config is a pure function of the sidecar.
+#: The check's fixed seed: the generated config is a pure function of the emit.
 SEED: Final[int] = 2
 
 #: The twelve operation kinds, in the order the config lists them
-#: (`schema_drift` last, so no later operation reads a drifted schema).
+#: (`null_cells` after every operation that reads a value cell, so its NULLs
+#: never take another operation's units; `schema_drift` last, so no later
+#: operation reads a drifted schema).
 OPERATIONS: Final[tuple[str, ...]] = (
-    "null_cells",
     "mutate_cells",
     "duplicate_rows",
     "delete_rows",
@@ -58,6 +66,7 @@ OPERATIONS: Final[tuple[str, ...]] = (
     "freeze_series",
     "shift_sim_time",
     "distort_intervals",
+    "null_cells",
     "schema_drift",
 )
 
@@ -93,14 +102,31 @@ _TABLE_OPERATION_FIELDS: Final[dict[str, dict[str, object]]] = {
 _DRIFT_TEXT_TYPE: Final[str] = "VARCHAR"
 _DRIFT_RENAME_SUFFIX: Final[str] = "__drifted"
 
+#: The operations whose unit is a value cell that is skipped when NULL: a
+#: column lands as many units as it holds non-NULL values.
+_VALUE_CELL_OPERATIONS: Final[frozenset[str]] = frozenset(
+    {"null_cells", "mutate_cells", "dangle_reference"}
+)
+#: `distort_intervals` `gap`'s unit: a closed interval at least 2 ticks long.
+_GAP_UNIT_PREDICATE: Final[str] = (
+    '"left_sim_time" IS NOT NULL AND "left_sim_time" - "joined_sim_time" >= 2'
+)
+#: The operations whose eligible targets are ranked by the units they can land.
+_LANDING_OPERATIONS: Final[frozenset[str]] = _VALUE_CELL_OPERATIONS | {
+    "distort_intervals"
+}
+#: The header note on an operation whose eligible targets all land nothing.
+_NO_LANDING: Final[str] = "no target where it can land; first eligible kept"
+
 
 @dataclass(frozen=True)
 class Coverage:
-    """One operation's outcome: the target it was injected on, or why none."""
+    """One operation's outcome: the target it was injected on, or why none.
+    `reason` is also set beside a target the operation cannot land on."""
 
     operation: str
     target: str | None  # "<table>[.<column>]" when injected
-    reason: str | None  # why no target was eligible; None when injected
+    reason: str | None  # why none or why it cannot land; None when it lands
 
 
 def dose(table: TableSpec) -> dict[str, float | int]:
@@ -171,23 +197,52 @@ _COLUMN_OPERATIONS: Final[frozenset[str]] = frozenset(
 )
 
 
-def candidates(
-    sidecar: Sidecar, operation: str
-) -> Iterator[tuple[str, dict[str, object]]]:
-    """Every candidate of `operation`, in walk order: (the target label
-    `<table>[.<column>]`, the operation's config body without kind and name)."""
+@dataclass(frozen=True)
+class _Candidate:
+    """One target of an operation: its table, its column (None for a
+    whole-table operation), its label `<table>[.<column>]` and its config body
+    without kind and name."""
+
+    table: TableSpec
+    column: ColumnSpec | None
+    label: str
+    body: dict[str, object]
+
+
+def candidates(sidecar: Sidecar, operation: str) -> Iterator[_Candidate]:
+    """Every candidate of `operation`, in walk order."""
     for table in candidate_tables(sidecar):
         if operation == "schema_drift":
             for column in table.columns:
-                yield f"{table.name}.{column.name}", _drift_target(table, column)
+                yield _Candidate(
+                    table,
+                    column,
+                    f"{table.name}.{column.name}",
+                    _drift_target(table, column),
+                )
         elif operation in _COLUMN_OPERATIONS:
             for column in table.columns:
-                yield (
+                yield _Candidate(
+                    table,
+                    column,
                     f"{table.name}.{column.name}",
                     _column_target(table, column, operation),
                 )
         else:
-            yield table.name, _table_target(table, operation)
+            yield _Candidate(table, None, table.name, _table_target(table, operation))
+
+
+def landing_units(emit: Emit, candidate: _Candidate) -> int:
+    """The units a landing operation can land on `candidate`, read from the
+    emit's data: a column's non-NULL cells (a value-cell operation), a whole
+    table's closed intervals at least 2 ticks long (`distort_intervals`)."""
+    table = quote_identifier(candidate.table.name)
+    if candidate.column is None:
+        sql = f"SELECT count(*) FROM {table} WHERE {_GAP_UNIT_PREDICATE}"
+    else:
+        sql = f"SELECT count({quote_identifier(candidate.column.name)}) FROM {table}"
+    ((units,),) = emit.query(sql, ())
+    return cast("int", units)
 
 
 def operation_entry(operation: str, body: dict[str, object]) -> dict[str, object]:
@@ -211,21 +266,47 @@ def validate_mapping(mapping: dict[str, object], sidecar: Sidecar) -> None:
     validate_corrupt_config(CorruptConfig.model_validate(mapping), sidecar)
 
 
-def first_eligible(
-    sidecar: Sidecar, operation: str
+def choose_target(
+    emit: Emit, operation: str
 ) -> tuple[dict[str, object] | None, Coverage]:
-    """The first candidate of `operation` forge accepts as a one-operation
-    config, with its coverage; (None, the first refusal) when none is."""
+    """`operation`'s target among the candidates forge accepts as a
+    one-operation config, with its coverage; (None, the first refusal) when
+    none is.
+
+    A landing operation takes, in the first table (walk order) holding an
+    eligible candidate that can land its dose (at least its count of units,
+    at least 1 under a rate), the candidate landing the most units, ties by
+    walk order; when no eligible candidate can land, the first eligible one,
+    its coverage saying so. Any other operation takes the first eligible
+    candidate."""
+    sidecar = emit.sidecar
     first_refusal: str | None = None
-    for label, body in candidates(sidecar, operation):
-        entry = operation_entry(operation, body)
-        try:
-            validate_mapping(config_mapping([entry]), sidecar)
-        except CorruptValidationError as exc:
-            if first_refusal is None:
-                first_refusal = f"{label}: {exc}"
-            continue
-        return entry, Coverage(operation, label, None)
+    kept: tuple[dict[str, object], str] | None = None
+    for _, group in itertools.groupby(
+        candidates(sidecar, operation), key=lambda c: c.table.name
+    ):
+        landing: list[tuple[int, dict[str, object], str]] = []
+        for candidate in group:
+            entry = operation_entry(operation, candidate.body)
+            try:
+                validate_mapping(config_mapping([entry]), sidecar)
+            except CorruptValidationError as exc:
+                if first_refusal is None:
+                    first_refusal = f"{candidate.label}: {exc}"
+                continue
+            if operation not in _LANDING_OPERATIONS:
+                return entry, Coverage(operation, candidate.label, None)
+            if kept is None:
+                kept = (entry, candidate.label)
+            amount = dose(candidate.table)
+            units = landing_units(emit, candidate)
+            if units >= amount.get("count", 1):
+                landing.append((units, entry, candidate.label))
+        if landing:
+            _, entry, label = max(landing, key=lambda scored: scored[0])
+            return entry, Coverage(operation, label, None)
+    if kept is not None:
+        return kept[0], Coverage(operation, kept[1], _NO_LANDING)
     reason = first_refusal or "the emit has no table holding rows"
     return None, Coverage(
         operation, None, f"no eligible target; first refusal {reason}"
@@ -237,11 +318,16 @@ def propose_every_operation(
 ) -> tuple[dict[str, object], list[Coverage]]:
     """A corrupt config covering every operation the emit has an eligible target for.
 
-    Reads the sidecar through forge's reader (`open_emit`), never `base.json` directly.
-    For each operation, walks candidate targets in a fixed order (records tables by
-    census rows descending then name; columns in sidecar order; history; membership
-    tables by rows descending) and keeps the first that forge's
-    `validate_corrupt_config` accepts as a one-operation config; the mutation kind of
+    Reads the sidecar and data through forge's reader (`open_emit`), never
+    `base.json` or `run.duckdb` directly. For each operation, walks candidate targets
+    in a fixed order (records tables by census rows descending then name; columns in
+    sidecar order; history; membership tables by rows descending) and keeps one that
+    forge's `validate_corrupt_config` accepts as a one-operation config: for
+    `null_cells`, `mutate_cells` and `dangle_reference` the column in the first table
+    with one holding at least the dose's count of non-NULL values (the most, ties by
+    sidecar order), for `distort_intervals` the first membership table with a closed
+    interval `gap` can shorten, else (and for every other operation) the first
+    eligible; the mutation kind of
     `mutate_cells`, the `shift` kind and the `distort_intervals` mode come from the
     target's column type and table class. Doses are small and bounded: a count of at
     most 3 and at most 5 % of a table's census rows (at least 1) on records tables, a
@@ -258,17 +344,16 @@ def propose_every_operation(
         CorruptValidationError: The assembled config fails validation (a generator
             defect: each operation passed alone).
     """
-    with open_emit(emit_dir) as emit:
-        sidecar = emit.sidecar
     entries: list[dict[str, object]] = []
     coverage: list[Coverage] = []
-    for operation in OPERATIONS:
-        entry, covered = first_eligible(sidecar, operation)
-        if entry is not None:
-            entries.append(entry)
-        coverage.append(covered)
-    mapping = config_mapping(entries)
-    validate_mapping(mapping, sidecar)
+    with open_emit(emit_dir) as emit:
+        for operation in OPERATIONS:
+            entry, covered = choose_target(emit, operation)
+            if entry is not None:
+                entries.append(entry)
+            coverage.append(covered)
+        mapping = config_mapping(entries)
+        validate_mapping(mapping, emit.sidecar)
     return mapping, coverage
 
 
@@ -276,6 +361,14 @@ def coverage_line(coverage: Sequence[Coverage]) -> str:
     """`coverage: <injected>/<operations>`, the header line a runner reads."""
     injected = sum(1 for c in coverage if c.target is not None)
     return f"coverage: {injected}/{len(coverage)}"
+
+
+def coverage_text(c: Coverage) -> str:
+    """One operation's outcome: its target, with the reason it cannot land if
+    any, or `ineligible` and the reason."""
+    if c.target is None:
+        return f"ineligible -- {c.reason}"
+    return c.target if c.reason is None else f"{c.target} -- {c.reason}"
 
 
 def render_config(
@@ -287,12 +380,7 @@ def render_config(
         "# Every-operation corrupt config, generated by tools/every_operation.py",
         f"# emit: {emit_dir}",
         f"# {coverage_line(coverage)}",
-        *(
-            f"#   {c.operation}: {c.target}"
-            if c.target is not None
-            else f"#   {c.operation}: ineligible -- {c.reason}"
-            for c in coverage
-        ),
+        *(f"#   {c.operation}: {coverage_text(c)}" for c in coverage),
         "",
     ]
     body = yaml.safe_dump(mapping, sort_keys=False, default_flow_style=False)
@@ -317,7 +405,7 @@ def main(argv: Sequence[str]) -> int:
     args.out.write_text(render_config(args.emit_dir, mapping, coverage), "utf-8")
     print(coverage_line(coverage))
     for c in coverage:
-        print(f"  {c.operation}: {c.target if c.target is not None else c.reason}")
+        print(f"  {c.operation}: {coverage_text(c)}")
     return 0
 
 
