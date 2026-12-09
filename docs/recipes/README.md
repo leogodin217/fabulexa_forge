@@ -207,8 +207,12 @@ recipes read. Patient `prop__primary_staff_id` / `prop__backup_staff_id`: `p001`
 primary `s001`, backup `s002`; `p002` → primary `s002`, backup NULL.
 
 Engine kind names leave an export through `rename` and `kind_labels` (`bed_waits`,
-`bed_queue`, `queues`), except in `mode: base`, which is kind-shaped by definition: its
-table for the engine kind is `engine__queue`, self key `engine__queue_key`.
+`bed_queue`, `queues`), `mode: base` included. Base stays kind-shaped (one table per
+kind), and its derived default for the engine kind is `engine__queue`, self key
+`engine__queue_key`; a base `rename` entry gives the table a domain noun
+(`base/base-rename-table`: `queues`). The base naming rule: every kind that has rows,
+engine kinds included, takes the plural noun the world's source extract uses for the
+same rows; an engine kind with no rows keeps its contract name.
 
 Sidecar extras:
 

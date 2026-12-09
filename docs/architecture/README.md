@@ -387,8 +387,8 @@ exporters (the shared modules directly under `tests/exporters/`), playback,
 derivations, incremental, corrupters, writers, cli (`tests/test_cli*`), recipes,
 datasets, integration. The reader, conformance, fixture-builder, dimensional, source,
 base, streaming, companion, exporters, derivations, incremental, corrupters, writers,
-cli, integration and playback areas carry no entries: those areas are ported. Four
-recipe entries (the demo presets) and one datasets entry remain. An entry is removed only by the port that makes its
+cli, recipes, integration and playback areas carry no entries: those areas are ported.
+One datasets entry remains. An entry is removed only by the port that makes its
 test pass, and added only by a design that states why. The ledger is empty when every
 area is ported.
 
@@ -439,4 +439,4 @@ area is ported.
 | Queue-state export (`membership__*` → wait time, FIFO/priority) | Planned (Stage 5) — the point-in-time prong is retired, shipped as `mode: base` + `slice_at` |
 | Branch-aware export + provenance lineage | Parked — needs a multi-branch / provenance contract |
 | Fixture builder (`write_emit` over type / lifecycle / engine-kind declarations, both files of every fixture emit) + spanning and negative fixtures + the opt-in conformance sweep (`conformant_emits` / `nonconformant_emit`; `tests/playback` and the four reconstruction files) | Implemented — § Inputs and fixtures |
-| Port ledger — `tests/port_ledger.yaml` + the strict-xfail collection hook; reader, conformance, fixture-builder, dimensional, source, base, streaming, companion, exporters, playback, derivations, incremental, corrupters, writers, cli and integration areas ported | Implemented — § The port ledger |
+| Port ledger — `tests/port_ledger.yaml` + the strict-xfail collection hook; reader, conformance, fixture-builder, dimensional, source, base, streaming, companion, exporters, playback, derivations, incremental, corrupters, writers, cli, recipes and integration areas ported | Implemented — § The port ledger |

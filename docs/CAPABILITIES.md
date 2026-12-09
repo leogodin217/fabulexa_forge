@@ -42,8 +42,8 @@ How each mode presents the columns the contract adds — lifecycle state, origin
 capacity and booking, any-kind references, membership join order — is that mode's
 port. Every mode is ported, as are the derivations layer, incremental export, the
 companion artifacts, playback (both tiers and the stream head), the mixer and the
-corrupters. Tests that await a port — the demo presets and one datasets test — run as
-strict expected failures listed in the port ledger
+corrupters. The one test that awaits a port — a datasets test — runs as a
+strict expected failure listed in the port ledger
 ([`architecture/README.md`](architecture/README.md) § The port ledger).
 
 ---
