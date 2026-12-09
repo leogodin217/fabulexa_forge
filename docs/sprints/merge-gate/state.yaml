@@ -2,7 +2,7 @@ sprint: merge-gate
 parent_branch: base-format-15
 baseline_sha: d3cb49954cf750cedd4b6e18113ecf0a89750cde
 started: 2026-12-09
-current_phase: 2
+current_phase: 3
 capabilities:
   - test-infrastructure: [port ledger deleted (plugin, YAML, its test, conftest entry, living docs)]
   - qa-tooling: [merge-gate matrix runner, data-only profiler, every-operation corrupt generator, self-tests with killed mutants]
@@ -22,7 +22,7 @@ phases:
     demo: "docs/sprints/merge-gate/demos/phase_1_ledger_gone.py"
     gate: "~/.claude/handoffs/control2/gate make check"
   2:
-    status: pending
+    status: complete
     name: "The matrix runner, the profiler and the every-operation generator"
     demo: "docs/sprints/merge-gate/demos/phase_2_matrix_selftest.py"
     gate: "uv run pytest tests/qa tests/test_version_literal_hygiene.py"
