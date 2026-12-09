@@ -2,7 +2,7 @@ sprint: nhs-examples
 parent_branch: base-format-15
 baseline_sha: f4b5595b476c6d58e4d7e2d4dbc785d13c107ef4
 started: 2026-12-08
-current_phase: 2
+current_phase: 3
 capabilities:
   - examples: [nhs dimensional, README overlay, source, base, stream, demo preset, corrupt, expected-empty]
   - dimensional-init: [test for the fixed-reference-to-a-fact candidate branch]
@@ -26,7 +26,7 @@ phases:
       - kind: source
         summary: "README-overlay.md rewritten for the new warehouse, expected-empty.yaml (dimensional section), the one evidence export + run_gates + overlay name check; skill feedback"
   2:
-    status: pending
+    status: complete
     name: "The operational extract and the answer key"
     demo: "docs/sprints/nhs-examples/demos/phase_2_nhs_source_base.py"
     gate: "uv run pytest tests/recipes tests/datasets"

@@ -77,7 +77,10 @@ from the vocabulary these two ship.
 - **Keys are domain-named, and an FK carries its target key's name by default.** A
   dim keyed on `patient_id` is joined from every fact by a column called `patient_id`.
   Never ship a bare `id` or `record_id` as an output column name, and never key every
-  dim on `id` (which `init` proposes: rename it).
+  dim on `id` (which `init` proposes: rename it). Source mode is the one exception:
+  a state table's identity renders as `id`, the app-database idiom (`patients.id`,
+  joined from `appointments.patient_id`), and the event log's `id` is its published
+  contract. Name every *referencing* column `<target>_id` there too.
 - **An FK carries a role-prefixed name, `<role>_<target key>`, when the role carries
   meaning.** Always when two FKs on one table target the same dim (a role-playing
   dimension), and when an FK through a `roles__bound` binding names a role whose
@@ -826,6 +829,17 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   `examples/recipes/source/source-ignore/config.yaml`.
 - Engine-kind names leave through `rename` and `kind_labels`
   (`examples/recipes/source/source-domain-vocabulary/config.yaml`).
+- An any-kind reference whose `references_kinds` holds one kind (an event's
+  `subject`, always a patient) still projects its `<p>_kind` column, the same value
+  on every row: leave `ref_kind__<p>` out of `columns` (or `ignore` it) and name the
+  id after its one target (`patient_id`). A junction's member pair is the same:
+  drop `member__<f>__kind` when its targets are one kind.
+- A table `rename` and its `versions` source's `rename` take different keys: the
+  table's are source column names (`prop__capacity__units`), the source's are bare
+  property names (`capacity__units`). Rename a column in both, or the log's
+  `changes` keys disagree with the table's columns; one YAML anchor cannot serve
+  both. A table's `render` election reaches the log on its own (the `changes`
+  values of a render-elected property are in the elected form).
 
   ```yaml
   mode: source
@@ -861,6 +875,23 @@ relabels a table (`table: records__<kind>`) or its columns, never splits:
       - table: records__engine__queue
         name: bed_queue
   ```
+
+- **Base's default column names are not domain names.** Only the table loses its
+  prefix (`records__patient` -> `patient`); every `prop__<p>` keeps its prefix, and
+  the key columns follow the *kind*, not the renamed table: renaming
+  `records__diagnostic` to `diagnostic_tests` still ships `diagnostic_key`, so
+  rename `record_index` (and `presentation_id` under that election) beside `name`.
+  Rename keys are the pre-default identities: `record_index`, `presentation_id`,
+  `ref_index__<p>` (the `<p>_key` column), `ref_kind__<p>`, `prop__<p>`.
+- **See the output columns before the export.** The plan check in § Workflow prints
+  table names only. Inside its `with open_emit(...)` block, `emit.query(f"DESCRIBE
+  ({spec.sql})", [])` per spec returns each table's output names and types without
+  reading the data: check renames, elected id columns and render types there.
+- **Elect the same `keys` as the mode the answer key sits beside** (the source
+  extract's or warehouse's), so its ids read and join the same
+  (`patients.patient_id` = source's `patients.id`). A reference whose every target
+  elects `record_index` drops its id column and keeps `<p>_key`; an any-kind
+  reference's id renders in the surface of the kind each row names.
 
 **Streaming.** `streams:` declares each topic. A `KindStream` streams one kind's
 records as `c` / `u` / `d` after-images (`properties` is the payload, `only` /

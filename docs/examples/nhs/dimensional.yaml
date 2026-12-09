@@ -70,7 +70,7 @@
 #
 # Names: complex_queries' vendored nhs warehouse (format 12, 31 tables)
 # ----------------------------------------------------------------------
-# Rule (saas-billing's decision 6): a name is kept when the table's grain and
+# Rule: a name is kept when the table's grain and
 # meaning hold on this emit; a name that no longer fits is renamed, and its
 # replacements are listed. Count = this config's rows on 5f64ab82.
 #

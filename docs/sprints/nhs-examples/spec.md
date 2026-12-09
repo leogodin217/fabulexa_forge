@@ -544,7 +544,8 @@ missed.
       and the re-vendor is complex_queries' step.
 11. **The empty kinds base ships are `engine__pairing` and `engine__waiter`.**
     `engine__queue` has 6 rows and `engine__booking` 9,554. Base ships no membership
-    table, so none of the eleven empty collections needs an entry.
+    table, so none of the ten empty tables needs an entry (12 membership tables, 8
+    empty and 4 populated, plus 2 empty records tables).
 12. **Three phases: warehouse, then extract and answer key, then feed, preset and
     corruption.**
     - The warehouse is the biggest unknown (the triage's risk), and it carries the

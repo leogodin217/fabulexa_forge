@@ -1,552 +1,399 @@
-# ExportConfig — NHS bundle, source mode (operational OLTP tables)
-# ============================================================
-# `fabulexa-forge export docs/examples/nhs/bundle docs/examples/nhs/source.yaml <out> --fmt duckdb`
+# ExportConfig: NHS acute trust, source mode (the trust's app database)
+# =============================================================================
+# uv run fabulexa-forge export <emit_dir> docs/examples/nhs/source.yaml <out>.duckdb --fmt duckdb
 #
-# Source mode DECLARES its own output shape (docs/architecture/source.md): each
-# `tables[]` entry is a `state` table (current-state, one row per record) over a
-# `kind:`, or a `junction` table over a `membership:` reference. History is opt-in
-# through the single polymorphic `events:` log — an explicit declaration, the
-# app's own audit idiom.
+# Written for base format 15 from `fabulexa-forge init --mode source` on the
+# 5f64ab82 nhs emit, its ATLAS.md and the export-config skill. Every count below
+# was queried on that emit (row_census, or run.duckdb opened read-only).
 #
-# `name:` is author-verbatim, and that is the whole point: the bundle's `kind:`
-# values are the simulator's ontology, not the trust's schema. The mapping this
-# config applies, taken from the atlas and `sub_type_columns`:
+# The world (ATLAS.md): patients arrive in one stream, are routed by
+# patient_intake, and run up to nine lifecycles on the patient (A&E, inpatient
+# spell, outpatient, diagnostics, cancer, surgery, post-discharge follow-up, the
+# Friends and Family Test). They compete for consultants (unit capacity, one
+# priority queue per specialty) and for three kinds of booking diary.
 #
-#   actor                   -> patient
-#   resource/consultant     -> consultant
-#   journey_instance        -> pathway_episode
-#   diary                   -> appointment_book
-#   entity/ward             -> ward
-#   entity/theatre          -> theatre
-#   entity/diagnostic       -> diagnostic_test
-#   entity/procedure        -> procedure
-#   entity/medication       -> medication
-#   tick_decision           -> clinical_event
-#   membership bindings     -> clinical_event_binding
-#   membership holders      -> consultant_allocation
-#   the event log           -> audit_log
+# Source mode declares its own output shape (docs/architecture/source.md): each
+# `tables[]` entry is a state table (current state, one row per record) over a
+# `kind:`, or a junction over a `membership:`; `events:` is the one polymorphic
+# audit log. The shape here is the trust's operational database: its patient
+# register and catalogues, the clinical event log, the appointment book, the
+# consultant assignments, and the audit trail of every tracked change.
 #
-# RENAMES (realism QA, aug11 round): the mapping above is applied to the
-# VOCABULARY surfaces too, not just table names — the naming gate failed this
-# config because the tables were renamed while `audit_log.item_type` still
-# declared raw kinds and every FK column was named for the kind it pointed at.
-#   - `kind_labels` relabels kind-name-as-value surfaces: item_type defaults
-#     (actor -> patient etc.; booking keeps its own kind name) and `<f>_kind`
-#     entries.
-#   - Per-table `rename:` puts every reference column on the <target_table>_id
-#     convention (prop__actor -> patient_id, prop__subject -> patient_id,
-#     prop__journey_instance -> pathway_episode_id, record_id ->
-#     clinical_event_id / consultant_id on the junctions) and de-simulates
-#     vocabulary column names (journey_type -> pathway_type, decision_type ->
-#     event_type, diary_type -> book_type, pick_index -> position).
-#   - The junctions drop their constant kind columns (entity_kind='entity' on
-#     all 23,708 bindings, actor_kind='actor' on all 12,615 allocations — one
-#     simulator word, zero information; role_name / the table's own meaning
-#     already disambiguates) via `columns:`, and rename the surviving member id.
-#   - Per-source `rename:` keeps the `changes` payload keys in step with the
-#     renamed state-table columns.
-#   - prop__entity_code renames per table to the domain code it is (ward_code,
-#     theatre_code, test_code, opcs4_code, medication_code, consultant_code) —
-#     "entity_code" as a column name on six reference tables was the naming
-#     gate's remaining issue, one engine noun surviving the table renames.
+# Decision log
+# ------------
+# - The proposal: the ten types active under their type names, every engine
+#   kind and every junction commented out, a `versions` log over the five types
+#   with a tracked property. Kept: the ten types (renamed to the trust's plural
+#   nouns), the log. Uncommented (the database's substance; a hospital app
+#   database without encounters and appointments teaches nothing about care):
+#   engine__decision, its bindings, engine__booking, consultant.capacity__holders.
+# - keys: the seven types that mint a presentation_id (patient, consultant,
+#   ward, theatre, diagnostic, procedure, medication) elect it, as the warehouse
+#   does: patients.id reads PAT_0000001 and wards.id WARD_002. The three clinic
+#   books mint none and elect record_index, as do clinical events and
+#   appointments (a BIGINT id). A reference column renders its target's key, so
+#   appointments.patient_id joins patients.id.
+# - kind_labels: engine__decision -> clinical_event, engine__booking ->
+#   appointment, diagnostic -> diagnostic_test. They name the item_type of the
+#   audit log and the values of every *_type column (appointments.book_type,
+#   clinical_event_resources.resource_type).
 #
-# DESCRIPTIONS (desc-override round): per-table `descriptions:` maps (keyed by
-# SOURCE identity, like `rename`) replace the engine-voiced inherited prose —
-# identity minting, sim-time lifecycle, queue/journey mechanics — with
-# learner-voice descriptions. Two surfaces have NO override and still speak
-# engine: table-level blurbs (sidecar-inherited: consultant, pathway_episode,
-# clinical_event, and the audit_log item_type value glosses that quote them),
-# and the audit_log's own columns (the `events:` declaration takes no
-# `descriptions:` map — they render undescribed; the README preamble carries
-# the log's replay story).
+# Tables (rows on 5f64ab82)
+# -------------------------
+#   patients                  15,313  records__patient; 80 deactivated (died in
+#                                     hospital: inpatient_spell.deceased)
+#   consultants                   30  records__consultant
+#   wards                         10  records__ward
+#   theatres                       5  records__theatre
+#   diagnostic_tests              12  records__diagnostic
+#   procedures                    30  records__procedure
+#   medications                   10  records__medication
+#   outpatient_clinics             5  records__outpatient_clinic
+#   cancer_clinics                 5  records__cancer_clinic
+#   operating_lists                5  records__operating_list
+#   clinical_events          118,764  records__engine__decision
+#   clinical_event_resources  23,974  engine__decision.bindings (21,021 events)
+#   appointments               9,554  records__engine__booking
+#   consultant_assignments    12,865  consultant.capacity__holders
+#   versions                 241,224  the audit log (below)
 #
-# KEYS (realism QA): the `keys:` block elects each population's presented id.
-#   actor -> presentation_id: the PAT_-prefixed hospital number IS the trust's
-#   patient identifier, so `patient.id` carries it and every patient reference
-#   (pathway_episode.patient_id, booking.patient_id, the allocation junction's
-#   member, audit item_id) renders it. Every other kind -> record_index: compact
-#   BIGINT ids, with each catalogue table keeping its NATURAL code (W001,
-#   OPCS-4, C0001) as an attribute beside the surrogate. The registry's CON_/
-#   WARD_/DIAG_-prefixed presentation counters are dropped from the projections
-#   as a third spelling of the same identity; the engine's 64-hex actor
-#   record_id appears nowhere.
+# - patients: the register. The pathway flags the simulation pre-rolls at
+#   arrival (admission_disposition, diagnostic_required,
+#   outpatient_diagnostic_required, diagnostic_test_type, suspicious_finding,
+#   surgical_indicated, procedure_code) are the simulation's dice, not trust
+#   records, and fft_invited is the survey's re-invite guard: ignored, here and
+#   in the audit log (the warehouse leaves the same columns off dim_patient).
+#   Each lifecycle shows as state__<pathway> (the patient's current state on it,
+#   NULL until it first starts) and run__<pathway> (how many times it started:
+#   the current episode number). entered__<pathway> is slice_only: source omits
+#   it with a notice.
+# - consultants: capacity__units is case_capacity and capacity__allocated
+#   active_cases (how many patients the consultant carries now; its 25,661
+#   changes are in the audit log).
+# - wards, theatres, diagnostic_tests, procedures, medications: catalogues,
+#   default columns; entity_code is each one's trust code.
+# - outpatient_clinics, cancer_clinics, operating_lists: one diary per
+#   specialty. The booking__ settings are the diary's: slot interval and
+#   horizon in nanoseconds, the allocation discipline, and next_opening_at (the
+#   booking cursor, which moves once per booking: the audit log holds each
+#   move). working_window and min_lead_ns are NULL on every row (24/7
+#   diaries, no minimum lead): faithful, not filled.
+# - clinical_events: one immutable row per decision a pathway made: id, when
+#   (occurred_at), whose (patient_id), which pathway (the lifecycle name),
+#   which episode of it (episode_number, the lifecycle's run), and event_type
+#   (the decision type, 30 of them). Rows per pathway: ed_attendance 34,184,
+#   patient_intake 17,308, inpatient_spell 16,562, diagnostic_request 15,781,
+#   outpatient_pathway 10,720, surgical_pathway 10,481, cancer_pathway 8,684,
+#   post_discharge_followup 2,729, fft_survey 2,315. waiting_list_deterioration
+#   fires on three pathways; `pathway` says which. Dropped: subject's kind
+#   (patient on every row), context (on every row only {"stage": ...}, the
+#   pathway state the audit log already records), and active / deactivated_at
+#   / updated_at (an event is never changed or deactivated).
+# - clinical_event_resources: the event -> resource junction, one row per
+#   binding: which ward (spell_ward 2,837), test (dx_test 10,523), drug
+#   (admitted_meds 5,790), procedure (surgery_procedure 3,342) or theatre
+#   (surgery_theatre 1,482) an event used. resource_type names the table
+#   resource_id joins; role is the binding's role name. joined_at (the event's
+#   own time on every row), left_at (NULL on every row) and pick_index (equal
+#   to join_index on every row) are dropped.
+# - appointments: one row per booking: who (patient_id), which diary (book_id
+#   joins the table book_type names: outpatient_clinic 5,359, cancer_clinic
+#   2,337, operating_list 1,858), requested_at, appointment_at, status
+#   (attended 7,679, no_show 978, confirmed 897) and updated_at (when status
+#   last changed). requested_at is created_sim_time (prop__requested_at equals
+#   it on every row). 897 confirmed appointments open after the horizon, up to
+#   2028-10-17: the tape ends before them. attended_at is slice_only (omitted);
+#   rebooked_from and rebooked_to are NULL on every row (no diary cut its
+#   supply) and are dropped.
+# - consultant_assignments: one row per hold of a consultant: consultant_id,
+#   patient_id, assigned_at / released_at (NULL while held: 27 inpatient spells
+#   at the horizon), priority (the patient's clinical priority, 1-5) and
+#   assigned_by (the pathway step that seized the consultant:
+#   ed_attendance:arrived 8,546, inpatient_spell:admission_triage 2,837,
+#   surgical_pathway:surgery_day 1,482). Dropped: the holder's kind (patient on
+#   every row), slots_held (1 on every row), granted_at (equal to assigned_at
+#   on every row), on_preempted_rule (NULL on every row).
+# - versions: the audit log of tracked changes, create and update rows
+#   (a death is an update): patient 189,420 (15,313 + 174,107), consultant
+#   25,661 (30 + 25,631, every update an active_cases change), outpatient_clinic
+#   5,364, cancer_clinic 2,342, operating_list 1,863 (5 creates each, then one
+#   cursor move per booking), appointment 16,574 (9,554 + 7,020; status only:
+#   the rest of an appointment is fixed at booking). Catalogues have no tracked
+#   property and clinical events never change, so neither is audited. Its
+#   changes keys use the tables' column names where a table renames one.
 #
-# `booking` keeps its sidecar name — it is a genuine NHS term (an e-RS booking),
-# not engine vocabulary that happens to read well.
+# The consultant queue: why the extract ships no queue table. Every
+# consultant's capacity__queue references engine__queue: six records of engine
+# configuration (each serves consultant, discipline priority, on_full queue,
+# one per main_specialty). No patient ever waited in this emit
+# (records__engine__waiter and membership__engine__queue__waiters are 0 rows),
+# consultants.main_specialty already shows which consultants share a queue, and
+# active_cases against case_capacity shows saturation. A queue table would
+# teach only the engine's settings beside an empty junction, so it does not
+# ship, and `ignore: [prop__capacity__queue]` on consultants and
+# `ignore: [capacity__queue]` on its versions source keep the reference from
+# pointing at a table that is not there. A world whose queues hold waiters
+# would ship it.
 #
-#   SPLIT  entity -> five tables. `sub_type_columns` partitions the catalogue into
-#          ward / theatre / diagnostic / procedure / medication, and they are
-#          genuinely different things: a ward has beds and a cost per bed-day, a
-#          theatre has sessions per day, a procedure has an OPCS-4 code and a
-#          tariff. One combined table would be a mostly-NULL union no trust's
-#          database would ship — and it would be named after the simulator
-#          besides. This config previously kept it combined on the grounds that
-#          splitting was "the dimensional config's job"; the app database is
-#          exactly where these are five separate tables.
-#   KEPT   appointment_book stays ONE table across its three sub-types. Measured:
-#          cancer_clinic, operating_list and outpatient_clinic declare an
-#          IDENTICAL column set in `sub_type_columns`, so conforming them costs no
-#          NULL columns and `diary_type` carries the distinction — the same
-#          judgment dimensional.yaml makes for dim_appointment_book.
+# Not shipped:
+#   - Empty collections (0 rows each): every diary's booking__free_list and
+#     booking__supply_modulations (outpatient_clinic, cancer_clinic,
+#     operating_list), engine__queue.waiters, engine__waiter.priority_map.
+#   - Empty kinds: engine__pairing (the world declares no match) and
+#     engine__waiter (no demand ever went unmet).
+#   - engine__queue (above).
+#   - patient.roles__bound (38,170) and roles__output (1,482): the role
+#     bindings of each lifecycle run, repeating clinical_event_resources,
+#     consultant_assignments and appointments.
 #
-# `queue` is the one simulation-mechanism kind and is never declared — omission
-# is source's own exclusion mechanism, so a kind is exported only through its own
-# `tables[]` / `events.sources[]` entry.
-#
-#   RESTORED tick_decision -> clinical_event (116,450 rows). An earlier revision
-#            omitted it as "engine bookkeeping" from the kind name alone;
-#            `record_roles` declares it a fact kind and its decision_type values
-#            ARE the clinical event stream (ed_arrival, triage, admission,
-#            surgery_performed, ...). One table, not per-process tables: source
-#            narrows rows by `sub_types:` only and tick_decision has none — and
-#            a single clinical-event spine is a shape a real EPR does ship (an
-#            ADT/event message table). The per-process partition is the
-#            dimensional config's star. clinical_event is untracked (an
-#            immutable create-only spine — every prop is temporal_class
-#            constant), so its `state` table IS the full record and it carries
-#            no `events:` source, exactly like retail's customer_action.
-#   JUNCTION clinical_event_binding — which catalogue item (ward, theatre,
-#            test, procedure, medication) a clinical event acted on, under
-#            role_name (dx_test / admitted_meds / spell_ward /
-#            surgery_procedure / surgery_theatre), pick-indexed where a
-#            decision binds several (up to three medications). The only place
-#            the base layer records the event -> catalogue linkage; its
-#            left_at is empty for all 23,708 rows because a binding is never
-#            released once made.
-#   GRAIN    patient keeps the person, not the episode (QA F9). The actor
-#            kind carries per-episode state and pre-assigned routing flags
-#            as single scalars on the patient row, and a one-row-per-patient
-#            table asked to hold per-episode facts asserts contradictions:
-#            procedure_code on all 15,060 patients while
-#            surgical_indicated='no' on 13,290; 1,545 recorded FFT outcomes
-#            under fft_invited='no'; an admission_disposition on every
-#            patient while only 1,951 were ever admitted. `columns:`
-#            therefore narrows patient to identity, demographics and the
-#            constant clinical attributes the atlas names. Nothing is lost:
-#            every tracked change (status, hai_status, fft_outcome, ...) is
-#            in audit_log — actor is an events source, and the app's own
-#            audit idiom is exactly where an EPR keeps state history — and
-#            the clinical narrative is clinical_event / pathway_episode.
-#   PARAM    quality_rating is DROPPED from consultant (QA F5's open half).
-#            The governance argument is the one that transfers to an
-#            operational dump: a per-named-clinician quality score (20
-#            distinct values over 30 named consultants) is not a column a
-#            trust's PAS carries beside grade and capacity — appraisal data
-#            is governed elsewhere — and it is a generator input besides.
-#            The appointment_book scheduler columns are KEPT, decided the
-#            other way: per-clinic booking rules (horizon, discipline,
-#            lead/window bounds) are exactly what a scheduling system
-#            stores on a clinic template, and in a config-shaped
-#            operational table "planning parameter" is the honest reading.
-#            The dimensional star deleted them because a consumer would
-#            report the parameter as a measurement; that argument does not
-#            transfer here. slot_interval stays too — its values are raw
-#            sim-time ns (an engine scale, ~17h/~58h), faithful bundle
-#            content, so nobody should read them as clinic slot lengths.
-#
-# COLUMNS: `sub_types:` narrows the ROWS a table draws but NOT its columns —
-# absent `columns:`, each catalogue table would still carry the whole entity
-# kind's column set, so `ward` would show a tariff and an OPCS-4 code at 100%
-# NULL. Each split table therefore enumerates `columns:` from its own
-# `sub_type_columns` partition, prefixed by the record lifecycle the source
-# archetype wants — created_sim_time, active, deactivated_at,
-# last_mutation_sim_time, which render as created_at, active, deactivated_at,
-# updated_at. Tables that are not split keep the full projection — except
-# patient (grain, the GRAIN note) and consultant (governance, the PARAM
-# note), which enumerate.
-#
-# A `temporal_class: slice_only` column is auto-omitted with a notice whatever
-# this config says — here booking.attended_at and pathway_episode's
-# state_entry_time / complete. The export's `notice:` lines are the
-# authoritative list. (consultant.queue is an ordinary tracked reference into
-# the engine's queue kind; it is excluded by consultant's `columns:` list and
-# the audit source's `ignore:`, not by the slice_only policy.)
-#
-# Several columns come out largely empty, and each is faithful rather than a
-# config defect — worth knowing so they are not mistaken for the sub-type leakage
-# the split above fixes:
-#   - `deactivated_at` is set only where something retires. Measured: 87 of 15,060
-#     patients and 46,463 of 47,612 pathway episodes, and no consultant, catalogue
-#     item or appointment book at all.
-#   - `min_lead` and `window` are empty for all 15 appointment books. Both
-#     columns are declared for every diary sub-type; this run simply never
-#     assigns them. That is value-absent, not structurally inapplicable.
-#   - `consultant_allocation` DROPS `on_preempted_rule` from its `columns:`:
-#     an engine rule id, empty for all 12,615 allocations (preemption is a
-#     mechanism this run never exercises) — no information, engine vocabulary.
-#   - `booking.rebooked_from` / `rebooked_to` are empty on all 9,363 bookings:
-#     no booking is rebooked in this run.
-#
-#   ELECTED  booking.requested_at / opening_at hold sim-instants as raw ns
-#            BIGINTs (the sidecar declares them temporal_class: constant with
-#            no instant marker). The `instant` render election declares what
-#            the value IS and renders both through the anchor as wallclock
-#            TIMESTAMP — matching the dimensional config's
-#            `derived: {timestamp: ...}` on the same properties.
-#
-# Source is the first mode that REQUIRES a resolved wallclock anchor (the log's
-# `occurred_at` is a real TIMESTAMP). No rebase block is given, so the anchor
-# falls back to the sidecar `runtime` (start 2023-01-01, UTC) — the emit's own
-# clock. Uncomment `rebase:` to override origin/zone.
+# Timestamps: no `rebase:` block. The anchor is the sidecar runtime
+# (2023-01-01T00:00:00 UTC); the tape runs 1,095 days to 2025-12-31T00:00.
 
 mode: source
 
 keys:
-  actor: presentation_id
-  resource: record_index
-  entity: record_index
-  diary: record_index
-  journey_instance: record_index
-  tick_decision: record_index
-  booking: record_index
+  patient: presentation_id
+  consultant: presentation_id
+  ward: presentation_id
+  theatre: presentation_id
+  diagnostic: presentation_id
+  procedure: presentation_id
+  medication: presentation_id
+  outpatient_clinic: record_index
+  cancer_clinic: record_index
+  operating_list: record_index
+  engine__decision: record_index
+  engine__booking: record_index
 
 source:
   kind_labels:
-    actor: patient
-    resource: consultant
-    journey_instance: pathway_episode
-    diary: appointment_book
+    engine__decision: clinical_event
+    engine__booking: appointment
+    diagnostic: diagnostic_test
 
   tables:
-    - name: patient
-      kind: actor
-      description: "One row per patient, current state."
-      # presentation_id is not listed: under the actor presentation election it
-      # IS the id column (absorption).
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__forename, prop__surname, prop__full_name, prop__birth_date,
-                prop__gender_code, prop__ethnic_category, prop__imd_decile,
-                prop__gp_practice_code, prop__primary_condition, prop__comorbidity_count,
-                prop__frailty_band]
-      # prop__birth_date is a plain upstream-minted date string (verified
-      # %Y-%m-%d, 15,060/15,060, no exceptions) — declared, not sniffed.
-      render:
-        prop__birth_date: {date_parse: "%Y-%m-%d"}
-      # Learner-voice overrides for the columns whose inherited descriptions
-      # speak engine (identity minting, sim-time lifecycle, queue mechanics).
+    # ---- the patient register ----------------------------------------------
+    - name: patients
+      kind: patient
+      ignore: [prop__admission_disposition, prop__diagnostic_required,
+               prop__outpatient_diagnostic_required, prop__diagnostic_test_type,
+               prop__suspicious_finding, prop__surgical_indicated,
+               prop__procedure_code, prop__fft_invited]
+      description: >-
+        One patient of the trust: demographics, clinical attributes, care
+        status, and the current state of each care pathway.
       descriptions:
-        presentation_id: "Hospital number identifying the patient
-          (PAT-prefixed)."
-        created_sim_time: "When the patient was first registered."
-        active: "Whether the patient record is still open; FALSE once it has
-          been closed."
-        deactivated_at: "When the patient record was closed; NULL while it is
-          open."
-        last_mutation_sim_time: "When the patient record last changed."
-        prop__comorbidity_count: "Count of significant comorbid conditions,
-          banded 0 to 4-plus; a heavier burden raises clinical priority and
-          readmission risk."
-    - name: consultant
-      kind: resource
-      description: "One row per consultant, current state."
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__capacity, prop__allocated, prop__retiring, prop__entity_code,
-                prop__main_specialty, prop__grade]
+        presentation_id: >-
+          The patient's trust number; join target of every patient_id.
+
+    # ---- staff and catalogues ----------------------------------------------
+    - name: consultants
+      kind: consultant
+      # capacity__queue references engine__queue, which ships no table here (header)
+      ignore: [prop__capacity__queue]
       rename:
         prop__entity_code: consultant_code
+        prop__capacity__units: case_capacity
+        prop__capacity__allocated: active_cases
+        prop__capacity__retiring: retiring
+      description: >-
+        One senior doctor, carrying a fixed number of concurrent cases in one
+        specialty.
       descriptions:
-        record_index: "Surrogate key for this consultant."
-        created_sim_time: "When this row was created."
-        active: "Whether this row is still live; FALSE once it has been
-          soft-deleted."
-        deactivated_at: "When this row was soft-deleted; NULL while it is
-          live."
-        last_mutation_sim_time: "When this row last changed."
-        prop__capacity: "Maximum number of patients this consultant can carry
-          at once (job-plan capacity)."
-        prop__allocated: "Number of patients currently under this
-          consultant's care."
-        prop__retiring: "Whether this consultant is winding down: taking no
-          new patients while the current caseload resolves."
-        prop__main_specialty: "NHS main specialty code this consultant works
-          under."
-    - name: pathway_episode
-      kind: journey_instance
-      description: "One row per care episode — A&E attendance, inpatient
-        spell, outpatient referral, diagnostics, cancer pathway, surgical
-        pathway, post-discharge follow-up, or FFT survey — current state."
+        presentation_id: >-
+          The consultant's staff id; join target of
+          consultant_assignments.consultant_id.
+        prop__capacity__units: >-
+          How many patients this consultant can carry at once (A&E
+          attendances, inpatient spells and operations together).
+        prop__capacity__allocated: How many patients this consultant carries now.
+
+    - name: wards
+      kind: ward
+      rename: {prop__entity_code: ward_code}
+
+    - name: theatres
+      kind: theatre
+      rename: {prop__entity_code: theatre_code}
+
+    - name: diagnostic_tests
+      kind: diagnostic
+      rename: {prop__entity_code: test_code}
+
+    - name: procedures
+      kind: procedure
+      rename: {prop__entity_code: opcs4_code}
+
+    - name: medications
+      kind: medication
+      rename: {prop__entity_code: medication_code}
+
+    # ---- the three booking diaries -------------------------------------------
+    - name: outpatient_clinics
+      kind: outpatient_clinic
+      rename: &diary_rename
+        prop__booking__slot_interval: slot_interval_ns
+        prop__booking__horizon: booking_horizon_ns
+        prop__booking__min_lead: min_lead_ns
+        prop__booking__discipline: booking_discipline
+        prop__booking__window: working_window
+        prop__booking__next_opening: next_opening_at
+        prop__booking__retiring: retiring
+      render: &diary_render
+        prop__booking__next_opening: {instant: timestamp}
+      description: >-
+        One specialty's outpatient clinic diary, the book routine referrals
+        are booked into.
+
+    - name: cancer_clinics
+      kind: cancer_clinic
+      rename: *diary_rename
+      render: *diary_render
+      description: One specialty's two-week-wait cancer clinic diary.
+
+    - name: operating_lists
+      kind: operating_list
+      rename: *diary_rename
+      render: *diary_render
+      description: One specialty's elective operating-list diary.
+
+    # ---- the clinical event log --------------------------------------------
+    - name: clinical_events
+      kind: engine__decision
+      columns: [created_sim_time, prop__subject, prop__lifecycle, prop__run,
+                prop__decision_type]
       rename:
-        prop__actor: patient_id
-        prop__journey_type: pathway_type
-      descriptions:
-        record_index: "Surrogate key for this care episode."
-        created_sim_time: "When the episode was opened."
-        active: "Whether the episode row is still live; FALSE once the
-          episode has been closed out."
-        deactivated_at: "When the episode was closed out; NULL while it is
-          open."
-        last_mutation_sim_time: "When the episode row last changed."
-        prop__actor: "The patient this episode belongs to; joins patient.id."
-        prop__journey_type: "Which care pathway this episode runs: A&E
-          attendance, inpatient spell, outpatient referral, diagnostics,
-          cancer, surgical, post-discharge follow-up, or FFT survey."
-        prop__current_state: "The pathway state the episode currently
-          occupies (see the declared values below)."
-    - name: booking
-      kind: booking
-      description: "One row per e-RS appointment booking, current state."
-      rename:
+        created_sim_time: occurred_at
         prop__subject: patient_id
-        prop__diary: appointment_book_id
-      # The ELECTED note above: both are sim-instant payload BIGINTs.
-      render:
-        prop__requested_at: {instant: timestamp}
-        prop__opening_at: {instant: timestamp}
-      descriptions:
-        record_index: "Surrogate key for this booking."
-        created_sim_time: "When this row was created."
-        active: "Whether this row is still live; FALSE once it has been
-          soft-deleted."
-        deactivated_at: "When this row was soft-deleted; NULL while it is
-          live."
-        last_mutation_sim_time: "When this row last changed."
-        prop__subject: "The patient the appointment was booked for; joins
-          patient.id."
-        prop__diary: "The appointment book the slot was drawn from; joins
-          appointment_book.id."
-        prop__requested_at: "When the booking was requested."
-        prop__opening_at: "When the booked appointment slot opens."
-        prop__rebooked_from: "The cancelled booking this one replaces, where
-          a withdrawn slot was rebooked."
-        prop__rebooked_to: "The booking that superseded this one after its
-          slot was withdrawn; empty on every row in this dataset."
-    - name: appointment_book
-      kind: diary
-      description: "One row per appointment book — outpatient clinic,
-        two-week-wait cancer clinic, or elective operating list — current
-        state."
-      rename:
-        prop__diary_type: book_type
-      # next_opening is a tracked payload BIGINT holding a sim-instant (the
-      # book's next bookable slot) — same election as booking's instants.
-      # slot_interval is a DURATION at engine scale, not an instant: it
-      # stays raw deliberately (see the PARAM note above).
-      render:
-        prop__next_opening: {instant: timestamp}
-      descriptions:
-        record_index: "Surrogate key for this appointment book."
-        created_sim_time: "When this row was created."
-        active: "Whether this row is still live; FALSE once it has been
-          soft-deleted."
-        deactivated_at: "When this row was soft-deleted; NULL while it is
-          live."
-        last_mutation_sim_time: "When this row last changed."
-        prop__slot_interval: "Gap between consecutive appointment slots on
-          this book's template, in working-time nanoseconds."
-        prop__horizon: "How far ahead of today this book releases bookable
-          slots, in working-time nanoseconds."
-        prop__min_lead: "Minimum notice required between making a booking and
-          the slot itself, in working-time nanoseconds; unset for every book
-          in this dataset."
-        prop__window: "Named working-hours calendar this book schedules
-          within; unset for a book that runs around the clock."
-        prop__booking_discipline: "How the book chooses which slot to give a
-          new request."
-        prop__next_opening: "The next appointment slot this book will hand
-          out."
-        prop__retiring: "Whether this book is winding down: no new bookings
-          while existing ones resolve."
-        prop__main_specialty: "Specialty this appointment book serves."
-        prop__diary_type: "Which kind of appointment book this is: outpatient
-          clinic, two-week-wait cancer clinic, or elective operating list."
-
-    # --- the reference catalogue, one table per sub-type ---
-    - name: ward
-      kind: entity
-      description: "One row per hospital ward."
-      sub_types: [ward]
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__entity_code, prop__name, prop__main_specialty, prop__ward_type,
-                prop__total_beds, prop__cost_per_bed_day, prop__site_code]
-      rename:
-        prop__entity_code: ward_code
-      descriptions:
-        record_index: "Surrogate key for this ward."
-        created_sim_time: "When this row was created."
-        active: "Whether this row is still live; FALSE once it has been
-          soft-deleted."
-        deactivated_at: "When this row was soft-deleted; NULL while it is
-          live."
-        last_mutation_sim_time: "When this row last changed."
-        prop__entity_code: "NHS ward code from the trust's estate catalogue."
-        prop__name: "Ward name."
-    - name: theatre
-      kind: entity
-      description: "One row per operating theatre."
-      sub_types: [theatre]
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__entity_code, prop__name, prop__main_specialty, prop__theatre_specialty,
-                prop__sessions_per_day]
-      rename:
-        prop__entity_code: theatre_code
-      descriptions:
-        record_index: "Surrogate key for this operating theatre."
-        created_sim_time: "When this row was created."
-        active: "Whether this row is still live; FALSE once it has been
-          soft-deleted."
-        deactivated_at: "When this row was soft-deleted; NULL while it is
-          live."
-        last_mutation_sim_time: "When this row last changed."
-        prop__entity_code: "Theatre code from the trust's estate catalogue."
-        prop__name: "Theatre name."
-    - name: diagnostic_test
-      kind: entity
-      description: "One row per diagnostic test type in the trust's
-        diagnostics catalogue."
-      sub_types: [diagnostic]
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__entity_code, prop__name, prop__main_specialty, prop__test_type,
-                prop__turnaround_days, prop__cost]
-      rename:
-        prop__entity_code: test_code
-      descriptions:
-        record_index: "Surrogate key for this diagnostic test type."
-        created_sim_time: "When this row was created."
-        active: "Whether this row is still live; FALSE once it has been
-          soft-deleted."
-        deactivated_at: "When this row was soft-deleted; NULL while it is
-          live."
-        last_mutation_sim_time: "When this row last changed."
-        prop__entity_code: "Test code from the trust's diagnostics
-          catalogue."
-        prop__name: "Test name."
-    - name: procedure
-      kind: entity
-      description: "One row per surgical procedure in the OPCS-4 catalogue."
-      sub_types: [procedure]
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__entity_code, prop__name, prop__main_specialty, prop__specialty_group,
-                prop__hrg_code, prop__tariff, prop__complexity]
-      rename:
-        prop__entity_code: opcs4_code
-      descriptions:
-        record_index: "Surrogate key for this surgical procedure."
-        created_sim_time: "When this row was created."
-        active: "Whether this row is still live; FALSE once it has been
-          soft-deleted."
-        deactivated_at: "When this row was soft-deleted; NULL while it is
-          live."
-        last_mutation_sim_time: "When this row last changed."
-        prop__entity_code: "OPCS-4 code identifying this procedure."
-        prop__name: "Procedure name."
-    - name: medication
-      kind: entity
-      description: "One row per medication in the trust's formulary."
-      sub_types: [medication]
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__entity_code, prop__name, prop__main_specialty, prop__specialty_group,
-                prop__drug_class]
-      rename:
-        prop__entity_code: medication_code
-      descriptions:
-        record_index: "Surrogate key for this medication."
-        created_sim_time: "When this row was created."
-        active: "Whether this row is still live; FALSE once it has been
-          soft-deleted."
-        deactivated_at: "When this row was soft-deleted; NULL while it is
-          live."
-        last_mutation_sim_time: "When this row last changed."
-        prop__entity_code: "Medication code from the trust's formulary."
-        prop__name: "Medication name."
-
-    - name: clinical_event
-      kind: tick_decision
-      description: "One row per clinical milestone recorded across the
-        trust's care pathways: ed_arrival, triage, admission,
-        surgery_performed, and the rest of the event stream."
-      rename:
-        prop__journey_instance: pathway_episode_id
+        prop__lifecycle: pathway
+        prop__run: episode_number
         prop__decision_type: event_type
+      description: >-
+        One immutable row per clinical event a care pathway recorded:
+        arrival, triage, admission, a test ordered, an operation, a referral.
       descriptions:
-        record_index: "Surrogate key for this clinical event."
-        created_sim_time: "When the event occurred."
-        active: "Whether this row is still live; clinical events are never
-          removed."
-        deactivated_at: "When this row was removed; NULL for every clinical
-          event."
-        last_mutation_sim_time: "When this row last changed; events are
-          written once and never updated."
-        prop__journey_instance: "The care episode this event belongs to;
-          joins pathway_episode.id."
-        prop__decision_type: "Which clinical milestone this event records
-          (ed_arrival, triage, admission, surgery_performed, ...)."
-        prop__context: "Extra event details as JSON text, where the event
-          type records any."
-    - name: clinical_event_binding
-      membership: {kind: tick_decision, property: bindings}
-      description: "One row per catalogue item — ward, theatre, diagnostic
-        test, procedure, or medication — linked to a clinical event under
-        its binding role (dx_test, admitted_meds, spell_ward,
-        surgery_procedure, surgery_theatre)."
-      columns: [joined_sim_time, left_sim_time, elem__role_name,
-                member__entity__id, elem__pick_index]
+        record_index: >-
+          The event's id; join target of clinical_event_resources.event_id.
+        created_sim_time: Time the event happened.
+        prop__subject: The patient the event is about; join to patients.id.
+        prop__lifecycle: >-
+          The care pathway that recorded the event (ed_attendance,
+          inpatient_spell, outpatient_pathway, ...).
+        prop__run: >-
+          Which episode of that pathway for this patient, from 1: patient_id,
+          pathway and episode_number together are one attendance, spell or
+          referral.
+        prop__decision_type: The kind of event (ed_arrival, triage, ...).
+
+    - name: clinical_event_resources
+      membership: {kind: engine__decision, property: bindings}
+      columns: [join_index, elem__role_name, member__bound__kind,
+                member__bound__id]
       rename:
-        record_id: clinical_event_id
-        member__entity__id: catalogue_item_id
-        elem__pick_index: position
-        joined_sim_time: bound_at
-        left_sim_time: released_at
+        record_id: event_id
+        elem__role_name: role
+        member__bound__kind: resource_type
+        member__bound__id: resource_id
+      description: >-
+        One resource a clinical event used: the ward of an admission, a
+        diagnostic test ordered or performed, a drug given, a procedure
+        planned or performed, a theatre.
       descriptions:
-        record_id: "The clinical event this link belongs to; joins
-          clinical_event.id."
-        joined_sim_time: "When the ward, test, procedure, theatre, or
-          medication was linked to the event."
-        left_sim_time: "When the link was released; never set in this dataset
-          — links are permanent."
-        elem__role_name: "What the linked item was used as: dx_test,
-          admitted_meds, spell_ward, surgery_procedure, or surgery_theatre."
-        member__entity__id: "The catalogue item the event acted on: a ward,
-          theatre, diagnostic test, procedure, or medication id."
-        elem__pick_index: "Order of this item within a multi-item link (0 =
-          first); a medication event can carry up to three."
-    - name: consultant_allocation
-      membership: {kind: resource, property: holders}
-      description: "One row per interval a patient was allocated to a
-        consultant's caseload."
-      # on_preempted_rule is DROPPED here — an engine rule id, empty on all
-      # rows (see the header note).
-      columns: [joined_sim_time, left_sim_time, member__actor__id,
-                elem__priority, elem__slots_held]
+        record_id: The clinical_events.id this resource belongs to.
+        join_index: Position of this resource among its event's, from 0.
+        elem__role_name: >-
+          What the resource was used as: spell_ward, dx_test, admitted_meds,
+          surgery_procedure or surgery_theatre.
+        member__bound__kind: >-
+          Which table resource_id joins: ward, diagnostic_test, medication,
+          procedure or theatre.
+        member__bound__id: The resource's id in the table resource_type names.
+
+    # ---- appointments -------------------------------------------------------
+    - name: appointments
+      kind: engine__booking
+      columns: [created_sim_time, last_mutation_sim_time, prop__subject,
+                prop__supply, ref_kind__supply, prop__opening_at, prop__status]
+      rename:
+        created_sim_time: requested_at
+        prop__subject: patient_id
+        prop__supply: book_id
+        ref_kind__supply: book_type
+        prop__opening_at: appointment_at
+      render:
+        prop__opening_at: {instant: timestamp}
+      description: >-
+        One appointment booked in a clinic or operating-list diary, and how
+        it resolved.
+      descriptions:
+        record_index: The appointment's id.
+        created_sim_time: Time the appointment was requested and booked.
+        prop__subject: The patient booked; join to patients.id.
+        prop__supply: >-
+          The diary the appointment was booked in; join to the table
+          book_type names.
+        ref_kind__supply: >-
+          Which diary table book_id joins: outpatient_clinic,
+          cancer_clinic or operating_list.
+        prop__opening_at: >-
+          The appointment slot. Confirmed appointments can open after the
+          extract's last day.
+        prop__status: confirmed, attended or no_show.
+
+    # ---- consultant assignments ---------------------------------------------
+    - name: consultant_assignments
+      membership: {kind: consultant, property: capacity__holders}
+      columns: [joined_sim_time, left_sim_time, join_index,
+                member__subject__id, elem__claim, elem__priority]
       rename:
         record_id: consultant_id
-        member__actor__id: patient_id
+        joined_sim_time: assigned_at
+        left_sim_time: released_at
+        member__subject__id: patient_id
+        elem__claim: assigned_by
+        elem__priority: priority
+      description: >-
+        One patient's hold on a consultant: an A&E attendance, inpatient
+        spell or operation, from assignment to release.
       descriptions:
-        record_id: "The consultant the patient was allocated to; joins
-          consultant.id."
-        joined_sim_time: "When the patient was allocated to the consultant."
-        left_sim_time: "When the allocation ended; NULL while the patient is
-          still under the consultant's care."
-        member__actor__id: "The patient allocated to the consultant; joins
-          patient.id."
-        elem__priority: "Clinical priority the patient carried for this
-          allocation; a heavier comorbidity burden ranks higher."
-        elem__slots_held: "How many of the consultant's slots this patient
-          occupies."
+        record_id: The consultant assigned; join to consultants.id.
+        left_sim_time: Time the consultant was released; NULL while still held.
+        member__subject__id: The patient; join to patients.id.
+        elem__claim: >-
+          The pathway step that assigned the consultant
+          (ed_attendance:arrived:..., inpatient_spell:admission_triage:...,
+          surgical_pathway:surgery_day:...).
+        elem__priority: The patient's clinical priority, 1 to 5.
+
+  # ---- the audit log of tracked changes -------------------------------------
   events:
-    name: audit_log
+    name: versions
     sources:
-      - kind: actor
-        # the sub-type discriminator is constant ('default') and pure engine
-        ignore: [actor_type]
-      - kind: resource
-        # quality_rating: the PARAM governance argument applies to the audit
-        # payload exactly as to the state table; resource_type is the constant
-        # discriminator; queue is the engine's scheduling-queue reference
-        ignore: [quality_rating, resource_type, queue]
+      - kind: patient
+        ignore: [admission_disposition, diagnostic_required,
+                 outpatient_diagnostic_required, diagnostic_test_type,
+                 suspicious_finding, surgical_indicated, procedure_code,
+                 fft_invited]
+      - kind: consultant
+        # capacity__queue references engine__queue, which ships no table here (header)
+        ignore: [capacity__queue]
         rename:
           entity_code: consultant_code
-      - kind: journey_instance
-        rename:
-          actor: patient_id
-          journey_type: pathway_type
-      - kind: booking
-        rename:
-          subject: patient_id
-          diary: appointment_book_id
-      - kind: diary
-        rename:
-          diary_type: book_type
-
-# rebase:
-#   base_date: 2023-01-01
-#   timezone: Europe/London
+          capacity__units: case_capacity
+          capacity__allocated: active_cases
+          capacity__retiring: retiring
+      - kind: outpatient_clinic
+        rename: &diary_audit_rename
+          booking__slot_interval: slot_interval_ns
+          booking__horizon: booking_horizon_ns
+          booking__min_lead: min_lead_ns
+          booking__discipline: booking_discipline
+          booking__window: working_window
+          booking__next_opening: next_opening_at
+          booking__retiring: retiring
+      - kind: cancer_clinic
+        rename: *diary_audit_rename
+      - kind: operating_list
+        rename: *diary_audit_rename
+      - kind: engine__booking
+        only: [status]
