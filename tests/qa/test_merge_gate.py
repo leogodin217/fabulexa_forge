@@ -10,9 +10,16 @@ clean. Planning and measuring are exercised in process.
 from __future__ import annotations
 
 import csv
+import json
+import math
+import os
+import shutil
+import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -26,8 +33,7 @@ from qa._matrix_worlds import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-    from pathlib import Path
+    from collections.abc import Mapping, Sequence
 
 merge_gate = load_tool("tools/merge_gate.py", "merge_gate")
 
@@ -56,14 +62,17 @@ class MatrixRun:
     report: Path
 
 
-def run_runner(root: Path, *only: str) -> MatrixRun:
+def run_runner(
+    root: Path, *only: str, work: str = "work", args: Sequence[str] = ()
+) -> MatrixRun:
     """`merge_gate.py` (no wrap) over the worlds under `root / "examples"`,
-    into `root / "work"` and `root / "report"`, selecting `only`."""
+    into `root / work` and `root / "report"`, selecting `only`, with `args`."""
     report = root / "report"
     proc = subprocess.run(
-        [sys.executable, str(merge_gate.__file__), "--work", str(root / "work")]
+        [sys.executable, str(merge_gate.__file__), "--work", str(root / work)]
         + ["--report", str(report), "--examples", str(root / "examples")]
-        + [arg for name in only for arg in ("--only", name)],
+        + [arg for name in only for arg in ("--only", name)]
+        + list(args),
         capture_output=True,
         text=True,
         check=False,
@@ -160,13 +169,192 @@ def test_measure_reads_a_child_resident_peak(tmp_path: Path) -> None:
     is one of the kernel's three settings."""
     allocate = "block = b'x' * (300 * 1024 * 1024)"
 
-    code, peak, thp = merge_gate.measure(
-        [sys.executable, "-c", allocate], [], tmp_path / "measure.log"
+    code, peak, seconds, thp = merge_gate.measure(
+        [sys.executable, "-c", allocate],
+        [],
+        tmp_path / "measure.log",
+        merge_gate.STEP_TIMEOUT_S,
     )
 
     assert code == 0
     assert peak >= 0.29
+    assert 0 < seconds < merge_gate.STEP_TIMEOUT_S
     assert thp in {"always", "madvise", "never"}
+
+
+#: A step that starts a grandchild, writes both PIDs to argv[1], and sleeps.
+_SLOW_TREE = """\
+import os, subprocess, sys, time
+grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+with open(sys.argv[1], "w") as f:
+    f.write(f"{os.getpid()} {grandchild.pid}")
+time.sleep(60)
+"""
+
+
+def _running(pid: int) -> bool:
+    """Whether `pid` is a live process (a zombie has stopped running)."""
+    try:
+        stat = (Path("/proc") / str(pid) / "stat").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def test_measure_kills_the_whole_step_at_the_bound(tmp_path: Path) -> None:
+    """A step outliving a 2 s bound is killed within a few seconds of it,
+    its grandchild with it, and is reported expired (exit None)."""
+    pids_file = tmp_path / "pids"
+    start = time.monotonic()
+
+    code, _, seconds, _ = merge_gate.measure(
+        [sys.executable, "-c", _SLOW_TREE, str(pids_file)],
+        [],
+        tmp_path / "measure.log",
+        2,
+    )
+
+    assert time.monotonic() - start < 8
+    assert code is None
+    assert 2 <= seconds < 8
+    pids = [int(pid) for pid in pids_file.read_text(encoding="utf-8").split()]
+    deadline = time.monotonic() + 3
+    while any(_running(pid) for pid in pids) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert [pid for pid in pids if _running(pid)] == []
+
+
+def _survivors(pids_file: Path) -> list[int]:
+    """The PIDs in `pids_file` still running 3 s on; any survivor is killed
+    (by PID) so the test leaves nothing behind."""
+    if not pids_file.is_file():
+        return []
+    pids = [int(pid) for pid in pids_file.read_text(encoding="utf-8").split()]
+    deadline = time.monotonic() + 3
+    while any(_running(pid) for pid in pids) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    survivors = [pid for pid in pids if _running(pid)]
+    for pid in survivors:
+        os.kill(pid, signal.SIGKILL)
+    return survivors
+
+
+def test_measure_kills_the_step_when_terminated(tmp_path: Path) -> None:
+    """A `--measure` process sent SIGTERM (the wrap's own timeout or cancel)
+    kills its step's whole group before it dies."""
+    pids_file = tmp_path / "pids"
+    proc = subprocess.Popen(
+        [sys.executable, str(merge_gate.__file__), "--measure", "60", "--"]
+        + [sys.executable, "-c", _SLOW_TREE, str(pids_file)],
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not (
+            pids_file.is_file()
+            and len(pids_file.read_text(encoding="utf-8").split()) == 2
+        ):
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=5)
+    finally:
+        proc.kill()
+        proc.wait()
+        survivors = _survivors(pids_file)
+
+    assert survivors == []
+
+
+#: A step that exits 0 only when none of SIGTERM, SIGHUP, SIGINT is blocked.
+_UNBLOCKED_STEP = """\
+import signal, sys
+held = {signal.SIGTERM, signal.SIGHUP, signal.SIGINT}
+sys.exit(1 if held & signal.pthread_sigmask(signal.SIG_BLOCK, []) else 0)
+"""
+
+
+def test_measure_starts_the_step_with_signals_unblocked(tmp_path: Path) -> None:
+    """The signals `--measure` holds blocked around its step's start are not
+    inherited blocked by the step, so the step stays killable by them."""
+    code, _, _, _ = merge_gate.measure(
+        [sys.executable, "-c", _UNBLOCKED_STEP], [], tmp_path / "measure.log", 30
+    )
+
+    assert code == 0
+
+
+#: A step that starts a grandchild, writes both PIDs to argv[1], and exits.
+_EXITING_TREE = """\
+import os, subprocess, sys
+grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+with open(sys.argv[1], "w") as f:
+    f.write(f"{os.getpid()} {grandchild.pid}")
+"""
+
+
+def test_measure_kills_a_grandchild_left_by_an_exited_step(tmp_path: Path) -> None:
+    """A step that exits on its own, leaving a grandchild in its group, reports
+    its exit and the grandchild does not outlive it."""
+    pids_file = tmp_path / "pids"
+
+    code, _, _, _ = merge_gate.measure(
+        [sys.executable, "-c", _EXITING_TREE, str(pids_file)],
+        [],
+        tmp_path / "measure.log",
+        30,
+    )
+
+    assert code == 0
+    assert _survivors(pids_file) == []
+
+
+def test_measure_bounds_a_wrapped_step(tmp_path: Path) -> None:
+    """Under a wrap that runs its arguments as a child (standing in for the
+    gate), a step past a 2 s bound is killed: the wrap exits within a few
+    seconds of the bound and no step process survives."""
+    wrap = tmp_path / "wrap.sh"
+    wrap.write_text('#!/usr/bin/env bash\n"$@"\n', encoding="utf-8")
+    wrap.chmod(0o755)
+    pids_file = tmp_path / "pids"
+    start = time.monotonic()
+
+    code, _, _, _ = merge_gate.measure(
+        [sys.executable, "-c", _SLOW_TREE, str(pids_file)],
+        [str(wrap)],
+        tmp_path / "measure.log",
+        2,
+    )
+
+    assert time.monotonic() - start < 8
+    assert code is None
+    assert _survivors(pids_file) == []
+
+
+def test_only_against_a_foreign_report_header_is_a_usage_error(
+    tmp_path: Path,
+) -> None:
+    """`--only` into a report whose `matrix.tsv` header is not this runner's
+    exits 2 and runs nothing."""
+    write_world(
+        tmp_path / "examples" / WORLD, {"dimensional.yaml": CURATED_DIMENSIONAL}
+    )
+    report = tmp_path / "report"
+    report.mkdir()
+    (report / "matrix.tsv").write_text("world\trow\n", encoding="utf-8")
+
+    proc = subprocess.run(
+        [sys.executable, str(merge_gate.__file__), "--work", str(tmp_path / "work")]
+        + ["--report", str(report), "--examples", str(tmp_path / "examples")]
+        + ["--only", f"{WORLD}/validate"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode == 2
+    assert "has not this runner's columns" in proc.stderr
+    assert not (tmp_path / "work").exists()
 
 
 # --- the full matrix --------------------------------------------------------
@@ -188,6 +376,24 @@ def test_anchorless_source_row_is_gated_under_its_anchor(tmp_path: Path) -> None
     assert "determinism=PASS" in run.rows[0]["gates"].split()
     assert not_clean(run) == []
     assert run.exit_code == 0
+
+
+def test_expired_step_is_a_failed_row(tmp_path: Path) -> None:
+    """Under a 0.001 s step bound the validate run expires: its exit cell is
+    `timeout`, the row is not clean, the not-clean list names the bound, and
+    the exit counts it."""
+    write_world(
+        tmp_path / "examples" / WORLD, {"dimensional.yaml": CURATED_DIMENSIONAL}
+    )
+
+    run = run_runner(tmp_path, f"{WORLD}/validate", args=["--step-timeout", "0.001"])
+
+    assert [(r["row"], r["exit"], r["clean"]) for r in run.rows] == [
+        ("validate", "timeout", "no")
+    ]
+    assert run.exit_code == 1
+    page = (run.report / "matrix.md").read_text(encoding="utf-8")
+    assert f"- {WORLD}/validate: run timed out at the 0.001 s step bound" in page
 
 
 def test_full_matrix_is_clean(clean_run: MatrixRun) -> None:
@@ -212,7 +418,44 @@ def test_full_matrix_is_clean(clean_run: MatrixRun) -> None:
             assert (clean_run.report / r["profile"]).is_file()
 
     every_op = next(r for r in clean_run.rows if r["row"] == "corrupt-every-op")
-    assert "coverage: 12/12" in every_op["notes"]
+    assert "coverage: 12/12 injected (12 targeted)" in every_op["notes"]
+    assert "no defects:" not in every_op["notes"]
+
+
+def test_full_matrix_records_every_run_seconds(clean_run: MatrixRun) -> None:
+    """Every row's run seconds is a figure; the gates seconds is a figure on
+    every export row and `-` on every other."""
+    for r in clean_run.rows:
+        assert math.isfinite(float(r["seconds"])), r
+        if r["row"] in merge_gate.EXPORT_ROWS:
+            assert math.isfinite(float(r["gates_seconds"])), r
+        else:
+            assert r["gates_seconds"] == "-", r
+
+
+def test_only_rerun_merges_into_the_existing_report(
+    clean_run: MatrixRun, tmp_path: Path
+) -> None:
+    """`--only bed/base` over a copy of the clean run's report, with a base
+    config that fails at load: every row is still there in matrix order, only
+    bed/base changed, the not-clean list names it, and the exit counts it."""
+    shutil.copytree(clean_run.report.parent / "examples", tmp_path / "examples")
+    shutil.copytree(clean_run.report, tmp_path / "report")
+    (tmp_path / "examples" / WORLD / "base.yaml").write_text(
+        "mode: base\nnot_a_config_key: true\n", encoding="utf-8"
+    )
+
+    run = run_runner(tmp_path, f"{WORLD}/base", work="rerun")
+
+    assert [r["row"] for r in run.rows] == [row for row, _ in BED_ROWS]
+    changed = [r["row"] for r, old in zip(run.rows, clean_run.rows) if r != old]
+    assert changed == ["base"]
+    assert not_clean(run) == ["base"]
+    assert run.exit_code == 1
+    page = (run.report / "matrix.md").read_text(encoding="utf-8")
+    table = [line for line in page.splitlines() if line.startswith(f"| {WORLD} |")]
+    assert len(table) == len(BED_ROWS)
+    assert page.split("## Not clean", 1)[1].strip().startswith(f"- {WORLD}/base: exit")
 
 
 def test_corrupted_source_records_scd2_and_refs_as_info(clean_run: MatrixRun) -> None:
@@ -226,20 +469,115 @@ def test_corrupted_source_records_scd2_and_refs_as_info(clean_run: MatrixRun) ->
     assert [g for g in ("trace", "zero", "determinism") if cells[g] != "PASS"] == []
 
 
-def _corrupted_source_result(gates: dict[str, str]) -> object:
-    """A clean-run `corrupted-source` result carrying `gates`."""
-    row = merge_gate.MatrixRow(WORLD, "corrupted-source", "init", None, ())
+def test_declared_only_gates_say_nothing_was_declared(clean_run: MatrixRun) -> None:
+    """The scd2 and refs cells read `PASS(none-declared)` on the source and
+    base rows (`info:` on corrupted-source) and plain PASS on the dimensional
+    row; every such row is clean, and `matrix.md`'s preamble says why."""
+    nothing = merge_gate.NOTHING_DECLARED
+    expected = {
+        "dimensional": ("PASS", "PASS"),
+        "source": (nothing, nothing),
+        "base": (nothing, nothing),
+        "corrupted-source": (f"info:{nothing}", f"info:{nothing}"),
+    }
+    found = {}
+    for r in clean_run.rows:
+        if r["row"] in expected:
+            cells = dict(cell.split("=", 1) for cell in r["gates"].split())
+            found[r["row"]] = (cells["scd2"], cells["refs"])
+
+    assert found == expected
+    assert not_clean(clean_run) == []
+    page = (clean_run.report / "matrix.md").read_text(encoding="utf-8")
+    preamble = page.split("| world |", 1)[0]
+    assert "`scd: type2`" in preamble
+    assert "`fk:`" in preamble
+    assert nothing in preamble
+
+
+def test_export_cells_keep_a_failure_on_a_non_dimensional_row() -> None:
+    """Only a PASS scd2 or refs cell off the dimensional row reads
+    none-declared; a FAIL or UNGATED stays as it is, and is still a cause."""
+    cells = {**dict.fromkeys(merge_gate.GATE_NAMES, "PASS"), "refs": "FAIL"}
+    cells["scd2"] = "UNGATED"
+
+    source = merge_gate.export_cells("source", cells)
+    dimensional = merge_gate.export_cells("dimensional", cells)
+
+    assert source == cells
+    assert dimensional == cells
+    passing = dict.fromkeys(merge_gate.GATE_NAMES, "PASS")
+    assert merge_gate.export_cells("base", passing) == {
+        **passing,
+        "scd2": merge_gate.NOTHING_DECLARED,
+        "refs": merge_gate.NOTHING_DECLARED,
+    }
+    result = _row_result("source", merge_gate.export_cells("source", cells))
+    assert merge_gate.causes(result, merge_gate.PEAK_BOUND_GIB) == [
+        "gate scd2 UNGATED",
+        "gate refs FAIL",
+    ]
+
+
+#: The header and operations of an every-operation config targeting three
+#: operations of twelve.
+_EVERY_OP_CONFIG = """\
+# Every-operation corrupt config, generated by tools/every_operation.py
+# emit: /somewhere/bundle
+# coverage: 3/12
+#   null_cells: records__admission.prop__ward
+seed: 2
+operations:
+- kind: null_cells
+  name: every_null_cells
+- kind: delete_rows
+  name: every_delete_rows
+- kind: distort_intervals
+  name: every_distort_intervals
+"""
+
+
+def test_every_op_coverage_counts_operations_that_injected(tmp_path: Path) -> None:
+    """Of three targeted operations, one declares two defects and one none:
+    coverage reads 1/12 injected (3 targeted) and names the two that injected
+    nothing, in config order."""
+    config = tmp_path / "corrupt-every-op.yaml"
+    config.write_text(_EVERY_OP_CONFIG, encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    defects = [{"rule": "every_delete_rows", "class": "deleted_row"}] * 2
+    (out / "defects.json").write_text(json.dumps({"defects": defects}), "utf-8")
+
+    notes = merge_gate.every_op_coverage(config, out)
+
+    assert notes == (
+        "coverage: 1/12 injected (3 targeted)",
+        "no defects: null_cells, distort_intervals",
+    )
+
+
+def _row_result(name: str, gates: dict[str, str]) -> object:
+    """A clean-run export result of row `name` carrying `gates`."""
+    row = merge_gate.MatrixRow(WORLD, name, "init", None, ())
     return merge_gate.RowResult(
         row=row,
         exit_code=0,
         peak_gib=0.1,
         gates_peak_gib=0.1,
+        seconds=1.0,
+        gates_seconds=1.0,
+        step_timeout_s=merge_gate.STEP_TIMEOUT_S,
         thp="madvise",
         gates=gates,
         label=None,
         profile=None,
         notes=(),
     )
+
+
+def _corrupted_source_result(gates: dict[str, str]) -> object:
+    """A clean-run `corrupted-source` result carrying `gates`."""
+    return _row_result("corrupted-source", gates)
 
 
 def test_corrupted_source_info_fail_stays_clean_and_trace_fail_counts() -> None:
@@ -359,7 +697,9 @@ def test_peak_bound_makes_the_row_not_clean(
     link.symlink_to(clean_run.report.parent / "examples" / WORLD)
     row = merge_gate.MatrixRow(WORLD, "validate", "none", None, ())
 
-    result = merge_gate.run_row(row, work, tmp_path / "report", [], 0.001)
+    result = merge_gate.run_row(
+        row, work, tmp_path / "report", [], 0.001, merge_gate.STEP_TIMEOUT_S
+    )
 
     assert result.exit_code == 0
     assert not merge_gate.clean(result, 0.001)

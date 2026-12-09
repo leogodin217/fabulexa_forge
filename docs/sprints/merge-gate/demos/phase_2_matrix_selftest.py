@@ -8,8 +8,10 @@ Demo: the merge-gate matrix runs end to end on a synthetic world.
       curated dimensional row, the `init` source and stream rows, the bare
       base row, `corrupt-every-op` and `corrupted-source`. Its exit is 0, the
       committed-format table is printed, every row of `matrix.tsv` is clean,
-      every export and stream has a profile page, and `corrupt-every-op`
-      covers twelve of twelve operations.
+      every export and stream has a profile page, `corrupt-every-op`
+      injected defects from twelve of twelve operations (all twelve
+      targeted), and the source and base rows' scd2 and refs cells read
+      none-declared.
   (c) One row re-run through `run_row` with a peak bound of 0.001 GiB is not
       clean, and its cause names the peak.
 
@@ -70,6 +72,8 @@ EXPECTED_ROWS = [
     ("corrupted-source", "init"),
 ]
 PROFILED_ROWS = {"dimensional", "source", "base", "stream", "corrupted-source"}
+#: The scd2 and refs cells of a row whose config declares nothing they check.
+NOTHING_DECLARED = "PASS(none-declared)"
 TOOL = ROOT / "tools" / "merge_gate.py"
 
 
@@ -105,15 +109,21 @@ def check_matrix(report: Path) -> list[str]:
         if r["row"] in PROFILED_ROWS and not (report / r["profile"]).is_file():
             failures.append(f"{r['row']}: no profile page at {r['profile']}")
     every_op = [r for r in rows if r["row"] == "corrupt-every-op"]
-    if not every_op or "coverage: 12/12" not in every_op[0]["notes"]:
-        failures.append(f"corrupt-every-op does not cover 12 of 12: {every_op}")
+    full = "coverage: 12/12 injected (12 targeted)"
+    if not every_op or full not in every_op[0]["notes"]:
+        failures.append(f"corrupt-every-op did not inject from 12 of 12: {every_op}")
+    for r in rows:
+        if r["row"] in ("source", "base"):
+            cells = dict(cell.split("=", 1) for cell in r["gates"].split())
+            if {cells["scd2"], cells["refs"]} != {NOTHING_DECLARED}:
+                failures.append(f"{r['row']}: scd2/refs not none-declared: {cells}")
     return failures
 
 
 def check_peak_bound(runner: ModuleType, work: Path, report: Path) -> list[str]:
     """Re-run the validate row with a 0.001 GiB bound; it must not be clean."""
     row = runner.MatrixRow(WORLD, "validate", "none", None, ())
-    result = runner.run_row(row, work, report, [], 0.001)
+    result = runner.run_row(row, work, report, [], 0.001, runner.STEP_TIMEOUT_S)
     causes = runner.causes(result, 0.001)
     print(f"  validate at a 0.001 GiB bound: peak {result.peak_gib:.3f} GiB, {causes}")
     if runner.clean(result, 0.001):
@@ -145,7 +155,10 @@ def main() -> int:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print("SUCCESS: every row clean, 12 of 12 operations covered, the peak bound bites")
+    print(
+        "SUCCESS: every row clean, 12 of 12 operations injected, scd2/refs"
+        " none-declared off the dimensional row, the peak bound bites"
+    )
     return 0
 
 

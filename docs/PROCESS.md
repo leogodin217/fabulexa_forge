@@ -127,9 +127,21 @@ not only what it adds — the bump becomes a port, run as its own line of work:
   and the source export of that corrupted bundle. Each export is gated by
   `tools/qa/run_gates.sh`, each export and stream profiled by
   `tools/qa/profile.py`, each config a world's `labels.yaml` lists under
-  `unlabeled:` label-checked; every run's resident peak must stay under 4 GiB. It
+  `unlabeled:` label-checked; every run's resident peak must stay under 4 GiB.
+  Every measured step is bounded by `--step-timeout SECONDS` (default 1800, so a
+  hung step releases the shared exclusive gate within half an hour): at the bound
+  its whole process group is killed and its row is recorded `timeout`, not clean.
+  The report carries each run's and its gates' resident peak and wall seconds.
+  The scd2 and refs gates check only what a dimensional config declares
+  (`scd: type2` tables, `fk:` columns), so on source and base rows they read
+  `PASS(none-declared)`. The every-operation row's coverage counts the operations
+  that injected at least one defect (read from its `defects.json`) beside those
+  targeted, and names each targeted operation that injected nothing. It
   exits 0 only when every row is clean, and its report (`matrix.md`, `matrix.tsv`,
   profiles, the configs it wrote) is committed under `docs/qa/merge-gate/`.
+  `--only WORLD[/ROW]` re-runs rows into an existing report: the re-run rows
+  replace their own, every other row is kept, and the exit counts the merged
+  table's not-clean rows.
 - **Dataset packs rebuilt and uploaded before the merge.** The installed wheel pins
   its manifest's release asset URLs, so the rebuilt packs go to a new release,
   marked not-latest until the merge, and the manifest is restamped to them. The

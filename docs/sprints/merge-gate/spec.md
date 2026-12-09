@@ -216,6 +216,9 @@ def main(argv: Sequence[str]) -> int:
 #: The owner's rule: every published export peaks under 4 GiB.
 PEAK_BOUND_GIB: Final[float]
 
+#: The default bound, in seconds, on any one measured step.
+STEP_TIMEOUT_S: Final[float]  # 1800.0
+
 #: The base date given to source and stream runs on an emit with no runtime anchor.
 ANCHORLESS_BASE_DATE: Final[str]
 
@@ -231,9 +234,12 @@ class MatrixRow:
 @dataclass(frozen=True)
 class RowResult:
     row: MatrixRow
-    exit_code: int
+    exit_code: int | None         # None: the run was killed at the step bound
     peak_gib: float               # the run itself
     gates_peak_gib: float | None  # run_gates.sh, when it ran
+    seconds: float                # the run's wall seconds
+    gates_seconds: float | None   # run_gates.sh's, when it ran
+    step_timeout_s: float         # the bound the row's measured steps ran under
     thp: str                      # the bracketed THP setting at the run
     gates: dict[str, str]         # gate -> PASS | FAIL | UNGATED | ... | info:<cell>
     label: str | None             # PASS | FAIL | UNGATED, when the row is declared unlabeled
@@ -258,19 +264,23 @@ def plan_rows(examples_root: Path, world: str, work: Path) -> list[MatrixRow]:
     output). Source and stream rows on an anchorless emit carry
     `--base-date ANCHORLESS_BASE_DATE`."""
 
-def measure(command: Sequence[str], wrap: Sequence[str], log: Path) -> tuple[int, float, str]:
-    """Run `wrap + [python, this file, --measure, --, *command]`: the self-invocation
-    runs the command as its child, waits, and reports the largest waited
-    descendant's resident peak (`getrusage(RUSAGE_CHILDREN).ru_maxrss`), the figure
-    `/usr/bin/time -v` reports. THP is read from
+def measure(command: Sequence[str], wrap: Sequence[str], log: Path,
+            step_timeout_s: float) -> tuple[int | None, float, float, str]:
+    """Run `wrap + [python, this file, --measure, SECONDS, --, *command]`: the
+    self-invocation runs the command as its child in its own process group, waits
+    up to `step_timeout_s` (killing the group at the bound, inside the wrap), and
+    reports the largest waited descendant's resident peak
+    (`getrusage(RUSAGE_CHILDREN).ru_maxrss`), the figure `/usr/bin/time -v`
+    reports, and the command's wall seconds. THP is read from
     `/sys/kernel/mm/transparent_hugepage/enabled` at the run. Output goes to `log`.
 
     Returns:
-        (the command's exit code, peak GiB, THP setting).
+        (the command's exit code, None when killed at the bound; peak GiB; wall
+        seconds; THP setting).
     """
 
 def run_row(row: MatrixRow, work: Path, report: Path, wrap: Sequence[str],
-            peak_bound_gib: float) -> RowResult:
+            peak_bound_gib: float, step_timeout_s: float) -> RowResult:
     """Run one row and its checks, each through `measure`:
     - an export row: the export, then `run_gates.sh --dataset` with the world's
       `expected-empty.yaml`, then `profile.py`; on `corrupted-source` the scd2 and refs
@@ -288,19 +298,42 @@ def clean(result: RowResult, peak_bound_gib: float) -> bool:
     """Exit 0, every peak under the bound, every counted gate PASS (an `info:` cell
     is not counted), and the label check PASS where one ran."""
 
-def write_report(results: Sequence[RowResult], report: Path) -> None:
-    """`report/matrix.md`: the table (world, row, config kind, exit, peak GiB, gates
-    peak GiB, THP, gates, label, notes), then the not-clean rows with causes;
-    `report/matrix.tsv` the same rows machine-readable; profiles under
-    `report/profiles/`, generated and `init` configs under `report/configs/<world>/`."""
+def write_report(results: Sequence[RowResult], report: Path,
+                 kept: Sequence[Mapping[str, str]]) -> list[dict[str, str]]:
+    """`report/matrix.tsv`: `kept` (an earlier report's rows) with each re-run row
+    replaced by its result (keyed by world and row), in matrix order, the
+    not-clean causes as its last column; `report/matrix.md` rendered from those
+    rows: the table (world, row, config kind, config, exit, peak GiB, gates peak
+    GiB, seconds, gates seconds, THP, gates, label, profile, args, notes, clean),
+    then the not-clean rows with causes; profiles under `report/profiles/`,
+    generated and `init` configs under `report/configs/<world>/`. Returns the
+    rows written."""
 
 def main(argv: Sequence[str]) -> int:
-    """`merge_gate.py --work DIR --report DIR [--wrap CMD] [--only WORLD[/ROW]]...`
-    or `merge_gate.py --measure -- CMD...` (the self-invocation). `--wrap` is split
-    with `shlex`. `--work` must not exist (outputs are large and never committed).
-    Exit: the number of rows that are not clean (0 = section 6's matrix is clean);
-    2 on a usage error."""
+    """`merge_gate.py --work DIR --report DIR [--wrap CMD] [--step-timeout SECONDS]
+    [--only WORLD[/ROW]]...` or `merge_gate.py --measure SECONDS -- CMD...` (the
+    self-invocation). `--wrap` is split with `shlex`. `--work` must not exist
+    (outputs are large and never committed). With `--only`, an existing
+    `matrix.tsv` under `--report` is merged into. Exit: the number of not-clean
+    rows of the written report, kept rows included (0 = section 6's matrix is
+    clean); 2 on a usage error."""
 ```
+
+**The step bound.** Every measured step (a row's run, its `run_gates.sh`, its
+`profile.py`, its `label_free.py`) runs under `--step-timeout SECONDS`, default
+1800 (`STEP_TIMEOUT_S`). The default is control's 30-minute bound on any one
+measured step: each step holds the exclusive gate, whose three slots composite's
+sessions share, so a hung step must release it within half an hour; the longest
+step of the first real run, recorded in the report's seconds columns, is far
+under it. The bound is enforced inside the wrap by the `--measure`
+self-invocation, which starts the step in its own process group and kills the
+whole group at the bound (a step may be `run_gates.sh` with grandchildren), so
+the gate slot is released; the expired step's exit cell is `timeout`, its row is
+not clean, and the not-clean list names the bound. The group is also killed when
+the step exits on its own (a grandchild left behind) and when the self-invocation
+is interrupted or sent SIGTERM or SIGHUP (the wrap's own timeout or cancel). The
+limit: a grandchild that leaves the group (`setsid`) escapes the kill; no step the
+matrix runs does so.
 
 ## Phases
 

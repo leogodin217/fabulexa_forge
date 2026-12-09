@@ -14,3 +14,11 @@
 # the generated dim_date 2,222. The block stays, empty, so every world's
 # gate run reads the same convention.
 dimensional: {}
+#
+# base: the one empty records kind. The world has no committed base.yaml; a
+# bare `mode: base` config excludes nothing, so every kind ships, and this one
+# ships empty (a world fact, not a broken export). Base writes no
+# membership-category table, so neither empty roles__output collection
+# reaches its output.
+base:
+  engine__pairing: "the census counts 0 rows in records__engine__pairing: the world declares no match; base ships every kind"

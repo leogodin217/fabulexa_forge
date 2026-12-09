@@ -3,8 +3,8 @@
 **This is the unlabeled tier: the data you hunt in.** It is what a SIEM's
 backing store holds after 90 days on a segmented corporate network: the host,
 account, server and firewall-rule inventory, every event the collector
-logged, which server, account or rule each event involved, and the endpoint
-agent's audit of what changed. After a quiet baseline, someone outside the
+logged, which server, account or rule each event involved, and the
+inventory's audit of what changed. After a quiet baseline, someone outside the
 network starts working at it. No row here says who, when or how: no column
 names a session, an intrusion step or a host's purpose. The signal is
 behavioural, and finding it is the exercise. The same events arrive as a

@@ -6,8 +6,9 @@
 # composite 5f64ab82 (world security-logs).
 #
 # The UNLABELED tier. This is the database students hunt in: no row names the
-# attack, and `tools/qa/label_free.py --labels labels.yaml` proves it on the
-# written dataset (exit 0). The labeled warehouse (dimensional.yaml) and the
+# attack, a session or the generator's intent for one (labels.yaml lists
+# each such value), and `tools/qa/label_free.py --labels labels.yaml` proves
+# it on the written dataset (exit 0). The labeled warehouse (dimensional.yaml) and the
 # answer key (base.yaml) are for evaluation. The export's README opens with
 # README-hunt.md (readme_overlay): the student handout, which says what this
 # tier is and asks the no-spoiler questions.
@@ -17,7 +18,7 @@
 # over a `kind:`, or a junction over a `membership:`; `events:` is one
 # polymorphic audit log. The shape here is the normalized backing store of a
 # SIEM: four inventory tables (hosts split in two), the event log itself, its
-# event -> entity link table, and the endpoint agent's session audit.
+# event -> entity link table, and the inventory's change audit.
 #
 #   SPLIT    host has two origin entries: `listed` (17 hand-authored hosts:
 #            ws01-ws10, dmz01-dmz03, ext01-ext04) and `generated` (104
@@ -38,13 +39,13 @@
 #            polymorphic pair entity_type / entity_id (entity_type through
 #            kind_labels). join_index orders an event's bindings; every
 #            event here carries at most one, so it is 0 on all 325,939 rows.
-#   AUDIT    `versions` is the endpoint agent's session tracker: each host's
-#            routing and session lifecycle state and run count, plus the
-#            server port changes (mail_maintenance). A lifecycle that never
-#            started on a host carries no entry at create (64 of the 104
-#            fleet workstations never run session_developer). The four
-#            external hosts run no session lifecycle, so their audit holds
-#            their routing and nothing else: an absence to notice, not a label.
+#   AUDIT    `versions` is the inventory's change audit: one create per
+#            host (hostname, address, zone, subnet: what provisioning
+#            recorded) and per server, the server port changes
+#            (mail01..03 move 25 -> 9999 and back, the mail_maintenance
+#            window) and the three metrics servers' decommissioning. Each
+#            host source selects its audited properties with `only:`, so a
+#            property the generator writes is never audited by default.
 #
 # DROPPED (the unlabeled tier's decision). The decision kind records which
 # lifecycle made each event, and that is the answer:
@@ -58,21 +59,27 @@
 #     column (on the 98,290 session_opened events), and no export surface
 #     drops one JSON key. The volume signal of the exfiltration (`moving`, "a
 #     second session, larger, outbound") is not in this tier.
-#   - SESSIONS are now found, not given. With no lifecycle or run column, a
-#     session is what a student reconstructs: order one host's events by
-#     occurred_at and cut where the gap between them is long (sessionizing).
-#     A session opens with destination_chosen; the emit holds 110,734
-#     (host, lifecycle, run) sessions, the warehouse's answer.
+#   - SESSIONS are found, not given. With no lifecycle or run column and no
+#     lifecycle history in the audit, a session is what a student
+#     reconstructs: order one host's events by occurred_at and cut where the
+#     gap between them is long (sessionizing). A session opens with
+#     destination_chosen; the emit holds 110,734 (host, lifecycle, run)
+#     sessions, the warehouse's answer.
 #   - hosts: host_role ('external' labels the four attackers) and the
 #     generator internals no device logs (home_service, stale_service,
 #     breadth, auth_reliability, failed_attempts, pending_dst_zone,
 #     pending_dst_port, subnet_octet, last_octet); the lifecycle state/run
 #     columns live in the audit log only. zone and subnet stay: 'external' is
 #     where the four hosts sit on the network, which a SIEM sees.
-#   - the audit log: the approach_* lifecycles (they name the four intrusion
-#     walks), host_role, and the generator internals above. A `create` entry
-#     carries every audited property, constants included, so the constant
-#     ones are ignored too.
+#   - the audit log: every lifecycle property (state__*, run__* of all 11
+#     lifecycles). Their history is each host's session walk per instant: a
+#     run increment marks every session start (110,674 of them), and the
+#     session states record the generator's intent for each session
+#     (habitual_destination, exploratory_destination, stale_destination),
+#     the benign explanation of every breadth spike and deny. The approach_*
+#     ones name the four intrusion walks outright. host_role and the
+#     generator internals above stay out too: a `create` entry carries every
+#     audited property, constants included.
 #   - event_entities: elem__role_name (dest_stale / probe_target /
 #     victim_account are generator ground truth) and elem__pick_index (0 on
 #     every row).
@@ -240,22 +247,16 @@ source:
           Id of the server, account, or firewall rule involved; join to the
           inventory table entity_type names.
 
-  # --- the endpoint agent's session audit ---
+  # --- the inventory's change audit ---
   events:
     name: versions
     sources:
       - kind: host
         where: {origin: listed}
         item_type: managed_host
-        ignore: &host_audit_ignore
-          [host_role, home_service, stale_service, auth_reliability,
-           subnet_octet, last_octet,
-           breadth, failed_attempts, pending_dst_zone, pending_dst_port,
-           state__approach_anytime, run__approach_anytime,
-           state__approach_burst, run__approach_burst,
-           state__approach_business_hours, run__approach_business_hours]
+        only: &host_audit_only [name, ip_address, zone, subnet]
       - kind: host
         where: {origin: generated}
         item_type: fleet_host
-        ignore: *host_audit_ignore
+        only: *host_audit_only
       - kind: server

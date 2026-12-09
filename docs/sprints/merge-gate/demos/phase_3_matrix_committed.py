@@ -15,7 +15,8 @@ Reads `<report>/matrix.tsv` (written by `tools/merge_gate.py`) and
   (d) every peak, the run's and the gates', is under the 4 GiB bound, with a
       THP cell;
   (e) every export row carries all five gates and every counted gate (not
-      `info:`) is PASS;
+      `info:`) is PASS, or `PASS(none-declared)` (scd2 and refs off the
+      dimensional row, which declare nothing they check);
   (f) every config a world's `labels.yaml` lists under `unlabeled:` has label
       PASS, and no other row was label-checked; on the committed report,
       security-logs' source and stream are among them;
@@ -23,7 +24,10 @@ Reads `<report>/matrix.tsv` (written by `tools/merge_gate.py`) and
   (h) `domain-reading.md` has an entry per profile, a heading
       `## <world> / <row>` (any level from 2 down), and a heading naming what
       remains for a human;
-  (i) every `corrupt-every-op` row states its operation coverage.
+  (i) every `corrupt-every-op` row states its coverage, well formed:
+      `coverage: <injected>/<operations> injected (<targeted> targeted)`
+      with injected <= targeted <= operations (a real world need not inject
+      from every operation).
 
 Then prints the table. Exit 0 only when every claim holds.
 
@@ -66,7 +70,7 @@ THP_SETTINGS = {"always", "madvise", "never"}
 
 _READING_HEADING = re.compile(r"^#{2,}\s+`?(\S+) / (\S+?)`?\s*$", re.MULTILINE)
 _HUMAN_HEADING = re.compile(r"^#{2,}\s+.*for a human", re.MULTILINE | re.IGNORECASE)
-_COVERAGE = re.compile(r"coverage: (\d+)/(\d+)")
+_COVERAGE = re.compile(r"coverage: (\d+)/(\d+) injected \((\d+) targeted\)")
 
 #: The columns printed, in order.
 SHOWN = ("world", "row", "config_kind", "exit", "peak_GiB", "gates_peak_GiB", "THP")
@@ -144,7 +148,7 @@ def gate_problems(mg: ModuleType, row: dict[str, str]) -> list[str]:
     found += [
         f"gate {gate}={cell}"
         for gate, cell in cells.items()
-        if not cell.startswith("info:") and cell != "PASS"
+        if not cell.startswith("info:") and cell not in ("PASS", mg.NOTHING_DECLARED)
     ]
     return found
 
@@ -166,8 +170,10 @@ def row_problems(
             found.append(f"no profile page ({row['profile']})")
     if row["row"] == "corrupt-every-op":
         coverage = _COVERAGE.search(row["notes"])
-        if coverage is None or int(coverage.group(1)) == 0:
-            found.append(f"no coverage stated ({row['notes']})")
+        counts = [int(n) for n in coverage.groups()] if coverage else []
+        # counts: injected, operations, targeted.
+        if not counts or not counts[0] <= counts[2] <= counts[1]:
+            found.append(f"no well-formed coverage ({row['notes']})")
     return found
 
 

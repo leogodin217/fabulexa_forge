@@ -24,8 +24,11 @@ README stay in the repository.
 
 Hand students the **source database** and the **live feed**. No row and no
 event in them names the attack: no session type, no intrusion state, no host
-role. `labels.yaml` is the vocabulary of what would name it (every lifecycle
-name and every state only the intrusion walks declare), and
+role, no session boundary and no generator intent. `labels.yaml` is the
+vocabulary of what would name it (every lifecycle name, every state only the
+intrusion walks declare, the session states that record where a host meant
+to go, and the host properties the lifecycles write: `state__*`, `run__*`,
+`entered__*`), and
 `tools/qa/label_free.py` checks a written export or stream against it:
 
 ```bash
@@ -55,7 +58,7 @@ for unsupervised hunting.
 
 | Config | Tier | Shape |
 |---|---|---|
-| `source.yaml` | unlabeled | The SIEM's backing store: `managed_hosts` / `fleet_hosts` (hosts split by origin), `accounts`, `servers`, `firewall_rules`, `security_events` (438,499 immutable rows: when, which host, which event type), `event_entities` (which server, account or rule each event involved) and `versions` (the endpoint agent's session audit) |
+| `source.yaml` | unlabeled | The SIEM's backing store: `managed_hosts` / `fleet_hosts` (hosts split by origin), `accounts`, `servers`, `firewall_rules`, `security_events` (438,499 immutable rows: when, which host, which event type), `event_entities` (which server, account or rule each event involved) and `versions` (the inventory's change audit: one create per host and server, the mail tier's port moves and the metrics decommissioning) |
 | `stream.yaml` | unlabeled | The live feed: `security_events` (one create per event: event id, source host, event type) and `server_inventory` (51 CDC events: seed, two port moves of the mail tier, three decommissioned metrics servers) |
 | `dimensional.yaml` | labeled | Star schema: `fact_security_event` over `dim_host` / `dim_fleet_host` / `dim_account` / `dim_server` (SCD-2) / `dim_firewall_rule` / `dim_date`, plus one journey fact per lifecycle (`fact_host_<lifecycle>`) |
 | `base.yaml` | labeled | The answer key: one flat table per kind, every tracked property at its latest value, under the source database's words: `hosts` (one table, `origin` a column), `accounts`, `servers`, `firewall_rules`, `security_events`, and `engine__pairing` (empty, under its contract name: the world declares no match) |

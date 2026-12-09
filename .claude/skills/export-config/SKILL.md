@@ -1083,7 +1083,15 @@ column is not enough: a kept JSON column can carry it (a decision's `context`
 records its lifecycle state), and no surface drops one JSON key, so the whole
 column goes and the header says what left with it. Both scans match a token
 that is a whole value or JSON-quoted inside JSON text (a dataset cell, a stream
-string leaf); a token inside a longer name is not a hit. A top-level
+string leaf); a token inside a longer name is not a hit. So an audit log
+(`events:`) leaks through its JSON keys too: the `changes` of a kind with
+lifecycles carries `state__<lifecycle>` / `run__<lifecycle>` per instant (every
+session boundary, every state), and `session_developer` as a token does not
+match the key `"state__session_developer"`. List those property names as tokens
+of their own (`state__`, `run__`, `entered__` for each lifecycle), list states
+that record the generator's intent rather than an observation, and select an
+audited kind's properties with `only:` so a lifecycle property never rides in by
+default. A top-level
 `unlabeled:` list in `labels.yaml` names the configs of the unlabeled tier
 (`unlabeled: [source.yaml, stream.yaml]`): the merge-gate matrix
 (`tools/merge_gate.py`) label-checks each of their outputs. `label_free.py` itself

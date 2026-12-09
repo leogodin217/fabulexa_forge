@@ -8,7 +8,8 @@
 # ATLAS.md; every count below was queried on that emit.
 #
 # The UNLABELED tier, live: the feed students watch, like the source
-# database (source.yaml) they hunt in. No event names the attack, and
+# database (source.yaml) they hunt in. No event names the attack, a session
+# or the generator's intent for one (labels.yaml lists each such value), and
 # `tools/qa/label_free.py --labels labels.yaml --stream-dir <dir>` proves it
 # on the written files (exit 0).
 #

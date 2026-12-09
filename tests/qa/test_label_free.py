@@ -32,7 +32,7 @@ from _support.sidecar_builder import (
 )
 from _support.spanning import constant_property
 
-from qa._gate_runs import export_to_duckdb, run_gate
+from qa._gate_runs import REPO_ROOT, export_to_duckdb, run_gate
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -308,6 +308,116 @@ def test_stream_json_text_leaf_is_a_hit(labels: Path, tmp_path: Path) -> None:
     assert report["hits"] == [
         {"file": "security_events.jsonl", "token": "probing", "count": 1},
     ]
+
+
+SECURITY_LOGS_LABELS = REPO_ROOT / "docs/examples/security-logs/labels.yaml"
+"""The shipped security-logs vocabulary, checked against a synthetic audit."""
+
+_SESSION_DEVELOPER = LifecycleDecl(
+    name="session_developer",
+    initial_state="picking_destination",
+    states=(
+        StateDecl("picking_destination"),
+        StateDecl("stale_destination", terminal=True, deactivates_record=False),
+    ),
+)
+
+
+def build_session_emit(dest: Path) -> Path:
+    """Write a session emit into the new directory `dest`; return `dest`.
+
+    Host h01 (`ws01`) runs `session_developer` run 1: `picking_destination`
+    at 0, then the generator's intent `stale_destination` at 10. A UTC
+    `runtime` anchor from 2024-01-01; the trunk is sliced at 100.
+    """
+    dest.mkdir()
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="host",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                properties=(constant_property("name", "VARCHAR"),),
+                lifecycles=("session_developer",),
+                element_columns={
+                    "roles__bound": role_elements(),
+                    "roles__output": role_elements(),
+                },
+            ),
+        ),
+        lifecycles=(_SESSION_DEVELOPER,),
+        rows={
+            "records__host": [
+                {
+                    **structural_row("h01", 0, 0, 10, "listed", None),
+                    "prop__state__session_developer": "stale_destination",
+                    "prop__run__session_developer": 1,
+                    "prop__entered__session_developer": 10,
+                    "prop__name": "ws01",
+                },
+            ],
+            "history": [
+                history_row(
+                    "host", "h01", "state__session_developer", 0, "picking_destination"
+                ),
+                history_row("host", "h01", "run__session_developer", 0, "1"),
+                history_row(
+                    "host", "h01", "state__session_developer", 10, "stale_destination"
+                ),
+            ],
+        },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+        ),
+        extra={
+            "runtime": {
+                "timezone": "UTC",
+                "start_datetime": "2024-01-01T00:00:00+00:00",
+            }
+        },
+    )
+    return dest
+
+
+def audit_config(selection: str) -> str:
+    """A source config: `hosts`, and a `versions` audit of host narrowed by
+    `selection` (an events-source line, or empty for every property)."""
+    return (
+        "mode: source\n"
+        "source:\n"
+        "  tables:\n"
+        "    - {name: hosts, kind: host, columns: [prop__name]}\n"
+        "  events:\n"
+        "    name: versions\n"
+        "    sources:\n"
+        "      - kind: host\n"
+        f"{selection}"
+    )
+
+
+def test_security_logs_vocabulary_catches_session_audit(tmp_path: Path) -> None:
+    """The shipped security-logs vocabulary against a source audit: auditing the
+    session lifecycle leaks its keys and the intent state (exit 1); an audit
+    narrowed to the hostname is clean (exit 0)."""
+    bundle = build_session_emit(tmp_path / "emit")
+
+    leaky = export(bundle, audit_config(""), tmp_path / "leaky")
+    code, report = run_gate(_GATE, "--labels", SECURITY_LOGS_LABELS, "--dataset", leaky)
+    assert code == 1, report
+    assert report["hits"] == [
+        {"table": "versions", "column": "changes", "token": token, "count": count}
+        for token, count in (
+            ("picking_destination", 2),
+            ("run__session_developer", 1),
+            ("stale_destination", 1),
+            ("state__session_developer", 2),
+        )
+    ]
+
+    clean = export(bundle, audit_config("        only: [name]\n"), tmp_path / "clean")
+    code, report = run_gate(_GATE, "--labels", SECURITY_LOGS_LABELS, "--dataset", clean)
+    assert code == 0, report
 
 
 def test_malformed_labels_is_ungated(bundle: Path, tmp_path: Path) -> None:
