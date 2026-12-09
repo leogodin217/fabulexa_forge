@@ -1,32 +1,64 @@
 """Emit I/O layer for fabulexa_forge.reader.
 
 Provides open_emit (file-location, JSON-parse, Sidecar.from_raw delegation,
-read-only DuckDB open) and the Emit handle (query, close, context manager).
+read-only DuckDB open), the Emit handle (query, query_arrow, query_batches,
+close, context manager), and connect_configured (any other DuckDB database
+under the emit connection's resource settings).
 """
 
 from __future__ import annotations
 
+import atexit
+import dataclasses
 import hashlib
+import itertools
 import json
+import os
+import shutil
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     import duckdb as _duckdb
     import pyarrow as _pyarrow
 
     from fabulexa_forge.anchor import EffectiveAnchor
 
 from fabulexa_forge._sql import register_render_functions
+from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.reader.errors import (
     EmitNotFoundError,
     RunDatabaseError,
+    RuntimeEnvironmentError,
     SidecarParseError,
 )
 from fabulexa_forge.reader.sidecar import Sidecar
 
 _BASE_JSON = "base.json"
 _RUN_DUCKDB = "run.duckdb"
+_DUCKDB_THREADS_ENV = "FABULEXA_FORGE_DUCKDB_THREADS"
+_DEFAULT_DUCKDB_THREADS = 4
+_DUCKDB_MEMORY_LIMIT_ENV = "FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT"
+_DEFAULT_DUCKDB_MEMORY_LIMIT = "3GiB"
+"""The highest rung (3GiB) at which every measured run on both real emits peaked
+under 4 GiB, at the default thread cap under THP `madvise`, measured 2026-12-04."""
+_DUCKDB_TEMP_DIR_ENV = "FABULEXA_FORGE_DUCKDB_TEMP_DIR"
+_DUCKDB_TEMP_DIR_PREFIX = "fabulexa-forge-duckdb-"
+_CONNECTION_SPILL_PREFIX = "conn-"
+_QUERY_BATCHES_FAILED = "query_batches failed"
+_OUT_OF_MEMORY_SENTENCE = (
+    f"DuckDB could not finish within its memory limit; set "
+    f"{_DUCKDB_MEMORY_LIMIT_ENV} to a larger DuckDB size string."
+)
+
+# Per-process spill directories already scheduled for removal at exit.
+_REMOVE_AT_EXIT: set[Path] = set()
+
+# Numbers each configured connection's spill subdirectory, per process.
+_CONNECTION_NUMBERS = itertools.count(1)
 
 
 def _locate_artifacts(emit_dir: Path) -> tuple[Path, Path]:
@@ -75,8 +107,217 @@ def _parse_base_json(base_json_path: Path) -> dict[str, object]:
     return cast(dict[str, object], result)
 
 
+def _duckdb_threads() -> int:
+    """Return the DuckDB thread count for the emit connection.
+
+    `_DEFAULT_DUCKDB_THREADS` unless `FABULEXA_FORGE_DUCKDB_THREADS` is set. Peak
+    memory grows with DuckDB's thread count, and DuckDB's own default is the
+    machine's core count, so the cap keeps an export's peak a property of the
+    export rather than of the machine. Output does not depend on it.
+
+    Returns:
+        A positive thread count.
+
+    Raises:
+        RuntimeEnvironmentError: The variable is set to anything but a positive
+            decimal integer.
+    """
+    raw = os.environ.get(_DUCKDB_THREADS_ENV)
+    if raw is None:
+        return _DEFAULT_DUCKDB_THREADS
+    if not (raw.isascii() and raw.isdigit() and int(raw) >= 1):
+        raise RuntimeEnvironmentError(
+            f"{_DUCKDB_THREADS_ENV} must be a positive integer, got {raw!r}"
+        )
+    return int(raw)
+
+
+def _duckdb_memory_limit() -> str:
+    """Return the DuckDB memory limit for the emit connection.
+
+    `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` when set, else
+    `_DEFAULT_DUCKDB_MEMORY_LIMIT` (3GiB, the measured rung: every measured run
+    on both real emits peaked under 4 GiB under THP `madvise`, 2026-12-04). The
+    value is a DuckDB size string, passed through verbatim. Read at every open,
+    like the thread cap.
+
+    Returns:
+        The size string to pass as `memory_limit`.
+    """
+    return os.environ.get(_DUCKDB_MEMORY_LIMIT_ENV, _DEFAULT_DUCKDB_MEMORY_LIMIT)
+
+
+def _duckdb_temp_dir() -> Path:
+    """Return the DuckDB spill directory for the emit connection.
+
+    `FABULEXA_FORGE_DUCKDB_TEMP_DIR` when set (created if absent), else
+    `<tempfile.gettempdir()>/fabulexa-forge-duckdb-<pid>`, created on the
+    process's first open and removed at process exit (one `atexit`
+    registration per process). Never beside the emit.
+
+    Returns:
+        An existing directory.
+
+    Raises:
+        RuntimeEnvironmentError: The directory cannot be created, or the
+            variable is set to the empty string.
+    """
+    raw = os.environ.get(_DUCKDB_TEMP_DIR_ENV)
+    if raw == "":
+        raise RuntimeEnvironmentError(f"{_DUCKDB_TEMP_DIR_ENV} must name a directory")
+    if raw is None:
+        path = Path(tempfile.gettempdir()) / f"{_DUCKDB_TEMP_DIR_PREFIX}{os.getpid()}"
+    else:
+        path = Path(raw)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise RuntimeEnvironmentError(
+            f"DuckDB spill directory {str(path)!r} could not be created "
+            f"(set {_DUCKDB_TEMP_DIR_ENV} to a writable directory): {exc}"
+        ) from exc
+    if raw is None and path not in _REMOVE_AT_EXIT:
+        atexit.register(shutil.rmtree, path, ignore_errors=True)
+        _REMOVE_AT_EXIT.add(path)
+    return path
+
+
+@dataclasses.dataclass(frozen=True)
+class _DuckDBSettings:
+    """The three resource settings every reader-opened DuckDB connection carries."""
+
+    threads: int
+    memory_limit: str
+    temp_directory: Path
+
+    def config(self) -> dict[str, str | int]:
+        """The settings as a `duckdb.connect` config mapping."""
+        return {
+            "threads": self.threads,
+            "temp_directory": str(self.temp_directory),
+            "memory_limit": self.memory_limit,
+        }
+
+
+def _duckdb_settings() -> _DuckDBSettings:
+    """Build the emit connection's DuckDB settings from the environment.
+
+    The one settings builder: `_open_duckdb_readonly` and `connect_configured`
+    both read through it, so every reader-opened connection carries the same
+    thread cap, memory limit and spill directory, with the same refusals.
+
+    Returns:
+        The thread cap, the memory limit and the process spill directory.
+
+    Raises:
+        RuntimeEnvironmentError: FABULEXA_FORGE_DUCKDB_THREADS is set but is not
+            a positive integer; FABULEXA_FORGE_DUCKDB_TEMP_DIR is set to the
+            empty string; or the spill directory cannot be created.
+    """
+    return _DuckDBSettings(
+        threads=_duckdb_threads(),
+        memory_limit=_duckdb_memory_limit(),
+        temp_directory=_duckdb_temp_dir(),
+    )
+
+
+def _connection_spill_dir(process_spill_dir: Path) -> Path:
+    """Create the next configured connection's own spill subdirectory.
+
+    `<process_spill_dir>/conn-<n>-<random>`, `n` a per-process counter, created
+    atomically now (`tempfile.mkdtemp`, so a name is never shared, even with another
+    process spilling into the same user-set directory) and registered for removal
+    at process exit, so two configured connections never share spill files and
+    none is left behind under a user-set directory.
+
+    Args:
+        process_spill_dir: The process spill directory (`_duckdb_temp_dir`).
+
+    Returns:
+        The created subdirectory.
+
+    Raises:
+        RuntimeEnvironmentError: The subdirectory cannot be created.
+    """
+    prefix = f"{_CONNECTION_SPILL_PREFIX}{next(_CONNECTION_NUMBERS)}-"
+    try:
+        path = Path(tempfile.mkdtemp(prefix=prefix, dir=process_spill_dir))
+    except OSError as exc:
+        raise RuntimeEnvironmentError(
+            f"DuckDB spill subdirectory {prefix}* under {str(process_spill_dir)!r} "
+            "could not be created "
+            f"(set {_DUCKDB_TEMP_DIR_ENV} to a writable directory): {exc}"
+        ) from exc
+    atexit.register(shutil.rmtree, path, ignore_errors=True)
+    return path
+
+
+def _memory_limit_refused(memory_limit: str) -> bool:
+    """Report whether DuckDB refuses `memory_limit` as a size string.
+
+    Probed on a throwaway in-memory database, so a refused limit is told
+    apart from an unreadable database file without parsing DuckDB's messages.
+
+    Args:
+        memory_limit: The size string in force (the variable or the default).
+
+    Returns:
+        True when DuckDB refuses the string.
+    """
+    import duckdb
+
+    try:
+        duckdb.connect(":memory:", config={"memory_limit": memory_limit}).close()
+    except duckdb.Error:
+        return True
+    return False
+
+
+def _raise_if_memory_limit_refused(memory_limit: str, exc: Exception) -> None:
+    """Raise the refusal of FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT when it caused `exc`.
+
+    Args:
+        memory_limit: The size string the failed connect carried.
+        exc: The connect failure.
+
+    Raises:
+        RuntimeEnvironmentError: DuckDB refuses `memory_limit` as a size string.
+    """
+    if _memory_limit_refused(memory_limit):
+        raise RuntimeEnvironmentError(
+            f"{_DUCKDB_MEMORY_LIMIT_ENV} must be a DuckDB size string, "
+            f"got {memory_limit!r}"
+        ) from exc
+
+
+def run_database_error(prefix: str, exc: Exception) -> RunDatabaseError:
+    """Build the RunDatabaseError for a failed DuckDB statement or fetch.
+
+    The reader's one translation of a DuckDB failure: an out-of-memory error
+    carries one appended sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT. Public
+    so a connection opened by `connect_configured` reports running out of memory
+    exactly as the emit connection does.
+
+    Args:
+        prefix: The failing surface, leading the message.
+        exc: The DuckDB failure.
+
+    Returns:
+        The error to raise from `exc`.
+    """
+    import duckdb
+
+    message = f"{prefix}: {exc}"
+    if isinstance(exc, duckdb.OutOfMemoryException):
+        message = f"{message}\n{_OUT_OF_MEMORY_SENTENCE}"
+    return RunDatabaseError(message)
+
+
 def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection":
-    """Open run.duckdb in read-only mode.
+    """Open run.duckdb read-only under the emit connection's DuckDB settings.
+
+    The connect config carries the capped thread count, the spill directory,
+    and the memory limit (`_duckdb_settings`).
 
     Args:
         run_duckdb_path: Path to run.duckdb.
@@ -85,17 +326,140 @@ def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection"
         An open read-only DuckDB connection.
 
     Raises:
+        RuntimeEnvironmentError: FABULEXA_FORGE_DUCKDB_THREADS is set but is not
+            a positive integer; FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT is set to a
+            size string DuckDB refuses; or the spill directory cannot be
+            created.
         RunDatabaseError: run.duckdb is present but not a readable DuckDB database.
     """
     import duckdb
 
+    settings = _duckdb_settings()
     try:
-        conn = duckdb.connect(str(run_duckdb_path), read_only=True)
+        conn = duckdb.connect(
+            str(run_duckdb_path), read_only=True, config=settings.config()
+        )
     except Exception as exc:
+        _raise_if_memory_limit_refused(settings.memory_limit, exc)
         raise RunDatabaseError(
             f"run.duckdb could not be opened as a DuckDB database: {exc}"
         ) from exc
     return conn
+
+
+def connect_configured(database: str) -> "_duckdb.DuckDBPyConnection":
+    """Open a DuckDB database under the reader's three resource settings.
+
+    The thread cap, memory limit and spill directory `open_emit` applies to the
+    emit connection, read from the same environment variables, with the same
+    defaults and the same refusals (one shared builder; `_open_duckdb_readonly`
+    uses it too). The connection spills into its own subdirectory of the
+    process spill directory (`conn-<n>-<random>`, `n` a per-process counter),
+    created atomically on open and registered for removal at process exit, so
+    two configured connections never share spill files and none is left behind under
+    FABULEXA_FORGE_DUCKDB_TEMP_DIR. No setting changes what a statement returns.
+
+    Args:
+        database: ":memory:" for an in-memory instance, or the path of a
+            database file to create or open read-write.
+
+    Returns:
+        An open connection with `threads`, `memory_limit` and `temp_directory`
+        set.
+
+    Raises:
+        RuntimeEnvironmentError: An environment variable carries a value
+            `open_emit` would refuse, or the subdirectory cannot be created.
+        ExportRuntimeError: The database file cannot be created or opened.
+    """
+    import duckdb
+
+    settings = _duckdb_settings()
+    settings = dataclasses.replace(
+        settings, temp_directory=_connection_spill_dir(settings.temp_directory)
+    )
+    try:
+        conn = duckdb.connect(database, config=settings.config())
+    except Exception as exc:
+        _raise_if_memory_limit_refused(settings.memory_limit, exc)
+        raise ExportRuntimeError(
+            f"failed to open DuckDB database at {database}: {exc}"
+        ) from exc
+    return conn
+
+
+def _open_batch_cursor(
+    conn: "_duckdb.DuckDBPyConnection",
+    sql: str,
+    parameters: tuple[object, ...],
+) -> "_duckdb.DuckDBPyConnection":
+    """Open a cursor on `conn`'s database, copy the session zone, execute `sql`.
+
+    A DuckDB cursor does not inherit its connection's session settings, so the
+    connection's `TimeZone` is read and set on the cursor before executing
+    (reader.md § The session-zone pin).
+
+    Args:
+        conn: The emit's connection.
+        sql: A read-only SELECT against run.duckdb.
+        parameters: Positional bind parameters.
+
+    Returns:
+        The cursor, its statement executed and ready to fetch.
+
+    Raises:
+        RunDatabaseError: The connection is closed or the statement fails.
+    """
+    try:
+        zone_row = conn.execute("SELECT current_setting('TimeZone')").fetchone()
+        cursor = conn.cursor()
+    except Exception as exc:
+        raise run_database_error(_QUERY_BATCHES_FAILED, exc) from exc
+    try:
+        cursor.execute(f"SET TimeZone = '{cast(tuple[str], zone_row)[0]}'")
+        cursor.execute(sql, list(parameters))
+    except Exception as exc:
+        cursor.close()
+        raise run_database_error(_QUERY_BATCHES_FAILED, exc) from exc
+    return cursor
+
+
+def _iter_batches(
+    conn: "_duckdb.DuckDBPyConnection",
+    sql: str,
+    parameters: tuple[object, ...],
+    batch_rows: int,
+) -> "Generator[list[tuple[object, ...]], None, None]":
+    """Yield `sql`'s rows in non-empty batches from a cursor of its own.
+
+    Nothing runs until the first pull. The cursor is closed on exhaustion,
+    on the generator's close, or at its collection.
+
+    Args:
+        conn: The emit's connection.
+        sql: A read-only SELECT against run.duckdb.
+        parameters: Positional bind parameters.
+        batch_rows: The most rows per batch.
+
+    Yields:
+        Row batches of at most `batch_rows` tuples.
+
+    Raises:
+        RunDatabaseError: The statement or a fetch fails, or the connection
+            was closed before the pull.
+    """
+    cursor = _open_batch_cursor(conn, sql, parameters)
+    try:
+        while True:
+            try:
+                batch = cursor.fetchmany(batch_rows)
+            except Exception as exc:
+                raise run_database_error(_QUERY_BATCHES_FAILED, exc) from exc
+            if not batch:
+                return
+            yield cast(list[tuple[object, ...]], batch)
+    finally:
+        cursor.close()
 
 
 class Emit:
@@ -146,13 +510,15 @@ class Emit:
         Raises:
             RunDatabaseError: The statement fails to execute against run.duckdb.
                 The connection is read-only, so a non-read statement (DML/DDL) is
-                rejected by DuckDB and surfaces here.
+                rejected by DuckDB and surfaces here. DuckDB's out-of-memory
+                error carries one appended sentence naming
+                FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
         """
         try:
             result = self._conn.execute(sql, list(parameters))
             rows = result.fetchall()
         except Exception as exc:
-            raise RunDatabaseError(f"query failed: {exc}") from exc
+            raise run_database_error("query failed", exc) from exc
         return cast(list[tuple[object, ...]], rows)
 
     def query_arrow(
@@ -177,6 +543,8 @@ class Emit:
 
         Raises:
             RunDatabaseError: The statement fails to execute against run.duckdb.
+                DuckDB's out-of-memory error carries one appended sentence
+                naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
         """
         import pyarrow  # noqa: F401 — lazy import, mirrors existing duckdb pattern
 
@@ -184,8 +552,50 @@ class Emit:
             result = self._conn.execute(sql, list(parameters))
             table = result.fetch_arrow_table()
         except Exception as exc:
-            raise RunDatabaseError(f"query_arrow failed: {exc}") from exc
+            raise run_database_error("query_arrow failed", exc) from exc
         return cast("_pyarrow.Table", table)
+
+    def query_batches(
+        self,
+        sql: str,
+        parameters: tuple[object, ...],
+        batch_rows: int,
+    ) -> "Generator[list[tuple[object, ...]], None, None]":
+        """Execute a read-only SELECT and yield its rows in batches, on its own cursor.
+
+        The batched read surface over the emit's DuckDB, beside the row-tuple
+        `query` and the columnar `query_arrow`. Lazy: nothing executes until the
+        first batch is pulled. The statement then runs on a cursor opened for this
+        call alone on the emit's database, so several batched answers read
+        concurrently and the emit's own connection stays free for `query`. Rows
+        and values are exactly what `query` returns for the same statement, in the
+        statement's result order, at most `batch_rows` per batch; the last batch
+        may be shorter and no batch is empty. The cursor opens at the first pull
+        and runs under the emit connection's session state as it stands then:
+        the registered render functions, and the connection's session zone,
+        which this call copies onto the cursor (`SET TimeZone`) before executing
+        (a DuckDB cursor does not inherit session settings; reader.md § The
+        session-zone pin). The
+        cursor is closed when the answer is exhausted, when the iterator is
+        closed, or when it is collected; closing or collecting an answer after
+        the emit was closed does nothing and raises nothing.
+
+        Args:
+            sql: A read-only SELECT against run.duckdb.
+            parameters: Positional bind parameters; the empty tuple when none.
+            batch_rows: The most rows per batch; a positive integer.
+
+        Returns:
+            A generator of row batches, each a non-empty list of tuples;
+            closing it releases the cursor.
+
+        Raises:
+            RunDatabaseError: The statement fails to execute or a fetch fails
+                (raised from the pull that failed), or the emit was closed
+                before that pull. DuckDB's out-of-memory error carries one
+                appended sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
+        """
+        return _iter_batches(self._conn, sql, parameters, batch_rows)
 
     def with_sidecar(self, sidecar: Sidecar) -> "Emit":
         """Present `sidecar` over this emit's open connection.
@@ -240,10 +650,10 @@ def pin_session_timezone(emit: Emit, anchor: "EffectiveAnchor") -> None:
 
     Called once by the anchor-resolving driver (the export driver in
     cli.py; tier-2 shaped playback's open) after anchor resolution, before
-    any relation materializes. Connection-scoped: covers both reader query
-    surfaces (`query` and `query_arrow`). A pure function of the resolved
-    anchor — same anchor -> same session state -> byte-identical
-    zone-bearing text forms on any machine. Never called by a mode or a
+    any relation materializes. Connection-scoped: covers `query` and
+    `query_arrow`, and `query_batches` copies it onto each cursor. A pure
+    function of the resolved anchor — same anchor -> same session state ->
+    byte-identical zone-bearing text forms on any machine. Never called by a mode or a
     writer. With no resolved anchor there is no call.
 
     Args:
@@ -262,8 +672,15 @@ def open_emit(emit_dir: Path) -> Emit:
     Emit is the sole sanctioned path to both artifacts; no other module opens
     either file.
 
+    The connection carries three process-environment DuckDB settings, none of
+    which changes output: FABULEXA_FORGE_DUCKDB_THREADS (thread cap),
+    FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT (memory limit) and
+    FABULEXA_FORGE_DUCKDB_TEMP_DIR (spill directory). The latter two must
+    hold for the life of the process: DuckDB refuses a second connection to
+    one database under a different configuration.
+
     Opening performs the version gate and a structural parse only — it does NOT
-    run conformance (C1–C16). A sidecar may open successfully and still be
+    run conformance (C1–C20). A sidecar may open successfully and still be
     non-conformant; call `validate` to assess conformance.
 
     Args:
@@ -285,6 +702,13 @@ def open_emit(emit_dir: Path) -> Emit:
             supported version — base_format_version absent or non-integer, or the
             required top-level structure (branches, tables, or a required field of
             either) absent or mis-typed.
+        RuntimeEnvironmentError: FABULEXA_FORGE_DUCKDB_THREADS is set but is not
+            a positive integer; FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT (the DuckDB
+            memory limit, unset for the measured 3GiB default) is set to a size
+            string DuckDB refuses; FABULEXA_FORGE_DUCKDB_TEMP_DIR is set to the
+            empty string; or the spill directory (FABULEXA_FORGE_DUCKDB_TEMP_DIR,
+            else a per-process directory under the system temp directory)
+            cannot be created.
         RunDatabaseError: run.duckdb is present but is not a readable DuckDB
             database.
     """

@@ -1,6 +1,6 @@
-"""Tests for the event-log reach (doc §
-`docs/architecture/pending/value-rendering-elections.md` § Event-log and
-after-image reach): the per-kind `ElectionKindConflict` agreement gate,
+"""Tests for the event-log reach
+(`docs/architecture/value-rendering-elections.md` § Event-log and
+after-image reach (source mode)): the per-kind `ElectionKindConflict` agreement gate,
 elected `changes` entries at the codec seam, the changeset-membership /
 `id`-numbering invariance, and the export-time guards firing at the log
 site.
@@ -8,11 +8,18 @@ site.
 Every scenario plans through `build_source_plan` (the plan-time gate under
 test) and renders through `build_event_log_sql`, over
 `build_value_election_events_emit` (one `widget` records kind carrying one
-tracked column per election kind, sub-typed safe/risky for the guard
-scenarios, plus a `tags` junction for the `elem__<f>` reach test) — the same
+tracked column per election kind, a constant safe/risky `prop__widget_type`
+tier the scenarios' `where` selects on, plus the `widget` type's
+`MEMBERS_PROPERTY` junction for the `elem__<f>` reach test) — the same
 style the phase-4 demo
 (`docs/sprints/value-rendering-elections/demos/phase_4_event_log_reach.py`)
 uses.
+
+`_safe_events` selects through `_SAFE_TABLE_WHERE` (`prop__widget_type`),
+not the bare `widget_type` key it once wrote: shipped row selection
+(doc § Source: row selection) resolves a `where` key only as a full
+records column name, so the bare key raises `SourceWhereColumnUnresolved`.
+The selected tier is unchanged.
 """
 
 from __future__ import annotations
@@ -45,11 +52,11 @@ from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 
 from ._event_log_helpers import changes_of, event_log_rows, row_for
-from ._source_fixtures import build_value_election_events_emit
+from ._source_emits import MEMBERS_PROPERTY, build_value_election_events_emit
 
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import TemporalRender
-    from fabulexa_forge.config.models import RenderElection
+    from fabulexa_forge.config.models import PredicateValue, RenderElection
     from fabulexa_forge.exporters.source.plan import SourcePlan
     from fabulexa_forge.reader.emit import Emit
 
@@ -105,17 +112,25 @@ def _rows_for(tmp_path: Path, config: ExportConfig) -> list[dict[str, object]]:
     return _rows_over(emit_dir, config)
 
 
+_SAFE_TABLE_WHERE: "dict[str, PredicateValue]" = {"prop__widget_type": "safe"}
+"""A declared `widget` table's `where` selecting the `safe` tier."""
+
+
 def _safe_events(**source_kwargs: object) -> SourceEventsDecl:
-    """One `widget_events` log auditing the `safe` sub-population."""
-    source = SourceEventSourceDecl(kind="widget", sub_types=("safe",), **source_kwargs)
+    """One `widget_events` log auditing the `safe` tier's records."""
+    source = SourceEventSourceDecl(
+        kind="widget", where=_SAFE_TABLE_WHERE, **source_kwargs
+    )
     return SourceEventsDecl(name="widget_events", sources=(source,))
 
 
 def _amount_table(name: str, election: "RenderElection | None") -> SourceTableDecl:
-    """A `safe`-sub_types-scoped declared table over `widget`, electing
+    """A `safe`-tier-scoped declared table over `widget`, electing
     `prop__amount` when `election` is given, silent otherwise."""
     render = {"prop__amount": election} if election is not None else None
-    return SourceTableDecl(name=name, kind="widget", sub_types=("safe",), render=render)
+    return SourceTableDecl(
+        name=name, kind="widget", where=_SAFE_TABLE_WHERE, render=render
+    )
 
 
 def _update_changes(
@@ -276,7 +291,7 @@ class TestElectedRendering:
         table = SourceTableDecl(
             name="widget_a",
             kind="widget",
-            sub_types=("safe",),
+            where=_SAFE_TABLE_WHERE,
             render={"prop__payload": JsonPrecisionElection(json_precision={"pct": 2})},
         )
         config = ExportConfig(
@@ -295,7 +310,7 @@ class TestElectedRendering:
         table = SourceTableDecl(
             name="widget_a",
             kind="widget",
-            sub_types=("safe",),
+            where=_SAFE_TABLE_WHERE,
             render={"prop__opened_at": DateParseElection(date_parse="%Y-%m-%d")},
         )
         config = ExportConfig(
@@ -335,7 +350,7 @@ class TestElectedRendering:
         table = SourceTableDecl(
             name="widget_a",
             kind="widget",
-            sub_types=("safe",),
+            where=_SAFE_TABLE_WHERE,
             render={"prop__offset_ns": InstantElection(instant=render)},
         )
         config = ExportConfig(
@@ -427,7 +442,7 @@ class TestInvariance:
     ) -> None:
         """A junction `elem__<f>` election reaches the log's bare audited
         field `<f>` — the junction render's own name strip."""
-        tags_ref = MembershipRef(kind="widget", property="tags")
+        tags_ref = MembershipRef(kind="widget", property=MEMBERS_PROPERTY)
         table = SourceTableDecl(
             name="tags",
             membership=tags_ref,
@@ -454,14 +469,14 @@ class TestGuardsFireAtLogSite:
     def test_decimal_overflow_fires_on_a_value_no_declared_table_selects(
         self, tmp_path: Path
     ) -> None:
-        """`safe`-sub_types-scoped `widget_a` elects `decimal(4,2)`; the log
+        """`safe`-tier-scoped `widget_a` elects `decimal(4,2)`; the log
         audits the WHOLE kind (both tiers). w002's raw amount (9999.99)
         overflows DECIMAL(4,2) — a value `widget_a` never selects — yet the
         guard fires at the log's own render."""
         table = SourceTableDecl(
             name="widget_a",
             kind="widget",
-            sub_types=("safe",),
+            where=_SAFE_TABLE_WHERE,
             render={"prop__amount": DecimalElection(decimal=(4, 2))},
         )
         events = SourceEventsDecl(
@@ -482,13 +497,13 @@ class TestGuardsFireAtLogSite:
         self, tmp_path: Path
     ) -> None:
         """w002's payload carries a non-numeric declared leaf
-        (`{"pct": "oops"}`) — a value `widget_a` never selects (`safe` sub_types
+        (`{"pct": "oops"}`) — a value `widget_a` never selects (`safe` tier
         only) — yet `forge_json_precision`'s guard fires at the log's own
         render."""
         table = SourceTableDecl(
             name="widget_a",
             kind="widget",
-            sub_types=("safe",),
+            where=_SAFE_TABLE_WHERE,
             render={"prop__payload": JsonPrecisionElection(json_precision={"pct": 2})},
         )
         events = SourceEventsDecl(

@@ -3,18 +3,14 @@
 Covers the two public contracts (docs/architecture/key-election.md § `init`
 proposals):
 - `propose_key_election`: the active election is uniformly `record_index` for
-  every population of every kind; alternatives follow resolvability alone
-  (`record_id` always, `presentation_id` only where the presentation-key
-  registry declares the population); shape (scalar vs. per-sub-type map)
-  follows whether >= 1 declared sub-type exists, never the active values.
-  An incoherent `presentation_keys` block propagates
+  every kind; alternatives follow resolvability alone (`record_id` always,
+  `presentation_id` only where the presentation-key registry claims the
+  kind). An incoherent `presentation_keys` block propagates
   `PresentationKeysInvalidError` unconditionally (the function always
   consults the registry).
 - `render_keys_block`: the single renderer -- swap-not-uncomment header first,
   alternatives before the active line, `keys:` first and one trailing blank
   line, declaration order preserved.
-- `population_declared`: presence alone, independent of a rollup claim or
-  union-safety.
 - Cross-mode: `propose_key_election` + `render_keys_block` produce the exact
   `keys:` block every mode's `init` engine splices -- verified end-to-end
   against all three (dimensional / source / streaming).
@@ -24,12 +20,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
+from _support.emit_rows import structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
-    enum_options,
-    identity_column,
+    OriginDecl,
+    TypeDecl,
     key_space,
     partition_key,
     prop_column,
@@ -40,7 +36,6 @@ from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
 from fabulexa_forge.exporters.keys_init import (
     KeyElectionProposal,
-    population_declared,
     propose_key_election,
     render_keys_block,
 )
@@ -60,14 +55,8 @@ def _col(name: str, type_: str = "VARCHAR") -> dict[str, object]:
     return {"name": name, "type": type_}
 
 
-def _records_table(
-    kind: str, discriminator: bool = False, presentation_id: bool = True
-) -> dict[str, object]:
-    """Build a raw `records__<kind>` table entry.
-
-    `discriminator=True` adds a `prop__<kind>_type` column (the domain itself
-    lives in `enum_domains`, consulted independently by `subtype_values`).
-    """
+def _records_table(kind: str, presentation_id: bool = True) -> dict[str, object]:
+    """Build a raw `records__<kind>` table entry."""
     cols = [_col("fork_path"), _col("record_id")]
     if presentation_id:
         cols.append(_col("presentation_id"))
@@ -77,8 +66,6 @@ def _records_table(
         _col("deactivated_at", "BIGINT"),
         _col("last_mutation_sim_time", "BIGINT"),
     ]
-    if discriminator:
-        cols.append(_col(f"prop__{kind}_type"))
     return {
         "name": f"records__{kind}",
         "category": "records",
@@ -90,61 +77,31 @@ def _records_table(
 
 def _sidecar(
     tables: list[dict[str, object]],
-    enum_domains: dict[str, object] | None = None,
     presentation_keys: dict[str, object] | None = None,
 ) -> Sidecar:
     raw: dict[str, object] = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
         "tables": tables,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
-    if enum_domains is not None:
-        raw["enum_domains"] = {
-            kind: {prop: enum_options(*values) for prop, values in props.items()}
-            for kind, props in enum_domains.items()
-        }
     if presentation_keys is not None:
         raw["presentation_keys"] = presentation_keys
     return Sidecar.from_raw(raw)
 
 
-def _raw_counter_key(prefix: str, width: int = 3) -> dict[str, object]:
-    """A conformant counter-class raw partition_key (emit/false/false)."""
-    return partition_key(key_space("counter", prefix=prefix, width=width, start=1))
-
-
-#: `entity`'s driver/bus declared with bare (comparable) counter prefixes --
-#: pairwise-unsafe if union-safety were consulted; `propose_key_election`
-#: never consults it, so this fixture doubles as the no-gate regression case.
-_UNSAFE_PRESENTATION_KEYS: dict[str, object] = {
-    "entity": {
-        "sub_types": {
-            "driver": _raw_counter_key(""),
-            "bus": _raw_counter_key(""),
-        },
-        "branch_stable": False,
-        "slice_stable": False,
+def _counter_claim(kind: str, prefix: str) -> dict[str, object]:
+    """A flat presentation_keys block claiming `kind` with a counter key space."""
+    return {
+        kind: {
+            "key": partition_key(key_space("counter", prefix=prefix, width=4, start=1))
+        }
     }
-}
 
-_PARTIAL_PRESENTATION_KEYS: dict[str, object] = {
-    "entity": {
-        "sub_types": {
-            "driver": _raw_counter_key("DRV_"),
-        },
-        "unique_within": "emit",
-        "branch_stable": False,
-        "slice_stable": False,
-    }
-}
 
-_FLAT_PRESENTATION_KEYS: dict[str, object] = {
-    "booking": {
-        "key": partition_key(key_space("record_index", prefix="", width=4, start=1))
-    }
-}
-
-_ENTITY_DOMAIN: dict[str, object] = {"entity": {"entity_type": ["driver", "bus"]}}
+_FLAT_PRESENTATION_KEYS = _counter_claim("booking", "BK_")
 
 
 # ---------------------------------------------------------------------------
@@ -153,7 +110,7 @@ _ENTITY_DOMAIN: dict[str, object] = {"entity": {"entity_type": ["driver", "bus"]
 
 
 def test_active_is_uniformly_record_index() -> None:
-    """Every population of every kind elects `record_index` as active,
+    """Every kind elects `record_index` as active,
     regardless of registry declaration."""
     sidecar = _sidecar(
         [_records_table("booking", presentation_id=False)],
@@ -185,63 +142,18 @@ def test_flat_kind_declared_appends_presentation_id_alternative() -> None:
     assert proposal.alternatives["booking"] == ["record_id", "presentation_id"]
 
 
-def test_partitioned_kind_no_subtype_declared_collapses_to_scalar() -> None:
-    """A partitioned kind with a declared domain but no sub-type carrying a
-    registry entry still collapses the active election to the scalar, and
-    the scalar's alternatives are addressable by the bare kind name."""
-    sidecar = _sidecar(
-        [_records_table("entity", discriminator=True, presentation_id=False)],
-        enum_domains=_ENTITY_DOMAIN,
-        presentation_keys=None,
-    )
-    proposal = propose_key_election(sidecar)
-    assert proposal.active == {"entity": "record_index"}
-    assert proposal.alternatives["entity"] == ["record_id"]
-
-
-def test_partitioned_kind_one_subtype_declared_proposes_per_subtype_map() -> None:
-    """>= 1 declared sub-type proposes the per-sub-type map -- shape follows
-    the alternatives, not the (uniformly record_index) active values."""
-    sidecar = _sidecar(
-        [_records_table("entity", discriminator=True)],
-        enum_domains=_ENTITY_DOMAIN,
-        presentation_keys=_PARTIAL_PRESENTATION_KEYS,
-    )
-    proposal = propose_key_election(sidecar)
-    assert proposal.active == {
-        "entity": {"driver": "record_index", "bus": "record_index"}
-    }
-    assert proposal.alternatives["entity.driver"] == ["record_id", "presentation_id"]
-    assert proposal.alternatives["entity.bus"] == ["record_id"]
-
-
-def test_pairwise_unsafe_declaration_proposes_map_no_gate_consulted() -> None:
-    """A pairwise-unsafe declared pair (both bare counter prefixes) still
-    proposes the per-sub-type map with no exception and no degradation --
-    `propose_key_election` never consults union-safety."""
-    sidecar = _sidecar(
-        [_records_table("entity", discriminator=True)],
-        enum_domains=_ENTITY_DOMAIN,
-        presentation_keys=_UNSAFE_PRESENTATION_KEYS,
-    )
-    proposal = propose_key_election(sidecar)
-    assert proposal.active == {
-        "entity": {"driver": "record_index", "bus": "record_index"}
-    }
-    assert proposal.alternatives["entity.driver"] == ["record_id", "presentation_id"]
-    assert proposal.alternatives["entity.bus"] == ["record_id", "presentation_id"]
-
-
 def test_multiple_kinds_each_get_their_own_entry() -> None:
     """One active entry and one alternatives entry per known kind, sidecar
     table order."""
     sidecar = _sidecar(
         [
-            _records_table("entity", discriminator=True),
+            _records_table("entity"),
             _records_table("booking"),
         ],
-        enum_domains=_ENTITY_DOMAIN,
-        presentation_keys={**_PARTIAL_PRESENTATION_KEYS, **_FLAT_PRESENTATION_KEYS},
+        presentation_keys={
+            **_counter_claim("entity", "ENT_"),
+            **_FLAT_PRESENTATION_KEYS,
+        },
     )
     proposal = propose_key_election(sidecar)
     assert list(proposal.active.keys()) == ["entity", "booking"]
@@ -264,38 +176,6 @@ def test_proposal_is_frozen() -> None:
     proposal = KeyElectionProposal(active={}, alternatives={})
     with pytest.raises(AttributeError):
         proposal.active = {}  # type: ignore[misc]
-
-
-# ---------------------------------------------------------------------------
-# population_declared
-# ---------------------------------------------------------------------------
-
-
-def test_population_declared_true_for_flat_key_entry() -> None:
-    sidecar = _sidecar(
-        [_records_table("booking")], presentation_keys=_FLAT_PRESENTATION_KEYS
-    )
-    assert population_declared(sidecar.presentation_keys(), "booking", None) is True
-
-
-def test_population_declared_false_when_kind_absent() -> None:
-    sidecar = _sidecar([_records_table("booking", presentation_id=False)])
-    assert population_declared(sidecar.presentation_keys(), "booking", None) is False
-
-
-def test_population_declared_true_for_declared_subtype() -> None:
-    sidecar = _sidecar(
-        [_records_table("entity", discriminator=True)],
-        enum_domains=_ENTITY_DOMAIN,
-        presentation_keys=_PARTIAL_PRESENTATION_KEYS,
-    )
-    keys = sidecar.presentation_keys()
-    assert population_declared(keys, "entity", "driver") is True
-    assert population_declared(keys, "entity", "bus") is False
-
-
-def test_population_declared_false_when_registry_absent() -> None:
-    assert population_declared(None, "booking", None) is False
 
 
 # ---------------------------------------------------------------------------
@@ -330,27 +210,6 @@ def test_render_no_alternatives_omits_alternative_comments() -> None:
     assert lines[-2] == "  booking: record_index"
 
 
-def test_render_map_indents_per_subtype_alternatives_before_active() -> None:
-    proposal = KeyElectionProposal(
-        active={"entity": {"driver": "record_index", "bus": "record_index"}},
-        alternatives={
-            "entity.driver": ["record_id", "presentation_id"],
-            "entity.bus": ["record_id"],
-        },
-    )
-    lines = render_keys_block(proposal)
-    assert lines[0] == "keys:"
-    assert lines[1] == "  entity:"
-    assert lines[2].startswith("    # NOTE:")
-    assert lines[3] == "    # driver: record_id"
-    assert lines[4] == "    # driver: presentation_id"
-    assert lines[5] == "    driver: record_index"
-    assert lines[6].startswith("    # NOTE:")
-    assert lines[7] == "    # bus: record_id"
-    assert lines[8] == "    bus: record_index"
-    assert lines[-1] == ""
-
-
 def test_render_preserves_active_declaration_order() -> None:
     proposal = KeyElectionProposal(
         active={"zebra": "record_index", "alpha": "record_index"},
@@ -370,94 +229,54 @@ def test_render_preserves_active_declaration_order() -> None:
 # spliced `keys:` block
 # ---------------------------------------------------------------------------
 
-_PARTIAL_PRESENTATION_KEYS_FOR_ACTOR: dict[str, object] = {
-    "actor": {
-        "sub_types": {
-            "driver": partition_key(
-                key_space("record_index", prefix="DRV_", width=4, start=1)
-            )
-        },
-        "unique_within": "branch",
-        "branch_stable": True,
-        "slice_stable": True,
-    }
-}
-
-
-def _create_table_ddl(table_name: str, columns: list[dict[str, object]]) -> str:
-    """Build a `CREATE TABLE` statement from a sidecar-shaped column list."""
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in columns)
-    return f'CREATE TABLE "{table_name}" ({col_ddl})'
-
 
 def _build_cross_mode_emit(tmp_path: Path) -> Path:
-    """A flat undeclared kind + a partitioned kind with one declared
-    sub-type -- exercises both proposal shapes for the byte-identical
-    cross-mode splice check."""
-    widget_columns: list[dict[str, object]] = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__status", "VARCHAR", history_tracked=False, temporal_class="constant"
+    """An unclaimed kind + a presentation_keys-claimed kind -- exercises both
+    alternative menus for the byte-identical cross-mode splice check.
+
+    Each old kind is a listed-origin dimension type; the builder writes
+    records tables in kind-name order, so `actor` precedes `widget`."""
+    listed = OriginDecl("listed", "listed")
+    widget = TypeDecl(
+        name="widget",
+        role="dimension",
+        origins=(listed,),
+        properties=(
+            prop_column(
+                "prop__status",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
         ),
-    ]
-    actor_columns: list[dict[str, object]] = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "presentation_id", "type": "BIGINT"},
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__actor_type",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-        ),
-    ]
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(_create_table_ddl("records__widget", widget_columns))
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "w1", 10, True, 10, 0, "active"],
     )
-    conn.execute(_create_table_ddl("records__actor", actor_columns))
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "a1", 1, 10, True, 10, 0, "driver"],
+    actor = TypeDecl(
+        name="actor",
+        role="dimension",
+        origins=(listed,),
+        presentation_id_type="VARCHAR",
     )
-    conn.close()
     write_emit(
         tmp_path,
-        tables=[
-            {
-                "name": "records__widget",
-                "category": "records",
-                "record_kind": "widget",
-                "columns": widget_columns,
-                "rows": 1,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": actor_columns,
-                "rows": 1,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {"actor": {"actor_type": enum_options("driver", "bus")}},
-            "presentation_keys": _PARTIAL_PRESENTATION_KEYS_FOR_ACTOR,
-            "record_roles": {"widget": "dimension", "actor": "dimension"},
+        types=(widget, actor),
+        rows={
+            "records__widget": [
+                {
+                    **structural_row("w1", 0, 10, 10, "listed", None),
+                    "prop__status": "active",
+                }
+            ],
+            "records__actor": [
+                {
+                    **structural_row("a1", 0, 10, 10, "listed", None),
+                    "presentation_id": "DRV_0001",
+                }
+            ],
         },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+        ),
+        extra={"presentation_keys": _counter_claim("actor", "DRV_")},
     )
     return tmp_path
 

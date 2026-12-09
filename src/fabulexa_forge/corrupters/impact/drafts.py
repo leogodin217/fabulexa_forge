@@ -1,0 +1,163 @@
+"""The impact model's runtime types: acts, drafts, the resolution scope, and
+the check-oracle protocol.
+
+An operation reports each defect it injects as a `DefectDraft` carrying its
+acts (what it did to the working set); impact is then resolved check by check
+from those acts by one `CheckOracle` per breakable check. See
+`docs/architecture/corrupters.md` § The impact
+model and § Surface.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    import pyarrow
+
+    from fabulexa_forge.corrupters.manifest import Locator
+    from fabulexa_forge.corrupters.state import CorruptState
+    from fabulexa_forge.reader.sidecar import Sidecar
+
+CheckCode = Literal[
+    "C3", "C6", "C7", "C9", "C10", "C11", "C12", "C13", "C16", "C17", "C18", "C19",
+    "C20",
+]  # fmt: skip
+"""A conformance check a corrupter can break: the codes an oracle declares."""
+
+Sentinel = Literal["contract-only", "none"]
+"""A defect's impact when no check fires: a broken contract rule, or none."""
+
+
+@dataclass(frozen=True)
+class CellAct:
+    """A value written into an existing row's cell (an edge's co-writes are
+    separate acts)."""
+
+    table: str
+    row: "Mapping[str, object]"
+    """The row's full content after the write."""
+    column: str
+    before: object
+    after: object
+
+
+@dataclass(frozen=True)
+class RowAddedAct:
+    """A row added by copying (duplicate_rows) or cloning (insert_rows)."""
+
+    table: str
+    row: "Mapping[str, object]"
+    transformed: tuple[str, ...]
+    """The columns this act transformed in the new row (jitter, mutation,
+    resample, a phantom's fresh record_id and record_index); empty for an exact
+    copy."""
+
+
+@dataclass(frozen=True)
+class RowRemovedAct:
+    """A row removed (delete_rows, drop_events, freeze_series)."""
+
+    table: str
+    row: "Mapping[str, object]"
+    """The removed row's content in the operation-start state."""
+
+
+@dataclass(frozen=True)
+class ColumnAct:
+    """A column renamed, retyped or dropped (schema_drift)."""
+
+    table: str
+    change: Literal["rename", "retype", "drop"]
+    column_before: str
+    column_after: str | None
+    """The column's name after the change; None for a drop."""
+
+
+DefectAct = CellAct | RowAddedAct | RowRemovedAct | ColumnAct
+"""Anything one defect did to the working set."""
+
+
+@dataclass(frozen=True)
+class DefectDraft:
+    """One defect as an operation reports it, before its impact is resolved."""
+
+    defect_class: str
+    rule: str
+    location: "Locator"
+    acts: tuple[DefectAct, ...]
+    """Non-empty: every act this one defect performed."""
+
+
+@dataclass(frozen=True)
+class AppliedOperation:
+    """What one operation's apply returns to the engine."""
+
+    kind: str
+    tables: tuple[str, ...]
+    units_selected: int
+    units_affected: int
+    drafts: tuple[DefectDraft, ...]
+    before: "Mapping[str, pyarrow.Table]"
+    """The operation-start content of every table the operation replaced:
+    references to the replaced Arrow tables (immutable; the state replaces
+    entries, so no copy is made)."""
+
+
+@dataclass(frozen=True)
+class ResolutionScope:
+    """Everything one operation's impact resolution reads."""
+
+    before: "Mapping[str, pyarrow.Table]"
+    """The operation-start content of every table the operation replaced."""
+    state: "CorruptState"
+    """The working set, as of after the operation."""
+    drafts: tuple[DefectDraft, ...]
+    sidecar: "Sidecar"
+    """The source sidecar."""
+    fork_path: str
+    slice_at: int
+
+    def start_data(self, table: str) -> "pyarrow.Table":
+        """`table`'s operation-start content: its replaced content when the
+        operation replaced it, else its current content.
+
+        Args:
+            table: A working-set table name.
+
+        Returns:
+            The table's Arrow content at operation start.
+        """
+        replaced = self.before.get(table)
+        return replaced if replaced is not None else self.state.tables[table].data
+
+
+class CheckOracle(Protocol):
+    """One breakable check's oracle: which drafts declare it."""
+
+    code: CheckCode
+    """The check this oracle declares."""
+
+    def declaring_drafts(self, scope: ResolutionScope) -> frozenset[int]:
+        """The drafts that declare this check.
+
+        Finds every subject of the check that the drafts' acts can reach and
+        that fails on the post-operation state, then returns the index of each
+        draft that participates in one (§ The impact model). Mirrors forge's
+        validate for this check: the same predicate, gates, skips and
+        duplicate handling. An oracle whose read set no act of scope.drafts
+        reaches issues no statement and returns the empty set. Otherwise it
+        issues a fixed number of statements on scope.state.connection, which
+        may grow with the number of tables the acts touch and never with
+        len(scope.drafts).
+
+        Args:
+            scope: The operation's resolution scope.
+
+        Returns:
+            Indices into scope.drafts.
+        """
+        ...

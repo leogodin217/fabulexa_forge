@@ -1,61 +1,87 @@
-# StreamConfig — security-logs bundle, mixer/stream preset
+# StreamConfig — security-logs bundle, the live SIEM feed
 # ============================================================
-# Drives `fabulexa-forge mixer docs/examples/security-logs/bundle <this>` (and
-# `fabulexa-forge stream … --fmt jsonl --sink file` for a non-Kafka dry run).
+# uv run fabulexa-forge stream <emit_dir> docs/examples/security-logs/stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
+# uv run fabulexa-forge mixer  <emit_dir> docs/examples/security-logs/stream.yaml --fmt debezium --bootstrap-servers localhost:9092
+#
+# Base format 15. Written from `fabulexa-forge init --mode streaming` on the
+# published emit of composite 5f64ab82 (world security-logs) and its
+# ATLAS.md; every count below was queried on that emit.
+#
+# The UNLABELED tier, live: the feed students watch, like the source
+# database (source.yaml) they hunt in. No event names the attack, a session
+# or the generator's intent for one (labels.yaml lists each such value), and
+# `tools/qa/label_free.py --labels labels.yaml --stream-dir <dir>` proves it
+# on the written files (exit 0).
 #
 #   content: state-changes — the tape replayed as an ordered c/u/d CDC stream.
 #
-# The live SIEM feed. Two topics:
+# Two topics:
 #
-#   security_events — the log itself: one `c` per tick_decision record
-#                     (440,107 events, event-time order). tick_decision has
-#                     no history-tracked property, so the stream is pure
-#                     creates; the payload rides the type-1 columns —
-#                     decision_type (the event vocabulary), journey_instance
-#                     (the correlation id), context (the JSON detail;
-#                     {"bytes_transferred": ...} on session_opened rows,
-#                     '{}' elsewhere).
-#   server_inventory — asset-inventory CDC over entity/server (42 records):
-#                     `u` events when mail01..03 move port 25 -> 9999 -> 25
-#                     (the mail_maintenance window, day ~60) and `d`
-#                     tombstones when metrics01..03 are decommissioned
-#                     (2026-02-14). The inventory drift a SIEM ingests live.
+#   security_events  — the log itself: one `c` per engine__decision record
+#                      (438,499 events, event-time order). The decision kind
+#                      has no tracked property, so the topic is pure creates.
+#                      The after-image is the event's id (event_id, the same
+#                      value as the source database's security_events.id),
+#                      its source host (source_host, the host's id, and
+#                      source_host_kind, always 'host': the any-kind
+#                      `subject` reference) and event_type (destination_chosen
+#                      111,565, firewall_evaluated 111,565, account_presented
+#                      111,125, session_opened 98,290, auth_rejected 5,954;
+#                      the source database's raw vocabulary).
+#   server_inventory — asset-inventory CDC over the 42 servers: 42 seed `c`
+#                      events, 6 `u` when mail01..03 move port 25 -> 9999
+#                      (2026-03-06 20:00 UTC) and back to 25 (2026-03-07 14:00,
+#                      the mail_maintenance window), and 3 `d` tombstones when
+#                      metrics01..03 are decommissioned (2026-02-14 02:00): 51
+#                      events, the inventory drift a SIEM ingests live.
 #
-# SIEM-REALISTIC (same rule as dimensional/source): no stream carries a
-# label. Deliberately not streamed:
-#   journey_instance.current_state — probing / staging / moving narrate the
-#     intrusion outright (and resolve_rule etc. are engine mechanics).
-#   actor — its only tracked properties (breadth, failed_attempts,
-#     pending_dst_*) are generator ground truth.
-#   accounts / firewall_rules — constant catalogues (creates at seed only);
-#     consumers take them from the source/dimensional inventory exports.
-#   the bindings membership — `content` is single-valued per StreamConfig, so
-#     the event->entity links (dst server / rule / account per event) cannot
-#     ride in this state-changes config; they live in the batch exports
-#     (fact_security_event's FKs, source's event_entities). A companion
-#     `content: membership-events` config over
-#     membership__tick_decision__bindings is the extension point if a live
-#     link feed is ever wanted — its `fields` must then select `entity` only,
-#     never `role_name` (dest_stale / probe_target / victim_account are
-#     labels).
+# Not streamed, and why (the init proposal streams six kinds):
+#   - the decision's lifecycle, run and context (`init` proposes all three).
+#     lifecycle names the session type (approach_* on the 2,687 intrusion
+#     events), run is that lifecycle's run count, and context's `stage` key is
+#     the recording state (attempt_rejected 448, staging 3, moving 3 occur
+#     only on the approach_* lifecycles). bytes_transferred leaves with
+#     context: no surface drops one JSON key. Sessions are found by time gaps
+#     per source host, as in the source database.
+#   - host (756,968 events in the proposal): its tracked values are the
+#     lifecycle states and runs (the approach_* states name the intrusion
+#     walk) and generator internals (breadth, failed_attempts,
+#     pending_dst_zone, pending_dst_port); its constants include host_role
+#     ('external' flags the four attackers). Even a payload of constants
+#     would leak through timing: each `u` marks a lifecycle step.
+#   - account (117) and fw_rule (9): constant catalogues, creates at seed
+#     only; consumers take them from the source database.
+#   - engine__pairing: 0 rows (the world declares no match).
+#   - the decision's bindings (325,939 rows: which server, account or rule
+#     an event involved). A StreamConfig carries one `content`, and bindings
+#     are a collection, so they cannot ride beside the state-changes topics
+#     here; the source database's event_entities carries them. A link feed
+#     would be its own `content: membership-events` config whose `fields`
+#     select `bound` only, never `role_name` (dest_stale / probe_target /
+#     victim_account are generator ground truth).
 #
-# NAMING: after-image fields carry bare property names; per-stream `rename`
-#   aligns them with the source export's vocabulary (journey_instance ->
-#   session_id, decision_type -> event_type — same names, same raw values as
-#   the app database). `kind_label` sets each envelope's `kind` to domain
-#   vocabulary (security_event / server) instead of the engine kind names.
+# NAMING: after-image keys are bare property names; per-stream `rename`
+# gives them the source database's vocabulary (decision_type -> event_type)
+# and the identity surface a domain name (record_index -> event_id /
+# server_id). `kind_label` sets each envelope's `kind` (security_event /
+# server) instead of the engine kind name.
 #
-# No `keys:` block — identities render as verbatim record ids, matching the
-# correlation ids the payloads carry. Anchor resolves from the sidecar
-# runtime (2026-01-05T08:00 UTC); no rebase.
+# KEYS: engine__decision, host and server elect record_index, as in
+# source.yaml, so event_id, source_host and server_id join the source
+# database's ids. Timestamps: no `rebase:` — the anchor is the sidecar
+# runtime (2026-01-05T08:00:00 UTC).
 
 content: state-changes
 
-# the Debezium source identity --fmt debezium stamps into each envelope's
+keys:
+  engine__decision: record_index
+  host: record_index
+  server: record_index
+
+# The Debezium source identity --fmt debezium stamps into each envelope's
 # `source` struct and value-schema names; inert under jsonl.
 # table_identity: topic — source.table and the value-schema name report the
-# stream name (siem.security_events.Value), not the engine kind; the
-# canonical-Debezium `source_table` default would say tick_decision.
+# stream name (siem.security_events.Value), not the engine kind.
 debezium:
   table_identity: topic
   source:
@@ -67,14 +93,16 @@ debezium:
 
 streams:
   - name: security_events
-    kind: tick_decision
-    properties: [decision_type, journey_instance, context]
+    kind: engine__decision
+    properties: [subject, decision_type]
     rename:
-      journey_instance: session_id
+      record_index: event_id
+      subject: source_host
       decision_type: event_type
     kind_label: security_event
   - name: server_inventory
-    kind: entity
-    sub_types: [server]
-    properties: [port]
+    kind: server
+    properties: [hostname, zone, port, service, ip_address]
+    rename:
+      record_index: server_id
     kind_label: server

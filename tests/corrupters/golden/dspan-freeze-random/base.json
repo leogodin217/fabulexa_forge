@@ -1,0 +1,1240 @@
+{
+  "base_format_version": 15,
+  "branches": [
+    {
+      "fork_path": "trunk",
+      "parent": null,
+      "replication": "",
+      "slice_at": 100
+    }
+  ],
+  "engine_kinds": {
+    "engine__decision": {
+      "collections": [],
+      "description": "A decision made on a record's lifecycle run",
+      "machinery": false,
+      "role": "fact"
+    },
+    "engine__pairing": {
+      "collections": [
+        "pairs"
+      ],
+      "description": "A pairing of couriers; never written in this run",
+      "machinery": false,
+      "role": "fact"
+    },
+    "engine__queue": {
+      "collections": [
+        "waiters"
+      ],
+      "description": "A courier's request queue",
+      "machinery": false,
+      "role": "dimension"
+    }
+  },
+  "enum_domains": {
+    "customer": {
+      "segment": [
+        {
+          "value": "retail"
+        },
+        {
+          "value": "business"
+        }
+      ],
+      "state__loyalty": [
+        {
+          "value": "member"
+        },
+        {
+          "value": "gold"
+        },
+        {
+          "value": "lapsed"
+        }
+      ]
+    },
+    "order": {
+      "state__fulfilment": [
+        {
+          "value": "placed"
+        },
+        {
+          "value": "dispatched"
+        },
+        {
+          "value": "delivered"
+        }
+      ]
+    }
+  },
+  "forge_corruption": [
+    {
+      "code_version": "0.0.1",
+      "config_fingerprint": "7d0d393c8074aeab51db0551b9dd7f656bc8ccea82999f0e3b200b5430aa4214"
+    }
+  ],
+  "lifecycles": {
+    "fulfilment": {
+      "initial_state": "placed",
+      "key": "fulfilment",
+      "states": [
+        {
+          "name": "placed",
+          "occupies": false,
+          "terminal": false
+        },
+        {
+          "name": "dispatched",
+          "occupies": false,
+          "terminal": false
+        },
+        {
+          "deactivates_record": false,
+          "name": "delivered",
+          "occupies": false,
+          "terminal": true
+        }
+      ],
+      "subject": "order"
+    },
+    "loyalty": {
+      "initial_state": "member",
+      "key": "loyalty",
+      "states": [
+        {
+          "name": "member",
+          "occupies": false,
+          "terminal": false
+        },
+        {
+          "name": "gold",
+          "occupies": false,
+          "terminal": false
+        },
+        {
+          "deactivates_record": false,
+          "name": "lapsed",
+          "occupies": false,
+          "terminal": true
+        }
+      ],
+      "subject": "customer"
+    }
+  },
+  "runtime": {
+    "start_datetime": "2024-01-01T00:00:00+00:00",
+    "timezone": "UTC"
+  },
+  "surface": "published",
+  "tables": [
+    {
+      "category": "fixed",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "kind",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "property",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "value",
+          "type": "VARCHAR"
+        }
+      ],
+      "name": "history",
+      "rows": 28
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": true,
+          "name": "prop__capacity__units",
+          "temporal_class": "tracked",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": true,
+          "name": "prop__capacity__allocated",
+          "temporal_class": "tracked",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": false,
+          "name": "prop__capacity__retiring",
+          "temporal_class": "slice_only",
+          "type": "BOOLEAN"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": true,
+          "name": "prop__capacity__queue",
+          "references": "engine__queue",
+          "temporal_class": "tracked",
+          "type": "VARCHAR"
+        },
+        {
+          "engine_written": "capacity",
+          "name": "ref_index__capacity__queue",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__name",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        }
+      ],
+      "engine_owned": false,
+      "name": "records__courier",
+      "record_kind": "courier",
+      "rows": 2
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "lifecycle_state",
+          "history_tracked": true,
+          "name": "prop__state__loyalty",
+          "temporal_class": "tracked",
+          "type": "VARCHAR"
+        },
+        {
+          "engine_written": "lifecycle_run",
+          "history_tracked": true,
+          "name": "prop__run__loyalty",
+          "required": true,
+          "temporal_class": "tracked",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "lifecycle_entered",
+          "history_tracked": false,
+          "name": "prop__entered__loyalty",
+          "temporal_class": "slice_only",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__segment",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        }
+      ],
+      "engine_owned": false,
+      "name": "records__customer",
+      "record_kind": "customer",
+      "rows": 2
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "booking_supply",
+          "history_tracked": false,
+          "name": "prop__booking__slot_interval",
+          "temporal_class": "slice_only",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "booking_supply",
+          "history_tracked": false,
+          "name": "prop__booking__horizon",
+          "temporal_class": "slice_only",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "booking_supply",
+          "history_tracked": false,
+          "name": "prop__booking__min_lead",
+          "temporal_class": "slice_only",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "booking_supply",
+          "history_tracked": false,
+          "name": "prop__booking__discipline",
+          "temporal_class": "slice_only",
+          "type": "VARCHAR"
+        },
+        {
+          "engine_written": "booking_supply",
+          "history_tracked": false,
+          "name": "prop__booking__window",
+          "temporal_class": "slice_only",
+          "type": "VARCHAR"
+        },
+        {
+          "engine_written": "booking_supply",
+          "history_tracked": true,
+          "name": "prop__booking__next_opening",
+          "temporal_class": "tracked",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "booking_supply",
+          "history_tracked": false,
+          "name": "prop__booking__retiring",
+          "temporal_class": "slice_only",
+          "type": "BOOLEAN"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__name",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        }
+      ],
+      "engine_owned": false,
+      "name": "records__depot",
+      "record_kind": "depot",
+      "rows": 1
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__lifecycle",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__run",
+          "temporal_class": "constant",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__subject",
+          "references_kind_column": "ref_kind__subject",
+          "references_kinds": [
+            "customer",
+            "order"
+          ],
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "ref_kind__subject",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "ref_index__subject",
+          "type": "BIGINT"
+        }
+      ],
+      "description": "A decision made on a record's lifecycle run",
+      "engine_owned": true,
+      "name": "records__engine__decision",
+      "record_kind": "engine__decision",
+      "rows": 2
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        }
+      ],
+      "description": "A pairing of couriers; never written in this run",
+      "engine_owned": true,
+      "name": "records__engine__pairing",
+      "record_kind": "engine__pairing",
+      "rows": 0
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__courier",
+          "references": "courier",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "ref_index__courier",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": true,
+          "name": "prop__head",
+          "references_kind_column": "ref_kind__head",
+          "references_kinds": [
+            "customer",
+            "order"
+          ],
+          "temporal_class": "tracked",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "ref_kind__head",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "ref_index__head",
+          "type": "BIGINT"
+        }
+      ],
+      "description": "A courier's request queue",
+      "engine_owned": true,
+      "name": "records__engine__queue",
+      "record_kind": "engine__queue",
+      "rows": 2
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "lifecycle_state",
+          "history_tracked": true,
+          "name": "prop__state__fulfilment",
+          "temporal_class": "tracked",
+          "type": "VARCHAR"
+        },
+        {
+          "engine_written": "lifecycle_run",
+          "history_tracked": true,
+          "name": "prop__run__fulfilment",
+          "required": true,
+          "temporal_class": "tracked",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "lifecycle_entered",
+          "history_tracked": false,
+          "name": "prop__entered__fulfilment",
+          "temporal_class": "slice_only",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__customer",
+          "references": "customer",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "ref_index__customer",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__courier",
+          "references": "courier",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "ref_index__courier",
+          "type": "BIGINT"
+        }
+      ],
+      "engine_owned": false,
+      "name": "records__order",
+      "record_kind": "order",
+      "rows": 3
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "parent_link",
+          "history_tracked": false,
+          "immutable": true,
+          "name": "prop__shipment",
+          "references": "order",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        },
+        {
+          "engine_written": "parent_link",
+          "name": "ref_index__shipment",
+          "type": "BIGINT"
+        }
+      ],
+      "engine_owned": false,
+      "name": "records__parcel",
+      "record_kind": "parcel",
+      "rows": 3
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "member__holder__kind",
+          "references_kinds": [
+            "order"
+          ],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__holder__id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__claim",
+          "type": "VARCHAR"
+        }
+      ],
+      "engine_owned": false,
+      "engine_written": "capacity",
+      "name": "membership__courier__capacity__holders",
+      "property": "capacity__holders",
+      "record_kind": "courier",
+      "rows": 2
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "elem__lifecycle",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__run",
+          "type": "BIGINT"
+        }
+      ],
+      "engine_owned": false,
+      "engine_written": "roles",
+      "name": "membership__customer__roles__bound",
+      "property": "roles__bound",
+      "record_kind": "customer",
+      "rows": 0
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "elem__lifecycle",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__run",
+          "type": "BIGINT"
+        }
+      ],
+      "engine_owned": false,
+      "engine_written": "roles",
+      "name": "membership__customer__roles__output",
+      "property": "roles__output",
+      "record_kind": "customer",
+      "rows": 0
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "elem__slot_start",
+          "type": "BIGINT"
+        },
+        {
+          "name": "elem__slot_end",
+          "type": "BIGINT"
+        }
+      ],
+      "engine_owned": false,
+      "engine_written": "booking_supply",
+      "name": "membership__depot__booking__free_list",
+      "property": "booking__free_list",
+      "record_kind": "depot",
+      "rows": 1
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "elem__at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "elem__delta",
+          "type": "BIGINT"
+        }
+      ],
+      "engine_owned": false,
+      "engine_written": "booking_supply",
+      "name": "membership__depot__booking__supply_modulations",
+      "property": "booking__supply_modulations",
+      "record_kind": "depot",
+      "rows": 0
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "member__partner__kind",
+          "references_kinds": [
+            "courier"
+          ],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__partner__id",
+          "type": "VARCHAR"
+        }
+      ],
+      "engine_owned": true,
+      "name": "membership__engine__pairing__pairs",
+      "property": "pairs",
+      "record_kind": "engine__pairing",
+      "rows": 0
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "member__waiter__kind",
+          "references_kinds": [
+            "customer",
+            "order"
+          ],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__waiter__id",
+          "type": "VARCHAR"
+        }
+      ],
+      "engine_owned": true,
+      "name": "membership__engine__queue__waiters",
+      "property": "waiters",
+      "record_kind": "engine__queue",
+      "rows": 2
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "elem__lifecycle",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__run",
+          "type": "BIGINT"
+        }
+      ],
+      "engine_owned": false,
+      "engine_written": "roles",
+      "name": "membership__order__roles__bound",
+      "property": "roles__bound",
+      "record_kind": "order",
+      "rows": 0
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "elem__lifecycle",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__run",
+          "type": "BIGINT"
+        }
+      ],
+      "engine_owned": false,
+      "engine_written": "roles",
+      "name": "membership__order__roles__output",
+      "property": "roles__output",
+      "record_kind": "order",
+      "rows": 0
+    }
+  ],
+  "types": {
+    "courier": {
+      "capacity": {
+        "form": "units",
+        "queue": {
+          "discipline": "fifo",
+          "on_full": "queue"
+        }
+      },
+      "collections": [
+        "capacity__holders"
+      ],
+      "key": "courier",
+      "lifecycles": [],
+      "origins": {
+        "arrives:agency": {
+          "form": "arrives",
+          "name": "agency",
+          "position": 1
+        },
+        "listed": {
+          "form": "listed",
+          "position": 0
+        }
+      },
+      "role": "dimension"
+    },
+    "customer": {
+      "capacity": null,
+      "collections": [
+        "roles__bound",
+        "roles__output"
+      ],
+      "key": "customer",
+      "lifecycles": [
+        "loyalty"
+      ],
+      "origins": {
+        "arrives:signup": {
+          "form": "arrives",
+          "name": "signup",
+          "position": 1
+        },
+        "listed": {
+          "form": "listed",
+          "position": 0
+        }
+      },
+      "role": "dimension"
+    },
+    "depot": {
+      "capacity": {
+        "form": "booking"
+      },
+      "collections": [
+        "booking__free_list",
+        "booking__supply_modulations"
+      ],
+      "key": "depot",
+      "lifecycles": [],
+      "origins": {
+        "listed": {
+          "form": "listed",
+          "position": 0
+        }
+      },
+      "role": "dimension"
+    },
+    "order": {
+      "capacity": null,
+      "collections": [
+        "roles__bound",
+        "roles__output"
+      ],
+      "key": "order",
+      "lifecycles": [
+        "fulfilment"
+      ],
+      "origins": {
+        "arrives:phone": {
+          "form": "arrives",
+          "name": "phone",
+          "position": 1
+        },
+        "arrives:web": {
+          "form": "arrives",
+          "name": "web",
+          "position": 0
+        }
+      },
+      "role": "fact"
+    },
+    "parcel": {
+      "capacity": null,
+      "collections": [],
+      "key": "parcel",
+      "lifecycles": [],
+      "origins": {
+        "made_by:order.pack": {
+          "form": "made_by",
+          "link": "shipment",
+          "parent": "order",
+          "position": 0,
+          "step": "fulfilment.dispatched.pack"
+        }
+      },
+      "role": "fact"
+    }
+  }
+}

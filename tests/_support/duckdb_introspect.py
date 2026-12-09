@@ -1,14 +1,18 @@
-"""DuckDB constraint-introspection helpers shared by writer-constraint tests.
+"""DuckDB introspection helpers shared by tests.
 
-Reads DuckDB's own `duckdb_constraints()` system table function so assertions
-never re-derive constraint state by hand.
+Reads DuckDB's own system functions (`duckdb_constraints()`,
+`current_setting`) so assertions never re-derive DuckDB state by hand.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import duckdb
+
+if TYPE_CHECKING:
+    from fabulexa_forge.reader import Emit
 
 
 def constraint_types(db_path: Path, table_name: str) -> list[str]:
@@ -30,3 +34,60 @@ def constraint_types(db_path: Path, table_name: str) -> list[str]:
     finally:
         conn.close()
     return [str(row[0]) for row in rows]
+
+
+RESOURCE_SETTINGS_SQL = (
+    "SELECT current_setting('threads'), current_setting('memory_limit'),"
+    " current_setting('temp_directory')"
+)
+"""The reader's three resource settings, as one row."""
+
+
+def resource_settings(conn: duckdb.DuckDBPyConnection) -> tuple[int, str, Path]:
+    """The `threads`, `memory_limit` and `temp_directory` `conn` reports.
+
+    Args:
+        conn: An open connection.
+
+    Returns:
+        The thread count, DuckDB's rendering of the memory limit, and the
+        spill directory.
+    """
+    row = conn.execute(RESOURCE_SETTINGS_SQL).fetchone()
+    assert row is not None
+    threads, memory_limit, temp_directory = row
+    return int(threads), str(memory_limit), Path(temp_directory)
+
+
+def emit_resource_settings(emit: Emit) -> tuple[int, str, Path]:
+    """The `threads`, `memory_limit` and `temp_directory` the emit connection
+    reports.
+
+    Args:
+        emit: An open emit.
+
+    Returns:
+        As `resource_settings`.
+    """
+    ((threads, memory_limit, temp_directory),) = emit.query(RESOURCE_SETTINGS_SQL, ())
+    return int(str(threads)), str(memory_limit), Path(str(temp_directory))
+
+
+def reported_memory_limit(size: str) -> object:
+    """How DuckDB reports `size` as `memory_limit` on a database of its own.
+
+    Args:
+        size: A DuckDB size string.
+
+    Returns:
+        `current_setting('memory_limit')` on a throwaway in-memory database
+        opened under `size`.
+    """
+    conn = duckdb.connect(":memory:", config={"memory_limit": size})
+    try:
+        ((reported,),) = conn.execute(
+            "SELECT current_setting('memory_limit')"
+        ).fetchall()
+    finally:
+        conn.close()
+    return reported

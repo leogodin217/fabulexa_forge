@@ -1,8 +1,29 @@
+# Recipe: mispoint-reference
+# ============================================================
+# Teaches: A waiter pointing at the wrong patient. Bob's open wait on the bed
+#   queue (q002, join_index 1) now names Alice (p001). Alice exists, so the
+#   reference resolves and nothing can tell it is wrong.
+#
+# validate: nothing fails.
+#
+# defects.json: mispointed_reference x1 on q002's waiter (join_index 1)
+#   `member__subject__id`, now p001, impact `none`.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   The unedited proposal hides it: init comments out every membership
+#   junction. Uncomment the `engine__queue.waiters` junction, name it
+#   `waiters` and export again: waiters.csv's join_index 1 row (joined
+#   2024-01-03, still open) has `subject_id` 0 (Alice) where it had 1 (Bob).
+
 seed: 1
 operations:
   - kind: mispoint_reference
-    name: mispoint_appointment_doctor
+    name: mispoint_open_waiter
     target:
-      table: membership__actor__appointments
-      columns: [member__doctor__id]
+      table: membership__engine__queue__waiters
+      # A where value is a YAML string. Without this where, rate 1.0 also
+      # rewrites join_index 0 (see point-in-time-dangle).
+      where: { join_index: "1" }
+      columns: [member__subject__id]
     amount: { rate: 1.0 }

@@ -1,16 +1,36 @@
+# Recipe: mutate-sentinel-and-case
+# ============================================================
+# Teaches: Two kinds of dirt no check reads. Case drift in a record: the
+#   doctor's name in capitals. A sentinel in an engine-written collection: the
+#   claim on Alice's bed stay replaced by the placeholder `unknown`, a value
+#   that looks like data but means "not known".
+#
+# validate: nothing fails. Neither the name nor a holder's claim is tracked or
+#   closed-domain.
+#
+# defects.json: case_drift x1 on d001's `prop__name`; sentinel_value x1 on
+#   b001's holder (join_index 0) `elem__claim`; both impact `none`.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   doctor.csv `name` reads `DR. CARTER`. The unedited proposal hides it: init
+#   comments out every membership junction. Uncomment the
+#   `bed.capacity__holders` junction, name it `bed_holders` and export again:
+#   bed_holders.csv bed_id 0 has `claim` `unknown`.
+
 seed: 21
 operations:
   - kind: mutate_cells
-    name: sentinel_doctor_name
+    name: case_doctor_name
     target:
       table: records__doctor
       columns: [prop__name]
     amount: { rate: 1.0 }
-    mutation: { kind: sentinel, value: "N/A" }
-  - kind: mutate_cells
-    name: case_drift_slot
-    target:
-      table: membership__actor__appointments
-      columns: [elem__slot]
-    amount: { rate: 1.0 }
     mutation: { kind: case, form: upper }
+  - kind: mutate_cells
+    name: sentinel_bed_claim
+    target:
+      table: membership__bed__capacity__holders
+      columns: [elem__claim]
+    amount: { rate: 1.0 }
+    mutation: { kind: sentinel, value: unknown }

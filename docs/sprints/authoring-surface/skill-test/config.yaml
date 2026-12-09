@@ -1,0 +1,226 @@
+# Ride-sharing marketplace: dimensional warehouse for trip volumes, wait to
+# match, driver utilisation and rider behaviour.
+#
+# Emit: ~/.cache/forge-control/emits/5f64ab82/ride-sharing/bundle (base format 15,
+# runtime anchor 2026-01-05T00:00:00 UTC, one week). Every count below was
+# taken from this emit's sidecar row_census or a query against its run.duckdb.
+#
+# Decision log
+# - trip (role fact, 1407 records): two tables. dim_trip is a thin type-1 dim
+#   (key + outcome) because an fk may only target a dim, and the trip's elected
+#   presentation_id reaches the history and membership facts only through an
+#   fk edge. fact_trip is the trip grain (one row per request) with its rider,
+#   pickup zone and driver resolved through trip.roles__bound narrowed by
+#   elem__role_name (rider / pickup_zone / driver: 1407 bindings each).
+# - trip.state__trip (6260 rows / 1407 records = 4.4x): the lifecycle timeline,
+#   shipped as fact_trip_state (history_interval). state__trip, not status:
+#   the status series (5420 rows) never records 'matching'; state__trip does
+#   (840 intervals).
+# - fact_trip_match: one row per trip entering en_route (1407, run__trip is
+#   1.0x so once per trip), with elapsed seconds since 'requested'. This is the
+#   wait to match for every trip, queued or not.
+# - engine__queue.waiters (840 rows): fact_match_wait, the trips that queued
+#   because every driver was busy. The one queue record ships as
+#   dim_dispatch_queue (fifo / queue / metro).
+# - driver.capacity__holders (1407 rows): fact_driver_assignment, one row per
+#   driver hold from match to drop-off; the utilisation source.
+# - driver.capacity__allocated (1140 rows / 6 records = 190x): a utilisation
+#   timeline, left off dim_driver; utilisation is answered from
+#   fact_driver_assignment. capacity__queue (reference to the one queue) and
+#   capacity__retiring are left off dim_driver.
+# - trip.surge_tier and trip.entered__trip: slice_only, refused by
+#   dimensional; not shipped.
+# - engine__decision (2814 rows) and its bindings: rider_assigned /
+#   pickup_assigned, 1407 each, duplicating the roles__bound rider and
+#   pickup_zone bindings already on fact_trip. Not shipped.
+# - engine__pairing (0 rows) and trip.roles__output (0 rows): this world runs
+#   no matching firing and no output-only select. The dimensional shape built
+#   here sources neither, so no table is empty.
+# - dim_date: the generated calendar over the week the trips span
+#   (requested 2026-01-05 .. 2026-01-11).
+
+mode: dimensional
+
+keys:
+  driver: presentation_id
+  rider: presentation_id
+  zone: presentation_id
+  trip: presentation_id
+  engine__queue: record_index
+
+date_dimension:
+  from: "2026-01-05"
+  to: "2026-01-11"
+
+dimensional:
+  tables:
+    - name: dim_rider
+      role: dim
+      scd: type1
+      description: "One row per rider."
+      source: {grain: records, kind: rider}
+      key: [rider_id]
+      columns:
+        - {name: rider_id, from: presentation_id}
+        - {name: rider_name, from: prop__name}
+        - {name: loyalty_tier, from: prop__loyalty}
+
+    - name: dim_zone
+      role: dim
+      scd: type1
+      description: "One row per pickup zone."
+      source: {grain: records, kind: zone}
+      key: [zone_id]
+      columns:
+        - {name: zone_id, from: presentation_id}
+        - {name: zone_name, from: prop__name}
+        - {name: zone_type, from: prop__zone_type}
+
+    - name: dim_driver
+      role: dim
+      scd: type1
+      description: "One row per driver in the fleet."
+      source: {grain: records, kind: driver}
+      key: [driver_id]
+      columns:
+        - {name: driver_id, from: presentation_id}
+        - {name: driver_name, from: prop__name}
+        - {name: home_region, from: prop__region}
+        - name: trip_capacity
+          from: prop__capacity__units
+          description: "How many trips this driver can serve at once."
+
+    - name: dim_dispatch_queue
+      role: dim
+      scd: type1
+      description: "The dispatch queue riders join when every driver is busy: one per shared fleet."
+      source: {grain: records, kind: engine__queue}
+      key: [dispatch_queue_id]
+      columns:
+        - name: dispatch_queue_id
+          from: record_index
+          description: "Dispatch queue identifier."
+        - {name: serves, from: prop__serves}
+        - name: dispatch_order
+          from: prop__discipline
+          description: "Order in which waiting trips are matched to a freed driver."
+        - name: when_fleet_busy
+          from: prop__on_full
+          description: "What a new trip does when every driver is busy."
+        - name: region
+          from: prop__shared__region
+          description: "The region whose drivers this queue dispatches."
+
+    - name: dim_trip
+      role: dim
+      scd: type1
+      description: "One row per trip request: the conformed trip key every trip fact joins on."
+      source: {grain: records, kind: trip}
+      key: [trip_id]
+      columns:
+        - {name: trip_id, from: presentation_id}
+        - name: outcome
+          from: prop__status
+          description: "How the trip ended: completed, or cancelled (rider no-show)."
+
+    - name: fact_trip
+      role: fact
+      description: "One row per trip request, with its rider, pickup zone and matched driver."
+      source: {grain: records, kind: trip}
+      key: [trip_id]
+      columns:
+        - name: trip_id
+          fk: {to: dim_trip, via: reference}
+        - name: rider_id
+          fk: {to: dim_rider, via: membership, property: roles__bound, member_field: bound, where: {elem__role_name: rider}}
+        - name: pickup_zone_id
+          fk: {to: dim_zone, via: membership, property: roles__bound, member_field: bound, where: {elem__role_name: pickup_zone}}
+        - name: driver_id
+          fk: {to: dim_driver, via: membership, property: roles__bound, member_field: bound, where: {elem__role_name: driver}}
+        - name: outcome
+          from: prop__status
+          description: "How the trip ended: completed, or cancelled (rider no-show)."
+        - name: requested_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: "When the rider requested the trip."
+        - name: requested_date_key
+          date_ref: {source: created_sim_time}
+        - name: ended_at
+          derived: {timestamp: {source: deactivated_at}}
+          description: "When the trip completed or was cancelled."
+
+    - name: fact_trip_state
+      role: fact
+      description: "One row per state a trip passed through (requested, matching, en_route, on_trip, completed / cancelled), with when it entered and left it."
+      source: {grain: history_interval, kind: trip, property: state__trip}
+      key: [trip_id, entered_sim_time]
+      columns:
+        - name: trip_id
+          fk: {to: dim_trip, via: reference}
+        - name: trip_state
+          from: value
+          description: "The lifecycle state the trip was in."
+        - {name: entered_sim_time, from: sim_time}
+        - name: entered_at
+          derived: {timestamp: {source: sim_time}}
+          description: "When the trip entered this state."
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the trip left this state; NULL on the terminal state."
+
+    - name: fact_trip_match
+      role: fact
+      description: "One row per trip matched to a driver, with the wait from request to match."
+      source: {grain: history_point, kind: trip, property: state__trip, value: en_route}
+      key: [trip_id]
+      columns:
+        - name: trip_id
+          fk: {to: dim_trip, via: reference}
+        - name: matched_at
+          derived: {timestamp: {source: sim_time}}
+          description: "When a driver was matched and set off to the rider."
+        - name: wait_to_match_seconds
+          derived:
+            elapsed:
+              correlate_on: record_id
+              other_where: {value: requested}
+              start_source: sim_time
+              end_source: sim_time
+              unit: seconds
+          description: "Seconds from the trip request to the driver match."
+
+    - name: fact_match_wait
+      role: fact
+      description: "One row per trip that had to queue because every driver was busy, from joining the dispatch queue to being matched."
+      source: {grain: membership, kind: engine__queue, property: waiters}
+      key: [dispatch_queue_id, join_index]
+      columns:
+        - name: dispatch_queue_id
+          fk: {to: dim_dispatch_queue, via: reference}
+        - {name: join_index, from: join_index}
+        - name: trip_id
+          fk: {to: dim_trip, via: membership, member_field: subject}
+        - name: queued_at
+          derived: {timestamp: {source: joined_sim_time}}
+          description: "When the trip joined the dispatch queue."
+        - name: matched_at
+          derived: {timestamp: {source: left_sim_time}}
+          description: "When the trip left the queue matched to a driver."
+
+    - name: fact_driver_assignment
+      role: fact
+      description: "One row per trip a driver served, from match to drop-off or no-show: the driver's busy time."
+      source: {grain: membership, kind: driver, property: capacity__holders}
+      key: [driver_id, join_index]
+      columns:
+        - name: driver_id
+          fk: {to: dim_driver, via: reference}
+        - {name: join_index, from: join_index}
+        - name: trip_id
+          fk: {to: dim_trip, via: membership, member_field: subject}
+        - name: assigned_at
+          derived: {timestamp: {source: joined_sim_time}}
+          description: "When the driver was matched to the trip."
+        - name: released_at
+          derived: {timestamp: {source: left_sim_time}}
+          description: "When the driver was freed: drop-off, or the rider's no-show."

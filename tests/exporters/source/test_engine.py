@@ -48,7 +48,8 @@ from fabulexa_forge.exporters.source.plan import SourcePlan, build_source_plan
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
-from ._source_fixtures import (
+from ._source_emits import (
+    MEMBERS_PROPERTY,
     build_empty_source_emit,
     build_source_keys_emit,
     build_source_test_emit,
@@ -59,7 +60,7 @@ from ._source_fixtures import (
 if TYPE_CHECKING:
     from collections.abc import Collection
 
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
 
 # ---------------------------------------------------------------------------
@@ -71,10 +72,10 @@ _SPANNING_TABLES: "tuple[SourceTableDecl, ...]" = (
     SourceTableDecl(name="shift", kind="shift"),
     SourceTableDecl(name="location", kind="location"),
     SourceTableDecl(name="order", kind="order"),
-    SourceTableDecl(name="consultant", kind="actor", sub_types=("consultant",)),
-    SourceTableDecl(name="nurse", kind="actor", sub_types=("nurse",)),
+    SourceTableDecl(name="actor", kind="actor"),
     SourceTableDecl(
-        name="visit_team", membership=MembershipRef(kind="visit", property="team")
+        name="visit_team",
+        membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
     ),
 )
 
@@ -83,16 +84,17 @@ _WINDOWED_TABLES: "tuple[SourceTableDecl, ...]" = (
     SourceTableDecl(name="order", kind="order"),
     SourceTableDecl(name="location", kind="location"),
     SourceTableDecl(
-        name="visit_team", membership=MembershipRef(kind="visit", property="team")
+        name="visit_team",
+        membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
     ),
 )
 
 _KEYS_TABLES: "tuple[SourceTableDecl, ...]" = (
     SourceTableDecl(name="visit", kind="visit"),
-    SourceTableDecl(name="consultant", kind="actor", sub_types=("consultant",)),
-    SourceTableDecl(name="nurse", kind="actor", sub_types=("nurse",)),
+    SourceTableDecl(name="actor", kind="actor"),
     SourceTableDecl(
-        name="visit_team", membership=MembershipRef(kind="visit", property="team")
+        name="visit_team",
+        membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
     ),
 )
 
@@ -101,8 +103,7 @@ _EXPECTED_ROW_COUNTS = {
     "shift": 1,
     "location": 2,
     "order": 1,
-    "consultant": 1,
-    "nurse": 1,
+    "actor": 2,
     "visit_team": 2,
 }
 
@@ -301,11 +302,11 @@ def test_windowed_query_specs_state_only_selection_replace_notice_once(
     assert len(sink.notices) == 1
 
 
-def test_windowed_query_specs_event_log_selection_append_last_notice_twice(
+def test_windowed_query_specs_event_log_selection_append_last_notice_once(
     tmp_path: Path,
 ) -> None:
     """A selection including the event log returns it last with write_mode
-    'append' and emits each plan notice twice (both horizons open)."""
+    'append' and emits each plan notice once (only the end horizon opens)."""
     config = _config((_SENSOR_STATE_TABLE,), events=_SENSOR_EVENTS)
     sink = RecordingNoticeSink()
     specs = _windowed_specs(
@@ -317,7 +318,7 @@ def test_windowed_query_specs_event_log_selection_append_last_notice_twice(
     )
     assert [s.table_name for s in specs] == ["sensor_state", "sensor_versions"]
     assert specs[-1].write_mode == "append"
-    assert len(sink.notices) == 2
+    assert len(sink.notices) == 1
 
 
 def test_windowed_query_specs_selected_spec_equals_tables_none_spec(
@@ -363,9 +364,9 @@ def test_build_source_query_specs_declare_keys_absent_all_unkeyed(
 
 
 def test_build_source_query_specs_declare_keys_per_table(tmp_path: Path) -> None:
-    """declare_keys: true -> the claimed split unit ('consultant') carries a
-    presentation_id UNIQUE, the unclaimed one ('nurse') identity keys only,
-    and the junction table declares no keys at all."""
+    """declare_keys: true -> the claimed kind ('visit') carries a
+    presentation_id UNIQUE, every state table carries keys, and the junction
+    table declares no keys at all."""
     with _plan(build_source_keys_emit(tmp_path), _KEYS_TABLES, declare_keys=True) as (
         emit,
         plan,
@@ -374,10 +375,7 @@ def test_build_source_query_specs_declare_keys_per_table(tmp_path: Path) -> None
     by_table = {spec.table_name: spec for spec in specs}
     assert by_table["visit"].keys is not None
     assert by_table["visit"].keys.unique == (("presentation_id",),)
-    assert by_table["consultant"].keys is not None
-    assert by_table["consultant"].keys.unique == (("presentation_id",),)
-    assert by_table["nurse"].keys is not None
-    assert by_table["nurse"].keys.unique == ()
+    assert by_table["actor"].keys is not None
     assert by_table["visit_team"].keys is None
 
 
@@ -546,7 +544,7 @@ def test_export_source_csv_declare_keys_emits_one_notice_before_data(
         )
 
     row_counts = {t.name: t.row_count for t in report.tables}
-    assert row_counts["consultant"] == 1
+    assert row_counts["visit"] == 1
     codes = [n.code for n in sink.notices]
     assert codes.count(NOTICE_KEYS_NOT_DECLARABLE_CSV) == 1
 
@@ -573,8 +571,7 @@ def test_export_source_duckdb_declare_keys_carries_constraints(
     tmp_path: Path,
 ) -> None:
     """An end-to-end DuckDB export carries the resolved constraints: the
-    claimed split unit's UNIQUE constraint names presentation_id, the
-    unclaimed one declares no presentation_id UNIQUE."""
+    claimed kind's UNIQUE constraint names presentation_id."""
     emit_dir = build_source_keys_emit(tmp_path)
     config = _config(_KEYS_TABLES, declare_keys=True)
     out_path = tmp_path / "out.duckdb"
@@ -590,8 +587,5 @@ def test_export_source_duckdb_declare_keys_carries_constraints(
             overlay=None,
         )
 
-    assert "PRIMARY KEY" in constraint_types(out_path, "consultant")
-    assert ["presentation_id"] in _unique_constraint_columns(out_path, "consultant")
-
-    assert "PRIMARY KEY" in constraint_types(out_path, "nurse")
-    assert ["presentation_id"] not in _unique_constraint_columns(out_path, "nurse")
+    assert "PRIMARY KEY" in constraint_types(out_path, "visit")
+    assert ["presentation_id"] in _unique_constraint_columns(out_path, "visit")

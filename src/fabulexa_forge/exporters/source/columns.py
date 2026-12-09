@@ -26,6 +26,11 @@ from fabulexa_forge._sql import _sql_literal
 #: Prefix marking a records-table scalar-property column.
 _PROP_PREFIX = "prop__"
 
+#: The output-name suffix of an any-kind reference's kind half: the state
+#: render's `<p>_kind` for `ref_kind__<p>` and the event log's `<p>_kind`
+#: `changes` key (doc § Source: presenting the contract-added columns).
+KIND_OUTPUT_SUFFIX = "_kind"
+
 
 def _scalar_properties(sidecar: "Sidecar", records_table: str) -> frozenset[str]:
     """The kind's full scalar (`prop__<p>`) property set, bare names.

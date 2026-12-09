@@ -1,342 +1,278 @@
-# ExportConfig — ride-sharing bundle, dimensional mode (star schema)
-# ============================================================
-# `fabulexa-forge export docs/examples/ride-sharing/bundle docs/examples/ride-sharing/dimensional.yaml <out> --fmt duckdb`
+# ExportConfig: ride-sharing, dimensional mode (the marketplace analytics star)
+# =============================================================================
+# uv run fabulexa-forge export docs/examples/ride-sharing/bundle docs/examples/ride-sharing/dimensional.yaml <out>.duckdb --fmt duckdb
 #
-# Started from `fabulexa-forge init docs/examples/ride-sharing/bundle`, then
-# curated against the atlas into the star a marketplace analytics team would run.
+# Written from `fabulexa-forge init --mode dimensional` on the 5f64ab82
+# ride-sharing emit, its ATLAS.md and the export-config skill. Every count below
+# was queried on that emit (row_census, or run.duckdb opened read-only).
 #
-# The bundle speaks the simulator's ontology: `actor`, `entity`, `resource`,
-# `journey_instance`, `tick_decision`. The atlas says what each one is here —
-# actor IS the trip, entity is the rider and zone catalogues, resource is the
-# driver fleet. Every output name below is the domain's, and every count in this
-# log was measured against THIS emit.
+# The world (ATLAS.md): one week in one region. Riders request trips through
+# the day; a fleet of six drivers picks them up. Each trip runs the `trip`
+# lifecycle: requested, matching, en_route, on_trip, then completed or
+# cancelled. Every driver shares one dispatch queue, so when all six are busy a
+# trip waits in `matching`. The atlas's headline is that wait: rider match-wait
+# emerging from a peaking demand stream contending for a fixed fleet.
 #
-# Curation decisions (the author judgment init can't make):
+# Census
+# ------
+#   trip    1,407 records (completed 1,199, cancelled 208; none open at the
+#           horizon). Its rider, pickup zone and driver are not columns:
+#           trip.roles__bound holds them, 4,221 rows, one per role per trip.
+#   rider   12 (gold, silver, bronze: 4 each)
+#   zone    5 (commercial 1, residential 2, campus 1, transit 1)
+#   driver  6, unit capacity, all in region metro, all served by one queue
+#   engine__queue    1 row: serves driver, fifo, on_full queue, region metro
+#   engine__queue.waiters   840 waits, one per trip that queued (840 distinct
+#           trips; none open). 567 trips found a free driver at once and never
+#           queued.
+#   driver.capacity__holders  1,407 holds, one per trip, from en_route to the
+#           trip's end; none open.
+#   driver.capacity__allocated  1,140 history rows over 6 drivers (190x per
+#           record): each driver's busy (1) / free (0) timeline.
+#   engine__decision  2,814 (rider_assigned and pickup_assigned, one each per
+#           trip; context {} on every row) with 2,814 bindings.
+#   engine__pairing 0, trip.roles__output 0.
 #
-#   FACT     actor -> fact_trip. The actor kind IS the trip (atlas: "a single ride
-#            request and its lifecycle — the transactional fact"), so it is not a
-#            dimension. Measured 1,496 trips: 1,253 completed, 241 cancelled, and
-#            2 still in flight at tape's end (1 en_route, 1 on_trip). The record is
-#            deliberately thin — its only tracked property is `status`, and
-#            `surge_tier` is slice_only, so it is not projectable in any mode.
-#   FACT     journey_instance -> fact_trip_state, NOT a dimension. Measured: 1,496
-#            journeys (exactly one per trip — 1,496 distinct `actor` values)
-#            against 6,695 `current_state` history rows, 4.5 versions per trip.
-#            Its only tracked property is a state-machine position, so its value
-#            IS the timeline — and this timeline is the whole point of the bundle:
-#            the atlas says match-wait "emerges from a peaking demand stream
-#            contending for a fixed fleet" and names the `matching` state as the
-#            wait itself. At history_interval grain that is one subtraction:
-#              select avg(epoch(exited_at - entered_at))
-#              from fact_trip_state where state = 'matching'
-#            Modeled as an SCD-2 dimension (as this config previously did) the
-#            same question needs a self-join across version rows. `record_roles`
-#            declares journey_instance a `dimension`; that describes the
-#            simulation's ontology, and this is the author call it cannot make.
-#            journey_instance contributes no dimension at all — its only non-state
-#            content is the trip link, which rides on the fact as `trip_id`.
-#   SPLIT    entity -> dim_rider + dim_zone. `sub_type_columns.entity` partitions
-#            cleanly: rider (presentation_id, name, loyalty), zone
-#            (presentation_id, name, zone_type). Measured 12 riders, 5 zones. The
-#            atlas models them as two distinct dimensions.
-#   DIM->T1  resource -> dim_driver, Type-1. init proposed SCD-2 because
-#            `allocated` (drivers currently busy) is history-tracked, but that is
-#            operational STATE, not a slowly-changing attribute — dropped. What
-#            remains is constant reference data (capacity, name, region).
-#            `queue` is slice_only. `resource_type` is dropped too: resource has
-#            exactly one sub-type, so the column is the constant 'driver' on all
-#            6 rows and carries no information.
-#   BRIDGE   fact_trip_driver / fact_trip_rider / fact_trip_pickup_zone.
-#            records__actor carries no reference columns at all, so the trip row
-#            has no outgoing FKs — the trip's driver, rider and pickup-zone links
-#            are materialized in the base layer as membership rows, not as actor
-#            properties. They are therefore modeled where the base layer actually
-#            carries them: three membership-grain bridges, each measured at 1,496
-#            rows (one per trip). Denormalizing them onto fact_trip would require
-#            an edge the base layer does not have.
-#   DROPPED  tick_decision and queue — simulation mechanism, not marketplace data.
-#            They are dropped two DIFFERENT ways, deliberately. `queue` is excluded
-#            as a kind (the `exclude` block below) — a guard that also takes
-#            membership__queue__waiters with it, which costs nothing: that table's
-#            owner is the queue mechanism and its member is the trip, so it reaches
-#            no dimension the star does not already reach. `tick_decision` is NOT
-#            excluded, only left undeclared, because excluding the kind would take
-#            membership__tick_decision__bindings with it — and that table is the
-#            ONLY place the base layer records "which rider, which pickup zone for
-#            this trip". So the bindings become bridges (above) while the decision
-#            record itself (decision_type, context) simply gets no table.
-#   DROPPED  journey_instance.output_roles — engine role bookkeeping, no domain
-#            meaning.
-#   KEYS     entity and resource elect `record_index` (the `keys:` block), so the
-#            three dims key on compact BIGINTs and every inbound FK (rider_id,
-#            zone_id, driver_id) renders the same surface. The registry's
-#            presentation keys are all bare prefixless counters (rider and zone
-#            union-unsafe with each other inside entity), a second integer
-#            spelling of the same identity — so the *_code / trip_number columns
-#            are dropped rather than elected. actor is NOT elected: the trip is a
-#            fact, not a dim, so nothing fk-renders its identity — its record_id
-#            is the one join surface reachable from every grain that carries the
-#            trip (history lookup, membership member__actor__id), and it stays
-#            the trip id everywhere, consistently.
-#   DOCS     every column carries an author `description:` override so the
-#            companion README reads in the marketplace's own voice — inherited
-#            descriptions speak the simulator's (ordinals, sim-time, changelogs)
-#            and are replaced wholesale. Table-level blurbs and declared-value
-#            glosses come from the bundle and have no override surface.
-#   HYGIENE  (realism QA) the raw `*_ns` sim-epoch twins are gone: every instant
-#            renders once, as a TIMESTAMP via the anchor, and the interval /
-#            bridge facts key on entered_at / held_from — measured zero journeys
-#            with two state changes, and zero trips with two driver holds, in the
-#            same microsecond, so the ns->µs truncation costs no key uniqueness.
+# Decision log
+# ------------
+# - keys: rider, zone and driver elect presentation_id, the 1-based number the
+#   world mints for each (Driver-1 is driver_id 1). Every fact reaches them
+#   through `fk`.
+# - dim_rider, dim_zone, dim_driver are Type 1. init proposed dim_driver Type 2
+#   because capacity__allocated is tracked; that column is the fleet's busy
+#   timeline (190 versions per driver), not an attribute, so it is
+#   fact_driver_busy. capacity__units (1 on every driver) ships as
+#   trip_capacity; capacity__retiring (false on every driver) and
+#   capacity__queue (the shared queue's reference) do not.
+# - fact_trip: one row per trip. trip_id is the engine's record_id, the id
+#   every trip fact carries (a fact's id is record_id-space; the election
+#   reaches only dims), and trip_number is the world's presentation_id beside
+#   it. rider_id, pickup_zone_id and driver_id are membership fks over
+#   trip.roles__bound, each narrowed by its role (`where: elem__role_name`):
+#   the trip record carries no link column. The role pickup_zone binds a zone,
+#   so its fk is pickup_zone_id. surge_tier is slice_only (refused here) and
+#   run__trip is 1 on every trip: neither ships.
+# - fact_trip_state: the trip's journey, one row per state interval over
+#   state__trip (6,260 rows). Not the status column: trip.status (5,420 rows)
+#   never records `matching`, so a status timeline silently drops every wait.
+#   state__trip records it 840 times.
+# - fact_match_wait: membership grain over engine__queue.waiters, one row per
+#   trip that waited (840). It holds the same 840 waits as fact_trip_state's
+#   `matching` rows, at the same instants (840 of 840 match on join and on
+#   leave). Both ship because they are two records of one wait: the queue's
+#   (who waited for a driver, in which order) and the trip's (where the wait
+#   sits in its journey). Keyed (trip_id, queued_at): the queue is the one
+#   owner and gets no dim; join_index is the queue's join order, for a FIFO
+#   check. Its constant mechanism fields (priority 0, requested_count 1, the
+#   on_acquired rule, enqueued_at, which equals the join) do not ship.
+# - fact_driver_assignment: membership grain over driver.capacity__holders,
+#   one row per hold (1,407), keyed on the contract's row key (driver,
+#   join_index). A hold opens when the trip enters en_route and closes when
+#   the trip ends (1,407 of 1,407 each).
+# - fact_driver_busy: history_interval over driver.capacity__allocated (1,140
+#   intervals). Supply against demand: the waits pile up where every driver
+#   reads busy.
+# - Not declared: engine__decision and its bindings. Their rider and pickup
+#   zone repeat trip.roles__bound and they lack the driver. engine__pairing
+#   and trip.roles__output are empty. No table reads them, so no `exclude` is
+#   needed.
+# - date_dimension: the emit's span, runtime.start_datetime 2026-01-05T00:00
+#   UTC to the horizon (slice_at 604,800,000,000,000 ns = 7 days),
+#   2026-01-12: 8 dates. Every instant carries a date key named for its stem.
 #
-# TIME: the sidecar carries a `runtime` anchor (2026-01-05T00:00:00 UTC), so no
-# `rebase:` block is needed; `derived: {timestamp: ...}` renders wallclock through
-# it. A records grain accepts three structural instant sources —
-# `created_sim_time`, `deactivated_at` and `last_mutation_sim_time` — so
-# fact_trip carries both the moment the trip was requested and the moment it
-# settled, and their difference is end-to-end trip duration.
+# What each table teaches
+# -----------------------
+#   fact_match_wait, fact_trip_state: how long riders wait for a driver, and
+#     when (840 of 1,407 trips waited, 0.03 to 74.8 minutes, mean 25.1)
+#   fact_driver_busy, fact_driver_assignment: the fleet's supply; read the
+#     waits against the hours when every driver is busy
+#   fact_trip, dim_rider, dim_zone, dim_driver: demand by rider, zone and day;
+#     completion against cancellation
 #
-# CALENDAR: dim_date spans January 2026 (2026-01-01 .. 2026-01-31); the tape is
-# the one week 2026-01-05 .. 2026-01-11 UTC, declared as its whole month so
-# the calendar has no mid-month edge. Every instant carries a date key beside
-# it, named for its stem (requested_at -> requested_date_key, held_from ->
-# held_from_date_key), NULL exactly where the instant is, so the week's demand
-# reads by day_name / is_weekend off the calendar. The dims carry no instants,
-# so none carries a key.
+# The wait query:
+#   select count(*) as waits,
+#          round(avg(epoch(matched_at - queued_at)) / 60, 1) as mean_wait_minutes
+#   from fact_match_wait;
+#   -- 840 waits, 25.1 minutes. The journey gives the same answer:
+#   -- from fact_trip_state where state = 'matching', over exited_at - entered_at.
 
 mode: dimensional
 
-date_dimension:
-  from: "2026-01-01"
-  to: "2026-01-31"
-
 keys:
-  entity: record_index
-  resource: record_index
+  rider: presentation_id
+  zone: presentation_id
+  driver: presentation_id
+
+date_dimension:
+  from: "2026-01-05"
+  to: "2026-01-12"
 
 dimensional:
-  exclude:
-    kinds: [queue]
-
   tables:
-    # --- dim: rider (entity sub-type) — Type-1 reference ---
+    # ---- dimensions -------------------------------------------------------
     - name: dim_rider
       role: dim
       scd: type1
-      description: "One row per rider. A lookup-join target carrying a name and loyalty tier, assigned to each trip at request time."
-      source:
-        grain: records
-        kind: entity
-        filter: {prop__entity_type: rider}
+      description: "One row per rider: the name and loyalty tier a trip's rider joins to."
+      source: {grain: records, kind: rider}
       key: [rider_id]
       columns:
-        - name: rider_id
-          from: record_index
-          description: "Unique numeric identifier for the rider, assigned in creation order."
-        - name: rider_name
-          from: prop__name
-          description: "Rider's display name."
-        - name: loyalty
-          from: prop__loyalty
-          description: "Rider's loyalty program tier: gold, silver, or bronze."
+        - {name: rider_id, from: presentation_id}
+        - {name: rider_name, from: prop__name}
+        - {name: loyalty, from: prop__loyalty}
 
-    # --- dim: pickup zone (entity sub-type) — Type-1 reference ---
     - name: dim_zone
       role: dim
       scd: type1
-      description: "One row per pickup zone. A lookup-join target carrying a name and zone type (commercial, transit, residential, campus) for each trip's origin."
-      source:
-        grain: records
-        kind: entity
-        filter: {prop__entity_type: zone}
+      description: "One row per pickup zone: its name and land use (commercial, transit, residential, campus)."
+      source: {grain: records, kind: zone}
       key: [zone_id]
       columns:
-        - name: zone_id
-          from: record_index
-          description: "Unique numeric identifier for the pickup zone, assigned in creation order."
-        - name: zone_name
-          from: prop__name
-          description: "Pickup zone's display name."
-        # commercial / transit / residential / campus
+        - {name: zone_id, from: presentation_id}
+        - {name: zone_name, from: prop__name}
         - {name: zone_type, from: prop__zone_type}
 
-    # --- dim: driver (the finite fleet) — Type-1; `allocated` is state, dropped ---
     - name: dim_driver
       role: dim
       scd: type1
-      description: "One row per driver in the finite metro fleet."
-      source:
-        grain: records
-        kind: resource
+      description: "One row per driver in the fleet."
+      source: {grain: records, kind: driver}
       key: [driver_id]
       columns:
-        - name: driver_id
-          from: record_index
-          description: "Unique numeric identifier for the driver, assigned in creation order."
-        - name: driver_name
-          from: prop__name
-          description: "Driver's display name."
-        - name: capacity
-          from: prop__capacity
-          description: "Concurrent trips this driver can carry."
-        - name: region
-          from: prop__region
-          description: "Driver's operating region."
+        - {name: driver_id, from: presentation_id}
+        - {name: driver_name, from: prop__name}
+        - {name: region, from: prop__region}
+        - name: trip_capacity
+          from: prop__capacity__units
+          description: "Trips the driver can carry at once."
 
-    # --- fact: trip — grain: one ride request ---
+    # ---- trips --------------------------------------------------------------
     - name: fact_trip
       role: fact
-      description: "One row per trip. The transactional fact whose history-tracked status becomes the CDC changelog."
-      source:
-        grain: records
-        kind: actor
-        filter: {prop__actor_type: trip}
+      description: "One row per trip request: who rode, from which zone, with which driver, and how it ended."
+      source: {grain: records, kind: trip}
       key: [trip_id]
       columns:
         - name: trip_id
           from: record_id
-          description: "Unique identifier for the trip."
-        # terminal outcome: completed / cancelled (or the in-flight state for the
-        # 2 trips still open at tape's end)
-        - name: outcome
+          description: "The trip's id; every trip fact carries it."
+        - name: trip_number
+          from: presentation_id
+          description: "The trip's number in request order, starting at 1."
+        - name: rider_id
+          fk: {to: dim_rider, via: membership, property: roles__bound, member_field: bound, where: {elem__role_name: rider}}
+          description: "The rider who requested the trip; joins dim_rider.rider_id."
+        - name: pickup_zone_id
+          fk: {to: dim_zone, via: membership, property: roles__bound, member_field: bound, where: {elem__role_name: pickup_zone}}
+          description: "The zone the trip was picked up in; joins dim_zone.zone_id."
+        - name: driver_id
+          fk: {to: dim_driver, via: membership, property: roles__bound, member_field: bound, where: {elem__role_name: driver}}
+          description: "The driver matched to the trip; joins dim_driver.driver_id."
+        - name: status
           from: prop__status
-          description: "How the trip ended: completed or cancelled (the 2 trips still underway at the end of the week show their in-flight stage instead)."
-        # the moment the request arrived, and the moment it settled — their
-        # difference is end-to-end trip duration
+          description: "How the trip ended: completed or cancelled (a rider no-show)."
         - name: requested_at
           derived: {timestamp: {source: created_sim_time}}
           description: "When the rider requested the trip."
         - name: requested_date_key
           date_ref: {source: created_sim_time}
-          description: "dim_date.date_key of the day the rider requested the trip."
-        - name: settled_at
-          derived: {timestamp: {source: last_mutation_sim_time}}
-          description: "When the trip last changed — for finished trips, the moment it completed or was cancelled."
-        - name: settled_date_key
-          date_ref: {source: last_mutation_sim_time}
-          description: "dim_date.date_key of the day the trip last changed — for finished trips, the day it completed or was cancelled."
+          description: "dim_date.date_key of the day the trip was requested."
+        - name: ended_at
+          derived: {timestamp: {source: deactivated_at}}
+          description: "When the trip completed or was cancelled; NULL on a trip still underway at the horizon."
+        - name: ended_date_key
+          date_ref: {source: deactivated_at}
+          description: "dim_date.date_key of the day the trip ended; NULL on a trip still underway at the horizon."
 
-    # --- fact: trip state (history_interval grain) — one row per state occupancy.
-    #     THE match-wait fact: time in `matching` is the emergent wait the whole
-    #     bundle exists to produce. ---
     - name: fact_trip_state
       role: fact
-      description: "One row per trip lifecycle stage occupancy: requested, matching, en_route, on_trip, and the completed or cancelled outcome."
-      source:
-        grain: history_interval
-        kind: journey_instance
-        property: current_state
+      description: "The trip journey: one row per lifecycle state a trip occupied. The rows where state = 'matching' are the waits for a driver."
+      source: {grain: history_interval, kind: trip, property: state__trip}
       key: [trip_id, entered_at]
       columns:
-        # zero-hop self-lookup: `actor` is a type-1 property of the journey itself,
-        # and it is the trip's record_id — so this joins fact_trip.trip_id
         - name: trip_id
-          lookup: {property: actor}
-          description: "The trip this row belongs to; joins fact_trip.trip_id."
+          correlation: record_id
+          description: "The trip; joins fact_trip.trip_id."
         - name: state
           from: value
-          description: "Trip lifecycle stage: requested, matching, en_route, on_trip, completed, or cancelled."
+          description: "The trip's state: requested, matching, en_route, on_trip, completed or cancelled."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
-          description: "When the trip entered this stage."
+          description: "When the trip entered the state."
         - name: entered_date_key
           date_ref: {source: sim_time}
-          description: "dim_date.date_key of the day the trip entered this stage."
-        # lead_sim_time = LEAD(sim_time): NULL on the trip's last (open) state
+          description: "dim_date.date_key of the day the trip entered the state."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the trip left this stage; NULL on the stage the trip was still in at the end of the week."
-        - name: exited_date_key
-          date_ref: {source: lead_sim_time}
-          description: "dim_date.date_key of the day the trip left this stage; NULL on the stage the trip was still in at the end of the week."
+          description: "When the trip left the state; NULL on its final state (completed or cancelled)."
 
-    # --- bridge fact: trip <-> driver — grain: one driver hold (1,496 rows) ---
-    #     membership__resource__holders: owner = resource (the driver), member =
-    #     actor (the trip). The hold runs from match through drop-off, so its
-    #     duration is driver utilisation.
-    - name: fact_trip_driver
+    # ---- the wait -----------------------------------------------------------
+    - name: fact_match_wait
       role: fact
-      description: "One row per driver hold on a trip, from match through drop-off or cancellation."
-      source:
-        grain: membership
-        kind: resource
-        property: holders
-      key: [trip_id, held_from]
+      description: "One row per trip that waited in the dispatch queue because every driver was busy: from joining the queue to being matched."
+      source: {grain: membership, kind: engine__queue, property: waiters}
+      key: [trip_id, queued_at]
       columns:
         - name: trip_id
-          from: member__actor__id
-          description: "The trip this row belongs to; joins fact_trip.trip_id."
-        # resolved from the binding's OWNER record, which IS the resource
+          correlation: member__subject__id
+          description: "The trip that waited; joins fact_trip.trip_id."
+        - name: join_index
+          from: join_index
+          description: "The order in which the trip joined the queue, from 0. Compare it with the order of matched_at for a FIFO check."
+        - name: queued_at
+          derived: {timestamp: {source: joined_sim_time}}
+          description: "When the trip joined the queue: it entered matching and found no free driver."
+        - name: queued_date_key
+          date_ref: {source: joined_sim_time}
+          description: "dim_date.date_key of the day the trip joined the queue."
+        - name: matched_at
+          derived: {timestamp: {source: left_sim_time}}
+          description: "When a driver freed up and the trip left the queue; NULL on a wait still open at the horizon."
+
+    # ---- the fleet ----------------------------------------------------------
+    - name: fact_driver_assignment
+      role: fact
+      description: "One row per trip a driver carried: from the match, when the driver sets off to the rider, to drop-off or cancellation."
+      source: {grain: membership, kind: driver, property: capacity__holders}
+      key: [driver_id, join_index]
+      columns:
         - name: driver_id
           fk: {to: dim_driver, via: reference}
-          description: "The driver assigned to this trip; joins dim_driver.driver_id."
-        - name: slots_held
-          from: elem__slots_held
-          description: "How much of the driver's capacity this trip occupies."
-        - name: held_from
+          description: "The driver; joins dim_driver.driver_id."
+        - name: join_index
+          from: join_index
+          description: "The assignment's order among this driver's assignments, from 0."
+        - name: trip_id
+          correlation: member__subject__id
+          description: "The trip carried; joins fact_trip.trip_id."
+        - name: assigned_at
           derived: {timestamp: {source: joined_sim_time}}
-          description: "When the driver was assigned to the trip."
-        - name: held_from_date_key
+          description: "When the driver was matched to the trip."
+        - name: assigned_date_key
           date_ref: {source: joined_sim_time}
-          description: "dim_date.date_key of the day the driver was assigned to the trip."
+          description: "dim_date.date_key of the day the driver was matched to the trip."
         - name: released_at
           derived: {timestamp: {source: left_sim_time}}
-          description: "When the driver was released at drop-off or cancellation; NULL if the trip was still underway at the end of the week."
-        - name: released_date_key
-          date_ref: {source: left_sim_time}
-          description: "dim_date.date_key of the day the driver was released at drop-off or cancellation; NULL if the trip was still underway at the end of the week."
+          description: "When the trip ended and freed the driver; NULL on an assignment still open at the horizon."
 
-    # --- bridge fact: trip <-> rider — grain: one rider binding (1,496 rows) ---
-    #     membership__tick_decision__bindings narrowed to the rider role. `trip_id`
-    #     follows the real reference chain tick_decision -> journey_instance ->
-    #     actor; both hops are temporal_class: constant, so the lookup is exact.
-    - name: fact_trip_rider
+    - name: fact_driver_busy
       role: fact
-      description: "One row per trip, binding the rider assigned to it at request time."
-      source:
-        grain: membership
-        kind: tick_decision
-        property: bindings
-        where: {elem__role_name: rider}
-      key: [trip_id]
+      description: "The fleet's busy timeline: one row per interval over which a driver was busy (1) or free (0)."
+      source: {grain: history_interval, kind: driver, property: capacity__allocated}
+      key: [driver_id, entered_at]
       columns:
-        - name: trip_id
-          lookup: {to: journey_instance, property: actor}
-          description: "The trip this row belongs to; joins fact_trip.trip_id."
-        - name: rider_id
-          fk: {to: dim_rider, via: membership, member_field: entity}
-          description: "The rider who took this trip; joins dim_rider.rider_id."
-        - name: assigned_at
-          derived: {timestamp: {source: joined_sim_time}}
-          description: "When the rider was assigned to the trip at request time."
-        - name: assigned_date_key
-          date_ref: {source: joined_sim_time}
-          description: "dim_date.date_key of the day the rider was assigned to the trip at request time."
-
-    # --- bridge fact: trip <-> pickup zone — grain: one zone binding (1,496 rows) ---
-    #     Same membership table, the other role. Kept as its own table rather than
-    #     one polymorphic bridge because dim_rider and dim_zone are two sub-type
-    #     splits of the SAME kind, so a single shared fk column could not tell them
-    #     apart — narrowing by role is exactly what `where` is for.
-    - name: fact_trip_pickup_zone
-      role: fact
-      description: "One row per trip, binding the pickup zone recorded for it at request time."
-      source:
-        grain: membership
-        kind: tick_decision
-        property: bindings
-        where: {elem__role_name: pickup_zone}
-      key: [trip_id]
-      columns:
-        - name: trip_id
-          lookup: {to: journey_instance, property: actor}
-          description: "The trip this row belongs to; joins fact_trip.trip_id."
-        - name: zone_id
-          fk: {to: dim_zone, via: membership, member_field: entity}
-          description: "The trip's pickup zone; joins dim_zone.zone_id."
-        - name: assigned_at
-          derived: {timestamp: {source: joined_sim_time}}
-          description: "When the pickup zone was recorded for the trip at request time."
-        - name: assigned_date_key
-          date_ref: {source: joined_sim_time}
-          description: "dim_date.date_key of the day the pickup zone was recorded for the trip at request time."
+        - name: driver_id
+          fk: {to: dim_driver, via: reference}
+          description: "The driver; joins dim_driver.driver_id."
+        - name: busy
+          from: value
+          description: "Trips the driver held over the interval: '1' busy, '0' free. Exported as VARCHAR (the history value verbatim)."
+        - name: entered_at
+          derived: {timestamp: {source: sim_time}}
+          description: "When the interval began."
+        - name: entered_date_key
+          date_ref: {source: sim_time}
+          description: "dim_date.date_key of the day the interval began."
+        - name: exited_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the driver next changed between busy and free; NULL on the interval still open at the horizon."

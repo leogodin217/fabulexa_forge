@@ -2,30 +2,41 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from functools import partialmethod
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
-from _support.notices import discard_notice_sink
-from _support.sidecar_builder import write_emit
+from _support.notices import RecordingNoticeSink, discard_notice_sink
+from _support.query_peak import measure_query_peak
+from _support.spanning import CONFLICTING_K01_ROW, write_spanning
+from derivations._fold_emits import write_wide_fold_emit
+from recipes._recipe_fixture import DAY, build_recipe_emit
 
 from fabulexa_forge.anchor import resolve_effective_anchor
+from fabulexa_forge.config.loader import load_export_config
+from fabulexa_forge.config.models import ExportConfig
+from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.derivations.truncated_tape import (
     build_truncated_history_sql,
     build_truncated_membership_sql,
     build_truncated_records_sql,
 )
 from fabulexa_forge.errors import ExportError
+from fabulexa_forge.exporters.base_relations import apply_base_relations
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.source.elected_keys import ELECTED_KEY_DUPLICATE_CODE
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.shaped import ShapedTable, open_shaped_playback
-from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.emit import Emit, open_emit
 
 from ._shaped_fixtures import (
     FORK_PATH,
+    HOLDERS,
     build_fk_hop_test_emit,
     build_state_test_emit,
     fk_hop_shape_config,
@@ -33,14 +44,16 @@ from ._shaped_fixtures import (
     state_junction_shape_config,
     state_source_events_shape_config,
     state_source_shape_config,
-    state_test_table_specs,
+    write_state_test_emit,
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Callable
 
-    from fabulexa_forge.config.models import ExportConfig
-    from fabulexa_forge.reader.emit import Emit
+    import pyarrow as pa
+
+    from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.notices import NoticeSink
 
 
 def _tables_by_name(tables: tuple[ShapedTable, ...]) -> dict[str, ShapedTable]:
@@ -51,21 +64,29 @@ def _open_dimensional(emit: "Emit", config: "ExportConfig"):
     return open_shaped_playback(emit, config, None, discard_notice_sink, supplements=())
 
 
-def _open_source(emit: "Emit", config: "ExportConfig"):
+def _emit_anchor(emit: "Emit") -> "EffectiveAnchor":
+    """The emit's own `runtime` anchor."""
     anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+    assert anchor is not None
+    return anchor
+
+
+def _open_source(
+    emit: "Emit",
+    config: "ExportConfig",
+    notice_sink: "NoticeSink" = discard_notice_sink,
+):
     return open_shaped_playback(
-        emit, config, anchor, discard_notice_sink, supplements=()
+        emit, config, _emit_anchor(emit), notice_sink, supplements=()
     )
 
 
 def _direct_source_full_specs(emit: "Emit", config: "ExportConfig"):
     """Compile the same full export directly through the source engine's own
     plan-then-compile split (the reference)."""
-    anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-    assert anchor is not None
     election = resolve_election(emit.sidecar, config.keys)
     plan = build_source_plan(
-        emit, config, anchor, election, notices=discard_notice_sink
+        emit, config, _emit_anchor(emit), election, notices=discard_notice_sink
     )
     return build_source_query_specs(plan)
 
@@ -74,10 +95,10 @@ def _materialize_truncated_emit(
     tmp_path: "Path", source_emit_dir: "Path", at_sim_time: int
 ) -> "Path":
     """Write build_state_test_emit's truncated-at-T relations out physically
-    into a second emit directory — the interior-T oracle. Column shape is
-    identical to the physical emit (no slice_only columns exist in this
-    fixture, so build_truncated_sidecar would drop nothing); only row counts
-    differ.
+    into a second emit directory — the interior-T oracle. Row counts differ
+    from the physical emit, and the one slice_only column
+    (`prop__capacity__retiring`) is absent, as build_truncated_sidecar drops
+    it.
 
     Args:
         tmp_path: Directory to build the materialized emit under.
@@ -108,26 +129,11 @@ def _materialize_truncated_emit(
 
     dest = tmp_path / "materialized"
     dest.mkdir()
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    row_counts: dict[str, int] = {}
-    for name, arrow_table in materialized.items():
-        conn.register("_arrow_src", arrow_table)
-        conn.execute(f'CREATE TABLE "{name}" AS SELECT * FROM _arrow_src')
-        conn.unregister("_arrow_src")
-        row_counts[name] = arrow_table.num_rows
-    conn.close()
-
-    write_emit(
+    write_state_test_emit(
         dest,
-        tables=state_test_table_specs(row_counts),
-        branches=[{"fork_path": FORK_PATH, "parent": None, "slice_at": at_sim_time}],
-        extra={
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
-            "record_roles": {"gadget": "dimension", "shipment": "fact"},
-        },
+        {name: arrow_table.to_pylist() for name, arrow_table in materialized.items()},
+        slice_at=at_sim_time,
+        truncated=True,
     )
     return dest
 
@@ -199,6 +205,11 @@ def test_bridging_theorem_source(tmp_path: "Path") -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C12"}),
+    reason="the truncated-tape oracle: the materialized emit drops the slice_only "
+    "column prop__capacity__retiring, as build_truncated_sidecar does",
+)
 def test_interior_t_matches_materialized_truncated_emit_dimensional(
     tmp_path: "Path",
 ) -> None:
@@ -231,6 +242,11 @@ def test_interior_t_matches_materialized_truncated_emit_dimensional(
         assert table.table.to_pydict() == oracle_by_name[name]
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C12"}),
+    reason="the truncated-tape oracle: the materialized emit drops the slice_only "
+    "column prop__capacity__retiring, as build_truncated_sidecar does",
+)
 def test_interior_t_matches_materialized_truncated_emit_source(
     tmp_path: "Path",
 ) -> None:
@@ -267,7 +283,7 @@ def test_state_event_log_is_the_full_exports_exact_leading_prefix_id_included(
     tmp_path: "Path",
 ) -> None:
     """A shape whose `events` block mixes a records source (widget) and a
-    membership source (widget.parts): the horizon relation at an interior T
+    membership source (widget.capacity__holders): the horizon relation at an interior T
     is exactly the full export's leading prefix — same row count as the
     full export's rows through T, every surviving row identical to its
     full-export counterpart on every column including `id` (row-for-row,
@@ -297,13 +313,15 @@ def test_state_event_log_is_the_full_exports_exact_leading_prefix_id_included(
     # Fixture guard: membership events genuinely straddle T — else the
     # membership half of the claim is untested.
     assert any(
-        r["item_type"] == "widget.parts" and r["event"] == "create" for r in stated_rows
+        r["item_type"] == f"widget.{HOLDERS}" and r["event"] == "create"
+        for r in stated_rows
     )
     assert any(
-        r["item_type"] == "widget.parts" and r["event"] == "destroy" for r in full_rows
+        r["item_type"] == f"widget.{HOLDERS}" and r["event"] == "destroy"
+        for r in full_rows
     )
     assert not any(
-        r["item_type"] == "widget.parts" and r["event"] == "destroy"
+        r["item_type"] == f"widget.{HOLDERS}" and r["event"] == "destroy"
         for r in stated_rows
     )
     assert 0 < len(stated_rows) < len(full_rows)
@@ -311,6 +329,214 @@ def test_state_event_log_is_the_full_exports_exact_leading_prefix_id_included(
     # The exact-leading-prefix claim: row-for-row, id included.
     assert stated_rows == full_rows[: len(stated_rows)]
     assert [r["id"] for r in stated_rows] == list(range(1, len(stated_rows) + 1))
+
+
+# ---------------------------------------------------------------------------
+# Claim 18: state(T) over a source shape equals the plain compile over the
+# truncated tape. Claim 19: its notices are window(..., T + 1)'s.
+# ---------------------------------------------------------------------------
+
+#: The spanning source shape `tests/exporters/source/test_spanning_export.py`
+#: exports: every table and an event log over every kind.
+_SPANNING_SHAPE: dict[str, object] = {
+    "mode": "source",
+    "source": {
+        "tables": [
+            {"name": "customers", "kind": "customer"},
+            {"name": "couriers", "kind": "courier"},
+            {"name": "depots", "kind": "depot"},
+            {"name": "orders", "kind": "order"},
+            {"name": "parcels", "kind": "parcel"},
+            {
+                "name": "holders",
+                "membership": {"kind": "courier", "property": "capacity__holders"},
+            },
+        ],
+        "events": {
+            "name": "log",
+            "sources": [
+                {"kind": "customer"},
+                {"kind": "courier"},
+                {"kind": "depot"},
+                {"kind": "order"},
+                {"kind": "parcel"},
+                {"membership": {"kind": "courier", "property": "capacity__holders"}},
+            ],
+        },
+    },
+}
+_CUSTOMER_INDEX = {"customer": "record_index"}
+_BED_WORLD_RECIPE = (
+    Path(__file__).parent.parent.parent
+    / "examples"
+    / "recipes"
+    / "source"
+    / "source-event-log"
+    / "config.yaml"
+)
+#: The bed world's trunk `slice_at` (`recipes/_recipe_fixture.py`).
+_BED_WORLD_SLICE_AT = 3 * DAY
+_CLAIM_19_TS = (0, 5, 30, 50, 99, 100, 150)
+
+
+def _spanning_shape(keys: dict[str, str] | None) -> ExportConfig:
+    """The spanning source shape, `keys` elected."""
+    return ExportConfig.model_validate({**_SPANNING_SHAPE, "keys": keys})
+
+
+def _write_conformant_spanning(dest: Path) -> None:
+    write_spanning(dest, None)
+
+
+def _write_conflicting_spanning(dest: Path) -> None:
+    write_spanning(dest, CONFLICTING_K01_ROW)
+
+
+def _reference_state(
+    emit: "Emit", config: "ExportConfig", at_sim_time: int
+) -> list[tuple[str, "pa.Table"]]:
+    """The previous `state(T)` path over a source shape: the tape at T, the
+    plan over its sidecar view, the full-export compile, each spec's SQL
+    rewritten onto the tape's relations (`apply_base_relations`)."""
+    tape = open_truncated_tape(
+        emit.sidecar, require_single_branch(emit.sidecar), at_sim_time
+    )
+    plan = build_source_plan(
+        emit.with_sidecar(tape.sidecar),
+        config,
+        _emit_anchor(emit),
+        resolve_election(emit.sidecar, config.keys),
+        discard_notice_sink,
+    )
+    return [
+        (
+            spec.table_name,
+            emit.query_arrow(apply_base_relations(spec.sql, tape.base_relations), ()),
+        )
+        for spec in build_source_query_specs(plan)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("write", "config", "at_sim_times", "empty_at"),
+    [
+        pytest.param(
+            _write_conformant_spanning,
+            _spanning_shape(None),
+            (0, 5, 20, 30, 50, 60, 99, 100, 150),
+            (),
+            id="spanning-conformant",
+        ),
+        pytest.param(
+            _write_conflicting_spanning,
+            _spanning_shape(_CUSTOMER_INDEX),
+            (0, 20, 50, 100),
+            (),
+            id="spanning-conflicting-copy",
+            marks=pytest.mark.nonconformant_emit(
+                checks=frozenset({"C2", "C17"}),
+                reason="the conflicting-copy spanning emit: a repeated customer "
+                "record_id",
+            ),
+        ),
+        pytest.param(
+            build_recipe_emit,
+            load_export_config(_BED_WORLD_RECIPE),
+            (0, 49, 50, _BED_WORLD_SLICE_AT),
+            (0, 49, 50),
+            id="bed-world-source-event-log",
+        ),
+        pytest.param(
+            build_state_test_emit,
+            state_source_shape_config(),
+            (0, 5, 12, 15, 100),
+            (),
+            id="state-test-tables",
+        ),
+        pytest.param(
+            build_state_test_emit,
+            state_source_events_shape_config(),
+            (0, 5, 12, 15, 100),
+            (),
+            id="state-test-events",
+        ),
+    ],
+)
+def test_source_state_equals_the_plain_compile_over_the_tape(
+    tmp_path: "Path",
+    write: "Callable[[Path], object]",
+    config: "ExportConfig",
+    at_sim_times: tuple[int, ...],
+    empty_at: tuple[int, ...],
+) -> None:
+    """`state(T)` over a source shape equals the previous path (the plain
+    full-export compile over the tape at T) table for table, row for row,
+    schema included, at every listed T (claim 18). `empty_at` names the Ts
+    before the emit's first event (the bed world's admissions are created at
+    1 day), where every table is empty."""
+    write(tmp_path)
+    with open_emit(tmp_path) as emit:
+        head = _open_source(emit, config)
+        for at_sim_time in at_sim_times:
+            stated = head.state(at_sim_time)
+            reference = _reference_state(emit, config, at_sim_time)
+            assert [t.name for t in stated] == [name for name, _ in reference]
+            for table, (_, expected) in zip(stated, reference, strict=True):
+                assert table.table.schema == expected.schema, (at_sim_time, table.name)
+                assert table.table.to_pylist() == expected.to_pylist(), (
+                    at_sim_time,
+                    table.name,
+                )
+            assert all(t.table.num_rows == 0 for t in stated) == (
+                at_sim_time in empty_at
+            ), at_sim_time
+
+
+def _code_and_message(sink: RecordingNoticeSink, start: int) -> list[tuple[str, str]]:
+    """Each notice the sink received from `start` on, as (code, message)."""
+    return [(notice.code, notice.message) for notice in sink.notices[start:]]
+
+
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C2", "C17"}),
+    reason="the conflicting-copy spanning emit: a repeated customer record_id",
+)
+def test_source_state_notices_equal_the_window_ending_at_t_plus_1(
+    tmp_path: "Path",
+) -> None:
+    """On the conflicting-copy spanning emit with `keys: {customer:
+    record_index}`, each `state(T)` ask delivers exactly one
+    `elected-key-duplicate`, and its notice list (code and message, in order)
+    equals `window(max(0, T - 20), T + 1)`'s (claim 19). Mutant (killed): the
+    horizon compile without its `check_source_elected_keys` call."""
+    write_spanning(tmp_path, CONFLICTING_K01_ROW)
+    sink = RecordingNoticeSink()
+    with open_emit(tmp_path) as emit:
+        head = _open_source(emit, _spanning_shape(_CUSTOMER_INDEX), sink)
+        for at_sim_time in _CLAIM_19_TS:
+            mark = len(sink.notices)
+            head.state(at_sim_time)
+            stated = _code_and_message(sink, mark)
+            mark = len(sink.notices)
+            head.window(max(0, at_sim_time - 20), at_sim_time + 1)
+            windowed = _code_and_message(sink, mark)
+            codes = [code for code, _ in stated]
+            assert codes.count(ELECTED_KEY_DUPLICATE_CODE) == 1, at_sim_time
+            assert stated == windowed, at_sim_time
+
+
+def test_source_state_on_the_conformant_emit_gives_no_elected_key_notice(
+    tmp_path: "Path",
+) -> None:
+    """The conformant spanning emit under the same election: no `state(T)`
+    ask delivers an `elected-key-duplicate` (claim 19)."""
+    write_spanning(tmp_path, None)
+    sink = RecordingNoticeSink()
+    with open_emit(tmp_path) as emit:
+        head = _open_source(emit, _spanning_shape(_CUSTOMER_INDEX), sink)
+        for at_sim_time in _CLAIM_19_TS:
+            head.state(at_sim_time)
+    assert all(n.code != ELECTED_KEY_DUPLICATE_CODE for n in sink.notices)
 
 
 # ---------------------------------------------------------------------------
@@ -429,12 +655,12 @@ def test_fk_hop_outside_declared_sources_resolves_truncated(tmp_path: "Path") ->
     emit_dir = build_fk_hop_test_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, fk_hop_shape_config())
-        # Physically ref_index__target_id=2 (target "t2", created_sim_time=50).
+        # Physically ref_index__target_id=1 (target "t2", created_sim_time=50).
         before = _tables_by_name(head.state(0))["fact_referrer"]
         after = _tables_by_name(head.state(100))["fact_referrer"]
     # t2 does not exist yet at T=0 in the truncated world — no physical leak.
     assert before.table.column("target_index").to_pylist() == [None]
-    assert after.table.column("target_index").to_pylist() == [2]
+    assert after.table.column("target_index").to_pylist() == [1]
 
 
 # ---------------------------------------------------------------------------
@@ -459,23 +685,56 @@ def test_tables_in_tables_order(tmp_path: "Path") -> None:
     assert decl_names == state_names
 
 
-def test_declared_but_empty_at_t_0(tmp_path: "Path") -> None:
-    emit_dir = build_state_test_emit(tmp_path)
-    with open_emit(emit_dir) as emit:
-        head = _open_dimensional(emit, state_dimensional_shape_config())
-        by_name = _tables_by_name(head.state(0))
-    assert set(by_name) == {
-        "dim_gadget",
-        "fact_shipment",
-        "fact_widget_current",
-        "fact_widget_status",
-        "fact_widget_interval",
-        "dim_widget_status",
+#: A dimensional shape over the bed world: `dim_bed` reads `bed`, whose
+#: records are both created at 50, so it is declared but empty at T=49.
+_BED_DIM_SHAPE = ExportConfig.model_validate(
+    {
+        "mode": "dimensional",
+        "dimensional": {
+            "tables": [
+                {
+                    "name": "dim_bed",
+                    "role": "dim",
+                    "scd": "type1",
+                    "source": {"grain": "records", "kind": "bed"},
+                    "key": ["id"],
+                    "columns": [
+                        {"name": "id", "from": "record_id"},
+                        {"name": "ward", "from": "prop__ward"},
+                    ],
+                }
+            ]
+        },
     }
-    # widget's first event fires at sim_time 0 — history_point/history_interval
-    # are non-empty at T=0, but a farther-future emit would still declare
-    # them; tables() independent of data is exercised by test_tables_in_tables_order.
-    assert by_name["fact_widget_status"].table.num_rows == 1
+)
+
+
+def test_declared_but_empty_at_t_49(tmp_path: "Path") -> None:
+    """At T=49, before either bed exists, `state(T)` still answers the
+    declared `dim_bed` as a typed zero-row table with the full export's
+    columns. The state-test emit's dimensional shape has no table empty at
+    any T >= 0 (its kinds are all created at 0), so this reads the bed
+    world. Mutant (killed): `state` dropping zero-row tables."""
+    build_recipe_emit(tmp_path)
+    with open_emit(tmp_path) as emit:
+        head = _open_dimensional(emit, _BED_DIM_SHAPE)
+        (stated,) = head.state(49)
+        assert _BED_DIM_SHAPE.dimensional is not None
+        (full_spec,) = build_query_specs(
+            emit,
+            _BED_DIM_SHAPE.dimensional,
+            None,
+            None,
+            discard_notice_sink,
+            base_relations=None,
+            tables=None,
+        )
+        full = emit.query_arrow(full_spec.sql, ())
+    assert stated.name == "dim_bed"
+    assert stated.delivery == "snapshot"
+    assert stated.table.num_rows == 0
+    assert full.num_rows > 0
+    assert stated.table.schema == full.schema
 
 
 # ---------------------------------------------------------------------------
@@ -500,23 +759,159 @@ def test_truncated_emit_view_never_closes_the_callers_connection(
 # ---------------------------------------------------------------------------
 
 
+#: The spanning shape with `customer` elected by `record_index`, plus a table
+#: whose `where` value `wholesale` lies outside the declared domain: a plan
+#: notice on every plan build, beside the conflicting copy's
+#: `elected-key-duplicate` on every ask.
+_NOTICING_SHAPE = ExportConfig.model_validate(
+    {
+        **_SPANNING_SHAPE,
+        "source": {
+            **_SPANNING_SHAPE["source"],  # type: ignore[dict-item]
+            "tables": [
+                *_SPANNING_SHAPE["source"]["tables"],  # type: ignore[index]
+                {
+                    "name": "segment_customers",
+                    "kind": "customer",
+                    "where": {"prop__segment": ["retail", "wholesale"]},
+                },
+            ],
+        },
+        "keys": _CUSTOMER_INDEX,
+    }
+)
+
+
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C2", "C17"}),
+    reason="the conflicting-copy spanning emit: a repeated customer record_id",
+)
 def test_state_re_emits_compile_notices_to_the_bound_sink(tmp_path: "Path") -> None:
-    emit_dir = build_state_test_emit(tmp_path)
-    received: list[object] = []
+    """Every ask re-emits its compile notices (the incremental drip rule):
+    over the conflicting-copy spanning emit under `_NOTICING_SHAPE`, whose
+    plan notices (the out-of-domain `where`) and elected-key check
+    (`elected-key-duplicate`) both fire on every ask, the second ask delivers
+    the first ask's notices again — non-empty, a plan notice among them.
+    (The state-test emit's `slice-only-column-omitted` is an open-time
+    notice only: the tape's sidecar view drops the slice_only column, so no
+    state ask's plan sees it.) Mutant (killed): `state` delivering its plan
+    notices on the first ask only, the elected-key check still per ask."""
+    write_spanning(tmp_path, CONFLICTING_K01_ROW)
+    sink = RecordingNoticeSink()
+    with open_emit(tmp_path) as emit:
+        head = _open_source(emit, _NOTICING_SHAPE, sink)
+        before = len(sink.notices)
+        head.state(50)
+        after_first = len(sink.notices)
+        head.state(100)
+        after_second = len(sink.notices)
+    received = sink.notices
+    first, second = received[before:after_first], received[after_first:after_second]
+    assert first
+    assert first == second
+    assert any(n.code != ELECTED_KEY_DUPLICATE_CODE for n in second)
+
+
+# ---------------------------------------------------------------------------
+# Memory: the SQL state(T) runs for a source shape's log stays near the
+# one-shot log's peak.
+# ---------------------------------------------------------------------------
+
+#: The memory fixture: one wide kind (`write_wide_fold_emit`), every property
+#: tracked and audited, so the log's records arm lags twelve after-images over
+#: every change; `state` is asked at the tape's last change instant.
+_WIDE_KIND = "host"
+_WIDE_LOG = "host_log"
+_WIDE_CONFIG = ExportConfig.model_validate(
+    {
+        "mode": "source",
+        "source": {"events": {"name": _WIDE_LOG, "sources": [{"kind": _WIDE_KIND}]}},
+    }
+)
+_WIDE_STATE_AT = 199
+_WIDE_ANCHOR = resolve_effective_anchor(None, None, datetime(2026, 1, 1), "UTC")
+#: The windowed log test's limit (`test_windowed_event_log.py`): between the
+#: measured before and after ratios (test docstring).
+_PEAK_RATIO_LIMIT = 7.5
+
+
+def _capturing_query_arrow(
+    self: "Emit",
+    captured: list[str],
+    original: "Callable[[Emit, str, tuple[object, ...]], pa.Table]",
+    sql: str,
+    parameters: tuple[object, ...],
+) -> "pa.Table":
+    """`Emit.query_arrow`, recording each SQL it runs in `captured`."""
+    captured.append(sql)
+    return original(self, sql, parameters)
+
+
+def _state_log_sql(emit_dir: "Path", monkeypatch: pytest.MonkeyPatch) -> str:
+    """The SQL a source head's `state(_WIDE_STATE_AT)` executes for the log,
+    captured from the head's `Emit.query_arrow`."""
+    captured: list[str] = []
     with open_emit(emit_dir) as emit:
         head = open_shaped_playback(
-            emit,
-            state_dimensional_shape_config(),
-            None,
-            received.append,
-            supplements=(),
+            emit, _WIDE_CONFIG, _WIDE_ANCHOR, discard_notice_sink, supplements=()
         )
-        before = len(received)
-        head.state(12)
-        after_first = len(received)
-        head.state(50)
-        after_second = len(received)
-    # Every ask re-emits: a second state() ask grows the sink again (the
-    # incremental drip rule), never merely reusing the first ask's notices.
-    assert after_first >= before
-    assert after_second >= after_first
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                Emit,
+                "query_arrow",
+                partialmethod(_capturing_query_arrow, captured, Emit.query_arrow),
+            )
+            (table,) = head.state(_WIDE_STATE_AT)
+    assert table.name == _WIDE_LOG
+    (sql,) = captured
+    return sql
+
+
+def _one_shot_log_sql(emit_dir: "Path") -> str:
+    """The wide log's one-shot (full-export) compiled spec."""
+    assert _WIDE_ANCHOR is not None
+    with open_emit(emit_dir) as emit:
+        plan = build_source_plan(
+            emit,
+            _WIDE_CONFIG,
+            _WIDE_ANCHOR,
+            resolve_election(emit.sidecar, None),
+            discard_notice_sink,
+        )
+    (log_spec,) = [spec for spec in build_source_query_specs(plan) if spec.event_log]
+    return log_spec.sql
+
+
+def test_state_log_peak_stays_near_its_one_shot(
+    tmp_path: "Path", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The SQL `state(199)` executes for a source shape's log peaks, on one
+    thread, at most `_PEAK_RATIO_LIMIT` times the one-shot log spec's.
+
+    40 records of one kind, 12 tracked properties, 20 changes each in
+    (0, 200), seed 7 (the windowed log test's emit). Measured before the
+    horizon compile (the plain full-export compile over the truncated tape,
+    every relation re-derived at each read site): 1,424,130,048 / 21,889,024
+    bytes = 65.06, where this test failed with `AssertionError: (1424130048,
+    21889024)`. On the horizon compile (the log under the materialized wrap):
+    115,408,896 / 21,889,024 = 5.27, the windowed log test's figure. Mutant
+    (killed): the horizon compile's log under the plain wrap.
+    """
+    emit_dir = tmp_path / "wide_emit"
+    emit_dir.mkdir()
+    write_wide_fold_emit(
+        emit_dir,
+        kind=_WIDE_KIND,
+        records=40,
+        tracked_count=12,
+        changes_per_property=20,
+        seed=7,
+    )
+    state, delivered = measure_query_peak(
+        emit_dir, _state_log_sql(emit_dir, monkeypatch), tmp_path / "s.json"
+    )
+    one_shot, _ = measure_query_peak(
+        emit_dir, _one_shot_log_sql(emit_dir), tmp_path / "o.json"
+    )
+    assert delivered
+    assert state / one_shot <= _PEAK_RATIO_LIMIT, (state, one_shot)

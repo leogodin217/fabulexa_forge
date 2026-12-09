@@ -1,234 +1,124 @@
-"""Dimensional key election: the destination dim's source population set.
+"""Dimensional key election and FK closure: an FK edge's surface and population.
 
-`DimSourcePopulations` / `resolve_dim_source_populations` / `resolve_fk_surface`
-are the doc's Dimensional-rendering rule (§ Rendering per mode) as pure
-functions, per `docs/sprints/key-election/contracts.md` § 3: an `fk` edge
-targets a declared dim *table*, and the identity relation it joins is
-restricted to that dim's source population set — the kind's whole population
-set, or the single sub-type its `source.filter`'s discriminator conjunct
-selects. One resolution, four consumers: FK inheritance resolution
-(`fk.py`), the dimensional edge gates and dim-key agreement check
-(`validation.py`), and the guard's dim-side leg (`engine.py`).
+`resolve_fk_surface` / `dim_identity_relation_at_end_sql` are the doc's
+Dimensional-rendering rule (§ Rendering per mode) as pure functions: an `fk` edge
+targets a declared dim *table*, and the identity relation it joins is its source kind's.
+A population is a kind, so the edge's surface is the kind's one elected surface unless
+the edge overrides it. One resolution, three consumers: FK rendering (`columns.py` /
+`fk.py`), the dimensional edge gates (`validation.py`), and the guard (`engine.py`).
+`fk_destination_population_sql` is the set an FK into a dim closes over: the
+distinct `record_id`s of the destination's own grain relation.
 
-Layer-direction invariant: imports `config.models` (`KeySurface`, `TableDecl`),
-the reader, `derivations.record_index` / `derivations.presentation_key`,
-`exporters.election`, and `errors`. Importable by `fk.py`, `validation.py`,
-and `engine.py` with no cycle.
+On a bundle `corrupt` marked, a predicate key the bundle table lacks makes the
+predicate match no row (`absent_columns`, `matching_no_row_sql`): validation,
+the population and the fk `where` share the reading.
+
+Layer-direction invariant: imports `config.models` (`KeySurface`,
+`TableDecl`), the reader (`reader.relations`), `derivations.record_index` /
+`derivations.presentation_key`, and `exporters.election`. Importable by
+`fk.py`, `validation.py`, and `engine.py` with no cycle.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
-    from fabulexa_forge.config.models import KeySurface, TableDecl
+    from fabulexa_forge.config.models import KeySurface, PredicateValue, TableDecl
     from fabulexa_forge.exporters.election import Election
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 from fabulexa_forge.derivations.presentation_key import (
     build_presentation_key_at_end_sql,
 )
 from fabulexa_forge.derivations.record_index import build_record_index_at_end_sql
-from fabulexa_forge.errors import ElectionInheritanceAmbiguous, ExportError
+from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
+from fabulexa_forge.reader.relations import (
+    build_history_relation_sql,
+    build_membership_relation_sql,
+    build_records_relation_sql,
+)
 
 
-@dataclass(frozen=True)
-class DimSourcePopulations:
-    """The destination dim's source population set, resolved from its
-    SourceDecl per doc § Rendering per mode (Dimensional).
+def absent_columns(
+    names: "Iterable[str]", columns: "Iterable[ColumnSpec]"
+) -> list[str]:
+    """The names, in order, that no column of a bundle table carries.
 
-    `populations` matches `Election.surface_for`'s sub_type argument shape:
-    `(None,)` for a flat kind's whole-table population; the selected
-    sub-type singleton when the dim's filter carries a discriminator
-    conjunct; the kind's full declared domain otherwise (declaration
-    order). `proper_subset` is True iff `populations` is a strict subset of
-    the kind's declared domain — the one fact that decides whether a
-    restriction spine is composed at all (relation restriction and guard
-    legs both key on it), computed once here so no consumer re-derives it.
+    Reads the sidecar's column list only, never the marker: a site calls it
+    first and reads `Sidecar.forge_corruption` only when the result is
+    non-empty.
+
+    Args:
+        names: Column names as a config site gives them.
+        columns: The bundle table's sidecar columns.
+
+    Returns:
+        Each name absent from `columns`, in `names` order.
     """
-
-    kind: str
-    populations: tuple[str | None, ...]
-    proper_subset: bool
+    present = {column.name for column in columns}
+    return [name for name in names if name not in present]
 
 
-def resolve_dim_source_populations(
+def _population_predicate(
     sidecar: "Sidecar",
-    source_kind: str,
-    source_filter: "Mapping[str, object] | None",
-) -> DimSourcePopulations:
-    """Resolve a dim's source population set from its kind + filter.
+    predicate: "Mapping[str, PredicateValue]",
+    columns: "Iterable[ColumnSpec]",
+) -> "tuple[dict[str, PredicateValue], bool]":
+    """A destination predicate as the population renders it.
 
-    Implements the doc's set rule verbatim: the filter grammar is an
-    equality conjunction over records columns, so at most one conjunct can
-    address the synthesized discriminator `prop__<source_kind>_type`; when
-    present, its value set — a scalar's singleton, or a list's elements in
-    config order — selects exactly those populations (further conjuncts
-    narrow rows within the set, never the set); absent, the set is the
-    kind's whole population set — the full declared domain for a sub-typed
-    kind, the `(None,)` whole-table population for a flat kind. A
-    `prop__<kind>_type` conjunct on a kind whose `subtype_values` is empty
-    is an ordinary column conjunct (no declared domain means no
-    populations to select among) and yields the flat-kind set.
-
-    Pure function of (sidecar, arguments); consulted by FK inheritance
-    resolution (`resolve_fk_surface`), the dimensional edge gates
-    (`check_edge_union_safety` callers), the FK identity-relation
-    restriction, the guard's dim-side leg, and the dim-key agreement check
-    — one resolution, five consumers, zero re-derivation.
+    A key the bundle table lacks reaches SQL unchanged on an unmarked bundle
+    (DuckDB refuses it, as before); on a marked bundle it is dropped and the
+    predicate matches no row. The marker is read only when a key is absent.
 
     Args:
         sidecar: The open emit's sidecar.
-        source_kind: The destination dim's `source.kind`.
-        source_filter: The dim's `source.filter` mapping, verbatim from the
-            TableDecl; None when the dim declares none.
+        predicate: The destination's `filter` or `where`.
+        columns: The bundle table's sidecar columns.
 
     Returns:
-        The resolved population set, populations in selection order.
-
-    Raises:
-        ExportError: An element of the discriminator conjunct's value set
-            is not a string in the kind's declared domain — evaluated per
-            element, naming the offending element. The dim's scope selects
-            a population that cannot exist, which on any election-
-            consuming path must fail loudly rather than resolve to an
-            empty set (Principle #7). (Reachable only when the kind is
-            sub-typed.)
+        (the predicate to render, whether it matches no row).
     """
-    domain = sidecar.subtype_values(source_kind)
-    if not domain:
-        return DimSourcePopulations(
-            kind=source_kind, populations=(None,), proper_subset=False
-        )
-
-    discriminator_col = f"prop__{source_kind}_type"
-    conjunct = source_filter.get(discriminator_col) if source_filter else None
-    if conjunct is None:
-        return DimSourcePopulations(
-            kind=source_kind, populations=domain, proper_subset=False
-        )
-
-    elements = conjunct if isinstance(conjunct, list) else [conjunct]
-    for element in elements:
-        if not isinstance(element, str) or element not in domain:
-            raise ExportError(
-                f"dim source kind '{source_kind}': filter.{discriminator_col}="
-                f"{element!r} is not a declared sub-type of the kind's discriminator"
-                f" domain {list(domain)}"
-            )
-    populations = cast("tuple[str, ...]", tuple(elements))
-    return DimSourcePopulations(
-        kind=source_kind,
-        populations=populations,
-        proper_subset=set(populations) != set(domain),
-    )
+    absent = absent_columns(predicate, columns)
+    if not absent or not sidecar.forge_corruption:
+        return dict(predicate), False
+    return {k: v for k, v in predicate.items() if k not in absent}, True
 
 
 def resolve_fk_surface(
     election: "Election",
-    dim_populations: DimSourcePopulations,
+    target_kind: str,
     target_key: "KeySurface | None",
-    edge_name: str,
 ) -> "KeySurface":
     """Resolve one FK edge's single rendered surface.
 
-    The doc's inheritance rule as one pure function so `validate_table`
+    The doc's inheritance rule as one pure function so `resolve_table`
     (gating) and the render path (`build_fk_expr` callers) consume the
     identical answer: an explicit `target_key` wins per edge; absent, the
-    edge inherits the population set's one distinct election
-    (`election.surface_for` over `dim_populations.populations`); a set
-    carrying more than one distinct election has nothing coherent to
-    inherit. Resolution-time only — the author's config value is never
-    rewritten. Gating of the resolved surface (registry declaration, union
-    safety) is NOT here: callers pass the result to
-    `check_edge_union_safety(..., surface_override=<result>)` per the doc's
-    contract.
+    edge inherits the destination dim's source kind's elected surface.
+    Resolution-time only — the author's config value is never rewritten.
+    Gating of the resolved surface (the presentation claim) is NOT here:
+    callers pass the result to `check_surface_declared`.
 
     Args:
         election: The resolved election.
-        dim_populations: The destination dim's source population set.
+        target_kind: The destination dim's `source.kind`.
         target_key: The edge's explicit override, verbatim from FkClause;
             None to inherit.
-        edge_name: The referencing table · column identity, for the error.
 
     Returns:
-        The edge's one resolved surface ('record_id' when the set carries
+        The edge's one resolved surface ('record_id' when the kind carries
         no election and no override is given).
 
     Raises:
-        ElectionInheritanceAmbiguous: `target_key` is None and the set's
-            populations elect more than one distinct surface; names
-            `edge_name` and the differing (population, surface) pairs.
-        KeyError: A population outside the emit's declared domain
-            (propagated from `Election.surface_for`; unreachable after
-            `resolve_dim_source_populations`, which gates the domain).
+        KeyError: `target_kind` has no records table in the emit
+            (propagated from `Election.surface_for`).
     """
     if target_key is not None:
         return target_key
-
-    resolved = [
-        (sub_type, election.surface_for(dim_populations.kind, sub_type))
-        for sub_type in dim_populations.populations
-    ]
-    surfaces = {surface for _, surface in resolved}
-    if len(surfaces) > 1:
-        pairs = ", ".join(f"{sub_type}={surface}" for sub_type, surface in resolved)
-        raise ElectionInheritanceAmbiguous(
-            f"{edge_name}: destination dim's source population set for kind"
-            f" '{dim_populations.kind}' elects differing surfaces ({pairs}) —"
-            " nothing coherent to inherit; unify the election, filter the dim"
-            " to a single sub-type, or set an explicit target_key on the edge"
-        )
-    return resolved[0][1]
-
-
-def dim_population_sub_types(dim_populations: DimSourcePopulations) -> tuple[str, ...]:
-    """The population set's discriminator values, `()` for a flat kind.
-
-    Mirrors `sidecar.subtype_values`'s empty-tuple convention for a flat
-    kind's whole-table population (`DimSourcePopulations.populations ==
-    (None,)`), so `check_edge_union_safety`'s `Sequence[str]` domain
-    argument and `build_population_spine_sql`'s `sub_types` accept the set
-    directly.
-
-    Args:
-        dim_populations: The resolved population set.
-
-    Returns:
-        `()` for a flat kind's whole-table population; `dim_populations.
-        populations` verbatim (typed `tuple[str, ...]`) otherwise.
-    """
-    if dim_populations.populations == (None,):
-        return ()
-    return cast("tuple[str, ...]", dim_populations.populations)
-
-
-def dim_key_projects_surface(table_decl: "TableDecl", surface: "KeySurface") -> bool:
-    """Whether a dim's declared key sources a column from: the given surface.
-
-    The dim-key agreement condition (doc § Dim-key agreement): the
-    destination dim's declared `key` must include a column whose
-    declaration projects the elected surface (`from:` the surface's
-    contract column name — `record_index` or `presentation_id`) directly
-    off the dim's own records grain. Shared by `check_dim_key_agreement`
-    (which raises when this is False for an inherited non-default surface)
-    and the engine's dim-side guard leg (which includes a dim exactly when
-    this is True, inherited or explicit).
-
-    Args:
-        table_decl: The destination dim's output table declaration.
-        surface: The surface to test for.
-
-    Returns:
-        True iff some declared key column's `from_` equals `surface`.
-    """
-    key_set = set(table_decl.key)
-    return any(
-        col.name in key_set and col.from_ == surface for col in table_decl.columns
-    )
+    return election.surface_for(target_kind)
 
 
 def dim_identity_relation_at_end_sql(
@@ -240,7 +130,7 @@ def dim_identity_relation_at_end_sql(
     """The dimensional mode's identity-relation entry point for one surface.
 
     Dimensional is horizonless — the shipped FK resolution is slice-state —
-    so every identity relation it composes, the FK render's restricted join
+    so every identity relation it composes, the FK render's join
     (`fk.py`) and the guard's checked relation (`engine.py`) alike, uses the
     end-of-tape entry point, never a horizon. One dispatch, reused by both,
     so the two agree by construction.
@@ -262,3 +152,87 @@ def dim_identity_relation_at_end_sql(
     if surface == "record_index":
         return build_record_index_at_end_sql(sidecar, fork_path, kind)
     return build_presentation_key_at_end_sql(sidecar, fork_path, kind)
+
+
+def fk_destination_population_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    destination: "TableDecl",
+) -> str | None:
+    """The population an FK into `destination` closes over.
+
+    The distinct `record_id`s of the destination's grain relation, composed
+    through the reader relations the destination's own compile uses
+    (`build_records_relation_sql` with its `filter`; `build_history_relation_sql`
+    with `property` and `value` for history_point, `property` alone for
+    history_interval; `build_membership_relation_sql` with `property` and
+    `where`), reading base tables by name so a truncated-tape compile's shadow
+    wrap substitutes into it. A history or membership destination's `property`
+    is parse-required (asserted, as the grain builders do). On a marked bundle,
+    a `filter` or `where` key the bundle table lacks makes the population
+    empty (its predicate matches no row), so every fk into the dim is NULL;
+    the dim's own resolution reports the key.
+
+    Args:
+        sidecar: The open emit's sidecar (the tape's view under a truncated
+            compile).
+        fork_path: The sole branch.
+        destination: The fk's destination dim declaration.
+
+    Returns:
+        `SELECT DISTINCT "record_id" FROM (...)` (narrowed by
+        `matching_no_row_sql` when its predicate matches no row), or None for
+        an unfiltered records grain (any `scd`), whose population is the whole
+        kind.
+
+    Raises:
+        ExportError: A predicate column's type is not one the typed-literal
+            renderer recognizes (propagated).
+        TableNotFoundError: A relation's table is absent (propagated).
+        SidecarStructureError: A predicate key is absent and the bundle's
+            forge_corruption member is malformed (propagated).
+    """
+    source = destination.source
+    matches_no_row = False
+    if source.grain == "records":
+        if not source.filter:
+            return None
+        records_filter, matches_no_row = _population_predicate(
+            sidecar, source.filter, sidecar.columns(f"records__{source.kind}")
+        )
+        relation_sql = build_records_relation_sql(
+            sidecar=sidecar,
+            fork_path=fork_path,
+            kind=source.kind,
+            records_filter=records_filter,
+        )
+    else:
+        property_name = source.property
+        assert property_name is not None, (
+            f"{source.grain} grain: parse requires 'property'"
+        )
+        if source.grain == "membership":
+            where_predicate, matches_no_row = _population_predicate(
+                sidecar,
+                source.where or {},
+                sidecar.membership_table(source.kind, property_name).columns,
+            )
+            relation_sql = build_membership_relation_sql(
+                sidecar=sidecar,
+                fork_path=fork_path,
+                owner_kind=source.kind,
+                property_name=property_name,
+                where_predicate=where_predicate,
+            )
+        else:
+            relation_sql = build_history_relation_sql(
+                sidecar=sidecar,
+                fork_path=fork_path,
+                kind=source.kind,
+                property_name=property_name,
+                value_filter=source.value,
+            )
+    population_sql = (
+        f'SELECT DISTINCT "record_id" FROM ({relation_sql}) AS "_population"'
+    )
+    return matching_no_row_sql(population_sql) if matches_no_row else population_sql

@@ -5,17 +5,15 @@ The five-way table-selector resolution (`resolve_target_tables`), the
 content order, `target.where` evaluation (typed equality via DuckDB over the
 registered *working* Arrow, reusing `render_typed_literal`'s coercion oracle),
 and the seeded, without-replacement unit sampler `draw_sample`. See
-`docs/architecture/pending/corrupter-grammar-v2.md` § Selector resolution,
-§ Column entries: exact names and patterns, and
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Selection is
-faithful; sampling is deterministic (normative).
+`docs/architecture/corrupters.md` § Table-selector resolution, § Column entries: exact
+names and patterns, and § Selection is faithful; sampling is deterministic.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import heapq
 import math
-from contextlib import contextmanager
 from typing import TYPE_CHECKING, cast
 
 from fabulexa_forge._sql import render_typed_literal
@@ -24,41 +22,15 @@ from fabulexa_forge.errors import CorruptValidationError
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
-    import duckdb
     import pyarrow
 
     from fabulexa_forge.config.models import Amount, Target
-    from fabulexa_forge.corrupters.state import WorkingTable
+    from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
     from fabulexa_forge.reader.sidecar import Sidecar
 
 _ROW_INDEX_COLUMN = "__placement_row_index__"
-
-
-@contextmanager
-def working_connection(table: "pyarrow.Table") -> "Iterator[duckdb.DuckDBPyConnection]":
-    """Register `table` as the `working` relation on a fresh in-memory DuckDB
-    connection, closing the connection on exit.
-
-    The one connection-lifecycle idiom every selection-time DuckDB query
-    shares: connect, register `table` as `working`, yield for the caller's
-    query, close unconditionally.
-
-    Args:
-        table: The Arrow table to register as `working`.
-
-    Yields:
-        The connection, with `table` already registered as `working`.
-    """
-    import duckdb as duckdb_mod
-
-    conn = duckdb_mod.connect(":memory:")
-    try:
-        conn.register("working", table)
-        yield conn
-    finally:
-        conn.close()
 
 
 def resolve_target_tables(target: "Target", sidecar: "Sidecar") -> list[str]:
@@ -209,19 +181,21 @@ def build_predicate_clause(
 
 
 def resolve_population(
+    state: "CorruptState",
     working_table: "WorkingTable",
     fork_path: str,
     where: Mapping[str, str] | None,
 ) -> "pyarrow.Table":
     """Resolve the current, filtered population in canonical content order.
 
-    Registers the working table's *current* Arrow as an ephemeral DuckDB
-    relation and evaluates the fork_path + `where` predicate and the canonical
+    Registers the working table's *current* Arrow on the run's working
+    connection and evaluates the fork_path + `where` predicate and the canonical
     ORDER BY there — so selection composes with mutations already applied to
     `working_table` (never re-reads the immutable source), and the row order is
     a pure function of content.
 
     Args:
+        state: The run's working set, whose connection runs the statement.
         working_table: The table to select over, as currently mutated.
         fork_path: The sole branch's fork_path from the single-branch guard.
         where: The equality row filter, or None for all rows on fork_path.
@@ -231,9 +205,9 @@ def resolve_population(
     """
     predicate_clause = build_predicate_clause(working_table, fork_path, where)
     order_clause = build_canonical_order_clause(working_table)
-    with working_connection(working_table.data) as conn:
-        sql = f"SELECT * FROM working {predicate_clause} {order_clause}"
-        return conn.execute(sql).fetch_arrow_table()
+    with state.register_relation(working_table.data) as relation:
+        sql = f"SELECT * FROM {relation} {predicate_clause} {order_clause}"
+        return state.connection.execute(sql).fetch_arrow_table()
 
 
 def _amount_k(amount: "Amount", n: int) -> int:
@@ -284,7 +258,9 @@ def draw_weighted_sample(
     included, so stream consumption depends only on N — keys positive-weight
     units by u ** (1.0 / w), selects the min(k, positive-weight count)
     largest keys, ties broken by lower index. Zero-weight units are never
-    chosen.
+    chosen. Only the k best keys are held -- a bounded min-heap whose root is
+    the worst kept key (the smallest; among equal keys, the higher index) --
+    so the draw holds O(k) keys, not one per unit.
 
     Args:
         weights: Per-unit weights in pooled canonical unit order; >= 0.
@@ -300,19 +276,22 @@ def draw_weighted_sample(
     if n == 0:
         return []
     k = _amount_k(amount, n)
-    keys: list[tuple[float, int]] = []
+    kept: list[tuple[float, int]] = []
     for index, weight in enumerate(weights):
         u = rng.random()
-        if weight > 0:
-            keys.append((u ** (1.0 / weight), index))
-    if not keys:
-        return []
-    k = min(k, len(keys))
-    keys.sort(key=lambda pair: (-pair[0], pair[1]))
-    return sorted(index for _key, index in keys[:k])
+        if weight <= 0 or k == 0:
+            continue
+        entry = (u ** (1.0 / weight), -index)
+        if len(kept) < k:
+            heapq.heappush(kept, entry)
+        elif entry > kept[0]:
+            heapq.heapreplace(kept, entry)
+    return sorted(-negated_index for _key, negated_index in kept)
 
 
-def _project_indexed(content: "pyarrow.Table", projection: str) -> list[object]:
+def _project_indexed(
+    state: "CorruptState", content: "pyarrow.Table", projection: str
+) -> list[object]:
     """Project `projection` per row of `content`, aligned back to `content`'s
     row order via an explicit 0-based row index.
 
@@ -322,6 +301,7 @@ def _project_indexed(content: "pyarrow.Table", projection: str) -> list[object]:
     alignment.
 
     Args:
+        state: The run's working set, whose connection runs the statement.
         content: A population table (canonically ordered).
         projection: A SQL expression evaluated per row.
 
@@ -335,12 +315,12 @@ def _project_indexed(content: "pyarrow.Table", projection: str) -> list[object]:
     tagged = content.append_column(
         _ROW_INDEX_COLUMN, pa.array(range(n), type=pa.int64())
     )
-    with working_connection(tagged) as conn:
+    with state.register_relation(tagged) as relation:
         sql = (
-            f"SELECT {projection} AS __placement_value__ FROM working"
+            f"SELECT {projection} AS __placement_value__ FROM {relation}"
             f" ORDER BY {_ROW_INDEX_COLUMN}"
         )
-        result = conn.execute(sql).fetch_arrow_table()
+        result = state.connection.execute(sql).fetch_arrow_table()
     values: list[object] = result.column("__placement_value__").to_pylist()
     return values
 
@@ -351,6 +331,7 @@ def _has_column(working_table: "WorkingTable", column: str) -> bool:
 
 
 def _entity_scoped_weights(
+    state: "CorruptState",
     placement: "EntityScoped",
     populations: "Sequence[tuple[WorkingTable, pyarrow.Table]]",
     rng: "random.Random",
@@ -358,7 +339,7 @@ def _entity_scoped_weights(
     """entity_scoped: weight 1 for rows whose record_id is in a seeded subset
     of the pooled population's distinct record_ids, 0 otherwise."""
     per_table_record_ids: list[list[str]] = [
-        cast("list[str]", _project_indexed(content, '"record_id"'))
+        cast("list[str]", _project_indexed(state, content, '"record_id"'))
         for _working, content in populations
     ]
     universe = sorted({rid for ids in per_table_record_ids for rid in ids})
@@ -370,6 +351,7 @@ def _entity_scoped_weights(
 
 
 def _clustered_temporal_weights(
+    state: "CorruptState",
     placement: "ClusteredTemporal",
     populations: "Sequence[tuple[WorkingTable, pyarrow.Table]]",
     rng: "random.Random",
@@ -383,7 +365,7 @@ def _clustered_temporal_weights(
         if _has_column(working_table, placement.column):
             values = cast(
                 "list[int | None]",
-                _project_indexed(content, f'"{placement.column}"'),
+                _project_indexed(state, content, f'"{placement.column}"'),
             )
         else:
             values = [None] * content.num_rows
@@ -405,6 +387,7 @@ def _clustered_temporal_weights(
 
 
 def _correlated_weights(
+    state: "CorruptState",
     placement: "Correlated",
     populations: "Sequence[tuple[WorkingTable, pyarrow.Table]]",
 ) -> list[list[float]]:
@@ -421,12 +404,13 @@ def _correlated_weights(
             result.append([1.0] * content.num_rows)
             continue
         literal = render_typed_literal(placement.value, column_spec.type)
-        flags = _project_indexed(content, f'("{placement.column}" = {literal})')
+        flags = _project_indexed(state, content, f'("{placement.column}" = {literal})')
         result.append([placement.weight if flag else 1.0 for flag in flags])
     return result
 
 
 def derive_row_weights(
+    state: "CorruptState",
     placement: "EntityScoped | ClusteredTemporal | Correlated",
     populations: "Sequence[tuple[WorkingTable, pyarrow.Table]]",
     rng: "random.Random",
@@ -437,13 +421,15 @@ def derive_row_weights(
     entity_scoped subset or the clustered_temporal centers are drawn here via
     rng.sample over the sorted value universe; correlated draws nothing. Value
     comparisons use render_typed_literal's typed-equality oracle against each
-    table's current column type, evaluated over the `where` ephemeral-relation
-    mechanism with an explicit 0-based row index on the canonically-ordered
+    table's current column type, evaluated on the run's working connection
+    with an explicit 0-based row index on the canonically-ordered
     population — flags come back ordered by that index, never by DuckDB
     result order. A table lacking the placement column takes the kind's
     absent-column weights (correlated -> 1, clustered_temporal -> 0).
 
     Args:
+        state: The run's working set, whose connection runs the value
+            comparisons.
         placement: The operation's placement config.
         populations: Per resolved table, in canonical table order: the
             working table (for its current schema) and its filtered,
@@ -455,7 +441,7 @@ def derive_row_weights(
         to that population's rows; weights >= 0.
     """
     if isinstance(placement, EntityScoped):
-        return _entity_scoped_weights(placement, populations, rng)
+        return _entity_scoped_weights(state, placement, populations, rng)
     if isinstance(placement, ClusteredTemporal):
-        return _clustered_temporal_weights(placement, populations, rng)
-    return _correlated_weights(placement, populations)
+        return _clustered_temporal_weights(state, placement, populations, rng)
+    return _correlated_weights(state, placement, populations)

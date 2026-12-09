@@ -18,11 +18,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pytest
+from _support.emit_rows import member_columns
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import identity_column, key_space, partition_key
-from _support.sidecar_builder import write_emit as _write_sidecar
 
 from fabulexa_forge.config.models import (
     DebeziumSourceIdentity,
@@ -52,7 +51,7 @@ from fabulexa_forge.exporters.streaming.presentation import (
 from fabulexa_forge.playback.stream_render import _build_schema_map
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import _ddl, _membership_table_spec
+from ._helpers import HOLDERS, write_positional_emit
 
 # ---------------------------------------------------------------------------
 # Fixture builders (0-row sidecars for direct-resolver unit tests)
@@ -97,15 +96,6 @@ _RECORD_COLS_PID: list[dict[str, object]] = [
     },
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
 _MEMBERSHIP_SCALAR_COLS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
@@ -119,8 +109,7 @@ _MEMBERSHIP_REF_COLS: list[dict[str, object]] = [
     identity_column("record_id", "VARCHAR"),
     {"name": "joined_sim_time", "type": "BIGINT"},
     {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "member__owner__kind", "type": "VARCHAR"},
-    {"name": "member__owner__id", "type": "VARCHAR"},
+    *member_columns("subject", ("pet",)),
 ]
 
 _MEMBERSHIP_MULTI_SCALAR_COLS: list[dict[str, object]] = [
@@ -137,8 +126,7 @@ _MEMBERSHIP_REF_AND_SCALAR_COLS: list[dict[str, object]] = [
     identity_column("record_id", "VARCHAR"),
     {"name": "joined_sim_time", "type": "BIGINT"},
     {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "member__owner__kind", "type": "VARCHAR"},
-    {"name": "member__owner__id", "type": "VARCHAR"},
+    *member_columns("subject", ("pet",)),
     {"name": "elem__captain_kind", "type": "VARCHAR"},
 ]
 
@@ -147,32 +135,14 @@ _MEMBERSHIP_REF_AND_SCALAR_COLS: list[dict[str, object]] = [
 _RECORD_ID_IDENTITY = IdentityProjection(elected="record_id", published=("record_id",))
 
 
-def _table_spec(
-    name: str, category: str, cols: list[dict[str, object]], rows: int, record_kind: str
-) -> dict[str, object]:
-    return {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-        "record_kind": record_kind,
-    }
-
-
 def _write_records_sidecar(
     tmp_path: Path,
     kinds: dict[str, list[dict[str, object]]],
 ) -> Path:
     """Write a minimal 0-row multi-kind records emit, for direct resolver tests."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    tables = []
-    for kind, cols in kinds.items():
-        conn.execute(_ddl(f"records__{kind}", cols))
-        tables.append(_table_spec(f"records__{kind}", "records", cols, 0, kind))
-    conn.close()
-    _write_sidecar(tmp_path, tables=tables)
-    return tmp_path
+    return write_positional_emit(
+        tmp_path, records={kind: (cols, []) for kind, cols in kinds.items()}
+    )
 
 
 def _write_membership_sidecar(
@@ -182,22 +152,11 @@ def _write_membership_sidecar(
     cols: list[dict[str, object]],
 ) -> Path:
     """Write a minimal 0-row membership emit plus its owner records shell."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    table_name = f"membership__{owner_kind}__{property_name}"
-    conn.execute(_ddl(table_name, cols))
-    conn.execute(_ddl(f"records__{owner_kind}", _RECORD_COLS))
-    conn.close()
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _membership_table_spec(table_name, cols, 0, owner_kind, property_name),
-            _table_spec(
-                f"records__{owner_kind}", "records", _RECORD_COLS, 0, owner_kind
-            ),
-        ],
+        records={owner_kind: (_RECORD_COLS, [])},
+        memberships={(owner_kind, property_name): (cols, [])},
     )
-    return tmp_path
 
 
 def _build_single_kind_emit(
@@ -210,33 +169,12 @@ def _build_single_kind_emit(
 ) -> Path:
     """Build a minimal populated single-kind emit, for engine-level tests."""
     cols = record_cols if record_cols is not None else _RECORD_COLS
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(f"records__{kind}", cols))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-    placeholders = ", ".join("?" for _ in cols)
-    for row in record_rows:
-        conn.execute(
-            f'INSERT INTO "records__{kind}" VALUES ({placeholders})', list(row)
-        )
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _table_spec(f"records__{kind}", "records", cols, len(record_rows), kind),
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLS,
-                "rows": len(history_rows),
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={kind: (cols, record_rows)},
+        history=history_rows,
         extra=extra,
     )
-    return tmp_path
 
 
 def _source_identity() -> DebeziumSourceIdentity:
@@ -510,12 +448,12 @@ class TestResolveMembershipOutputColumns:
     def test_order_owner_identity_then_scalar_field(self, tmp_path: Path) -> None:
         """Owner identity first, then selected fields, element-schema order."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_membership_output_columns(
                 emit.sidecar,
-                MembershipRef(kind="person", property="team"),
+                MembershipRef(kind="person", property=HOLDERS),
                 ["priority"],
                 None,
                 _RECORD_ID_IDENTITY,
@@ -532,7 +470,7 @@ class TestResolveMembershipOutputColumns:
         does: `rename` may retarget the elected owner surface's own
         contract column name."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         identity = IdentityProjection(
             elected="record_index", published=("record_index",)
@@ -540,7 +478,7 @@ class TestResolveMembershipOutputColumns:
         with open_emit(emit_dir) as emit:
             entries = resolve_membership_output_columns(
                 emit.sidecar,
-                MembershipRef(kind="person", property="team"),
+                MembershipRef(kind="person", property=HOLDERS),
                 ["priority"],
                 {"record_index": "id"},
                 identity,
@@ -553,14 +491,14 @@ class TestResolveMembershipOutputColumns:
     def test_reference_field_renamed_in_place(self, tmp_path: Path) -> None:
         """A reference field's rename retargets both halves of its pair."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_REF_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_REF_COLS
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_membership_output_columns(
                 emit.sidecar,
-                MembershipRef(kind="person", property="team"),
-                ["owner"],
-                {"owner": "captain"},
+                MembershipRef(kind="person", property=HOLDERS),
+                ["subject"],
+                {"subject": "captain"},
                 _RECORD_ID_IDENTITY,
             )
         assert [e.output_key for e in entries] == [
@@ -575,12 +513,12 @@ class TestResolveMembershipOutputColumns:
         """Output order follows element-schema declaration order, not the
         config `fields` list's order."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_MULTI_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_MULTI_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_membership_output_columns(
                 emit.sidecar,
-                MembershipRef(kind="person", property="team"),
+                MembershipRef(kind="person", property=HOLDERS),
                 ["note", "priority"],
                 None,
                 _RECORD_ID_IDENTITY,
@@ -589,13 +527,13 @@ class TestResolveMembershipOutputColumns:
 
     def test_rename_key_not_selected_raises(self, tmp_path: Path) -> None:
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(StreamRenameUnresolvable):
                 resolve_membership_output_columns(
                     emit.sidecar,
-                    MembershipRef(kind="person", property="team"),
+                    MembershipRef(kind="person", property=HOLDERS),
                     ["priority"],
                     {"bogus": "x"},
                     _RECORD_ID_IDENTITY,
@@ -607,28 +545,28 @@ class TestResolveMembershipOutputColumns:
         """A rename target's expanded `<f>_kind` half collides with another
         selected field's own (unrenamed) output key."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_REF_AND_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_REF_AND_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(StreamOutputNameCollision):
                 resolve_membership_output_columns(
                     emit.sidecar,
-                    MembershipRef(kind="person", property="team"),
-                    ["owner", "captain_kind"],
-                    {"owner": "captain"},
+                    MembershipRef(kind="person", property=HOLDERS),
+                    ["subject", "captain_kind"],
+                    {"subject": "captain"},
                     _RECORD_ID_IDENTITY,
                 )
 
     def test_output_key_equals_event_raises(self, tmp_path: Path) -> None:
         """A field renamed to the reserved membership 'event' name collides."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(StreamOutputNameCollision):
                 resolve_membership_output_columns(
                     emit.sidecar,
-                    MembershipRef(kind="person", property="team"),
+                    MembershipRef(kind="person", property=HOLDERS),
                     ["priority"],
                     {"priority": "event"},
                     _RECORD_ID_IDENTITY,
@@ -636,13 +574,13 @@ class TestResolveMembershipOutputColumns:
 
     def test_output_key_equals_owner_identity_raises(self, tmp_path: Path) -> None:
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(StreamOutputNameCollision):
                 resolve_membership_output_columns(
                     emit.sidecar,
-                    MembershipRef(kind="person", property="team"),
+                    MembershipRef(kind="person", property=HOLDERS),
                     ["priority"],
                     {"priority": "record_id"},
                     _RECORD_ID_IDENTITY,
@@ -654,7 +592,7 @@ class TestResolveMembershipOutputColumns:
         """The owner projection's three published surfaces render in
         sidecar column order, ahead of the selected scalar field."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
         identity = IdentityProjection(
             elected="record_index",
@@ -663,7 +601,7 @@ class TestResolveMembershipOutputColumns:
         with open_emit(emit_dir) as emit:
             entries = resolve_membership_output_columns(
                 emit.sidecar,
-                MembershipRef(kind="person", property="team"),
+                MembershipRef(kind="person", property=HOLDERS),
                 ["priority"],
                 None,
                 identity,
@@ -773,7 +711,7 @@ class TestResolveStreamKindVocabulary:
                 streams=[
                     MembershipStream(
                         name="s1",
-                        membership=MembershipRef(kind="person", property="team"),
+                        membership=MembershipRef(kind="person", property=HOLDERS),
                         fields=[],
                         kind_label="team",
                     )
@@ -958,9 +896,9 @@ class TestDebeziumSchemaMatchesResolver:
     ) -> None:
         """A membership stream's value schema is ['event', *resolver output keys]."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", "team", _MEMBERSHIP_SCALAR_COLS
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
-        membership = MembershipRef(kind="person", property="team")
+        membership = MembershipRef(kind="person", property=HOLDERS)
         config = StreamConfig(
             content="membership-events",
             streams=[

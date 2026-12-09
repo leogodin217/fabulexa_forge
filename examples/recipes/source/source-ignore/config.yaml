@@ -1,0 +1,39 @@
+# Recipe: source-ignore
+# ============================================================
+# A state table's column selection comes in three forms:
+#
+# - absent (no `columns`, no `ignore`): the table's default projection, every
+#   default column of the kind's records table (source-state-tables).
+# - `columns: [...]`: a narrow table, its columns enumerated
+#   (source-columns-rename).
+# - `ignore: [...]`: a few columns dropped from the default projection, the
+#   rest kept in default order (this recipe).
+#
+# `columns` and `ignore` are mutually exclusive. `ignore` names are SOURCE
+# column names — the vocabulary of the same table's `columns`, `rename`,
+# `where`, `descriptions` and `render` (`prop__<p>`, `ref_kind__<p>`,
+# `deactivated_at`, ...), never the output names. Every name is checked
+# against the emit: an unknown name, the identity surface, a mechanism column
+# (`fork_path`, `ref_index__*`), a slice_only column, or a column outside the
+# default projection (`origin`) is refused before a row is written.
+#
+# The case: `bed` references `engine__queue` through `capacity__queue`, and
+# this config ships no queue table. Left in, `capacity__queue` would carry
+# queue ids into a table the export does not have. `ignore` drops just that
+# column — exactly what `init --mode source` writes for a reference whose
+# every target table it proposes commented out.
+#
+# Fixture world (recipe emit):
+#   records__bed — b001 (ward north), b002 (ward south), both active, one
+#     unit of capacity, both queued on q002 (prop__capacity__queue).
+#
+# Output:
+#   bed — 2 rows; the default columns less `capacity__queue`.
+
+mode: source
+
+source:
+  tables:
+    - name: bed
+      kind: bed
+      ignore: [prop__capacity__queue]

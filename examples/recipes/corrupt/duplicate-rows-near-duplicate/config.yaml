@@ -1,10 +1,28 @@
+# Recipe: duplicate-rows-near-duplicate
+# ============================================================
+# Teaches: A near-duplicate: team t001's row is copied and the copy's
+#   `headcount` jittered (the seed draws +5, so 6 becomes 11). The copy's
+#   count disagrees with the team's history, so the round-trip catches it.
+#
+# validate: C6 (the history round-trip: the latest history headcount, 6, is
+#   not the copy's 11) fails.
+#
+# defects.json: near_duplicate_row x1 on t001, impact C6.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   team.csv has a second id-0 row with `headcount` 11. versions.csv carries
+#   both copies' events, each diffed against itself: team 0's create and each
+#   of its two updates appear twice, and no change is invented between the
+#   copies.
+
 seed: 7
 operations:
   - kind: duplicate_rows
-    name: duplicate_alice_jittered
+    name: duplicate_alpha_jittered
     target:
-      table: records__actor
-      where: { record_id: a001 }
-      columns: [prop__wait_minutes]
+      table: records__team
+      where: { record_id: t001 }
+      columns: [prop__headcount]
     amount: { count: 1 }
-    jitter: { shape: uniform, low: 50, high: 80 }
+    jitter: { shape: uniform, low: 2, high: 5 }

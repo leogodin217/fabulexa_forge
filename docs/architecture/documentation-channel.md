@@ -78,7 +78,7 @@ inherits nothing:
 | Dimensional `derived: value_map` column | source property's `description`; its declared value list is the **post-map domain** — the source options translated through the stamped map (glosses kept, unmapped options dropped — they render NULL), never the source's raw values, which the column does not contain |
 | history_interval's interval-end column (the virtual `lead_sim_time`) | `sim_time`'s unit/origin with a **forge-authored end-of-validity description** — the contract documents only the one `sim_time` axis, and the start column's took-effect prose is false of the end bound |
 | Derived measure, elapsed, `seq`, SCD-2 `valid_from` / `valid_to`, event-log `changes` / `event_type`, re-derived identity key (base's `<kind>_key` / `<p>_key`, any horizon-re-derived `record_index` / `ref_index` surface) | none — mode-template prose owns their meaning |
-| Kind-name-as-value column (the source event log's `item_type` — README only) | per-value gloss list: each rendered label (post-`kind_labels`) glossed by the source kind's `tables[].description`, when present |
+| Kind-name-as-value column (the source event log's `item_type` — README only) | per-value gloss list: each rendered label (post-`kind_labels`) glossed author-first by its events source's `description`, else by the source kind's `tables[].description`, when present |
 | Closed-domain property column | its declared value list rendered with per-value glosses where present (the list itself is `enum_domains` intent — sourced) |
 
 **Export rewrites of base-pointing contract strings.** Four pinned structural
@@ -95,6 +95,23 @@ The rewrite set is enumerated (`_EXPORT_STRUCTURAL_REWRITES` in
 applies only to contract-answered docs, and never touches sidecar prose or
 units. The reader's `Documentation` view itself is contract-verbatim —
 the rewrite is a companion-rendering concern, not a reader one.
+
+**A source table's family and kind come from its entry.** The dictionary asks two
+things of a provenance source table: its family, which keys the rewrite lookup, and,
+for a records table, its kind, which keys the enum-options lookup. Both answer from
+the table's sidecar entry through `Documentation.table_entry`
+([`reader.md`](reader.md) § The documentation view), never from the table's name:
+
+| Entry `category` | Family |
+|---|---|
+| `records` | `records` (kind: the entry's `record_kind`) |
+| `membership` | `membership` |
+| `fixed`, table `history` | `history` |
+| any other `fixed` table | none — no rewrite |
+
+Any entry other than a records one has no enum options. Every provenance source table
+is a declared table (provenance is stamped from the plan's sidecar sources), and the
+lookup runs only after the column's doc has resolved, so the entry always exists.
 
 **Re-derived keys are computed, not carried.** A key surface produced by
 re-derivation rather than projection — base's `<kind>_key` self key and
@@ -166,8 +183,8 @@ non-whitespace — the column-override string rule) are the models
 ([`config/models.py`](../../src/fabulexa_forge/config/models.py)). No
 plan-time key gate exists or is needed: each field rides a declaration whose
 table addressing is already gated — dimensional and source by the
-declaration itself, base by the rename entry's existing `table` / `sub_type`
-resolution errors.
+declaration itself, base by the rename entry's existing `table` resolution
+errors.
 
 For one output table, the rendered description resolves first-present-wins:
 
@@ -201,7 +218,9 @@ descriptions (`_EVENT_LOG_TABLE_DESCRIPTION` /
 applied only to a table whose report carries the event-log marker. A pinned
 column doc resolves with `origin: "forge"`, no unit, and no enum options;
 `item_type`'s kind-value gloss list renders beneath its pinned description
-under the ordinary gloss rule.
+under the ordinary gloss rule, author-first per label: an events source's
+`description` glosses that source's label (`KindValueEntry.author_description`,
+stamped at plan compile).
 
 The pinned prose is contract-bound to stay true under every author knob and
 both source shapes the log carries; an edit to the strings must honor the
@@ -333,7 +352,6 @@ annotate through the shared helpers in
 |---|---|---|
 | Top of the generated config (all three engines) | `# Scenario:` comment block — `scenario_name` on the heading line, `scenario_description` indented beneath; either alone still renders | nothing |
 | State / junction / dim / fact / stream stub for kind `K` or membership `(K, p)` | comment carrying the source table's `tables[].description` (a dim or fact stub: its source kind's) | nothing |
-| A `sub_types: [<v>]` stub | comment carrying `<v>`'s discriminator gloss | nothing |
 | A proposed property / column entry | comment carrying the property's `description` (and `unit`, appended) | nothing |
 | The `keys` block | none (§ Boundaries) | — |
 
@@ -426,12 +444,29 @@ uncommenting keeps the documentation.
   load-time error: a suppression surface would make absence ambiguous
   (undocumented vs. silenced), and an author who wants no inherited prose
   beside a column writes better prose.
-- **The event log's kind-value gloss is kind-level.** A label's gloss is
-  the source kind's `tables[].description` — absent for an author-declared
-  kind unless the author supplied a `kind_descriptions` entry. Sub-type meaning renders where the
-  discriminator column itself renders (the state table's closed-domain gloss
-  list, the `init` `sub_types` comments) and is not duplicated onto the
-  event log. An author table-level override on a *declared* table does not
+- **The event log's kind-value gloss is kind-level unless the author
+  re-voices it per source.** A label's gloss is the source kind's
+  `tables[].description` — absent for an author-declared kind unless the
+  author supplied a `kind_descriptions` entry — or, when the label's events
+  source declares one, that source's `description`. The override exists
+  because the emit's description of a kind can state what the export's
+  reader is meant to find (an unlabeled hunt tier whose host kind's
+  description counts the attacking hosts), and the author must be able to
+  re-voice every rendered string that is the emit's prose. Three options
+  were weighed. *Reusing the author `description` of the table that exports
+  the label's kind* adds no key but has no unambiguous mapping: a kind
+  split across two tables (`where:` on `origin`) has two descriptions, a
+  kind exported by no table has none, and a label's events source is not a
+  table — the gloss would then silently fall back to the very prose being
+  replaced. *A kind-keyed map* (`kind → gloss`) cannot tell apart two
+  labels over one kind, which is exactly the split case. *A per-source
+  `description`* maps one-to-one to the label it glosses (the source
+  resolves the label) and won. What would change it: a gloss surface on
+  other kind-name-as-value columns (junction `member__<f>__kind`), which
+  would want a kind- or label-keyed map instead. A
+  closed-domain column's value glosses render where the column itself renders
+  (the state table's closed-domain gloss list) and are not duplicated onto
+  the event log. An author table-level override on a *declared* table does not
   feed glosses: glosses are sidecar-sourced by design — they describe the
   bundle's kinds, not the export's tables.
 - **The event log's documentation is forge-pinned because its columns are
@@ -449,17 +484,28 @@ uncommenting keeps the documentation.
   They ride `ColumnSpec` because the corrupter's round-trip fidelity requires
   them; rendering them in the dictionary is a separable decision with its own
   presentation questions.
+- **A table's family is its entry's, not its name's.** The contract composes table
+  names and identifies a table by its sidecar entry; a property name may itself
+  contain `__`, so a prefix match is a second authority for a fact the entry already
+  states. One reader method serves both the family and the kind lookup, the shape
+  `table_description` already has.
 
 ## Boundaries
 
 - **Author input is description prose only.** The overrides re-voice a
   column's or table's description and nothing else: there is no unit
   override, no enum-gloss override, and no suppression — units and declared
-  value lists are facts about the value, not voice. `readme_overlay` is the
-  author's *additive* table- and export-level prose channel: its `table:`
-  note renders beside the resolved description and replaces nothing. The
-  source event log carries no author surface at either granularity — its
-  documentation is forge-pinned (§ The pinned event-log documentation).
+  value lists are facts about the value, not voice. One gloss is re-voiceable:
+  an events source's `description` replaces its `item_type` label's gloss
+  (§ Rationale, the kind-value gloss bullet) — the emit's kind description
+  is prose, and an author must be able to keep it out of a handout.
+  `readme_overlay` is the author's table- and export-level prose channel:
+  its `table:` note renders beside the resolved description and replaces
+  nothing, and its `scenario` slot replaces or withholds the emit's
+  `scenario_description` ([`companion-artifacts.md`](companion-artifacts.md)
+  § The overlay grammar). The source event log's table and column
+  documentation carries no author surface — it is forge-pinned (§ The
+  pinned event-log documentation).
 - **Corrupt configs carry no description surface.** The corrupter's
   base-emit writer forwards producer documentation attributes verbatim;
   re-voicing has no place in a corrupted base emit.
@@ -473,7 +519,7 @@ uncommenting keeps the documentation.
 - **The `keys` proposal block carries no annotations.** Identity election is
   not domain meaning; its guidance is the election menu's own commented
   alternatives ([`key-election.md`](key-election.md)).
-- **Conformance is untouched.** No C1–C15 check ranges over documentation;
+- **Conformance is untouched.** No conformance check ranges over documentation;
   the channel adds no checks and changes none.
 - **The incremental fingerprint excludes documentation.** The canonical
   config dump excludes the description-override surfaces at both

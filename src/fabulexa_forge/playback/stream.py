@@ -3,12 +3,13 @@
 `open_stream_playback` runs streaming's eager business-rule pass
 (`resolve_streams`) at open — the same pass a full stream export runs,
 verbatim — so an invalid streaming config's `ExportError` passes through
-unchanged and a valid config opens having run only the pass's own reads (the
-selection-resolution spine read included; § Open-time behavior and errors —
-a declared, scoped divergence from tier 1's open-reads-the-sidecar-only
-rule). `StreamPlayback.events()` promotes the engine's own bounded resolved
+unchanged and a valid config opens having read the sidecar only: the pass
+resolves each `where` to its spine's SQL and reads no rows (stream-playback.md
+§ Open-time behavior and errors).
+`StreamPlayback.events()` promotes the engine's own bounded resolved
 iterator (`iter_resolved_stream_events`) verbatim: bounds select, never
-recompute, and seq stays entry-point-invariant. `StreamPlayback.seek()`
+recompute, seq stays entry-point-invariant, and a bounded ask stops reading
+at `end`. `StreamPlayback.seek()`
 composes the engine's snapshot phase (`iter_resolved_snapshot_events`) with
 the live phase (`events(T + 1, end)`) — Debezium snapshot-then-stream, with
 `end = T + 1` the snapshot phase alone (§ Seek).
@@ -36,8 +37,8 @@ from fabulexa_forge.playback.errors import PlaybackError
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import StreamConfig
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.streaming.types import StreamEvent
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
 
 
@@ -116,7 +117,8 @@ class StreamPlayback:
         first event of a bounded ask carries 1 + N, N = in-scope events
         strictly before start). (None, None) is the whole tape,
         byte-identical to the shipped whole-tape run. Lazy: nothing computes
-        until the iterator is pulled.
+        until the iterator is pulled; reading stops at the first event at or
+        past `end`.
 
         Args:
             start: Inclusive lower bound (ns), or None for tape start.
@@ -181,10 +183,13 @@ def open_stream_playback(
 
     Runs the streaming exporter's full eager business-rule pass at open,
     verbatim: per-stream resolvability, vocabulary, naming, selection,
-    change scope, and the election gates — the pass's selection-resolution
-    spine read included (open is not sidecar-only; § Open-time behavior and
-    errors). Pull-only thereafter — no answer computes and no event
-    materializes until an iterator is pulled.
+    change scope, and the election gates, with every rule and notice raised
+    and fired here. Open is sidecar-only: it runs no statement against
+    run.duckdb, so a database error in a `where` spine's read surfaces at
+    the first pull of an answer, not at open (stream-playback.md § Open-time
+    behavior and errors). Pull-only
+    thereafter — no answer computes and no event materializes until an
+    iterator is pulled.
 
     Args:
         emit: An open emit (version-gated by open_emit).

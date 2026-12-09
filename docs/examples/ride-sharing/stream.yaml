@@ -1,55 +1,87 @@
-# StreamConfig — ride-sharing bundle, mixer smoke test
+# StreamConfig: ride-sharing, the live feed
 # ============================================================
-# Drives `fabulexa-forge mixer` (and `fabulexa-forge stream`) over the ride-sharing emit at
-# docs/examples/ride-sharing/bundle/. Two kinds -> two topics, so the mixer has more
-# than one per-topic dial to lag / mute during the money demo.
+# uv run fabulexa-forge stream docs/examples/ride-sharing/bundle docs/examples/ride-sharing/stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
+# uv run fabulexa-forge mixer  docs/examples/ride-sharing/bundle docs/examples/ride-sharing/stream.yaml --fmt jsonl --bootstrap-servers localhost:9092
 #
-#   content: state-changes  — `history` replayed as an ordered c/u/d CDC stream.
+# Written from `fabulexa-forge init --mode streaming` on the 5f64ab82
+# ride-sharing emit, its ATLAS.md and the export-config skill. Every count
+# below was queried on that emit (run.duckdb opened read-only, and the feed
+# written once with --fast).
 #
-# VOCABULARY (parity with source.yaml): the same mapping the app database
-# applies — actor/trip -> trip (the atlas: actor IS the trip),
-# journey_instance -> trip_lifecycle:
-#   - Per-stream `kind_label` mirrors source.yaml's per-source `item_type`
-#     (trip / trip_lifecycle) — no engine kind reaches the envelope.
-#   - `keys:` mirrors source.yaml's record_index elections for the streamed
-#     kinds: event keys are the same compact BIGINTs each state table presents
-#     as `id` (the engine's actor record_id is a 64-hex content hash no app
-#     database would key on), and trip_lifecycle's payload `trip_id` renders
-#     the trip's index — source.yaml's own `prop__actor -> trip_id` rename.
+#   content: state-changes — the tape replayed as an ordered c/u/d CDC stream.
 #
-# Declared streams:
-#   trip            — actor is sub-typed (actor_type=[trip]); its single declared
-#                     sub-type names the stream `trip`, NOT `actor`. Sub-typing
-#                     follows the `<kind>_type` discriminator domain in
-#                     enum_domains, not record_roles. status over time.
-#   trip_lifecycle  — no `<kind>_type` domain -> not sub-typed; named for
-#                     source.yaml's table. current_state c/u/d, with trip_id
-#                     on every payload.
+# The feed is the app database (source.yaml) going live: each topic is named
+# rides.<the source table's word>, its ids elect the same key surfaces (trip_id
+# is the trips.id it joins, driver_id the drivers.id), and its payload keys use
+# the source table's column names, so a consumer joins the feed against the
+# source export without meeting an engine noun.
 #
-# rider / pickup_zone / driver (entity sub-types, resource) are state-only or
-# not part of this two-strip smoke test; the marketplace example is the full
-# streaming showcase.
+# Topic set (two topics, events on 5f64ab82)
+# ------------------------------------------
+#   rides.trip      7,667  the trips table's changes: 1,407 c, 4,853 u, 1,407 d
+#   rides.driver    1,140  the fleet's allocation: 6 c, 1,134 u (each a busy
+#                          change); no driver leaves the fleet
 #
-# Anchor resolves from the sidecar runtime (start 2026-01-05, UTC); no rebase needed.
-# Bootstrap is supplied at the CLI (`--bootstrap-servers localhost:9092`).
+# - rides.trip: the after-image is the trips row: status (the app's status)
+#   and state (the trip lifecycle's state). The `u` events are the trip's
+#   steps; the one where state goes requested -> matching changes no status,
+#   so a consumer watching status sees a trip go from requested to en_route
+#   and never sees it wait. The `d` is the trip's end (completed or
+#   cancelled). run__trip (1 on every trip) is not projected and never
+#   changes, so it spawns no `u`.
+# - rides.driver: the drivers row: name, region, trip_capacity, busy, retiring
+#   and dispatch_queue_id (the source extract's dispatch_queues.id). busy is
+#   the field that moves: 1 when the driver is matched to a trip, 0 when the
+#   trip ends. Read against rides.trip, it is supply against demand.
+#
+# What the feed cannot carry:
+#   - A trip's rider, pickup zone and driver. They are role bindings
+#     (trip.roles__bound), a collection, not fields of the trip record; a
+#     state-changes feed carries no collection, so no rides.trip payload
+#     names a rider, a zone or a driver. The source extract's trip_parties
+#     carries them.
+#   - The waits. They are the dispatch queue's membership
+#     (engine__queue.waiters); a config carries one `content`, so they would
+#     be a separate `content: membership-events` config. The source
+#     extract's dispatch_queue_waits carries them, and rides.trip's
+#     state = 'matching' events mark each wait's start.
+#
+# Not streamed, and why (the init proposal streams seven kinds):
+#   - rider (12) and zone (5): no tracked property, created at seed and never
+#     changed; consumers take them from the source export's riders and zones.
+#   - engine__decision (2,814): the rider and pickup zone assignments, `c`
+#     only, whose payload names only the trip; they repeat trip_parties.
+#   - engine__queue (1 row of configuration, never changed): the source
+#     export's dispatch_queues.
+#   - engine__pairing (0 rows).
+#
+# Timestamps: no `rebase:`. The anchor is the sidecar runtime
+# (2026-01-05T00:00 UTC); the tape runs 7 days to 2026-01-12T00:00.
 
 content: state-changes
 
-# source.yaml's elections for the streamed kinds — stream identities join the
-# app database's ids.
+# source.yaml's elections: every id on the wire is the id its source table
+# shows.
 keys:
-  actor: record_index
-  journey_instance: record_index
+  trip: presentation_id
+  driver: presentation_id
+  engine__queue: record_index
 
 streams:
-  - name: trip
-    kind: actor
-    sub_types: [trip]
-    properties: [status]
-    kind_label: trip
-  - name: trip_lifecycle
-    kind: journey_instance
-    properties: [current_state, actor]
+  - name: rides.trip
+    kind: trip
+    properties: [status, state__trip]
     rename:
-      actor: trip_id
-    kind_label: trip_lifecycle
+      presentation_id: trip_id
+      state__trip: state
+
+  - name: rides.driver
+    kind: driver
+    properties: [name, region, capacity__units, capacity__allocated,
+                 capacity__retiring, capacity__queue]
+    rename:
+      presentation_id: driver_id
+      capacity__units: trip_capacity
+      capacity__allocated: busy
+      capacity__retiring: retiring
+      capacity__queue: dispatch_queue_id

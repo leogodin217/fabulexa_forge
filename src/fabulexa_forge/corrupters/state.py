@@ -3,18 +3,24 @@
 `WorkingTable` / `CorruptState` hold the in-flight working set threaded through
 the operations, in place; `OperationOutcome` / `CorruptReport` are the
 reportable result of applying one operation, and a full corrupt run. See
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Runtime Types
-(normative).
+`docs/architecture/corrupters.md` § Surface and § Operations apply in order over a
+shared working set.
 """
 
 from __future__ import annotations
 
+import itertools
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from fabulexa_forge.errors import CorruptError
+from fabulexa_forge.reader import connect_configured
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    import duckdb
     import pyarrow
 
     from fabulexa_forge.corrupters.manifest import DefectRecord
@@ -76,6 +82,21 @@ class CorruptState:
     recomputed from a later (possibly deletion-shrunk) table state, so a
     tombstoned ordinal (a deleted suffix row's index included) is never
     reused. Absent for a table carrying no `record_index` column."""
+    connection: "duckdb.DuckDBPyConnection" = field(
+        init=False, repr=False, compare=False
+    )
+    """The run's one working connection, opened in __post_init__ by
+    connect_configured(":memory:"). Every DuckDB statement of the run (selection,
+    where and placement, canonical order, mutation and drift casts, the writer's
+    canonical sort) executes here. Arrow tables are registered under run-unique
+    relation names (`register_relation`) and unregistered after use."""
+    _relation_numbers: "Iterator[int]" = field(
+        default_factory=itertools.count,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    """Numbers each registered relation's run-unique `w<n>` name."""
 
     def __post_init__(self) -> None:
         for name, working_table in self.tables.items():
@@ -84,6 +105,29 @@ class CorruptState:
             mark = _table_record_index_mark(working_table)
             if mark is not None:
                 self._record_index_marks[name] = mark
+        self.connection = connect_configured(":memory:")
+
+    @contextmanager
+    def register_relation(self, table: "pyarrow.Table") -> "Iterator[str]":
+        """Register `table` on the working connection under a fresh, run-unique
+        name (`w<n>`), yield the name, unregister on exit.
+
+        Args:
+            table: The Arrow table a statement reads.
+
+        Yields:
+            The relation name `table` is registered under.
+        """
+        name = f"w{next(self._relation_numbers)}"
+        self.connection.register(name, table)
+        try:
+            yield name
+        finally:
+            self.connection.unregister(name)
+
+    def close(self) -> None:
+        """Close the working connection. Idempotent."""
+        self.connection.close()
 
     def mint_record_index(self, table_name: str) -> int:
         """Mint the next fresh `record_index` for `table_name`, advancing its
@@ -144,10 +188,12 @@ class OperationOutcome:
     chained swap) changed nothing in stored state, so it is not counted in
     units_affected and emits no defect. A performed swap counts as one unit
     while emitting two defects, one per rewritten row. defects are the
-    label-grade DefectRecords this operation declares — the single seam:
-    corrupt_emit collects them across all operations and passes them to
-    build_defect_manifest. The driver never infers defects by diffing;
-    operations are the sole source of truth.
+    resolved DefectRecords, one per draft the operation reported, in draft
+    order: corrupt_emit builds the outcome from the applied operation and
+    resolve_impacts, collects the records across all operations and passes
+    them to build_defect_manifest. The driver never infers defects by
+    diffing; the operations' drafts are the sole source of which defects
+    exist, the oracles of what each one breaks.
     """
 
     kind: str

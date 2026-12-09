@@ -1,0 +1,441 @@
+{
+  "base_format_version": 15,
+  "branches": [
+    {
+      "fork_path": "trunk",
+      "parent": null,
+      "replication": "",
+      "slice_at": 100
+    }
+  ],
+  "engine_kinds": {
+    "engine__queue": {
+      "collections": [
+        "waiters"
+      ],
+      "description": "A wait line; declared because capacity__queue references it.",
+      "machinery": false,
+      "role": "dimension"
+    }
+  },
+  "enum_domains": {
+    "actor": {
+      "actor_type": [
+        {
+          "value": "nurse"
+        },
+        {
+          "value": "patient"
+        }
+      ],
+      "status": [
+        {
+          "value": "active"
+        },
+        {
+          "value": "discharged"
+        },
+        {
+          "value": "pending"
+        }
+      ]
+    }
+  },
+  "forge_corruption": [
+    {
+      "code_version": "0.0.1",
+      "config_fingerprint": "f27166a2c70e756fca6bd7376e3147d95c132556732c366d5f318dc652b34db5"
+    }
+  ],
+  "lifecycles": {},
+  "pinned_ids": {
+    "actor": {
+      "alice": "a001"
+    }
+  },
+  "runtime": {
+    "start_datetime": "2024-01-01T00:00:00+00:00",
+    "timezone": "UTC"
+  },
+  "surface": "published",
+  "tables": [
+    {
+      "category": "fixed",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "kind",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "property",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "value",
+          "type": "VARCHAR"
+        }
+      ],
+      "name": "history",
+      "rows": 16
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": true,
+          "name": "prop__capacity__units",
+          "temporal_class": "tracked",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": true,
+          "name": "prop__capacity__allocated",
+          "temporal_class": "tracked",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": false,
+          "name": "prop__capacity__retiring",
+          "temporal_class": "slice_only",
+          "type": "BOOLEAN"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": true,
+          "name": "prop__capacity__queue",
+          "references": "engine__queue",
+          "temporal_class": "tracked",
+          "type": "VARCHAR"
+        },
+        {
+          "engine_written": "capacity",
+          "name": "ref_index__capacity__queue",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": true,
+          "name": "prop__name",
+          "temporal_class": "tracked",
+          "type": "VARCHAR"
+        },
+        {
+          "history_tracked": true,
+          "name": "prop__status",
+          "temporal_class": "tracked",
+          "type": "VARCHAR"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__doctor_id",
+          "references": "doctor",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "ref_index__doctor_id",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__actor_type",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        },
+        {
+          "history_tracked": true,
+          "name": "prop__wait_minutes",
+          "temporal_class": "tracked",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": true,
+          "name": "prop__temperature_c",
+          "temporal_class": "tracked",
+          "type": "DOUBLE"
+        }
+      ],
+      "engine_owned": false,
+      "name": "records__actor",
+      "record_kind": "actor",
+      "rows": 1
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__name",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__license_number",
+          "temporal_class": "constant",
+          "type": "VARCHAR"
+        },
+        {
+          "history_tracked": false,
+          "name": "prop__notes",
+          "temporal_class": "slice_only",
+          "type": "VARCHAR"
+        },
+        {
+          "history_tracked": true,
+          "name": "prop__specialty",
+          "temporal_class": "tracked",
+          "type": "VARCHAR"
+        }
+      ],
+      "engine_owned": false,
+      "name": "records__doctor",
+      "record_kind": "doctor",
+      "rows": 3
+    },
+    {
+      "category": "records",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "created_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "active",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "deactivated_at",
+          "type": "BIGINT"
+        },
+        {
+          "name": "last_mutation_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "origin",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "origin_number",
+          "type": "BIGINT"
+        }
+      ],
+      "description": "A wait line; declared because capacity__queue references it.",
+      "engine_owned": true,
+      "name": "records__engine__queue",
+      "record_kind": "engine__queue",
+      "rows": 0
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        },
+        {
+          "name": "elem__slot",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__doctor__kind",
+          "references_kinds": [
+            "doctor"
+          ],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__doctor__id",
+          "type": "VARCHAR"
+        }
+      ],
+      "engine_owned": false,
+      "engine_written": "capacity",
+      "name": "membership__actor__capacity__holders",
+      "property": "capacity__holders",
+      "record_kind": "actor",
+      "rows": 1
+    },
+    {
+      "category": "membership",
+      "columns": [
+        {
+          "name": "fork_path",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "record_id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "joined_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "left_sim_time",
+          "type": "BIGINT"
+        },
+        {
+          "name": "join_index",
+          "type": "BIGINT"
+        }
+      ],
+      "engine_owned": true,
+      "name": "membership__engine__queue__waiters",
+      "property": "waiters",
+      "record_kind": "engine__queue",
+      "rows": 0
+    }
+  ],
+  "types": {
+    "actor": {
+      "capacity": {
+        "form": "units",
+        "queue": {
+          "discipline": "fifo",
+          "on_full": "queue"
+        }
+      },
+      "collections": [
+        "capacity__holders"
+      ],
+      "key": "actor",
+      "lifecycles": [],
+      "origins": {
+        "listed": {
+          "form": "listed",
+          "position": 0
+        }
+      },
+      "role": "dimension"
+    },
+    "doctor": {
+      "capacity": null,
+      "collections": [],
+      "key": "doctor",
+      "lifecycles": [],
+      "origins": {
+        "listed": {
+          "form": "listed",
+          "position": 0
+        }
+      },
+      "role": "dimension"
+    }
+  }
+}

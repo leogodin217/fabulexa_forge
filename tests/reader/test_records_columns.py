@@ -1,5 +1,5 @@
 """Tests for the records-column taxonomy (`records_column_role`,
-`ref_index_sibling`) and the structural-temporal surface
+`ref_index_sibling`, `ref_sibling_property`) and the structural-temporal surface
 (`structural_instant_columns`, `records_structural_column_is_mutable`).
 
 Pure name classification — no sidecar, no DuckDB, no emit fixtures.
@@ -15,6 +15,7 @@ from fabulexa_forge.reader.records_columns import (
     records_column_role,
     records_structural_column_is_mutable,
     ref_index_sibling,
+    ref_sibling_property,
     structural_instant_columns,
 )
 
@@ -29,6 +30,15 @@ from fabulexa_forge.reader.records_columns import (
 )
 def test_identity_names_classify_identity(name: str) -> None:
     """fork_path, record_id, record_index, and any ref_index__<name> -> identity."""
+    assert records_column_role(name) == "identity"
+
+
+@pytest.mark.parametrize(
+    "name", ["origin", "origin_number", "ref_kind__holder", "ref_kind__x"]
+)
+def test_format_fifteen_identity_names_classify_identity(name: str) -> None:
+    """origin, origin_number and any ref_kind__<name> -> identity, as the
+    contract classes them."""
     assert records_column_role(name) == "identity"
 
 
@@ -52,6 +62,23 @@ def test_prop_prefixed_names_classify_payload(name: str) -> None:
     assert records_column_role(name) == "payload"
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "prop__state__stay",
+        "prop__run__stay",
+        "prop__entered__stay",
+        "prop__capacity__queue",
+        "prop__booking__horizon",
+        "prop__referred_by",
+    ],
+)
+def test_engine_written_prop_names_classify_payload(name: str) -> None:
+    """An engine-written prop__ column (lifecycle, capacity, booking, parent
+    link) -> payload, like any prop__ column; no new role exists."""
+    assert records_column_role(name) == "payload"
+
+
 # ---------------------------------------------------------------------------
 # records_column_role: no-role names -- total, no fuzzy matching
 # ---------------------------------------------------------------------------
@@ -70,14 +97,20 @@ def test_prop_prefixed_names_classify_payload(name: str) -> None:
         "props__x",
         "ref_index_x",
         "ref_index__",
+        "ref_kind_x",
+        "ref_kind__",
+        "origins",
+        "origin_id",
+        "join_index",
         "prop__",
     ],
 )
 def test_unclassifiable_names_return_none(name: str) -> None:
     """member__*, history-style names, '', and near-miss prefixes -> None.
 
-    No fuzzy matching: a single-underscore near-miss of `ref_index__` and an
-    empty-suffix prefix hit both fail to classify.
+    No fuzzy matching: a single-underscore near-miss of `ref_index__` /
+    `ref_kind__`, an empty-suffix prefix hit, a near-miss of `origin`, and the
+    membership-only `join_index` all fail to classify.
     """
     assert records_column_role(name) is None
 
@@ -102,6 +135,48 @@ def test_ref_index_sibling_raises_for_non_prop_name(name: str) -> None:
     """A non-prop__-prefixed name raises ValueError."""
     with pytest.raises(ValueError, match="prop__"):
         ref_index_sibling(name)
+
+
+# ---------------------------------------------------------------------------
+# ref_sibling_property
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("ref_index__head", "prop__head"),
+        ("ref_kind__head", "prop__head"),
+        ("ref_index__capacity__queue", "prop__capacity__queue"),
+    ],
+)
+def test_ref_sibling_property_names_the_followed_prop(name: str, expected: str) -> None:
+    """Both identity-sibling prefixes map to the `prop__<name>` they follow."""
+    assert ref_sibling_property(name) == expected
+
+
+def test_ref_sibling_property_inverts_ref_index_sibling() -> None:
+    """ref_sibling_property undoes ref_index_sibling."""
+    assert ref_sibling_property(ref_index_sibling("prop__group")) == "prop__group"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "prop__head",
+        "record_index",
+        "origin",
+        "ref_index__",
+        "ref_kind__",
+        "ref_index_head",
+        "ref_kind_head",
+        "",
+    ],
+)
+def test_ref_sibling_property_none_for_non_sibling_name(name: str) -> None:
+    """Any name that is not `ref_index__<name>` / `ref_kind__<name>` -> None,
+    an empty-suffix prefix hit and a single-underscore near-miss included."""
+    assert ref_sibling_property(name) is None
 
 
 # ---------------------------------------------------------------------------
@@ -164,11 +239,19 @@ def test_records_structural_column_is_mutable_true(name: str) -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["created_sim_time", "fork_path", "record_id", "record_index", "presentation_id"],
+    [
+        "created_sim_time",
+        "fork_path",
+        "record_id",
+        "record_index",
+        "presentation_id",
+        "origin",
+        "origin_number",
+    ],
 )
 def test_records_structural_column_is_mutable_false(name: str) -> None:
-    """created_sim_time, fork_path, record_id, record_index, presentation_id
-    are set once."""
+    """created_sim_time, fork_path, record_id, record_index, presentation_id,
+    origin and origin_number are set once."""
     assert records_structural_column_is_mutable(name) is False
 
 
@@ -179,3 +262,14 @@ def test_records_structural_column_is_mutable_raises_outside_domain(
     """A prop__, ref_index__, or non-records-structural name raises ValueError."""
     with pytest.raises(ValueError, match=name):
         records_structural_column_is_mutable(name)
+
+
+def test_ref_kind_column_resolves_through_its_prop_sibling() -> None:
+    """A ref_kind__<name> column is identity but not a structural column: its
+    mutability is its sibling prop__<name>'s sidecar question, so the
+    structural half refuses it exactly as it refuses ref_index__<name>."""
+    assert records_column_role("ref_kind__holder") == "identity"
+    with pytest.raises(ValueError, match="ref_kind__holder"):
+        records_structural_column_is_mutable("ref_kind__holder")
+    with pytest.raises(ValueError, match="prop__holder"):
+        records_structural_column_is_mutable("prop__holder")

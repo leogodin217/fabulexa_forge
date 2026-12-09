@@ -1,5 +1,6 @@
 streams:
-  # The `cdc.` prefix is just a literal in the declared `name` — no template.
+  # The `cdc.` prefix is a literal in the declared `name` -- no template. Each
+  # staff record lands whole in the one topic whose `where` it satisfies.
   cdc.nurse:
     event_count: 1
     contains_events:

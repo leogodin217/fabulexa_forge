@@ -10,11 +10,14 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import pytest
-from _support.sidecar_builder import enum_options, identity_column, prop_column
+from _support.notices import discard_notice_sink
+from _support.sidecar_builder import identity_column, prop_column
 
+from exporters.streaming._helpers import HOLDERS
 from fabulexa_forge.anchor import EffectiveAnchor, render_ts
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.playback import (
@@ -28,6 +31,17 @@ from fabulexa_forge.playback import (
 from fabulexa_forge.reader.emit import open_emit
 
 from ._data_fixtures import MembershipSpec, RecordSpec, build_data_emit
+from ._golden_cases import (
+    EVERY_ATOM,
+    FIXTURES,
+    INSTANCE_RESTRICTED,
+    GoldenCase,
+    event_instants,
+    open_case_playback,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 # ---------------------------------------------------------------------------
 # Shared column shapes
@@ -45,12 +59,6 @@ _LIFECYCLE_COLS: list[dict[str, object]] = [
 
 _PATIENT_COLS: list[dict[str, object]] = [
     *_LIFECYCLE_COLS,
-    prop_column(
-        "prop__patient_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
     prop_column(
         "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
     ),
@@ -85,10 +93,6 @@ _TAGS_COLS: list[dict[str, object]] = [
     {"name": "elem__tag", "type": "VARCHAR"},
 ]
 
-_ENUM_DOMAINS = {
-    "enum_domains": {"patient": {"patient_type": enum_options("doctor", "nurse")}}
-}
-
 
 def _make_anchor() -> EffectiveAnchor:
     """A fixed UTC anchor for ts-rendering tests."""
@@ -101,14 +105,13 @@ def _make_anchor() -> EffectiveAnchor:
 def _build_full_scenario(tmp_path: Path) -> Path:
     """Two record kinds + two membership tables, spanning a cross-family tape.
 
-    patient (sub-typed doctor/nurse): p1 (doctor) c@10 u@15 d@25;
-    p2 (nurse) c@12. widget (not sub-typed): w1 c@8 u@20.
-    membership__patient__team: p1 join@10 leave@25; p2 join@12.
-    membership__widget__tags: w1 join@8.
+    patient: p1 c@10 u@15 d@25; p2 c@12. widget: w1 c@8 u@20.
+    membership__patient__capacity__holders: p1 join@10 leave@25; p2 join@12.
+    membership__widget__capacity__holders: w1 join@8.
     """
     patient_rows = [
-        ("trunk", "p1", 10, False, 25, 25, 0, "doctor", "Alice", "checked-in"),
-        ("trunk", "p2", 12, True, None, 12, 1, "nurse", "Bob", "waiting"),
+        ("trunk", "p1", 10, False, 25, 25, 0, "Alice", "checked-in"),
+        ("trunk", "p2", 12, True, None, 12, 1, "Bob", "waiting"),
     ]
     widget_rows = [
         ("trunk", "w1", 8, True, None, 20, 0, "Gadget", "2"),
@@ -134,11 +137,10 @@ def _build_full_scenario(tmp_path: Path) -> Path:
             RecordSpec("widget", _WIDGET_COLS, widget_rows),
         ],
         memberships=[
-            MembershipSpec("patient", "team", _TEAM_COLS, team_rows),
-            MembershipSpec("widget", "tags", _TAGS_COLS, tags_rows),
+            MembershipSpec("patient", HOLDERS, _TEAM_COLS, team_rows),
+            MembershipSpec("widget", HOLDERS, _TAGS_COLS, tags_rows),
         ],
         history_rows=history_rows,
-        extra=_ENUM_DOMAINS,
     )
 
 
@@ -146,12 +148,22 @@ def _full_selection() -> PlaybackSelection:
     """Select every atom of the full scenario, full properties/fields."""
     return PlaybackSelection(
         records=(
-            RecordAtomSelection("patient", (), None, None),
-            RecordAtomSelection("widget", (), None, None),
+            RecordAtomSelection(kind="patient", properties=None, record_ids=None),
+            RecordAtomSelection(kind="widget", properties=None, record_ids=None),
         ),
         memberships=(
-            MembershipAtomSelection("patient", (), "team", None, None),
-            MembershipAtomSelection("widget", (), "tags", None, None),
+            MembershipAtomSelection(
+                owner_kind="patient",
+                property_name=HOLDERS,
+                fields=None,
+                owner_record_ids=None,
+            ),
+            MembershipAtomSelection(
+                owner_kind="widget",
+                property_name=HOLDERS,
+                fields=None,
+                owner_record_ids=None,
+            ),
         ),
     )
 
@@ -174,7 +186,7 @@ class TestCanonicalOrder:
     def test_owner_create_precedes_coincident_join(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         ordered = _keys(events)
@@ -185,7 +197,7 @@ class TestCanonicalOrder:
     def test_leave_precedes_owner_coincident_delete(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         ordered = _keys(events)
@@ -196,7 +208,7 @@ class TestCanonicalOrder:
     def test_full_cross_family_order(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         assert _keys(events) == [
@@ -234,13 +246,13 @@ class TestCanonicalOrder:
         )
         selection = PlaybackSelection(
             records=(
-                RecordAtomSelection("alpha", (), None, None),
-                RecordAtomSelection("beta", (), None, None),
+                RecordAtomSelection(kind="alpha", properties=None, record_ids=None),
+                RecordAtomSelection(kind="beta", properties=None, record_ids=None),
             ),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         kinds = [e.atom.kind for e in events]
@@ -251,17 +263,100 @@ class TestCanonicalOrder:
 # seq
 # ---------------------------------------------------------------------------
 
+_SEQ_SELECTIONS = (EVERY_ATOM, INSTANCE_RESTRICTED)
+"""The golden scenario's selections the seq claims are pinned under: every
+atom, and record_ids / owner_record_ids each a strict non-empty subset."""
+
+
+def _golden_scenario_case(selection_name: str) -> GoldenCase:
+    """The golden-scenario golden case for the named selection."""
+    (fixture,) = (f for f in FIXTURES if f.name == "golden_scenario")
+    return GoldenCase(fixture, selection_name)
+
+
+def _full_play(emit_dir: Path, case: GoldenCase) -> list[PlaybackEvent]:
+    """The case's full play, events(None, None)."""
+    with open_case_playback(emit_dir, case) as (playback, _selection):
+        return list(playback.events(None, None))
+
+
+def _starts_within_tape(position: str, instants: tuple[int, ...]) -> tuple[int, ...]:
+    """The start points S of a position class over the event instants: one
+    before the first ("before"), every instant ("at"), or one past each
+    instant that has a gap before the next ("between")."""
+    if position == "before":
+        return (instants[0] - 1,)
+    if position == "at":
+        return instants
+    return tuple(t + 1 for t, nxt in zip(instants, instants[1:]) if nxt - t > 1)
+
+
+def _expected_first_seq(full: list[PlaybackEvent], start: int) -> int:
+    """1 + the number of the full play's events before `start`."""
+    return 1 + sum(1 for event in full if event.event_sim_time < start)
+
 
 class TestSeq:
+    @pytest.mark.parametrize("selection_name", _SEQ_SELECTIONS)
+    @pytest.mark.parametrize("position", ("before", "at", "between"))
+    def test_first_seq_counts_in_scope_events_before_start(
+        self, tmp_path: Path, selection_name: str, position: str
+    ) -> None:
+        """Claim 5: events(S, None)'s first event carries 1 + the in-scope
+        events before S."""
+        case = _golden_scenario_case(selection_name)
+        emit_dir = case.fixture.build(tmp_path)
+        full = _full_play(emit_dir, case)
+        starts = _starts_within_tape(
+            position, event_instants(e.event_sim_time for e in full)
+        )
+        assert starts, f"the golden scenario has no {position!r} start"
+
+        with open_case_playback(emit_dir, case) as (playback, _selection):
+            for start in starts:
+                first = next(iter(playback.events(start, None)))
+                assert first.seq == _expected_first_seq(full, start), (
+                    f"events({start}, None)"
+                )
+
+    @pytest.mark.parametrize("selection_name", _SEQ_SELECTIONS)
+    def test_start_after_tape_is_empty(
+        self, tmp_path: Path, selection_name: str
+    ) -> None:
+        """Claim 5: events(S, None) for S after the last instant is empty."""
+        case = _golden_scenario_case(selection_name)
+        emit_dir = case.fixture.build(tmp_path)
+        full = _full_play(emit_dir, case)
+
+        with open_case_playback(emit_dir, case) as (playback, _selection):
+            tail = list(playback.events(full[-1].event_sim_time + 1, None))
+
+        assert tail == []
+
+    @pytest.mark.parametrize("selection_name", _SEQ_SELECTIONS)
+    def test_seek_events_are_the_full_play_after_t(
+        self, tmp_path: Path, selection_name: str
+    ) -> None:
+        """Claim 2: at every event instant T, seek(T).events() is the full
+        play's events after T, seq included."""
+        case = _golden_scenario_case(selection_name)
+        emit_dir = case.fixture.build(tmp_path)
+        full = _full_play(emit_dir, case)
+
+        with open_case_playback(emit_dir, case) as (playback, _selection):
+            for at in event_instants(e.event_sim_time for e in full):
+                expected = [e for e in full if e.event_sim_time > at]
+                assert list(playback.seek(at).events()) == expected, f"seek({at})"
+
     def test_entry_point_invariant(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             full = list(playback.events(None, None))
 
         cut_time = full[4].event_sim_time
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             tail = list(playback.events(cut_time, None))
 
         expected_tail = [e for e in full if e.event_sim_time >= cut_time]
@@ -281,17 +376,24 @@ class TestSeq:
         emit_dir = build_data_emit(
             tmp_path,
             records=[RecordSpec("patient", _PATIENT_COLS[:-1], [])],
-            memberships=[MembershipSpec("patient", "team", _TEAM_COLS, team_rows)],
+            memberships=[MembershipSpec("patient", HOLDERS, _TEAM_COLS, team_rows)],
         )
         selection = PlaybackSelection(
             records=(),
-            memberships=(MembershipAtomSelection("patient", (), "team", None, None),),
+            memberships=(
+                MembershipAtomSelection(
+                    owner_kind="patient",
+                    property_name=HOLDERS,
+                    fields=None,
+                    owner_record_ids=None,
+                ),
+            ),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events1 = list(playback.events(None, None))
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events2 = list(playback.events(None, None))
 
         assert len(events1) == 2
@@ -310,35 +412,55 @@ class TestProjection:
     ) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("patient", (), ("name",), None),),
+            records=(
+                RecordAtomSelection(
+                    kind="patient", properties=("name",), record_ids=None
+                ),
+            ),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         updates = [e for e in events if e.op == "u"]
         assert len(updates) == 1
-        assert updates[0].after == {"record_id": "p1", "prop__name": "Alice"}
+        assert updates[0].after == {
+            "record_id": "p1",
+            "record_index": "0",
+            "origin": "listed",
+            "origin_number": None,
+            "prop__name": "Alice",
+        }
 
     def test_seq_invariant_under_properties_selection(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             full = list(playback.events(None, None))
 
         narrow = PlaybackSelection(
             records=(
-                RecordAtomSelection("patient", (), (), None),
-                RecordAtomSelection("widget", (), (), None),
+                RecordAtomSelection(kind="patient", properties=(), record_ids=None),
+                RecordAtomSelection(kind="widget", properties=(), record_ids=None),
             ),
             memberships=(
-                MembershipAtomSelection("patient", (), "team", (), None),
-                MembershipAtomSelection("widget", (), "tags", (), None),
+                MembershipAtomSelection(
+                    owner_kind="patient",
+                    property_name=HOLDERS,
+                    fields=(),
+                    owner_record_ids=None,
+                ),
+                MembershipAtomSelection(
+                    owner_kind="widget",
+                    property_name=HOLDERS,
+                    fields=(),
+                    owner_record_ids=None,
+                ),
             ),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, narrow, None)
+            playback = open_playback(emit, narrow, None, discard_notice_sink)
             narrowed = list(playback.events(None, None))
 
         assert [e.seq for e in narrowed] == [e.seq for e in full]
@@ -350,14 +472,24 @@ class TestProjection:
         emit_dir = _build_full_scenario(tmp_path)
         selection = PlaybackSelection(
             records=(),
-            memberships=(MembershipAtomSelection("patient", (), "team", (), None),),
+            memberships=(
+                MembershipAtomSelection(
+                    owner_kind="patient",
+                    property_name=HOLDERS,
+                    fields=(),
+                    owner_record_ids=None,
+                ),
+            ),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         for e in events:
-            assert e.after == {"record_id": e.record_id}
+            assert e.after == {
+                "record_id": e.record_id,
+                "join_index": str(e.join_index),
+            }
 
 
 # ---------------------------------------------------------------------------
@@ -380,7 +512,7 @@ _GUEST_COLS: list[dict[str, object]] = [
 
 
 class TestIdentityProjection:
-    def test_identity_none_default_matches_pre_sprint_after_shape(
+    def test_identity_none_publishes_every_declared_surface_in_after_map(
         self, tmp_path: Path
     ) -> None:
         rows = [("trunk", "g1", "5001", 10, True, None, 10, 0, "Alice")]
@@ -388,15 +520,21 @@ class TestIdentityProjection:
             tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
         )
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("guest", (), None, None),), memberships=()
+            records=(
+                RecordAtomSelection(kind="guest", properties=None, record_ids=None),
+            ),
+            memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         assert events[0].after == {
             "record_id": "g1",
             "presentation_id": "5001",
+            "record_index": "0",
+            "origin": "listed",
+            "origin_number": None,
             "prop__name": "Alice",
         }
         assert events[0].presentation_id == "5001"
@@ -409,11 +547,18 @@ class TestIdentityProjection:
             tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
         )
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("guest", (), None, None, ("record_id",)),),
+            records=(
+                RecordAtomSelection(
+                    kind="guest",
+                    properties=None,
+                    record_ids=None,
+                    identity=("record_id",),
+                ),
+            ),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         assert events[0].after == {"record_id": "g1", "prop__name": "Alice"}
@@ -425,18 +570,28 @@ class TestIdentityProjection:
             tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
         )
         full = PlaybackSelection(
-            records=(RecordAtomSelection("guest", (), None, None),), memberships=()
-        )
-        with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, full, None)
-            full_events = list(playback.events(None, None))
-
-        narrow = PlaybackSelection(
-            records=(RecordAtomSelection("guest", (), None, None, ("record_id",)),),
+            records=(
+                RecordAtomSelection(kind="guest", properties=None, record_ids=None),
+            ),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, narrow, None)
+            playback = open_playback(emit, full, None, discard_notice_sink)
+            full_events = list(playback.events(None, None))
+
+        narrow = PlaybackSelection(
+            records=(
+                RecordAtomSelection(
+                    kind="guest",
+                    properties=None,
+                    record_ids=None,
+                    identity=("record_id",),
+                ),
+            ),
+            memberships=(),
+        )
+        with open_emit(emit_dir) as emit:
+            playback = open_playback(emit, narrow, None, discard_notice_sink)
             narrowed = list(playback.events(None, None))
 
         assert [e.seq for e in narrowed] == [e.seq for e in full_events]
@@ -451,33 +606,25 @@ class TestIdentityProjection:
 
 
 class TestPopulationRestriction:
-    def test_sub_types_restriction_changes_scope(self, tmp_path: Path) -> None:
-        emit_dir = _build_full_scenario(tmp_path)
-        selection = PlaybackSelection(
-            records=(RecordAtomSelection("patient", ("doctor",), None, None),),
-            memberships=(),
-        )
-        with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
-            events = list(playback.events(None, None))
-
-        assert {e.record_id for e in events} == {"p1"}
-
     def test_record_ids_restriction_is_pure_row_selection(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             full = list(playback.events(None, None))
         unrestricted_p1 = [
             e for e in full if e.record_id == "p1" and e.op in ("c", "u", "d")
         ]
 
         restricted = PlaybackSelection(
-            records=(RecordAtomSelection("patient", (), None, frozenset({"p1"})),),
+            records=(
+                RecordAtomSelection(
+                    kind="patient", properties=None, record_ids=frozenset({"p1"})
+                ),
+            ),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, restricted, None)
+            playback = open_playback(emit, restricted, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         assert [e.record_id for e in events] == ["p1", "p1", "p1"]
@@ -496,7 +643,9 @@ class TestTsRendering:
         emit_dir = _build_full_scenario(tmp_path)
         anchor = _make_anchor()
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), anchor)
+            playback = open_playback(
+                emit, _full_selection(), anchor, discard_notice_sink
+            )
             events = list(playback.events(None, None))
 
         for e in events:
@@ -506,7 +655,7 @@ class TestTsRendering:
     def test_ts_without_anchor_is_raw_int(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         for e in events:
@@ -525,28 +674,42 @@ class TestLaziness:
     ) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
-            calls = {"n": 0}
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
+            calls: list[str] = []
             original_query = emit.query
+            original_query_batches = emit.query_batches
 
             def _tracking_query(
                 sql: str, parameters: tuple[object, ...]
             ) -> list[tuple[object, ...]]:
-                calls["n"] += 1
+                calls.append("query")
                 return original_query(sql, parameters)
 
+            def _tracking_query_batches(
+                sql: str, parameters: tuple[object, ...], batch_rows: int
+            ) -> Iterator[list[tuple[object, ...]]]:
+                calls.append("query_batches")
+                return original_query_batches(sql, parameters, batch_rows)
+
             monkeypatch.setattr(emit, "query", _tracking_query)
+            monkeypatch.setattr(emit, "query_batches", _tracking_query_batches)
 
             iterator = playback.events(None, None)
-            assert calls["n"] == 0
+            bounded = playback.events(12, None)
+            assert calls == []
 
             next(iterator)
-            assert calls["n"] > 0
+            assert "query_batches" in calls
+            calls.clear()
+
+            next(bounded)
+            assert "query" in calls
+            assert "query_batches" in calls
 
     def test_two_iterators_advance_independently(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             it1 = playback.events(None, None)
             it2 = playback.events(None, None)
 
@@ -569,7 +732,7 @@ class TestBounds:
     def test_equal_bounds_yields_empty(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             events = list(playback.events(10, 10))
 
         assert events == []
@@ -577,21 +740,21 @@ class TestBounds:
     def test_start_greater_than_end_raises(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             with pytest.raises(PlaybackError):
                 playback.events(20, 10)
 
     def test_negative_start_raises(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             with pytest.raises(PlaybackError):
                 playback.events(-1, None)
 
     def test_negative_end_raises(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, _full_selection(), None)
+            playback = open_playback(emit, _full_selection(), None, discard_notice_sink)
             with pytest.raises(PlaybackError):
                 playback.events(None, -1)
 
@@ -607,8 +770,13 @@ class TestBounds:
                 raise AssertionError("open_playback must not read tables")
 
             monkeypatch.setattr(emit, "query", _fail_query)
-            open_playback(emit, _full_selection(), None)
+            open_playback(emit, _full_selection(), None, discard_notice_sink)
 
+    @pytest.mark.nonconformant_emit(
+        checks=frozenset({"C1", "C8"}),
+        reason="a second sidecar branch (trunk@alt) is the subject; the "
+        "single-branch guard must refuse it",
+    )
     def test_open_playback_passes_through_single_branch_guard(
         self, tmp_path: Path
     ) -> None:
@@ -625,7 +793,7 @@ class TestBounds:
 
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError):
-                open_playback(emit, _full_selection(), None)
+                open_playback(emit, _full_selection(), None, discard_notice_sink)
 
 
 # ---------------------------------------------------------------------------
@@ -634,74 +802,20 @@ class TestBounds:
 
 
 class TestCorruptedTapes:
-    def test_resampled_discriminator_plays_as_cell_value(self, tmp_path: Path) -> None:
-        rows = [("trunk", "p1", 10, True, None, 10, 0, "phantom", "Alice", "x")]
-        emit_dir = build_data_emit(
-            tmp_path,
-            records=[RecordSpec("patient", _PATIENT_COLS, rows)],
-            extra=_ENUM_DOMAINS,
-        )
-        selection = PlaybackSelection(
-            records=(RecordAtomSelection("patient", (), None, None),), memberships=()
-        )
-        with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
-            events = list(playback.events(None, None))
-
-        assert events[0].atom.sub_type == "phantom"
-
-    def test_string_dirt_and_null_stamp_verbatim(self, tmp_path: Path) -> None:
-        rows = [
-            ("trunk", "p1", 10, True, None, 10, 0, "###dirt###", "Alice", "x"),
-            ("trunk", "p2", 11, True, None, 11, 1, None, "Bob", "y"),
-        ]
-        emit_dir = build_data_emit(
-            tmp_path,
-            records=[RecordSpec("patient", _PATIENT_COLS, rows)],
-            extra=_ENUM_DOMAINS,
-        )
-        selection = PlaybackSelection(
-            records=(RecordAtomSelection("patient", (), None, None),), memberships=()
-        )
-        with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
-            events = {e.record_id: e for e in playback.events(None, None)}
-
-        assert events["p1"].atom.sub_type == "###dirt###"
-        assert events["p2"].atom.sub_type is None
-
-    def test_orphan_membership_row_plays_with_owner_sub_type_null(
-        self, tmp_path: Path
-    ) -> None:
-        team_rows = [("trunk", "ghost123", 5, None, "lead")]
-        emit_dir = build_data_emit(
-            tmp_path,
-            records=[RecordSpec("patient", _PATIENT_COLS, [])],
-            memberships=[MembershipSpec("patient", "team", _TEAM_COLS, team_rows)],
-            extra=_ENUM_DOMAINS,
-        )
-        selection = PlaybackSelection(
-            records=(),
-            memberships=(MembershipAtomSelection("patient", (), "team", None, None),),
-        )
-        with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
-            events = list(playback.events(None, None))
-
-        assert len(events) == 1
-        assert events[0].record_id == "ghost123"
-        assert events[0].atom.owner_sub_type is None
-
     def test_deleted_records_ids_select_nothing(self, tmp_path: Path) -> None:
         emit_dir = _build_full_scenario(tmp_path)
         selection = PlaybackSelection(
             records=(
-                RecordAtomSelection("patient", (), None, frozenset({"deleted-pin-id"})),
+                RecordAtomSelection(
+                    kind="patient",
+                    properties=None,
+                    record_ids=frozenset({"deleted-pin-id"}),
+                ),
             ),
             memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = list(playback.events(None, None))
 
         assert events == []
@@ -715,10 +829,13 @@ class TestCorruptedTapes:
             tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
         )
         selection = PlaybackSelection(
-            records=(RecordAtomSelection("guest", (), None, None),), memberships=()
+            records=(
+                RecordAtomSelection(kind="guest", properties=None, record_ids=None),
+            ),
+            memberships=(),
         )
         with open_emit(emit_dir) as emit:
-            playback = open_playback(emit, selection, None)
+            playback = open_playback(emit, selection, None, discard_notice_sink)
             events = {e.record_id: e for e in playback.events(None, None)}
 
         assert events["g1"].after["presentation_id"] == "collide"

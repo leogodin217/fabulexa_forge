@@ -49,7 +49,9 @@ def test_write_query_specs_duckdb_arm_lands_keyed_constraints(tmp_path: Path) ->
         report = write_query_specs(emit, specs, out_path, "duckdb")
 
     row_counts = {table.name: table.row_count for table in report.tables}
-    assert row_counts == {"dim_entity": 2, "dim_history": 3}
+    # 7 = the fixture's five creation seeds for j001 (state, run, capacity units,
+    # allocated, queue at 5) plus its two state writes (in_progress 15, completed 25).
+    assert row_counts == {"dim_entity": 2, "dim_history": 7}
     assert "PRIMARY KEY" in constraint_types(out_path, "dim_entity")
     assert constraint_types(out_path, "dim_history") == []
 
@@ -92,7 +94,13 @@ def test_write_query_specs_duckdb_arm_forwards_provenance_verbatim(
             source_table="records__entity", source_column="record_id"
         )
     }
-    kind_values = {"item_type": (KindValueEntry(label="Entity", source_kind="entity"),)}
+    kind_values = {
+        "item_type": (
+            KindValueEntry(
+                label="Entity", source_kind="entity", author_description=None
+            ),
+        )
+    }
     author_descriptions = {"id": "The entity's stable identifier."}
     spec = QuerySpec(
         table_name="dim_entity",
@@ -127,7 +135,13 @@ def test_write_query_specs_csv_arm_forwards_provenance_verbatim(
             source_table="records__entity", source_column="record_id"
         )
     }
-    kind_values = {"item_type": (KindValueEntry(label="Entity", source_kind="entity"),)}
+    kind_values = {
+        "item_type": (
+            KindValueEntry(
+                label="Entity", source_kind="entity", author_description=None
+            ),
+        )
+    }
     author_descriptions = {"id": "The entity's stable identifier."}
     spec = QuerySpec(
         table_name="dim_entity",

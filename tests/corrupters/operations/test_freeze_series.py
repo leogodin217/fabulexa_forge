@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import random
+from typing import TYPE_CHECKING
+
+import pytest
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column
 
 from fabulexa_forge.config.models import (
     Amount,
@@ -11,22 +15,53 @@ from fabulexa_forge.config.models import (
     FreezeSeries,
     Target,
 )
+from fabulexa_forge.corrupters.impact.drafts import (
+    AppliedOperation,
+    ResolutionScope,
+    RowRemovedAct,
+)
+from fabulexa_forge.corrupters.impact.resolve import resolve_impacts
 from fabulexa_forge.corrupters.operations.freeze_series import FreezeSeriesCorrupter
 from fabulexa_forge.corrupters.state import CorruptState
-from fabulexa_forge.reader.sidecar import BranchEntry, Sidecar
 
 from .._helpers import (
     CallOrderRandom,
     FixedSampleRandom,
-    column_spec,
-    sidecar,
-    table_spec,
+    declared_sidecar,
     working_table,
 )
+
+if TYPE_CHECKING:
+    from fabulexa_forge.corrupters.manifest import DefectRecord
+    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 _FORK_PATH = "trunk"
 _SLICE_AT = 100
 _HANDLER = FreezeSeriesCorrupter()
+
+_ACTOR = TypeDecl(
+    name="actor",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        prop_column(
+            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
+    ),
+)
+
+
+@pytest.fixture(scope="module")
+def sidecar(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
+    """The declared sidecar of the one `actor` type."""
+    return declared_sidecar(
+        tmp_path_factory.mktemp("emit"),
+        types=(_ACTOR,),
+        lifecycles=(),
+        engine_kinds=(),
+        extra=None,
+        slice_at=_SLICE_AT,
+    )
 
 
 class _FixedCutRandom(random.Random):
@@ -42,32 +77,8 @@ class _FixedCutRandom(random.Random):
         return self._cut
 
 
-def _history_spec() -> object:
-    return table_spec(
-        "history",
-        "fixed",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("kind", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("property", "VARCHAR"),
-            column_spec("sim_time", "BIGINT"),
-            column_spec("value", "VARCHAR"),
-        ),
-    )
-
-
-def _records_actor_spec() -> object:
-    return table_spec(
-        "records__actor",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("prop__status", "VARCHAR"),
-        ),
-        record_kind="actor",
-    )
+def _spec(sidecar: Sidecar, name: str) -> TableSpec:
+    return next(spec for spec in sidecar.tables() if spec.name == name)
 
 
 def _row(
@@ -89,30 +100,38 @@ def _row(
 
 
 def _records_row(status: str, *, record_id: str = "a001") -> dict[str, object]:
-    return {"fork_path": _FORK_PATH, "record_id": record_id, "prop__status": status}
-
-
-def _sidecar(*, slice_at: int = _SLICE_AT) -> Sidecar:
-    return sidecar(
-        (_history_spec(), _records_actor_spec()),
-        branches=(BranchEntry(fork_path=_FORK_PATH, parent=None, slice_at=slice_at),),
-    )
+    return {
+        "fork_path": _FORK_PATH,
+        "record_id": record_id,
+        "created_sim_time": 10,
+        "active": True,
+        "deactivated_at": None,
+        "last_mutation_sim_time": 10,
+        "record_index": 1,
+        "origin": "listed",
+        "origin_number": 1,
+        "prop__status": status,
+    }
 
 
 def _state(
+    sidecar: Sidecar,
     history_rows: list[dict[str, object]],
     records_rows: list[dict[str, object]] | None = None,
 ) -> CorruptState:
     return CorruptState(
         tables={
-            "history": working_table(_history_spec(), history_rows),
-            "records__actor": working_table(_records_actor_spec(), records_rows or []),
+            "history": working_table(_spec(sidecar, "history"), history_rows),
+            "records__actor": working_table(
+                _spec(sidecar, "records__actor"), records_rows or []
+            ),
         }
     )
 
 
 def _apply(
     state: CorruptState,
+    sidecar: Sidecar,
     *,
     cut: str = "after_first",
     count: int | None = None,
@@ -121,8 +140,7 @@ def _apply(
     seed: int = 1,
     placement: object = None,
     rng: random.Random | None = None,
-    slice_at: int = _SLICE_AT,
-) -> object:
+) -> AppliedOperation:
     amount = Amount(count=count) if count is not None else Amount(rate=rate)
     op = FreezeSeries(
         kind="freeze_series",
@@ -137,7 +155,27 @@ def _apply(
         "rule#0",
         rng if rng is not None else random.Random(seed),
         _FORK_PATH,
-        _sidecar(slice_at=slice_at),
+        sidecar,
+    )
+
+
+def _resolve(
+    state: CorruptState,
+    applied: AppliedOperation,
+    sidecar: Sidecar,
+    *,
+    slice_at: int = _SLICE_AT,
+) -> tuple[DefectRecord, ...]:
+    """The operation's resolved defect records."""
+    return resolve_impacts(
+        ResolutionScope(
+            before=applied.before,
+            state=state,
+            drafts=applied.drafts,
+            sidecar=sidecar,
+            fork_path=_FORK_PATH,
+            slice_at=slice_at,
+        )
     )
 
 
@@ -146,16 +184,16 @@ def _apply(
 # ---------------------------------------------------------------------------
 
 
-def test_single_event_series_is_a_noop() -> None:
-    state = _state([_row(10, "a", record_id="a001")])
-    outcome = _apply(state, rate=1.0)
+def test_single_event_series_is_a_noop(sidecar: Sidecar) -> None:
+    state = _state(sidecar, [_row(10, "a", record_id="a001")])
+    outcome = _apply(state, sidecar, rate=1.0)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
     assert state.tables["history"].data.num_rows == 1
 
 
-def test_series_units_enumerated_in_lexicographic_order() -> None:
+def test_series_units_enumerated_in_lexicographic_order(sidecar: Sidecar) -> None:
     """Three qualifying series of distinct timeline lengths; cut: random
     draws one randrange(1, N) per selected series, in ascending (kind,
     record_id, property) order -- verified by the per-series N in each call.
@@ -165,9 +203,9 @@ def test_series_units_enumerated_in_lexicographic_order() -> None:
         *[_row(t, "v", record_id="b1") for t in (10, 20, 30, 40)],  # N=4
         *[_row(t, "v", record_id="c1") for t in (10, 20)],  # N=2
     ]
-    state = _state(rows)
+    state = _state(sidecar, rows)
     rng = CallOrderRandom(seed=5)
-    outcome = _apply(state, cut="random", rate=1.0, rng=rng)
+    outcome = _apply(state, sidecar, cut="random", rate=1.0, rng=rng)
     assert outcome.units_selected == 3
     assert rng.randrange_calls == [(1, 3), (1, 4), (1, 2)]
 
@@ -177,33 +215,38 @@ def test_series_units_enumerated_in_lexicographic_order() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_cut_after_first_keeps_exactly_the_first_row() -> None:
-    state = _state([_row(10, "old"), _row(20, "mid"), _row(30, "new")])
-    _apply(state, cut="after_first", count=1)
+def test_cut_after_first_keeps_exactly_the_first_row(sidecar: Sidecar) -> None:
+    state = _state(sidecar, [_row(10, "old"), _row(20, "mid"), _row(30, "new")])
+    _apply(state, sidecar, cut="after_first", count=1)
     history = state.tables["history"].data
     assert history.num_rows == 1
     assert history.column("sim_time").to_pylist() == [10]
 
 
-def test_rows_past_slice_at_are_part_of_the_removed_tail() -> None:
-    state = _state([_row(10, "old"), _row(20, "mid"), _row(150, "future")])
-    outcome = _apply(state, cut="after_first", count=1, slice_at=100)
+def test_rows_past_slice_at_are_part_of_the_removed_tail(sidecar: Sidecar) -> None:
+    state = _state(sidecar, [_row(10, "old"), _row(20, "mid"), _row(150, "future")])
+    outcome = _apply(state, sidecar, cut="after_first", count=1)
     assert outcome.units_affected == 1
-    assert len(outcome.defects) == 2
+    assert len(outcome.drafts) == 2
+    assert len(_resolve(state, outcome, sidecar, slice_at=100)) == 2
     history = state.tables["history"].data
     assert history.column("sim_time").to_pylist() == [10]
 
 
-def test_where_matching_one_row_still_freezes_the_series_full_tail() -> None:
+def test_where_matching_one_row_still_freezes_the_series_full_tail(
+    sidecar: Sidecar,
+) -> None:
     """`where` narrows series *membership* (sim_time=20 matches only the
     middle row), but the freeze acts on the whole timeline: the un-matched
     tail row (sim_time=30) is removed too."""
-    state = _state([_row(10, "old"), _row(20, "mid"), _row(30, "new")])
-    outcome = _apply(state, cut="after_first", rate=1.0, where={"sim_time": "20"})
+    state = _state(sidecar, [_row(10, "old"), _row(20, "mid"), _row(30, "new")])
+    outcome = _apply(
+        state, sidecar, cut="after_first", rate=1.0, where={"sim_time": "20"}
+    )
     assert outcome.units_affected == 1
     history = state.tables["history"].data
     assert history.column("sim_time").to_pylist() == [10]
-    removed_times = {dict(d.location.row.keys)["sim_time"] for d in outcome.defects}
+    removed_times = {dict(d.location.row.keys)["sim_time"] for d in outcome.drafts}
     assert removed_times == {"20", "30"}
 
 
@@ -212,23 +255,29 @@ def test_where_matching_one_row_still_freezes_the_series_full_tail() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_one_frozen_series_event_defect_per_removed_row() -> None:
-    state = _state([_row(10, "old"), _row(20, "mid"), _row(30, "new")])
-    outcome = _apply(state, cut="after_first", count=1)
+def test_one_frozen_series_event_defect_per_removed_row(sidecar: Sidecar) -> None:
+    state = _state(sidecar, [_row(10, "old"), _row(20, "mid"), _row(30, "new")])
+    outcome = _apply(state, sidecar, cut="after_first", count=1)
     assert outcome.units_selected == 1
     assert outcome.units_affected == 1
-    assert len(outcome.defects) == 2
-    assert {d.defect_class for d in outcome.defects} == {"frozen_series_event"}
+    assert len(outcome.drafts) == 2
+    assert {d.defect_class for d in outcome.drafts} == {"frozen_series_event"}
+    assert [d.acts for d in outcome.drafts] == [
+        (RowRemovedAct("history", _row(20, "mid")),),
+        (RowRemovedAct("history", _row(30, "new")),),
+    ]
 
 
-def test_defect_location_is_source_coordinate() -> None:
-    state = _state([_row(10, "old"), _row(20, "mid"), _row(30, "new")])
-    outcome = _apply(state, cut="after_first", count=1)
-    times = {dict(d.location.row.keys)["sim_time"] for d in outcome.defects}
+def test_defect_location_is_source_coordinate(sidecar: Sidecar) -> None:
+    state = _state(sidecar, [_row(10, "old"), _row(20, "mid"), _row(30, "new")])
+    outcome = _apply(state, sidecar, cut="after_first", count=1)
+    times = {dict(d.location.row.keys)["sim_time"] for d in outcome.drafts}
     assert times == {"20", "30"}
 
 
-def test_units_affected_lower_than_defect_count_over_multiple_series() -> None:
+def test_units_affected_lower_than_defect_count_over_multiple_series(
+    sidecar: Sidecar,
+) -> None:
     """Two selected series, each losing >= 1 row: units_affected (2) < the
     total defect count -- the first operation where the shipped
     units_affected == len(defects) equality breaks."""
@@ -236,44 +285,50 @@ def test_units_affected_lower_than_defect_count_over_multiple_series() -> None:
         *[_row(t, "v", record_id="a1") for t in (10, 20, 30)],
         *[_row(t, "v", record_id="b1") for t in (10, 20)],
     ]
-    state = _state(rows)
-    outcome = _apply(state, cut="after_first", rate=1.0)
+    state = _state(sidecar, rows)
+    outcome = _apply(state, sidecar, cut="after_first", rate=1.0)
     assert outcome.units_affected == 2
-    assert len(outcome.defects) == 3
+    assert len(outcome.drafts) == 3
 
 
 # ---------------------------------------------------------------------------
-# Impact: the anchor-participant rule (§ The impact rule)
+# Impact: the anchor-participant rule (§ The impact model)
 # ---------------------------------------------------------------------------
 
 
-def test_suppressed_tail_containing_anchor_declares_c6_on_ex_anchor_only() -> None:
+def test_suppressed_tail_containing_anchor_declares_c6_on_ex_anchor_only(
+    sidecar: Sidecar,
+) -> None:
     """Anchor is (40, "active"); freezing after the first row suppresses
     both the mid row and the anchor. Only the ex-anchor row's record
-    declares C6; the rest of the tail declares beyond-c1-c12."""
+    declares C6; the rest of the tail declares none."""
     state = _state(
+        sidecar,
         [_row(10, "old"), _row(20, "mid"), _row(40, "active")],
         records_rows=[_records_row("active")],
     )
-    outcome = _apply(state, cut="after_first", count=1)
-    by_time = {dict(d.location.row.keys)["sim_time"]: d.impact for d in outcome.defects}
+    outcome = _apply(state, sidecar, cut="after_first", count=1)
+    by_time = {
+        dict(d.location.row.keys)["sim_time"]: d.impact
+        for d in _resolve(state, outcome, sidecar)
+    }
     assert by_time["40"] == ("C6",)
-    assert by_time["20"] == ("beyond-c1-c12",)
+    assert by_time["20"] == ("none",)
 
 
-def test_cut_entirely_below_anchor_declares_all_beyond_c1_c12() -> None:
+def test_cut_entirely_below_anchor_declares_all_none(sidecar: Sidecar) -> None:
     """slice_at=25 puts the C6-view anchor at (20, "mid"); a fixed cut of 2
     keeps [10, 20] (the anchor) and removes only the post-slice (40,
     "future") row -- anchor kept, so every removed row is a non-participant."""
     state = _state(
+        sidecar,
         [_row(10, "old"), _row(20, "mid"), _row(40, "future")],
         records_rows=[_records_row("mid")],
     )
-    outcome = _apply(
-        state, cut="random", rng=_FixedCutRandom(cut=2), slice_at=25, count=1
-    )
-    assert outcome.defects != ()
-    assert {d.impact for d in outcome.defects} == {("beyond-c1-c12",)}
+    outcome = _apply(state, sidecar, cut="random", rng=_FixedCutRandom(cut=2), count=1)
+    assert outcome.drafts != ()
+    resolved = _resolve(state, outcome, sidecar, slice_at=25)
+    assert {d.impact for d in resolved} == {("none",)}
     history = state.tables["history"].data
     assert history.column("sim_time").to_pylist() == [10, 20]
 
@@ -283,42 +338,48 @@ def test_cut_entirely_below_anchor_declares_all_beyond_c1_c12() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_entity_scoped_universe_is_terminal_row_record_ids() -> None:
+def test_entity_scoped_universe_is_terminal_row_record_ids(sidecar: Sidecar) -> None:
     state = _state(
+        sidecar,
         [
             _row(10, "v", record_id="rA"),
             _row(20, "v", record_id="rA"),
             _row(10, "v", record_id="rB"),
             _row(20, "v", record_id="rB"),
-        ]
+        ],
     )
     op_rng = FixedSampleRandom(["rA"], seed=2)
     outcome = _apply(
         state,
+        sidecar,
         cut="after_first",
         count=1,
         placement=EntityScoped(kind="entity_scoped", entities=Amount(count=1)),
         rng=op_rng,
     )
     assert outcome.units_selected == 1
-    (defect,) = outcome.defects
+    (defect,) = outcome.drafts
     assert dict(defect.location.row.keys)["record_id"] == "rA"
 
 
-def test_clustered_temporal_centers_draw_from_terminal_row_sim_times() -> None:
+def test_clustered_temporal_centers_draw_from_terminal_row_sim_times(
+    sidecar: Sidecar,
+) -> None:
     state = _state(
+        sidecar,
         [
             _row(10, "v", record_id="rA"),
             _row(20, "v", record_id="rA"),
             _row(50, "v", record_id="rB"),
             _row(60, "v", record_id="rB"),
-        ]
+        ],
     )
     # Terminal rows' sim_times are {20, 60}; force the one cluster center to
     # 20 -- only rA's series falls within the window (width 1).
     op_rng = FixedSampleRandom([20], seed=3)
     outcome = _apply(
         state,
+        sidecar,
         cut="after_first",
         count=1,
         placement=ClusteredTemporal(
@@ -327,7 +388,7 @@ def test_clustered_temporal_centers_draw_from_terminal_row_sim_times() -> None:
         rng=op_rng,
     )
     assert outcome.units_selected == 1
-    (defect,) = outcome.defects
+    (defect,) = outcome.drafts
     assert dict(defect.location.row.keys)["record_id"] == "rA"
 
 
@@ -336,14 +397,14 @@ def test_clustered_temporal_centers_draw_from_terminal_row_sim_times() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_rerun_with_same_seed_is_identical() -> None:
+def test_rerun_with_same_seed_is_identical(sidecar: Sidecar) -> None:
     rows = [
         *[_row(t, "v", record_id="a1") for t in (10, 20, 30)],
         *[_row(t, "v", record_id="b1") for t in (10, 20, 30, 40)],
     ]
-    state_a = _state(rows)
-    state_b = _state(rows)
-    outcome_a = _apply(state_a, cut="random", rate=1.0, seed=9)
-    outcome_b = _apply(state_b, cut="random", rate=1.0, seed=9)
-    assert outcome_a.defects == outcome_b.defects
+    state_a = _state(sidecar, rows)
+    state_b = _state(sidecar, rows)
+    outcome_a = _apply(state_a, sidecar, cut="random", rate=1.0, seed=9)
+    outcome_b = _apply(state_b, sidecar, cut="random", rate=1.0, seed=9)
+    assert outcome_a.drafts == outcome_b.drafts
     assert state_a.tables["history"].data.equals(state_b.tables["history"].data)

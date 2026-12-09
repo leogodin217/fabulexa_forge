@@ -1,11 +1,12 @@
 defect_counts:
-  inverted_interval: 2
+  inverted_interval: 1
 
 impact_union:
   - C10
 
 contains_defects:
   - class: inverted_interval
-    rule: invert_oncall
+    rule: invert_bed_stay
     impact: [C10]
-    location.table: membership__actor__oncall
+    location.table: membership__bed__capacity__holders
+    location.row.keys: [[fork_path, trunk], [record_id, b001], [join_index, "0"]]

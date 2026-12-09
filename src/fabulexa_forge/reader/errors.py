@@ -1,7 +1,7 @@
 """Reader error hierarchy for fabulexa_forge.reader.
 
 All errors are operational/structural problems that prevent opening or querying.
-Conformance failures (C1-C16) are reported as failing CheckResults, never raised.
+Conformance failures (C1-C20) are reported as failing CheckResults, never raised.
 """
 
 from __future__ import annotations
@@ -36,8 +36,21 @@ class SidecarStructureError(ReaderError):
     """base.json is the supported version but lacks the required top-level structure."""
 
 
+class RegistryValueError(ReaderError):
+    """A registry entry declares a value outside its enum where a caller needs
+    it narrowed (today: a role outside {"dimension", "fact"}).
+
+    The message names the kind and the declared value and directs the caller to
+    `fabulexa-forge validate`.
+    """
+
+
 class RunDatabaseError(ReaderError):
     """run.duckdb is unreadable, or a query failed to execute against it."""
+
+
+class RuntimeEnvironmentError(ReaderError):
+    """A forge runtime environment variable holds a value forge refuses."""
 
 
 class TableNotFoundError(ReaderError):
@@ -51,8 +64,8 @@ class ColumnNotFoundError(ReaderError):
 class PresentationKeysInvalidError(ReaderError):
     """The sidecar's presentation_keys block is present but incoherent.
 
-    Raised by Sidecar.presentation_keys() naming the kind (and sub-type)
-    and the violated clause. Absence of the block never raises.
+    Raised by Sidecar.presentation_keys() naming the kind and the violated
+    clause. Absence of the block never raises.
     """
 
 

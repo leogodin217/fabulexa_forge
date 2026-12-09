@@ -1,0 +1,3 @@
+[["record_id","string"],["created_sim_time","int64"],["active","bool"],["deactivated_at","int64"],["record_index","int64"],["origin","string"],["origin_number","int64"],["prop__capacity__units","string"],["prop__capacity__allocated","string"],["prop__capacity__queue","string"],["prop__name","string"],["created_sim_time_ts","string"],["deactivated_at_ts","string"]]
+["r01",0,true,null,0,"listed",null,"2","2","q01","Ada","2024-01-01T00:00:00+00:00",null]
+["r02",10,true,null,1,"arrives:agency",0,"1","0","q02","Bo","2024-01-01T00:00:00+00:00",null]

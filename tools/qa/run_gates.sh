@@ -35,7 +35,12 @@
 #   # codes; the determinism gate re-exports the given config from the given
 #   # bundle.
 #   tools/qa/run_gates.sh --dataset PATH.duckdb --config CONFIG.yaml --bundle DIR \
-#       [--expected-empty FILE] [--label NAME]
+#       [--expected-empty FILE] [--label NAME] [--base-date DATE] [--timezone TZ]
+#
+#   # --base-date / --timezone are passed verbatim to the determinism gate's
+#   # re-exports. Give the ones the dataset was exported with: an emit with no
+#   # `runtime` anchor refuses a source export without them, so the
+#   # re-export would fail and the determinism cell read FAIL.
 #
 # Exit codes:
 #   0    every dataset gated cleanly and passed
@@ -58,6 +63,7 @@ ONE_CONFIG=""
 ONE_BUNDLE=""
 ONE_ALLOW=""
 ONE_LABEL=""
+ONE_ANCHOR=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dataset)        ONE_DATASET="$2"; shift 2 ;;
@@ -65,11 +71,15 @@ while [[ $# -gt 0 ]]; do
     --bundle)         ONE_BUNDLE="$2";  shift 2 ;;
     --expected-empty) ONE_ALLOW="$2";   shift 2 ;;
     --label)          ONE_LABEL="$2";   shift 2 ;;
+    --base-date|--timezone) ONE_ANCHOR+=("$1" "$2"); shift 2 ;;
     -*) echo "unknown flag: $1" >&2; exit 2 ;;
     *) EXAMPLES+=("$1"); shift ;;
   esac
 done
 
+if [[ ${#ONE_ANCHOR[@]} -gt 0 && -z "$ONE_DATASET" ]]; then
+  echo "--base-date and --timezone are given with --dataset only" >&2; exit 2
+fi
 if [[ -n "$ONE_DATASET" || -n "$ONE_CONFIG" || -n "$ONE_BUNDLE" ]]; then
   if [[ -z "$ONE_DATASET" || -z "$ONE_CONFIG" || -z "$ONE_BUNDLE" ]]; then
     echo "--dataset, --config and --bundle must be given together" >&2; exit 2
@@ -168,7 +178,7 @@ gate_dataset() {  # row, config, dataset, bundle, allowlist, re-export hint
     return
   fi
 
-  uv run python tools/qa/scd2_windows.py "$ds" >"$GATE_TMP"/qa_scd2_"${tag}".json 2>"$GATE_TMP"/qa_scd2_"${tag}".err
+  uv run python tools/qa/scd2_windows.py "$cfg" "$ds" >"$GATE_TMP"/qa_scd2_"${tag}".json 2>"$GATE_TMP"/qa_scd2_"${tag}".err
   local ec_scd2=$?
 
   uv run python tools/qa/refs_resolve.py "$cfg" "$ds" >"$GATE_TMP"/qa_refs_"${tag}".json 2>"$GATE_TMP"/qa_refs_"${tag}".err
@@ -208,7 +218,7 @@ if [[ -n "$ONE_DATASET" ]]; then
   gate_dataset "$ONE_LABEL" "$ONE_CONFIG" "$ONE_DATASET" "$ONE_BUNDLE" "$ONE_ALLOW" \
     "re-export ${ONE_CONFIG} from ${ONE_BUNDLE}"
   bash tools/qa/determinism.sh --bundle "$ONE_BUNDLE" --config "$ONE_CONFIG" --label "$ONE_LABEL" \
-    >"$GATE_TMP"/qa_determinism_"${ONE_LABEL//\//_}".log 2>&1
+    "${ONE_ANCHOR[@]}" >"$GATE_TMP"/qa_determinism_"${ONE_LABEL//\//_}".log 2>&1
   record_determinism "$ONE_LABEL" $?
 fi
 

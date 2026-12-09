@@ -22,12 +22,17 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import duckdb
 import pytest
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, prop_column, write_emit
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    identity_column,
+    prop_column,
+    write_emit,
+)
 
-from exporters._emit_fixtures import _create_ddl, _table_spec
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge._sql import date_key_expr, date_parse_expr
 from fabulexa_forge.anchor import EffectiveAnchor, anchor_temporal_expr
@@ -75,27 +80,37 @@ _UTC = _anchor("UTC")
 # local midnight under America/New_York), a status interval series.
 # ---------------------------------------------------------------------------
 
-_PATIENT_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__dob", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
+_LISTED = (OriginDecl("listed", "listed"),)
 
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    {"name": "kind", "type": "VARCHAR"},
-    identity_column("record_id", "VARCHAR"),
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+_PATIENT = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=_LISTED,
+    properties=(
+        prop_column(
+            "prop__dob", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
+    ),
+)
+
+
+def _patient_row(
+    record_id: str,
+    record_index: int,
+    created: int,
+    last_mutation: int,
+    dob: str | None,
+    deactivated_at: int | None = None,
+) -> dict[str, object]:
+    """One listed patient row; deactivated iff `deactivated_at` is given."""
+    return {
+        **structural_row(
+            record_id, record_index, created, last_mutation, "listed", None
+        ),
+        "active": deactivated_at is None,
+        "deactivated_at": deactivated_at,
+        "prop__dob": dob,
+    }
 
 
 def _build_date_ref_emit(tmp_path: Path) -> Path:
@@ -103,71 +118,43 @@ def _build_date_ref_emit(tmp_path: Path) -> Path:
     America/New_York), active, dob 1990-05-14, three status rows (last
     open). p002: created 4 days in, deactivated at 7 days, dob NULL, two
     status rows (last open)."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__patient", _PATIENT_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__patient" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "p001", 2 * 3_600_000_000_000, True, None, 0, 0, "1990-05-14"],
-    )
-    conn.execute(
-        'INSERT INTO "records__patient" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "p002", 4 * _DAY_NS, False, 7 * _DAY_NS, 7 * _DAY_NS, 1, None],
-    )
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    status_rows = [
-        ("trunk", "patient", "p001", "status", 1 * _DAY_NS, "waiting"),
-        ("trunk", "patient", "p001", "status", 2 * _DAY_NS, "in_progress"),
-        ("trunk", "patient", "p001", "status", 3 * _DAY_NS, "completed"),
-        ("trunk", "patient", "p002", "status", 5 * _DAY_NS, "waiting"),
-        ("trunk", "patient", "p002", "status", 6 * _DAY_NS, "in_progress"),
-    ]
-    for row in status_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__patient",
-                "records",
-                _PATIENT_COLUMNS,
-                2,
-                record_kind="patient",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, len(status_rows)),
+        types=[_PATIENT],
+        rows={
+            "records__patient": [
+                _patient_row("p001", 0, 2 * _HOUR_NS, 0, "1990-05-14"),
+                _patient_row("p002", 1, 4 * _DAY_NS, 7 * _DAY_NS, None, 7 * _DAY_NS),
+            ],
+            "history": [
+                history_row("patient", "p001", "status", 1 * _DAY_NS, "waiting"),
+                history_row("patient", "p001", "status", 2 * _DAY_NS, "in_progress"),
+                history_row("patient", "p001", "status", 3 * _DAY_NS, "completed"),
+                history_row("patient", "p002", "status", 5 * _DAY_NS, "waiting"),
+                history_row("patient", "p002", "status", 6 * _DAY_NS, "in_progress"),
+            ],
+        },
+        branches=[
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 10 * _DAY_NS,
+                "replication": "",
+            }
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 10 * _DAY_NS}],
     )
     return tmp_path
 
 
 def _build_bad_dob_emit(tmp_path: Path) -> Path:
     """One patient whose dob does not match the declared parse format."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__patient", _PATIENT_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__patient" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "p001", 0, True, None, 0, 0, "not-a-date"],
-    )
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__patient",
-                "records",
-                _PATIENT_COLUMNS,
-                1,
-                record_kind="patient",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 0),
+        types=[_PATIENT],
+        rows={"records__patient": [_patient_row("p001", 0, 0, 0, "not-a-date")]},
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
     )
     return tmp_path
 
@@ -496,6 +483,9 @@ def _scd_sidecar() -> Sidecar:
                 "rows": 0,
             }
         ],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
     return Sidecar.from_raw(raw)
 
@@ -608,60 +598,54 @@ def test_ordinal_partition_and_order_by_date_ref_column_compiles() -> None:
 # dim_date by valid_from / valid_to.
 # ---------------------------------------------------------------------------
 
-_COMPANY_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-]
-
 
 def _build_scd_window_emit(tmp_path: Path) -> Path:
     """c001: three prop__status changes -- the first two 2h apart (the
     first crosses local midnight relative to UTC under America/New_York,
     and both land on the same New_York local date), the third stays open.
     c002: one (open) version."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__company", _COMPANY_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__company" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "c001", 0, True, None, 0, 0, "pending"],
+    company = TypeDecl(
+        name="company",
+        role="dimension",
+        origins=_LISTED,
+        properties=(
+            prop_column(
+                "prop__status",
+                "VARCHAR",
+                history_tracked=True,
+                temporal_class="tracked",
+            ),
+        ),
     )
-    conn.execute(
-        'INSERT INTO "records__company" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "c002", 0, True, None, 0, 1, "pending"],
-    )
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    status_rows = [
-        ("trunk", "company", "c001", "status", 2 * _HOUR_NS, "active"),
-        ("trunk", "company", "c001", "status", 4 * _HOUR_NS, "suspended"),
-        ("trunk", "company", "c001", "status", 30 * _HOUR_NS, "active"),
-        ("trunk", "company", "c002", "status", 10 * _HOUR_NS, "active"),
-    ]
-    for row in status_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__company",
-                "records",
-                _COMPANY_COLUMNS,
-                2,
-                record_kind="company",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, len(status_rows)),
+        types=[company],
+        rows={
+            "records__company": [
+                {
+                    **structural_row("c001", 0, 0, 0, "listed", None),
+                    "prop__status": "pending",
+                },
+                {
+                    **structural_row("c002", 1, 0, 0, "listed", None),
+                    "prop__status": "pending",
+                },
+            ],
+            "history": [
+                history_row("company", "c001", "status", 2 * _HOUR_NS, "active"),
+                history_row("company", "c001", "status", 4 * _HOUR_NS, "suspended"),
+                history_row("company", "c001", "status", 30 * _HOUR_NS, "active"),
+                history_row("company", "c002", "status", 10 * _HOUR_NS, "active"),
+            ],
+        },
+        branches=[
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 40 * _HOUR_NS,
+                "replication": "",
+            }
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 40 * _HOUR_NS}],
     )
     return tmp_path
 
@@ -813,6 +797,7 @@ def test_scd_window_bound_key_without_sibling_compiles_and_executes(
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
+            ColumnDecl(name="status", **{"from": "prop__status"}),
             ColumnDecl(
                 name="valid_from",
                 derived=DerivedSpec(

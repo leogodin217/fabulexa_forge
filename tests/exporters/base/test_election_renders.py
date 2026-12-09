@@ -1,8 +1,8 @@
 """Tests for base-mode key election at render time: the self id-space value
-surface, per-edge target rendering (uniform presentation_id, uniform
-record_index, an excluded mixed election's per-row VARCHAR), the elected
-edge value condition table, and the engine's render-time uniqueness guard
-(exporters/base/renders.py, exporters/base/engine.py).
+surface, per-edge target rendering (presentation_id, record_index), the
+elected edge value condition table, and the engine's render-time
+self-identity uniqueness guard (exporters/base/renders.py,
+exporters/base/engine.py).
 
 Renders are built directly via build_base_plan + build_base_render_sql
 (bypassing the engine) when only the render SQL matters; the guard section
@@ -18,7 +18,7 @@ import pytest
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import key_space, partition_key
 
-from fabulexa_forge.config.models import BaseConfig, ExcludeDecl, ExportConfig
+from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.errors import ElectedKeyDuplicate
 from fabulexa_forge.exporters.base.engine import build_base_query_specs, export_base
@@ -29,12 +29,10 @@ from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import Emit, open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 
-from ._base_fixtures import (
+from ._base_emits import (
     DAY_NS,
     build_base_test_emit,
-    build_corrupted_edge_target_emit,
     build_corrupted_presentation_id_patient_emit,
-    build_mixed_edge_election_emit,
     build_reference_edge_emit,
 )
 
@@ -127,7 +125,7 @@ def test_record_index_self_column_drops_id_slot_keeps_kind_key_only(
 
 
 # ---------------------------------------------------------------------------
-# Edge columns: uniform presentation_id / uniform record_index / mixed
+# Edge columns: presentation_id / record_index
 # ---------------------------------------------------------------------------
 
 
@@ -180,37 +178,6 @@ def test_uniform_record_index_edge_drops_value_column(tmp_path: Path) -> None:
     assert 0 in {row[0] for row in rows}  # a001's lead_id_key still resolves
 
 
-def test_excluded_mixed_election_edge_renders_per_row_varchar(tmp_path: Path) -> None:
-    """An excluded target's mixed election renders one VARCHAR column per
-    row: presentation_id's code for the alpha population, digit-rendered
-    record_index for the beta population."""
-    emit_dir = build_mixed_edge_election_emit(tmp_path)
-    config = BaseConfig(exclude=ExcludeDecl(kinds=["target"]))
-    with open_emit(emit_dir) as emit:
-        fork_path = require_single_branch(emit.sidecar)
-        election = resolve_election(
-            emit.sidecar,
-            {"target": {"alpha": "presentation_id", "beta": "record_index"}},
-        )
-        plan = build_base_plan(
-            emit.sidecar, config, discard_notice_sink, election=election
-        )
-        spec = next(t for t in plan.tables if t.kind == "widget")
-        rk = spec.reference_keys[0]
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, None, None)
-        id_col = spec.column_renames["record_id"]
-        value_col = spec.column_renames.get("prop__target_id", "prop__target_id")
-        by_id = _select_columns(emit, sql, id_col, (value_col,))
-    assert rk.rendered_type == "VARCHAR"
-    assert by_id["g1"] == ("ALPHA_001",)  # alpha population: presentation_id code
-    assert by_id["g2"] == ("1",)  # beta population: digit-rendered record_index
-
-
-# ---------------------------------------------------------------------------
-# Elected edge value condition table
-# ---------------------------------------------------------------------------
-
-
 def test_elected_edge_value_condition_table(tmp_path: Path) -> None:
     """The elected edge value's four conditions, under a uniform
     presentation_id election: absent property -> NULL; dangled sentinel ->
@@ -254,44 +221,6 @@ def test_self_identity_guard_catches_corrupted_presentation_id(tmp_path: Path) -
     with open_emit(emit_dir) as emit:
         with pytest.raises(ElectedKeyDuplicate):
             build_base_query_specs(emit, config, None, None, discard_notice_sink)
-
-
-def test_edge_guard_catches_corrupted_target_presentation_id(tmp_path: Path) -> None:
-    """A corrupted edge-target presentation_id fails build_base_query_specs
-    before any writer runs."""
-    emit_dir = build_corrupted_edge_target_emit(tmp_path)
-    config = ExportConfig(mode="base", keys={"target": "presentation_id"})
-    with open_emit(emit_dir) as emit:
-        with pytest.raises(ElectedKeyDuplicate):
-            build_base_query_specs(emit, config, None, None, discard_notice_sink)
-
-
-def test_mixed_edge_guard_catches_corrupted_alpha_population(tmp_path: Path) -> None:
-    """A corrupted alpha population (a proper subset of target's domain)
-    fails the edge guard, restricted to that population's spine."""
-    emit_dir = build_mixed_edge_election_emit(tmp_path, corrupt_alpha=True)
-    config = ExportConfig(
-        mode="base",
-        base=BaseConfig(exclude=ExcludeDecl(kinds=["target"])),
-        keys={"target": {"alpha": "presentation_id", "beta": "record_index"}},
-    )
-    with open_emit(emit_dir) as emit:
-        with pytest.raises(ElectedKeyDuplicate):
-            build_base_query_specs(emit, config, None, None, discard_notice_sink)
-
-
-def test_mixed_edge_guard_passes_on_conformant_data(tmp_path: Path) -> None:
-    """The same election over conformant (uncorrupted) data compiles cleanly
-    — the guard runs and passes, per admitted surface group."""
-    emit_dir = build_mixed_edge_election_emit(tmp_path)
-    config = ExportConfig(
-        mode="base",
-        base=BaseConfig(exclude=ExcludeDecl(kinds=["target"])),
-        keys={"target": {"alpha": "presentation_id", "beta": "record_index"}},
-    )
-    with open_emit(emit_dir) as emit:
-        specs = build_base_query_specs(emit, config, None, None, discard_notice_sink)
-    assert any(spec.table_name == "widget" for spec in specs)
 
 
 def test_corrupted_key_fails_before_any_writer_runs(tmp_path: Path) -> None:

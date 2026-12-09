@@ -1,7 +1,9 @@
 """Integration tests for cmd_stream with sink='kafka'.
 
 Drives cmd_stream against a live broker for both jsonl and debezium formats.
-Asserts delivered keys, ordered seq, and rebased timestamps.
+Asserts delivered keys, ordered seq, and rebased timestamps; and, on a bundle
+`corrupt` marked (spec decision 16), that the delivered stream lacks the
+vanished column and its one notice is printed.
 
 Requires: `make kafka-up` (a running broker at FABEXPORT_KAFKA_BOOTSTRAP or
 localhost:9092). Skipped automatically when no broker is reachable.
@@ -9,19 +11,24 @@ localhost:9092). Skipped automatically when no broker is reachable.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pytest
 import yaml
 from _support.sidecar_builder import identity_column, prop_column
-from _support.sidecar_builder import write_emit as _write_sidecar
+from _support.spanning import write_spanning
 
-from exporters.streaming._helpers import _ddl
+from exporters._corrupted_bundles import SPANNING_DRIFTS, write_drifted_bundle
+from exporters.streaming._helpers import write_positional_emit
 from fabulexa_forge.cli import cmd_stream
+from fabulexa_forge.notices import (
+    OMITTED_FROM_OUTPUT,
+    column_absent_notice,
+)
 
 from ._harness import bootstrap_servers, consume, delete_topic, skip_reason
 
@@ -42,62 +49,27 @@ _RECORD_COLS: list[dict[str, object]] = [
     ),
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
 
 def _build_emit(tmp_path: Path, kind: str) -> Path:
     """Build a minimal emit with two records and multiple history rows."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(f"records__{kind}", _RECORD_COLS))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
-    record_rows = [
-        ("trunk", "r001", 1 * _DAY, True, None, 2 * _DAY, 0, "active"),
-        ("trunk", "r002", 2 * _DAY, True, None, 2 * _DAY, 1, "pending"),
-    ]
-    history_rows = [
-        ("trunk", kind, "r001", "status", 1 * _DAY, "initial"),
-        ("trunk", kind, "r001", "status", 2 * _DAY, "active"),
-        ("trunk", kind, "r002", "status", 2 * _DAY, "pending"),
-    ]
-
-    for row in record_rows:
-        conn.execute(
-            f'INSERT INTO "records__{kind}" VALUES (?, ?, ?, ?, ?, ?, ?, ?)', list(row)
-        )
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            {
-                "name": f"records__{kind}",
-                "category": "records",
-                "columns": _RECORD_COLS,
-                "rows": len(record_rows),
-                "record_kind": kind,
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLS,
-                "rows": len(history_rows),
-            },
+        records={
+            kind: (
+                _RECORD_COLS,
+                [
+                    ("trunk", "r001", 1 * _DAY, True, None, 2 * _DAY, 0, "active"),
+                    ("trunk", "r002", 2 * _DAY, True, None, 2 * _DAY, 1, "pending"),
+                ],
+            )
+        },
+        history=[
+            ("trunk", kind, "r001", "status", 1 * _DAY, "initial"),
+            ("trunk", kind, "r001", "status", 2 * _DAY, "active"),
+            ("trunk", kind, "r002", "status", 2 * _DAY, "pending"),
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
     )
-    return tmp_path
 
 
 def _write_jsonl_kafka_config(config_path: Path, kind: str, topic: str) -> None:
@@ -128,6 +100,36 @@ def _write_debezium_kafka_config(config_path: Path, kind: str, topic: str) -> No
         },
     }
     config_path.write_text(yaml.dump(doc), encoding="utf-8")
+
+
+def _write_units_kafka_config(config_path: Path, topic: str) -> None:
+    """Write a JSONL stream config of the courier kind naming `capacity__units`,
+    with a kafka block (topic=name)."""
+    doc = {
+        "content": "state-changes",
+        "streams": [
+            {
+                "name": topic,
+                "kind": "courier",
+                "properties": ["capacity__allocated", "capacity__units"],
+            }
+        ],
+        "kafka": {"bootstrap_servers": bootstrap_servers()},
+    }
+    config_path.write_text(yaml.dump(doc), encoding="utf-8")
+
+
+def _build_units_dropped_bundle(root: Path) -> Path:
+    """The spanning fixture with `records__courier.prop__capacity__units`
+    dropped by a real `corrupt` run (a marked bundle), under `root`."""
+    clean = root / "clean"
+    clean.mkdir(parents=True)
+    write_spanning(clean, None)
+    return write_drifted_bundle(
+        clean,
+        SPANNING_DRIFTS["courier_capacity_units_dropped"],
+        root / "courier_capacity_units_dropped",
+    )
 
 
 @pytest.fixture(scope="session")
@@ -244,3 +246,54 @@ class TestKafkaCliDebezium:
         # Record timestamp == payload ts_ms
         for msg in consumed:
             assert msg.timestamp_ms == msg.value["ts_ms"]
+
+
+class TestKafkaCliMarkedBundle:
+    """cmd_stream sink='kafka' on a bundle `corrupt` marked (spec decision 16)."""
+
+    def test_units_dropped_delivers_stream_without_vanished_column(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        fresh_topic: Any,
+        kafka_bootstrap: str,
+    ) -> None:
+        """The units-drop bundle streams to Kafka exactly as to stdout, no value
+        carries `capacity__units`, and stderr carries its one notice."""
+        topic = fresh_topic()
+        bundle = _build_units_dropped_bundle(tmp_path / "bundles")
+        config_path = tmp_path / "stream.yaml"
+        _write_units_kafka_config(config_path, topic)
+        stream_args: dict[str, Any] = {
+            "emit_dir": bundle,
+            "config_path": config_path,
+            "fmt": "jsonl",
+            "out": None,
+            "cli_base_date": datetime(2026, 1, 1),
+            "cli_timezone": "UTC",
+        }
+
+        assert cmd_stream(sink="stdout", **stream_args) == 0
+        # stdout: the JSONL events, then the per-topic counts.
+        expected = [
+            json.loads(line)
+            for line in capsys.readouterr().out.splitlines()
+            if line.startswith("{")
+        ]
+
+        rc = cmd_stream(sink="kafka", **stream_args)
+        err = capsys.readouterr().err
+        assert rc == 0
+
+        notice = column_absent_notice(
+            "records__courier",
+            "capacity__units",
+            f"stream '{topic}' (properties)",
+            OMITTED_FROM_OUTPUT,
+        )
+        assert err.splitlines() == [f"notice: {notice.message}"]
+
+        consumed = consume(kafka_bootstrap, topic, expected=len(expected))
+        assert expected
+        assert [msg.value for msg in consumed] == expected
+        assert all("capacity__units" not in msg.value["after"] for msg in consumed)

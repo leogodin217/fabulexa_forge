@@ -1,279 +1,256 @@
-# ExportConfig — retail (TechMart) bundle, base mode (flat current-state dump)
-# ============================================================
-# `fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/base.yaml`
+# ExportConfig: retail, base mode (the kind-shaped answer key)
+# =============================================================================
+# uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/base.yaml <out>.duckdb --fmt duckdb
+#
+# Written from the 5f64ab82 retail emit's sidecar, its ATLAS.md and the
+# export-config skill. Every count below was queried on that emit (row_census,
+# or run.duckdb opened read-only).
 #
 # Base mode reconstructs one flat table per records kind at the tape's end:
-# every tracked property (entity.status, journey_instance.current_state,
-# actor.total_purchases) carries its LATEST history value. No table
-# classification, no sub-type split, no FK joins — the faithful "current state of every record"
-# landing shape. On journey_instance and tick_decision `record_id` presents as
-# `id`; actor and entity elect presentation_id (KEYS below), so their `id` is
-# the business key.
+# every tracked property carries its LATEST history value. No row filtering, no
+# splits, no joins: the bundle's own shape, one row per record.
 #
-# RENAME: base never splits a kind (one table spans all its sub-types), so the
-# tables take each kind's natural whole-kind name from the atlas, mirroring
-# source.yaml's mapping where a table maps 1:1:
+# THIS IS THE ANSWER KEY. The warehouse (dimensional.yaml) and the shop
+# database (source.yaml) leave things out on purpose: the shopping-session
+# state and visit count, the storefront's health lifecycle, the naming
+# machinery and the constant columns each drops. Base hides nothing. Every kind
+# ships, every column the emit carries ships (bar the slice_only ones, below),
+# and the ids are the ones source uses, so a teacher can check a student's
+# answer against it row by row.
 #
-#   records__actor            -> customers        (plus the one ops agent row)
-#   records__entity           -> products         (plus the one storefront row)
-#   records__journey_instance -> shopping_sessions
-#   records__tick_decision    -> customer_actions
+# Census (trunk, row_census):
+#   records__customer           11,400  all active; 338 vip, 11,062 regular
+#   records__product               199  12 retired
+#   records__infrastructure          1  the storefront host
+#   records__engine__decision  122,886  every customer action: visit 31,148,
+#                                       product_view 46,237, add_to_cart
+#                                       36,045, product_comparison 3,924,
+#                                       begin_checkout 2,461, purchase 3,071;
+#                                       subject a customer on every row
+#   records__engine__pairing         0  the world declares no match
+#   history                    704,676  the tracked series base reads
+#                                       (state__shopping_session 399,022)
+#   membership__* (5 tables)            customer.roles__output and
+#                                       infrastructure.roles__bound and
+#                                       .roles__output 0 rows; base writes
+#                                       none
 #
-# Columns are domainized the same way: every prop__ prefix is stripped,
-# created_sim_time -> created_at, references land on the <table>_id convention
-# (actor -> customer_id, journey_instance -> session_id, store -> storefront_id),
-# vocabulary columns de-simulate (decision_type -> action_type, journey_type ->
-# session_type, actor_type -> account_type, entity_type -> item_type, the
-# identity_* branding trio -> brand / product_line / brand_tier as in the
-# dimensional config), and the record-index key columns follow their tables
-# (customer_key / product_key / session_key / action_key, edge keys likewise).
-# Each entry's `descriptions:` map (keyed by the same pre-rename source
-# identities as `columns:`) overrides the inherited engine-voice prose with
-# domain sentences in the generated README / manifest.
+# Author decisions
+# ----------------
+#   EXCLUDE  nothing, so every kind ships, the engine kinds included.
+#            engine__decision ships as the clickstream the extract and the
+#            warehouse also read. engine__pairing ships empty: that it is
+#            empty is a fact of this world (nothing is matched pairwise), and
+#            expected-empty.yaml allowlists it with its census line. Base
+#            writes no membership-category table (a flat projection has no
+#            junctions), so the three empty role collections reach no output
+#            and need no allowlist entry, and the products each action
+#            touched are read from source.yaml's customer_action_products.
+#   NAMES    every table takes the plural noun the source extract uses for
+#            the same rows: customers, products, storefront_hosts,
+#            customer_actions. An answer key read beside a student's extract
+#            uses the extract's nouns, so a check needs no translation.
+#            engine__pairing has no rows to name and keeps its contract name:
+#            it says exactly which engine surface this world never uses.
+#   KEYS     the same election as source.yaml: customer, product,
+#            infrastructure and engine__decision elect presentation_id, so
+#            customers.customer_id joins source's customers.id and
+#            customer_actions.action_id is source's customer_actions.id;
+#            engine__pairing elects record_index. Every table still carries
+#            its compact integer key (base always ships it), and every
+#            reference ships its <p>_key beside the id: one join surface in
+#            integers, one in readable ids.
+#   RENAME   columns lose the prop__ prefix and take source.yaml's column
+#            words where it renames one (loyalty_tier, price_segment,
+#            household_income, city, region, storefront_host_id, added_at,
+#            retired_at, brand, margin_pct, occurred_at, customer_id,
+#            session_number, action_type, details); created_sim_time is the
+#            row's creation instant under the table's own word; each table's
+#            identity takes a domain name (customer_id, product_id,
+#            storefront_host_id, action_id; pairing_key).
+#   RENDER   birth_date is a %Y-%m-%d string on every customer: rendered a
+#            DATE, as source does.
+#   KEEP     the columns the extract drops: the shopping-session state (each
+#            customer's last session step: browse_stop, consider_stop,
+#            checkout_stop or session_complete) and run (the visit count),
+#            the host's health state (equal to status) and run, the naming
+#            machinery (naming_style, designator), origin and origin_number,
+#            active, and the actions' subject_kind (customer) and lifecycle
+#            (shopping_session).
 #
-# The only author decision here is which kinds to drop — and unlike the NHS
-# bundle, retail drops no kind. NHS excluded two simulation-MECHANISM kinds
-# (an engine `tick_decision` rule-firing log and an internal `queue`). Retail
-# has neither:
-#   - There is no `queue` kind.
-#   - `tick_decision` is NOT engine bookkeeping here. Per the atlas, this emit
-#     is an EVENT-GRAIN "customer actions" dataset, and `tick_decision` is that
-#     event: each row is a funnel action (view / cart / compare / checkout /
-#     purchase, in `decision_type`) taken inside a shopping_session, bound to
-#     the product it acted on. It is real domain data — kept.
-# So every kind survives: actor (customers + the ops monitor bot), entity
-# (products + storefront infrastructure), journey_instance (shopping / ops
-# sessions), tick_decision (customer-action funnel events).
+# Columns dropped, but not by us: a `temporal_class: slice_only` column is
+# always omitted with a notice: the customer's entered__shopping_session and
+# the host's entered__storefront_health. Watch the export's `notice:` lines.
 #
-# Dropping no KIND is not the same as dropping no COLUMN: `slice_only` columns
-# are ALWAYS auto-omitted, independent of any author exclusion. Retail's
-# journey_instance carries three (prop__state_entry_time, prop__complete,
-# prop__bound_roles); each is omitted with a `slice-only-column-omitted` notice,
-# not an error.
-#
-# KEYS: actor and entity elect presentation_id. The registry declares every
-# population of both kinds (CUST_/OPS_ and SKU_/INFRA_ counter key spaces,
-# unique within the emit) — required, because base never splits a kind: one
-# table spans all its sub-types, so the election must be uniform and the
-# spanned key spaces pairwise union-safe (they are: distinct non-empty
-# prefixes). Motivation: the bundle's record_id for products mixes two
-# upstream id-assignment schemes (a minority of short integers amid 64-char hashes);
-# under the election the id-space value column carries the uniform business
-# key instead, and reference columns into these kinds (journey_instance's
-# prop__actor) render the same surface. The `<kind>_key` index keys ship
-# regardless (renamed customer_key / product_key / session_key / action_key
-# above) — election chooses the id-space VALUE surface beside them.
-# journey_instance and tick_decision keep the default: the former carries no
-# registry claim, the latter's claim is a bare counter with nothing to gain.
-#
-# Anchor: a `rebase:` block is optional for base — omitted here, but this emit's
-# sidecar CARRIES a `runtime` anchor (2022-03-01T00:00:00 UTC), so the effective
-# anchor resolves from the sidecar and the framework/lifecycle columns
-# (`created_sim_time`, `deactivated_at`) land as wallclock TIMESTAMPs, not raw
-# sim-time ns. Domain `prop__*` columns are presentation-verbatim and stay in
-# whatever units the scenario wrote them. Add a `rebase:` block (see source.yaml)
-# only to override the origin instant or timezone; an emit with NO sidecar anchor
-# and no `rebase:` is the case where lifecycle columns stay raw BIGINT ns.
-#
-# ELECTED: actor.prop__birth_date is a plain upstream-minted date string
-# (verified every value matches `%Y-%m-%d`, no NULLs) — declared via
-# `date_parse` and reinterpreted as a real DATE.
+# Timestamps: no `rebase:` block. The anchor is the sidecar runtime
+# (2022-03-01T00:00 UTC); the tape runs 1,037 days to 2025-01-01T00:00.
 
 mode: base
 
+keys:
+  customer: presentation_id
+  product: presentation_id
+  infrastructure: presentation_id
+  engine__decision: presentation_id
+  engine__pairing: record_index
+
 base:
+  render:
+    - table: records__customer
+      render:
+        prop__birth_date: {date_parse: "%Y-%m-%d"}
   rename:
-    - table: records__actor
+    - table: records__customer
       name: customers
-      description: "One TechMart shopper account, or the storefront's automated
-        monitoring agent."
+      description: >-
+        One TechMart customer at the tape's end: the account, the commercial
+        attributes, and the last shopping-session step.
       columns:
         record_index: customer_key
+        presentation_id: customer_id
         created_sim_time: created_at
+        prop__state__shopping_session: session_state
+        prop__run__shopping_session: session_count
         prop__acquisition_source: acquisition_source
-        prop__tier: tier
-        prop__segment: segment
-        prop__income: income
+        prop__tier: loyalty_tier
+        prop__segment: price_segment
+        prop__income: household_income
         prop__age: age
         prop__country: country
-        prop__store: storefront_id
-        ref_index__store: storefront_key
+        prop__store: storefront_host_id
+        ref_index__store: storefront_host_key
         prop__total_purchases: total_purchases
-        prop__component: component
-        prop__actor_type: account_type
         prop__first_name: first_name
         prop__last_name: last_name
         prop__name: name
-        prop__place_city: place_city
-        prop__place_subdivision: place_subdivision
-        prop__place_postal_code: place_postal_code
-        prop__place_area_code: place_area_code
+        prop__place_city: city
+        prop__place_subdivision: region
+        prop__place_postal_code: postal_code
+        prop__place_area_code: area_code
         prop__birth_date: birth_date
         prop__email: email
         prop__username: username
         prop__phone: phone
         prop__street_address: street_address
       descriptions:
-        presentation_id: "Unique identifier: CUST_-prefixed for customers,
-          OPS_-prefixed for the monitoring agent."
-        record_index: "Integer join key for this row; other tables'
-          customer_key columns reference it."
-        created_sim_time: "When the account was created."
-        active: "FALSE if the row was soft-deleted; TRUE otherwise."
-        deactivated_at: "When the row was soft-deleted; NULL while active."
-        prop__actor_type: "Type of account: customer (a shopper) or ops (the
-          automated site-monitoring agent)."
-        prop__acquisition_source: "Marketing channel the customer first
-          arrived through: organic, paid_search, social, or referral."
-        prop__tier: "Loyalty tier: most customers are regular, with a small
-          vip minority who buy and return more often."
-        prop__segment: "Price segment the customer shops in: budget,
-          mainstream, or premium."
-        prop__income: "Household income in whole dollars; higher-income
-          customers complete checkout more often."
-        prop__age: "Customer's age in years when the account was created."
-        prop__country: "Country of the customer's home address (US, MX, or
-          UK)."
-        prop__store: "The storefront the customer shops on; matches the
-          storefront row's id in the products table."
-        ref_index__store: "Join key of the customer's storefront; joins to
-          products.product_key."
-        prop__total_purchases: "Lifetime number of completed orders; increases
-          by one with each purchase."
-        prop__component: "Which piece of storefront infrastructure the ops
-          agent monitors; NULL on customer rows."
-        prop__place_city: "City of the customer's home address."
-        prop__place_subdivision: "State or province of the customer's home
-          address."
-        prop__place_postal_code: "Postal code of the customer's home address."
-        prop__place_area_code: "Telephone area code of the customer's home
-          address; matches the customer's phone number."
-    - table: records__entity
+        record_index: Integer key of this customer; every customer_key joins it.
+        presentation_id: The customer's code (CUST_000001); source's customers.id.
+        created_sim_time: When the customer first arrived at the shop.
+        prop__state__shopping_session: >-
+          The last step of the customer's last shopping session: browse_stop,
+          consider_stop, checkout_stop or session_complete.
+        prop__run__shopping_session: >-
+          How many shopping sessions (visits) the customer started.
+        prop__tier: Loyalty tier, regular or vip.
+        prop__segment: Willingness-to-buy band, budget, mainstream or premium.
+        prop__income: Household income in whole dollars.
+        prop__store: >-
+          The storefront host the customer shops on; join to
+          storefront_hosts.storefront_host_id.
+        ref_index__store: >-
+          Integer key of that host; join to
+          storefront_hosts.storefront_host_key.
+        prop__total_purchases: Sessions in which the customer bought, at the tape's end.
+
+    - table: records__product
       name: products
-      description: "One catalog item TechMart sells, or the storefront host
-        serving the shop."
+      description: One catalogue product at the tape's end, retired ones included.
       columns:
         record_index: product_key
-        created_sim_time: created_at
+        presentation_id: product_id
+        created_sim_time: added_at
+        deactivated_at: retired_at
         prop__category: category
         prop__price_cents: price_cents
         prop__popularity: popularity
-        prop__margin: margin
-        prop__status: status
-        prop__error_rate: error_rate
-        prop__entity_type: item_type
+        prop__margin: margin_pct
         prop__identity_brand: brand
         prop__identity_line: product_line
         prop__identity_naming_style: naming_style
-        prop__identity_tier: brand_tier
+        prop__identity_tier: market_tier
         prop__designator: designator
-        prop__product_name: product_name
+        prop__product_name: name
+      descriptions:
+        record_index: Integer key of this product.
+        presentation_id: The product's SKU (SKU_00001); source's products.id.
+        created_sim_time: When the product joined the catalogue.
+        deactivated_at: >-
+          When the product left the catalogue; NULL on a product still sold
+          at the tape's end.
+        prop__popularity: >-
+          The weight with which shoppers view, compare, cart and buy the
+          product.
+        prop__margin: Gross margin in whole percentage points.
+        prop__identity_naming_style: How the product name was composed.
+        prop__designator: The model token in the product name.
+
+    - table: records__infrastructure
+      name: storefront_hosts
+      description: The host that serves the storefront, at the tape's end.
+      columns:
+        record_index: storefront_host_key
+        presentation_id: storefront_host_id
+        created_sim_time: created_at
+        prop__state__storefront_health: health_state
+        prop__run__storefront_health: health_run
+        prop__status: status
+        prop__error_rate: error_rate
         prop__primary_ip: primary_ip
         prop__domain: domain
       descriptions:
-        presentation_id: "Unique identifier: SKU_-prefixed for products,
-          INFRA_-prefixed for the storefront host."
-        record_index: "Integer join key for this row; customers'
-          storefront_key references the storefront row."
-        created_sim_time: "When the item was added to the catalog."
-        active: "FALSE if the product was withdrawn from the catalog; TRUE
-          otherwise."
-        deactivated_at: "When the product was withdrawn from the catalog;
-          NULL while still sold."
-        prop__entity_type: "Type of catalog record: product (an item TechMart
-          sells) or infrastructure (the storefront host serving the shop)."
-        prop__category: "Product category: smartphones, laptops, tablets,
-          audio, gaming, or accessories."
-        prop__price_cents: "Retail price in cents (129900 = $1,299.00)."
-        prop__popularity: "Relative popularity weight: higher values mean
-          shoppers view, cart, compare, and buy this product more often."
-        prop__margin: "Gross margin on the product, in whole percentage
-          points."
-        prop__identity_brand: "Brand the product is sold under."
-        prop__identity_line: "Product line (series or family) within the
-          brand."
-        prop__identity_naming_style: "Naming convention used to compose the
-          product's display name."
-        prop__identity_tier: "Market tier of the brand, from value to
-          premium."
-        prop__designator: "Model designator (a number, code, or generation
-          marker) appearing at the end of the product name."
-        prop__status: "Health of the storefront host: healthy, or degraded
-          during a site incident; NULL on product rows."
-        prop__error_rate: "Fraction of requests failing on the storefront
-          host; near zero while healthy, elevated during incidents; NULL on
-          product rows."
-    - table: records__journey_instance
-      name: shopping_sessions
-      description: "One customer's single visit to the store, funneling from
-        browsing through cart and checkout to a purchase or an abandonment."
-      columns:
-        record_index: session_key
-        created_sim_time: created_at
-        prop__actor: customer_id
-        ref_index__actor: customer_key
-        prop__journey_type: session_type
-        prop__current_state: current_state
-        prop__customer_handle: customer_handle
-      descriptions:
-        record_id: "Unique shopping-session identifier."
-        record_index: "Integer join key for this session;
-          customer_actions.session_key references it."
-        created_sim_time: "When the session started."
-        active: "FALSE once the session ended; TRUE while still open."
-        deactivated_at: "When the session ended; NULL while still open."
-        prop__actor: "The customer who ran this session (the one
-          storefront_ops row carries the monitoring agent's OPS_ id
-          instead)."
-        ref_index__actor: "Join key of the session's customer; joins to
-          customers.customer_key."
-        prop__journey_type: "Type of session: shopping_session for shopper
-          visits, storefront_ops for the site-monitoring session."
-        prop__current_state: "The session's current funnel stage (browsing,
-          considering, checkout, purchased, or a *_stop stage where the
-          shopper left)."
-    - table: records__tick_decision
+        record_index: Integer key of this host.
+        presentation_id: The host's code (INFRA_0001); source's storefront_hosts.id.
+        prop__state__storefront_health: >-
+          The health lifecycle's last state; equal to status at every change.
+        prop__run__storefront_health: How many times the health lifecycle started (1).
+        prop__status: healthy or degraded at the tape's end.
+        prop__error_rate: The host's error rate at the tape's end.
+
+    - table: records__engine__decision
       name: customer_actions
-      description: "One funnel action a customer took during a session: a
-        view, cart add, comparison, checkout start, or purchase."
+      description: >-
+        The clickstream: one row per customer action, from the visit through
+        views, cart adds, comparisons and checkout to each product line
+        bought.
       columns:
         record_index: action_key
-        created_sim_time: created_at
-        presentation_id: action_number
-        prop__journey_instance: session_id
-        ref_index__journey_instance: session_key
+        presentation_id: action_id
+        created_sim_time: occurred_at
+        prop__subject: customer_id
+        ref_kind__subject: subject_kind
+        ref_index__subject: customer_key
+        prop__lifecycle: lifecycle
+        prop__run: session_number
         prop__decision_type: action_type
-        prop__context: context
+        prop__context: details
+        prop__session_key: session_key
       descriptions:
-        record_id: "Unique identifier of this customer action."
-        record_index: "Integer join key for this action."
-        presentation_id: "Sequential action number, increasing in the order
-          actions were recorded."
-        created_sim_time: "When the action happened."
-        active: "FALSE if the action row was soft-deleted; actions are never
-          deleted, so TRUE on every row."
-        deactivated_at: "When the action row was soft-deleted; always NULL —
-          actions are never deleted."
-        prop__journey_instance: "The shopping session the action happened in;
-          matches shopping_sessions.id."
-        ref_index__journey_instance: "Join key of the action's session; joins
-          to shopping_sessions.session_key."
-        prop__decision_type: "The kind of shopping action: visit,
-          product_view, add_to_cart, product_comparison, begin_checkout, or
-          purchase (plus the one store_bound setup row)."
-        prop__context: "JSON details of the action (e.g. quantity for cart
-          adds, discount_pct at checkout)."
-  render:
-    - table: records__actor
-      render:
-        prop__birth_date: {date_parse: "%Y-%m-%d"}
-    # context.discount_pct rounded in place to 4dp (raw float64 noise
-    # otherwise); every other payload byte verbatim.
-    - table: records__tick_decision
-      render:
-        prop__context: {json_precision: {discount_pct: 4}}
+        record_index: Integer key of this action.
+        presentation_id: >-
+          The action's number in time order, from 1; source's
+          customer_actions.id.
+        created_sim_time: When the action happened.
+        prop__subject: The customer who acted; join to customers.customer_id.
+        ref_kind__subject: The kind of record that acted (customer on every row).
+        ref_index__subject: Integer key of that customer; join to customers.customer_key.
+        prop__lifecycle: The lifecycle that recorded it (shopping_session on every row).
+        prop__run: "The customer's visit count at this action: 1 on the first visit."
+        prop__decision_type: >-
+          visit, product_view, add_to_cart, product_comparison,
+          begin_checkout or purchase.
+        prop__context: >-
+          The action's details as JSON: the funnel stage, quantity on
+          add_to_cart, discount_pct on purchase.
+        prop__session_key: >-
+          The visit the action belongs to; every action of one session
+          carries the same key.
 
-# Uniform shorthand: every declared sub-type of the kind elects the surface.
-keys:
-  actor: presentation_id
-  entity: presentation_id
+    - table: records__engine__pairing
+      columns:
+        record_index: pairing_key
+        created_sim_time: created_at
+        prop__requester: requester
+        ref_kind__requester: requester_kind
+        prop__counterpart: counterpart
+        ref_kind__counterpart: counterpart_kind
+        prop__match_type: match_type

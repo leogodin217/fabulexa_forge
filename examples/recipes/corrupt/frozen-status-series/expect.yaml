@@ -1,11 +1,18 @@
 defect_counts:
-  frozen_series_event: 1
+  frozen_series_event: 2
 
 impact_union:
   - C6
 
 contains_defects:
   - class: frozen_series_event
-    rule: freeze_status_series
+    rule: freeze_alice_status
     impact: [C6]
     location.table: history
+    location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "259200000000000"]]
+
+  - class: frozen_series_event
+    rule: freeze_alice_status
+    impact: [none]
+    location.table: history
+    location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "172800000000000"]]

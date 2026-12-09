@@ -1,0 +1,17 @@
+# Zero-row allowlist for the parent-child base export (base.yaml), read by
+# tools/qa/zero_rows.py through run_gates.sh --expected-empty. Each entry is a
+# table base ships empty and the census line of the 5f64ab82 emit that makes
+# it so. Base writes one table per records kind and no membership-category
+# table, so the three empty collections (engine__decision.bindings,
+# member.roles__bound, member.roles__output, 0 rows each) reach no output and
+# have no entry here.
+base:
+  engine__decision: >-
+    The census counts 0 rows in records__engine__decision: the world's one
+    lifecycle (membered) lands every member in its terminal state at creation
+    and no step records a decision; base ships every kind's table, empty ones
+    included.
+  engine__pairing: >-
+    The census counts 0 rows in records__engine__pairing: the world declares
+    no match, so no pairing record is ever created; base ships every kind's
+    table, empty ones included.

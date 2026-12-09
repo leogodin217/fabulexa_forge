@@ -4,48 +4,38 @@ The manifest side of the corrupter engine's one seam: an operation emits
 `DefectRecord`s; `manifest_build.build_defect_manifest` canonicalises and
 id-assigns them into a `DefectManifest`. This module owns the frozen,
 extra-forbidding models and their parse-time validators — see
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Manifest Value
-Types / Manifest Model Types (normative).
+`docs/architecture/corrupters.md` § Locators, `RowRef`, and `impact` and § Location and
+schema ownership of the manifest.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
 from typing_extensions import Self
 
 from fabulexa_forge.config.models import StrictBaseModel
+from fabulexa_forge.corrupters.impact.drafts import CheckCode, Sentinel
 
 # ---------------------------------------------------------------------------
 # Value types
 # ---------------------------------------------------------------------------
 
-ImpactCode = Literal[
-    "C6",
-    "C7",
-    "C9",
-    "C10",
-    "C11",
-    "C12",
-    "C13",
-    "C16",
-    "beyond-c1-c12",
-]
-"""A semantic conformance check id, or the sentinel for defects outside those codes.
+ImpactCode = CheckCode | Sentinel
+"""A defect's impact entry: a check an operation can break (C3 and C12
+structural, from `schema_drift`; the rest semantic), or a sentinel when no
+check fires -- `contract-only` (a contract rule the conformance procedure does
+not check is broken) or `none` (the stored values are legal and wrong). A
+defect's impact is a non-empty set of check codes or exactly one sentinel;
+normalize_impact rejects a mix. Every break, structural or semantic, is
+declared: the self-check refuses an output failing a code no defect names."""
 
-Only the semantic checks a corrupter can break appear (C6, C7, C9-C13, C16); a
-corrupter preserves structural conformance (C1-C5, C8) and the sidecar-only
-sub-type check (C14) by construction, so the vocabulary excludes them. C13's
-genesis clause is breakable -- `insert_rows` (a phantom carries no history),
-`schema_drift` (a renamed tracked column strands its history under the old
-property name), and `shift_sim_time` / `drop_events` (moving or dropping a
-series' genesis tick). The cell-mutation operations can write a non-NULL value
-outside an enum-domained records string property's declared list (C16). The
-`beyond-c1-c12` sentinel keeps its historical spelling
-for defects that break none of these codes; it is mutually exclusive with the
-real codes -- normalize_impact rejects a mix."""
+_CHECK_CODES: frozenset[str] = frozenset(get_args(CheckCode))
+_SENTINEL_ORDER: tuple[str, ...] = get_args(Sentinel)
+"""The sentinels in impact order: `contract-only` before `none`."""
+_IMPACT_CODES: frozenset[str] = _CHECK_CODES | frozenset(_SENTINEL_ORDER)
 
 RowCategory = Literal["records", "history", "membership"]
 """The row-identity scheme a RowRef uses -- a RowRef tag, not a base table
@@ -53,47 +43,67 @@ category: `history` tags the fixed-category `history` table's five-column tick
 identity, while `records` and `membership` tag those categories' identity
 prefixes."""
 
-DEFECT_MANIFEST_VERSION = 1
+DEFECT_MANIFEST_VERSION = 2
 """The manifest's own schema version (independent of base_format_version), a
 code constant stamped by build_defect_manifest -- never a caller input."""
 
 # A non-empty lower_snake_case identifier: a leading letter, single-underscore-
-# separated segments, no leading/trailing/double underscore. Shared by
-# defect_class (below) and, via manifest_build, the locator table-name segments
-# (the design doc's "same single-underscore snake_case ... unambiguous
-# delimiter").
+# separated segments, no leading/trailing/double underscore -- the defect_class
+# shape (below).
 IDENTIFIER_PATTERN = r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"
 _IDENTIFIER_RE = re.compile(rf"^{IDENTIFIER_PATTERN}$")
 
-_ROW_REF_PREFIXES: dict[RowCategory, tuple[str, ...]] = {
+ROW_REF_KEYS: dict[RowCategory, tuple[str, ...]] = {
     "records": ("fork_path", "record_id"),
     "history": ("fork_path", "kind", "record_id", "property", "sim_time"),
-    "membership": ("fork_path", "record_id", "joined_sim_time"),
+    "membership": ("fork_path", "record_id", "join_index"),
 }
+"""Each RowRef category's identity-prefix columns, in order -- the contract's row
+key per category (a membership row by its owner's `join_index`)."""
 
 
-def _normalize_impact(v: object) -> tuple[str, ...]:
-    """Sort + dedup an impact set; reject empty and the sentinel/real-code mix.
+def impact_rank(code: str) -> tuple[int, int]:
+    """One impact entry's position in impact order: check codes by number,
+    then the sentinels after every code, `contract-only` before `none`.
 
     Args:
-        v: The raw `impact` value (expected list/tuple of ImpactCode strings).
+        code: An ImpactCode.
 
     Returns:
-        A sorted, deduplicated tuple of the impact codes.
+        `(0, number)` for a check code, `(1, position)` for a sentinel.
+    """
+    if code in _CHECK_CODES:
+        return (0, int(code[1:]))
+    return (1, _SENTINEL_ORDER.index(code))
+
+
+def normalize_impact(v: object) -> tuple[ImpactCode, ...]:
+    """Validate and canonicalise an impact set.
+
+    Args:
+        v: The declared codes (a list or tuple of ImpactCode strings).
+
+    Returns:
+        Check codes sorted by number and de-duplicated, or a one-element
+        sentinel tuple.
 
     Raises:
-        ValueError: v is not a list/tuple, is empty, or mixes 'beyond-c1-c12'
-            with a real code.
+        ValueError: v is not a list or tuple; is empty; holds an entry that is
+            not an ImpactCode; mixes a sentinel with a check code; or holds
+            both sentinels.
     """
     if not isinstance(v, (list, tuple)):
         raise ValueError("impact must be a list of ImpactCode values")
-    codes = sorted(set(v))
-    if not codes:
+    if not v:
         raise ValueError("impact must be non-empty")
-    if "beyond-c1-c12" in codes and len(codes) > 1:
+    unknown = [code for code in v if code not in _IMPACT_CODES]
+    if unknown:
+        raise ValueError(f"impact holds entries that are not ImpactCode: {unknown}")
+    codes: list[ImpactCode] = sorted(set(v), key=impact_rank)
+    if len(codes) > 1 and any(code in _SENTINEL_ORDER for code in codes):
         raise ValueError(
-            "impact cannot mix 'beyond-c1-c12' (no C1-C12 code fired) with a "
-            f"real code; got {codes}"
+            "impact cannot mix a sentinel ('contract-only', 'none') with a check "
+            f"code or with the other sentinel; got {codes}"
         )
     return tuple(codes)
 
@@ -115,8 +125,8 @@ class RowRef(StrictBaseModel):
         """RowRef.keys column names equal the category's identity prefix, in
         order: records -> (fork_path, record_id); history -> (fork_path,
         kind, record_id, property, sim_time); membership -> (fork_path,
-        record_id, joined_sim_time)."""
-        expected = _ROW_REF_PREFIXES[self.category]
+        record_id, join_index)."""
+        expected = ROW_REF_KEYS[self.category]
         actual = tuple(name for name, _ in self.keys)
         if actual != expected:
             raise ValueError(
@@ -190,11 +200,10 @@ class DefectRecord(StrictBaseModel):
 
     @field_validator("impact", mode="before")
     @classmethod
-    def normalize_impact(cls, v: object) -> tuple[str, ...]:
-        """impact is a set of codes: require at least one ImpactCode, reject
-        any mix of `beyond-c1-c12` with a real code, and normalize to a
-        sorted, deduplicated tuple."""
-        return _normalize_impact(v)
+    def check_impact(cls, v: object) -> tuple[ImpactCode, ...]:
+        """impact is a non-empty set of check codes or exactly one sentinel,
+        normalized by normalize_impact."""
+        return normalize_impact(v)
 
     @model_validator(mode="after")
     def check_class_tag_shape(self) -> Self:

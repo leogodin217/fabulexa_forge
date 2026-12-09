@@ -1,9 +1,26 @@
+# Recipe: frozen-status-series
+# ============================================================
+# Teaches: A stuck feed: the record moved on, its history did not. Alice's
+#   status history stops after its first row (`pending`, 2024-01-02); her
+#   record still says `discharged`.
+#
+# validate: C6 (the history round-trip: the latest history status, `pending`,
+#   is not the record's `discharged`) fails.
+#
+# defects.json: frozen_series_event x2: the 2024-01-04 row (the latest, the
+#   one C6 compares), impact C6; the 2024-01-03 row, impact `none`.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   patient.csv id 0 reads `discharged` with `updated_at` 2024-01-02;
+#   versions.csv has no updates for patient 0.
+
 seed: 11
 operations:
   - kind: freeze_series
-    name: freeze_status_series
+    name: freeze_alice_status
     target:
       table: history
-      where: { property: status }
+      where: { record_id: p001, property: status }
     amount: { rate: 1.0 }
     cut: after_first

@@ -22,7 +22,8 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.supplements import ResolvedSupplement
 
 #: Config surfaces excluded from the canonical dump — presentation-only or
-#: (the column- and table-level description overrides) authored prose that
+#: (the column- and table-level description overrides and the event
+#: sources' item-type glosses) authored prose that
 #: re-voices but never reshapes an export. Changing any of these mid-drip
 #: must not raise a fingerprint mismatch. Nested dict form per Pydantic's
 #: `model_dump(exclude=)`.
@@ -36,7 +37,10 @@ _FINGERPRINT_EXCLUDE: "dict[str, Any]" = {
             }
         }
     },
-    "source": {"tables": {"__all__": {"descriptions", "description"}}},
+    "source": {
+        "tables": {"__all__": {"descriptions", "description"}},
+        "events": {"sources": {"__all__": {"description"}}},
+    },
     "base": {"rename": {"__all__": {"descriptions", "description"}}},
     "supplements": {
         "__all__": {"description", "descriptions", "file"},

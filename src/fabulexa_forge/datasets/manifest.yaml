@@ -11,26 +11,46 @@ datasets:
       cycling between use and idleness, a metered usage firehose rated
       through per-SKU tier ladders, promotions and post-renewal credits; the
       facts of a monthly invoice, never the invoice itself.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v10/saas-billing.tar.gz
-    sha256: d92a3759bb16969c724f04b9d20a9b0de6995e8633eeb0454503dc08bac21019
-    size_bytes: 41037239
-    base_format_version: 13
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v11/saas-billing.tar.gz
+    sha256: 1591c7c223906e649a3d25e03855ad0c0fd8748f63a968377c566fc4d0092515
+    size_bytes: 64665989
+    base_format_version: 15
     configs: [dimensional.yaml]
     commands:
       - fabulexa-forge export {dir}/bundle {dir}/dimensional.yaml saas-billing-star.duckdb --fmt duckdb
   - name: nhs
     description: >-
       An acute NHS hospital trust — emergency and elective patients flowing
-      from one arrivals stream through A&E, wards, clinics, diagnostics and
-      surgical pathways, competing for consultants, beds and theatres under
-      seasonal demand pressure.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v10/nhs.tar.gz
-    sha256: 27e5028544338f765f2f0dfa5a6377ca498e0fa2be1ef42734364471eb58897d
-    size_bytes: 11297745
-    base_format_version: 13
+      from one arrivals stream through A&E, wards, outpatient clinics,
+      diagnostics, cancer and surgical pathways, competing for consultants,
+      beds, theatres and clinic slots under seasonal demand pressure.
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v11/nhs.tar.gz
+    sha256: 06a0c725c5a7e75d35fda8e8d7f3d943729ccc951c919c9c99b1ebcb22e640a9
+    size_bytes: 16138090
+    base_format_version: 15
     configs: [dimensional.yaml, source.yaml, base.yaml, stream.yaml]
     commands:
       - fabulexa-forge export {dir}/bundle {dir}/dimensional.yaml nhs-star.duckdb --fmt duckdb
       - fabulexa-forge export {dir}/bundle {dir}/source.yaml nhs-app.duckdb --fmt duckdb
       - fabulexa-forge export {dir}/bundle {dir}/base.yaml nhs-base.duckdb --fmt duckdb
       - fabulexa-forge stream {dir}/bundle {dir}/stream.yaml --fmt jsonl --sink stdout
+  - name: security-logs
+    description: >-
+      A 90-day SIEM log corpus over a segmented corporate network — 117
+      internal hosts on role-specific routines against a 42-server estate
+      behind an authored firewall ruleset, until an intrusion campaign begins
+      after a 30-day clean baseline. Two tiers: the unlabeled
+      hunt (the SIEM backing store and its live feed, where no row names the
+      attack) and the labeled evaluation (the warehouse and the answer key,
+      which name every attacking host and intrusion step; never hand them to
+      students).
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v11/security-logs.tar.gz
+    sha256: 375fa63919e793b821b4f2f2dc25dc047f67f1a99ceca1aa5a7c309e6e04d34e
+    size_bytes: 43865641
+    base_format_version: 15
+    configs: [source.yaml, stream.yaml, dimensional.yaml, base.yaml]
+    commands:
+      - fabulexa-forge export {dir}/bundle {dir}/source.yaml security-logs-siem-unlabeled.duckdb --fmt duckdb
+      - fabulexa-forge stream {dir}/bundle {dir}/stream.yaml --fmt jsonl --sink stdout
+      - fabulexa-forge export {dir}/bundle {dir}/dimensional.yaml security-logs-warehouse-labeled.duckdb --fmt duckdb
+      - fabulexa-forge export {dir}/bundle {dir}/base.yaml security-logs-answer-key.duckdb --fmt duckdb

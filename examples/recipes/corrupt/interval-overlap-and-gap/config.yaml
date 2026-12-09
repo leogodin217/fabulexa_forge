@@ -1,25 +1,40 @@
+# Recipe: interval-overlap-and-gap
+# ============================================================
+# Teaches: A nurse double-booked across her break, and a coverage gap. The
+#   float nurse (s001) holds team t002 twice: 2024-01-03 00:00 to 12:00 and
+#   18:00 to 2024-01-04 00:00. `overlap` stretches the first hold past the
+#   second's start; `gap` ends the second early. Both now end at 21:00: from
+#   18:00 she is booked twice, and from 21:00 to midnight the team holds no
+#   one.
+#
+# validate: nothing fails. No check forbids a member held twice at once or a
+#   hold that ends early.
+#
+# defects.json: overlapping_interval x1 on t002's hold 0 `left_sim_time`;
+#   interval_gap x1 on t002's hold 1 `left_sim_time`; both impact `none`.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   The unedited proposal hides it: init comments out every membership
+#   junction. Uncomment the `team.capacity__holders` junction, name it
+#   `team_holders` and export again: team_holders.csv has two team_id 1 rows
+#   for subject_id 0, 2024-01-03 00:00 to 21:00 and 18:00 to 21:00.
+
 seed: 501
 operations:
-  # overlap extends an earlier interval's coverage past its successor's join
-  # -- membership__actor__oncall's two adjacent-interval timelines (a002,
-  # a003) each contribute one pair; the rewritten predecessor now overlaps
-  # its successor's join time, an SCD-2-rebuilt-wrong defect.
+  # One operation per hold: a gap on hold 0 would shrink it back and
+  # erase the overlap. Both holds then end at 2024-01-03 21:00.
   - kind: distort_intervals
-    name: overlap_oncall
+    name: overlap_float_nurse
     mode: overlap
-    target: { table: membership__actor__oncall }
+    target:
+      table: membership__team__capacity__holders
+      where: { record_id: t002, join_index: "0" }
     amount: { rate: 1.0 }
-
-  # gap ends a covered interval early, opening a coverage hole before the
-  # member's next (or final) join -- a lost leave/join-coverage defect.
-  # Its population resolves against the overlap op's *output*, not the
-  # source: overlap's rewrite widens each pair's earlier row (a002's and
-  # a003's first row) enough that it newly clears the gap duration
-  # threshold too, so gap's population is 4 rows here, not the 2 the
-  # source alone would offer (a002's second row, a004's row) --
-  # DD's composition rule made concrete within one recipe.
   - kind: distort_intervals
-    name: gap_oncall
+    name: gap_float_nurse
     mode: gap
-    target: { table: membership__actor__oncall }
+    target:
+      table: membership__team__capacity__holders
+      where: { record_id: t002, join_index: "1" }
     amount: { rate: 1.0 }

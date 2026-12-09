@@ -3,29 +3,52 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+import pytest
+from _support.emit_rows import member_columns
+from _support.sidecar_builder import (
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    reference_columns,
+)
 
 from fabulexa_forge.config.models import Amount, DeleteRows, InsertRows, Target
+from fabulexa_forge.corrupters.impact.drafts import (
+    AppliedOperation,
+    ResolutionScope,
+    RowAddedAct,
+)
+from fabulexa_forge.corrupters.impact.resolve import resolve_impacts
 from fabulexa_forge.corrupters.operations._mutations import swap_adjacent
 from fabulexa_forge.corrupters.operations.dangle_reference import DANGLING_ID_PREFIX
 from fabulexa_forge.corrupters.operations.delete_rows import DeleteRowsCorrupter
 from fabulexa_forge.corrupters.operations.insert_rows import InsertRowsCorrupter
 from fabulexa_forge.corrupters.state import CorruptState
-from fabulexa_forge.reader.sidecar import BranchEntry, Sidecar
 
 from .._helpers import (
     CallOrderRandom,
     FixedSampleRandom,
-    column_spec,
-    sidecar,
-    table_spec,
+    declared_sidecar,
     working_table,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from pathlib import Path
+
+    from fabulexa_forge.corrupters.manifest import ImpactCode
+    from fabulexa_forge.reader.sidecar import Sidecar
+
 _FORK_PATH = "trunk"
 _SLICE_AT = 100
+_CREATED = 10
 _HANDLER = InsertRowsCorrupter()
 _DELETE_HANDLER = DeleteRowsCorrupter()
+_HOLDERS = "membership__ward__capacity__holders"
+_LISTED = (OriginDecl("listed", "listed"),)
 
 
 class _FixedRandomValues(random.Random):
@@ -45,75 +68,77 @@ class _FixedRandomValues(random.Random):
 
 
 # ---------------------------------------------------------------------------
-# Fixture specs, rows, sidecar, state
+# Fixture declaration, rows, sidecar, state
 # ---------------------------------------------------------------------------
 
 
-def _patient_spec() -> "object":
-    return table_spec(
-        "records__patient",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("record_index", "BIGINT"),
-            column_spec("presentation_id", "VARCHAR"),
-            column_spec("prop__age", "BIGINT"),
-            column_spec("prop__name", "VARCHAR"),
-            column_spec("prop__doctor_id", "VARCHAR", references="doctor"),
-            column_spec("ref_index__doctor_id", "BIGINT"),
-        ),
-        record_kind="patient",
+def _untracked(name: str, duckdb_type: str) -> dict[str, object]:
+    return prop_column(
+        name, duckdb_type, history_tracked=False, temporal_class="constant"
     )
 
 
-def _doctor_spec() -> "object":
-    return table_spec(
-        "records__doctor",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("record_index", "BIGINT"),
-            column_spec("presentation_id", "VARCHAR"),
-            column_spec("prop__name", "VARCHAR"),
-            column_spec("prop__specialty", "VARCHAR"),
+_PATIENT = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=_LISTED,
+    presentation_id_type="VARCHAR",
+    properties=(
+        _untracked("prop__age", "BIGINT"),
+        _untracked("prop__name", "VARCHAR"),
+        *reference_columns(
+            "doctor_id", "doctor", history_tracked=False, temporal_class="constant"
         ),
-        record_kind="doctor",
+    ),
+)
+_DOCTOR = TypeDecl(
+    name="doctor",
+    role="dimension",
+    origins=_LISTED,
+    presentation_id_type="VARCHAR",
+    properties=(
+        _untracked("prop__name", "VARCHAR"),
+        _untracked("prop__specialty", "VARCHAR"),
+    ),
+)
+_WARD = TypeDecl(
+    name="ward",
+    role="dimension",
+    origins=_LISTED,
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={
+        "capacity__holders": (
+            {"name": "elem__slot", "type": "VARCHAR"},
+            *member_columns("consultant", ("doctor",)),
+        )
+    },
+)
+_QUEUE = EngineKindDecl(
+    name="engine__queue", role="dimension", description="A wait line.", columns=()
+)
+
+
+def _declared(
+    dest: Path, *, pinned_ids: Mapping[str, Mapping[str, str]] | None = None
+) -> Sidecar:
+    """The declaration-backed sidecar: patient (a doctor reference), doctor,
+    ward (a unit-capacity type whose `capacity__holders` collection carries
+    an `elem__slot` and a doctor `consultant` member), and its queue."""
+    return declared_sidecar(
+        dest,
+        types=(_PATIENT, _DOCTOR, _WARD),
+        lifecycles=(),
+        engine_kinds=(_QUEUE,),
+        extra=None if pinned_ids is None else {"pinned_ids": pinned_ids},
+        slice_at=_SLICE_AT,
     )
 
 
-def _history_spec() -> "object":
-    return table_spec(
-        "history",
-        "fixed",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("kind", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("property", "VARCHAR"),
-            column_spec("sim_time", "BIGINT"),
-            column_spec("value", "VARCHAR"),
-        ),
-    )
-
-
-def _ward_spec() -> "object":
-    return table_spec(
-        "membership__patient__ward",
-        "membership",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("joined_sim_time", "BIGINT"),
-            column_spec("left_sim_time", "BIGINT"),
-            column_spec("elem__slot", "VARCHAR"),
-            column_spec("member__consultant__kind", "VARCHAR"),
-            column_spec("member__consultant__id", "VARCHAR"),
-        ),
-        record_kind="patient",
-        property_="ward",
-    )
+@pytest.fixture(scope="module")
+def sc(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
+    """The pin-free declaration-backed sidecar."""
+    return _declared(tmp_path_factory.mktemp("insert_rows_emit"))
 
 
 def _patient_row(
@@ -173,6 +198,7 @@ def _ward_row(
         "record_id": record_id,
         "joined_sim_time": 10,
         "left_sim_time": None,
+        "join_index": 0,
         "elem__slot": "morning",
         "member__consultant__kind": consultant_kind,
         "member__consultant__id": consultant_id,
@@ -180,14 +206,26 @@ def _ward_row(
 
 
 def _numbered(rows: list[dict[str, object]]) -> list[dict[str, object]]:
-    """`rows` with a `record_index` cell assigned by list position (dense,
-    0-based) -- the fixture's stand-in for the contract's creation-order
-    numbering, so `CorruptState.__post_init__` captures a real high-water
-    mark for these records-category tables."""
-    return [dict(row, record_index=i) for i, row in enumerate(rows)]
+    """`rows` with their structural cells filled in (a listed, active record
+    created at `_CREATED`) and a `record_index` cell assigned by list position
+    (dense, 0-based) -- the fixture's stand-in for the contract's
+    creation-order numbering, so `CorruptState.__post_init__` captures a real
+    high-water mark for these records-category tables."""
+    return [
+        {
+            "created_sim_time": _CREATED,
+            "active": True,
+            "last_mutation_sim_time": _CREATED,
+            "origin": "listed",
+            **row,
+            "record_index": i,
+        }
+        for i, row in enumerate(rows)
+    ]
 
 
 def _state(
+    sc: Sidecar,
     *,
     patients: list[dict[str, object]] | None = None,
     doctors: list[dict[str, object]] | None = None,
@@ -195,24 +233,20 @@ def _state(
     ward_rows: list[dict[str, object]] | None = None,
     deleted_record_ids: dict[str, set[str]] | None = None,
 ) -> CorruptState:
+    """A working set holding every table `sc` declares; a table given no
+    rows is empty."""
+    rows: dict[str, list[dict[str, object]]] = {
+        "history": history_rows or [],
+        "records__patient": _numbered(patients or []),
+        "records__doctor": _numbered(doctors or []),
+        _HOLDERS: ward_rows or [],
+    }
     return CorruptState(
         tables={
-            "history": working_table(_history_spec(), history_rows or []),
-            "records__patient": working_table(
-                _patient_spec(), _numbered(patients or [])
-            ),
-            "records__doctor": working_table(_doctor_spec(), _numbered(doctors or [])),
-            "membership__patient__ward": working_table(_ward_spec(), ward_rows or []),
+            spec.name: working_table(spec, rows.get(spec.name, []))
+            for spec in sc.tables()
         },
         deleted_record_ids=deleted_record_ids or {},
-    )
-
-
-def _sidecar(*, pinned_ids: dict[str, dict[str, str]] | None = None) -> Sidecar:
-    return sidecar(
-        (_patient_spec(), _doctor_spec(), _history_spec(), _ward_spec()),
-        branches=(BranchEntry(fork_path=_FORK_PATH, parent=None, slice_at=_SLICE_AT),),
-        pinned_ids=pinned_ids,
     )
 
 
@@ -232,8 +266,25 @@ def _op(
 
 def _apply(
     state: CorruptState, op: InsertRows, sc: Sidecar, rng: random.Random
-) -> object:
+) -> AppliedOperation:
     return _HANDLER.apply(state, op, "rule#0", rng, _FORK_PATH, sc)
+
+
+def _impacts(
+    state: CorruptState, applied: AppliedOperation, sc: Sidecar
+) -> list[tuple[ImpactCode, ...]]:
+    """Each draft's resolved impact, in draft order."""
+    records = resolve_impacts(
+        ResolutionScope(
+            before=applied.before,
+            state=state,
+            drafts=applied.drafts,
+            sidecar=sc,
+            fork_path=_FORK_PATH,
+            slice_at=_SLICE_AT,
+        )
+    )
+    return [record.impact for record in records]
 
 
 # ---------------------------------------------------------------------------
@@ -241,15 +292,15 @@ def _apply(
 # ---------------------------------------------------------------------------
 
 
-def test_phantom_cloned_verbatim_except_record_id() -> None:
+def test_phantom_cloned_verbatim_except_record_id(sc: Sidecar) -> None:
     state = _state(
+        sc,
         doctors=[
             _doctor_row(
                 "d1", presentation_id="pres-1", name="Dr. Smith", specialty="cardiology"
             )
-        ]
+        ],
     )
-    sc = _sidecar()
     outcome = _apply(
         state, _op("records__doctor", Amount(count=1)), sc, random.Random(1)
     )
@@ -270,12 +321,13 @@ def test_phantom_cloned_verbatim_except_record_id() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_id_derivation_repeated_adjacent_characters_skip_to_next_position() -> None:
+def test_id_derivation_repeated_adjacent_characters_skip_to_next_position(
+    sc: Sidecar,
+) -> None:
     """Donor id 'aab': swapping positions (0,1) ('a','a') reproduces the
     donor's own id, already a member of the universe (working records ids)
     -- the derivation moves to position (1,2)."""
-    state = _state(doctors=[_doctor_row("aab")])
-    sc = _sidecar()
+    state = _state(sc, doctors=[_doctor_row("aab")])
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=1)),
@@ -287,11 +339,10 @@ def test_id_derivation_repeated_adjacent_characters_skip_to_next_position() -> N
     assert ids == {"aab", "aba"}
 
 
-def test_id_derivation_first_candidate_absent_from_universe_wins() -> None:
+def test_id_derivation_first_candidate_absent_from_universe_wins(sc: Sidecar) -> None:
     """seed 0.9 starts the rotation at position 1: swap_adjacent('abc', 1) ==
     'acb', absent from the universe, wins immediately."""
-    state = _state(doctors=[_doctor_row("abc")])
-    sc = _sidecar()
+    state = _state(sc, doctors=[_doctor_row("abc")])
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=1)),
@@ -303,18 +354,20 @@ def test_id_derivation_first_candidate_absent_from_universe_wins() -> None:
     assert ids == {"abc", "acb"}
 
 
-def test_id_derivation_total_fallback_appends_final_character_repeatedly() -> None:
+def test_id_derivation_total_fallback_appends_final_character_repeatedly(
+    sc: Sidecar,
+) -> None:
     """Donor id 'ab': the sole adjacent-exchange candidate 'ba' and the first
     fallback candidate 'abb' are both taken; the derivation appends the final
     character again to reach 'abbb'."""
     state = _state(
+        sc,
         doctors=[_doctor_row("ab")],
         history_rows=[
             _history_row("doctor", "ba", "specialty", 1, "x"),
             _history_row("doctor", "abb", "specialty", 1, "x"),
         ],
     )
-    sc = _sidecar()
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=1)),
@@ -326,11 +379,10 @@ def test_id_derivation_total_fallback_appends_final_character_repeatedly() -> No
     assert ids == {"ab", "abbb"}
 
 
-def test_id_derivation_empty_donor_id_falls_back_to_appending_zero() -> None:
+def test_id_derivation_empty_donor_id_falls_back_to_appending_zero(sc: Sidecar) -> None:
     """An empty-string donor id has no exchange pair and no final character;
     the fallback appends '0'."""
-    state = _state(doctors=[_doctor_row("")])
-    sc = _sidecar()
+    state = _state(sc, doctors=[_doctor_row("")])
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=1)),
@@ -347,12 +399,12 @@ def test_id_derivation_empty_donor_id_falls_back_to_appending_zero() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_id_universe_history_record_id_for_kind() -> None:
+def test_id_universe_history_record_id_for_kind(sc: Sidecar) -> None:
     state = _state(
+        sc,
         doctors=[_doctor_row("abc")],
         history_rows=[_history_row("doctor", "bac", "specialty", 1, "x")],
     )
-    sc = _sidecar()
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=1)),
@@ -364,12 +416,12 @@ def test_id_universe_history_record_id_for_kind() -> None:
     assert ids == {"abc", "acb"}
 
 
-def test_id_universe_membership_partner_id_for_kind() -> None:
+def test_id_universe_membership_partner_id_for_kind(sc: Sidecar) -> None:
     state = _state(
+        sc,
         doctors=[_doctor_row("abc")],
-        ward_rows=[_ward_row("p1", "doctor", "bac")],
+        ward_rows=[_ward_row("w1", "doctor", "bac")],
     )
-    sc = _sidecar()
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=1)),
@@ -381,12 +433,12 @@ def test_id_universe_membership_partner_id_for_kind() -> None:
     assert ids == {"abc", "acb"}
 
 
-def test_id_universe_reference_prop_cell_targeting_kind() -> None:
+def test_id_universe_reference_prop_cell_targeting_kind(sc: Sidecar) -> None:
     state = _state(
+        sc,
         doctors=[_doctor_row("abc")],
         patients=[_patient_row("pat1", doctor_id="bac")],
     )
-    sc = _sidecar()
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=1)),
@@ -398,9 +450,9 @@ def test_id_universe_reference_prop_cell_targeting_kind() -> None:
     assert ids == {"abc", "acb"}
 
 
-def test_id_universe_sidecar_pin_for_kind() -> None:
-    state = _state(doctors=[_doctor_row("abc")])
-    sc = _sidecar(pinned_ids={"doctor": {"alice": "bac"}})
+def test_id_universe_sidecar_pin_for_kind(tmp_path: Path) -> None:
+    sc = _declared(tmp_path, pinned_ids={"doctor": {"alice": "bac"}})
+    state = _state(sc, doctors=[_doctor_row("abc")])
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=1)),
@@ -412,12 +464,12 @@ def test_id_universe_sidecar_pin_for_kind() -> None:
     assert ids == {"abc", "acb"}
 
 
-def test_id_universe_kind_tombstones() -> None:
+def test_id_universe_kind_tombstones(sc: Sidecar) -> None:
     state = _state(
+        sc,
         doctors=[_doctor_row("abc")],
         deleted_record_ids={"doctor": {"bac"}},
     )
-    sc = _sidecar()
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=1)),
@@ -429,17 +481,17 @@ def test_id_universe_kind_tombstones() -> None:
     assert ids == {"abc", "acb"}
 
 
-def test_id_universe_earlier_phantoms_of_same_operation() -> None:
+def test_id_universe_earlier_phantoms_of_same_operation(sc: Sidecar) -> None:
     """Both donors carry id 'z'; the first phantom (P1, ascending
     presentation_id order) claims 'zz', so the second donor's own fallback
     candidate 'zz' is already taken and it falls further to 'zzz'."""
     state = _state(
+        sc,
         doctors=[
             _doctor_row("z", presentation_id="P1"),
             _doctor_row("z", presentation_id="P2"),
-        ]
+        ],
     )
-    sc = _sidecar()
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=2)),
@@ -451,7 +503,9 @@ def test_id_universe_earlier_phantoms_of_same_operation() -> None:
     assert sorted(ids) == ["z", "z", "zz", "zzz"]
 
 
-def test_no_healing_dangling_sentinel_in_a_dangled_cell_is_in_the_universe() -> None:
+def test_no_healing_dangling_sentinel_in_a_dangled_cell_is_in_the_universe(
+    sc: Sidecar,
+) -> None:
     """A `DANGLING_ID_PREFIX` sentinel value already sitting in a dangled
     reference cell is a member of the id universe (the reference-prop
     surface) -- a phantom's id-derivation never reuses it, even when it is
@@ -460,10 +514,10 @@ def test_no_healing_dangling_sentinel_in_a_dangled_cell_is_in_the_universe() -> 
     donor_id = swap_adjacent(dangling_id, 5)
     assert swap_adjacent(donor_id, 5) == dangling_id  # sanity: first candidate collides
     state = _state(
+        sc,
         doctors=[_doctor_row(donor_id)],
         patients=[_patient_row("pat1", doctor_id=dangling_id)],
     )
-    sc = _sidecar()
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=1)),
@@ -481,15 +535,17 @@ def test_no_healing_dangling_sentinel_in_a_dangled_cell_is_in_the_universe() -> 
 # ---------------------------------------------------------------------------
 
 
-def test_resample_matched_eligible_cell_replaced_excluding_current_value() -> None:
+def test_resample_matched_eligible_cell_replaced_excluding_current_value(
+    sc: Sidecar,
+) -> None:
     state = _state(
+        sc,
         doctors=[
             _doctor_row("d1", name="Alice"),
             _doctor_row("d2", name="Bob"),
             _doctor_row("d3", name="Carol"),
-        ]
+        ],
     )
-    sc = _sidecar()
     outcome = _apply(
         state,
         _op(
@@ -509,11 +565,10 @@ def test_resample_matched_eligible_cell_replaced_excluding_current_value() -> No
     assert phantom["prop__name"] == "Bob"
 
 
-def test_resample_empty_pool_leaves_cloned_value() -> None:
+def test_resample_empty_pool_leaves_cloned_value(sc: Sidecar) -> None:
     """A constant column (single distinct value) has an empty donor pool once
     the current value is excluded -- the cloned value survives unchanged."""
-    state = _state(doctors=[_doctor_row("d1", name="Solo")])
-    sc = _sidecar()
+    state = _state(sc, doctors=[_doctor_row("d1", name="Solo")])
     outcome = _apply(
         state,
         _op("records__doctor", Amount(count=1), columns=["prop__name"]),
@@ -526,14 +581,14 @@ def test_resample_empty_pool_leaves_cloned_value() -> None:
     assert phantom["prop__name"] == "Solo"
 
 
-def test_resample_null_cloned_cell_stays_null() -> None:
+def test_resample_null_cloned_cell_stays_null(sc: Sidecar) -> None:
     state = _state(
+        sc,
         doctors=[
             _doctor_row("d1", name=None),
             _doctor_row("d2", name="Bob"),
-        ]
+        ],
     )
-    sc = _sidecar()
     outcome = _apply(
         state,
         _op(
@@ -551,7 +606,9 @@ def test_resample_null_cloned_cell_stays_null() -> None:
     assert phantom["prop__name"] is None
 
 
-def test_resample_table_matching_zero_eligible_columns_still_contributes_pure_clone_phantoms() -> (  # noqa: E501
+def test_resample_table_matching_zero_eligible_columns_still_contributes_pure_clone_phantoms(
+    sc: Sidecar,
+) -> (  # noqa: E501
     None
 ):
     """A `category: records` target resolves both records__patient and
@@ -559,10 +616,10 @@ def test_resample_table_matching_zero_eligible_columns_still_contributes_pure_cl
     patient population still contributes its whole donor set -- its phantom
     is a pure clone, with zero resample draws."""
     state = _state(
+        sc,
         patients=[_patient_row("p1", name="Alice")],
         doctors=[_doctor_row("d1", specialty="cardiology")],
     )
-    sc = _sidecar()
     op = InsertRows(
         kind="insert_rows",
         target=Target(category="records", columns=["prop__specialty"]),
@@ -578,15 +635,14 @@ def test_resample_table_matching_zero_eligible_columns_still_contributes_pure_cl
     assert patient_phantom["prop__name"] == "Alice"
 
 
-def test_multi_table_target_zero_selected_rows_in_one_table_leaves_it_untouched() -> (
-    None
-):
+def test_multi_table_target_zero_selected_rows_in_one_table_leaves_it_untouched(
+    sc: Sidecar,
+) -> None:
     """A `category: records` target resolves both records__doctor and
     records__patient; forcing every drawn unit into records__doctor leaves
     records__patient's phantom list empty -- the write-back loop's defensive
     `continue` for a population that ended up with zero phantoms."""
-    state = _state(patients=[_patient_row("p1")], doctors=[_doctor_row("d1")])
-    sc = _sidecar()
+    state = _state(sc, patients=[_patient_row("p1")], doctors=[_doctor_row("d1")])
     op = InsertRows(
         kind="insert_rows",
         target=Target(category="records"),
@@ -606,9 +662,10 @@ def test_multi_table_target_zero_selected_rows_in_one_table_leaves_it_untouched(
 # ---------------------------------------------------------------------------
 
 
-def test_amount_count_caps_at_population_size_without_replacement() -> None:
-    state = _state(doctors=[_doctor_row("d1"), _doctor_row("d2"), _doctor_row("d3")])
-    sc = _sidecar()
+def test_amount_count_caps_at_population_size_without_replacement(sc: Sidecar) -> None:
+    state = _state(
+        sc, doctors=[_doctor_row("d1"), _doctor_row("d2"), _doctor_row("d3")]
+    )
     outcome = _apply(
         state, _op("records__doctor", Amount(count=5)), sc, random.Random(1)
     )
@@ -617,9 +674,10 @@ def test_amount_count_caps_at_population_size_without_replacement() -> None:
     assert state.tables["records__doctor"].data.num_rows == 6
 
 
-def test_amount_rate_floors_over_population() -> None:
-    state = _state(doctors=[_doctor_row("d1"), _doctor_row("d2"), _doctor_row("d3")])
-    sc = _sidecar()
+def test_amount_rate_floors_over_population(sc: Sidecar) -> None:
+    state = _state(
+        sc, doctors=[_doctor_row("d1"), _doctor_row("d2"), _doctor_row("d3")]
+    )
     outcome = _apply(
         state, _op("records__doctor", Amount(rate=0.6)), sc, random.Random(1)
     )
@@ -628,15 +686,14 @@ def test_amount_rate_floors_over_population() -> None:
     assert state.tables["records__doctor"].data.num_rows == 4
 
 
-def test_amount_zero_donor_population_is_a_data_dependent_no_op() -> None:
-    state = _state()
-    sc = _sidecar()
+def test_amount_zero_donor_population_is_a_data_dependent_no_op(sc: Sidecar) -> None:
+    state = _state(sc)
     outcome = _apply(
         state, _op("records__doctor", Amount(count=1)), sc, random.Random(1)
     )
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
-    assert outcome.defects == ()
+    assert outcome.drafts == ()
     assert state.tables["records__doctor"].data.num_rows == 0
 
 
@@ -645,18 +702,20 @@ def test_amount_zero_donor_population_is_a_data_dependent_no_op() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_minted_record_index_ascends_above_rows_in_selected_unit_order() -> None:
+def test_minted_record_index_ascends_above_rows_in_selected_unit_order(
+    sc: Sidecar,
+) -> None:
     """A fresh table of 3 rows (record_index 0, 1, 2): phantoms mint 3, 4 --
     in ascending selected-unit order, the donor with the lower physical
     (canonical-order) position minting first."""
     state = _state(
+        sc,
         doctors=[
             _doctor_row("d1", name="D1"),
             _doctor_row("d2", name="D2"),
             _doctor_row("d3", name="D3"),
-        ]
+        ],
     )
-    sc = _sidecar()
     # Canonical order == ascending record_id == d1, d2, d3 (physical rows 0,
     # 1, 2); forcing the unit draw to [0, 2] selects d1 then d3.
     outcome = _apply(
@@ -677,21 +736,21 @@ def test_minted_record_index_ascends_above_rows_in_selected_unit_order() -> None
     assert phantom_of_d3["record_index"] == 4
 
 
-def test_minted_record_index_never_reuses_a_deleted_suffix_ordinal() -> None:
+def test_minted_record_index_never_reuses_a_deleted_suffix_ordinal(sc: Sidecar) -> None:
     """`delete_rows` removes the suffix rows (record_index 3, 4); a later
     `insert_rows` on the same table mints strictly above the pre-delete
     maximum (4), never the tombstoned 3 or 4 -- a current-max implementation
     would resurrect one of them."""
     state = _state(
+        sc,
         doctors=[
             _doctor_row("d1"),
             _doctor_row("d2"),
             _doctor_row("d3"),
             _doctor_row("d4"),
             _doctor_row("d5"),
-        ]
+        ],
     )
-    sc = _sidecar()
     for suffix_id in ("d5", "d4"):
         delete_op = DeleteRows(
             kind="delete_rows",
@@ -715,12 +774,15 @@ def test_minted_record_index_never_reuses_a_deleted_suffix_ordinal() -> None:
     assert minted == [5]
 
 
-def test_second_insert_rows_operation_continues_above_the_first_phantoms() -> None:
+def test_second_insert_rows_operation_continues_above_the_first_phantoms(
+    sc: Sidecar,
+) -> None:
     """Two `insert_rows` applications against the same working state: the
     second's mint continues above the first's, the mark advances rather than
     resetting."""
-    state = _state(doctors=[_doctor_row("d1"), _doctor_row("d2"), _doctor_row("d3")])
-    sc = _sidecar()
+    state = _state(
+        sc, doctors=[_doctor_row("d1"), _doctor_row("d2"), _doctor_row("d3")]
+    )
     _apply(state, _op("records__doctor", Amount(count=1)), sc, FixedSampleRandom([0]))
     first_indices = set(
         state.tables["records__doctor"].data.column("record_index").to_pylist()
@@ -734,11 +796,12 @@ def test_second_insert_rows_operation_continues_above_the_first_phantoms() -> No
     assert second_indices == {0, 1, 2, 3, 4}
 
 
-def test_phantom_ref_index_cell_clones_donor_verbatim() -> None:
+def test_phantom_ref_index_cell_clones_donor_verbatim(sc: Sidecar) -> None:
     """A phantom's `ref_index__` sibling clones the donor's value verbatim --
     only `record_id` and `record_index` are freshly assigned."""
-    state = _state(patients=[_patient_row("p1", doctor_id="d1", ref_index_doctor_id=7)])
-    sc = _sidecar()
+    state = _state(
+        sc, patients=[_patient_row("p1", doctor_id="d1", ref_index_doctor_id=7)]
+    )
     outcome = _apply(
         state, _op("records__patient", Amount(count=1)), sc, random.Random(1)
     )
@@ -755,19 +818,25 @@ def test_phantom_ref_index_cell_clones_donor_verbatim() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_defect_class_beyond_c1_c12_and_post_corruption_locator() -> None:
-    state = _state(doctors=[_doctor_row("d1")])
-    sc = _sidecar()
+def test_defect_class_acts_and_post_corruption_locator(sc: Sidecar) -> None:
+    state = _state(sc, doctors=[_doctor_row("d1")])
     outcome = _apply(
         state, _op("records__doctor", Amount(count=1)), sc, random.Random(1)
     )
-    assert outcome.units_selected == outcome.units_affected == len(outcome.defects) == 1
-    defect = outcome.defects[0]
-    assert defect.defect_class == "phantom_row"
-    assert defect.impact == ("beyond-c1-c12",)
-    assert defect.location.table == "records__doctor"
-    keys = dict(defect.location.row.keys)
+    assert outcome.units_selected == outcome.units_affected == len(outcome.drafts) == 1
+    draft = outcome.drafts[0]
+    assert draft.defect_class == "phantom_row"
+    (act,) = draft.acts
+    assert isinstance(act, RowAddedAct)
+    assert act.table == "records__doctor"
+    assert set(act.transformed) == {"record_id", "record_index"}
+    assert act.row["record_id"] != "d1"
+    assert draft.location.table == "records__doctor"
+    keys = dict(draft.location.row.keys)
     assert keys["record_id"] != "d1"  # the fresh phantom id, not the donor's
+    # A ghost on a type with no tracked property passes every check and
+    # every contract rule.
+    assert _impacts(state, outcome, sc) == [("none",)]
 
 
 # ---------------------------------------------------------------------------
@@ -775,7 +844,9 @@ def test_defect_class_beyond_c1_c12_and_post_corruption_locator() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_rng_order_id_draw_then_one_draw_per_resolved_resample_column() -> None:
+def test_rng_order_id_draw_then_one_draw_per_resolved_resample_column(
+    sc: Sidecar,
+) -> None:
     """Per phantom, ascending selected-unit order: one draw for the
     id-derivation rotation, then one draw per resolved resample column, in
     resolved-column order -- 2 phantoms * (1 id draw + 2 column draws) == 6
@@ -784,12 +855,12 @@ def test_rng_order_id_draw_then_one_draw_per_resolved_resample_column() -> None:
     `.getrandbits()`, so its own population walk also shows up as "random" --
     a bare replay with the same seed and population/k isolates that count)."""
     state = _state(
+        sc,
         doctors=[
             _doctor_row("d1", name="Alice", specialty="cardio"),
             _doctor_row("d2", name="Bob", specialty="derma"),
-        ]
+        ],
     )
-    sc = _sidecar()
     rng = CallOrderRandom(seed=1)
     op = _op(
         "records__doctor", Amount(count=2), columns=["prop__name", "prop__specialty"]
@@ -806,15 +877,15 @@ def test_rng_order_id_draw_then_one_draw_per_resolved_resample_column() -> None:
     assert len(mode_draws) == sample_internal_random_calls + 6
 
 
-def test_rerun_with_same_seed_is_identical() -> None:
+def test_rerun_with_same_seed_is_identical(sc: Sidecar) -> None:
     def _run() -> CorruptState:
         state = _state(
+            sc,
             doctors=[
                 _doctor_row("d1", name="Alice"),
                 _doctor_row("d2", name="Bob"),
-            ]
+            ],
         )
-        sc = _sidecar()
         op = _op("records__doctor", Amount(count=1), columns=["prop__name"])
         _apply(state, op, sc, random.Random(9))
         return state

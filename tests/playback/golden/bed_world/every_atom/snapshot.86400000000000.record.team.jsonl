@@ -1,0 +1,2 @@
+[["record_id","string"],["created_sim_time","int64"],["active","bool"],["deactivated_at","int64"],["record_index","int64"],["origin","string"],["origin_number","int64"],["prop__capacity__units","string"],["prop__capacity__queue","string"],["prop__name","string"],["prop__team_type","string"],["prop__headcount","string"],["prop__status","string"],["prop__shift","string"],["created_sim_time_ts","string"],["deactivated_at_ts","string"]]
+["t001",86400000000000,true,null,0,"listed",null,"1","q001","Alpha","surgical","4","forming","day","2024-01-02T00:00:00+00:00",null]

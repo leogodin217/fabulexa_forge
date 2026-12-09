@@ -2,7 +2,7 @@
 
 The sidecar's `presentation_keys` block statically declares the key properties of
 every `presentation_id` column — `unique_within` scope, `branch_stable` /
-`slice_stable`, a `key_space` identity — so a downstream consumer can know whether
+`slice_stable`, a key-space identity — so a downstream consumer can know whether
 `presentation_id` is safe as a primary key, a merge key, or a join key without
 probing data. This doc owns the opt-in **`declare_keys`** capability on the base
 and source modes that turns those claims (plus the contract's record-identity
@@ -50,17 +50,17 @@ distinction is not surfaced.
 
 | Mode · table | Primary key | Unique | Claim source |
 |---|---|---|---|
-| base · per-kind flat table | `<kind>_key` (post-`rename` name) | `id`; `presentation_id` iff claimed | Flat kind: `key` entry. Partitioned kind: the rollup's `unique_within` (absent rollup claim → no declaration) |
-| source · state table | `id` (the identity column) | `presentation_id` iff claimed | `combined_claim` over the table's **resolved population set** — the registry algebra applied to exactly the populations the table combines. Degenerate cases: a flat kind's table reads the `key` entry; a single-population table its sub-type's `key_for` entry (the entry's presence *is* the claim — declared partitions are total non-NULL); a full-domain table's derivation equals the kind's rollup by the registry's consistency clause. A proper-subset table derives its own combination, so a subset that excludes a colliding sub-type keeps its claim; a derived no-claim combination declares nothing |
+| base · per-kind flat table | `<kind>_key` (post-`rename` name) | `id`; `presentation_id` iff claimed | The kind's `key` claim, read through the flat `PresentationKeys` view (`kinds()`, `key(kind)`) |
+| source · state table | `id` (the identity column) | `presentation_id` iff claimed | The table's kind's `key` claim, read the same way — a state table is one kind's |
 | source · junction | none | none | The block speaks only to `presentation_id` on records kinds; membership rows carry no claimed key |
 | source · event log | `id` | none | Construction. `(item_type, item_id)` is a polymorphic dereference key spanning kinds, not a per-row key, and the only candidate composite of the rendered columns includes a wallclock `TIMESTAMP` whose microsecond precision can collide distinct nanosecond events — so no honest key exists *among the rendered values*. `id` is the render's own row-number over the log's total order: per-row unique by construction and immune to that truncation ([`source.md`](source.md) § The event log) |
 
 A kind absent from the block (legally — its column never minted, or the block
 absent entirely) declares identity keys only. `presentation_id` uniqueness is
-declared as a `UNIQUE` constraint, never a primary key: the claims range over
-non-NULL cells and SQL `UNIQUE` ignores NULLs — the same semantics — whereas
-`PRIMARY KEY` would reject the NULLs a partitioned kind's undeclared sub-types
-legitimately carry.
+declared as a `UNIQUE` constraint, never a primary key: a table's one primary
+key is its identity column, and a claimed `presentation_id` beside it is a
+second candidate key. The claims range over the kind's `presentation_id` cells,
+which the contract declares total non-NULL.
 
 Under a key election ([`key-election.md`](key-election.md)), the declared
 primary key follows the **elected identity column** — under base's
@@ -70,12 +70,14 @@ dropped — and side `UNIQUE` declarations follow the surviving columns: a
 non-`record_id` election, the standalone `presentation_id` once absorbed) is
 simply not declared. Election substitutes the column inside the resolution
 table above, never widens it — a table that declares no `PRIMARY KEY`
-(the event log, junction) still declares none, and populations without an
-election resolve exactly per the table. One posture is scoped to the elected
+(the event log, junction) declares none under any election, and kinds without
+an election resolve exactly per the table. One posture is scoped to the elected
 identity column alone: as an *elected identity column*, `presentation_id` is
-PK-eligible — its non-NULL table-wide uniqueness is established by the
-election's render-time guard, not by a claim — while non-elected declared
-claims keep the `UNIQUE`-never-`PRIMARY KEY` posture above.
+the PK — in base its non-NULL table-wide uniqueness is established by the
+election's render-time guard; source's elected-key check reports by notice
+rather than refusing, so there the declared constraint itself is the
+enforcement point — while non-elected declared claims
+keep the `UNIQUE`-never-`PRIMARY KEY` posture above.
 
 | Condition | Result |
 |---|---|
@@ -143,13 +145,12 @@ as any other config field does.
 ### The `init` advisory
 
 Dimensional export declares no keys, but dimensional `init` consults the block:
-when it carries a whole-table claim for a proposed kind, the kind's stub carries
-one advisory comment naming `presentation_id` as the contract-declared natural
-key ([`dimensional.md`](dimensional.md) § `init` inference contract). Where the
-stub's population instead elects `presentation_id` in `init`'s proposed `keys`
-block, the key column sources `from: presentation_id` directly and no advisory
-is emitted — the claim is consumed as a key source
-([`key-election.md`](key-election.md) § `init` proposals).
+when it claims a proposed kind, the kind's stub carries one advisory comment
+naming `presentation_id` as the contract-declared natural key
+([`dimensional.md`](dimensional.md) § `init` inference contract). `init`'s
+proposed `keys` block elects `record_index` for every kind and each stub's key
+column sources `from: record_index`, so the advisory is emitted for every
+claimed kind ([`key-election.md`](key-election.md) § `init` proposals).
 
 ## Invariants
 
@@ -183,16 +184,17 @@ output names).
 
 | Rule | Checks | Error / notice |
 |---|---|---|
-| Strict accessor (reader-owned) | The block's six coherence clauses ([`reader.md`](reader.md) § The presentation-keys registry is strict on read) | `PresentationKeysInvalidError` naming kind, sub-type, clause |
+| Strict accessor (reader-owned) | The block's coherence clauses — kind membership, entry shape, key-space shape, scalar–key-space coupling ([`reader.md`](reader.md) § The presentation-keys registry is strict on read) | `PresentationKeysInvalidError` naming kind and clause |
 | CSV declaration | `declare_keys` on a CSV delivery cannot be materialized | Notice `keys-not-declarable-csv`, once per invocation, before data; emitted by the export entry path / driver invocation, never the compiles, dispatch, or writers |
 | Writer keys subset | The writer's `keys` mapping names only compiled tables | `ValueError` (a caller bug, not an author error) |
 
 ## Rationale
 
-- **`UNIQUE`, never `PRIMARY KEY`, for `presentation_id`.** The contract's claims
-  range over non-NULL cells, and SQL `UNIQUE` has exactly those semantics; a
-  primary key would reject the NULLs a partitioned kind's undeclared sub-types
-  legitimately carry.
+- **`UNIQUE`, never `PRIMARY KEY`, for a claimed `presentation_id`.** A table
+  has one primary key, and it is the identity column the mode renders; a
+  claimed `presentation_id` beside it is a second candidate key, which SQL
+  expresses as `UNIQUE`. Under a `presentation_id` election it *is* the
+  identity column and takes the primary key.
 - **The event log declares nothing.** Event grain is multiple-rows-per-item,
   `(item_type, item_id)` is a polymorphic dereference key rather than a per-row
   key, and the only candidate composite key includes a rendered wallclock
@@ -214,9 +216,9 @@ output names).
 
 ## Boundaries
 
-- **Streaming and Kafka keying are outside the capability.** Message keying is
-  `record_id`; the streaming mode reads none of this. `record_id` keying is a
-  correctness choice (always present, always stable), not a gap.
+- **Streaming and Kafka keying are outside the capability.** A stream's message
+  key is its kind's elected surface ([`key-election.md`](key-election.md)
+  § Rendering: streaming); the streaming mode carries no `declare_keys`.
 - **Dimensional export grammar is untouched.** Authors declare dimensional keys
   themselves; only `init`'s advisory comments consult the block.
 - **Within-table keys only — no `FOREIGN KEY` constraints.** Referential
@@ -254,7 +256,7 @@ output names).
 
 | Document | Why |
 |---|---|
-| [`reader.md`](reader.md) | The strict `presentation_keys` accessor and the union-safety algebra every claim flows through |
+| [`reader.md`](reader.md) | The strict `presentation_keys` accessor and the flat `PresentationKeys` view every claim flows through |
 | [`base.md`](base.md) · [`source.md`](source.md) | The two modes carrying `declare_keys`, and the output tables the resolution rules range over |
 | [`writers.md`](writers.md) | The DuckDB materialization boundary the keyed creation path extends |
 | [`incremental.md`](incremental.md) | The windowed driver whose write regimes gate per-window declaration |
@@ -262,4 +264,4 @@ output names).
 | [`key-election.md`](key-election.md) | The key-election surface — the declared primary key follows the elected identity column; PK-eligibility of elected `presentation_id` |
 | [`notices.md`](notices.md) | The channel `keys-not-declarable-csv` flows through |
 | [`corrupters.md`](corrupters.md) | The verbatim-carry composition and the falsified-claim surfacing |
-| [`../../contract/base-format.md`](../../contract/base-format.md) | The `presentation_keys` block, its consistency rules, and the normative union-safety algebra |
+| [`../../contract/base-format.md`](../../contract/base-format.md) | The `presentation_keys` block and its consistency rules |

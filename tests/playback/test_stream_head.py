@@ -47,12 +47,19 @@ _RECORD_COLS: list[dict[str, object]] = [
 
 def _build_two_kind_emit(tmp_path: "Path") -> "Path":
     """One emit, two kinds: 'alpha' (two records + a history update) and
-    'beta' (declared-but-empty — zero rows)."""
+    'beta' (declared-but-empty — zero rows).
+
+    Each alpha record's tracked `status` is seeded 'new' at its own
+    created_sim_time; a2's records cell carries its latest value, 'active'."""
     alpha_rows = [
         ("trunk", "a1", 10, True, None, 10, 0, "new"),
-        ("trunk", "a2", 20, True, None, 30, 1, "new"),
+        ("trunk", "a2", 20, True, None, 30, 1, "active"),
     ]
-    alpha_history = [("trunk", "alpha", "a2", "status", 30, "active")]
+    alpha_history = [
+        ("trunk", "alpha", "a1", "status", 10, "new"),
+        ("trunk", "alpha", "a2", "status", 20, "new"),
+        ("trunk", "alpha", "a2", "status", 30, "active"),
+    ]
     return build_data_emit(
         tmp_path,
         records=[
@@ -229,13 +236,13 @@ class TestOpenTimeBehavior:
     ) -> None:
         emit_dir = _enum_where_scenario(tmp_path)
         config = state_changes_config(
-            [kind_stream("items", "item", [], where={"status": "archived"})]
+            [kind_stream("items", "item", [], where={"prop__status": "archived"})]
         )
         sink = RecordingNoticeSink()
         with open_emit(emit_dir) as emit:
             open_stream_playback(emit, config, None, sink)
         assert len(sink.notices) == 1
-        assert sink.notices[0].code == "discriminator-value-unobserved"
+        assert sink.notices[0].code == "predicate-value-outside-domain"
 
     def test_nothing_computes_until_an_iterator_is_pulled(
         self, tmp_path: "Path", monkeypatch: pytest.MonkeyPatch

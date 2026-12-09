@@ -1,0 +1,25 @@
+# Zero-row allowlist for the security-logs exports (tools/qa/zero_rows.py):
+# mode -> {table: reason}. A table named here may export empty; every other
+# empty table fails the zero-row gate.
+#
+# Census of the 5f64ab82 emit (base.json row_census): two tables are empty,
+# records__engine__pairing (0 rows: the world declares no match) and
+# membership__host__roles__output (0 rows: no lifecycle makes an output-only
+# select). Every other table carries rows.
+#
+# dimensional: none. dimensional.yaml declares no table over engine__pairing
+# or roles__output, and every table it declares reads a populated one.
+#
+# source: none. source.yaml declares no table over engine__pairing or
+# roles__output.
+#
+# base: engine__pairing. base.yaml excludes no kind, and base ships a flat
+# table for every records kind, so the empty pairing kind lands as an empty
+# table. (Base ships no membership table, so roles__output needs no entry.)
+dimensional: {}
+source: {}
+base:
+  engine__pairing: >-
+    The census counts 0 rows in records__engine__pairing: the world declares
+    no match, so no pairing record is ever created; base ships every kind's
+    table, empty ones included.

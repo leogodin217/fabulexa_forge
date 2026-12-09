@@ -1,6 +1,6 @@
 """Plan-time tests for the three new value-rendering elections (`decimal`,
 `instant`, `json_precision`) on base-mode `render` declarations
-(`docs/architecture/pending/value-rendering-elections.md` § Validation
+(`docs/architecture/value-rendering-elections.md` § Validation
 Rules).
 
 Structural-instant shorthand and `date_parse` plan-time behavior is already
@@ -74,6 +74,9 @@ def _sidecar(tables: list[dict[str, object]]) -> Sidecar:
     """Build a Sidecar directly from a raw base.json-shaped mapping."""
     raw: dict[str, object] = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
         "tables": tables,
     }

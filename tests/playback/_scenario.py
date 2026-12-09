@@ -1,16 +1,20 @@
 """The shared full-scenario data-bearing emit for tier-1 snapshot/seek tests.
 
-Two record kinds (patient, sub-typed doctor/nurse; widget, not sub-typed) +
-two membership tables (membership__patient__team, membership__widget__tags),
-spanning a cross-family tape with a coincident-instant boundary (p1's
-membership 'leave' and record 'd' both at t=25):
+Two record kinds (room, van), each a unit-capacity owner whose
+`capacity__holders` membership table is its holders: a room's holders are
+its occupants, a van's its loads. The tape crosses families with a
+coincident-instant boundary (p1's membership 'leave' and record 'd' both at
+t=25):
 
-  patient p1 (doctor): c@10, status u@15, d@25.
-  patient p2 (nurse):  c@12.
-  widget  w1:          c@8, count u@20.
-  membership__patient__team: p1 join@10 leave@25 (role=lead);
-                              p2 join@12 (role=member, no leave).
-  membership__widget__tags:  w1 join@8 (tag=blue, no leave).
+  room p1: c@10, status u@15, d@25.
+  room p2: c@12.
+  van  w1: c@8, count u@20.
+  room holders (occupants): p1 join@10 leave@25 (role=lead);
+                            p2 join@12 (role=member, no leave).
+  van holders (loads):      w1 join@8 (tag=blue, no leave).
+  Each record's capacity block (the holders' owner is a unit-capacity type)
+  has its creation seeds, which `build_data_emit` writes; nothing changes it
+  after creation.
 
 Shared by test_snapshot.py and test_consistency.py so both back the same
 golden scenario.
@@ -22,8 +26,9 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from _support.sidecar_builder import enum_options, identity_column, prop_column
+from _support.sidecar_builder import identity_column, prop_column
 
+from exporters.streaming._helpers import HOLDERS
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.playback.types import (
     MembershipAtomSelection,
@@ -48,14 +53,8 @@ _LIFECYCLE_COLS: list[dict[str, object]] = [
     identity_column("record_index", "BIGINT"),
 ]
 
-PATIENT_COLS: list[dict[str, object]] = [
+ROOM_COLS: list[dict[str, object]] = [
     *_LIFECYCLE_COLS,
-    prop_column(
-        "prop__patient_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
     prop_column(
         "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
     ),
@@ -64,7 +63,7 @@ PATIENT_COLS: list[dict[str, object]] = [
     ),
 ]
 
-WIDGET_COLS: list[dict[str, object]] = [
+VAN_COLS: list[dict[str, object]] = [
     *_LIFECYCLE_COLS,
     prop_column(
         "prop__label", "VARCHAR", history_tracked=False, temporal_class="constant"
@@ -74,7 +73,7 @@ WIDGET_COLS: list[dict[str, object]] = [
     ),
 ]
 
-TEAM_COLS: list[dict[str, object]] = [
+ROOM_HOLDERS_COLS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
     {"name": "joined_sim_time", "type": "BIGINT"},
@@ -82,17 +81,13 @@ TEAM_COLS: list[dict[str, object]] = [
     {"name": "elem__role", "type": "VARCHAR"},
 ]
 
-TAGS_COLS: list[dict[str, object]] = [
+VAN_HOLDERS_COLS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
     {"name": "joined_sim_time", "type": "BIGINT"},
     {"name": "left_sim_time", "type": "BIGINT"},
     {"name": "elem__tag", "type": "VARCHAR"},
 ]
-
-ENUM_DOMAINS = {
-    "enum_domains": {"patient": {"patient_type": enum_options("doctor", "nurse")}}
-}
 
 
 def make_anchor() -> EffectiveAnchor:
@@ -104,40 +99,39 @@ def make_anchor() -> EffectiveAnchor:
 
 
 def build_full_scenario(tmp_path: "Path") -> "Path":
-    """Build the module-docstring scenario: two kinds, two membership tables."""
-    patient_rows = [
-        ("trunk", "p1", 10, False, 25, 25, 0, "doctor", "Alice", "checked-in"),
-        ("trunk", "p2", 12, True, None, 12, 1, "nurse", "Bob", "waiting"),
+    """Build the module-docstring scenario: two kinds, two holders tables."""
+    room_rows = [
+        ("trunk", "p1", 10, False, 25, 25, 0, "Alice", "checked-in"),
+        ("trunk", "p2", 12, True, None, 12, 1, "Bob", "waiting"),
     ]
-    widget_rows = [
+    van_rows = [
         ("trunk", "w1", 8, True, None, 20, 0, "Gadget", "2"),
     ]
-    team_rows = [
+    room_holder_rows = [
         ("trunk", "p1", 10, 25, "lead"),
         ("trunk", "p2", 12, None, "member"),
     ]
-    tags_rows = [
+    van_holder_rows = [
         ("trunk", "w1", 8, None, "blue"),
     ]
     history_rows = [
-        ("trunk", "patient", "p1", "status", 10, "waiting"),
-        ("trunk", "patient", "p1", "status", 15, "checked-in"),
-        ("trunk", "patient", "p2", "status", 12, "waiting"),
-        ("trunk", "widget", "w1", "count", 8, "1"),
-        ("trunk", "widget", "w1", "count", 20, "2"),
+        ("trunk", "room", "p1", "status", 10, "waiting"),
+        ("trunk", "room", "p1", "status", 15, "checked-in"),
+        ("trunk", "room", "p2", "status", 12, "waiting"),
+        ("trunk", "van", "w1", "count", 8, "1"),
+        ("trunk", "van", "w1", "count", 20, "2"),
     ]
     return build_data_emit(
         tmp_path,
         records=[
-            RecordSpec("patient", PATIENT_COLS, patient_rows),
-            RecordSpec("widget", WIDGET_COLS, widget_rows),
+            RecordSpec("room", ROOM_COLS, room_rows),
+            RecordSpec("van", VAN_COLS, van_rows),
         ],
         memberships=[
-            MembershipSpec("patient", "team", TEAM_COLS, team_rows),
-            MembershipSpec("widget", "tags", TAGS_COLS, tags_rows),
+            MembershipSpec("room", HOLDERS, ROOM_HOLDERS_COLS, room_holder_rows),
+            MembershipSpec("van", HOLDERS, VAN_HOLDERS_COLS, van_holder_rows),
         ],
         history_rows=history_rows,
-        extra=ENUM_DOMAINS,
     )
 
 
@@ -145,11 +139,21 @@ def full_selection() -> PlaybackSelection:
     """Select every atom of the full scenario, full properties/fields."""
     return PlaybackSelection(
         records=(
-            RecordAtomSelection("patient", (), None, None),
-            RecordAtomSelection("widget", (), None, None),
+            RecordAtomSelection(kind="room", properties=None, record_ids=None),
+            RecordAtomSelection(kind="van", properties=None, record_ids=None),
         ),
         memberships=(
-            MembershipAtomSelection("patient", (), "team", None, None),
-            MembershipAtomSelection("widget", (), "tags", None, None),
+            MembershipAtomSelection(
+                owner_kind="room",
+                property_name=HOLDERS,
+                fields=None,
+                owner_record_ids=None,
+            ),
+            MembershipAtomSelection(
+                owner_kind="van",
+                property_name=HOLDERS,
+                fields=None,
+                owner_record_ids=None,
+            ),
         ),
     )

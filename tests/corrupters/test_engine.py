@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from reader._fixtures_build import (
@@ -12,6 +13,7 @@ from reader._fixtures_build import (
     build_history_series,
     build_spanning,
 )
+from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION, __version__
 from fabulexa_forge.config.models import (
@@ -35,15 +37,20 @@ from fabulexa_forge.config.models import (
     SchemaDrift,
     Target,
 )
+from fabulexa_forge.corrupters import engine
 from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.corrupters.fingerprint import fingerprint_config
-from fabulexa_forge.errors import CorruptValidationError
+from fabulexa_forge.corrupters.manifest import DefectRecord
+from fabulexa_forge.errors import CorruptError, CorruptValidationError
 from fabulexa_forge.reader import conformance
 from fabulexa_forge.reader.emit import open_emit
 
+if TYPE_CHECKING:
+    from fabulexa_forge.corrupters.impact.drafts import ResolutionScope
+
 
 def _four_operation_config(seed: int = 42) -> CorruptConfig:
-    """One of each operation kind, over the spanning fixture's tables."""
+    """One of each operation kind, over the history_series fixture's tables."""
     return CorruptConfig(
         seed=seed,
         operations=[
@@ -66,7 +73,7 @@ def _four_operation_config(seed: int = 42) -> CorruptConfig:
             DangleReference(
                 kind="dangle_reference",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -77,6 +84,7 @@ def _four_operation_config(seed: int = 42) -> CorruptConfig:
 
 def _spanning_emit(tmp_path: Path) -> Path:
     dest = tmp_path / "spanning"
+    dest.mkdir()
     build_spanning(dest)
     return dest
 
@@ -88,7 +96,7 @@ def _history_series_emit(tmp_path: Path) -> Path:
 
 
 def test_corrupt_emit_end_to_end(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = _four_operation_config()
 
@@ -118,13 +126,13 @@ def test_corrupt_emit_end_to_end(tmp_path: Path) -> None:
         code
         for defect in manifest["defects"]
         for code in defect["impact"]
-        if code != "beyond-c1-c12"
+        if code not in {"contract-only", "none"}
     }
     assert failing <= impact_union  # soundness: containment holds
 
 
 def test_determinism_byte_identical_base_and_manifest(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     config = _four_operation_config()
 
     with open_emit(emit_dir) as emit:
@@ -141,7 +149,7 @@ def test_determinism_byte_identical_base_and_manifest(tmp_path: Path) -> None:
 
 
 def test_manifest_provenance(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = _four_operation_config()
 
@@ -161,12 +169,10 @@ def test_manifest_provenance(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "fixture_name",
     [
-        "c4_wrong_history_type",
-        "c5_prop_missing",
-        "c7_half_null_member",
-        "schema_mismatch",
-        "c12_missing_kind",
-        "c12_missing_subtype",
+        "c4_history_column_type",
+        "c5_missing_origin",
+        "c7_fixed_pair_partial",
+        "c2_phantom_column",
     ],
 )
 def test_refuses_non_conformant_source(tmp_path: Path, fixture_name: str) -> None:
@@ -205,7 +211,7 @@ def test_refuses_populated_out_dir(tmp_path: Path) -> None:
 def test_refuses_out_dir_holding_only_base_json(tmp_path: Path) -> None:
     """The refuses-to-overwrite guard trips on a base.json alone -- the second
     arm of the `or` -- with no run.duckdb present."""
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     (out_dir / "base.json").write_text("{}", encoding="utf-8")
@@ -240,7 +246,7 @@ def test_business_rule_failure_writes_nothing(tmp_path: Path) -> None:
 
 
 def test_rule_labels_explicit_and_fallback(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
         seed=1,
@@ -269,7 +275,7 @@ def test_rule_labels_explicit_and_fallback(tmp_path: Path) -> None:
 
 
 def test_units_selected_and_affected(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
         seed=1,
@@ -292,7 +298,8 @@ def test_units_selected_and_affected(tmp_path: Path) -> None:
 
 
 def _class_targeted_config(seed: int = 1) -> CorruptConfig:
-    """A `category: records` null_cells, pooled over records__actor + records__doctor."""
+    """A `category: records` null_cells of `prop__name`, pooled over every
+    records table."""
     return CorruptConfig(
         seed=seed,
         operations=[
@@ -306,6 +313,9 @@ def _class_targeted_config(seed: int = 1) -> CorruptConfig:
 
 
 def test_class_targeted_config_corrupts_every_resolved_table(tmp_path: Path) -> None:
+    """`category: records` resolves every records table, the engine kinds'
+    included (Decision 9); only `records__ward` carries `prop__name`, so the
+    others contribute no units by the lenient column rule."""
     emit_dir = _spanning_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = _class_targeted_config()
@@ -314,9 +324,14 @@ def test_class_targeted_config_corrupts_every_resolved_table(tmp_path: Path) -> 
         report = corrupt_emit(emit, config, out_dir)
 
     (outcome,) = report.outcomes
-    assert outcome.tables == ("records__actor", "records__doctor")
+    assert outcome.tables == (
+        "records__engine__decision",
+        "records__engine__queue",
+        "records__patient",
+        "records__ward",
+    )
     defect_tables = {d.location.table for d in outcome.defects}
-    assert defect_tables == {"records__actor", "records__doctor"}
+    assert defect_tables == {"records__ward"}
     assert {d.rule for d in outcome.defects} == {"null_cells#0"}
 
 
@@ -335,7 +350,7 @@ def test_class_targeted_config_determinism_byte_identical(tmp_path: Path) -> Non
 
 
 def _mixed_placement_config(seed: int = 5) -> CorruptConfig:
-    """One operation of each placement kind, over the spanning fixture."""
+    """One operation of each placement kind, over the history_series fixture."""
     return CorruptConfig(
         seed=seed,
         operations=[
@@ -356,7 +371,7 @@ def _mixed_placement_config(seed: int = 5) -> CorruptConfig:
             DangleReference(
                 kind="dangle_reference",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -372,7 +387,7 @@ def _mixed_placement_config(seed: int = 5) -> CorruptConfig:
 
 
 def test_mixed_placement_kinds_determinism_byte_identical(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     config = _mixed_placement_config()
 
     with open_emit(emit_dir) as emit:
@@ -387,7 +402,7 @@ def test_mixed_placement_kinds_determinism_byte_identical(tmp_path: Path) -> Non
 
 def test_break_locality_untouched_table_unchanged(tmp_path: Path) -> None:
     """Corrupting records__actor leaves records__doctor's content identical."""
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
         seed=1,
@@ -687,7 +702,7 @@ def test_dangle_reference_then_mispoint_reference_heals_c10(tmp_path: Path) -> N
                 kind="dangle_reference",
                 name="dangle_appointment_doctor",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -696,7 +711,7 @@ def test_dangle_reference_then_mispoint_reference_heals_c10(tmp_path: Path) -> N
                 kind="mispoint_reference",
                 name="heal_appointment_doctor",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -719,7 +734,7 @@ def test_dangle_reference_then_mispoint_reference_heals_c10(tmp_path: Path) -> N
 
     with open_emit(out_dir) as corrupted:
         final_id = corrupted.query_arrow(
-            "SELECT member__doctor__id FROM membership__actor__appointments", ()
+            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
         ).to_pylist()[0]["member__doctor__id"]
         result = conformance.validate(corrupted)
     assert final_id in {"d001", "d002", "d003"}
@@ -741,7 +756,7 @@ def test_null_cells_then_mispoint_reference_filter1_excludes_nulled_id(
                 kind="null_cells",
                 name="null_member_id",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -750,7 +765,7 @@ def test_null_cells_then_mispoint_reference_filter1_excludes_nulled_id(
                 kind="mispoint_reference",
                 name="mispoint_member_id",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -783,7 +798,7 @@ def test_null_cells_then_mispoint_reference_filter2_excludes_nulled_partner_kind
                 kind="null_cells",
                 name="null_member_kind",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__kind"],
                 ),
                 amount=Amount(rate=1.0),
@@ -792,7 +807,7 @@ def test_null_cells_then_mispoint_reference_filter2_excludes_nulled_partner_kind
                 kind="mispoint_reference",
                 name="mispoint_member_id",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -832,7 +847,7 @@ def test_duplicate_rows_then_mispoint_reference_donor_universe_unchanged(
                 kind="mispoint_reference",
                 name="late_doctor_on_appointment",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(count=1),
@@ -853,7 +868,7 @@ def test_duplicate_rows_then_mispoint_reference_donor_universe_unchanged(
             "SELECT record_id FROM records__doctor", ()
         ).to_pylist()
         final_id = corrupted.query_arrow(
-            "SELECT member__doctor__id FROM membership__actor__appointments", ()
+            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
         ).to_pylist()[0]["member__doctor__id"]
     assert [row["record_id"] for row in doctor_rows].count("d001") == 2
     # d003 is the sole donor created strictly after the write anchor (10),
@@ -872,7 +887,7 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
     op = MispointReference(
         kind="mispoint_reference",
         target=Target(
-            table="membership__actor__appointments", columns=["member__doctor__id"]
+            table="membership__actor__capacity__holders", columns=["member__doctor__id"]
         ),
         amount=Amount(count=1),
     )
@@ -882,7 +897,7 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
         corrupt_emit(emit, solo_config, tmp_path / "solo")
     with open_emit(tmp_path / "solo") as solo_out:
         first_donor = solo_out.query_arrow(
-            "SELECT member__doctor__id FROM membership__actor__appointments", ()
+            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
         ).to_pylist()[0]["member__doctor__id"]
 
     twice_config = CorruptConfig(seed=7, operations=[op, op])
@@ -890,7 +905,7 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
         report = corrupt_emit(emit, twice_config, tmp_path / "twice")
     with open_emit(tmp_path / "twice") as twice_out:
         final_id = twice_out.query_arrow(
-            "SELECT member__doctor__id FROM membership__actor__appointments", ()
+            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
         ).to_pylist()[0]["member__doctor__id"]
 
     assert [o.kind for o in report.outcomes] == [
@@ -906,8 +921,9 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
 
 
 def _total_erasure_config(seed: int = 1) -> CorruptConfig:
-    """delete_rows on every records/membership table plus drop_events on
-    history -- empties every table in the spanning fixture."""
+    """delete_rows on every populated records/membership table plus
+    drop_events on history -- empties every table in the history_series
+    fixture (its engine-queue tables are empty from the start)."""
     return CorruptConfig(
         seed=seed,
         operations=[
@@ -923,7 +939,7 @@ def _total_erasure_config(seed: int = 1) -> CorruptConfig:
             ),
             DeleteRows(
                 kind="delete_rows",
-                target=Target(table="membership__actor__appointments"),
+                target=Target(table="membership__actor__capacity__holders"),
                 amount=Amount(rate=1.0),
             ),
             DropEvents(
@@ -936,7 +952,7 @@ def _total_erasure_config(seed: int = 1) -> CorruptConfig:
 
 
 def test_total_erasure_guard_raises_and_writes_nothing(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = _total_erasure_config()
 
@@ -948,7 +964,7 @@ def test_total_erasure_guard_raises_and_writes_nothing(tmp_path: Path) -> None:
 
 
 def test_emptying_one_table_is_a_noop_for_a_later_operation(tmp_path: Path) -> None:
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
         seed=1,
@@ -988,7 +1004,7 @@ def test_deleted_record_ids_never_reaches_output(tmp_path: Path) -> None:
 
     assert CorruptState(tables={}).deleted_record_ids == {}
 
-    emit_dir = _spanning_emit(tmp_path)
+    emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
         seed=1,
@@ -1048,12 +1064,14 @@ def test_delete_rows_then_sampling_excludes_removed_rows(tmp_path: Path) -> None
     assert null_outcome.units_affected == 2
 
 
-def test_duplicate_then_delete_all_copies_of_pinned_id_declares_c9_each(
+def test_duplicate_then_delete_all_copies_of_pinned_id_declares_c6_each(
     tmp_path: Path,
 ) -> None:
     """duplicate_rows raises the pinned actor's row count to two; deleting
     both copies (with a bystander phantom keeping the table non-empty)
-    declares C9 on each of the two deletions."""
+    declares C6 on each of the two deletions -- the actor's history series
+    loses its records row -- and never C9 (a deletion leaves no second row
+    of the pinned id)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -1088,7 +1106,7 @@ def test_duplicate_then_delete_all_copies_of_pinned_id_declares_c9_each(
         d for d in manifest["defects"] if d["rule"] == "delete_all_pinned_copies"
     ]
     assert len(delete_defects) == 2
-    assert all(set(d["impact"]) == {"C6", "C9"} for d in delete_defects)
+    assert all(d["impact"] == ["C6"] for d in delete_defects)
 
 
 def test_duplicate_then_delete_some_copies_of_pinned_id_declares_nothing(
@@ -1096,7 +1114,7 @@ def test_duplicate_then_delete_some_copies_of_pinned_id_declares_nothing(
 ) -> None:
     """duplicate_rows raises the pinned actor's row count to two; deleting
     only one copy restores single-copy survival -- the deletion declares
-    beyond-c1-c12 (a sound over-declaration is left on the duplicate)."""
+    none (a sound over-declaration, C9, is left on the duplicate)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -1122,7 +1140,7 @@ def test_duplicate_then_delete_some_copies_of_pinned_id_declares_nothing(
 
     _duplicate_outcome, delete_outcome = report.outcomes
     (defect,) = delete_outcome.defects
-    assert defect.impact == ("beyond-c1-c12",)
+    assert defect.impact == ("none",)
 
     with open_emit(out_dir) as corrupted:
         actor_ids = corrupted.query_arrow(
@@ -1174,7 +1192,7 @@ def test_delete_rows_removes_membership_row_earlier_dangle_reference_dangled(
 ) -> None:
     """A membership row an earlier dangle_reference dangled (declaring C10)
     is then removed entirely by delete_rows -- the delete's own removal
-    always declares beyond-c1-c12 for a membership row, and the earlier C10
+    declares none for a membership row, and the earlier C10
     stands as a sound over-declaration once the row is gone."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
@@ -1185,7 +1203,7 @@ def test_delete_rows_removes_membership_row_earlier_dangle_reference_dangled(
                 kind="dangle_reference",
                 name="dangle_appointment_doctor",
                 target=Target(
-                    table="membership__actor__appointments",
+                    table="membership__actor__capacity__holders",
                     columns=["member__doctor__id"],
                 ),
                 amount=Amount(rate=1.0),
@@ -1193,7 +1211,7 @@ def test_delete_rows_removes_membership_row_earlier_dangle_reference_dangled(
             DeleteRows(
                 kind="delete_rows",
                 name="delete_dangled_membership_row",
-                target=Target(table="membership__actor__appointments"),
+                target=Target(table="membership__actor__capacity__holders"),
                 amount=Amount(rate=1.0),
             ),
         ],
@@ -1206,7 +1224,7 @@ def test_delete_rows_removes_membership_row_earlier_dangle_reference_dangled(
     (dangle_defect,) = dangle_outcome.defects
     (delete_defect,) = delete_outcome.defects
     assert dangle_defect.impact == ("C10",)
-    assert delete_defect.impact == ("beyond-c1-c12",)
+    assert delete_defect.impact == ("none",)
 
     with open_emit(out_dir) as corrupted:
         result = conformance.validate(corrupted)
@@ -1218,7 +1236,7 @@ def test_insert_rows_then_delete_rows_phantom_ordinarily_deletable(
     tmp_path: Path,
 ) -> None:
     """A phantom is an ordinary deletable row -- deleting it declares
-    beyond-c1-c12 (no pin, no series, no inbound reference)."""
+    none (no pin, no series, no inbound reference)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -1252,7 +1270,7 @@ def test_insert_rows_then_delete_rows_phantom_ordinarily_deletable(
         if dict(d.location.row.keys)["record_id"] == phantom_id
     ]
     (phantom_delete_defect,) = phantom_delete_defects
-    assert phantom_delete_defect.impact == ("beyond-c1-c12",)
+    assert phantom_delete_defect.impact == ("none",)
 
 
 def test_insert_rows_after_delete_rows_same_kind_no_resurrection(
@@ -1338,7 +1356,7 @@ def test_family_c_after_delete_rows_orphaned_series_declares_joint_c6(
     """family C still selects a history series whose owning records row an
     earlier delete_rows removed; the C6-mirror oracle fails the round-trip
     (no records row), so the participating family-C operation declares C6
-    beside the delete's own C6 declaration."""
+    beside the delete's own C6 declaration (a deletion never declares C9)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -1372,7 +1390,7 @@ def test_family_c_after_delete_rows_orphaned_series_declares_joint_c6(
     _bystander_outcome, delete_outcome, freeze_outcome = report.outcomes
     (delete_defect,) = delete_outcome.defects
     (freeze_defect,) = freeze_outcome.defects
-    assert delete_defect.impact == ("C6", "C9")
+    assert delete_defect.impact == ("C6",)
     assert freeze_defect.impact == ("C6",)
 
 
@@ -1421,3 +1439,50 @@ def test_duplicate_rows_mutation_after_mutate_cells_clones_then_transforms(
         ).to_pylist()
     values = sorted(row["prop__name"] for row in rows)
     assert values == ["N/A", "n/a"]
+
+
+def test_claim_11_undeclared_code_refuses_before_defects_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Claim 11: a resolver double that drops C17 from one draft makes the
+    self-check refuse -- CorruptError naming C17, run.duckdb and base.json
+    written, no defects.json."""
+    emit_dir = tmp_path / "bed_world"
+    emit_dir.mkdir()
+    build_recipe_emit(emit_dir)
+    out_dir = tmp_path / "out"
+    config = CorruptConfig(
+        seed=7,
+        operations=[
+            DangleReference(
+                kind="dangle_reference",
+                target=Target(table="records__patient", columns=["prop__doctor_id"]),
+                amount=Amount(count=1),
+            )
+        ],
+    )
+    real_resolve = engine.resolve_impacts
+
+    def drop_c17(scope: ResolutionScope) -> list[DefectRecord]:
+        records = list(real_resolve(scope))
+        (index,) = [i for i, record in enumerate(records) if "C17" in record.impact]
+        rest = [code for code in records[index].impact if code != "C17"] or ["none"]
+        records[index] = DefectRecord.model_validate(
+            {**records[index].model_dump(), "impact": rest}
+        )
+        return records
+
+    monkeypatch.setattr(engine, "resolve_impacts", drop_c17)
+
+    with open_emit(emit_dir) as emit:
+        with pytest.raises(CorruptError) as excinfo:
+            corrupt_emit(emit, config, out_dir)
+
+    assert str(excinfo.value) == (
+        "corrupted emit fails C17 but defects.json would not declare them; this is"
+        f" a forge defect (run.duckdb and base.json were written to {out_dir},"
+        " defects.json was not)"
+    )
+    assert (out_dir / "run.duckdb").exists()
+    assert (out_dir / "base.json").exists()
+    assert not (out_dir / "defects.json").exists()

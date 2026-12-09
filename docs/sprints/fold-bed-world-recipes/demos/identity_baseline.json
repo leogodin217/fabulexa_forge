@@ -1,0 +1,1614 @@
+{
+  "cases": {
+    "drifted/courier_capacity_units_dropped/dimensional": {
+      "raised": [
+        "ExportError",
+        "column 'prop__capacity__units' not found on source of table 'dim_courier'"
+      ]
+    },
+    "drifted/courier_capacity_units_dropped/source": {
+      "exit": 0,
+      "files": {
+        "drifted/courier_capacity_units_dropped/source/courier.csv": "a124d4fbf1a9122ddec0b003033a9875b761bc3812242ba4ebb02b826c725ca0",
+        "drifted/courier_capacity_units_dropped/source/customer.csv": "a2869f6aa9e0ed9ee29e6b333c306c187eca12067e9cd275c229a1a7cceda019",
+        "drifted/courier_capacity_units_dropped/source/depot.csv": "c3895482854aac97e70ef622e18ae376c5be7a4ac69924dd612e12850cf47f83",
+        "drifted/courier_capacity_units_dropped/source/order.csv": "934a1cce4f67d396a4bf442df544808e4533935970b9d5a768d16c128a8efe45",
+        "drifted/courier_capacity_units_dropped/source/parcel.csv": "6ebe3680b3414bbb4c09af34d722d723a4324978544ede5bd6e36f4bc2577b76",
+        "drifted/courier_capacity_units_dropped/source/source-manifest.json": "647dac04bd03444e0c554ae30bd85fabbc1af9db123583877be923fe0b769e40",
+        "drifted/courier_capacity_units_dropped/source/source-readme.md": "c9f9e4ee7e972b61aa03e5aa76f4fd9aeacbb10339f26d58a9242b7d7e64874c",
+        "drifted/courier_capacity_units_dropped/source/versions.csv": "0a27a1664e747ccbdc2462a6255c7fdbeb755cfff69378becd2f56da87932cb1"
+      },
+      "stderr": [
+        "notice: table 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #1: column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #2: column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #4: column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export"
+      ],
+      "stdout": [
+        "  courier: 2 rows",
+        "  customer: 2 rows",
+        "  depot: 1 rows",
+        "  order: 3 rows",
+        "  parcel: 3 rows",
+        "  versions: 16 rows"
+      ]
+    },
+    "drifted/courier_capacity_units_dropped/streaming": {
+      "raised": [
+        "ExportError",
+        "stream 'courier': property 'capacity__units' has no prop__capacity__units column on kind 'courier'"
+      ]
+    },
+    "drifted/courier_name_renamed/dimensional": {
+      "raised": [
+        "ExportError",
+        "column 'prop__name' not found on source of table 'dim_courier'"
+      ]
+    },
+    "drifted/courier_name_renamed/source": {
+      "exit": 0,
+      "files": {
+        "drifted/courier_name_renamed/source/courier.csv": "cef19295671fe1b14b7bc1bf2ef78230185db212e9dfa7f601a97adda83e8b1c",
+        "drifted/courier_name_renamed/source/customer.csv": "a2869f6aa9e0ed9ee29e6b333c306c187eca12067e9cd275c229a1a7cceda019",
+        "drifted/courier_name_renamed/source/depot.csv": "c3895482854aac97e70ef622e18ae376c5be7a4ac69924dd612e12850cf47f83",
+        "drifted/courier_name_renamed/source/order.csv": "934a1cce4f67d396a4bf442df544808e4533935970b9d5a768d16c128a8efe45",
+        "drifted/courier_name_renamed/source/parcel.csv": "6ebe3680b3414bbb4c09af34d722d723a4324978544ede5bd6e36f4bc2577b76",
+        "drifted/courier_name_renamed/source/source-manifest.json": "f544775ec555588614768f019608fa706fb76e2e93af1758c7d8ee50524d993e",
+        "drifted/courier_name_renamed/source/source-readme.md": "0d6ebfb2b57a91858d327f5bd1d528641b17fdeff15c8aea3c9b2d1b0d42a03d",
+        "drifted/courier_name_renamed/source/versions.csv": "173978a1cd51edea7032a768251289d36ca26e878f764293d33262f044abffb9"
+      },
+      "stderr": [
+        "notice: table 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #1: column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #2: column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #4: column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export"
+      ],
+      "stdout": [
+        "  courier: 2 rows",
+        "  customer: 2 rows",
+        "  depot: 1 rows",
+        "  order: 3 rows",
+        "  parcel: 3 rows",
+        "  versions: 16 rows"
+      ]
+    },
+    "drifted/courier_name_renamed/streaming": {
+      "raised": [
+        "ExportError",
+        "stream 'courier': property 'name' has no prop__name column on kind 'courier'"
+      ]
+    },
+    "drifted/customer_loyalty_renamed/dimensional": {
+      "exit": 0,
+      "files": {
+        "drifted/customer_loyalty_renamed/dimensional/dim_courier.csv": "2df3bacfcc95c1893112907c4c05145b0eb45f512e5d57c4d012f57389793eda",
+        "drifted/customer_loyalty_renamed/dimensional/dim_customer.csv": "0b84b7fd528f24017588093a33ab200762a3e7ecb17e0c6597545d009bafe072",
+        "drifted/customer_loyalty_renamed/dimensional/dim_depot.csv": "57848b9cd1302095cb0e3dda3edb49a11eb0187e5e976652b3be2bf23a243109",
+        "drifted/customer_loyalty_renamed/dimensional/dimensional-manifest.json": "6dd3b8862fadb3bf42a241fd9686ac7c3fcf88a73fc8293803fa04d7c8c5b3c8",
+        "drifted/customer_loyalty_renamed/dimensional/dimensional-readme.md": "b52403f7956cf38170ae49a14e537e51e4d3978afbdd7cadaaceae49d77ed857",
+        "drifted/customer_loyalty_renamed/dimensional/fact_customer_loyalty.csv": "0071dbbf66da95055aa1275046f6158cc24448967a9255054caf7b039639a5a8",
+        "drifted/customer_loyalty_renamed/dimensional/fact_order.csv": "bd3dfe66e4205d43cfbb1dbd61dd703293c65e620df225def73fae9059c5f6f4",
+        "drifted/customer_loyalty_renamed/dimensional/fact_order_fulfilment.csv": "740f898e8fe33df3adacad781946c15870e4bfd604510f07c758ecb018ff7ffc",
+        "drifted/customer_loyalty_renamed/dimensional/fact_parcel.csv": "260430ef25c1eae64e4997af2b08d76d1be6a58a399253c25fef775ddc9e036b"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_courier: 4 rows",
+        "  dim_customer: 2 rows",
+        "  fact_customer_loyalty: 3 rows",
+        "  dim_depot: 2 rows",
+        "  fact_order: 3 rows",
+        "  fact_order_fulfilment: 7 rows",
+        "  fact_parcel: 3 rows"
+      ]
+    },
+    "drifted/customer_loyalty_renamed/source": {
+      "exit": 0,
+      "files": {
+        "drifted/customer_loyalty_renamed/source/courier.csv": "49b18ab7f679af956383b4cdd3cc728c2f9012bcab8da2d5109d827a15438fa3",
+        "drifted/customer_loyalty_renamed/source/customer.csv": "a3a0ab446833aec3cafc49b656c5cc8cd1c9362377c7588d86d4cef6b5bbdb58",
+        "drifted/customer_loyalty_renamed/source/depot.csv": "c3895482854aac97e70ef622e18ae376c5be7a4ac69924dd612e12850cf47f83",
+        "drifted/customer_loyalty_renamed/source/order.csv": "934a1cce4f67d396a4bf442df544808e4533935970b9d5a768d16c128a8efe45",
+        "drifted/customer_loyalty_renamed/source/parcel.csv": "6ebe3680b3414bbb4c09af34d722d723a4324978544ede5bd6e36f4bc2577b76",
+        "drifted/customer_loyalty_renamed/source/source-manifest.json": "bd7d92704821dfa4ceb94533625eb260ca89f707abf22c405b1c081040106dd8",
+        "drifted/customer_loyalty_renamed/source/source-readme.md": "0c22ede0166711fda37b82ebdd476fbaef61dc5e6b83747f9b25a0651a7f12fd",
+        "drifted/customer_loyalty_renamed/source/versions.csv": "74c339e8f53e03a102aac82d6a397cdfc26768a28d1df9366effb5d7a1065f22"
+      },
+      "stderr": [
+        "notice: table 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #1: column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #2: column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #4: column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export"
+      ],
+      "stdout": [
+        "  courier: 2 rows",
+        "  customer: 2 rows",
+        "  depot: 1 rows",
+        "  order: 3 rows",
+        "  parcel: 3 rows",
+        "  versions: 15 rows"
+      ]
+    },
+    "drifted/customer_loyalty_renamed/streaming": {
+      "raised": [
+        "ExportError",
+        "stream 'customer': property 'state__loyalty' has no prop__state__loyalty column on kind 'customer'"
+      ]
+    },
+    "drifted/depot_booking_horizon_renamed/dimensional": {
+      "exit": 0,
+      "files": {
+        "drifted/depot_booking_horizon_renamed/dimensional/dim_courier.csv": "2df3bacfcc95c1893112907c4c05145b0eb45f512e5d57c4d012f57389793eda",
+        "drifted/depot_booking_horizon_renamed/dimensional/dim_customer.csv": "0b84b7fd528f24017588093a33ab200762a3e7ecb17e0c6597545d009bafe072",
+        "drifted/depot_booking_horizon_renamed/dimensional/dim_depot.csv": "57848b9cd1302095cb0e3dda3edb49a11eb0187e5e976652b3be2bf23a243109",
+        "drifted/depot_booking_horizon_renamed/dimensional/dimensional-manifest.json": "45ffc852b34c873f9129154d610cd66b6ae3c2dce266199e82c93059a3f4e99e",
+        "drifted/depot_booking_horizon_renamed/dimensional/dimensional-readme.md": "7a3c3c490209b78b6dc0c14dbb6304e68b77f46a02e043d40f5d12913fcd87cf",
+        "drifted/depot_booking_horizon_renamed/dimensional/fact_customer_loyalty.csv": "0071dbbf66da95055aa1275046f6158cc24448967a9255054caf7b039639a5a8",
+        "drifted/depot_booking_horizon_renamed/dimensional/fact_order.csv": "bd3dfe66e4205d43cfbb1dbd61dd703293c65e620df225def73fae9059c5f6f4",
+        "drifted/depot_booking_horizon_renamed/dimensional/fact_order_fulfilment.csv": "740f898e8fe33df3adacad781946c15870e4bfd604510f07c758ecb018ff7ffc",
+        "drifted/depot_booking_horizon_renamed/dimensional/fact_parcel.csv": "260430ef25c1eae64e4997af2b08d76d1be6a58a399253c25fef775ddc9e036b"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_courier: 4 rows",
+        "  dim_customer: 2 rows",
+        "  fact_customer_loyalty: 3 rows",
+        "  dim_depot: 2 rows",
+        "  fact_order: 3 rows",
+        "  fact_order_fulfilment: 7 rows",
+        "  fact_parcel: 3 rows"
+      ]
+    },
+    "drifted/depot_booking_horizon_renamed/source": {
+      "exit": 0,
+      "files": {
+        "drifted/depot_booking_horizon_renamed/source/courier.csv": "49b18ab7f679af956383b4cdd3cc728c2f9012bcab8da2d5109d827a15438fa3",
+        "drifted/depot_booking_horizon_renamed/source/customer.csv": "a2869f6aa9e0ed9ee29e6b333c306c187eca12067e9cd275c229a1a7cceda019",
+        "drifted/depot_booking_horizon_renamed/source/depot.csv": "c3895482854aac97e70ef622e18ae376c5be7a4ac69924dd612e12850cf47f83",
+        "drifted/depot_booking_horizon_renamed/source/order.csv": "934a1cce4f67d396a4bf442df544808e4533935970b9d5a768d16c128a8efe45",
+        "drifted/depot_booking_horizon_renamed/source/parcel.csv": "6ebe3680b3414bbb4c09af34d722d723a4324978544ede5bd6e36f4bc2577b76",
+        "drifted/depot_booking_horizon_renamed/source/source-manifest.json": "b403d67ba244771288a8f59dc9115e28b1b058288998a88f31760633e456abc1",
+        "drifted/depot_booking_horizon_renamed/source/source-readme.md": "8d8ce73627c61532a087afcaaad81f9a6f7c2b394350e715c44887c18ab045c9",
+        "drifted/depot_booking_horizon_renamed/source/versions.csv": "ecc3256746577837ef712af3cd52fae4513474585b34c4aaa37a8d3d75e6cbdd"
+      },
+      "stderr": [
+        "notice: table 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__horizon_drifted' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #1: column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #2: column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__horizon_drifted' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #4: column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export"
+      ],
+      "stdout": [
+        "  courier: 2 rows",
+        "  customer: 2 rows",
+        "  depot: 1 rows",
+        "  order: 3 rows",
+        "  parcel: 3 rows",
+        "  versions: 16 rows"
+      ]
+    },
+    "drifted/depot_booking_horizon_renamed/streaming": {
+      "exit": 0,
+      "files": {
+        "drifted/depot_booking_horizon_renamed/streaming/courier.jsonl": "83ff418c2796756602a83b48c59a95fd346d81e5b1f98f90288ba425fcb97b11",
+        "drifted/depot_booking_horizon_renamed/streaming/customer.jsonl": "fd140604ede0333a7d3fc46fc0f01f98e77bbd2db7f63cbfc51296226c227609",
+        "drifted/depot_booking_horizon_renamed/streaming/depot.jsonl": "64a9c576b658e8767ff29884b484aa45ae83f071b195aab6dfc10e747eda88dd",
+        "drifted/depot_booking_horizon_renamed/streaming/engine__decision.jsonl": "fcaba67a4bef26d77a8671e6c26725268b0242839d6d59d05bfe78043cf21c96",
+        "drifted/depot_booking_horizon_renamed/streaming/engine__pairing.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "drifted/depot_booking_horizon_renamed/streaming/engine__queue.jsonl": "93d9c9a58f8438598c3c19d6e47ae51b46519e00e9d1ad7ecd2c2be5e54a0cd2",
+        "drifted/depot_booking_horizon_renamed/streaming/order.jsonl": "978ede9c2bbd9a6ba0564662e79c5205ddc1cd9228593de6810b7ac860c9dac9",
+        "drifted/depot_booking_horizon_renamed/streaming/parcel.jsonl": "e227e69fb3c39aa0231f949b82e22c8422f6047b1f953b858347106ec42d4817"
+      },
+      "stderr": [],
+      "stdout": [
+        "  courier: 4 events",
+        "  customer: 3 events",
+        "  depot: 2 events",
+        "  order: 7 events",
+        "  parcel: 3 events",
+        "  engine__decision: 2 events",
+        "  engine__pairing: 0 events",
+        "  engine__queue: 4 events"
+      ]
+    },
+    "drifted/order_fulfilment_run_dropped/dimensional": {
+      "raised": [
+        "ExportError",
+        "column 'prop__run__fulfilment' not found on source of table 'fact_order'"
+      ]
+    },
+    "drifted/order_fulfilment_run_dropped/source": {
+      "exit": 0,
+      "files": {
+        "drifted/order_fulfilment_run_dropped/source/courier.csv": "49b18ab7f679af956383b4cdd3cc728c2f9012bcab8da2d5109d827a15438fa3",
+        "drifted/order_fulfilment_run_dropped/source/customer.csv": "a2869f6aa9e0ed9ee29e6b333c306c187eca12067e9cd275c229a1a7cceda019",
+        "drifted/order_fulfilment_run_dropped/source/depot.csv": "c3895482854aac97e70ef622e18ae376c5be7a4ac69924dd612e12850cf47f83",
+        "drifted/order_fulfilment_run_dropped/source/order.csv": "44971ed063ba377c85ef87a33f12ea883821b8a663a055613c095183d46a019f",
+        "drifted/order_fulfilment_run_dropped/source/parcel.csv": "6ebe3680b3414bbb4c09af34d722d723a4324978544ede5bd6e36f4bc2577b76",
+        "drifted/order_fulfilment_run_dropped/source/source-manifest.json": "726b3fac301b8ae6fcb53279abdf257049d64565b12e5bf8adcc19c8d2525964",
+        "drifted/order_fulfilment_run_dropped/source/source-readme.md": "89c640e8471c954d9685954af7982ac232aff4cb6e0ec21f847dff1b0cc35dfa",
+        "drifted/order_fulfilment_run_dropped/source/versions.csv": "e0d4d0c864531bbea18a9b54a50d486786fc8667da380c3479ab5a4b54cc3bfe"
+      },
+      "stderr": [
+        "notice: table 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #1: column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #2: column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #4: column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export"
+      ],
+      "stdout": [
+        "  courier: 2 rows",
+        "  customer: 2 rows",
+        "  depot: 1 rows",
+        "  order: 3 rows",
+        "  parcel: 3 rows",
+        "  versions: 16 rows"
+      ]
+    },
+    "drifted/order_fulfilment_run_dropped/streaming": {
+      "raised": [
+        "ExportError",
+        "stream 'order': property 'run__fulfilment' has no prop__run__fulfilment column on kind 'order'"
+      ]
+    },
+    "drip/base": {
+      "files": {
+        "drips/base/.fabulexa-forge-cursor.json": "409a700c8f4cb8765475bd75c9d0270783ce9b695ae11cbf3c935aec8f2e23e4",
+        "drips/base/base-manifest.json": "ba1e70d5da75dd3853a16bc5883cdbeefdb45f6385cdf71c0a963a17939e22f0",
+        "drips/base/base-readme.md": "800fb253adc36de6ff75ae7c815c18631f46520cf974e3a2e64ff1ccddc8649e",
+        "drips/base/w00000_2024-01-01/admission.csv": "4727bd0d325bb60fa740df0b9b4e6d7bf382878fbcfbd687a78ac5acceaf7f0b",
+        "drips/base/w00000_2024-01-01/bed.csv": "beee4a201172e5404cd77333d17b3a70d0634fbf25705c5b13ad6d6313f656b8",
+        "drips/base/w00000_2024-01-01/doctor.csv": "4562877e25da727e389b7c16ac2453503d26922d8bdb13eedfb191e4b88284dd",
+        "drips/base/w00000_2024-01-01/engine__queue.csv": "537f2cad3453eebd69cc9e1ecd0980f84b7de4b274b80fcfb6b415383919c03e",
+        "drips/base/w00000_2024-01-01/patient.csv": "8ac030fc70426f42f05fcb8ec1655270ff7bd1b09bb8cca395cb641e179f5562",
+        "drips/base/w00000_2024-01-01/staff.csv": "e0882895e30ef578f5b04905207efd8f8d9147034c004d58bef7be439cc08ea2",
+        "drips/base/w00000_2024-01-01/team.csv": "abde0147232d92b617388db32fe2cc8d6e80774ebdfc41b7507ad816866bcdbd",
+        "drips/base/w00001_2024-01-02/admission.csv": "e268f91b8ecb913f9e94150ac0dd4d503a05565a85b605a69e026de0a095c27a",
+        "drips/base/w00001_2024-01-02/bed.csv": "beee4a201172e5404cd77333d17b3a70d0634fbf25705c5b13ad6d6313f656b8",
+        "drips/base/w00001_2024-01-02/doctor.csv": "4562877e25da727e389b7c16ac2453503d26922d8bdb13eedfb191e4b88284dd",
+        "drips/base/w00001_2024-01-02/engine__queue.csv": "537f2cad3453eebd69cc9e1ecd0980f84b7de4b274b80fcfb6b415383919c03e",
+        "drips/base/w00001_2024-01-02/patient.csv": "22a6f838874f134eced5a403ee9657357e35cf2aada2abb2dca6314dcfa7bf93",
+        "drips/base/w00001_2024-01-02/staff.csv": "e0882895e30ef578f5b04905207efd8f8d9147034c004d58bef7be439cc08ea2",
+        "drips/base/w00001_2024-01-02/team.csv": "58ba4d137b08abf52f00aceb98a1846e5256de91b07aea06f783f01f52a15b25",
+        "drips/base/w00002_2024-01-03/admission.csv": "2a97e6ca6bed5a3e3a4808f4ae3037417176b6388c08654eb5e77da7454d0ad7",
+        "drips/base/w00002_2024-01-03/bed.csv": "beee4a201172e5404cd77333d17b3a70d0634fbf25705c5b13ad6d6313f656b8",
+        "drips/base/w00002_2024-01-03/doctor.csv": "4562877e25da727e389b7c16ac2453503d26922d8bdb13eedfb191e4b88284dd",
+        "drips/base/w00002_2024-01-03/engine__queue.csv": "537f2cad3453eebd69cc9e1ecd0980f84b7de4b274b80fcfb6b415383919c03e",
+        "drips/base/w00002_2024-01-03/patient.csv": "97e351eef39818cea6ad385fbcafda6725011d98c551868923f6a1b1e6136fd5",
+        "drips/base/w00002_2024-01-03/staff.csv": "e0882895e30ef578f5b04905207efd8f8d9147034c004d58bef7be439cc08ea2",
+        "drips/base/w00002_2024-01-03/team.csv": "691271b6e6811d9a4d6f1d32505a00346a83240e92b73cc8a22b69347228b199",
+        "drips/base/w00003_2024-01-04/admission.csv": "2a97e6ca6bed5a3e3a4808f4ae3037417176b6388c08654eb5e77da7454d0ad7",
+        "drips/base/w00003_2024-01-04/bed.csv": "beee4a201172e5404cd77333d17b3a70d0634fbf25705c5b13ad6d6313f656b8",
+        "drips/base/w00003_2024-01-04/doctor.csv": "4562877e25da727e389b7c16ac2453503d26922d8bdb13eedfb191e4b88284dd",
+        "drips/base/w00003_2024-01-04/engine__queue.csv": "537f2cad3453eebd69cc9e1ecd0980f84b7de4b274b80fcfb6b415383919c03e",
+        "drips/base/w00003_2024-01-04/patient.csv": "81232756bfe8a45e74da2706ddfd84cc80b9c3f8214bea0758aa15678275ede4",
+        "drips/base/w00003_2024-01-04/staff.csv": "e0882895e30ef578f5b04905207efd8f8d9147034c004d58bef7be439cc08ea2",
+        "drips/base/w00003_2024-01-04/team.csv": "c6b5d3e9ff4e6707dc7d289b3111499ad101b0bf91743935529cb493f703fa9a"
+      },
+      "invocations": [
+        {
+          "exit": 0,
+          "stderr": [
+            "notice: kind 'bed': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'bed': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'team': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'team': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export"
+          ],
+          "stdout": [
+            "  [w00000_2024-01-01] admission: 0 rows",
+            "  [w00000_2024-01-01] bed: 2 rows",
+            "  [w00000_2024-01-01] doctor: 1 rows",
+            "  [w00000_2024-01-01] engine__queue: 2 rows",
+            "  [w00000_2024-01-01] patient: 0 rows",
+            "  [w00000_2024-01-01] staff: 2 rows",
+            "  [w00000_2024-01-01] team: 0 rows"
+          ]
+        },
+        {
+          "exit": 0,
+          "stderr": [
+            "notice: kind 'bed': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'bed': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'team': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'team': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export"
+          ],
+          "stdout": [
+            "  [w00001_2024-01-02] admission: 2 rows",
+            "  [w00001_2024-01-02] bed: 2 rows",
+            "  [w00001_2024-01-02] doctor: 1 rows",
+            "  [w00001_2024-01-02] engine__queue: 2 rows",
+            "  [w00001_2024-01-02] patient: 1 rows",
+            "  [w00001_2024-01-02] staff: 2 rows",
+            "  [w00001_2024-01-02] team: 1 rows"
+          ]
+        },
+        {
+          "exit": 0,
+          "stderr": [
+            "notice: kind 'bed': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'bed': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'team': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'team': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export"
+          ],
+          "stdout": [
+            "  [w00002_2024-01-03] admission: 2 rows",
+            "  [w00002_2024-01-03] bed: 2 rows",
+            "  [w00002_2024-01-03] doctor: 1 rows",
+            "  [w00002_2024-01-03] engine__queue: 2 rows",
+            "  [w00002_2024-01-03] patient: 2 rows",
+            "  [w00002_2024-01-03] staff: 2 rows",
+            "  [w00002_2024-01-03] team: 2 rows"
+          ]
+        },
+        {
+          "exit": 0,
+          "stderr": [
+            "notice: kind 'bed': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'bed': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'team': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+            "notice: kind 'team': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export"
+          ],
+          "stdout": [
+            "  [w00003_2024-01-04] admission: 2 rows",
+            "  [w00003_2024-01-04] bed: 2 rows",
+            "  [w00003_2024-01-04] doctor: 1 rows",
+            "  [w00003_2024-01-04] engine__queue: 2 rows",
+            "  [w00003_2024-01-04] patient: 2 rows",
+            "  [w00003_2024-01-04] staff: 2 rows",
+            "  [w00003_2024-01-04] team: 2 rows"
+          ]
+        },
+        {
+          "exit": 3,
+          "stderr": [],
+          "stdout": [
+            "drained: no more windows to emit"
+          ]
+        }
+      ]
+    },
+    "drip/dimensional": {
+      "files": {
+        "drips/dimensional/.fabulexa-forge-cursor.json": "eb4576f67e54ae15ce5a5614b4d981998b15ec21fe40a954e9fab8d5977b03c6",
+        "drips/dimensional/dimensional-manifest.json": "8cdb6b11a28313741b343a0b4615373c6553a018777f57db667e96c5c2cd06b6",
+        "drips/dimensional/dimensional-readme.md": "409af60c973eb1e6e339beaff3b59aed0324e76015cadbd228e596b39390d9e8",
+        "drips/dimensional/w00000_2024-01-01/fact_status_event.csv": "94ed9494f381ddedde40e5ffb1ace9782855898735264c7e8200506a041a589b",
+        "drips/dimensional/w00001_2024-01-02/fact_status_event.csv": "19bb0ce157d7db2cb525bc62c54fe70151f52405ca5150fa68b78ae430114b49",
+        "drips/dimensional/w00002_2024-01-03/fact_status_event.csv": "b181855f0681c06af05c68f0043f5d729f0adaf8f46fc12bd834a369c841308d",
+        "drips/dimensional/w00003_2024-01-04/fact_status_event.csv": "8551d1eda8fb427854bebc424fa7963833a9871fc8769a55823fed372215c003"
+      },
+      "invocations": [
+        {
+          "exit": 0,
+          "stderr": [],
+          "stdout": [
+            "  [w00000_2024-01-01] fact_status_event: 0 rows"
+          ]
+        },
+        {
+          "exit": 0,
+          "stderr": [],
+          "stdout": [
+            "  [w00001_2024-01-02] fact_status_event: 1 rows"
+          ]
+        },
+        {
+          "exit": 0,
+          "stderr": [],
+          "stdout": [
+            "  [w00002_2024-01-03] fact_status_event: 2 rows"
+          ]
+        },
+        {
+          "exit": 0,
+          "stderr": [],
+          "stdout": [
+            "  [w00003_2024-01-04] fact_status_event: 1 rows"
+          ]
+        },
+        {
+          "exit": 3,
+          "stderr": [],
+          "stdout": [
+            "drained: no more windows to emit"
+          ]
+        }
+      ]
+    },
+    "drip/source": {
+      "files": {
+        "drips/source/.fabulexa-forge-cursor.json": "b029528bba28abd4c5a17a144e1646ce7f70e4d90dc1707ce6cbb00ccac2b1dd",
+        "drips/source/source-manifest.json": "c34ee09cffe9229b07dfd8a47752d65b0878afb31e9a9b010d0809878f46b6e6",
+        "drips/source/source-readme.md": "9fd9729a621d64053f06dce68e6c6f4557145da0bef06813f36825180bee9fe3",
+        "drips/source/w00000_2024-01-01/doctor.csv": "44f5d1f42a70d7c6847462b2766fcfa644c9884a7debef86a7bb0c8e2997b793",
+        "drips/source/w00000_2024-01-01/patient.csv": "5ac8604dd0fb830c44cdcea391a9de1a0a210ad30b612df4839eff40eca31013",
+        "drips/source/w00001_2024-01-02/doctor.csv": "44f5d1f42a70d7c6847462b2766fcfa644c9884a7debef86a7bb0c8e2997b793",
+        "drips/source/w00001_2024-01-02/patient.csv": "d49d4066184625f10353f11a6320db78940b60b94715c22dd86e7a724dad1d38",
+        "drips/source/w00002_2024-01-03/doctor.csv": "44f5d1f42a70d7c6847462b2766fcfa644c9884a7debef86a7bb0c8e2997b793",
+        "drips/source/w00002_2024-01-03/patient.csv": "f314394eb5504406292c16afb951c4b92a3a8944169fa86d27e6e9ada22aefe4",
+        "drips/source/w00003_2024-01-04/doctor.csv": "44f5d1f42a70d7c6847462b2766fcfa644c9884a7debef86a7bb0c8e2997b793",
+        "drips/source/w00003_2024-01-04/patient.csv": "a5c0f417bc916b1909f1fe2a086b504c534bea63cb2f927d7d4175b9cd390eb6"
+      },
+      "invocations": [
+        {
+          "exit": 0,
+          "stderr": [],
+          "stdout": [
+            "  [w00000_2024-01-01] patient: 0 rows",
+            "  [w00000_2024-01-01] doctor: 1 rows"
+          ]
+        },
+        {
+          "exit": 0,
+          "stderr": [],
+          "stdout": [
+            "  [w00001_2024-01-02] patient: 1 rows",
+            "  [w00001_2024-01-02] doctor: 1 rows"
+          ]
+        },
+        {
+          "exit": 0,
+          "stderr": [],
+          "stdout": [
+            "  [w00002_2024-01-03] patient: 2 rows",
+            "  [w00002_2024-01-03] doctor: 1 rows"
+          ]
+        },
+        {
+          "exit": 0,
+          "stderr": [],
+          "stdout": [
+            "  [w00003_2024-01-04] patient: 2 rows",
+            "  [w00003_2024-01-04] doctor: 1 rows"
+          ]
+        },
+        {
+          "exit": 3,
+          "stderr": [],
+          "stdout": [
+            "drained: no more windows to emit"
+          ]
+        }
+      ]
+    },
+    "init/dimensional": {
+      "exit": 0,
+      "files": {
+        "proposals/dimensional.yaml": "12c3aa3f6e6512f1d9f6cdbd6f2353476a368581e22508ecfbc43954330cb75d"
+      },
+      "stderr": [
+        "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the stub's column proposal",
+        "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the stub's column proposal",
+        "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the stub's column proposal",
+        "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the stub's column proposal",
+        "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the stub's column proposal",
+        "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the stub's column proposal",
+        "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the stub's column proposal",
+        "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the stub's column proposal",
+        "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the stub's column proposal"
+      ],
+      "stdout": [
+        "Wrote candidate config to <work>/proposals/dimensional.yaml"
+      ]
+    },
+    "init/source": {
+      "exit": 0,
+      "files": {
+        "proposals/source.yaml": "7e6603c24b5d06f7e16a91b0424189bb547b8520aba80e70b24be8cdd775aa40"
+      },
+      "stderr": [
+        "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source init proposal",
+        "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source init proposal",
+        "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source init proposal",
+        "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source init proposal",
+        "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source init proposal",
+        "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source init proposal",
+        "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the source init proposal",
+        "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source init proposal",
+        "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source init proposal"
+      ],
+      "stdout": [
+        "Wrote candidate config to <work>/proposals/source.yaml"
+      ]
+    },
+    "init/streaming": {
+      "exit": 0,
+      "files": {
+        "proposals/streaming.yaml": "b58bb0c86fc326c1c6c71116c0cd047a875fa0a4173e860480ac8fce4cb02b51"
+      },
+      "stderr": [
+        "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the streaming init proposal",
+        "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the streaming init proposal",
+        "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the streaming init proposal",
+        "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the streaming init proposal",
+        "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the streaming init proposal",
+        "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the streaming init proposal",
+        "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the streaming init proposal",
+        "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the streaming init proposal",
+        "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the streaming init proposal"
+      ],
+      "stdout": [
+        "Wrote candidate config to <work>/proposals/streaming.yaml"
+      ]
+    },
+    "misspelt/base": {
+      "raised": [
+        "BaseRenameUnresolved",
+        "table 'records__engine__queue': column 'prop__servs' is not a state-at or key column identity this emit produces"
+      ]
+    },
+    "misspelt/dimensional": {
+      "raised": [
+        "ExportError",
+        "column 'prop__wardd' not found on source of table 'fact_admission_event'"
+      ]
+    },
+    "misspelt/source": {
+      "raised": [
+        "SourceColumnUnresolved",
+        "table 'doctor': 'prop__nme' not a column of its source"
+      ]
+    },
+    "misspelt/streaming": {
+      "raised": [
+        "ExportError",
+        "stream 'patient': property 'nme' has no prop__nme column on kind 'patient'"
+      ]
+    },
+    "recipe/base/base-current-state": {
+      "exit": 0,
+      "files": {
+        "recipes/base/base-current-state/admission.csv": "2a97e6ca6bed5a3e3a4808f4ae3037417176b6388c08654eb5e77da7454d0ad7",
+        "recipes/base/base-current-state/base-manifest.json": "8210a445060f2c7e1d52712126171e6ec61322e933c5252941115757a72ce56e",
+        "recipes/base/base-current-state/base-readme.md": "889cf86a07c53c6ea2488b100be986eca3fb591d51195a4d5f599e24d77da742",
+        "recipes/base/base-current-state/bed.csv": "beee4a201172e5404cd77333d17b3a70d0634fbf25705c5b13ad6d6313f656b8",
+        "recipes/base/base-current-state/doctor.csv": "4562877e25da727e389b7c16ac2453503d26922d8bdb13eedfb191e4b88284dd",
+        "recipes/base/base-current-state/engine__queue.csv": "537f2cad3453eebd69cc9e1ecd0980f84b7de4b274b80fcfb6b415383919c03e",
+        "recipes/base/base-current-state/patient.csv": "81232756bfe8a45e74da2706ddfd84cc80b9c3f8214bea0758aa15678275ede4",
+        "recipes/base/base-current-state/staff.csv": "e0882895e30ef578f5b04905207efd8f8d9147034c004d58bef7be439cc08ea2",
+        "recipes/base/base-current-state/team.csv": "c6b5d3e9ff4e6707dc7d289b3111499ad101b0bf91743935529cb493f703fa9a"
+      },
+      "stderr": [
+        "notice: kind 'bed': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'bed': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export"
+      ],
+      "stdout": [
+        "  admission: 2 rows",
+        "  bed: 2 rows",
+        "  doctor: 1 rows",
+        "  engine__queue: 2 rows",
+        "  patient: 2 rows",
+        "  staff: 2 rows",
+        "  team: 2 rows"
+      ]
+    },
+    "recipe/base/base-exclude-kind": {
+      "exit": 0,
+      "files": {
+        "recipes/base/base-exclude-kind/admission.csv": "2a97e6ca6bed5a3e3a4808f4ae3037417176b6388c08654eb5e77da7454d0ad7",
+        "recipes/base/base-exclude-kind/base-manifest.json": "90edfc9cd0c91ea394c0476c9db17031cefb36eae748aaea4ccb3dcd77ffdf31",
+        "recipes/base/base-exclude-kind/base-readme.md": "fabd45fedd862542802136e382fa24f424f0483c38d1a878cae8c2d549522755",
+        "recipes/base/base-exclude-kind/bed.csv": "beee4a201172e5404cd77333d17b3a70d0634fbf25705c5b13ad6d6313f656b8",
+        "recipes/base/base-exclude-kind/doctor.csv": "4562877e25da727e389b7c16ac2453503d26922d8bdb13eedfb191e4b88284dd",
+        "recipes/base/base-exclude-kind/patient.csv": "81232756bfe8a45e74da2706ddfd84cc80b9c3f8214bea0758aa15678275ede4",
+        "recipes/base/base-exclude-kind/staff.csv": "e0882895e30ef578f5b04905207efd8f8d9147034c004d58bef7be439cc08ea2",
+        "recipes/base/base-exclude-kind/team.csv": "c6b5d3e9ff4e6707dc7d289b3111499ad101b0bf91743935529cb493f703fa9a"
+      },
+      "stderr": [
+        "notice: kind 'bed': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'bed': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export"
+      ],
+      "stdout": [
+        "  admission: 2 rows",
+        "  bed: 2 rows",
+        "  doctor: 1 rows",
+        "  patient: 2 rows",
+        "  staff: 2 rows",
+        "  team: 2 rows"
+      ]
+    },
+    "recipe/base/base-rename-descriptions": {
+      "exit": 0,
+      "files": {
+        "recipes/base/base-rename-descriptions/admission.csv": "2a97e6ca6bed5a3e3a4808f4ae3037417176b6388c08654eb5e77da7454d0ad7",
+        "recipes/base/base-rename-descriptions/base-manifest.json": "e0b5aee300db5961fff337c2a6b414b603c1f631ffc8dcb297f6ae3a57b248b1",
+        "recipes/base/base-rename-descriptions/base-readme.md": "074ca69e01254edaa27d5dc29f01d4e52547db2f8c2d2ae5843f3baf35444c67",
+        "recipes/base/base-rename-descriptions/bed.csv": "beee4a201172e5404cd77333d17b3a70d0634fbf25705c5b13ad6d6313f656b8",
+        "recipes/base/base-rename-descriptions/doctor.csv": "4562877e25da727e389b7c16ac2453503d26922d8bdb13eedfb191e4b88284dd",
+        "recipes/base/base-rename-descriptions/patient.csv": "81232756bfe8a45e74da2706ddfd84cc80b9c3f8214bea0758aa15678275ede4",
+        "recipes/base/base-rename-descriptions/queues.csv": "537f2cad3453eebd69cc9e1ecd0980f84b7de4b274b80fcfb6b415383919c03e",
+        "recipes/base/base-rename-descriptions/staff.csv": "e0882895e30ef578f5b04905207efd8f8d9147034c004d58bef7be439cc08ea2",
+        "recipes/base/base-rename-descriptions/team.csv": "c6b5d3e9ff4e6707dc7d289b3111499ad101b0bf91743935529cb493f703fa9a"
+      },
+      "stderr": [
+        "notice: kind 'bed': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'bed': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export"
+      ],
+      "stdout": [
+        "  admission: 2 rows",
+        "  bed: 2 rows",
+        "  doctor: 1 rows",
+        "  queues: 2 rows",
+        "  patient: 2 rows",
+        "  staff: 2 rows",
+        "  team: 2 rows"
+      ]
+    },
+    "recipe/base/base-rename-table": {
+      "exit": 0,
+      "files": {
+        "recipes/base/base-rename-table/admission.csv": "2a97e6ca6bed5a3e3a4808f4ae3037417176b6388c08654eb5e77da7454d0ad7",
+        "recipes/base/base-rename-table/base-manifest.json": "020148a007ce6df9c46109160bff2bc86442cc6ab8f1b14af2ee35b02cf4495a",
+        "recipes/base/base-rename-table/base-readme.md": "162bb67618772d7292c18e0a4b49192743054ee7771c16d9d6b1e69f7f28cde0",
+        "recipes/base/base-rename-table/bed.csv": "beee4a201172e5404cd77333d17b3a70d0634fbf25705c5b13ad6d6313f656b8",
+        "recipes/base/base-rename-table/doctor.csv": "4562877e25da727e389b7c16ac2453503d26922d8bdb13eedfb191e4b88284dd",
+        "recipes/base/base-rename-table/patient.csv": "81232756bfe8a45e74da2706ddfd84cc80b9c3f8214bea0758aa15678275ede4",
+        "recipes/base/base-rename-table/queues.csv": "537f2cad3453eebd69cc9e1ecd0980f84b7de4b274b80fcfb6b415383919c03e",
+        "recipes/base/base-rename-table/staff.csv": "e0882895e30ef578f5b04905207efd8f8d9147034c004d58bef7be439cc08ea2",
+        "recipes/base/base-rename-table/team.csv": "c6b5d3e9ff4e6707dc7d289b3111499ad101b0bf91743935529cb493f703fa9a"
+      },
+      "stderr": [
+        "notice: kind 'bed': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'bed': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export"
+      ],
+      "stdout": [
+        "  admission: 2 rows",
+        "  bed: 2 rows",
+        "  doctor: 1 rows",
+        "  queues: 2 rows",
+        "  patient: 2 rows",
+        "  staff: 2 rows",
+        "  team: 2 rows"
+      ]
+    },
+    "recipe/base/base-render-election": {
+      "exit": 0,
+      "files": {
+        "recipes/base/base-render-election/admission.csv": "2a97e6ca6bed5a3e3a4808f4ae3037417176b6388c08654eb5e77da7454d0ad7",
+        "recipes/base/base-render-election/base-manifest.json": "ba0029a4e39c2b0a2721c14f824a75ef7f872792be2443c44e336bb2e5984f4a",
+        "recipes/base/base-render-election/base-readme.md": "639d3b1003d009a62843ee375a295130dac0a41d15088d40349dafa6322929fa",
+        "recipes/base/base-render-election/bed.csv": "beee4a201172e5404cd77333d17b3a70d0634fbf25705c5b13ad6d6313f656b8",
+        "recipes/base/base-render-election/doctor.csv": "4562877e25da727e389b7c16ac2453503d26922d8bdb13eedfb191e4b88284dd",
+        "recipes/base/base-render-election/engine__queue.csv": "537f2cad3453eebd69cc9e1ecd0980f84b7de4b274b80fcfb6b415383919c03e",
+        "recipes/base/base-render-election/patient.csv": "a72fe772d01e690602f5689a10a9ad241ea866e720b278096adc9284a5ab59c8",
+        "recipes/base/base-render-election/staff.csv": "e0882895e30ef578f5b04905207efd8f8d9147034c004d58bef7be439cc08ea2",
+        "recipes/base/base-render-election/team.csv": "c6b5d3e9ff4e6707dc7d289b3111499ad101b0bf91743935529cb493f703fa9a"
+      },
+      "stderr": [
+        "notice: kind 'bed': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'bed': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export"
+      ],
+      "stdout": [
+        "  admission: 2 rows",
+        "  bed: 2 rows",
+        "  doctor: 1 rows",
+        "  engine__queue: 2 rows",
+        "  patient: 2 rows",
+        "  staff: 2 rows",
+        "  team: 2 rows"
+      ]
+    },
+    "recipe/base/base-slice-at": {
+      "exit": 0,
+      "files": {
+        "recipes/base/base-slice-at/admission.csv": "2a97e6ca6bed5a3e3a4808f4ae3037417176b6388c08654eb5e77da7454d0ad7",
+        "recipes/base/base-slice-at/base-manifest.json": "468769c70f4788fa49feb9a51002101ea616e36c459aaa6ac3ee3598072c7fbd",
+        "recipes/base/base-slice-at/base-readme.md": "889cf86a07c53c6ea2488b100be986eca3fb591d51195a4d5f599e24d77da742",
+        "recipes/base/base-slice-at/bed.csv": "beee4a201172e5404cd77333d17b3a70d0634fbf25705c5b13ad6d6313f656b8",
+        "recipes/base/base-slice-at/doctor.csv": "4562877e25da727e389b7c16ac2453503d26922d8bdb13eedfb191e4b88284dd",
+        "recipes/base/base-slice-at/engine__queue.csv": "537f2cad3453eebd69cc9e1ecd0980f84b7de4b274b80fcfb6b415383919c03e",
+        "recipes/base/base-slice-at/patient.csv": "97e351eef39818cea6ad385fbcafda6725011d98c551868923f6a1b1e6136fd5",
+        "recipes/base/base-slice-at/staff.csv": "e0882895e30ef578f5b04905207efd8f8d9147034c004d58bef7be439cc08ea2",
+        "recipes/base/base-slice-at/team.csv": "691271b6e6811d9a4d6f1d32505a00346a83240e92b73cc8a22b69347228b199"
+      },
+      "stderr": [
+        "notice: kind 'bed': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'bed': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__allocated' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'team': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export"
+      ],
+      "stdout": [
+        "  admission: 2 rows",
+        "  bed: 2 rows",
+        "  doctor: 1 rows",
+        "  engine__queue: 2 rows",
+        "  patient: 2 rows",
+        "  staff: 2 rows",
+        "  team: 2 rows"
+      ]
+    },
+    "recipe/date-dimension": {
+      "exit": 0,
+      "files": {
+        "recipes/date-dimension/dim_date.csv": "35490234a180e9467ed7720fa061a7626d3782fde67a7f7a15c1c77d80ac10b0",
+        "recipes/date-dimension/dim_patient.csv": "aba40340b4a8c3b2a92ac265818d745dffb8b5caad37bae5f1eb698f2c61229b",
+        "recipes/date-dimension/dim_patient_status.csv": "004819bccb38d23ca0b438c73e7e488f2990ee996f21df903d82cff0b41b42ef",
+        "recipes/date-dimension/dimensional-manifest.json": "a3a5234630b5e41b38dbd72f6da01da555598ad7a1092192c7e2d95130248985",
+        "recipes/date-dimension/dimensional-readme.md": "d0b6bc53cc0aff9829303ef91eab6d9f053bf67bd3a44ee495c945d8ab6f2b16",
+        "recipes/date-dimension/fact_status_event.csv": "6a0d9ed09653493d09cc61ab0751b55dd0ea18a2689d3b236efa56f11842460b"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_status_event: 4 rows",
+        "  dim_patient: 2 rows",
+        "  dim_patient_status: 4 rows",
+        "  dim_date: 14610 rows"
+      ]
+    },
+    "recipe/derived-date-parse": {
+      "exit": 0,
+      "files": {
+        "recipes/derived-date-parse/dim_patient.csv": "dd77386e5598f8717912fab6c3bee9ef39bcd044c2ed0a24a1aba687fe0e71ab",
+        "recipes/derived-date-parse/dimensional-manifest.json": "7baa0f0c6aba8ac68bac02ecdac7706209b13d6d8cf8081e0e76e9eeb35cc8e2",
+        "recipes/derived-date-parse/dimensional-readme.md": "beeb714bb18b6b589cfac6500b4330150cc7361044d3c57dc27ca83ed951108a"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_patient: 2 rows"
+      ]
+    },
+    "recipe/derived-elapsed": {
+      "exit": 0,
+      "files": {
+        "recipes/derived-elapsed/dimensional-manifest.json": "5fe5293a910ce34bd850d90ea57be5a86f4560f3a86951c9a5eb249c587cb74b",
+        "recipes/derived-elapsed/dimensional-readme.md": "e257e236bcc6e4d1bd6b58c85bfa5e7707426ef61320098c97eb1f2cf34e77d9",
+        "recipes/derived-elapsed/fact_length_of_stay.csv": "821b5402b7ca59f654509f2de9f1ced8ba61bc913ff130fb882b6bde8b786386"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_length_of_stay: 1 rows"
+      ]
+    },
+    "recipe/derived-elapsed-interval": {
+      "exit": 0,
+      "files": {
+        "recipes/derived-elapsed-interval/dimensional-manifest.json": "d4e70b82db9997e9b82e15d1c0a5d984326b95f702a4b742459e94dd91bc1365",
+        "recipes/derived-elapsed-interval/dimensional-readme.md": "120ed4db1d6f59d88c6200e7c48a07481d439763db869ba8f5d9bb943d6208f4",
+        "recipes/derived-elapsed-interval/fact_length_of_stay.csv": "96c777a9d3c4ad0356fc9ee6b698dda764c1928520c389ba3796cf60be303806"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_length_of_stay: 1 rows"
+      ]
+    },
+    "recipe/derived-ordinal": {
+      "exit": 0,
+      "files": {
+        "recipes/derived-ordinal/dimensional-manifest.json": "445873a4ecfe59f79b7ecf0eca28804d4004e03e7279cc7cf504c36036a0efb3",
+        "recipes/derived-ordinal/dimensional-readme.md": "7a01dc414e8f3fda199da1bf08e67acfa14614cec24d4fbc60c38c44504375e6",
+        "recipes/derived-ordinal/fact_status_event.csv": "9c298792fcade1138b74a8c796cbd37bac136677c9cddab5898449e885b97b73"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_status_event: 4 rows"
+      ]
+    },
+    "recipe/derived-timestamp": {
+      "exit": 0,
+      "files": {
+        "recipes/derived-timestamp/dimensional-manifest.json": "9e1ed588e04a6c2aa649ae9beca8b154e7bfa2f1656676e7582b8750cfa58b42",
+        "recipes/derived-timestamp/dimensional-readme.md": "99e2d8bc336eb0b6aec0e05e97fb4523c16fd19d0e8d8b963124cd3298756bdf",
+        "recipes/derived-timestamp/fact_status_event.csv": "d4f538202d119bf8d88d30714d44024cc651a1712fe0b4ff45a43bfe691d4c22"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_status_event: 4 rows"
+      ]
+    },
+    "recipe/derived-timestamp-election": {
+      "exit": 0,
+      "files": {
+        "recipes/derived-timestamp-election/dimensional-manifest.json": "bea39ac80e3aaf6b62e0443a1bd94695718f87b2054608c2a05d971723133894",
+        "recipes/derived-timestamp-election/dimensional-readme.md": "31739c36dd234ff8af543d8f01e9cab9144ab87f94fb287761ee2371413e548f",
+        "recipes/derived-timestamp-election/fact_status_event.csv": "7f6a0b7cc9efa46ec4be6a52a8e5ce155e52264385b2389ad3d5721457569ec2"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_status_event: 4 rows"
+      ]
+    },
+    "recipe/derived-value-map": {
+      "exit": 0,
+      "files": {
+        "recipes/derived-value-map/dimensional-manifest.json": "c69846683870a6f5934873b18d2e4f677ccac61aea503a9c881eca23224efdb4",
+        "recipes/derived-value-map/dimensional-readme.md": "6451d3668487a7995e5ca3145ca603d7d841f804ba5f7d6a577740f3021392eb",
+        "recipes/derived-value-map/fact_status_labeled.csv": "2d95bc4c2d43314b0ba8dc2ab5d80580ec6508512a944962dbd89b4941542f03"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_status_labeled: 4 rows"
+      ]
+    },
+    "recipe/dim-scd2-date-window": {
+      "exit": 0,
+      "files": {
+        "recipes/dim-scd2-date-window/dim_patient.csv": "ff367db89701b74f48f9d7dc8486cf2ce2c0e0268b5508a9203f67101bf2e093",
+        "recipes/dim-scd2-date-window/dimensional-manifest.json": "db898ef2f09567a65770e505911d371d30e3fed38e85ee0708c58b064478a3d0",
+        "recipes/dim-scd2-date-window/dimensional-readme.md": "56cc0304cfe52e99bce9033b9fbc0d430004ec1c73ba293c82a78d8bd4b15cb8"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_patient: 4 rows"
+      ]
+    },
+    "recipe/dim-scd2-from-records": {
+      "exit": 0,
+      "files": {
+        "recipes/dim-scd2-from-records/dim_patient.csv": "042738370ef74cc0b6585b5e7fa9575764bbe86786a2b5b788628d7e6a6343d5",
+        "recipes/dim-scd2-from-records/dimensional-manifest.json": "74ff8f7ca267fae0244cf9e200e8b6ffdc4da7882111fbc2f2b9d299d0040376",
+        "recipes/dim-scd2-from-records/dimensional-readme.md": "93812371baabc8bc4612a82035c60dda89b585e94b01233013578a002803b530"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_patient: 4 rows"
+      ]
+    },
+    "recipe/dim-type1-from-records": {
+      "exit": 0,
+      "files": {
+        "recipes/dim-type1-from-records/dim_doctor.csv": "f5caa630fdec222d02a2792620070e922c7e83a4810e8535957da0ce000935c6",
+        "recipes/dim-type1-from-records/dimensional-manifest.json": "837d08c8f265957a9f324b087d711298be24560a35ed45e4fd3ac7cf7647a2db",
+        "recipes/dim-type1-from-records/dimensional-readme.md": "8f5921507930ac3f582afa7739eccc7cf69d8cfc00ef0e39a1add49edfd2ed0e"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_doctor: 1 rows"
+      ]
+    },
+    "recipe/dim-type1-subtype-split": {
+      "exit": 0,
+      "files": {
+        "recipes/dim-type1-subtype-split/dim_nurse.csv": "ec42706cca37d3960f0e7e15317e4854c27a8928454525b8fbac4d207c1f8d06",
+        "recipes/dim-type1-subtype-split/dim_physician.csv": "fa07e3ce72017b897d0ab44557a0f153783604e237edba12d74ff45d7cce812d",
+        "recipes/dim-type1-subtype-split/dimensional-manifest.json": "ba751dfd4753e2cd982d0d0da443e67f5e2a2da1a14b7c080ac5278ce6564b88",
+        "recipes/dim-type1-subtype-split/dimensional-readme.md": "b8b6fb3c9be5734f8748e8d4c6d80f4a25b16f184e94f696506128f660a59778"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_nurse: 1 rows",
+        "  dim_physician: 1 rows"
+      ]
+    },
+    "recipe/dim-with-fk-reference": {
+      "exit": 0,
+      "files": {
+        "recipes/dim-with-fk-reference/dim_doctor.csv": "f5caa630fdec222d02a2792620070e922c7e83a4810e8535957da0ce000935c6",
+        "recipes/dim-with-fk-reference/dim_patient.csv": "523b546385720d8842af25ce43da1fb52c79c15f9345636a4b8940dbaf82cf67",
+        "recipes/dim-with-fk-reference/dimensional-manifest.json": "1543bf52d4ac02a1441ccbd0d37d41ed65a77c49df36537084e43da329479d5a",
+        "recipes/dim-with-fk-reference/dimensional-readme.md": "6452df2fc8a8b3d38191f2bfa105b72e73c2581b22fe8e9a4b68b423c7f863e3"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_doctor: 1 rows",
+        "  dim_patient: 2 rows"
+      ]
+    },
+    "recipe/exclude-kinds-tables": {
+      "exit": 0,
+      "files": {
+        "recipes/exclude-kinds-tables/dim_patient.csv": "f62a05000744c94935f6b368d7c216fbcf613adb98a433abbf1209bf004d632a",
+        "recipes/exclude-kinds-tables/dimensional-manifest.json": "314e65944ea088bc099984fffca2cf1117332ffc5fd71372d124821d42e2e4ec",
+        "recipes/exclude-kinds-tables/dimensional-readme.md": "4f78832e1d109c4c12f493eca46eefa553d1ca6157c06a82609bfd32d622fa5b"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_patient: 2 rows"
+      ]
+    },
+    "recipe/fact-fk-via-membership": {
+      "exit": 0,
+      "files": {
+        "recipes/fact-fk-via-membership/dim_bed.csv": "a34160a0d11ac2d5b56378c946fe4c06414da65647f3477f9895183e5a28fb27",
+        "recipes/fact-fk-via-membership/dim_patient.csv": "f62a05000744c94935f6b368d7c216fbcf613adb98a433abbf1209bf004d632a",
+        "recipes/fact-fk-via-membership/dimensional-manifest.json": "04897ff0ed1e806aa0bb1e7bf9c05141cb6a87e1140317c048346da4404ab25c",
+        "recipes/fact-fk-via-membership/dimensional-readme.md": "fcc93fc49ea9c12f56eb2eee41f76fb30df80ede6999e789d39d99827f6236b6"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_patient: 2 rows",
+        "  dim_bed: 2 rows"
+      ]
+    },
+    "recipe/fact-from-history": {
+      "exit": 0,
+      "files": {
+        "recipes/fact-from-history/dimensional-manifest.json": "00bdffd213c2d5fb178b107c2432e2115f4e08e9ac3ca34c2d1cd6814cf77029",
+        "recipes/fact-from-history/dimensional-readme.md": "ab65618d2185b4a8efd335ebe43c90a00872a0602b5031a3bca079c549d599c3",
+        "recipes/fact-from-history/fact_status_event.csv": "57fdae1b2fcdc6a18042de2f81b785e271575ee2d61e388b3016f57a0bccf4f5"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_status_event: 4 rows"
+      ]
+    },
+    "recipe/fact-from-history-interval": {
+      "exit": 0,
+      "files": {
+        "recipes/fact-from-history-interval/dimensional-manifest.json": "b9e0c7ce4314f734f63806659baecd1c95549de3f4672b440498d6a7942f0609",
+        "recipes/fact-from-history-interval/dimensional-readme.md": "9d1547bf55e8ed0247eed2d951e63468e7393b3af253d05e71ed3861cfd45fdb",
+        "recipes/fact-from-history-interval/fact_status_interval.csv": "361bc14fdaf3cd94d72fc04890af4909865d537bd5b8d99d6ed339031501053f"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_status_interval: 4 rows"
+      ]
+    },
+    "recipe/fact-from-membership": {
+      "exit": 0,
+      "files": {
+        "recipes/fact-from-membership/dimensional-manifest.json": "407f31c919415c91bcd8de4e8a58bd85b0683fa944d8c32b0160bdf989512fb6",
+        "recipes/fact-from-membership/dimensional-readme.md": "cbb9c9df246e926547e5c3c31fee3c0bb87279d64772b3fee73d9b3f4ed060ac",
+        "recipes/fact-from-membership/fact_bed_stay.csv": "9a57bb7510eb5f03c27e68eb1710102d89e126c5156efbaf11b137bb3d9e2db7"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_bed_stay: 1 rows"
+      ]
+    },
+    "recipe/fact-from-records": {
+      "exit": 0,
+      "files": {
+        "recipes/fact-from-records/dimensional-manifest.json": "79faa9dc7a7d991b1f5523aa1984c0957b412fb8d41049d5eae3f69e6233aae3",
+        "recipes/fact-from-records/dimensional-readme.md": "ad121237af492cab1e36ad1b275a0227eed48be7af2fd504e61e595d092f826b",
+        "recipes/fact-from-records/fact_admission_event.csv": "be94f56c3cc16246692326e0b2a8a39d1afd7e4d392c3ed533654a97a32af670"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_admission_event: 2 rows"
+      ]
+    },
+    "recipe/fact-identity-via-thin-dim": {
+      "exit": 0,
+      "files": {
+        "recipes/fact-identity-via-thin-dim/dim_patient.csv": "892c88c316cb6c95b81107d36b4c0260f4fe21fac160130831935cb646458188",
+        "recipes/fact-identity-via-thin-dim/dimensional-manifest.json": "3637fcce882db3d2f37da5532b3fbb99a8490df60513e86f8a0d231c44d714bf",
+        "recipes/fact-identity-via-thin-dim/dimensional-readme.md": "7a6cda10e1600ad5b7d23ee2669c34de30b4942b10972c16d829b5ab7eb34183",
+        "recipes/fact-identity-via-thin-dim/fact_bed_wait.csv": "30abdc4535d4d6f282723146482cae87426febe91938fdbd00435986d85bcb63"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_patient: 2 rows",
+        "  fact_bed_wait: 2 rows"
+      ]
+    },
+    "recipe/fk-ambiguous-path-hint": {
+      "exit": 0,
+      "files": {
+        "recipes/fk-ambiguous-path-hint/dim_patient.csv": "e54c7c0c69a6b5f1bff76ad5c56d7ae9866e036dd6fa61d039620960dc96fce3",
+        "recipes/fk-ambiguous-path-hint/dim_staff.csv": "13f1c96e3dcd0ed23fae965fde044bb04eff80ad364bd9af28e7bc9070cdf80c",
+        "recipes/fk-ambiguous-path-hint/dimensional-manifest.json": "e0891db2633653c210a938d438f5b221e16c6cd0d1aa37739a8ed0b5fc7e4294",
+        "recipes/fk-ambiguous-path-hint/dimensional-readme.md": "0e56c88bef0cc9274b6c1853c823f649b129f0deb771e951f63504ab79c7c265"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_staff: 2 rows",
+        "  dim_patient: 2 rows"
+      ]
+    },
+    "recipe/lookup-reference-property": {
+      "exit": 0,
+      "files": {
+        "recipes/lookup-reference-property/dim_patient.csv": "bd1950d5e52debf9353983c75bd977e65c7e050cbc30c385cbf6939866d01cfa",
+        "recipes/lookup-reference-property/dimensional-manifest.json": "d3f47b481b7b6f91e1506bb99e11a4afc38dc6b51f35becf7fead520d00fa3e4",
+        "recipes/lookup-reference-property/dimensional-readme.md": "a7234a599b0ab25e28346aa4386d9ddc3bdf1ce4d75c78af6f9dd7d839fc42b7"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_patient: 2 rows"
+      ]
+    },
+    "recipe/rebase-timestamp": {
+      "exit": 0,
+      "files": {
+        "recipes/rebase-timestamp/dimensional-manifest.json": "7c22333119b014dd582f848a360f9792050f9eee08b2cb08a82b28c2ced9c868",
+        "recipes/rebase-timestamp/dimensional-readme.md": "5c3fcaae3dc24ad58cf3a0c7ed8c2c5aa28310e8a20ed8cddb56f237423001e3",
+        "recipes/rebase-timestamp/fact_status_event.csv": "0c838ee90971f0bc6693ae6e4f777be2cdc882bb15d5cf7f97f03660fcfd9f4d"
+      },
+      "stderr": [],
+      "stdout": [
+        "  fact_status_event: 4 rows"
+      ]
+    },
+    "recipe/source/source-columns-rename": {
+      "exit": 0,
+      "files": {
+        "recipes/source/source-columns-rename/doctor.csv": "00e9fe5ed1cd2177908e2b2168810b1bfb479a65725b603b5ef1dfe0f2be44a7",
+        "recipes/source/source-columns-rename/source-manifest.json": "512ee8fdd0d041cccbc2a43d3bc83edaea86a0ef2c9c5550b24e6a1882163706",
+        "recipes/source/source-columns-rename/source-readme.md": "57e983f95444fbb57470353cbddec6bc21df9ac639221e0703b1d85c7712836c"
+      },
+      "stderr": [],
+      "stdout": [
+        "  doctor: 1 rows"
+      ]
+    },
+    "recipe/source/source-descriptions": {
+      "exit": 0,
+      "files": {
+        "recipes/source/source-descriptions/patient.csv": "a5c0f417bc916b1909f1fe2a086b504c534bea63cb2f927d7d4175b9cd390eb6",
+        "recipes/source/source-descriptions/source-manifest.json": "aed1355876fa618394fff29305505ff5321de791c155472ded3f90598843d86d",
+        "recipes/source/source-descriptions/source-readme.md": "904638fc6452bd3b715230b9df8b5798264cddd87f9c0cd1dc6cae8a9eb5e701",
+        "recipes/source/source-descriptions/versions.csv": "433cfd357ef76ff8ead59a03b3e05ef1f5f54baf05953ab780cb9a9d215e9fec"
+      },
+      "stderr": [],
+      "stdout": [
+        "  patient: 2 rows",
+        "  versions: 3 rows"
+      ]
+    },
+    "recipe/source/source-domain-vocabulary": {
+      "exit": 0,
+      "files": {
+        "recipes/source/source-domain-vocabulary/bed_waits.csv": "620413df4c52fa42004e878816104d449cc20ca4ec35b9b0c78253118ae98f91",
+        "recipes/source/source-domain-vocabulary/source-manifest.json": "ecc8b7caa81fae188ccce016a4294de42ce2e46e36642646ae5e6b02b0e484e8",
+        "recipes/source/source-domain-vocabulary/source-readme.md": "af3b31ef23a2232f320b33ccb9155c283ada8a7462fbec725a5e37485e7b01d7",
+        "recipes/source/source-domain-vocabulary/versions.csv": "1de984e26ab84157e98cbb7164e8dc36acfeda93455688b67368e6d6d29b5988"
+      },
+      "stderr": [],
+      "stdout": [
+        "  bed_waits: 2 rows",
+        "  versions: 6 rows"
+      ]
+    },
+    "recipe/source/source-event-log": {
+      "exit": 0,
+      "files": {
+        "recipes/source/source-event-log/source-manifest.json": "863b02ecd6b461852540bbd601c60988f9c0e30751b44012e5e0900cf7a573a3",
+        "recipes/source/source-event-log/source-readme.md": "3d9d4b1de12ab032f62ba80f2b55c88a0c3d7b3d0f3e2eb2753d80b6c2339c80",
+        "recipes/source/source-event-log/versions.csv": "433cfd357ef76ff8ead59a03b3e05ef1f5f54baf05953ab780cb9a9d215e9fec"
+      },
+      "stderr": [],
+      "stdout": [
+        "  versions: 3 rows"
+      ]
+    },
+    "recipe/source/source-junction-from-membership": {
+      "exit": 0,
+      "files": {
+        "recipes/source/source-junction-from-membership/bed_queues.csv": "533bf036d7abe299eb686454a23add17be6035c4c38375e370da2c360d09e0ed",
+        "recipes/source/source-junction-from-membership/bed_waits.csv": "41f117a4baaf0952dbebfc2805461b9c2651c4ebb7d0e148161c09a8f31b24ab",
+        "recipes/source/source-junction-from-membership/patients.csv": "a5c0f417bc916b1909f1fe2a086b504c534bea63cb2f927d7d4175b9cd390eb6",
+        "recipes/source/source-junction-from-membership/source-manifest.json": "5690be22304b6d8b0a726f4e0dccd2a419c0d5c384d4e5812cbc6ac992357efa",
+        "recipes/source/source-junction-from-membership/source-readme.md": "729d1b87cf4d25695b93f78ebe321206c6e511ee6127f3b59715f425e63a7dff"
+      },
+      "stderr": [],
+      "stdout": [
+        "  bed_waits: 2 rows",
+        "  bed_queues: 2 rows",
+        "  patients: 2 rows"
+      ]
+    },
+    "recipe/source/source-log-only": {
+      "exit": 0,
+      "files": {
+        "recipes/source/source-log-only/source-manifest.json": "bfbb85acfedb2763e51d7edc21f94512edec2f3ffcff5305d4ec4b8cc42b88a3",
+        "recipes/source/source-log-only/source-readme.md": "194ee697d28f8aace10b53a8759196d9c731d39a770ab240f69c7b05fea04978",
+        "recipes/source/source-log-only/waiter_log.csv": "679741847d94f15bc2ff428721024cc06225af928292b6cb79911aad15dc45c2"
+      },
+      "stderr": [],
+      "stdout": [
+        "  waiter_log: 3 rows"
+      ]
+    },
+    "recipe/source/source-render-election": {
+      "exit": 0,
+      "files": {
+        "recipes/source/source-render-election/patient.csv": "0cd538904c49a9e6e1122ab49c84add8d21654f6e2a4dcf7f414f2417dbb4747",
+        "recipes/source/source-render-election/source-manifest.json": "32dbdb7de4873039688415b3505c1d3f7007401d7e50be6065fce643297a8b48",
+        "recipes/source/source-render-election/source-readme.md": "854c3e6191b68da4bb5b161cd63b5d5286b97e056c6387f93d485296239e289f"
+      },
+      "stderr": [],
+      "stdout": [
+        "  patient: 2 rows"
+      ]
+    },
+    "recipe/source/source-state-tables": {
+      "exit": 0,
+      "files": {
+        "recipes/source/source-state-tables/doctor.csv": "44f5d1f42a70d7c6847462b2766fcfa644c9884a7debef86a7bb0c8e2997b793",
+        "recipes/source/source-state-tables/patient.csv": "a5c0f417bc916b1909f1fe2a086b504c534bea63cb2f927d7d4175b9cd390eb6",
+        "recipes/source/source-state-tables/source-manifest.json": "9d09f8e9d5dcfe812250bb35a0cef7285eede54259b1c2142eba5a58c4cd9652",
+        "recipes/source/source-state-tables/source-readme.md": "dc56a35efbdbc3cba0f02fdeb6cb36c3fa3e6ef8aa4dfb25dbf5f6a58de9e36c"
+      },
+      "stderr": [],
+      "stdout": [
+        "  patient: 2 rows",
+        "  doctor: 1 rows"
+      ]
+    },
+    "recipe/streaming/change-scope": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/change-scope/team.jsonl": "1e5e943ba7324386942202711dd87836076c4c36bc13bc3751c42497fda17235"
+      },
+      "stderr": [],
+      "stdout": [
+        "  team: 3 events"
+      ]
+    },
+    "recipe/streaming/clock-realtime": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/clock-realtime/patient.jsonl": "65d936c7794de920c6ee5c791d78b4f5d67ca23a10309cfb0d673291d438d734"
+      },
+      "stderr": [],
+      "stdout": [
+        "  patient: 4 events"
+      ]
+    },
+    "recipe/streaming/custom-stream-name": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/custom-stream-name/cdc.nurse.jsonl": "751ab7dd4fb5accf6258c0e23b9ba62c422de613fb152ff934bf423888c83221",
+        "recipes/streaming/custom-stream-name/cdc.physician.jsonl": "4f4b1660ba241747c5fc6872679ee9459b0f16a45a57493b77321b9ad4171f83"
+      },
+      "stderr": [],
+      "stdout": [
+        "  cdc.nurse: 1 events",
+        "  cdc.physician: 1 events"
+      ]
+    },
+    "recipe/streaming/debezium-membership-events": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/debezium-membership-events/bed_waits.jsonl": "cac5c921b4ba8c00def4c5a7b02fadd916e002c0c94bc513dacbdf3cd4930c06"
+      },
+      "stderr": [],
+      "stdout": [
+        "  bed_waits: 3 events"
+      ]
+    },
+    "recipe/streaming/debezium-state-changes": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/debezium-state-changes/admission.jsonl": "0cb951da6086a380947e5cd5c90ea9b4f9a1ac771308d666b973a734a2e6949f",
+        "recipes/streaming/debezium-state-changes/patient.jsonl": "3bdc882a6e8bdc9ab7ca6c50aecce9ec83f63ea56cffdaf97c50574ead1f69f5"
+      },
+      "stderr": [],
+      "stdout": [
+        "  patient: 4 events",
+        "  admission: 3 events"
+      ]
+    },
+    "recipe/streaming/debezium-table-identity": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/debezium-table-identity/cdc.patient.jsonl": "3982103e5e9183ce89af5f8fc593d3751dbfe880e0ad61e02fc8b07477163ed9"
+      },
+      "stderr": [],
+      "stdout": [
+        "  cdc.patient: 4 events"
+      ]
+    },
+    "recipe/streaming/identity-tombstone": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/identity-tombstone/admission.jsonl": "033926d2749adabbe9d28c4a8f7d11ef3995dae097e3828e131dcf77e5819dda"
+      },
+      "stderr": [],
+      "stdout": [
+        "  admission: 3 events"
+      ]
+    },
+    "recipe/streaming/kind-vocabulary": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/kind-vocabulary/admissions_desk.jsonl": "bc326a036bedbb0b4f5c858b1132531c3d2e24a99266b0e4f48f4ab131359403",
+        "recipes/streaming/kind-vocabulary/bed_waits.jsonl": "677f3683394ce9fb985cc70516eee0c8f0476cda11c87c66b57c2b73ca01587a"
+      },
+      "stderr": [],
+      "stdout": [
+        "  bed_waits: 3 events",
+        "  admissions_desk: 3 events"
+      ]
+    },
+    "recipe/streaming/membership-events": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/membership-events/bed_waits.jsonl": "40e32ed17b6bf74d6cecff1b29a06afbe692d062d5e10b1ab9a5c96ea1d263e5"
+      },
+      "stderr": [],
+      "stdout": [
+        "  bed_waits: 3 events"
+      ]
+    },
+    "recipe/streaming/membership-identity-only": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/membership-identity-only/bed_occupancy.jsonl": "e51d7002dfd780bba73bd49e14c33f77d89e73cc4911bf474805b8c41224d587"
+      },
+      "stderr": [],
+      "stdout": [
+        "  bed_occupancy: 2 events"
+      ]
+    },
+    "recipe/streaming/membership-owner-where": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/membership-owner-where/north_ward_beds.jsonl": "c3865d1a6acb523392f12c47dadd00d94e257c54afe24b227590a93e5b0f346d",
+        "recipes/streaming/membership-owner-where/south_ward_beds.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stderr": [],
+      "stdout": [
+        "  north_ward_beds: 2 events",
+        "  south_ward_beds: 0 events"
+      ]
+    },
+    "recipe/streaming/multi-kind-routing": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/multi-kind-routing/doctor.jsonl": "16089b92ddeb153a9db24968d842ce6393ab35a760577aa7a9ba8a26d97ed63a",
+        "recipes/streaming/multi-kind-routing/patient.jsonl": "bc2e36cd69a5f8a397ac0b047916836722dc9c3844442f61acd4ca7cb45d8b42"
+      },
+      "stderr": [],
+      "stdout": [
+        "  patient: 4 events",
+        "  doctor: 1 events"
+      ]
+    },
+    "recipe/streaming/multi-membership-streams": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/multi-membership-streams/bed_stays.jsonl": "d6454cdd1f3a662d5e11d2668850f5d3d768a5d134ca866dd1d75c4532ed55ca",
+        "recipes/streaming/multi-membership-streams/bed_waits.jsonl": "d91ee2ee4694d67db34215b5854b891b14c863e82daca4a193f4609123f6dc70"
+      },
+      "stderr": [],
+      "stdout": [
+        "  bed_waits: 3 events",
+        "  bed_stays: 2 events"
+      ]
+    },
+    "recipe/streaming/rebase-ts": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/rebase-ts/patient.jsonl": "70771df2daf35219a52d1a35979a9e86bc22a3005b95fa89b887bd1b8511967c"
+      },
+      "stderr": [],
+      "stdout": [
+        "  patient: 4 events"
+      ]
+    },
+    "recipe/streaming/state-changes": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/state-changes/patient.jsonl": "65d936c7794de920c6ee5c791d78b4f5d67ca23a10309cfb0d673291d438d734"
+      },
+      "stderr": [],
+      "stdout": [
+        "  patient: 4 events"
+      ]
+    },
+    "recipe/streaming/stream-rename": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/stream-rename/patient.jsonl": "cc672b0be9adcceacbb9293c9e42587f4ab57546a7c57ac242ae4155a7a32150"
+      },
+      "stderr": [],
+      "stdout": [
+        "  patient: 4 events"
+      ]
+    },
+    "recipe/streaming/stream-where": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/stream-where/patient.jsonl": "a637c60e94a3b7fbd69327b9469cb7a016e595bd3daa8b95b707afccf25523f6"
+      },
+      "stderr": [],
+      "stdout": [
+        "  patient: 3 events"
+      ]
+    },
+    "recipe/streaming/temporal-grain": {
+      "exit": 0,
+      "files": {
+        "recipes/streaming/temporal-grain/patient.jsonl": "881baac4b625fd08dcb1cde4c90e7c03f805b78fefcdb991c33f7559f422262b"
+      },
+      "stderr": [],
+      "stdout": [
+        "  patient: 4 events"
+      ]
+    },
+    "recipe/supplement-tables": {
+      "exit": 0,
+      "files": {
+        "recipes/supplement-tables/customer.csv": "59e77418a5391985161cc44c2eab315f954a8a8f16794a2a3c99f09263800905",
+        "recipes/supplement-tables/dimensional-manifest.json": "38996af9913da644c8f185800cedf3b4c7c9a30704e3519591881d061e26bc0b",
+        "recipes/supplement-tables/dimensional-readme.md": "98919c8888902f85a196f7b31b376514a636ad2d092f480c1ba9353f49dd841f",
+        "recipes/supplement-tables/priority_level.csv": "729a3b9bc5b2858377255a637d0eb89db0d4a1ff551828495e88a7486753647d",
+        "recipes/supplement-tables/region_code.csv": "f0ced4cee212ea2398167202ada23f17e2b8d46b6697409d6431f9e5d6871ec3"
+      },
+      "stderr": [],
+      "stdout": [
+        "  customer: 2 rows",
+        "  region_code: 2 rows",
+        "  priority_level: 2 rows"
+      ]
+    },
+    "recipe/supplement-typed-columns": {
+      "exit": 0,
+      "files": {
+        "recipes/supplement-typed-columns/customer.csv": "59e77418a5391985161cc44c2eab315f954a8a8f16794a2a3c99f09263800905",
+        "recipes/supplement-typed-columns/dimensional-manifest.json": "ce5fe99bd7e7271547ede6f778c0c82d837deb4c5e359d77301cf49d64e2358e",
+        "recipes/supplement-typed-columns/dimensional-readme.md": "c37d303339b7fe7619926aa147665678f0c40ce259ff8ae33166b10fa2bf8edc",
+        "recipes/supplement-typed-columns/rate_band.csv": "ed188750bf18b629c1a40ded3b2ec92755eb22b849a817ef1af793415bfe75f5"
+      },
+      "stderr": [],
+      "stdout": [
+        "  customer: 2 rows",
+        "  rate_band: 2 rows"
+      ]
+    },
+    "recipe/table-column-rename": {
+      "exit": 0,
+      "files": {
+        "recipes/table-column-rename/customer.csv": "5943dc655b7c5141969b499a17cac9eff42367e6538bb9a37aa11c717dc97b15",
+        "recipes/table-column-rename/dimensional-manifest.json": "20b9d9a7d30a5a5e5847ea49ec9aa7fe3aae4616f6089d98b3488a2b1f56b9d7",
+        "recipes/table-column-rename/dimensional-readme.md": "372d1be43a57954cfe2ea396022262c498ed3ae7aec956b10a8deb5426c7e2f1"
+      },
+      "stderr": [],
+      "stdout": [
+        "  customer: 2 rows"
+      ]
+    },
+    "recipe/table-descriptions": {
+      "exit": 0,
+      "files": {
+        "recipes/table-descriptions/customer.csv": "5943dc655b7c5141969b499a17cac9eff42367e6538bb9a37aa11c717dc97b15",
+        "recipes/table-descriptions/dimensional-manifest.json": "fd8ca0100c081cd038cd11f8ebe850f3a4c299a2ec02e1082cb988591bf0acaf",
+        "recipes/table-descriptions/dimensional-readme.md": "2ddeb36395748af3b2f21fb2c455de4c6f9c885d47b9f1c58d3f86b8c08be068"
+      },
+      "stderr": [],
+      "stdout": [
+        "  customer: 2 rows"
+      ]
+    },
+    "spanning/base": {
+      "exit": 0,
+      "files": {
+        "spanning/base/base-manifest.json": "2795632930fb0993019fb0fb0dfea282ac25f79a1da4057eb1cfff3ad30a0229",
+        "spanning/base/base-readme.md": "2b74c3db7c2b121764ac3c3f2e5079ed79bd183d1943db4035e970371a9284e7",
+        "spanning/base/courier.csv": "4c7b931e81a57db46826e07de2a24d22e427430f42ae0b01d2331297311ae4ea",
+        "spanning/base/customer.csv": "06652326efe00adf1464fca9d171a5356084903c01b603adbabb31ef5533b048",
+        "spanning/base/depot.csv": "7f4a7847fcc692a70119fc94727189047a158163d746cf3d1db13d5afaf4df28",
+        "spanning/base/engine__decision.csv": "8273f423ee4469b1af723e15a115d5f84160da11cbd7b19f26ea4c04dd1425e0",
+        "spanning/base/engine__pairing.csv": "0ed020dba0dc92fbc0cf48444e0656c374199f661ee413819eb6f14c8cfa2cb1",
+        "spanning/base/engine__queue.csv": "c84e671f9750fbd97719984521cdcdc1a2dee8fe5d0d4ef2a47cf6b99d6a8cf0",
+        "spanning/base/order.csv": "187f6539b8878828c983be7cd04e27d22d5845e2d039c1762f84122df1bd21f9",
+        "spanning/base/parcel.csv": "1694a0bcd7c904fd5cb8a921746ce2a7dad829c5ac9bbe20badb14529deda426"
+      },
+      "stderr": [
+        "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the base export",
+        "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the base export"
+      ],
+      "stdout": [
+        "  courier: 2 rows",
+        "  customer: 2 rows",
+        "  depot: 1 rows",
+        "  engine__decision: 2 rows",
+        "  engine__pairing: 0 rows",
+        "  engine__queue: 2 rows",
+        "  order: 3 rows",
+        "  parcel: 3 rows"
+      ]
+    },
+    "spanning/dimensional": {
+      "exit": 0,
+      "files": {
+        "spanning/dimensional/dim_courier.csv": "2df3bacfcc95c1893112907c4c05145b0eb45f512e5d57c4d012f57389793eda",
+        "spanning/dimensional/dim_customer.csv": "0b84b7fd528f24017588093a33ab200762a3e7ecb17e0c6597545d009bafe072",
+        "spanning/dimensional/dim_depot.csv": "57848b9cd1302095cb0e3dda3edb49a11eb0187e5e976652b3be2bf23a243109",
+        "spanning/dimensional/dimensional-manifest.json": "69f236529559ad7754c78dd0a8b3a9ef1a94ad642953f6d0bc38d0bc49c51613",
+        "spanning/dimensional/dimensional-readme.md": "15a75ea767096e6df5e3a6149a848c4aaa33de5d3b3e739bc74024e0f39c911d",
+        "spanning/dimensional/fact_customer_loyalty.csv": "0071dbbf66da95055aa1275046f6158cc24448967a9255054caf7b039639a5a8",
+        "spanning/dimensional/fact_order.csv": "bd3dfe66e4205d43cfbb1dbd61dd703293c65e620df225def73fae9059c5f6f4",
+        "spanning/dimensional/fact_order_fulfilment.csv": "740f898e8fe33df3adacad781946c15870e4bfd604510f07c758ecb018ff7ffc",
+        "spanning/dimensional/fact_parcel.csv": "260430ef25c1eae64e4997af2b08d76d1be6a58a399253c25fef775ddc9e036b"
+      },
+      "stderr": [],
+      "stdout": [
+        "  dim_courier: 4 rows",
+        "  dim_customer: 2 rows",
+        "  fact_customer_loyalty: 3 rows",
+        "  dim_depot: 2 rows",
+        "  fact_order: 3 rows",
+        "  fact_order_fulfilment: 7 rows",
+        "  fact_parcel: 3 rows"
+      ]
+    },
+    "spanning/source": {
+      "exit": 0,
+      "files": {
+        "spanning/source/courier.csv": "49b18ab7f679af956383b4cdd3cc728c2f9012bcab8da2d5109d827a15438fa3",
+        "spanning/source/customer.csv": "a2869f6aa9e0ed9ee29e6b333c306c187eca12067e9cd275c229a1a7cceda019",
+        "spanning/source/depot.csv": "c3895482854aac97e70ef622e18ae376c5be7a4ac69924dd612e12850cf47f83",
+        "spanning/source/order.csv": "934a1cce4f67d396a4bf442df544808e4533935970b9d5a768d16c128a8efe45",
+        "spanning/source/parcel.csv": "6ebe3680b3414bbb4c09af34d722d723a4324978544ede5bd6e36f4bc2577b76",
+        "spanning/source/source-manifest.json": "258c069a7ed1f2a9a76866c675b35291fa0f4ab7d74cb3078fd76e2d0b0e3632",
+        "spanning/source/source-readme.md": "99cbe437c4474725a2b2e1a0f2ceaecd967b57e6eedf905af4a735ed7ee6f769",
+        "spanning/source/versions.csv": "ecc3256746577837ef712af3cd52fae4513474585b34c4aaa37a8d3d75e6cbdd"
+      },
+      "stderr": [
+        "notice: table 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: table 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #1: column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #2: column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #3: column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+        "notice: events source #4: column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export"
+      ],
+      "stdout": [
+        "  courier: 2 rows",
+        "  customer: 2 rows",
+        "  depot: 1 rows",
+        "  order: 3 rows",
+        "  parcel: 3 rows",
+        "  versions: 16 rows"
+      ]
+    },
+    "spanning/streaming": {
+      "exit": 0,
+      "files": {
+        "spanning/streaming/courier.jsonl": "83ff418c2796756602a83b48c59a95fd346d81e5b1f98f90288ba425fcb97b11",
+        "spanning/streaming/customer.jsonl": "fd140604ede0333a7d3fc46fc0f01f98e77bbd2db7f63cbfc51296226c227609",
+        "spanning/streaming/depot.jsonl": "64a9c576b658e8767ff29884b484aa45ae83f071b195aab6dfc10e747eda88dd",
+        "spanning/streaming/engine__decision.jsonl": "fcaba67a4bef26d77a8671e6c26725268b0242839d6d59d05bfe78043cf21c96",
+        "spanning/streaming/engine__pairing.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "spanning/streaming/engine__queue.jsonl": "93d9c9a58f8438598c3c19d6e47ae51b46519e00e9d1ad7ecd2c2be5e54a0cd2",
+        "spanning/streaming/order.jsonl": "978ede9c2bbd9a6ba0564662e79c5205ddc1cd9228593de6810b7ac860c9dac9",
+        "spanning/streaming/parcel.jsonl": "e227e69fb3c39aa0231f949b82e22c8422f6047b1f953b858347106ec42d4817"
+      },
+      "stderr": [],
+      "stdout": [
+        "  courier: 4 events",
+        "  customer: 3 events",
+        "  depot: 2 events",
+        "  order: 7 events",
+        "  parcel: 3 events",
+        "  engine__decision: 2 events",
+        "  engine__pairing: 0 events",
+        "  engine__queue: 4 events"
+      ]
+    }
+  },
+  "expected_differences": {
+    "drip/base": "phase 3: team.csv gains records__team's prop__headcount column (also in the manifest's and readme's column lists), and the bed world's base.json SHA-256 moves",
+    "drip/dimensional": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "drip/source": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/base/base-current-state": "phase 3: team.csv gains records__team's prop__headcount column (also in the manifest's and readme's column lists), and the bed world's base.json SHA-256 moves",
+    "recipe/base/base-exclude-kind": "phase 3: team.csv gains records__team's prop__headcount column (also in the manifest's and readme's column lists), and the bed world's base.json SHA-256 moves",
+    "recipe/base/base-rename-descriptions": "phase 3: team.csv gains records__team's prop__headcount column (also in the manifest's and readme's column lists), and the bed world's base.json SHA-256 moves",
+    "recipe/base/base-rename-table": "phase 3: team.csv gains records__team's prop__headcount column (also in the manifest's and readme's column lists), and the bed world's base.json SHA-256 moves",
+    "recipe/base/base-render-election": "phase 3: team.csv gains records__team's prop__headcount column (also in the manifest's and readme's column lists), and the bed world's base.json SHA-256 moves",
+    "recipe/base/base-slice-at": "phase 3: team.csv gains records__team's prop__headcount column (also in the manifest's and readme's column lists), and the bed world's base.json SHA-256 moves",
+    "recipe/date-dimension": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/derived-date-parse": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/derived-elapsed": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/derived-elapsed-interval": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/derived-ordinal": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/derived-timestamp": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/derived-timestamp-election": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/derived-value-map": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/dim-scd2-date-window": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/dim-scd2-from-records": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/dim-type1-from-records": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/dim-type1-subtype-split": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/dim-with-fk-reference": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/exclude-kinds-tables": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs; phase 4 (control's ruling): the recipe's exclude.tables entry membership__patient__visits becomes membership__bed__capacity__holders, so its manifest's echoed config moves too",
+    "recipe/fact-fk-via-membership": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/fact-from-history": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/fact-from-history-interval": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/fact-from-membership": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/fact-from-records": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/fact-identity-via-thin-dim": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/fk-ambiguous-path-hint": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/lookup-reference-property": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/rebase-timestamp": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/source/source-columns-rename": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/source/source-descriptions": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/source/source-domain-vocabulary": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/source/source-event-log": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/source/source-junction-from-membership": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/source/source-log-only": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/source/source-render-election": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/source/source-state-tables": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/supplement-tables": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/supplement-typed-columns": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/table-column-rename": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs",
+    "recipe/table-descriptions": "phase 3: the bed world's base.json SHA-256 moves in the provenance files (manifest, readme, drip cursor); no data file differs"
+  }
+}

@@ -8,11 +8,12 @@ building reads only the sidecar), keeping each fixture minimal and focused.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
-from _support.sidecar_builder import enum_options, key_space, partition_key
+from _support.sidecar_builder import key_space, partition_key
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.anchor import EffectiveAnchor
@@ -20,7 +21,6 @@ from fabulexa_forge.config.models import (
     BaseConfig,
     BaseRenderDecl,
     DateParseElection,
-    ExcludeDecl,
     RenameEntry,
 )
 from fabulexa_forge.errors import (
@@ -34,14 +34,17 @@ from fabulexa_forge.errors import (
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.base.plan import (
-    NOTICE_REFERENCE_KEY_TARGET_ABSENT,
     BaseTableSpec,
     build_base_plan,
     resolve_base_table_keys,
 )
+from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.query_spec import TableKeys
 from fabulexa_forge.reader.errors import PresentationKeysInvalidError
 from fabulexa_forge.reader.sidecar import Sidecar
+
+if TYPE_CHECKING:
+    from fabulexa_forge.config.models import KeySurface
 
 #: A fixed effective anchor for render-election tests — the same shape
 #: `resolve_effective_anchor` would produce for a UTC sidecar runtime.
@@ -87,6 +90,9 @@ def _records_table(
         _col("active", "BOOLEAN"),
         _col("deactivated_at", "BIGINT"),
         _col("last_mutation_sim_time", "BIGINT"),
+        _col("record_index", "BIGINT"),
+        _col("origin"),
+        _col("origin_number", "BIGINT"),
     ]
     cols += prop_cols
     return {
@@ -98,8 +104,8 @@ def _records_table(
     }
 
 
-def _membership_table(owner_kind: str, prop: str, rows: int = 1) -> dict[str, object]:
-    """Build a raw membership__<owner_kind>__<prop> table entry."""
+def _presence_claims_table(owner_kind: str) -> dict[str, object]:
+    """Build a raw membership__<owner_kind>__presence__claims collection entry."""
     cols = [
         _col("fork_path"),
         _col("record_id"),
@@ -107,12 +113,14 @@ def _membership_table(owner_kind: str, prop: str, rows: int = 1) -> dict[str, ob
         _col("left_sim_time", "BIGINT"),
     ]
     return {
-        "name": f"membership__{owner_kind}__{prop}",
+        "name": f"membership__{owner_kind}__presence__claims",
         "category": "membership",
+        "engine_owned": False,
+        "engine_written": "presence",
         "record_kind": owner_kind,
-        "property": prop,
+        "property": "presence__claims",
         "columns": cols,
-        "rows": rows,
+        "rows": 1,
     }
 
 
@@ -135,7 +143,6 @@ def _history_table() -> dict[str, object]:
 
 def _sidecar(
     tables: list[dict[str, object]],
-    enum_domains: dict[str, object] | None = None,
     presentation_keys: dict[str, object] | None = None,
 ) -> Sidecar:
     """Build a Sidecar directly from a raw base.json-shaped mapping."""
@@ -143,12 +150,10 @@ def _sidecar(
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
         "tables": tables,
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
-    if enum_domains is not None:
-        raw["enum_domains"] = {
-            kind: {prop: enum_options(*values) for prop, values in props.items()}
-            for kind, props in enum_domains.items()
-        }
     if presentation_keys is not None:
         raw["presentation_keys"] = presentation_keys
     return Sidecar.from_raw(raw)
@@ -159,17 +164,12 @@ def _raw_counter_key(prefix: str = "") -> dict[str, object]:
     return partition_key(key_space("counter", prefix=prefix, width=3, start=1))
 
 
-def _raw_record_index_key() -> dict[str, object]:
-    """A conformant record_index-class raw partition_key (branch/true/true)."""
-    return partition_key(key_space("record_index", prefix="", width=4, start=1))
-
-
 def _spanning_sidecar() -> Sidecar:
     """A sidecar spanning two records kinds plus a membership and a fixed table.
 
     - records__patient: one tracked, one constant property.
     - records__doctor: one constant property, carries presentation_id.
-    - membership__patient__visits: never a plan entry.
+    - membership__patient__presence__claims: never a plan entry.
     - history: never a plan entry.
     """
     patient_table = _records_table(
@@ -184,29 +184,9 @@ def _spanning_sidecar() -> Sidecar:
         [_col("prop__name", history_tracked=False, temporal_class="constant")],
         presentation_id=True,
     )
-    visits_membership = _membership_table("patient", "visits")
+    presence_claims = _presence_claims_table("patient")
     return _sidecar(
-        tables=[patient_table, doctor_table, visits_membership, _history_table()]
-    )
-
-
-def _staff_sidecar() -> Sidecar:
-    """A sidecar with a sub-typed kind: the discriminator is slice_only but
-    exempt (subtype_values non-empty)."""
-    staff_table = _records_table(
-        "staff",
-        [
-            _col("prop__name", history_tracked=False, temporal_class="constant"),
-            _col(
-                "prop__staff_type",
-                history_tracked=False,
-                temporal_class="slice_only",
-            ),
-        ],
-    )
-    return _sidecar(
-        tables=[staff_table],
-        enum_domains={"staff": {"staff_type": ["nurse", "physician"]}},
+        tables=[patient_table, doctor_table, presence_claims, _history_table()]
     )
 
 
@@ -264,18 +244,6 @@ def _reference_kind_sidecar() -> Sidecar:
     return _sidecar(tables=[actor_table, _target_records_table()])
 
 
-def _absent_target_sidecar() -> Sidecar:
-    """`actor` references a `ghost` kind absent from the sidecar."""
-    actor_table = _records_table(
-        "actor",
-        [
-            _reference_col("prop__ghost_id", "ghost"),
-            _col("ref_index__ghost_id", "BIGINT"),
-        ],
-    )
-    return _sidecar(tables=[actor_table])
-
-
 def _excluded_target_sidecar() -> Sidecar:
     """`actor` references `target`; `target` itself is excludable from the plan."""
     actor_table = _records_table(
@@ -305,6 +273,26 @@ def _slice_only_reference_sidecar() -> Sidecar:
     return _sidecar(tables=[actor_table, _target_records_table()])
 
 
+def _any_kind_reference_cols(
+    prop: str, kinds: list[str], temporal_class: str
+) -> list[dict[str, object]]:
+    """An any-kind reference's `prop__<p>` (declaring `kinds` as its targets),
+    then its `ref_kind__<p>` and `ref_index__<p>` identity columns."""
+    value = _col(f"prop__{prop}", history_tracked=False, temporal_class=temporal_class)
+    value["references_kind_column"] = f"ref_kind__{prop}"
+    value["references_kinds"] = kinds
+    return [value, _col(f"ref_kind__{prop}"), _col(f"ref_index__{prop}", "BIGINT")]
+
+
+def _any_kind_sidecar(kinds: list[str], temporal_class: str = "constant") -> Sidecar:
+    """`actor`'s `subject` is an any-kind reference over `kinds`, each a plain
+    records kind of the sidecar."""
+    actor_table = _records_table(
+        "actor", _any_kind_reference_cols("subject", kinds, temporal_class)
+    )
+    return _sidecar(tables=[actor_table, *(_records_table(k, []) for k in kinds)])
+
+
 def _render_election_sidecar() -> Sidecar:
     """A `patient` kind carrying a VARCHAR `prop__signup_date` payload (a
     date_parse candidate) and a non-VARCHAR `prop__age` payload (a
@@ -326,29 +314,6 @@ def _render_election_sidecar() -> Sidecar:
     return _sidecar(tables=[patient_table])
 
 
-def _notice_order_sidecar() -> Sidecar:
-    """Two kinds, `alpha` then `beta`, each contributing a slice-only and/or
-    an absent-target-reference notice — checks kind-then-column notice
-    ordering: `alpha`'s slice-only notice, then its absent-target notice,
-    then `beta`'s absent-target notice."""
-    alpha_table = _records_table(
-        "alpha",
-        [
-            _col("prop__tier", history_tracked=False, temporal_class="slice_only"),
-            _reference_col("prop__ghost_id", "ghost"),
-            _col("ref_index__ghost_id", "BIGINT"),
-        ],
-    )
-    beta_table = _records_table(
-        "beta",
-        [
-            _reference_col("prop__ghost2_id", "ghost2"),
-            _col("ref_index__ghost2_id", "BIGINT"),
-        ],
-    )
-    return _sidecar(tables=[alpha_table, beta_table])
-
-
 # ---------------------------------------------------------------------------
 # Kind enumeration
 # ---------------------------------------------------------------------------
@@ -364,7 +329,7 @@ def test_membership_and_fixed_tables_never_yield_a_spec() -> None:
     """No membership-category or fixed-category table ever produces a spec."""
     plan = build_base_plan(_spanning_sidecar(), None, discard_notice_sink)
     kinds = {t.kind for t in plan.tables}
-    assert "visits" not in kinds
+    assert "presence__claims" not in kinds
     assert "history" not in kinds
     assert len(plan.tables) == 2
 
@@ -416,13 +381,6 @@ def test_non_exempt_slice_only_property_omitted_with_notice() -> None:
     assert "loyalty_tier" in sink.notices[0].message
 
 
-def test_exempt_discriminator_retained() -> None:
-    """The exempt discriminator is retained even though its class is slice_only."""
-    plan = build_base_plan(_staff_sidecar(), None, discard_notice_sink)
-    spec = plan.tables[0]
-    assert "staff_type" in spec.properties
-
-
 def test_degenerate_slice_only_kind_still_yields_a_table() -> None:
     """A kind whose every property is non-exempt slice_only still yields a table."""
     sink = RecordingNoticeSink()
@@ -437,32 +395,18 @@ def test_degenerate_slice_only_kind_still_yields_a_table() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_exclude_kinds_drops_a_kind() -> None:
-    """exclude.kinds drops a kind."""
-    config = BaseConfig(exclude=ExcludeDecl(kinds=["doctor"]))
+def test_exclude_list_drops_a_kind() -> None:
+    """Claim 66: `exclude: [doctor]` drops that kind's table."""
+    config = BaseConfig(exclude=["doctor"])
     plan = build_base_plan(_spanning_sidecar(), config, discard_notice_sink)
     assert [t.kind for t in plan.tables] == ["patient"]
 
 
-def test_exclude_tables_drops_by_base_output_name() -> None:
-    """exclude.tables drops an output table by its base output name."""
-    config = BaseConfig(exclude=ExcludeDecl(tables=["doctor"]))
-    plan = build_base_plan(_spanning_sidecar(), config, discard_notice_sink)
-    assert [t.kind for t in plan.tables] == ["patient"]
-
-
-def test_exclude_kinds_unresolved_raises() -> None:
-    """exclude naming something base does not emit raises BaseExcludeUnresolved."""
-    config = BaseConfig(exclude=ExcludeDecl(kinds=["nonexistent"]))
-    with pytest.raises(BaseExcludeUnresolved):
-        build_base_plan(_spanning_sidecar(), config, discard_notice_sink)
-
-
-def test_exclude_tables_unresolved_raises() -> None:
-    """exclude.tables naming something base does not emit raises
+def test_exclude_entry_naming_no_kind_raises() -> None:
+    """Claim 66: an exclude entry naming no records kind raises
     BaseExcludeUnresolved."""
-    config = BaseConfig(exclude=ExcludeDecl(tables=["nonexistent"]))
-    with pytest.raises(BaseExcludeUnresolved):
+    config = BaseConfig(exclude=["nonexistent"])
+    with pytest.raises(BaseExcludeUnresolved, match="nonexistent"):
         build_base_plan(_spanning_sidecar(), config, discard_notice_sink)
 
 
@@ -618,12 +562,12 @@ def test_rename_producing_reserved_presentation_column_raises_export_error() -> 
 
 def test_reference_keys_resolved_in_column_order() -> None:
     """reference_keys resolves in sidecar column-declaration order, each
-    carrying the bare property name and target kind."""
+    carrying the bare property name and its one declared target."""
     plan = build_base_plan(_reference_kind_sidecar(), None, discard_notice_sink)
     spec = next(t for t in plan.tables if t.kind == "actor")
-    assert [(rk.property_name, rk.target_kind) for rk in spec.reference_keys] == [
-        ("lead_id", "target"),
-        ("backup_id", "target"),
+    assert [(rk.property_name, rk.target_kinds) for rk in spec.reference_keys] == [
+        ("lead_id", ("target",)),
+        ("backup_id", ("target",)),
     ]
 
 
@@ -689,63 +633,94 @@ def test_rename_ref_index_non_reference_property_raises_unresolved() -> None:
         build_base_plan(_spanning_sidecar(), config, discard_notice_sink)
 
 
-def test_rename_ref_index_absent_target_raises_unresolved() -> None:
-    """Renaming ref_index__<p> where the target kind has no records table
-    raises BaseRenameUnresolved."""
-    config = BaseConfig(
-        rename=[
-            RenameEntry(
-                table="records__actor",
-                columns={"ref_index__ghost_id": "x"},
-            )
-        ]
-    )
-    with pytest.raises(BaseRenameUnresolved):
-        build_base_plan(_absent_target_sidecar(), config, discard_notice_sink)
-
-
-def test_absent_target_yields_no_reference_key_and_one_notice() -> None:
-    """A property whose target kind has no records table yields no
-    ReferenceKey entry and one reference-key-target-absent notice naming the
-    kind, the property, and the absent target kind."""
-    sink = RecordingNoticeSink()
-    plan = build_base_plan(_absent_target_sidecar(), None, sink)
-    spec = plan.tables[0]
-    assert spec.reference_keys == ()
-    notices = [n for n in sink.notices if n.code == NOTICE_REFERENCE_KEY_TARGET_ABSENT]
-    assert len(notices) == 1
-    assert "actor" in notices[0].message
-    assert "ghost_id" in notices[0].message
-    assert "ghost" in notices[0].message
-
-
-def test_notice_order_follows_table_then_column_order() -> None:
-    """Notice order follows sidecar table then column order, alongside the
-    slice-only-column-omitted notices: a kind's slice-only notices precede its
-    reference-key-target-absent notices, kind order otherwise."""
-    sink = RecordingNoticeSink()
-    build_base_plan(_notice_order_sidecar(), None, sink)
-    codes_and_messages = [(n.code, n.message) for n in sink.notices]
-    assert len(codes_and_messages) == 3
-    assert codes_and_messages[0][0] == "slice-only-column-omitted"
-    assert "alpha" in codes_and_messages[0][1]
-    assert codes_and_messages[1][0] == NOTICE_REFERENCE_KEY_TARGET_ABSENT
-    assert "alpha" in codes_and_messages[1][1]
-    assert "ghost_id" in codes_and_messages[1][1]
-    assert codes_and_messages[2][0] == NOTICE_REFERENCE_KEY_TARGET_ABSENT
-    assert "beta" in codes_and_messages[2][1]
-
-
 def test_excluded_target_kind_reference_key_still_present() -> None:
-    """An excluded target kind is NOT absent: its records table is still in
-    the sidecar, so the edge key is still emitted."""
-    config = BaseConfig(exclude=ExcludeDecl(kinds=["target"]))
+    """Claim 63 (plan half): an excluded target kind still resolves — its
+    records table is still in the sidecar, so the edge key is still emitted."""
+    config = BaseConfig(exclude=["target"])
     plan = build_base_plan(_excluded_target_sidecar(), config, discard_notice_sink)
     assert [t.kind for t in plan.tables] == ["actor"]
     spec = plan.tables[0]
-    assert [(rk.property_name, rk.target_kind) for rk in spec.reference_keys] == [
-        ("lead_id", "target")
+    assert [(rk.property_name, rk.target_kinds) for rk in spec.reference_keys] == [
+        ("lead_id", ("target",))
     ]
+
+
+def test_rename_accepts_origin_and_any_kind_identities() -> None:
+    """Claim 65: rename accepts `origin`, `origin_number`, `ref_kind__<p>` and
+    an any-kind `ref_index__<p>`."""
+    renames = {
+        "origin": "made_by",
+        "origin_number": "made_nth",
+        "ref_kind__subject": "subject_kind",
+        "ref_index__subject": "subject_sk",
+    }
+    config = BaseConfig(rename=[RenameEntry(table="records__actor", columns=renames)])
+    plan = build_base_plan(
+        _any_kind_sidecar(["alpha", "beta"]), config, discard_notice_sink
+    )
+    spec = next(t for t in plan.tables if t.kind == "actor")
+    assert {k: spec.column_renames[k] for k in renames} == renames
+
+
+@pytest.mark.parametrize("identity", ["ref_kind__subject", "ref_index__subject"])
+def test_rename_slice_only_any_kind_identity_raises(identity: str) -> None:
+    """Claim 65: a `slice_only` any-kind property's `ref_kind__` /
+    `ref_index__` key in rename raises BaseRenameSliceOnly."""
+    config = BaseConfig(
+        rename=[RenameEntry(table="records__actor", columns={identity: "x"})]
+    )
+    sidecar = _any_kind_sidecar(["alpha", "beta"], temporal_class="slice_only")
+    with pytest.raises(BaseRenameSliceOnly):
+        build_base_plan(sidecar, config, discard_notice_sink)
+
+
+@pytest.mark.parametrize(
+    ("keys", "shipped", "rendered_type"),
+    [
+        ({"alpha": "record_index", "beta": "record_index"}, False, "BIGINT"),
+        ({"alpha": "record_index"}, True, "VARCHAR"),
+        (None, True, "VARCHAR"),
+    ],
+    ids=["every-target-record-index", "mixed", "every-target-record-id"],
+)
+def test_any_kind_value_column_shipped_only_unless_every_target_record_index(
+    keys: dict[str, KeySurface] | None, shipped: bool, rendered_type: str
+) -> None:
+    """Claim 63 (plan half): `value_column_shipped` is False only when every
+    declared target elects record_index; when the targets' surface types
+    differ, `prop__<p>` ships VARCHAR."""
+    sidecar = _any_kind_sidecar(["alpha", "beta"])
+    election = resolve_election(sidecar, keys)
+    plan = build_base_plan(sidecar, None, discard_notice_sink, election=election)
+    rk = next(t for t in plan.tables if t.kind == "actor").reference_keys[0]
+    assert rk.target_kinds == ("alpha", "beta")
+    assert rk.kind_column == "ref_kind__subject"
+    assert rk.per_kind_surfaces == tuple(
+        (k, election.surface_for(k)) for k in ("alpha", "beta")
+    )
+    assert rk.value_column_shipped is shipped
+    assert rk.rendered_type == rendered_type
+
+
+def test_empty_references_kinds_yields_reference_key_without_targets() -> None:
+    """Claims 63 (plan half) and 67: an any-kind reference with an empty
+    `references_kinds` still yields its ReferenceKey — `target_kinds == ()`,
+    `prop__<p>` shipped VARCHAR — and no notice is emitted for it."""
+    sink = RecordingNoticeSink()
+    plan = build_base_plan(_any_kind_sidecar([]), None, sink)
+    spec = plan.tables[0]
+    assert len(spec.reference_keys) == 1
+    rk = spec.reference_keys[0]
+    assert (rk.property_name, rk.target_kinds, rk.kind_column) == (
+        "subject",
+        (),
+        "ref_kind__subject",
+    )
+    assert rk.per_kind_surfaces == ()
+    assert rk.value_column_shipped is True
+    assert rk.rendered_type == "VARCHAR"
+    assert spec.column_renames["ref_index__subject"] == "subject_key"
+    assert sink.notices == []
 
 
 def test_rename_colliding_with_resolved_key_name_raises_collision() -> None:
@@ -788,42 +763,6 @@ def _claimed_flat_sidecar() -> Sidecar:
 def _unclaimed_sidecar() -> Sidecar:
     """A flat 'ward' kind with no presentation_keys block at all."""
     return _sidecar(tables=[_ward_table(presentation_id=False)])
-
-
-def _claimed_partitioned_sidecar(with_unique_within: bool) -> Sidecar:
-    """A 'ward' kind carrying a partitioned presentation_keys entry (base
-    ignores the sub-type split; the rollup is what resolve_base_table_keys
-    consults).
-
-    `with_unique_within=True`: two record_index sub-types sharing a
-    prefix/width — pairwise union-safe, the algebra derives a 'branch' claim.
-    `with_unique_within=False`: two counter sub-types sharing an empty
-    prefix — not pairwise union-safe, the algebra derives no claim
-    (unique_within omitted, matching the algebra's None)."""
-    if with_unique_within:
-        rollup: dict[str, object] = {
-            "sub_types": {
-                "a": _raw_record_index_key(),
-                "b": _raw_record_index_key(),
-            },
-            "unique_within": "branch",
-            "branch_stable": True,
-            "slice_stable": True,
-        }
-    else:
-        rollup = {
-            "sub_types": {
-                "a": _raw_counter_key(),
-                "b": _raw_counter_key(),
-            },
-            "branch_stable": False,
-            "slice_stable": False,
-        }
-    return _sidecar(
-        tables=[_ward_table()],
-        presentation_keys={"ward": rollup},
-        enum_domains={"ward": {"ward_type": ["a", "b"]}},
-    )
 
 
 def _incoherent_sidecar() -> Sidecar:
@@ -870,29 +809,6 @@ def test_resolve_base_table_keys_renamed_columns_resolve_to_output_names() -> No
         primary_key=("ward_key",),
         unique=(("ward_id",), ("code",)),
     )
-
-
-def test_resolve_base_table_keys_partitioned_rollup_claim_declares_presentation_id() -> (
-    None
-):
-    """A partitioned kind's rollup with a non-None unique_within declares
-    presentation_id."""
-    sidecar = _claimed_partitioned_sidecar(with_unique_within=True)
-    spec = _spec_for(sidecar)
-    keys = resolve_base_table_keys(sidecar, spec)
-    assert keys == TableKeys(
-        primary_key=("ward_key",),
-        unique=(("id",), ("presentation_id",)),
-    )
-
-
-def test_resolve_base_table_keys_rollup_without_unique_within_not_declared() -> None:
-    """A rollup with no unique_within (no derivable claim) declares identity
-    keys only."""
-    sidecar = _claimed_partitioned_sidecar(with_unique_within=False)
-    spec = _spec_for(sidecar)
-    keys = resolve_base_table_keys(sidecar, spec)
-    assert keys == TableKeys(primary_key=("ward_key",), unique=(("id",),))
 
 
 def test_resolve_base_table_keys_kind_absent_from_block_identity_only() -> None:

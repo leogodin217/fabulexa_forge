@@ -1,127 +1,70 @@
-"""Tests for conformance data checks C6–C12.
+"""Tests for the conformance data checks and the CSV-text codec.
 
-Driven by the session-scoped `base_fixtures` mapping from conftest.py.
-In-memory fixtures supplement where the pre-built set lacks a specific variant.
+C6, C7, C9, C10, C11, C13's genesis clause, C16 to C20 and the catalog-probe
+rule, judged on the spanning positive fixture and its negative variants (the
+session-scoped `base_fixtures` mapping). A clause no `SPANNING_VARIANTS` entry
+breaks is exercised by a local `SpanningVariant` of the same spanning fixture,
+built into `tmp_path` with the helpers `test_conformance_structural` judges
+its own variants by. `to_csv_text` is exercised directly.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+from functools import partial
+from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
-from _support.sidecar_builder import enum_options, identity_column, prop_column
-from _support.sidecar_builder import write_emit as _write_sidecar
+from _support.sidecar_builder import enum_options
 
-from fabulexa_forge.reader import open_emit, run_check, validate
 from fabulexa_forge.reader.conformance import to_csv_text
 
-from ._fixtures_build import (
-    _HISTORY_COLUMNS,
-    _MEMBERSHIP_COLUMNS,
-    _RECORDS_ACTOR_COLUMNS,
-    _create_table_ddl,
-    _populate_membership,
-    _populate_records_actor,
+from ._spanning_variants import (
+    _NURSE_TYPE,
+    _database_defect,
+    _drop_column_defect,
+    _set_column,
+    _set_path,
+    _set_table,
+    _shift_rows,
+    _sidecar_defect,
 )
+from .test_conformance_structural import (
+    _assert_variant,
+    _by_name,
+    _check,
+    _drop_member,
+    _failed_checks,
+    _local,
+    _write_variant,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from ._spanning_variants import SpanningVariant
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-_SIDECAR_TOP_LEVEL_KEYS = frozenset({"base_format_version", "branches", "tables"})
 
-
-def _write_emit(
-    dest: Path,
-    sidecar: dict[str, object],
-    db_setup: dict[str, list[dict[str, object]]] | None = None,
-    *,
-    schema_valid: bool = True,
-    records_shape_valid: bool = True,
-) -> Path:
-    """Write a minimal emit (base.json + run.duckdb) into dest.
-
-    The base.json write is delegated to `_support.sidecar_builder.write_emit` —
-    the sole sidecar authority; this helper decomposes `sidecar` into that
-    function's tables/branches/extra/base_format_version components and keeps
-    only the run.duckdb construction local.
-
-    Args:
-        dest: Directory to write into.
-        sidecar: The base.json dict.
-        db_setup: Mapping of {table_name: columns_list} for tables to create.
-        schema_valid: Forwarded to sidecar_builder.write_emit. False for the
-            deliberately schema-invalid negative fixtures.
-        records_shape_valid: Forwarded to sidecar_builder.write_emit. False
-            for negative fixtures whose declared defect is the records
-            shape itself.
-
-    Returns:
-        dest path.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    extra = {
-        key: value
-        for key, value in sidecar.items()
-        if key not in _SIDECAR_TOP_LEVEL_KEYS
-    }
-    _write_sidecar(
-        dest,
-        tables=sidecar["tables"],  # type: ignore[arg-type]
-        branches=sidecar.get("branches"),  # type: ignore[arg-type]
-        extra=extra or None,
-        base_format_version=sidecar.get("base_format_version"),  # type: ignore[arg-type]
-        schema_valid=schema_valid,
-        records_shape_valid=records_shape_valid,
-    )
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    if db_setup:
-        for tname, cols in db_setup.items():
-            conn.execute(_create_table_ddl(tname, cols))
-    conn.close()
-    return dest
-
-
-def _minimal_sidecar_with_tables(
-    tables: list[dict[str, object]],
-    branches: list[dict[str, object]] | None = None,
-    pinned_ids: dict[str, object] | None = None,
-) -> dict[str, object]:
-    """Build a sidecar dict with given tables and branches.
-
-    Args:
-        tables: The tables list for the sidecar.
-        branches: Branches list; defaults to a single trunk branch with slice_at=100.
-        pinned_ids: Optional pinned_ids block.
-
-    Returns:
-        A sidecar dict.
-    """
-    if branches is None:
-        branches = [{"fork_path": "trunk", "parent": None, "slice_at": 100}]
-    sidecar: dict[str, object] = {
-        "branches": branches,
-        "tables": tables,
-    }
-    if pinned_ids is not None:
-        sidecar["pinned_ids"] = pinned_ids
+def _untrack_every_column(sidecar: dict[str, object]) -> dict[str, object]:
+    """Declare every history-tracked column constant (no tracked column left)."""
+    tables = sidecar["tables"]
+    assert isinstance(tables, list)
+    for table in tables:
+        for column in table["columns"]:
+            if column.get("history_tracked") is True:
+                column.update({"history_tracked": False, "temporal_class": "constant"})
     return sidecar
 
 
-def _single_branch_sidecar(
-    tables: list[dict[str, object]],
-) -> dict[str, object]:
-    """Build a single-branch sidecar with no pinned_ids.
-
-    Args:
-        tables: The tables list for the sidecar.
-
-    Returns:
-        A sidecar dict with one trunk branch.
-    """
-    return _minimal_sidecar_with_tables(tables)
+def _assert_passes_clean(emit_dir: Path, check_id: str) -> None:
+    """`check_id` passes on the emit at `emit_dir` with no message and no skip."""
+    result = _check(emit_dir, check_id)
+    assert result.passed is True, result.messages
+    assert result.messages == ()
+    assert result.skips == ()
 
 
 # ---------------------------------------------------------------------------
@@ -174,2211 +117,924 @@ def test_to_csv_text_unknown_type_raises() -> None:
 # C6: history round-trip
 # ---------------------------------------------------------------------------
 
+_C6_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c6_any_kind_history_mismatch": (
+        "kind='engine__queue'",
+        "record_id='c01'",
+        "property='head'",
+        "'patient:a02' != encoded='patient:a03'",
+    ),
+    "c6_fixed_history_mismatch": (
+        "kind='ward'",
+        "record_id='b02'",
+        "property='capacity__queue'",
+        "'c01' != encoded='c02'",
+    ),
+}
 
-def test_c6_passes_on_spanning(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C6 passes on spanning: history.value matches encoded records cell."""
-    with open_emit(base_fixtures["spanning"]) as emit:
-        result = run_check(emit, "C6")
-    assert result.passed, f"C6 failed: {result.messages}"
-    assert result.check == "C6"
+_C6_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
+    "c6_null_cell_against_history": (
+        _local(
+            _database_defect(
+                "c6_null_cell_against_history",
+                (
+                    "UPDATE records__ward SET prop__capacity__units = NULL "
+                    "WHERE record_id = 'b02'",
+                ),
+            ),
+            "ward b02's BIGINT capacity__units cell is NULL; its history reads 1",
+            "C6",
+        ),
+        ("record_id='b02'", "property='capacity__units'", "records cell is NULL"),
+    ),
+    "c6_null_history_against_cell": (
+        _local(
+            _database_defect(
+                "c6_null_history_against_cell",
+                (
+                    "UPDATE history SET value = NULL WHERE kind = 'ward' "
+                    "AND record_id = 'b02' AND property = 'capacity__units'",
+                ),
+            ),
+            "ward b02's latest capacity__units history value is NULL; its cell 1",
+            "C6",
+        ),
+        ("record_id='b02'", "history.value is NULL != encoded='1'"),
+    ),
+}
 
-
-def test_c6_skips_non_round_trippable_prop(tmp_path: Path) -> None:
-    """C6 records a non-round-trippable prop column in skips and still passes."""
-    blob_col: dict[str, object] = {"name": "prop__data", "type": "BLOB"}
-    rec_cols = list(_RECORDS_ACTOR_COLUMNS) + [blob_col]
-
-    dest = tmp_path / "c6_blob"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", rec_cols))
-    # history row for 'name' (VARCHAR — round-trippable)
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a001", "name", 10, "Alice"],
-    )
-    # history row for 'data' (BLOB — non-round-trippable)
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a001", "data", 10, "sometext"],
-    )
-    # records__actor row (12 cols: fork_path, record_id, created_sim_time, active,
-    # deactivated_at(NULL), last_mutation_sim_time, record_index, prop__name,
-    # prop__status, prop__doctor_id, ref_index__doctor_id, prop__actor_type) +
-    # prop__data (BLOB)
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            "trunk",
-            "a001",
-            10,
-            True,
-            10,
-            0,
-            "Alice",
-            "active",
-            "d001",
-            0,
-            "patient",
-            b"\x00\x01",
-        ],
-    )
-    conn.close()
-
-    sc_rec_cols = list(_RECORDS_ACTOR_COLUMNS) + [blob_col]
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 2,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": sc_rec_cols,
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C6")
-
-    assert result.passed, f"C6 failed: {result.messages}"
-    assert any("BLOB" in s or "data" in s for s in result.skips), (
-        f"Expected a skip for BLOB column, got skips={result.skips}"
-    )
+_C6_POST_SLICE_ROW = _local(
+    _database_defect(
+        "c6_post_slice_row",
+        (
+            "INSERT INTO history VALUES "
+            "('trunk', 'ward', 'b02', 'capacity__queue', 150, 'c01')",
+        ),
+        partial(_shift_rows, table="history", delta=1),
+    ),
+    "a history row after slice_at disagrees with the records cell; the latest "
+    "pre-slice row agrees, so the emit conforms",
+)
 
 
-def test_c6_fails_on_round_trip_mismatch(tmp_path: Path) -> None:
-    """C6 fails when history.value does not match the encoded records cell."""
-    dest = tmp_path / "c6_mismatch"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    # history says name was 'Bob'
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a001", "name", 10, "Bob"],
-    )
-    # records__actor says name is 'Alice' — mismatch
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, "Alice", "active", "d001", 0, "patient"],
-    )
-    conn.close()
+class TestC6:
+    """C6: the latest pre-slice history value round-trips to the records cell."""
 
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 1,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C6 passes on spanning: the any-kind engine__queue.head reads
+        'patient:a03' against ref_kind__head || ':' || prop__head, and c02's
+        NULL head series against its NULL cell."""
+        _assert_passes_clean(base_fixtures["spanning"], "C6")
 
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C6")
+    @pytest.mark.parametrize("name", sorted(_C6_MESSAGE_PARTS))
+    def test_variant_fails_naming_series(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """A fixed or any-kind mismatch fails C6 naming kind, record and property."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C6", _C6_MESSAGE_PARTS[name]
+        )
 
-    assert not result.passed
-    assert any("mismatch" in m for m in result.messages)
+    @pytest.mark.parametrize("name", sorted(_C6_LOCAL_VARIANTS))
+    def test_null_against_non_null_fails_without_raising(
+        self, name: str, tmp_path: Path
+    ) -> None:
+        """NULL against a non-NULL value, either side, is a mismatch reported,
+        not a codec error raised."""
+        variant, parts = _C6_LOCAL_VARIANTS[name]
+        _assert_variant(_write_variant(tmp_path, variant), variant, "C6", parts)
 
-
-def test_c6_fails_not_raises_on_null_numeric_tracked_cell(tmp_path: Path) -> None:
-    """A NULL numeric tracked cell backed by a series is a C6 failure, not a crash.
-
-    A tracked BIGINT/DOUBLE prop whose records cell is NULL cannot be encoded by
-    to_csv_text (it has no NULL form for those types and would raise). C6 reports
-    the NULL directly as a round-trip failure instead. This is the state a
-    corrupter's missing-value defect produces on a numeric tracked property.
-    """
-    score_col: dict[str, object] = {
-        "name": "prop__score",
-        "type": "BIGINT",
-        "history_tracked": True,
-    }
-    rec_cols = list(_RECORDS_ACTOR_COLUMNS) + [score_col]
-
-    dest = tmp_path / "c6_null_numeric"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", rec_cols))
-    # history says score was 42
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a001", "score", 10, "42"],
-    )
-    # records__actor row with prop__score NULL (trailing literal) — the defect
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, NULL)",
-        ["trunk", "a001", 10, True, 10, 0, "Alice", "active", "d001", 0, "patient"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 1,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": rec_cols,
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C6")
-
-    assert not result.passed
-    assert any("NULL" in m and "score" in m for m in result.messages), (
-        f"Expected a NULL round-trip failure for prop__score, got {result.messages}"
-    )
-
-
-def test_c6_null_latest_against_null_cell_passes(tmp_path: Path) -> None:
-    """A NULL latest pre-slice history.value against a NULL records cell is
-    C6-conformant (decoded-value equality, contract § Cross-table round-trip):
-    a never-supplied tracked property reads NULL in both places."""
-    dest = tmp_path / "c6_null_null"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    # a001's sole 'name' history row (its genesis, hence latest pre-slice) is NULL
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a001", "name", 10, None],
-    )
-    # records__actor's prop__name cell is likewise NULL
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, "active", "d001", 0, "patient"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 1,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C6")
-
-    assert result.passed, f"C6 failed: {result.messages}"
-
-
-def test_c6_null_latest_against_non_null_cell_fails(tmp_path: Path) -> None:
-    """A NULL latest pre-slice history.value against a non-NULL records cell is
-    a round-trip mismatch — the decoded values differ."""
-    dest = tmp_path / "c6_null_vs_nonnull"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    # a001's sole 'name' history row (its genesis, hence latest pre-slice) is NULL
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a001", "name", 10, None],
-    )
-    # records__actor's prop__name cell is non-NULL — a mismatch
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, "Alice", "active", "d001", 0, "patient"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 1,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C6")
-
-    assert not result.passed
-    assert any(
-        "history.value is NULL" in m and "encoded=" in m for m in result.messages
-    )
-
-
-def test_c6_set_based_isolates_mismatch_across_series(tmp_path: Path) -> None:
-    """C6 over many series-of-the-same-(kind,property): only the bad row is flagged.
-
-    The set-based form resolves one (kind, property) class with a single
-    window+join over all its records. This guards that per-record verdicts stay
-    isolated: a002's mismatch must not implicate the conforming a001.
-    """
-    dest = tmp_path / "c6_multi"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    conn.executemany(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        [
-            ["trunk", "actor", "a001", "name", 10, "Alice"],
-            ["trunk", "actor", "a002", "name", 10, "Bob"],
-        ],
-    )
-    conn.executemany(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            ["trunk", "a001", 10, True, 10, 0, "Alice", "active", "d001", 0, "patient"],
-            ["trunk", "a002", 10, True, 10, 1, "Carol", "active", "d001", 0, "patient"],
-        ],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 2,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 2,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C6")
-
-    assert not result.passed
-    mismatches = [m for m in result.messages if "mismatch" in m]
-    assert len(mismatches) == 1, f"expected one mismatch, got {result.messages}"
-    assert "a002" in mismatches[0]
-    assert "a001" not in mismatches[0]
-
-
-def test_c6_latest_pre_slice_tiebreak_is_deterministic(tmp_path: Path) -> None:
-    """C6 resolves a sim_time tie deterministically (Determinism invariant).
-
-    Two history rows share the maximum pre-slice sim_time with different values.
-    The set-based "latest" selection breaks the tie by value DESC, so the records
-    cell holding the DESC-winning value passes — and re-running yields the identical
-    verdict. A non-deterministic tie-break would make this flap.
-    """
-    dest = tmp_path / "c6_tie"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    # Two name rows at the same sim_time=10; "Zzz" is the value-DESC winner.
-    conn.executemany(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        [
-            ["trunk", "actor", "a001", "name", 10, "Aaa"],
-            ["trunk", "actor", "a001", "name", 10, "Zzz"],
-        ],
-    )
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, "Zzz", "active", "d001", 0, "patient"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 2,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        first = run_check(emit, "C6")
-        second = run_check(emit, "C6")
-
-    assert first.passed, f"tie-break did not select the value-DESC winner: {first}"
-    assert first.messages == second.messages
-
-
-def test_c6_skips_when_records_table_absent_from_catalog(tmp_path: Path) -> None:
-    """C6 skips (passes) a series whose records__<kind> table is absent entirely.
-
-    history carries a (kind='ghost', property='name') series but no records__ghost
-    table exists in the catalog. C6 records a skip for the series and passes —
-    the missing table is C2/C9 territory, never a raise out of validate().
-    """
-    dest = tmp_path / "c6_absent_records"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "ghost", "g001", "name", 10, "Casper"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C6")
-
-    assert result.passed, f"C6 should pass (skip), got messages={result.messages}"
-    assert any(
-        "records__ghost" in s and "absent from catalog" in s for s in result.skips
-    ), f"Expected a skip for absent records__ghost, got skips={result.skips}"
+    def test_latest_is_bounded_by_slice_at(self, tmp_path: Path) -> None:
+        """A disagreeing history row after slice_at is not the latest pre-slice
+        value: C6, and the whole procedure, pass."""
+        emit_dir = _write_variant(tmp_path, _C6_POST_SLICE_ROW)
+        _assert_passes_clean(emit_dir, "C6")
+        assert _failed_checks(emit_dir) == frozenset()
 
 
 # ---------------------------------------------------------------------------
 # C7: NULL all-or-none
 # ---------------------------------------------------------------------------
 
+_C7_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c7_any_kind_triple_partial": (
+        "'records__engine__queue'",
+        "['prop__head', 'ref_kind__head', 'ref_index__head']",
+    ),
+    "c7_fixed_pair_partial": (
+        "'records__patient'",
+        "['prop__mother', 'ref_index__mother']",
+    ),
+    "c7_deactivated_at_while_active": (
+        "'records__ward'",
+        "deactivated_at NULL-iff-active",
+    ),
+}
 
-def test_c7_passes_on_spanning(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C7 passes on spanning."""
-    with open_emit(base_fixtures["spanning"]) as emit:
-        result = run_check(emit, "C7")
-    assert result.passed, f"C7 failed: {result.messages}"
-
-
-def test_c7_fails_on_c7_half_null_member(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C7 fails on c7_half_null_member (member__kind set but member__id NULL)."""
-    with open_emit(base_fixtures["c7_half_null_member"]) as emit:
-        result = run_check(emit, "C7")
-    assert not result.passed
-    assert any(
-        "member" in m.lower() or "null" in m.lower() or "partial" in m.lower()
-        for m in result.messages
-    )
-
-
-def test_c7_deactivated_at_null_iff_active(tmp_path: Path) -> None:
-    """C7: deactivated_at NULL iff active."""
-    dest = tmp_path / "c7_deactivated"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    # active=True but deactivated_at is NOT NULL — violation
-    # cols: fork_path, record_id, created_sim_time, active, deactivated_at,
-    #       last_mutation_sim_time, record_index, prop__name, prop__status,
-    #       prop__doctor_id, ref_index__doctor_id, prop__actor_type
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            "trunk",
-            "a001",
-            10,
-            True,
-            99,
-            10,
-            0,
-            "Alice",
-            "active",
-            "d001",
-            0,
-            "patient",
-        ],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C7")
-    assert not result.passed
-    assert any("deactivated_at" in m for m in result.messages)
+_C7_MEMBER_PAIR_PARTIAL = _local(
+    _database_defect(
+        "c7_member_pair_partial",
+        ("UPDATE membership__engine__queue__waiters SET member__waiter__kind = NULL",),
+    ),
+    "a waiters row's member reference pair has member__waiter__id alone non-NULL",
+    "C7",
+)
 
 
-def test_c7_membership_member_pair(tmp_path: Path) -> None:
-    """C7 exercises membership member__f__kind/id pair NULL all-or-none (valid)."""
-    dest = tmp_path / "c7_membership"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    conn.execute(
-        _create_table_ddl("membership__actor__appointments", _MEMBERSHIP_COLUMNS)
-    )
-    _populate_records_actor(conn)
-    _populate_membership(conn)
-    conn.close()
+class TestC7:
+    """C7: deactivated_at NULL iff active; reference groups NULL all-or-none."""
 
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-            {
-                "name": "membership__actor__appointments",
-                "category": "membership",
-                "record_kind": "actor",
-                "property": "appointments",
-                "columns": list(_MEMBERSHIP_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C7 passes on spanning (c02's NULL head triple, a01's NULL mother pair)."""
+        _assert_passes_clean(base_fixtures["spanning"], "C7")
 
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C7")
-    assert result.passed, f"C7 failed unexpectedly: {result.messages}"
+    @pytest.mark.parametrize("name", sorted(_C7_MESSAGE_PARTS))
+    def test_variant_fails_naming_group(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """The any-kind triple, the fixed pair and deactivated_at each fail C7
+        naming the table and group."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C7", _C7_MESSAGE_PARTS[name]
+        )
+
+    def test_member_pair_partial_fails(self, tmp_path: Path) -> None:
+        """A member reference pair half NULL fails C7 naming the pair."""
+        _assert_variant(
+            _write_variant(tmp_path, _C7_MEMBER_PAIR_PARTIAL),
+            _C7_MEMBER_PAIR_PARTIAL,
+            "C7",
+            (
+                "'membership__engine__queue__waiters'",
+                "['member__waiter__kind', 'member__waiter__id']",
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------
-# C8: fork_path set matches sidecar branches
+# C9: pin surface
 # ---------------------------------------------------------------------------
 
+_C9_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c9_two_rows_for_pinned_id": (
+        "type='patient' label='first' id='a01'",
+        "2 rows carry it",
+    ),
+    "c9_pinned_row_after_slice": (
+        "type='patient' label='first' id='a01'",
+        "created_sim_time 150 is not <= slice_at 100",
+    ),
+    "c9_pinned_type_without_table": ("'nurse'", "cannot resolve"),
+}
 
-def test_c8_passes_on_spanning(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C8 passes on spanning."""
-    with open_emit(base_fixtures["spanning"]) as emit:
-        result = run_check(emit, "C8")
-    assert result.passed, f"C8 failed: {result.messages}"
-
-
-def test_c8_passes_distinct_fork_paths(tmp_path: Path) -> None:
-    """C8 passes when distinct fork_path values match sidecar branches."""
-    dest = tmp_path / "c8_ok"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a001", "name", 10, "Alice"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C8")
-    assert result.passed, f"C8 failed: {result.messages}"
+_NO_PINNED_IDS = _local(
+    _sidecar_defect("c9_no_pinned_ids", partial(_drop_member, member="pinned_ids")),
+    "the sidecar carries no pinned_ids",
+)
 
 
-def test_c8_fails_extra_fork_path_in_data(tmp_path: Path) -> None:
-    """C8 fails when data has a fork_path not in sidecar branches."""
-    dest = tmp_path / "c8_extra"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a001", "name", 10, "Alice"],
-    )
-    # extra fork_path not in sidecar
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["branch_x", "actor", "a001", "name", 20, "Alice"],
-    )
-    conn.close()
+class TestC9:
+    """C9: each pinned id resolves to at most one row, created by slice_at."""
 
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 2,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
+    def test_passes_on_spanning_with_rowless_pin(
+        self, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Spanning's pinned a0f has no row; zero rows conforms."""
+        _assert_passes_clean(base_fixtures["spanning"], "C9")
 
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C8")
-    assert not result.passed
-    assert any("branch_x" in m for m in result.messages)
+    @pytest.mark.parametrize("name", sorted(_C9_MESSAGE_PARTS))
+    def test_variant_fails_naming_pin(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Two rows, a row after slice_at, and a pinned type with no records
+        table each fail C9 alone."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C9", _C9_MESSAGE_PARTS[name]
+        )
 
-
-# ---------------------------------------------------------------------------
-# C9: pinned ID resolution
-# ---------------------------------------------------------------------------
-
-
-def test_c9_passes_on_spanning(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C9 passes on spanning (pinned 'alice' -> a001 resolves)."""
-    with open_emit(base_fixtures["spanning"]) as emit:
-        result = run_check(emit, "C9")
-    assert result.passed, f"C9 failed: {result.messages}"
-
-
-def test_c9_passes_when_no_pinned_ids(tmp_path: Path) -> None:
-    """C9 passes trivially when there are no pinned_ids."""
-    dest = tmp_path / "c9_no_pins"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C9")
-    assert result.passed
-
-
-def test_c9_fails_absent_records_table(tmp_path: Path) -> None:
-    """C9 fails (not skips) when records__<kind> table is absent."""
-    dest = tmp_path / "c9_absent_table"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    # No records__actor table
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-        ]
-    )
-    sidecar["pinned_ids"] = {"actor": {"alice": "a001"}}
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C9")
-    assert not result.passed
-    assert any("actor" in m for m in result.messages)
-
-
-def test_c9_reflects_self_contained_via_run_check(tmp_path: Path) -> None:
-    """run_check(emit, 'C9') reflects the absent table failure self-contained."""
-    dest = tmp_path / "c9_self_contained"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-        ]
-    )
-    sidecar["pinned_ids"] = {"doctor": {"bob": "d001"}}
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C9")
-    assert not result.passed
-    assert result.check == "C9"
-
-
-def test_c9_fails_wrong_count(tmp_path: Path) -> None:
-    """C9 fails when a pinned id has 0 or 2 rows in its records table."""
-    dest = tmp_path / "c9_wrong_count"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    # Insert 0 rows for a001 — missing record
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 0,
-            },
-        ]
-    )
-    sidecar["pinned_ids"] = {"actor": {"alice": "a001"}}
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C9")
-    # empty table means no fork_paths to check — passes trivially
-    assert result.passed
-
-
-def test_c9_skips_when_records_table_missing_key_columns(tmp_path: Path) -> None:
-    """C9 skips (passes) when records__<kind> lacks record_id/fork_path columns.
-
-    The table exists in the catalog, so the absent-table failure branch does not
-    fire; the missing key columns are probed before querying, recorded as a skip,
-    and never raised out of validate() (the malformed shape is C5 territory).
-    """
-    # records__actor present but with neither record_id nor fork_path
-    broken_actor_cols: list[dict[str, object]] = [
-        {"name": "prop__name", "type": "VARCHAR"},
-    ]
-    dest = tmp_path / "c9_missing_key_cols"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", broken_actor_cols))
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": broken_actor_cols,
-                "rows": 0,
-            },
-        ]
-    )
-    sidecar["pinned_ids"] = {"actor": {"alice": "a001"}}
-    _write_emit(dest, sidecar, records_shape_valid=False)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C9")
-
-    assert result.passed, f"C9 should pass (skip), got messages={result.messages}"
-    assert any("pin resolution skipped" in s for s in result.skips), (
-        f"Expected a pin-resolution skip, got skips={result.skips}"
-    )
+    def test_passes_without_pinned_ids(self, tmp_path: Path) -> None:
+        """No pinned_ids: C9 passes with no skip."""
+        emit_dir = _write_variant(tmp_path, _NO_PINNED_IDS)
+        _assert_passes_clean(emit_dir, "C9")
+        assert _failed_checks(emit_dir) == frozenset()
 
 
 # ---------------------------------------------------------------------------
 # C10: membership integrity
 # ---------------------------------------------------------------------------
 
-
-def test_c10_passes_on_spanning(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C10 passes on spanning."""
-    with open_emit(base_fixtures["spanning"]) as emit:
-        result = run_check(emit, "C10")
-    assert result.passed, f"C10 failed: {result.messages}"
-
-
-def test_c10_left_sim_time_ge_joined(tmp_path: Path) -> None:
-    """C10: left_sim_time IS NULL OR >= joined_sim_time."""
-    dest = tmp_path / "c10_time"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    conn.execute(
-        _create_table_ddl("membership__actor__appointments", _MEMBERSHIP_COLUMNS)
-    )
-    # left_sim_time < joined_sim_time — violation (joined=50, left=10)
-    conn.execute(
-        "INSERT INTO membership__actor__appointments VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ["trunk", "a001", 50, 10, "morning", "doctor", "d001"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "membership__actor__appointments",
-                "category": "membership",
-                "record_kind": "actor",
-                "property": "appointments",
-                "columns": list(_MEMBERSHIP_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C10")
-    assert not result.passed
-    assert any("left_sim_time" in m for m in result.messages)
-
-
-def test_c10_member_reference_resolves(tmp_path: Path) -> None:
-    """C10: non-NULL member reference must resolve to a records row."""
-    dest = tmp_path / "c10_ref_ok"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    doctor_cols: list[dict[str, object]] = [
-        {"name": "fork_path", "type": "VARCHAR"},
-        {"name": "record_id", "type": "VARCHAR"},
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        {"name": "record_index", "type": "BIGINT"},
-    ]
-    conn.execute(_create_table_ddl("records__doctor", doctor_cols))
-    conn.execute(
-        "INSERT INTO records__doctor VALUES (?, ?, ?, ?, NULL, ?, ?)",
-        ["trunk", "d001", 5, True, 10, 0],
-    )
-    conn.execute(
-        _create_table_ddl("membership__actor__appointments", _MEMBERSHIP_COLUMNS)
-    )
-    _populate_membership(conn)
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__doctor",
-                "category": "records",
-                "record_kind": "doctor",
-                "columns": doctor_cols,
-                "rows": 1,
-            },
-            {
-                "name": "membership__actor__appointments",
-                "category": "membership",
-                "record_kind": "actor",
-                "property": "appointments",
-                "columns": list(_MEMBERSHIP_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C10")
-    assert result.passed, f"C10 failed: {result.messages}"
-
-
-def test_c10_fails_unresolved_member_reference(tmp_path: Path) -> None:
-    """C10 fails when records__<kind> table exists but has no matching row."""
-    dest = tmp_path / "c10_dangling"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    doctor_cols: list[dict[str, object]] = [
-        {"name": "fork_path", "type": "VARCHAR"},
-        {"name": "record_id", "type": "VARCHAR"},
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        {"name": "record_index", "type": "BIGINT"},
-    ]
-    conn.execute(_create_table_ddl("records__doctor", doctor_cols))
-    # records__doctor exists but has no d001 row — dangling reference
-    conn.execute(
-        _create_table_ddl("membership__actor__appointments", _MEMBERSHIP_COLUMNS)
-    )
-    _populate_membership(conn)  # references doctor/d001
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__doctor",
-                "category": "records",
-                "record_kind": "doctor",
-                "columns": doctor_cols,
-                "rows": 0,
-            },
-            {
-                "name": "membership__actor__appointments",
-                "category": "membership",
-                "record_kind": "actor",
-                "property": "appointments",
-                "columns": list(_MEMBERSHIP_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C10")
-    assert not result.passed
-    assert any("d001" in m or "doctor" in m for m in result.messages)
-
-
-def test_c10_set_based_isolates_dangling_reference(tmp_path: Path) -> None:
-    """C10 over many references-of-the-same-kind: only the unresolved one is flagged.
-
-    The set-based form resolves all references to a given kind with a single
-    anti-join. This guards that the resolving reference (d001) is not implicated
-    when a sibling reference (d999) dangles.
-    """
-    dest = tmp_path / "c10_multi"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    doctor_cols: list[dict[str, object]] = [
-        {"name": "fork_path", "type": "VARCHAR"},
-        {"name": "record_id", "type": "VARCHAR"},
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        {"name": "record_index", "type": "BIGINT"},
-    ]
-    conn.execute(_create_table_ddl("records__doctor", doctor_cols))
-    conn.execute(
-        "INSERT INTO records__doctor VALUES (?, ?, ?, ?, NULL, ?, ?)",
-        ["trunk", "d001", 5, True, 10, 0],
-    )
-    conn.execute(
-        _create_table_ddl("membership__actor__appointments", _MEMBERSHIP_COLUMNS)
-    )
-    # Two appointment rows: one references doctor d001 (resolves), one d999 (dangles).
-    conn.executemany(
-        "INSERT INTO membership__actor__appointments VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [
-            ["trunk", "a001", 10, None, "morning", "doctor", "d001"],
-            ["trunk", "a001", 20, None, "evening", "doctor", "d999"],
-        ],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__doctor",
-                "category": "records",
-                "record_kind": "doctor",
-                "columns": doctor_cols,
-                "rows": 1,
-            },
-            {
-                "name": "membership__actor__appointments",
-                "category": "membership",
-                "record_kind": "actor",
-                "property": "appointments",
-                "columns": list(_MEMBERSHIP_COLUMNS),
-                "rows": 2,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C10")
-
-    assert not result.passed
-    dangling = [m for m in result.messages if "resolves to no row" in m]
-    assert len(dangling) == 1, f"expected one dangling ref, got {result.messages}"
-    assert "d999" in dangling[0]
-    assert "d001" not in dangling[0]
-
-
-def test_c10_skips_kind_column_without_matching_id_column(tmp_path: Path) -> None:
-    """C10 skips (passes) a member__X__kind column with no matching member__X__id.
-
-    The half-pair is probed before any reference query, recorded as a skip, and
-    never raised out of validate() (the malformed pair shape is C2 territory).
-    """
-    # Membership table with member__doctor__kind but no member__doctor__id
-    half_pair_cols: list[dict[str, object]] = [
-        {"name": "fork_path", "type": "VARCHAR"},
-        {"name": "record_id", "type": "VARCHAR"},
-        {"name": "joined_sim_time", "type": "BIGINT"},
-        {"name": "left_sim_time", "type": "BIGINT"},
-        {"name": "member__doctor__kind", "type": "VARCHAR"},
-    ]
-    dest = tmp_path / "c10_half_pair_col"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("membership__actor__appointments", half_pair_cols))
-    conn.execute(
-        "INSERT INTO membership__actor__appointments VALUES (?, ?, ?, NULL, ?)",
-        ["trunk", "a001", 10, "doctor"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "membership__actor__appointments",
-                "category": "membership",
-                "record_kind": "actor",
-                "property": "appointments",
-                "columns": half_pair_cols,
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C10")
-
-    assert result.passed, f"C10 should pass (skip), got messages={result.messages}"
-    assert any(
-        "member__doctor__id" in s and "member reference check skipped" in s
-        for s in result.skips
-    ), f"Expected a half-pair skip naming member__doctor__id, got skips={result.skips}"
-
-
-# ---------------------------------------------------------------------------
-# C11: column SCD class consistency (converse clause)
-# ---------------------------------------------------------------------------
-
-
-def test_c11_converse_fails_on_zero_history_rows(tmp_path: Path) -> None:
-    """C11's converse: prop__name is flagged history_tracked True and
-    records__actor has a row, but history carries zero rows for (actor, name)."""
-    dest = tmp_path / "c11_converse_zero_rows"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    _populate_records_actor(conn)
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C11")
-
-    assert not result.passed
-    assert any("converse" in m for m in result.messages)
-
-
-def test_c11_converse_gate_excludes_non_round_trippable_column(
-    tmp_path: Path,
-) -> None:
-    """C11's converse gate: a flagged BLOB column with zero history rows does
-    not fail C11 -- collection-struct properties never appear in history."""
-    blob_col: dict[str, object] = {
-        "name": "prop__data",
-        "type": "BLOB",
-        "history_tracked": True,
-        "temporal_class": "tracked",
-    }
-    rec_cols = list(_RECORDS_ACTOR_COLUMNS) + [blob_col]
-
-    dest = tmp_path / "c11_converse_blob_gate"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", rec_cols))
-    # prop__name's own genesis row -- keeps that column conformant so only the
-    # BLOB gate is under test.
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a001", "name", 10, "Alice"],
-    )
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            "trunk",
-            "a001",
-            10,
-            True,
-            10,
-            0,
-            "Alice",
-            "active",
-            "d001",
-            0,
-            "patient",
-            b"\x00\x01",
-        ],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 1,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": rec_cols,
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C11")
-
-    assert result.passed, f"C11 should pass (BLOB gated out): {result.messages}"
-
-
-def test_c11_skips_when_no_flagged_column(tmp_path: Path) -> None:
-    """C11 skips entirely when no records-category prop__ column carries
-    history_tracked anywhere in the sidecar (existing behavior retained)."""
-    bare_cols: list[dict[str, object]] = [
-        {"name": "fork_path", "type": "VARCHAR"},
-        {"name": "record_id", "type": "VARCHAR"},
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        {"name": "record_index", "type": "BIGINT"},
-        {"name": "prop__name", "type": "VARCHAR"},
-    ]
-    dest = tmp_path / "c11_no_flagged_column"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", bare_cols))
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, "Alice"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": bare_cols,
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C11")
-
-    assert result.passed
-    assert any("predates" in s or "skipped" in s for s in result.skips)
-
-
-# ---------------------------------------------------------------------------
-# Boundary fixtures: history_duplicate_tick and refs_dangling
-# ---------------------------------------------------------------------------
-
-
-def test_boundary_history_duplicate_tick_passes(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """history_duplicate_tick: validate passes (I3 violation is outside C1–C12)."""
-    with open_emit(base_fixtures["history_duplicate_tick"]) as emit:
-        report = validate(emit)
-    assert report.ok, (
-        f"Expected ok=True, failures: {[r for r in report.results if not r.passed]}"
-    )
-
-
-def test_boundary_refs_dangling_passes(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """refs_dangling: validate passes (records-prop ref outside C10/C11 scope)."""
-    with open_emit(base_fixtures["refs_dangling"]) as emit:
-        report = validate(emit)
-    check_map = {r.check: r for r in report.results}
-    # C11 skips on refs_dangling (no history_tracked flags in sidecar)
-    assert check_map["C11"].passed, str(check_map["C11"])
-    assert report.ok, (
-        f"Expected ok=True, failures: {[r for r in report.results if not r.passed]}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# C12: record-role registry consistency
-# ---------------------------------------------------------------------------
-
-
-def test_c12_passes_on_spanning(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C12 passes on spanning (record_roles covers all emitted kinds and sub-types)."""
-    with open_emit(base_fixtures["spanning"]) as emit:
-        result = run_check(emit, "C12")
-    assert result.passed, f"C12 failed: {result.messages}"
-    assert result.check == "C12"
-
-
-def test_c12_fails_on_c12_missing_kind(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C12 fails when record_roles omits an emitted records kind."""
-    with open_emit(base_fixtures["c12_missing_kind"]) as emit:
-        result = run_check(emit, "C12")
-    assert not result.passed
-    assert any("doctor" in m or "missing" in m.lower() for m in result.messages)
-
-
-def test_c12_fails_on_c12_missing_subtype(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C12 fails when record_roles['actor'] omits a sub-type present in data."""
-    with open_emit(base_fixtures["c12_missing_subtype"]) as emit:
-        result = run_check(emit, "C12")
-    assert not result.passed
-    assert any(
-        "patient" in m or "sub-type" in m.lower() or "subtype" in m.lower()
-        for m in result.messages
-    )
-
-
-def test_c12_fails_on_c12_subtype_domain_mismatch(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C12 fails when record_roles['actor'] omits a declared, unobserved sub-type.
-
-    The observed-coverage loop cannot reach 'orderly' — no row carries it — so
-    only the declared-equality clause against enum_domains can catch it.
-    """
-    with open_emit(base_fixtures["c12_subtype_domain_mismatch"]) as emit:
-        result = run_check(emit, "C12")
-    assert not result.passed
-    assert any("orderly" in m and "actor_type" in m for m in result.messages), (
-        f"expected a declared-equality failure naming 'orderly': {result.messages}"
-    )
-
-
-def test_c12_passes_declared_equality_on_history_series(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """C12 passes where enum_domains declares actor_type equal to record_roles.
-
-    history_series is the fixture that declares the actor_type domain, so it is
-    the positive input for the declared-equality clause (spanning omits the
-    entry, which skips the clause).
-    """
-    with open_emit(base_fixtures["history_series"]) as emit:
-        result = run_check(emit, "C12")
-    assert result.passed, f"C12 failed: {result.messages}"
-
-
-def test_c12_skips_when_record_roles_absent(tmp_path: Path) -> None:
-    """C12 passes by vacuity (skip) when record_roles is absent from the sidecar."""
-    dest = tmp_path / "c12_no_roles"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    _populate_records_actor(conn)
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    # No record_roles key in sidecar
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C12")
-    assert result.passed
-    assert any("record_roles" in s and "absent" in s.lower() for s in result.skips)
-
-
-def test_c12_skips_actor_subtype_check_when_prop_actor_type_column_absent(
-    tmp_path: Path,
-) -> None:
-    """C12 skips (does not fail) when records__actor lacks prop__actor_type column.
-
-    actor is declared as an object-valued (subtyped) kind in record_roles, and
-    records__actor exists in the catalog, but the discriminator column is absent.
-    _check_c12_actor_subtypes appends a skip and returns without recording a failure.
-    """
-    actor_cols_no_discriminator: list[dict[str, object]] = [
-        c for c in _RECORDS_ACTOR_COLUMNS if c["name"] != "prop__actor_type"
-    ]
-    dest = tmp_path / "c12_no_discriminator_col"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", actor_cols_no_discriminator))
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, "Alice", "active", "d001", 0],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": actor_cols_no_discriminator,
-                "rows": 1,
-            },
-        ]
-    )
-    sidecar["record_roles"] = {"actor": {"patient": "dimension", "staff": "fact"}}
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C12")
-
-    assert result.passed, f"C12 should pass (skip), got messages={result.messages}"
-    assert any("prop__actor_type" in s and "absent" in s for s in result.skips), (
-        f"Expected skip for absent discriminator column, got skips={result.skips}"
-    )
-
-
-def test_c12_passes_when_actor_is_bare_string_kind(tmp_path: Path) -> None:
-    """C12 passes when actor is declared as a bare-string (non-subtyped) kind.
-
-    When record_roles['actor'] is a plain role string (not an object),
-    is_subtyped('actor') returns False and _check_c12_actor_subtypes returns
-    immediately without enumerating sub-types — no failure, no skip recorded.
-    """
-    dest = tmp_path / "c12_actor_bare_string"
-    dest.mkdir(parents=True, exist_ok=True)
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, "Alice", "active", "d001", 0, "patient"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    sidecar["record_roles"] = {"actor": "dimension"}
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C12")
-
-    assert result.passed, f"C12 should pass, got messages={result.messages}"
-    # bare-string path adds no skip — the sub-type check is simply not entered
-    assert not any("actor" in s and "sub-type" in s for s in result.skips), (
-        f"Expected no actor sub-type skip for bare-string kind, got skips={result.skips}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# C13: temporal-class consistency (semantic / genesis clause)
-# ---------------------------------------------------------------------------
-
-
-def test_c13_semantic_record_id_matters_not_vicarious(tmp_path: Path) -> None:
-    """C13's genesis clause matches on record_id: a rowless record does not pass
-    because a sibling of the same kind shares its created_sim_time."""
-    dest = tmp_path / "c13_record_id_matters"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    # Only a001 gets its genesis row; a002 shares created_sim_time=10 but has none.
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)",
-        ["trunk", "actor", "a001", "name", 10, "Alice"],
-    )
-    conn.executemany(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            ["trunk", "a001", 10, True, 10, 0, "Alice", "active", "d001", 0, "patient"],
-            ["trunk", "a002", 10, True, 10, 1, "Bob", "active", "d001", 0, "patient"],
-        ],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 1,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 2,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C13")
-
-    assert not result.passed
-    assert any("a002" in m for m in result.messages)
-    assert not any("a001" in m for m in result.messages)
-
-
-def test_c13_semantic_null_valued_genesis_row_passes(tmp_path: Path) -> None:
-    """A NULL-valued genesis row satisfies C13's semantic clause -- the clause
-    only requires the row to exist, not that its value be non-NULL."""
-    dest = tmp_path / "c13_null_genesis"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", _RECORDS_ACTOR_COLUMNS))
-    conn.execute(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, NULL)",
-        ["trunk", "actor", "a001", "name", 10],
-    )
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, "active", "d001", 0, "patient"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 1,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": list(_RECORDS_ACTOR_COLUMNS),
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C13")
-
-    assert result.passed, (
-        f"C13 should pass on a NULL-valued genesis row: {result.messages}"
-    )
-
-
-def test_c13_skips_when_no_flagged_column(tmp_path: Path) -> None:
-    """C13 skips entirely when no records-category prop__ column carries
-    history_tracked anywhere in the sidecar."""
-    bare_cols: list[dict[str, object]] = [
-        {"name": "fork_path", "type": "VARCHAR"},
-        {"name": "record_id", "type": "VARCHAR"},
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        {"name": "record_index", "type": "BIGINT"},
-        {"name": "prop__name", "type": "VARCHAR"},
-    ]
-    dest = tmp_path / "c13_no_flagged_column"
-    dest.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(_create_table_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(_create_table_ddl("records__actor", bare_cols))
-    conn.execute(
-        "INSERT INTO records__actor VALUES (?, ?, ?, ?, NULL, ?, ?, ?)",
-        ["trunk", "a001", 10, True, 10, 0, "Alice"],
-    )
-    conn.close()
-
-    sidecar = _single_branch_sidecar(
-        [
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": list(_HISTORY_COLUMNS),
-                "rows": 0,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": bare_cols,
-                "rows": 1,
-            },
-        ]
-    )
-    _write_emit(dest, sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C13")
-
-    assert result.passed
-    assert any("predates" in s or "skipped" in s for s in result.skips)
-
-
-# ---------------------------------------------------------------------------
-# C11/C13 negative fixtures: each fails exactly its named check(s)
-# ---------------------------------------------------------------------------
-
-
-def test_c13_broken_pairing_fails_c13_alone(base_fixtures: dict[str, Path]) -> None:
-    """c13_broken_pairing fails C13's structural clause alone."""
-    with open_emit(base_fixtures["c13_broken_pairing"]) as emit:
-        report = validate(emit)
-    failing = {r.check for r in report.results if not r.passed}
-    assert failing == {"C13"}
-
-
-def test_c13_out_of_enum_class_fails_c1_and_c13(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """c13_out_of_enum_class fails C13's enum clause and necessarily C1."""
-    with open_emit(base_fixtures["c13_out_of_enum_class"]) as emit:
-        report = validate(emit)
-    failing = {r.check for r in report.results if not r.passed}
-    assert failing == {"C1", "C13"}
-
-
-def test_c13_missing_genesis_fails_c13_alone(base_fixtures: dict[str, Path]) -> None:
-    """c13_missing_genesis fails C13's semantic clause alone -- C11's converse
-    still sees rows for the pair."""
-    with open_emit(base_fixtures["c13_missing_genesis"]) as emit:
-        report = validate(emit)
-    failing = {r.check for r in report.results if not r.passed}
-    assert failing == {"C13"}
-
-
-def test_c11_emptied_series_fails_c11_and_c13(base_fixtures: dict[str, Path]) -> None:
-    """c11_emptied_series fails C11's converse and C13's genesis clause together --
-    zero rows implies no genesis row."""
-    with open_emit(base_fixtures["c11_emptied_series"]) as emit:
-        report = validate(emit)
-    failing = {r.check for r in report.results if not r.passed}
-    assert failing == {"C11", "C13"}
-
-
-# ---------------------------------------------------------------------------
-# validate() report shape
-# ---------------------------------------------------------------------------
-
-
-def test_validate_no_duplicates(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """validate returns no duplicate check ids."""
-    with open_emit(base_fixtures["spanning"]) as emit:
-        report = validate(emit)
-    ids = [r.check for r in report.results]
-    assert len(ids) == len(set(ids))
-
-
-def test_validate_ok_true_on_spanning(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """report.ok is True on spanning."""
-    with open_emit(base_fixtures["spanning"]) as emit:
-        report = validate(emit)
-    assert report.ok, (
-        f"Expected ok=True, failures: {[r for r in report.results if not r.passed]}"
-    )
-
-
-def test_validate_ok_false_when_check_fails(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """report.ok is False when any check fails (c12_missing_kind)."""
-    with open_emit(base_fixtures["c12_missing_kind"]) as emit:
-        report = validate(emit)
-    assert not report.ok
-
-
-# ---------------------------------------------------------------------------
-# C14: sub-type column partition consistency
-# ---------------------------------------------------------------------------
-
-#: Actor records columns for the C14 fixtures. The discriminator prop__actor_type
-#: itself carries the temporal pair (proving the carve-out subtracts it), and
-#: prop__manager is a reference-typed value column paired with ref_index__manager.
-#: presentation_id sits at its contract-pinned slot (2a, immediately after
-#: record_id) -- it has no history_tracked/temporal_class pair and enters V by
-#: column presence alone (contract § C14, presentation_id admission).
-_C14_ACTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "VARCHAR"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__actor_type", "VARCHAR", history_tracked=False, temporal_class="constant"
+_C10_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
+    "c10_left_before_joined": (
+        _local(
+            _database_defect(
+                "c10_left_before_joined",
+                (
+                    "UPDATE membership__ward__capacity__holders "
+                    "SET left_sim_time = 10 WHERE join_index = 1",
+                ),
+            ),
+            "a holders interval leaves (10) before it joins (15)",
+            "C10",
+        ),
+        ("'membership__ward__capacity__holders'", "left_sim_time < joined_sim_time"),
     ),
-    prop_column(
-        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+    "c10_dangling_member": (
+        _local(
+            _database_defect(
+                "c10_dangling_member",
+                (
+                    "UPDATE membership__engine__queue__waiters "
+                    "SET member__waiter__id = 'a99'",
+                ),
+            ),
+            "a waiter names patient a99, which has no records__patient row",
+            "C10",
+        ),
+        (
+            "'membership__engine__queue__waiters'",
+            "kind='patient', id='a99'",
+            "resolves to no row in 'records__patient'",
+        ),
     ),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-    prop_column(
-        "prop__manager",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-        references="actor",
-    ),
-    identity_column("ref_index__manager", "BIGINT"),
-]
-
-#: The declared discriminator domain for the C14 actor fixtures.
-_C14_ENUM_DOMAINS: dict[str, dict[str, list[dict[str, object]]]] = {
-    "actor": {"actor_type": enum_options("driver", "staff")}
-}
-
-#: A C14-consistent partition: union == {presentation_id, prop__name,
-#: prop__status, prop__manager, ref_index__manager} == value columns minus the
-#: discriminator, plus presentation_id (column-presence admission), plus the
-#: reference sibling; driver mints presentation_id and carries the reference
-#: pair, staff carries neither.
-_C14_VALID_PARTITION: dict[str, dict[str, list[str]]] = {
-    "actor": {
-        "driver": [
-            "presentation_id",
-            "prop__name",
-            "prop__manager",
-            "ref_index__manager",
-        ],
-        "staff": ["prop__status"],
-    }
 }
 
 
-def _write_c14_emit(
-    dest: Path,
-    *,
-    sub_type_columns: dict[str, dict[str, list[str]]] | None,
-    enum_domains: dict[str, dict[str, list[dict[str, object]]]] | None = None,
-) -> Path:
-    """Write a records__actor emit for C14 (no data rows; C14 reads only sidecar).
+class TestC10:
+    """C10: intervals do not end before they start; member references resolve."""
 
-    Args:
-        dest: Directory to write into.
-        sub_type_columns: The partition block; omitted from the sidecar when None.
-        enum_domains: The discriminator registry; defaults to the actor domain,
-            omitted from the sidecar when explicitly None.
-    """
-    tables: list[dict[str, object]] = [
-        {
-            "name": "history",
-            "category": "fixed",
-            "columns": list(_HISTORY_COLUMNS),
-            "rows": 0,
-        },
-        {
-            "name": "records__actor",
-            "category": "records",
-            "record_kind": "actor",
-            "columns": list(_C14_ACTOR_COLUMNS),
-            "rows": 0,
-        },
-    ]
-    sidecar = _single_branch_sidecar(tables)
-    if enum_domains is not None:
-        sidecar["enum_domains"] = enum_domains
-    if sub_type_columns is not None:
-        sidecar["sub_type_columns"] = sub_type_columns
-    return _write_emit(dest, sidecar)
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C10 passes on spanning (holders joining at one instant)."""
+        _assert_passes_clean(base_fixtures["spanning"], "C10")
+
+    @pytest.mark.parametrize("name", sorted(_C10_LOCAL_VARIANTS))
+    def test_local_variant_fails_naming_site(self, name: str, tmp_path: Path) -> None:
+        """A backwards interval or a dangling member reference fails C10 alone."""
+        variant, parts = _C10_LOCAL_VARIANTS[name]
+        _assert_variant(_write_variant(tmp_path, variant), variant, "C10", parts)
 
 
-def test_c14_valid_partition_passes(tmp_path: Path) -> None:
-    """A C14-consistent partition passes; the discriminator carries the temporal
-    pair yet is correctly excluded from the required column set (carve-out)."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_ok",
-        sub_type_columns=_C14_VALID_PARTITION,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert result.passed, result.messages
-    assert result.messages == ()
+# ---------------------------------------------------------------------------
+# C11 and C13's genesis clause: SCD class and temporal-class consistency
+# ---------------------------------------------------------------------------
+
+_NO_TRACKED_COLUMN = _local(
+    _database_defect(
+        "c11_no_tracked_column",
+        ("DELETE FROM history",),
+        _untrack_every_column,
+        partial(_set_table, table="history", members={"rows": 0}),
+    ),
+    "no column is history-tracked and history is empty; nothing to check",
+)
+
+_VICARIOUS_GENESIS = _local(
+    _database_defect(
+        "c13_vicarious_genesis",
+        (
+            "DELETE FROM history WHERE kind = 'ward' AND record_id = 'b02' "
+            "AND property = 'capacity__units'",
+        ),
+        partial(_shift_rows, table="history", delta=-1),
+    ),
+    "ward b02 has no capacity__units genesis row; b01, created at the same "
+    "instant, has one",
+    "C13",
+)
 
 
-def test_c14_skips_when_sub_type_columns_absent(tmp_path: Path) -> None:
-    """C14 passes by vacuity (skip) when sub_type_columns is absent."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_skip",
-        sub_type_columns=None,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert result.passed
-    assert any("sub_type_columns" in s and "absent" in s.lower() for s in result.skips)
+_C13_CATALOG_SKIPS: dict[str, tuple[SpanningVariant, str]] = {
+    "c13_history_column_absent": (
+        _local(
+            _drop_column_defect("c13_history_column_absent", "history", "sim_time"),
+            "history lacks sim_time in the sidecar and the catalog (C4 requires "
+            "it, so C4 fails)",
+            "C4",
+        ),
+        "history table missing columns ['sim_time']",
+    ),
+    "c13_records_column_absent": (
+        _local(
+            _drop_column_defect(
+                "c13_records_column_absent", "records__ward", "created_sim_time"
+            ),
+            "records__ward lacks created_sim_time in the sidecar and the catalog "
+            "(C5 requires it, so C5 fails)",
+            "C5",
+        ),
+        "table 'records__ward' missing record_id/created_sim_time",
+    ),
+}
 
 
-def test_c14_enum_domains_absent_is_failure_not_skip(tmp_path: Path) -> None:
-    """sub_type_columns present with enum_domains absent is a C14 failure, not a skip."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_no_enum",
-        sub_type_columns=_C14_VALID_PARTITION,
-        enum_domains=None,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert result.skips == ()
-    assert any("enum_domains" in m for m in result.messages)
+class TestC11:
+    """C11: history maps to tracked prop__ columns, and back."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C11 passes on spanning."""
+        _assert_passes_clean(base_fixtures["spanning"], "C11")
+
+    def test_history_kind_without_records_table_fails(
+        self, base_fixtures: dict[str, Path]
+    ) -> None:
+        """A history kind with no records table fails C11 naming it."""
+        name = "c11_history_kind_without_records_table"
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C11",
+            ("kind='nurse'", "maps to no records table"),
+        )
+
+    def test_emptied_tracked_series_fails_c11_and_c13(
+        self, base_fixtures: dict[str, Path]
+    ) -> None:
+        """A tracked column with rows but no history fails C11's converse, and
+        C13's genesis clause with it."""
+        name = "c11_tracked_series_emptied"
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C11",
+            ("prop__capacity__units on records__ward", "converse violated"),
+        )
+
+    def test_no_tracked_column_passes_without_skip(self, tmp_path: Path) -> None:
+        """With no tracked column C11 still runs: passed, no skip."""
+        emit_dir = _write_variant(tmp_path, _NO_TRACKED_COLUMN)
+        _assert_passes_clean(emit_dir, "C11")
+        assert _failed_checks(emit_dir) == frozenset()
 
 
-def test_c14_subtype_keys_mismatch_fails(tmp_path: Path) -> None:
-    """A partition sub-type outside the declared discriminator domain fails C14."""
-    partition = {
-        "actor": {
-            "driver": ["prop__name", "prop__manager", "ref_index__manager"],
-            "staff": ["prop__status"],
-            "ghost": [],
-        }
-    }
-    dest = _write_c14_emit(
-        tmp_path / "c14_keys",
-        sub_type_columns=partition,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert any("sub-type" in m.lower() and "domain" in m for m in result.messages)
+class TestC13Genesis:
+    """C13's genesis clause: every record of every tracked column has a
+    history row at its own created_sim_time."""
 
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C13 passes on spanning, NULL-valued genesis rows (a01's state__care,
+        c02's head) included."""
+        _assert_passes_clean(base_fixtures["spanning"], "C13")
 
-def test_c14_uncovered_value_column_fails(tmp_path: Path) -> None:
-    """A value column attributed to no sub-type fails the union-equality clause."""
-    partition = {
-        "actor": {
-            "driver": ["prop__name", "prop__manager", "ref_index__manager"],
-            "staff": [],  # prop__status now covered by nobody
-        }
-    }
-    dest = _write_c14_emit(
-        tmp_path / "c14_uncovered",
-        sub_type_columns=partition,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert any("prop__status" in m and "no sub-type" in m for m in result.messages)
+    def test_missing_genesis_row_fails(self, base_fixtures: dict[str, Path]) -> None:
+        """A record lacking its genesis row fails C13 naming record and property."""
+        name = "c13_missing_genesis_row"
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C13",
+            ("record_id='a02'", "property='state__care'", "no genesis history row"),
+        )
 
+    def test_record_id_matters_not_vicarious(self, tmp_path: Path) -> None:
+        """A sibling's genesis row at the same instant does not satisfy a
+        record that lacks its own."""
+        _assert_variant(
+            _write_variant(tmp_path, _VICARIOUS_GENESIS),
+            _VICARIOUS_GENESIS,
+            "C13",
+            ("records__ward.record_id='b02'", "property='capacity__units'"),
+        )
 
-def test_c14_extra_column_fails(tmp_path: Path) -> None:
-    """A listed column that is not a partitionable value column fails C14."""
-    partition = {
-        "actor": {
-            "driver": [
-                "prop__name",
-                "prop__manager",
-                "ref_index__manager",
-                "prop__ghost",
-            ],
-            "staff": ["prop__status"],
-        }
-    }
-    dest = _write_c14_emit(
-        tmp_path / "c14_extra",
-        sub_type_columns=partition,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert any("prop__ghost" in m for m in result.messages)
+    def test_no_tracked_column_passes_without_skip(self, tmp_path: Path) -> None:
+        """With no tracked column C13 still runs: passed, no skip."""
+        _assert_passes_clean(_write_variant(tmp_path, _NO_TRACKED_COLUMN), "C13")
 
-
-def test_c14_reference_pair_split_fails(tmp_path: Path) -> None:
-    """Listing a reference column without its ref_index sibling fails pair integrity."""
-    partition = {
-        "actor": {
-            # driver keeps prop__manager but drops ref_index__manager
-            "driver": ["prop__name", "prop__manager"],
-            "staff": ["prop__status", "ref_index__manager"],
-        }
-    }
-    dest = _write_c14_emit(
-        tmp_path / "c14_pair",
-        sub_type_columns=partition,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert any("reference pair" in m for m in result.messages)
-
-
-def test_c14_kind_without_discriminator_is_not_partitioned(tmp_path: Path) -> None:
-    """A sub_type_columns kind whose enum_domains has no '<kind>_type' is rejected —
-    it is not a partitioned records kind."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_notpart",
-        sub_type_columns=_C14_VALID_PARTITION,
-        enum_domains={
-            "actor": {"status": enum_options("a", "b")}
-        },  # no actor_type discriminator
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert not result.passed
-    assert any("not" in m and "partitioned" in m for m in result.messages)
-
-
-def test_c14_presentation_id_attributed_passes(tmp_path: Path) -> None:
-    """presentation_id, present on records__actor and attributed to a sub-type's
-    list, is admitted into V by column presence (contract's C14 update) and the
-    union-equality clause passes."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_presentation_id_ok",
-        sub_type_columns=_C14_VALID_PARTITION,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-    assert result.passed, result.messages
-
-
-def test_c14_presentation_id_listed_without_column_fails(tmp_path: Path) -> None:
-    """presentation_id listed in a sub_type_columns list but absent from the
-    records table's own columns still fails — as an unexpected (non-
-    partitionable) column, same as any other phantom entry."""
-    columns_without_presentation_id = [
-        col for col in _C14_ACTOR_COLUMNS if col["name"] != "presentation_id"
-    ]
-    tables: list[dict[str, object]] = [
-        {
-            "name": "history",
-            "category": "fixed",
-            "columns": list(_HISTORY_COLUMNS),
-            "rows": 0,
-        },
-        {
-            "name": "records__actor",
-            "category": "records",
-            "record_kind": "actor",
-            "columns": columns_without_presentation_id,
-            "rows": 0,
-        },
-    ]
-    sidecar = _single_branch_sidecar(tables)
-    sidecar["enum_domains"] = _C14_ENUM_DOMAINS
-    sidecar["sub_type_columns"] = _C14_VALID_PARTITION
-    dest = _write_emit(tmp_path / "c14_presentation_id_no_column", sidecar)
-
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C14")
-
-    assert not result.passed
-    assert any("presentation_id" in m for m in result.messages)
-
-
-def test_c14_included_in_full_validate_report(tmp_path: Path) -> None:
-    """validate() runs C14 as part of the full report on a conforming emit."""
-    dest = _write_c14_emit(
-        tmp_path / "c14_report",
-        sub_type_columns=_C14_VALID_PARTITION,
-        enum_domains=_C14_ENUM_DOMAINS,
-    )
-    with open_emit(dest) as emit:
-        report = validate(emit)
-    c14 = [r for r in report.results if r.check == "C14"]
-    assert len(c14) == 1
-    assert c14[0].passed
+    @pytest.mark.parametrize("name", sorted(_C13_CATALOG_SKIPS))
+    def test_catalog_lacks_column_is_skipped(self, name: str, tmp_path: Path) -> None:
+        """A history or records table the catalog carries without a column the
+        genesis clause reads: C13 passes with a skip naming the table and
+        column; validate fails exactly the variant's set."""
+        variant, skip = _C13_CATALOG_SKIPS[name]
+        emit_dir = _write_variant(tmp_path, variant)
+        result = _check(emit_dir, "C13")
+        assert result.passed is True, result.messages
+        assert any(skip in s for s in result.skips), result.skips
+        assert _failed_checks(emit_dir) == variant.fails
 
 
 # ---------------------------------------------------------------------------
 # C16: domain closure
 # ---------------------------------------------------------------------------
 
+_SERVES_PATH = ("enum_domains", "engine__queue", "serves")
 
-def _write_c16_emit(
-    dest: Path,
-    *,
-    enum_domains: dict[str, dict[str, list[dict[str, object]]]] | None,
-) -> Path:
-    """Write a records__actor emit (no data rows) for C16's skip paths.
+_C16_LOCAL_PASSES: dict[str, tuple[SpanningVariant, str | None]] = {
+    "c16_unobserved_option": (
+        _local(
+            _sidecar_defect(
+                "c16_unobserved_option",
+                partial(
+                    _set_path, path=_SERVES_PATH, value=enum_options("ward", "patient")
+                ),
+            ),
+            "serves declares an option no live row carries",
+        ),
+        None,
+    ),
+    "c16_no_enum_domains": (
+        _local(
+            _sidecar_defect(
+                "c16_no_enum_domains", partial(_drop_member, member="enum_domains")
+            ),
+            "the sidecar carries no enum_domains (C12 requires each lifecycle's "
+            "state__<L> domain, so C12 fails, by the contract)",
+            "C12",
+        ),
+        "enum_domains absent",
+    ),
+    "c16_kind_without_records_table": (
+        _local(
+            _sidecar_defect(
+                "c16_kind_without_records_table",
+                partial(
+                    _set_path,
+                    path=("enum_domains", "nurse"),
+                    value={"grade": enum_options("senior")},
+                ),
+            ),
+            "enum_domains names nurse, which has no records table",
+        ),
+        "'records__nurse' absent",
+    ),
+    "c16_property_without_column": (
+        _local(
+            _sidecar_defect(
+                "c16_property_without_column",
+                partial(
+                    _set_path,
+                    path=("enum_domains", "engine__queue", "colour"),
+                    value=enum_options("red"),
+                ),
+            ),
+            "enum_domains names engine__queue.colour, which has no column",
+        ),
+        "'prop__colour' absent",
+    ),
+}
 
-    Args:
-        dest: Directory to write into.
-        enum_domains: The registry; omitted from the sidecar when None.
-    """
-    tables: list[dict[str, object]] = [
-        {
-            "name": "history",
-            "category": "fixed",
-            "columns": list(_HISTORY_COLUMNS),
-            "rows": 0,
-        },
-        {
-            "name": "records__actor",
-            "category": "records",
-            "record_kind": "actor",
-            "columns": list(_C14_ACTOR_COLUMNS),
-            "rows": 0,
-        },
-    ]
-    sidecar = _single_branch_sidecar(tables)
-    if enum_domains is not None:
-        sidecar["enum_domains"] = enum_domains
-    return _write_emit(
-        dest,
-        sidecar,
-        {"history": _HISTORY_COLUMNS, "records__actor": _C14_ACTOR_COLUMNS},
-    )
-
-
-@pytest.mark.parametrize("fixture_name", ["spanning", "history_series"])
-def test_c16_passes_on_fixtures_with_live_enum_domained_columns(
-    base_fixtures: dict[str, Path], fixture_name: str
-) -> None:
-    """C16 passes where enum-domained columns carry only declared values."""
-    with open_emit(base_fixtures[fixture_name]) as emit:
-        result = run_check(emit, "C16")
-    assert result.passed, f"C16 failed: {result.messages}"
-    assert result.check == "C16"
-    assert result.skips == ()
-
-
-def test_c16_out_of_domain_fails_c16_alone(
-    base_fixtures: dict[str, Path],
-) -> None:
-    """One live out-of-domain value fails C16, names kind/property/value, and no other check."""
-    with open_emit(base_fixtures["c16_out_of_domain"]) as emit:
-        report = validate(emit)
-    failing = {r.check for r in report.results if not r.passed}
-    assert failing == {"C16"}
-    c16 = next(r for r in report.results if r.check == "C16")
-    assert len(c16.messages) == 1
-    message = c16.messages[0]
-    assert "actor" in message
-    assert "status" in message
-    assert "'archived'" in message
-
-
-def test_c16_declared_option_without_live_row_is_conformant(tmp_path: Path) -> None:
-    """A declared option with no live row passes; only live values outside it fail.
-
-    The table carries live rows for two of three declared options, so the pass
-    comes from inspecting real values, not from an empty table.
-    """
-    dest = _write_c16_emit(
-        tmp_path / "c16_unobserved_option",
-        enum_domains={
-            "actor": {"actor_type": enum_options("driver", "staff", "contractor")}
-        },
-    )
-    conn = duckdb.connect(str(dest / "run.duckdb"))
-    conn.execute(
-        "INSERT INTO records__actor (record_id, prop__actor_type) "
-        "VALUES ('a1', 'driver'), ('a2', 'staff')"
-    )
-    conn.close()
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C16")
-    assert result.passed, result.messages
-    assert result.skips == ()
+_C16_OUT_OF_DOMAIN = _local(
+    _database_defect(
+        "c16_out_of_domain",
+        (
+            "UPDATE records__engine__queue SET prop__serves = 'patient' "
+            "WHERE record_id = 'c02'",
+        ),
+    ),
+    "queue c02 serves 'patient', outside serves' declared options",
+    "C16",
+)
 
 
-def test_c16_skips_when_enum_domains_absent(tmp_path: Path) -> None:
-    """C16 passes by vacuity (skip) when enum_domains is absent."""
-    dest = _write_c16_emit(tmp_path / "c16_no_registry", enum_domains=None)
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C16")
-    assert result.passed
-    assert any("enum_domains" in s and "absent" in s.lower() for s in result.skips)
+class TestC16:
+    """C16: every live enum-domained value is a declared option."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C16 passes on spanning's live serves and lifecycle columns, no skip."""
+        _assert_passes_clean(base_fixtures["spanning"], "C16")
+
+    def test_out_of_domain_fails_naming_value(self, tmp_path: Path) -> None:
+        """A live value outside the declared options fails C16 alone, naming
+        kind, property and value."""
+        _assert_variant(
+            _write_variant(tmp_path, _C16_OUT_OF_DOMAIN),
+            _C16_OUT_OF_DOMAIN,
+            "C16",
+            ("records__engine__queue prop__serves", "['patient']"),
+        )
+
+    @pytest.mark.parametrize("name", sorted(_C16_LOCAL_PASSES))
+    def test_local_variant_passes(self, name: str, tmp_path: Path) -> None:
+        """An unobserved option conforms; an absent registry, a registry kind
+        with no table and a registry property with no column are recorded C16
+        skips. validate fails exactly the variant's set (an absent registry
+        fails C12's state-domain clause)."""
+        variant, skip = _C16_LOCAL_PASSES[name]
+        emit_dir = _write_variant(tmp_path, variant)
+        result = _check(emit_dir, "C16")
+        assert result.passed is True
+        if skip is None:
+            assert result.skips == ()
+        else:
+            assert any(skip in s for s in result.skips), result.skips
+        assert _failed_checks(emit_dir) == variant.fails
 
 
-def test_c16_skips_registry_kind_without_records_table(tmp_path: Path) -> None:
-    """A registry kind with no records table in the emit is skipped, not failed."""
-    dest = _write_c16_emit(
-        tmp_path / "c16_kind_absent",
-        enum_domains={"doctor": {"specialty": enum_options("surgery")}},
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C16")
-    assert result.passed
-    assert any("records__doctor" in s and "absent" in s for s in result.skips)
+# ---------------------------------------------------------------------------
+# C17: reference resolution
+# ---------------------------------------------------------------------------
+
+_C17_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c17_fixed_reference_unresolved": (
+        "table 'records__patient' column 'prop__ward' record_id 'a02'",
+        "resolves to 0 rows of 'records__ward'",
+    ),
+    "c17_ref_index_mismatch": (
+        "table 'records__patient' column 'prop__ward' record_id 'a02'",
+        "ref_index__ward is 1",
+        "record_index is 0",
+    ),
+    "c17_any_kind_kind_outside_set": (
+        "table 'records__engine__queue' column 'prop__head' record_id 'c01'",
+        "'engine__decision' is not in references_kinds",
+    ),
+    "c17_ids_of_kind_in_unresolved": (
+        "table 'membership__engine__queue__waiters' column 'elem__eligible'",
+        "id 'b09' is no record_id of 'records__ward'",
+    ),
+    "c17_member_kind_outside_set": (
+        "table 'membership__engine__queue__waiters' column 'member__waiter__kind'",
+        "member kind 'ward' is not in references_kinds",
+    ),
+}
+
+_C17_INACTIVE_TARGET = _local(
+    _database_defect(
+        "c17_inactive_target",
+        (
+            "UPDATE records__ward SET active = false, deactivated_at = 40, "
+            "last_mutation_sim_time = 40 WHERE record_id = 'b02'",
+        ),
+    ),
+    "ward b02, which queue c02 references, is deactivated consistently; a "
+    "reference resolves whatever the target's active",
+)
 
 
-def test_c16_skips_registry_property_without_column(tmp_path: Path) -> None:
-    """A registry property the records table does not carry is skipped, not failed."""
-    dest = _write_c16_emit(
-        tmp_path / "c16_column_absent",
-        enum_domains={"actor": {"shoe_size": enum_options("small", "large")}},
-    )
-    with open_emit(dest) as emit:
-        result = run_check(emit, "C16")
-    assert result.passed
-    assert any("prop__shoe_size" in s and "absent" in s for s in result.skips)
+_C17_ELIGIBLE_KIND_WITHOUT_TABLE = _local(
+    _database_defect(
+        "c17_eligible_kind_without_records_table",
+        ("UPDATE records__engine__queue SET prop__serves = 'nurse'",),
+        partial(
+            _set_column,
+            table="membership__engine__queue__waiters",
+            column="elem__eligible",
+            members={"references_kinds": ["nurse", "ward"]},
+        ),
+        partial(_set_path, path=_SERVES_PATH, value=enum_options("nurse", "ward")),
+    ),
+    "the waiters' elem__eligible kind, the queue's serves, is nurse, which its "
+    "references_kinds lists but no records table carries (C3 requires every "
+    "references_kinds entry to be a kind, so C3 fails)",
+    "C3",
+    "C17",
+)
+
+
+class TestC17:
+    """C17: every reference resolves to exactly one row of its target."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C17 passes on spanning: fixed, any-kind, ids_of_kind_in and member
+        references all resolve."""
+        _assert_passes_clean(base_fixtures["spanning"], "C17")
+
+    @pytest.mark.parametrize("name", sorted(_C17_MESSAGE_PARTS))
+    def test_variant_fails_naming_site(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each resolution defect fails C17 naming table, column, record and
+        reason."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C17", _C17_MESSAGE_PARTS[name]
+        )
+
+    def test_inactive_target_resolves(self, tmp_path: Path) -> None:
+        """A reference to a deactivated row resolves: C17, and the whole
+        procedure, pass."""
+        emit_dir = _write_variant(tmp_path, _C17_INACTIVE_TARGET)
+        _assert_passes_clean(emit_dir, "C17")
+        assert _failed_checks(emit_dir) == frozenset()
+
+    def test_ids_of_kind_in_kind_without_records_table_fails(
+        self, tmp_path: Path
+    ) -> None:
+        """An ids_of_kind_in kind with no records table fails C17 naming the
+        membership table, column and kind."""
+        _assert_variant(
+            _write_variant(tmp_path, _C17_ELIGIBLE_KIND_WITHOUT_TABLE),
+            _C17_ELIGIBLE_KIND_WITHOUT_TABLE,
+            "C17",
+            (
+                "table 'membership__engine__queue__waiters' column 'elem__eligible'",
+                "kind 'nurse', which has no records table",
+            ),
+        )
+
+
+# ---------------------------------------------------------------------------
+# C18: lifecycle state
+# ---------------------------------------------------------------------------
+
+_C18_LIFECYCLE_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c18_run_negative": (
+        "table 'records__patient' record_id 'a01'",
+        "prop__run__care -1 is not >= 0",
+    ),
+    "c18_state_set_with_run_zero": (
+        "table 'records__patient' record_id 'a01'",
+        "prop__state__care 'waiting' is not NULL exactly when run is 0",
+    ),
+    "c18_entered_set_with_run_zero": (
+        "table 'records__patient' record_id 'a01'",
+        "prop__entered__care 0 is not NULL exactly when run is 0",
+    ),
+    "c18_state_not_a_state": (
+        "table 'records__patient' record_id 'a02'",
+        "prop__state__care 'triage' is not a state of 'care'",
+    ),
+    "c18_history_state_not_a_state": (
+        "record_id='a03'",
+        "sim_time=22",
+        "'triage' is not a state of 'care'",
+    ),
+    "c18_role_lifecycle_not_run": (
+        "table 'membership__patient__roles__bound' record_id 'a03'",
+        "lifecycle not run by owner",
+    ),
+    "c18_role_run_out_of_bounds": (
+        "table 'membership__patient__roles__output' record_id 'a02'",
+        "run 2 outside 1..1",
+    ),
+}
+
+_C18_DECISION_REASONS: dict[str, str] = {
+    "c18_decision_subject_not_a_type": "subject is not a type",
+    "c18_decision_subject_row_absent": "subject row absent",
+    "c18_decision_lifecycle_not_run": "lifecycle not run by subject",
+    "c18_decision_run_out_of_bounds": "run 3 outside 1..2",
+}
+
+
+def _list_undeclared_lifecycle(sidecar: dict[str, object]) -> dict[str, object]:
+    """Append triage, which the lifecycle registry does not declare, to
+    patient's lifecycles."""
+    types = sidecar["types"]
+    assert isinstance(types, dict)
+    types["patient"]["lifecycles"].append("triage")
+    return sidecar
+
+
+_C18_LOCAL_SKIPS: dict[str, tuple[SpanningVariant, str]] = {
+    "c18_decision_subject_without_records_table": (
+        _local(
+            _database_defect(
+                "c18_decision_subject_without_records_table",
+                ("UPDATE records__engine__decision SET ref_kind__subject = 'nurse'",),
+                partial(_set_path, path=("types", "nurse"), value=_NURSE_TYPE),
+            ),
+            "decision d01's subject kind is the declared type nurse, which has no "
+            "records table (C3 and C12 require records__nurse; nurse is outside "
+            "prop__subject's references_kinds, so C17 fails)",
+            "C3",
+            "C12",
+            "C17",
+        ),
+        "kind 'nurse' has no records table",
+    ),
+    "c18_lifecycle_undeclared": (
+        _local(
+            _sidecar_defect("c18_lifecycle_undeclared", _list_undeclared_lifecycle),
+            "patient lists lifecycle triage, which the registry does not declare "
+            "(C12 requires each listed lifecycle, so C12 fails)",
+            "C12",
+        ),
+        "type 'patient' lists lifecycle 'triage', which the registry does not declare",
+    ),
+}
+
+
+class TestC18:
+    """C18: lifecycle run/state/entered, history states, role bindings and
+    engine decision rows are consistent with the lifecycle registry."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C18 passes on spanning (a01's run 0 with NULL state and entered)."""
+        _assert_passes_clean(base_fixtures["spanning"], "C18")
+
+    @pytest.mark.parametrize("name", sorted(_C18_LIFECYCLE_MESSAGE_PARTS))
+    def test_lifecycle_clause_fails(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each per-type lifecycle clause fails C18 naming table and record."""
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C18",
+            _C18_LIFECYCLE_MESSAGE_PARTS[name],
+        )
+
+    @pytest.mark.parametrize("name", sorted(_C18_DECISION_REASONS))
+    def test_decision_row_fails_with_reason(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each of the four decision-row rows fails C18 with its reason."""
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C18",
+            (
+                "table 'records__engine__decision' record_id 'd01'",
+                _C18_DECISION_REASONS[name],
+            ),
+        )
+
+    def test_decision_column_missing_fails(
+        self, base_fixtures: dict[str, Path]
+    ) -> None:
+        """An engine table lacking prop__run fails C18 naming table and column."""
+        name = "c18_decision_column_missing"
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C18",
+            ("table 'records__engine__decision'", "lacks column 'prop__run'"),
+        )
+
+    def test_no_engine_tables_passes_without_skip(self, emit_dir: Path) -> None:
+        """The minimal emit (no engine tables) passes C18 with no skip."""
+        _assert_passes_clean(emit_dir, "C18")
+
+    @pytest.mark.parametrize("name", sorted(_C18_LOCAL_SKIPS))
+    def test_unresolvable_input_is_skipped(self, name: str, tmp_path: Path) -> None:
+        """A decision subject whose type has no records table, or a listed
+        lifecycle the registry lacks: C18 passes with a skip naming it;
+        validate fails exactly the variant's set."""
+        variant, skip = _C18_LOCAL_SKIPS[name]
+        emit_dir = _write_variant(tmp_path, variant)
+        result = _check(emit_dir, "C18")
+        assert result.passed is True, result.messages
+        assert any(skip in s for s in result.skips), result.skips
+        assert _failed_checks(emit_dir) == variant.fails
+
+
+# ---------------------------------------------------------------------------
+# C19: origin and links
+# ---------------------------------------------------------------------------
+
+_C19_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c19_unknown_origin": (
+        "table 'records__patient' column 'origin' record_id 'a02'",
+        "'generated:triage' is not a key of type 'patient''s origins",
+    ),
+    "c19_link_null_on_declaring_entry": (
+        "table 'records__patient' record_id 'a04'",
+        "prop__mother None",
+    ),
+    "c19_link_set_elsewhere": (
+        "table 'records__patient' record_id 'a03'",
+        "prop__mother 'a02'",
+    ),
+    "c19_origin_number_null_off_listed": (
+        "table 'records__patient' record_id 'a02'",
+        "origin_number None is not NULL exactly on a listed row",
+    ),
+    "c19_origin_number_set_on_listed": (
+        "table 'records__patient' record_id 'a01'",
+        "origin_number 0 is not NULL exactly on a listed row",
+    ),
+    "c19_duplicate_origin_number": (
+        "table 'records__patient'",
+        "2 rows of origin 'generated:intake' share",
+    ),
+    "c19_engine_row_origin_not_engine": (
+        "table 'records__engine__decision' column 'origin' record_id 'd01'",
+        "origin is 'listed', not 'engine'",
+    ),
+}
+
+
+class TestC19:
+    """C19: origin keys, link columns and origin_number agree with origins."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C19 passes on spanning (listed, generated, arrival, made_by and
+        engine rows)."""
+        _assert_passes_clean(base_fixtures["spanning"], "C19")
+
+    @pytest.mark.parametrize("name", sorted(_C19_MESSAGE_PARTS))
+    def test_variant_fails_naming_row(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each origin defect fails C19 naming table and row."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C19", _C19_MESSAGE_PARTS[name]
+        )
+
+
+# ---------------------------------------------------------------------------
+# C20: join order
+# ---------------------------------------------------------------------------
+
+_C20_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c20_join_index_gap": (
+        "table 'membership__ward__capacity__holders' record_id 'b01'",
+        "join_index 2 at position 1",
+    ),
+    "c20_join_index_repeat": (
+        "table 'membership__ward__capacity__holders' record_id 'b01'",
+        "join_index 0 at position 1",
+    ),
+    "c20_joined_time_decreases": (
+        "table 'membership__ward__capacity__holders' record_id 'b01'",
+        "joined_sim_time 10 at join_index 1",
+        "decreases from 15",
+    ),
+}
+
+
+class TestC20:
+    """C20: join_index is dense from 0 and joined_sim_time never decreases."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C20 passes on spanning (holders joining at one instant)."""
+        _assert_passes_clean(base_fixtures["spanning"], "C20")
+
+    @pytest.mark.parametrize("name", sorted(_C20_MESSAGE_PARTS))
+    def test_variant_fails_naming_owner(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """A gap, a repeat or a decreasing join time fails C20 naming table
+        and owning record."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C20", _C20_MESSAGE_PARTS[name]
+        )
+
+
+# ---------------------------------------------------------------------------
+# The catalog-probe rule
+# ---------------------------------------------------------------------------
+
+_CATALOG_ABSENT: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
+    "records__patient": (
+        _local(
+            _database_defect(
+                "probe_patient_absent", ('DROP TABLE "records__patient"',)
+            ),
+            "the sidecar names records__patient; the catalog lacks it (C9's "
+            "pinned patient type then cannot resolve, which fails C9)",
+            "C2",
+            "C9",
+        ),
+        ("C6", "C7", "C10", "C11", "C13", "C17", "C18", "C19"),
+    ),
+    "records__engine__queue": (
+        _local(
+            _database_defect(
+                "probe_queue_absent", ('DROP TABLE "records__engine__queue"',)
+            ),
+            "the sidecar names records__engine__queue; the catalog lacks it",
+            "C2",
+        ),
+        ("C6", "C7", "C11", "C13", "C16", "C17", "C19"),
+    ),
+    "membership__ward__capacity__holders": (
+        _local(
+            _database_defect(
+                "probe_holders_absent",
+                ('DROP TABLE "membership__ward__capacity__holders"',),
+            ),
+            "the sidecar names membership__ward__capacity__holders; the catalog "
+            "lacks it",
+            "C2",
+        ),
+        ("C10", "C17", "C20"),
+    ),
+    "records__ward": (
+        _local(
+            _database_defect("probe_ward_absent", ('DROP TABLE "records__ward"',)),
+            "the sidecar names records__ward; the catalog lacks it (C9's pinned "
+            "ward type then cannot resolve, which fails C9)",
+            "C2",
+            "C9",
+        ),
+        ("C6", "C7", "C11", "C13", "C17", "C19"),
+    ),
+}
+
+
+class TestCatalogProbe:
+    """A sidecar-named table the catalog lacks fails C2; each data check that
+    would read it records a skip instead of raising; C9 fails on a pinned type."""
+
+    @pytest.mark.parametrize("table", sorted(_CATALOG_ABSENT))
+    def test_absent_table_is_skipped_by_data_checks(
+        self, table: str, tmp_path: Path
+    ) -> None:
+        """validate fails exactly the variant's set; every data check reading
+        the table passes with a skip naming it."""
+        variant, skipping = _CATALOG_ABSENT[table]
+        emit_dir = _write_variant(tmp_path, variant)
+        assert _failed_checks(emit_dir) == variant.fails
+        for check_id in skipping:
+            result = _check(emit_dir, check_id)
+            assert result.passed is True, (check_id, result.messages)
+            assert any(f"'{table}'" in s for s in result.skips), (
+                check_id,
+                result.skips,
+            )
+
+    def test_pinned_type_absent_fails_c9(self, tmp_path: Path) -> None:
+        """C9 fails, not skips, when a pinned type's records table is absent."""
+        variant, _ = _CATALOG_ABSENT["records__patient"]
+        _assert_variant(
+            _write_variant(tmp_path, variant), variant, "C9", ("'patient'", "absent")
+        )

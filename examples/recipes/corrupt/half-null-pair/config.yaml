@@ -1,8 +1,26 @@
+# Recipe: half-null-pair
+# ============================================================
+# Teaches: A half-present member pair: Alice's bed stay (b001, join_index 0)
+#   keeps its member kind, `patient`, but loses the member id. A member pair
+#   is all present or all missing.
+#
+# validate: C7 (a column group is all missing or all present) fails.
+#
+# defects.json: missing_value x1 on b001's holder (join_index 0)
+#   `member__subject__id`, impact C7.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   The unedited proposal hides it: init comments out every membership
+#   junction. Uncomment the `bed.capacity__holders` junction, name it
+#   `bed_holders` and export again: bed_holders.csv bed_id 0 has
+#   `subject_kind` `patient` and `subject_id` empty.
+
 seed: 1
 operations:
   - kind: null_cells
-    name: null_appointment_doctor_id
+    name: null_bed_holder_id
     target:
-      table: membership__actor__appointments
-      columns: [member__doctor__id]
+      table: membership__bed__capacity__holders
+      columns: [member__subject__id]
     amount: { rate: 1.0 }

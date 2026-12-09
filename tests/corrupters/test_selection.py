@@ -3,11 +3,16 @@ order, target.where evaluation, and draw_sample."""
 
 from __future__ import annotations
 
+import json
 import random
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import pyarrow as pa
 import pytest
+from _support.emit_rows import member_columns
+from _support.sidecar_builder import EngineKindDecl, OriginDecl, TypeDecl
+from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.config.models import (
     Amount,
@@ -26,7 +31,7 @@ from fabulexa_forge.corrupters.selection import (
     resolve_population,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.state import WorkingTable
+from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 from fabulexa_forge.corrupters.validate import (
     _is_drift_eligible,
     insert_eligible_columns,
@@ -35,11 +40,17 @@ from fabulexa_forge.corrupters.validate import (
     is_nullable_column,
 )
 from fabulexa_forge.errors import CorruptValidationError
+from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
-from ._helpers import column_spec, sidecar, table_spec, working_table
+from ._helpers import column_spec, declared_sidecar, table_spec, working_table
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _FORK_PATH = "trunk"
+_STATE = CorruptState(tables={})
+"""A working set whose connection runs the selection statements under test."""
 
 
 def _patient_spec() -> TableSpec:
@@ -83,7 +94,7 @@ def test_canonical_order_orders_every_column_ascending_nulls_first() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p1", "age": 10},
         ],
     )
-    population = resolve_population(wt, _FORK_PATH, None)
+    population = resolve_population(_STATE, wt, _FORK_PATH, None)
     assert population.column("age").to_pylist() == [None, 10, 40]
 
 
@@ -101,8 +112,8 @@ def test_canonical_order_independent_of_arrow_input_order() -> None:
     ]
     wt_a = working_table(spec, rows)
     wt_b = working_table(spec, list(reversed(rows)))
-    pop_a = resolve_population(wt_a, _FORK_PATH, None)
-    pop_b = resolve_population(wt_b, _FORK_PATH, None)
+    pop_a = resolve_population(_STATE, wt_a, _FORK_PATH, None)
+    pop_b = resolve_population(_STATE, wt_b, _FORK_PATH, None)
     assert (
         pop_a.column("record_id").to_pylist() == pop_b.column("record_id").to_pylist()
     )
@@ -118,7 +129,7 @@ def test_canonical_order_byte_identical_rows_tie_as_multiset() -> None:
         "name": "dup",
     }
     wt = working_table(spec, [row, row, row])
-    population = resolve_population(wt, _FORK_PATH, None)
+    population = resolve_population(_STATE, wt, _FORK_PATH, None)
     assert population.num_rows == 3
     assert set(population.column("record_id").to_pylist()) == {"p1"}
 
@@ -164,35 +175,37 @@ def _mixed_type_wt() -> WorkingTable:
 
 def test_where_matches_bigint_column_with_string_literal() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(wt, _FORK_PATH, {"age": "40"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"age": "40"})
     assert population.column("record_id").to_pylist() == ["p1"]
 
 
 def test_where_matches_boolean_column() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(wt, _FORK_PATH, {"active": "false"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"active": "false"})
     assert population.column("record_id").to_pylist() == ["p2"]
 
 
 def test_where_matches_varchar_column_needing_quoting() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(wt, _FORK_PATH, {"name": "a"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"name": "a"})
     assert population.column("record_id").to_pylist() == ["p1"]
 
 
 def test_where_conjunction_of_two_keys() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(wt, _FORK_PATH, {"age": "40", "active": "true"})
+    population = resolve_population(
+        _STATE, wt, _FORK_PATH, {"age": "40", "active": "true"}
+    )
     assert population.column("record_id").to_pylist() == ["p1"]
     population_none = resolve_population(
-        wt, _FORK_PATH, {"age": "40", "active": "false"}
+        _STATE, wt, _FORK_PATH, {"age": "40", "active": "false"}
     )
     assert population_none.num_rows == 0
 
 
 def test_where_zero_matches_yields_empty_population() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(wt, _FORK_PATH, {"age": "999"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"age": "999"})
     assert population.num_rows == 0
 
 
@@ -219,8 +232,8 @@ def test_where_composes_with_prior_mutations() -> None:
     )
     mutated_wt = WorkingTable(spec=wt.spec, data=mutated_data)
 
-    matches_old = resolve_population(mutated_wt, _FORK_PATH, {"age": "40"})
-    matches_new = resolve_population(mutated_wt, _FORK_PATH, {"age": "99"})
+    matches_old = resolve_population(_STATE, mutated_wt, _FORK_PATH, {"age": "40"})
+    matches_new = resolve_population(_STATE, mutated_wt, _FORK_PATH, {"age": "99"})
     assert matches_old.num_rows == 0
     assert matches_new.num_rows == 1
 
@@ -285,101 +298,186 @@ def test_draw_sample_indices_within_population(population_size: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _selector_sidecar() -> Sidecar:
-    tables: tuple[TableSpec, ...] = (
-        table_spec("history", "fixed", (column_spec("fork_path", "VARCHAR"),)),
-        table_spec(
-            "records__actor",
-            "records",
-            (column_spec("fork_path", "VARCHAR"), column_spec("record_id", "VARCHAR")),
-            record_kind="actor",
+_ACTOR = TypeDecl(
+    name="actor",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={
+        "capacity__holders": (
+            *member_columns("holder", ("doctor",)),
+            {"name": "elem__slot", "type": "VARCHAR"},
         ),
-        table_spec(
-            "records__doctor",
-            "records",
-            (column_spec("fork_path", "VARCHAR"), column_spec("record_id", "VARCHAR")),
-            record_kind="doctor",
-        ),
-        table_spec(
-            "membership__actor__appointments",
-            "membership",
-            (column_spec("fork_path", "VARCHAR"), column_spec("record_id", "VARCHAR")),
-            record_kind="actor",
-        ),
+    },
+)
+
+_DOCTOR = TypeDecl(
+    name="doctor",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+)
+
+_QUEUE = EngineKindDecl(
+    name="engine__queue",
+    role="dimension",
+    description="The actor's capacity queue",
+    columns=(),
+)
+"""The kind `records__actor.prop__capacity__queue` references."""
+
+_ACTOR_HOLDERS = "membership__actor__capacity__holders"
+_RECORDS_TABLES = ["records__actor", "records__doctor", "records__engine__queue"]
+
+
+def _selector_sidecar(dest: Path) -> Sidecar:
+    """`history`, the three records tables and the actor's engine-written
+    `capacity__holders` membership table."""
+    return declared_sidecar(
+        dest,
+        types=(_ACTOR, _DOCTOR),
+        lifecycles=(),
+        engine_kinds=(_QUEUE,),
+        extra=None,
+        slice_at=0,
     )
-    return sidecar(tables)
 
 
-def test_resolve_target_tables_table_selector_returns_one_element_list() -> None:
-    result = resolve_target_tables(Target(table="records__actor"), _selector_sidecar())
+def test_resolve_target_tables_table_selector_returns_one_element_list(
+    tmp_path: Path,
+) -> None:
+    result = resolve_target_tables(
+        Target(table="records__actor"), _selector_sidecar(tmp_path)
+    )
     assert result == ["records__actor"]
 
 
-def test_resolve_target_tables_unknown_table_raises_shipped_message() -> None:
+def test_resolve_target_tables_unknown_table_raises_shipped_message(
+    tmp_path: Path,
+) -> None:
     with pytest.raises(
         CorruptValidationError, match=r"table 'records__nope' is not in this emit"
     ):
-        resolve_target_tables(Target(table="records__nope"), _selector_sidecar())
+        resolve_target_tables(
+            Target(table="records__nope"), _selector_sidecar(tmp_path)
+        )
 
 
-def test_resolve_target_tables_tables_absent_entry_raises_naming_it() -> None:
+def test_resolve_target_tables_tables_absent_entry_raises_naming_it(
+    tmp_path: Path,
+) -> None:
     target = Target(tables=["records__actor", "records__nope"])
     with pytest.raises(CorruptValidationError, match=r"'records__nope'"):
-        resolve_target_tables(target, _selector_sidecar())
+        resolve_target_tables(target, _selector_sidecar(tmp_path))
 
 
-def test_resolve_target_tables_glob_case_mismatch_does_not_match() -> None:
+def test_resolve_target_tables_glob_case_mismatch_does_not_match(
+    tmp_path: Path,
+) -> None:
     with pytest.raises(CorruptValidationError):
-        resolve_target_tables(Target(glob="RECORDS__*"), _selector_sidecar())
+        resolve_target_tables(Target(glob="RECORDS__*"), _selector_sidecar(tmp_path))
 
 
-def test_resolve_target_tables_glob_matches_lexicographic_order() -> None:
-    result = resolve_target_tables(Target(glob="records__*"), _selector_sidecar())
-    assert result == ["records__actor", "records__doctor"]
+def test_resolve_target_tables_glob_matches_lexicographic_order(tmp_path: Path) -> None:
+    result = resolve_target_tables(
+        Target(glob="records__*"), _selector_sidecar(tmp_path)
+    )
+    assert result == _RECORDS_TABLES
 
 
-def test_resolve_target_tables_category_fixed() -> None:
-    result = resolve_target_tables(Target(category="fixed"), _selector_sidecar())
+def test_resolve_target_tables_category_fixed(tmp_path: Path) -> None:
+    result = resolve_target_tables(
+        Target(category="fixed"), _selector_sidecar(tmp_path)
+    )
     assert result == ["history"]
 
 
-def test_resolve_target_tables_category_records() -> None:
-    result = resolve_target_tables(Target(category="records"), _selector_sidecar())
-    assert result == ["records__actor", "records__doctor"]
+def test_resolve_target_tables_category_records(tmp_path: Path) -> None:
+    result = resolve_target_tables(
+        Target(category="records"), _selector_sidecar(tmp_path)
+    )
+    assert result == _RECORDS_TABLES
 
 
-def test_resolve_target_tables_category_membership() -> None:
-    result = resolve_target_tables(Target(category="membership"), _selector_sidecar())
-    assert result == ["membership__actor__appointments"]
+def test_resolve_target_tables_category_membership(tmp_path: Path) -> None:
+    result = resolve_target_tables(
+        Target(category="membership"), _selector_sidecar(tmp_path)
+    )
+    assert result == [_ACTOR_HOLDERS]
 
 
-def test_resolve_target_tables_record_kind_returns_records_and_membership() -> None:
-    result = resolve_target_tables(Target(record_kind="actor"), _selector_sidecar())
-    assert result == ["membership__actor__appointments", "records__actor"]
+def test_resolve_target_tables_record_kind_returns_records_and_membership(
+    tmp_path: Path,
+) -> None:
+    result = resolve_target_tables(
+        Target(record_kind="actor"), _selector_sidecar(tmp_path)
+    )
+    assert result == [_ACTOR_HOLDERS, "records__actor"]
 
 
-def test_resolve_target_tables_zero_match_glob_raises() -> None:
+def test_resolve_target_tables_zero_match_glob_raises(tmp_path: Path) -> None:
     with pytest.raises(CorruptValidationError):
-        resolve_target_tables(Target(glob="no_such__*"), _selector_sidecar())
+        resolve_target_tables(Target(glob="no_such__*"), _selector_sidecar(tmp_path))
 
 
-def test_resolve_target_tables_zero_match_category_raises() -> None:
-    narrow = sidecar(
-        (table_spec("history", "fixed", (column_spec("fork_path", "VARCHAR"),)),)
+def test_resolve_target_tables_zero_match_category_raises(tmp_path: Path) -> None:
+    narrow = declared_sidecar(
+        tmp_path, types=(), lifecycles=(), engine_kinds=(), extra=None, slice_at=0
     )
     with pytest.raises(CorruptValidationError):
         resolve_target_tables(Target(category="records"), narrow)
 
 
-def test_resolve_target_tables_zero_match_record_kind_raises() -> None:
+def test_resolve_target_tables_zero_match_record_kind_raises(tmp_path: Path) -> None:
     with pytest.raises(CorruptValidationError):
-        resolve_target_tables(Target(record_kind="no_such_kind"), _selector_sidecar())
+        resolve_target_tables(
+            Target(record_kind="no_such_kind"), _selector_sidecar(tmp_path)
+        )
 
 
-def test_resolve_target_tables_order_independent_of_sidecar_declaration_order() -> None:
-    reversed_sidecar = sidecar(tuple(reversed(_selector_sidecar().tables())))
+def test_resolve_target_tables_order_independent_of_sidecar_declaration_order(
+    tmp_path: Path,
+) -> None:
+    _selector_sidecar(tmp_path)
+    raw = json.loads((tmp_path / "base.json").read_text())
+    raw["tables"].reverse()
+    reversed_sidecar = Sidecar.from_raw(raw)
     result = resolve_target_tables(Target(category="records"), reversed_sidecar)
-    assert result == ["records__actor", "records__doctor"]
+    assert result == _RECORDS_TABLES
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        pytest.param(
+            Target(category="records"),
+            [
+                "records__admission",
+                "records__bed",
+                "records__doctor",
+                "records__engine__queue",
+                "records__patient",
+                "records__staff",
+                "records__team",
+            ],
+            id="category_records",
+        ),
+        pytest.param(
+            Target(record_kind="engine__queue"),
+            ["membership__engine__queue__waiters", "records__engine__queue"],
+            id="record_kind_engine__queue",
+        ),
+    ],
+)
+def test_claim_19_selectors_pool_engine_kind_tables(
+    target: Target, expected: list[str], tmp_path: Path
+) -> None:
+    """Claim 19 (Decision 9): on the bed world, `category: records` resolves
+    `records__engine__queue` beside the types' tables, and `record_kind:
+    engine__queue` resolves the queue's records and waiters tables."""
+    build_recipe_emit(tmp_path)
+    with open_emit(tmp_path) as emit:
+        assert resolve_target_tables(target, emit.sidecar) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -573,11 +671,13 @@ def test_derive_row_weights_entity_scoped_subset_via_one_rng_sample() -> None:
             {"fork_path": _FORK_PATH, "record_id": "x3"},
         ],
     )
-    content_a = resolve_population(wt_a, _FORK_PATH, None)
-    content_b = resolve_population(wt_b, _FORK_PATH, None)
+    content_a = resolve_population(_STATE, wt_a, _FORK_PATH, None)
+    content_b = resolve_population(_STATE, wt_b, _FORK_PATH, None)
     placement = EntityScoped(kind="entity_scoped", entities=Amount(count=1))
     rng = _StubSample(["x2"])
-    weights = derive_row_weights(placement, [(wt_a, content_a), (wt_b, content_b)], rng)
+    weights = derive_row_weights(
+        _STATE, placement, [(wt_a, content_a), (wt_b, content_b)], rng
+    )
     assert rng.calls == [(["x1", "x2", "x3"], 1)]
     assert weights[0] == [0.0, 1.0]
     assert weights[1] == [1.0, 0.0]
@@ -596,12 +696,12 @@ def test_derive_row_weights_clustered_temporal_window_membership() -> None:
             {"fork_path": _FORK_PATH, "record_id": "r4", "ts": None},
         ],
     )
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     placement = ClusteredTemporal(
         kind="clustered_temporal", column="ts", clusters=1, width=5
     )
     rng = _StubSample([10])
-    weights = derive_row_weights(placement, [(wt, content)], rng)
+    weights = derive_row_weights(_STATE, placement, [(wt, content)], rng)
     assert rng.calls == [([10, 12, 50], 1)]
     ts_by_position = content.column("ts").to_pylist()
     expected = [
@@ -622,14 +722,14 @@ def test_derive_row_weights_clustered_temporal_table_lacking_column_all_zero() -
     wt_without = working_table(
         spec_without, [{"fork_path": _FORK_PATH, "record_id": "r2"}]
     )
-    content_with = resolve_population(wt_with, _FORK_PATH, None)
-    content_without = resolve_population(wt_without, _FORK_PATH, None)
+    content_with = resolve_population(_STATE, wt_with, _FORK_PATH, None)
+    content_without = resolve_population(_STATE, wt_without, _FORK_PATH, None)
     placement = ClusteredTemporal(
         kind="clustered_temporal", column="ts", clusters=1, width=5
     )
     rng = _StubSample([10])
     weights = derive_row_weights(
-        placement, [(wt_with, content_with), (wt_without, content_without)], rng
+        _STATE, placement, [(wt_with, content_with), (wt_without, content_without)], rng
     )
     assert weights[1] == [0.0]
 
@@ -646,11 +746,11 @@ def test_derive_row_weights_correlated_match_and_nonmatch_and_null() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p3", "status": None},
         ],
     )
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
-    weights = derive_row_weights(placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
     status_by_position = content.column("status").to_pylist()
     expected = [5.0 if s == "active" else 1.0 for s in status_by_position]
     assert weights[0] == expected
@@ -667,20 +767,20 @@ def test_derive_row_weights_correlated_typed_equality_string_against_bigint() ->
             {"fork_path": _FORK_PATH, "record_id": "a2", "age": 10},
         ],
     )
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     placement = Correlated(kind="correlated", column="age", value="40", weight=2.0)
-    weights = derive_row_weights(placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
     assert weights[0] == [2.0, 1.0]
 
 
 def test_derive_row_weights_correlated_table_lacking_column_all_one() -> None:
     spec = _spec_with_record_id("records__other", "other")
     wt = working_table(spec, [{"fork_path": _FORK_PATH, "record_id": "o1"}])
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
-    weights = derive_row_weights(placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
     assert weights[0] == [1.0]
 
 
@@ -691,13 +791,13 @@ def test_derive_row_weights_correlated_consumes_no_rng() -> None:
     wt = working_table(
         spec, [{"fork_path": _FORK_PATH, "record_id": "p1", "status": "active"}]
     )
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
     rng = random.Random(0)
     state_before = rng.getstate()
-    derive_row_weights(placement, [(wt, content)], rng)
+    derive_row_weights(_STATE, placement, [(wt, content)], rng)
     assert rng.getstate() == state_before
 
 
@@ -715,12 +815,12 @@ def test_derive_row_weights_alignment_matches_canonical_row_order() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p1", "status": "discharged"},
         ],
     )
-    content = resolve_population(wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None)
     assert content.column("record_id").to_pylist() == ["p1", "p9"]
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=9.0
     )
-    weights = derive_row_weights(placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
     assert weights[0] == [1.0, 9.0]
 
 
@@ -736,7 +836,7 @@ _IDENTITY_COLUMN_NAMES = ("record_index", "ref_index__doctor_id")
 
 def test_family_a_mutability_predicate_excludes_identity_columns() -> None:
     for name in _IDENTITY_COLUMN_NAMES:
-        assert is_mutable_column(name, "records", None) is False
+        assert is_mutable_column(column_spec(name, "VARCHAR"), "records") is False
 
 
 def test_schema_drift_eligibility_excludes_identity_columns() -> None:
@@ -752,10 +852,9 @@ def test_schema_drift_eligibility_excludes_identity_columns() -> None:
         ),
         record_kind="doctor",
     )
-    sc = sidecar((spec,))
     columns_by_name = {col.name: col for col in spec.columns}
     for name in _IDENTITY_COLUMN_NAMES:
-        assert _is_drift_eligible(columns_by_name[name], spec, sc) is False
+        assert _is_drift_eligible(columns_by_name[name]) is False
 
 
 def test_nullability_predicate_excludes_identity_columns() -> None:

@@ -18,8 +18,8 @@ import pytest
 from _support.notices import discard_notice_sink
 
 from exporters._emit_fixtures import build_test_emit
-from exporters.base._base_fixtures import build_base_keys_emit, build_base_test_emit
-from exporters.source._source_fixtures import (
+from exporters.base._base_emits import build_base_keys_emit, build_base_test_emit
+from exporters.source._source_emits import (
     build_source_keys_emit,
     build_source_test_emit,
 )

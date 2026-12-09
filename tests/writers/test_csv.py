@@ -64,7 +64,9 @@ def test_write_csv_returns_row_count(tmp_path: Path) -> None:
         sql = 'SELECT record_id FROM "history" ORDER BY record_id'
         written = write_csv(emit, "history_table", sql, out_dir)
 
-    assert written.row_count == 3
+    # 7 = the fixture's five creation seeds for j001 (state, run, capacity units,
+    # allocated, queue at 5) plus its two state writes (in_progress 15, completed 25).
+    assert written.row_count == 7
 
 
 def test_write_csv_filename_is_table_name_dot_csv(tmp_path: Path) -> None:

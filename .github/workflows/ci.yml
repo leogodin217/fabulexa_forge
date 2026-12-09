@@ -7,10 +7,12 @@
 # by hand against a real bundle before a release.
 name: CI
 
+# Runs only on pull requests into main (CI credits). The long-lived port branch
+# `base-format-15` is tested through its draft PR into main; sprint branches and
+# pushes are gated locally by `make check` before they merge.
 on:
-  push:
-    branches: [main]
   pull_request:
+    branches: [main]
 
 # A new push to the same ref supersedes whatever is still running for it.
 concurrency:

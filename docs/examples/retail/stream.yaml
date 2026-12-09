@@ -1,78 +1,118 @@
-# StreamConfig — retail (TechMart) bundle, mixer smoke test
+# StreamConfig: retail, the live feed (TechMart's clickstream)
 # ============================================================
-# Drives `fabulexa-forge mixer` / `fabulexa-forge stream` over the retail emit at
-# docs/examples/retail/bundle/.
+# uv run fabulexa-forge stream docs/examples/retail/bundle docs/examples/retail/stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
+# uv run fabulexa-forge mixer  docs/examples/retail/bundle docs/examples/retail/stream.yaml --fmt jsonl --bootstrap-servers localhost:9092
 #
-# VOCABULARY (parity with source.yaml): topics, envelope kinds, payload keys and
-# identity surfaces all speak the app database's schema — the same mapping
-# source.yaml applies (actor/customer -> customer, entity/product -> product,
-# entity/infrastructure -> storefront, journey_instance -> shopping_session):
-#   - Sub-typing follows the `<kind>_type` discriminator domain in enum_domains:
-#     actor_type = [customer, ops] and entity_type = [product, infrastructure]
-#     are sub-typed; journey_instance has no domain and is not.
-#   - actor and entity are SPLIT kinds, so one `kind_labels` entry per kind
-#     could not name both halves — each stream declares its own `kind_label`,
-#     mirroring source.yaml's per-source `item_type` (the same reasoning).
-#   - `keys:` is source.yaml's block verbatim: customer events key on the CUST_
-#     business id and product/storefront on SKU_/INFRA_ (each table's `id` in
-#     the app database); shopping_session keeps record_id — journey_instance
-#     carries no registry claim, exactly as in source.
-#   - PARTITIONS: each sub-typed stream projects only its own
-#     `sub_type_columns` — the previous revision projected `status` (the
-#     storefront's) on product events and category/price_cents (the product's)
-#     on storefront events, all-NULL payload entries on every row.
-#   - `ignore:` mirrors audit_log hygiene: the generator's naming machinery
-#     (identity_naming_style, designator) stays out of product's change scope,
-#     and the storefront's reserved-range primary_ip / domain out of its own —
-#     the same columns source.yaml ignores on those audit sources.
+# Written from `fabulexa-forge init --mode streaming` on the 5f64ab82 retail
+# emit, its ATLAS.md and the export-config skill. Every count below was
+# queried on that emit (the sidecar's row_census, and the feed written once
+# with --fast).
 #
-# actor/ops (the single ops agent) has no stream of its own — untracked apart
-# from genesis rows. Its storefront_ops JOURNEY does ride retail.shopping_session
-# (customer_id OPS_001, session_type storefront_ops): the app database's
-# shopping_session table carries the same row, source.yaml's documented known
-# anomaly, and the stream faithfully matches it. Filter session_type in both
-# or neither.
+#   content: state-changes — the tape replayed as an ordered c/u/d CDC stream.
 #
-# Topic set — FOUR topics:
-#   retail.customer          (actor/customer)  — total_purchases over time
-#   retail.product           (entity/product)  — catalogue creates (no tracked
-#                                                product prop changes post-create)
-#   retail.storefront        (entity/infrastructure) — status / error_rate,
-#                                                the ops health strip
-#   retail.shopping_session  (journey_instance) — funnel state c/u/d, busiest
+# The feed is the shop database (source.yaml) going live: each topic is named
+# retail.<the source table's word>, its ids elect the same key surfaces
+# (customer_action_id is the customer_actions.id it joins, customer_id the
+# customers.id, product_id the products.id, storefront_host_id the
+# storefront_hosts.id), and its payload keys use the source tables' column
+# names, so a consumer joins the feed against the source export without
+# meeting an engine noun.
 #
-# Anchor resolves from the sidecar runtime (start 2022-03-01, UTC). Bootstrap is
-# supplied at the CLI (`--bootstrap-servers localhost:9092`).
+# Topic set (four topics, events on 5f64ab82)
+# -------------------------------------------
+#   retail.customer_action  122,886  the clickstream: one `c` per action, no
+#                                    `u` or `d` (an action is written once)
+#   retail.customer          13,266  the accounts: 11,400 c, 1,866 u (each a
+#                                    total_purchases increment); none leaves
+#   retail.product              211  the catalogue: 199 c, 12 d (the
+#                                    retirements)
+#   retail.storefront_host      119  the incident timeline: 1 c, 118 u (each
+#                                    a status and error_rate change)
+#
+# - retail.customer_action: the customer_actions row: customer_id (the
+#   customer who acted, with customer_id_kind beside it: the action's subject
+#   is an any-kind reference, so its kind rides along; customer on every
+#   event), session_key, session_number, action_type and details. The event
+#   time is the action's occurred_at. customer_id is the key of a
+#   retail.customer record, so the enriched clickstream joins the customer
+#   strip (demo.yaml).
+# - retail.customer: the customers row's account and commercial columns.
+#   Its change scope leaves out the shopping session's state and run
+#   (399,022 and 31,148 history rows): every session step would otherwise be
+#   a `u` on the customer, and the feed would be the engine's state machine,
+#   not the shop's clickstream. What remains in scope is total_purchases,
+#   which moves once per session that bought. storefront_host_id does not
+#   ride the payload: it names the one host on every customer, and the
+#   incident timeline is read against the clickstream by time, not by key.
+# - retail.product: the products row. A product never changes after it is
+#   listed; its `d` is its retirement.
+# - retail.storefront_host: status and error_rate, the five incidents as
+#   they flap in and recover. The health lifecycle's state (equal to status
+#   at every change) and run are out of scope; domain and primary_ip
+#   (constant) are not projected.
+#
+# What the feed cannot carry:
+#   - Which product an action touched. That is the action's bindings
+#     (engine__decision.bindings), a collection, not a field of the action;
+#     a config carries one `content`, so they would be a separate
+#     `content: membership-events` config. The source extract's
+#     customer_action_products carries them.
+#
+# Not streamed, and why (the init proposal streams five kinds):
+#   - engine__pairing (0 rows: the world declares no match).
+#
+# Timestamps: no `rebase:`. The anchor is the sidecar runtime
+# (2022-03-01T00:00 UTC); the tape runs 1,037 days to 2025-01-01T00:00.
 
 content: state-changes
 
-# source.yaml's elections, verbatim — stream identities join the app database.
+# source.yaml's elections: every id on the wire is the id its source table
+# shows.
 keys:
-  actor: presentation_id
-  entity: presentation_id
+  customer: presentation_id
+  product: presentation_id
+  infrastructure: presentation_id
+  engine__decision: presentation_id
 
 streams:
-  - name: retail.customer
-    kind: actor
-    sub_types: [customer]
-    properties: [tier, segment, total_purchases]
-    kind_label: customer
-  - name: retail.product
-    kind: entity
-    sub_types: [product]
-    properties: [product_name, category, price_cents]
-    kind_label: product
-    ignore: [identity_naming_style, designator]
-  - name: retail.storefront
-    kind: entity
-    sub_types: [infrastructure]
-    properties: [status, error_rate]
-    kind_label: storefront
-    ignore: [primary_ip, domain]
-  - name: retail.shopping_session
-    kind: journey_instance
-    properties: [current_state, actor, journey_type]
+  - name: retail.customer_action
+    kind: engine__decision
+    kind_label: customer_action
+    properties: [subject, session_key, run, decision_type, context]
     rename:
-      actor: customer_id
-      journey_type: session_type
-    kind_label: shopping_session
+      presentation_id: customer_action_id
+      subject: customer_id
+      run: session_number
+      decision_type: action_type
+      context: details
+
+  - name: retail.customer
+    kind: customer
+    properties: [name, email, acquisition_source, tier, segment, income, age,
+                 country, total_purchases]
+    ignore: [state__shopping_session, run__shopping_session]
+    rename:
+      presentation_id: customer_id
+      tier: loyalty_tier
+      segment: price_segment
+      income: household_income
+
+  - name: retail.product
+    kind: product
+    properties: [product_name, category, identity_brand, identity_line,
+                 identity_tier, price_cents, popularity, margin]
+    rename:
+      presentation_id: product_id
+      product_name: name
+      identity_brand: brand
+      identity_line: product_line
+      identity_tier: market_tier
+      margin: margin_pct
+
+  - name: retail.storefront_host
+    kind: infrastructure
+    kind_label: storefront_host
+    properties: [status, error_rate]
+    ignore: [state__storefront_health, run__storefront_health]
+    rename:
+      presentation_id: storefront_host_id

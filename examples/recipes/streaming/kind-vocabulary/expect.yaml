@@ -1,32 +1,50 @@
 streams:
-  # The stream name is the author's `name`, verbatim — a label never renames a
-  # topic, so this file is still queue__waiters.jsonl.
-  queue__waiters:
+  # Both topics read the same line, so each waiter event appears in both; at
+  # each instant admissions_desk comes first (seq 1, 3, 5; bed_waits 2, 4, 6).
+  # The identity cells (record_id, subject_id) keep the emit's ids.
+  admissions_desk:
     event_count: 3
     contains_events:
-      # envelope kind = the per-stream kind_label (beats kind_labels[queue]);
-      # patient_kind = the config-level patient -> person label; the identity
-      # cells (record_id, patient_id) are untouched engine ids.
+      # envelope kind = the stream's kind_label, beating kind_labels[engine__queue];
+      # the member-kind cell still takes kind_labels[patient]
       - seq: 1
         op: join
-        kind: triage_desk
-        record_id: q001
-        after.record_id: q001
-        after.priority: "2"
-        after.patient_kind: person
-        after.patient_id: p001
+        kind: admissions
+        record_id: q002
+        after.record_id: q002
+        after.subject_kind: inpatient
+        after.subject_id: p001
+      - seq: 3
+        op: join
+        kind: admissions
+        record_id: q002
+        after.subject_kind: inpatient
+        after.subject_id: p002
+      - seq: 5
+        op: leave
+        kind: admissions
+        record_id: q002
+        after.subject_kind: inpatient
+        after.subject_id: p001
+  bed_waits:
+    event_count: 3
+    contains_events:
+      # no kind_label: the envelope takes kind_labels[engine__queue]
       - seq: 2
         op: join
-        kind: triage_desk
-        record_id: q001
-        after.patient_kind: person
-        after.patient_id: p002
-        after.priority: "1"
-      # a leave carries the same labeled payload as its join
-      - seq: 3
+        kind: bed_queue
+        record_id: q002
+        after.subject_kind: inpatient
+        after.subject_id: p001
+      - seq: 4
+        op: join
+        kind: bed_queue
+        record_id: q002
+        after.subject_kind: inpatient
+        after.subject_id: p002
+      - seq: 6
         op: leave
-        kind: triage_desk
-        record_id: q001
-        after.patient_kind: person
-        after.patient_id: p001
-        after.priority: "2"
+        kind: bed_queue
+        record_id: q002
+        after.subject_kind: inpatient
+        after.subject_id: p001

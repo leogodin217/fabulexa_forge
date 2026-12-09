@@ -1,0 +1,3 @@
+[["record_id","string"],["joined_sim_time","int64"],["join_index","int64"],["member__subject__kind","string"],["member__subject__id","string"],["elem__claim","string"],["joined_sim_time_ts","string"]]
+["t001",86400000000000,0,"staff","s002","lead","2024-01-02T00:00:00+00:00"]
+["t002",172800000000000,0,"staff","s001","float","2024-01-03T00:00:00+00:00"]

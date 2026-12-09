@@ -2,7 +2,7 @@
 anchor-or-raw-ns lifecycle rendering, cast-back typing, and rename projection.
 
 Runs the render's SQL directly against the DuckDB-backed `patient` fixture
-(`_base_fixtures.build_base_test_emit`), asserting: horizon-less composes
+(`_base_emits.build_base_test_emit`), asserting: horizon-less composes
 `build_state_at_end_sql` verbatim, a horizon composes `build_state_at_sql`
 verbatim; the as-of value at a horizon differs from the tape's-end value; a
 record created at-or-after a horizon is absent; a still-open-at-horizon
@@ -15,16 +15,16 @@ ordering; and an empty property set rendering identity + lifecycle only.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from datetime import date, time
 from pathlib import Path
 from typing import Iterator
 
-import duckdb
 import pytest
+from _support.emit_rows import structural_row
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import write_emit
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import DateParseElection
@@ -38,8 +38,9 @@ from fabulexa_forge.exporters.base.renders import build_base_render_sql
 from fabulexa_forge.reader.emit import Emit, open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 
-from ._base_fixtures import (
+from ._base_emits import (
     DAY_NS,
+    PATIENT_COUNTER_KEYS,
     build_base_render_election_emit,
     build_base_test_emit,
 )
@@ -47,8 +48,8 @@ from ._base_fixtures import (
 # Fixed emission order for the fixture's default (unrenamed) plan: the self key
 # (record_index -> patient_key; the fixture's `patient` kind has no reference
 # property, so no edge key appears), STATE_AT_COLUMNS (record_id -> id),
-# presentation_id, then prop__<p> in sidecar declaration order (prop__status,
-# prop__age).
+# presentation_id, origin, origin_number, then prop__<p> in sidecar declaration
+# order (prop__status, prop__age).
 _COLUMN_ORDER = (
     "patient_key",
     "id",
@@ -56,20 +57,30 @@ _COLUMN_ORDER = (
     "active",
     "deactivated_at",
     "presentation_id",
+    "origin",
+    "origin_number",
     "prop__status",
     "prop__age",
 )
 
 
+_PatientPlan = AbstractContextManager[tuple[Emit, BaseTableSpec, str]]
+"""An opened emit with its `patient` plan table and fork_path."""
+
+
 @contextmanager
-def _patient_emit(tmp_path: Path) -> Iterator[tuple[Emit, BaseTableSpec, str]]:
-    """Open the patient fixture emit and resolve its plan and fork_path."""
-    emit_dir = build_base_test_emit(tmp_path)
+def _patient_plan(emit_dir: Path) -> Iterator[tuple[Emit, BaseTableSpec, str]]:
+    """Open an emit and resolve its `patient` plan table and fork_path."""
     with open_emit(emit_dir) as emit:
         fork_path = require_single_branch(emit.sidecar)
         plan = build_base_plan(emit.sidecar, None, notice_sink=discard_notice_sink)
         spec = next(t for t in plan.tables if t.kind == "patient")
         yield emit, spec, fork_path
+
+
+def _patient_emit(tmp_path: Path) -> _PatientPlan:
+    """Open the patient fixture emit and resolve its plan and fork_path."""
+    return _patient_plan(build_base_test_emit(tmp_path))
 
 
 def _rows(emit: Emit, sql: str) -> list[dict[str, object]]:
@@ -86,20 +97,16 @@ _ELECTION_COLUMN_ORDER = (
     "active",
     "deactivated_at",
     "presentation_id",
+    "origin",
+    "origin_number",
     "prop__status",
     "prop__signup_date",
 )
 
 
-@contextmanager
-def _election_emit(tmp_path: Path) -> Iterator[tuple[Emit, BaseTableSpec, str]]:
+def _election_emit(tmp_path: Path) -> _PatientPlan:
     """Open the render-election fixture emit and resolve its plan and fork_path."""
-    emit_dir = build_base_render_election_emit(tmp_path)
-    with open_emit(emit_dir) as emit:
-        fork_path = require_single_branch(emit.sidecar)
-        plan = build_base_plan(emit.sidecar, None, notice_sink=discard_notice_sink)
-        spec = next(t for t in plan.tables if t.kind == "patient")
-        yield emit, spec, fork_path
+    return _patient_plan(build_base_render_election_emit(tmp_path))
 
 
 def _election_rows(emit: Emit, sql: str) -> list[dict[str, object]]:
@@ -130,7 +137,13 @@ def test_horizon_ns_composes_build_state_at_sql_at_exactly_t(tmp_path: Path) -> 
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, horizon)
         expected = build_state_at_sql(
-            emit.sidecar, fork_path, spec.kind, spec.properties, horizon
+            emit.sidecar,
+            fork_path,
+            spec.kind,
+            spec.properties,
+            horizon,
+            ordered=True,
+            record_identity=(),
         )
     assert expected in sql
 
@@ -284,8 +297,8 @@ def test_empty_property_set_renders_identity_and_lifecycle_only(
         )
         rows = emit.query(sql, ())
     # patient_key, id, created_sim_time, active, deactivated_at,
-    # presentation_id — no prop__.
-    assert all(len(row) == 6 for row in rows)
+    # presentation_id, origin, origin_number — no prop__.
+    assert all(len(row) == 8 for row in rows)
     assert "prop__" not in sql
 
 
@@ -322,22 +335,20 @@ def test_date_parse_on_prop_renders_date_and_nulls_flow_through(
     assert rows["p002"]["prop__signup_date"] is None
 
 
-_TIME_PARSE_PATIENT_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "presentation_id", "type": "BIGINT"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    {"name": "record_index", "type": "BIGINT"},
-    {
-        "name": "prop__meeting_time",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-]
+_TIME_PARSE_PATIENT = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        prop_column(
+            "prop__meeting_time",
+            "VARCHAR",
+            history_tracked=False,
+            temporal_class="constant",
+        ),
+    ),
+    presentation_id_type="BIGINT",
+)
 
 _TIME_PARSE_COLUMN_ORDER = (
     "patient_key",
@@ -346,56 +357,45 @@ _TIME_PARSE_COLUMN_ORDER = (
     "active",
     "deactivated_at",
     "presentation_id",
+    "origin",
+    "origin_number",
     "prop__meeting_time",
 )
 
 
-@contextmanager
-def _time_parse_patient_emit(
-    tmp_path: Path,
-) -> Iterator[tuple[Emit, BaseTableSpec, str]]:
+def _time_parse_patient_emit(tmp_path: Path) -> _PatientPlan:
     """Build and open a minimal `patient` emit whose `prop__meeting_time`
     payload column carries a time-of-day string — the widened parse
     family's TIME-denotation flow-through fixture."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(
-        'CREATE TABLE "records__patient" ('
-        '"fork_path" VARCHAR, "record_id" VARCHAR, "presentation_id" BIGINT,'
-        ' "created_sim_time" BIGINT, "active" BOOLEAN, "deactivated_at" BIGINT,'
-        ' "last_mutation_sim_time" BIGINT, "record_index" BIGINT,'
-        ' "prop__meeting_time" VARCHAR)'
-    )
-    conn.execute(
-        'INSERT INTO "records__patient" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "p001", 1001, 0, True, 0, 0, "14:30"],
-    )
-    conn.close()
     write_emit(
         tmp_path,
-        tables=[
+        types=(_TIME_PARSE_PATIENT,),
+        rows={
+            "records__patient": [
+                {
+                    **structural_row("p001", 0, 0, 0, "listed", None),
+                    "presentation_id": 1001,
+                    "prop__meeting_time": "14:30",
+                }
+            ],
+        },
+        branches=(
             {
-                "name": "records__patient",
-                "category": "records",
-                "record_kind": "patient",
-                "columns": _TIME_PARSE_PATIENT_COLUMNS,
-                "rows": 1,
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": DAY_NS,
+                "replication": "",
             },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": DAY_NS}],
+        ),
         extra={
-            "record_roles": {"patient": "dimension"},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
             },
+            "presentation_keys": PATIENT_COUNTER_KEYS,
         },
     )
-    with open_emit(tmp_path) as emit:
-        fork_path = require_single_branch(emit.sidecar)
-        plan = build_base_plan(emit.sidecar, None, notice_sink=discard_notice_sink)
-        spec = next(t for t in plan.tables if t.kind == "patient")
-        yield emit, spec, fork_path
+    return _patient_plan(tmp_path)
 
 
 def test_date_parse_time_only_format_renders_time_end_to_end(tmp_path: Path) -> None:

@@ -6,7 +6,7 @@
 #
 # The mechanic: a `keys:` election (record_id / record_index /
 # presentation_id) renders ONLY through fk edges and dim key columns.
-# A plain `from: member__<kind>__id` column — and every `lookup:`
+# A plain `from: member__<field>__id` column — and every `lookup:`
 # surface — stays the raw engine record_id, whatever the election says.
 # So when a population's exported identity must appear on facts built
 # from OTHER grains (membership holds, waits, history intervals), give
@@ -19,23 +19,29 @@
 # Here: `patient` elects `record_index` (this fixture mints no
 # presentation keys; the rendering rule is identical for a
 # presentation_id election — see docs/examples/nhs/dimensional.yaml,
-# whose `keys:` block elects actor -> presentation_id).
-# The wait fact is membership grain over the queue's waiters:
+# whose `keys:` block elects presentation_id for the seven types that
+# mint one, patient among them, and record_index for the clinic books).
+# The wait fact is membership grain over the engine-written waiters of
+# the queue that serves the beds (engine__queue.waiters), keyed on the
+# contract's membership row key (owner, join_index) — a patient may
+# re-queue, so the member alone is not a key:
 #   - patient_key        fk via membership -> renders the ELECTION (0, 1)
 #   - patient_record_id  plain from: on the member column -> stays raw
 #                        ('p001', 'p002'), the engine id — the contrast
 #                        this recipe exists to show
 #
 # Fixture world (recipe emit):
-#   records__patient            — p001 Alice (record_index 0),
-#                                 p002 Bob (record_index 1)
-#   membership__queue__waiters  — p001 waiting on q001 priority 2 (closed),
-#                                 p002 waiting priority 1 (open)
+#   records__patient                   — p001 Alice (record_index 0),
+#                                        p002 Bob (record_index 1)
+#   membership__engine__queue__waiters — owner q002 (serves bed):
+#                                        p001 priority 2, join_index 0 (closed),
+#                                        p002 priority 1, join_index 1 (open)
 #
 # Output:
-#   dim_patient     — 2 rows, keyed on the elected patient_key (0, 1)
-#   fact_queue_wait — 2 rows; patient_key renders the election through the
-#                     fk edge, patient_record_id shows the raw member id
+#   dim_patient   — 2 rows, keyed on the elected patient_key (0, 1)
+#   fact_bed_wait — 2 rows keyed (queue_id, join_index); patient_key renders
+#                   the election through the fk edge, patient_record_id
+#                   shows the raw member id
 
 mode: dimensional
 
@@ -60,23 +66,27 @@ dimensional:
         - name: patient_name
           from: prop__name
 
-    - name: fact_queue_wait
+    - name: fact_bed_wait
       role: fact
       source:
         grain: membership
-        kind: queue
+        kind: engine__queue
         property: waiters
-      key: [patient_key]
+      key: [queue_id, join_index]      # the contract's membership row key
       columns:
+        - name: queue_id
+          from: record_id
+        - name: join_index
+          from: join_index
         # The fk edge renders the elected identity: 0 / 1.
         - name: patient_key
           fk:
             to: dim_patient
             via: membership
-            member_field: patient   # member__patient__id (inferable)
+            member_field: subject   # member__subject__id (inferable)
         # The SAME identity as a plain projection: stays the raw engine
         # record_id ('p001' / 'p002') — elections do not reach `from:`.
         - name: patient_record_id
-          from: member__patient__id
+          from: member__subject__id
         - name: priority
           from: elem__priority

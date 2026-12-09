@@ -95,6 +95,60 @@ A `base_format_version` bump is adopted in two phases, each its own unit of work
    attribute consulted, a fold redesigned around a new guarantee). Each is its own
    design and its own sprint.
 
+When phase 1 cannot go green additively — the bump changes what the format means,
+not only what it adds — the bump becomes a port, run as its own line of work:
+
+- **A long-lived port branch.** It branches off main, and main never merges into
+  it. Main keeps shipping, but takes fixes only; each fix is carried to the port
+  branch by hand. The port branch merges to main once, when the port is done.
+- **A port ledger, built for the port and deleted before its merge.** A file
+  lists, by test area, the tests expected to fail until their area is ported; a
+  collection hook runs each as a strict expected failure, so a listed test that
+  starts passing fails the run. An entry is removed only by the port that makes
+  its test pass. Once the ledger is empty, the file, the hook and its tests are
+  deleted before the port branch merges; no ledger lives on main between ports.
+  The last implementation is at commit `d3cb499` (`tests/port_ledger.yaml`,
+  `tests/_support/port_ledger.py` and its tests); restore it from there for the
+  next port.
+- **One design per mode or area,** each probed against real emits of the new
+  format before its sprint starts, so the design is written on what the emits
+  hold, not on what the contract text suggests.
+- **A triage before the examples.** Every shipped example and recipe is sorted by
+  what the new format does to it before any is touched.
+- **Examples rewritten, never converted.** Each example config is written afresh
+  from the new emit's `init` proposal and the `ATLAS.md` guide the emit ships
+  beside `run.duckdb` and `base.json`; the old config may be read for the lesson
+  it taught, never edited into the new one.
+- **The merge-gate matrix run before the merge.** One command,
+  `uv run python tools/merge_gate.py --work DIR --report DIR [--wrap CMD]`, runs
+  every world under `docs/examples/` through `validate`, every mode (the curated
+  config, else the unedited `init` proposal, else a bare base config), its curated
+  `corrupt.yaml`, an every-operation corrupt config (`tools/every_operation.py`)
+  and the source export of that corrupted bundle. Each export is gated by
+  `tools/qa/run_gates.sh`, each export and stream profiled by
+  `tools/qa/profile.py`, each config a world's `labels.yaml` lists under
+  `unlabeled:` label-checked; every run's resident peak must stay under 4 GiB.
+  Every measured step is bounded by `--step-timeout SECONDS` (default 1800, so a
+  hung step releases the shared exclusive gate within half an hour): at the bound
+  its whole process group is killed and its row is recorded `timeout`, not clean.
+  The report carries each run's and its gates' resident peak and wall seconds.
+  The scd2 and refs gates check only what a dimensional config declares
+  (`scd: type2` tables, `fk:` columns), so on source and base rows they read
+  `PASS(none-declared)`. The every-operation row's coverage counts the operations
+  that injected at least one defect (read from its `defects.json`) beside those
+  targeted, and names each targeted operation that injected nothing. It
+  exits 0 only when every row is clean, and its report (`matrix.md`, `matrix.tsv`,
+  profiles, the configs it wrote) is committed under `docs/qa/merge-gate/`.
+  `--only WORLD[/ROW]` re-runs rows into an existing report: the re-run rows
+  replace their own, every other row is kept, and the exit counts the merged
+  table's not-clean rows.
+- **Dataset packs rebuilt and uploaded before the merge.** The installed wheel pins
+  its manifest's release asset URLs, so the rebuilt packs go to a new release,
+  marked not-latest until the merge, and the manifest is restamped to them. The
+  datasets workflow is skipped on the port branch while its packs carry the old
+  format, which the port's reader refuses; the skip is removed with the restamp, so
+  the merge PR runs the real `datasets get` and every printed command.
+
 Three costs attend a re-vendor; only the third deserves thought, and the fixture
 invariants exist so the first two cannot bury it (see
 [`architecture/README.md`](architecture/README.md) § Inputs and fixtures):
@@ -217,6 +271,6 @@ A feature is verified when its behavior is exercised by the conformance suite an
 
 ## Dataset QA round
 
-A published dataset is judged in the fleet's **dataset QA round**, invoked from the ecosystem repo's `/dataset-qa` skill — two lenses: **mechanism QA** (intent-aware: does the export faithfully reshape what the bundle declares) and **realism QA** (intent-blind reviewers reading the output cold). Forge owns the export half of mechanism QA and is driven only through three stable entry points: `tools/qa/run_gates.sh` (the five mechanical gates — scd2, refs, trace, zero-row, determinism — on an example or, with `--dataset/--config/--bundle`, on a staged pack at any path), `fabulexa-forge export`, and `fabulexa-forge compare` (dataset equality, or `--manifests` for the per-table row-count diff of a fresh render against the previously published one). Nothing else in the repo is a round-facing surface.
+A published dataset is judged in the fleet's **dataset QA round**, invoked from the ecosystem repo's `/dataset-qa` skill — two lenses: **mechanism QA** (intent-aware: does the export faithfully reshape what the bundle declares) and **realism QA** (intent-blind reviewers reading the output cold). Forge owns the export half of mechanism QA and is driven only through three stable entry points: `tools/qa/run_gates.sh` (the five mechanical gates — scd2, refs, trace, zero-row, determinism — on an example or, with `--dataset/--config/--bundle`, on a staged pack at any path; `--base-date/--timezone` carry the anchor a pack of an anchorless emit was exported under into the determinism gate's re-export), `fabulexa-forge export`, and `fabulexa-forge compare` (dataset equality, or `--manifests` for the per-table row-count diff of a fresh render against the previously published one). Nothing else in the repo is a round-facing surface.
 
 Forge triages every finding into one of four buckets: **config error** (fix the export config), **forge gap** (a reshape the grammar cannot express or a defect in the engine — a sprint), **inherited from emit** (the bundle itself carries it — handed to composite through the round, never patched here), or **faithful-and-dropped** (a true reshape of something not worth keeping — closed with a note). The expected-empty allowlist a gate consults lives beside the example's configs (`docs/examples/<example>/expected-empty.yaml`; see `tools/qa/zero_rows.py`); the row-count diff lives in the compare surface ([`architecture/compare.md`](architecture/compare.md) § The manifest row-count diff). The fleet vocabulary above is the round's; forge's own earlier tier A / tier B record stays as written in [`qa/data_qa-round.md`](qa/data_qa-round.md).

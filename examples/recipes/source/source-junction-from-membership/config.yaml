@@ -2,38 +2,62 @@
 # ============================================================
 # `tables: [...]` with a `membership:` address declares the JUNCTION
 # render: every membership table exports as a faithful read of the
-# interval rows — no derivation, whatever shape the owner kind's own
-# `state` table takes (source.md § The junction render).
+# interval rows — one row per interval, no derivation, whatever shape the
+# owner kind's own `state` table takes (source.md § The junction render).
 #
-# The declared grammar has no bare dump / exclude to narrow down: this
-# recipe's `tables` list names exactly the two units under test — the
-# junction (`queue_waiters`) and its owner (`queue`) — so expect.yaml's
-# exact table-set check needs nothing else declared.
+# The membership here is an engine-written collection: the waiters of
+# the queue that serves a unit-capacity type. Its owner is the engine
+# kind `engine__queue`, so the default column names would carry engine
+# vocabulary (`engine__queue_id`, `subject_kind`, `subject_id`).
+# Per-table `rename` maps the junction's SOURCE columns — the owner
+# column by its source name `record_id`, the member pair by
+# `member__subject__kind` / `member__subject__id` — to domain names, and
+# each table's `name` gives it a domain name, so no engine kind name
+# leaves the export.
 #
 # Junction column shape (source.md § The junction render):
-#   <K>_id     — record_id (the owner), e.g. queue_id
+#   <K>_id     — record_id (the owner); renamed here to queue_id
 #   joined_at  — joined_sim_time, wallclock TIMESTAMP
 #   left_at    — left_sim_time, wallclock TIMESTAMP; null while the
 #                membership is still open at the slice boundary
+#   join_index — the row's position in its owner's join order; with the
+#                owner it is the junction's row key
+#   <f>_kind / <f>_id — member__<f>__kind / __id reference fields;
+#                renamed here to patient_kind / patient_id
 #   <f>        — elem__<f> scalar element-slot fields, prefix-stripped
-#   <f>_kind / <f>_id — member__<f>__kind / __id reference fields
+#
+# The two state tables are the junction's two ends: the queues (owner)
+# and the patients (members).
 #
 # Fixture world (recipe emit):
-#   membership__queue__waiters — 2 waiter intervals on owner q001:
-#     p001 priority 2: joined@1d, left@2d   (a CLOSED interval)
-#     p002 priority 1: joined@2d, left NULL (an OPEN interval — still waiting)
+#   membership__engine__queue__waiters — 2 waiter intervals on owner q002
+#   (the queue serving `bed`):
+#     p001 priority 2: joined@1d, left@2d, join_index 0 (CLOSED — p001
+#                      leaves the queue for bed b001)
+#     p002 priority 1: joined@2d, open,    join_index 1 (OPEN — still waiting)
+#   records__engine__queue — q001 (serves team), q002 (serves bed)
+#   records__patient — p001, p002
 #
 # Output:
-#   queue_waiters — 2 rows: one with left_at set, one with left_at null —
-#                   the faithful open/closed distinction, never fabricated.
+#   bed_waits  — 2 rows on queue_id q002: p001 with left_at set, p002 with
+#                left_at null — the faithful open/closed distinction,
+#                never fabricated.
+#   bed_queues — 2 rows (q001, q002).
+#   patients   — 2 rows (p001, p002).
 
 mode: source
 
 source:
   tables:
-    - name: queue
-      kind: queue
-    - name: queue_waiters
+    - name: bed_waits
       membership:
-        kind: queue
+        kind: engine__queue
         property: waiters
+      rename:
+        record_id: queue_id
+        member__subject__kind: patient_kind
+        member__subject__id: patient_id
+    - name: bed_queues
+      kind: engine__queue
+    - name: patients
+      kind: patient

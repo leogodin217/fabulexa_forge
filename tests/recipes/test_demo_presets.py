@@ -1,25 +1,33 @@
 """Guard test: demo.yaml joins resolve against each preset's routed topic set.
 
 Covers every committed preset under docs/examples/ that has both a stream.yaml
-and a demo.yaml.  A preset whose bundle/ directory is absent (gitignored in CI)
-is skipped rather than failed.
+and a demo.yaml.  No test here needs the preset's bundle/ (gitignored, absent
+from most checkouts): build_topic_set is a pure function of the stream config
+(the declared stream names), so every check runs everywhere.
 
 Validated constraints per preset:
 - Every joins[].fact and joins[].dim is in build_topic_set(config).
 - Every windows[] entry is a positive int.
 - consumer_offset (when present) is "earliest" or "latest".
+- No topic's last dotted segment is kind vocabulary (_support.kind_vocabulary):
+  an engine kind (`engine__*`), a format-13 kind (actor, entity, resource,
+  journey_instance, tick_decision), queue, id, decision or pairing.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+from _support.kind_vocabulary import kind_vocabulary_violation
 
 from fabulexa_forge.config.loader import load_stream_config
 from fabulexa_forge.exporters.streaming.engine import build_topic_set
+
+if TYPE_CHECKING:
+    from fabulexa_forge.config.models import StreamConfig
 
 _EXAMPLES_ROOT = Path(__file__).parent.parent.parent / "docs" / "examples"
 
@@ -29,20 +37,21 @@ _PRESET_NAMES = ("nhs", "retail", "ride-sharing", "ride-sharing-marketplace")
 # Declared join structure per preset.  Pure read-back presets have no fact→dim
 # edges; a future edit that silently adds or removes joins must fail here.
 _EXPECTED_JOINS: dict[str, list[dict[str, str]]] = {
-    "nhs": [],
-    "retail": [],
+    "nhs": [
+        {"fact": "nhs.appointment", "dim": "nhs.patient"},
+        {"fact": "nhs.clinical_event", "dim": "nhs.patient"},
+    ],
+    "retail": [
+        {"fact": "retail.customer_action", "dim": "retail.customer"},
+    ],
     "ride-sharing": [],
     "ride-sharing-marketplace": [
-        {"fact": "driver", "dim": "zone"},
-        {"fact": "rider", "dim": "zone"},
-        {"fact": "match", "dim": "driver"},
-        {"fact": "match", "dim": "rider"},
+        {"fact": "marketplace.rider", "dim": "marketplace.zone"},
+        {"fact": "marketplace.driver", "dim": "marketplace.zone"},
+        {"fact": "marketplace.match", "dim": "marketplace.rider"},
+        {"fact": "marketplace.match", "dim": "marketplace.driver"},
     ],
 }
-
-
-def _preset_bundle(name: str) -> Path:
-    return _EXAMPLES_ROOT / name / "bundle"
 
 
 def _preset_config(name: str) -> Path:
@@ -62,14 +71,8 @@ def _load_demo(name: str) -> dict[str, Any]:
 def test_demo_joins_resolve_against_topic_set(name: str) -> None:
     """Every join fact/dim in demo.yaml is in the preset's routed topic set.
 
-    Skips when the bundle is absent (gitignored; not every CI checkout has it).
+    Needs no bundle: the topic set is the stream config's declared names.
     """
-    bundle = _preset_bundle(name)
-    run_db = bundle / "run.duckdb"
-    base_js = bundle / "base.json"
-    if not run_db.exists() or not base_js.exists():
-        pytest.skip(f"bundle absent for preset '{name}' — skipping")
-
     demo = _load_demo(name)
     config = load_stream_config(_preset_config(name))
     topic_set = set(build_topic_set(config))
@@ -89,10 +92,11 @@ def test_demo_joins_resolve_against_topic_set(name: str) -> None:
 def test_demo_join_structure_pinned(name: str) -> None:
     """Pin the exact join list per preset.
 
-    Pure read-back presets (retail, ride-sharing) must have no joins; the
-    marketplace preset must carry exactly the four declared fact->dim pairs.
-    A future edit that silently empties marketplace's joins, or that adds an
-    unresolved join to a read-back preset, must fail this test.
+    The pure read-back preset (ride-sharing) must have no joins; the nhs
+    preset must carry exactly its two declared fact->dim pairs, retail its
+    one and the marketplace preset its four. A future edit that silently empties
+    a joined preset's joins, or that adds an unresolved join to a read-back
+    preset, must fail this test.
     """
     demo = _load_demo(name)
     actual = demo.get("joins") or []
@@ -123,25 +127,44 @@ def test_demo_consumer_offset_valid(name: str) -> None:
         )
 
 
-def test_entity_not_in_marketplace_topic_set() -> None:
-    """'entity' is not in the ride-sharing-marketplace topic set.
+def topic_vocabulary_violations(config: StreamConfig) -> list[str]:
+    """Each topic whose last dotted segment is kind vocabulary, with the reason.
 
-    The entity kind streams under the declared domain topic 'zone'
-    (source.yaml's table name for entity/zone_market) — never the bare kind
-    'entity'.  This proves the guard tests against the declared topic set,
-    not the raw kind list.
+    The segment is the whole name when the topic has no namespace.
     """
-    bundle = _preset_bundle("ride-sharing-marketplace")
-    run_db = bundle / "run.duckdb"
-    base_js = bundle / "base.json"
-    if not run_db.exists() or not base_js.exists():
-        pytest.skip("bundle absent for ride-sharing-marketplace — skipping")
+    violations: list[str] = []
+    for topic in build_topic_set(config):
+        reason = kind_vocabulary_violation(topic.rsplit(".", 1)[-1])
+        if reason is not None:
+            violations.append(f"topic '{topic}' {reason}")
+    return violations
 
-    config = load_stream_config(_preset_config("ride-sharing-marketplace"))
-    topic_set = set(build_topic_set(config))
 
-    assert "entity" not in topic_set, (
-        f"'entity' should not be in topic set {sorted(topic_set)}; "
-        "expected the declared domain topic 'zone'"
+@pytest.mark.parametrize("name", _PRESET_NAMES)
+def test_no_topic_is_an_engine_kind_name(name: str) -> None:
+    """No topic's last dotted segment is kind vocabulary.
+
+    Refuses an `engine__` prefix, a format-13 kind, and queue, id, decision
+    and pairing (`kind_vocabulary_violation`). Guards the `name: engine__...`
+    an unedited `init --mode streaming` proposal writes. Needs no bundle: the
+    topic set is the stream config's declared names.
+    """
+    config = load_stream_config(_preset_config(name))
+    assert topic_vocabulary_violations(config) == [], f"preset '{name}'"
+
+
+@pytest.mark.parametrize("word", ["queue", "id", "decision", "pairing"])
+def test_topic_named_for_kind_vocabulary_is_reported(tmp_path: Path, word: str) -> None:
+    """A marketplace stream renamed `marketplace.<word>` is reported by the check."""
+    document = yaml.safe_load(
+        _preset_config("ride-sharing-marketplace").read_text(encoding="utf-8")
     )
-    assert "zone" in topic_set, f"'zone' should be in topic set {sorted(topic_set)}"
+    document["streams"][0]["name"] = f"marketplace.{word}"
+    copy = tmp_path / "stream.yaml"
+    copy.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+    violations = topic_vocabulary_violations(load_stream_config(copy))
+
+    assert violations == [
+        f"topic 'marketplace.{word}' is the kind vocabulary word '{word}'"
+    ]

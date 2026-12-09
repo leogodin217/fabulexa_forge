@@ -1,49 +1,60 @@
 # Recipe: fact-from-membership
 # ============================================================
 # Demonstrates how to build a fact table from a membership grain —
-# one row per membership binding (i.e. per "patient visited a slot").
+# one row per membership interval (here: one row per bed stay).
 #
 # The membership grain reads from the membership__<kind>__<property>
-# table. Each row in that table represents a period during which a
-# record was bound to a collection-struct slot (a visit in this case).
+# table. Each row is one interval during which a member record was bound
+# to the owner's collection. A unit-capacity type's holders collection
+# (capacity__holders) is engine-written: who held the unit, and when.
 #
 # Grain surface columns available on a membership source:
-#   record_id          — the owner record (patient here)
+#   record_id          — the owner record (the bed here)
+#   join_index         — the binding's ordinal within its owner
 #   joined_sim_time    — when the binding started (sim-time ns)
-#   left_sim_time      — when it ended (NULL = still active)
-#   elem__<name>       — element-slot columns (e.g. elem__slot = "morning")
-#   member__<f>__kind  — kind of the member linked in slot <f>
-#   member__<f>__id    — record_id of the linked member (e.g. doctor d001)
+#   left_sim_time      — when it ended (NULL = still bound)
+#   elem__<name>       — element fields (e.g. elem__claim = "inpatient")
+#   member__<f>__kind  — kind of the member in reference field <f>
+#   member__<f>__id    — record_id of that member (e.g. patient p001)
 #
-# Note: property: visits names the collection-struct property that owns
-# the membership table; source.kind names the OWNER kind (patient).
+# Key: (owner, join_index) is the contract's membership row key, so the
+# fact stays validly keyed even when one bed is held many times.
+#
+# Note: source.kind names the OWNER kind (bed); property: capacity__holders
+# names the collection that owns the membership table.
 #
 # Fixture world (recipe emit):
-#   membership__patient__visits — 1 row linking p001 to a morning slot
-#                                 joined_sim_time = 2*DAY = 172800000000000 ns
-#                                 member__doctor__id = d001
+#   membership__bed__capacity__holders — 1 row: b001 held by p001,
+#       join_index 0, joined 2*DAY = 172800000000000 ns,
+#       left 3*DAY = 259200000000000 ns, elem__claim = "inpatient"
 #
 # Output:
-#   fact_visits — 1 row (p001, 172800000000000, "morning")
+#   fact_bed_stay — 1 row (b001, 0, p001, 2*DAY, 3*DAY, "inpatient")
 
 mode: dimensional
 
 dimensional:
   tables:
-    - name: fact_visits
+    - name: fact_bed_stay
       role: fact
       source:
-        grain: membership        # drive rows from membership__patient__visits
-        kind: patient            # owner kind
-        property: visits         # membership property name
-      key: [patient_id, joined_sim_time]
+        grain: membership
+        kind: bed                      # the owner: a unit-capacity type
+        property: capacity__holders    # the engine-written service collection
+      key: [bed_id, join_index]        # the contract's membership row key
       columns:
-        # The owning record's identity
-        - name: patient_id
+        - name: bed_id
           from: record_id
-        # When the patient joined the visit slot (raw sim-time nanoseconds)
-        - name: joined_sim_time
+        - name: join_index
+          from: join_index
+        # The member bound in the interval: the patient holding the bed
+        - name: patient_id
+          from: member__subject__id
+        # The interval's two instants (raw sim-time nanoseconds)
+        - name: admitted_sim_time
           from: joined_sim_time
-        # Element-slot column: the visit slot name (e.g. "morning")
-        - name: slot
-          from: elem__slot
+        - name: released_sim_time
+          from: left_sim_time          # NULL while the patient still holds the bed
+        # An element field of the binding
+        - name: claim
+          from: elem__claim

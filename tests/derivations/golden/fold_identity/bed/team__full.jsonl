@@ -1,0 +1,4 @@
+["t001", 86400000000000, 0, "c", "1", "1", "false", "q001", "Alpha", "surgical", "forming", "day"]
+["t002", 172800000000000, 0, "c", "1", "0", "false", "q001", "Bravo", "nursing", "forming", "day"]
+["t001", 172800000000000, 1, "u", "1", "1", "false", "q001", "Alpha", "surgical", "active", "day"]
+["t001", 259200000000000, 1, "u", "1", "1", "false", "q001", "Alpha", "surgical", "active", "night"]

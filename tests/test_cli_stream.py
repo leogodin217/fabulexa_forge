@@ -20,13 +20,11 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import duckdb
 import pytest
 import yaml
 from _support.sidecar_builder import identity_column as _identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
 
-from exporters.streaming._helpers import _membership_table_spec
+from exporters.streaming._helpers import write_positional_emit
 from fabulexa_forge.cli import cmd_stream, main
 from fabulexa_forge.exporters.streaming.types import StreamOutcome
 
@@ -50,90 +48,42 @@ _RECORD_COLS: list[dict[str, object]] = [
     },
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
-
-def _ddl(table: str, cols: list[dict[str, object]]) -> str:
-    parts = ", ".join(f'"{c["name"]}" {c["type"]}' for c in cols)
-    return f'CREATE TABLE "{table}" ({parts})'
-
-
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, object]],
-    rows: int,
-    record_kind: str | None = None,
-) -> dict[str, object]:
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    return spec
-
 
 def _build_spanning_emit(tmp_path: Path) -> Path:
     """Build a minimal single-branch emit with two kinds."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl("records__actor", _RECORD_COLS))
-    conn.execute(_ddl("records__task", _RECORD_COLS))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
     _DAY = 86_400_000_000_000
-    actor_rows = [
-        ("trunk", "a001", 1 * _DAY, True, None, 1 * _DAY, 0, "active"),
-        ("trunk", "a002", 2 * _DAY, False, 5 * _DAY, 5 * _DAY, 1, "inactive"),
-    ]
-    for row in actor_rows:
-        conn.execute(
-            'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?)', list(row)
-        )
-
-    task_rows = [
-        ("trunk", "t001", 1 * _DAY, True, None, 1 * _DAY, 0, "open"),
-    ]
-    for row in task_rows:
-        conn.execute(
-            'INSERT INTO "records__task" VALUES (?, ?, ?, ?, ?, ?, ?, ?)', list(row)
-        )
-
-    history_rows = [
-        ("trunk", "actor", "a001", "status", 1 * _DAY, "active"),
-        ("trunk", "actor", "a002", "status", 2 * _DAY, "active"),
-        ("trunk", "actor", "a002", "status", 4 * _DAY, "inactive"),
-        ("trunk", "task", "t001", "status", 1 * _DAY, "open"),
-    ]
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor", "records", _RECORD_COLS, 2, record_kind="actor"
+        records={
+            "actor": (
+                _RECORD_COLS,
+                [
+                    ("trunk", "a001", 1 * _DAY, True, None, 1 * _DAY, 0, "active"),
+                    (
+                        "trunk",
+                        "a002",
+                        2 * _DAY,
+                        False,
+                        5 * _DAY,
+                        5 * _DAY,
+                        1,
+                        "inactive",
+                    ),
+                ],
             ),
-            _table_spec(
-                "records__task", "records", _RECORD_COLS, 1, record_kind="task"
+            "task": (
+                _RECORD_COLS,
+                [("trunk", "t001", 1 * _DAY, True, None, 1 * _DAY, 0, "open")],
             ),
-            _table_spec("history", "fixed", _HISTORY_COLS, 4),
+        },
+        history=[
+            ("trunk", "actor", "a001", "status", 1 * _DAY, "active"),
+            ("trunk", "actor", "a002", "status", 2 * _DAY, "active"),
+            ("trunk", "actor", "a002", "status", 4 * _DAY, "inactive"),
+            ("trunk", "task", "t001", "status", 1 * _DAY, "open"),
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
     )
-    return tmp_path
 
 
 def _write_stream_config(config_path: Path, kinds: list[str]) -> None:
@@ -1304,62 +1254,22 @@ def _build_membership_emit(tmp_path: Path) -> Path:
     """Build a minimal single-branch emit with two membership tables."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir(parents=True, exist_ok=True)
-    db_path = emit_dir / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    cols_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _WAITERS_COLS)
-    conn.execute(f'CREATE TABLE "membership__queue__waiters" ({cols_ddl})')
-    waiters_rows: list[tuple[object, ...]] = [
-        ("trunk", "r1", 1 * _NS, 3 * _NS, "high"),
-        ("trunk", "r2", 2 * _NS, None, "low"),
-    ]
-    ph = ", ".join("?" for _ in _WAITERS_COLS)
-    for row in waiters_rows:
-        conn.execute(
-            f'INSERT INTO "membership__queue__waiters" VALUES ({ph})', list(row)
-        )
-
-    cols_ddl2 = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _MEMBERS_COLS)
-    conn.execute(f'CREATE TABLE "membership__team__members" ({cols_ddl2})')
-
     # Election resolution requires the owner kind to carry a declared
     # records table, even under the no-`keys` default.
-    owner_cols_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _RECORD_COLS)
-    for owner_kind in ("queue", "team"):
-        conn.execute(f'CREATE TABLE "records__{owner_kind}" ({owner_cols_ddl})')
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         emit_dir,
-        tables=[
-            _membership_table_spec(
-                "membership__queue__waiters",
+        records={"queue": (_RECORD_COLS, []), "team": (_RECORD_COLS, [])},
+        memberships={
+            ("queue", "waiters"): (
                 _WAITERS_COLS,
-                len(waiters_rows),
-                "queue",
-                "waiters",
+                [
+                    ("trunk", "r1", 1 * _NS, 3 * _NS, "high"),
+                    ("trunk", "r2", 2 * _NS, None, "low"),
+                ],
             ),
-            _membership_table_spec(
-                "membership__team__members", _MEMBERS_COLS, 0, "team", "members"
-            ),
-            {
-                "name": "records__queue",
-                "category": "records",
-                "record_kind": "queue",
-                "columns": _RECORD_COLS,
-                "rows": 0,
-            },
-            {
-                "name": "records__team",
-                "category": "records",
-                "record_kind": "team",
-                "columns": _RECORD_COLS,
-                "rows": 0,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+            ("team", "members"): (_MEMBERS_COLS, []),
+        },
     )
-    return emit_dir
 
 
 def _write_membership_debezium_config(config_path: Path, schemas_enable: bool) -> None:
@@ -1368,13 +1278,13 @@ def _write_membership_debezium_config(config_path: Path, schemas_enable: bool) -
         "content": "membership-events",
         "streams": [
             {
-                "name": "queue__waiters",
-                "membership": {"kind": "queue", "property": "waiters"},
+                "name": "engine__queue__waiters",
+                "membership": {"kind": "engine__queue", "property": "waiters"},
                 "fields": ["priority"],
             },
             {
-                "name": "team__members",
-                "membership": {"kind": "team", "property": "members"},
+                "name": "team__capacity__holders",
+                "membership": {"kind": "team", "property": "capacity__holders"},
                 "fields": [],
             },
         ],
@@ -1398,13 +1308,13 @@ def _write_membership_no_debezium_block_config(config_path: Path) -> None:
         "content": "membership-events",
         "streams": [
             {
-                "name": "queue__waiters",
-                "membership": {"kind": "queue", "property": "waiters"},
+                "name": "engine__queue__waiters",
+                "membership": {"kind": "engine__queue", "property": "waiters"},
                 "fields": ["priority"],
             },
             {
-                "name": "team__members",
-                "membership": {"kind": "team", "property": "members"},
+                "name": "team__capacity__holders",
+                "membership": {"kind": "team", "property": "capacity__holders"},
                 "fields": [],
             },
         ],
@@ -1418,8 +1328,8 @@ def _write_membership_jsonl_config(config_path: Path) -> None:
         "content": "membership-events",
         "streams": [
             {
-                "name": "queue__waiters",
-                "membership": {"kind": "queue", "property": "waiters"},
+                "name": "engine__queue__waiters",
+                "membership": {"kind": "engine__queue", "property": "waiters"},
                 "fields": ["priority"],
             },
         ],
@@ -1458,12 +1368,12 @@ class TestMembershipDebeziumCli:
         )
         capsys.readouterr()
         assert rc == 0
-        assert (out_dir / "queue__waiters.jsonl").exists()
-        assert (out_dir / "team__members.jsonl").exists()
+        assert (out_dir / "engine__queue__waiters.jsonl").exists()
+        assert (out_dir / "team__capacity__holders.jsonl").exists()
 
-        content = (out_dir / "queue__waiters.jsonl").read_text(encoding="utf-8")
+        content = (out_dir / "engine__queue__waiters.jsonl").read_text(encoding="utf-8")
         non_empty = [ln for ln in content.splitlines() if ln.strip()]
-        assert non_empty, "queue__waiters.jsonl must have at least one line"
+        assert non_empty, "engine__queue__waiters.jsonl must have at least one line"
         for line in non_empty:
             msg = json.loads(line)
             payload = msg["payload"]
@@ -1567,9 +1477,9 @@ class TestMembershipDebeziumCli:
         )
         capsys.readouterr()
         assert rc == 0
-        content = (out_dir / "queue__waiters.jsonl").read_text(encoding="utf-8")
+        content = (out_dir / "engine__queue__waiters.jsonl").read_text(encoding="utf-8")
         non_empty = [ln for ln in content.splitlines() if ln.strip()]
-        assert non_empty, "queue__waiters.jsonl must have JSONL lines"
+        assert non_empty, "engine__queue__waiters.jsonl must have JSONL lines"
         for line in non_empty:
             obj = json.loads(line)
             assert "op" in obj

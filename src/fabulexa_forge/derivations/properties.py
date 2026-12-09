@@ -5,7 +5,11 @@ Both the row-state-events fold and the state-at derivation reconstruct a kind's
 after-image from the same sidecar-declared classes: history-tracked properties (the
 `is True` convention) versus current-value properties, and the optional
 `presentation_id` surrogate. This module is the single implementation both derivations
-call, so the classification rule never drifts between them.
+call, so the classification rule never drifts between them. It also holds the
+as-of rule's two builders — the single-horizon history as-of join and the
+window carry onto probe rows — the any-kind `<kind>:<id>` history-value split the
+point-in-time reconstructions share, and the per-property fold columns (the
+any-kind id / kind pair) both folds select.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors, and
 stdlib. Never imports exporters.* or config.
@@ -16,10 +20,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 from fabulexa_forge._sql import _sql_literal
 from fabulexa_forge.errors import ExportError
+from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 
 
 def _validate_selected_properties(
@@ -31,8 +38,9 @@ def _validate_selected_properties(
 ) -> None:
     """Raise if any selected property has no prop__<property> column on the kind.
 
-    Shared by `partition_properties` and `resolve_stream_columns` (row_state_events.py)
-    so the existence check never drifts between call sites. `label` preserves each
+    Shared by `partition_properties`, `resolve_stream_columns` and
+    `build_row_state_events_sql` (row_state_events.py) so the existence check
+    never drifts between call sites. `label` preserves each
     call site's distinct error-message prefix ("kind" vs "stream kind").
 
     Args:
@@ -125,21 +133,20 @@ def build_history_asof_join(
     *,
     inclusive: bool,
 ) -> tuple[str, str]:
-    """Build a LEFT JOIN resolving one property's most-recent as-of history value.
+    """Build a LEFT JOIN resolving one property's as-of history value.
 
-    The as-of lookup is a windowed rank over each record's history rows for
-    (kind, prop), taking the most-recent one — a plain LEFT JOIN, not an ASOF
-    JOIN (ASOF matches a per-row correlated time; there is none here). With
-    bound_ns given, only rows at-or-before (inclusive=True) or strictly before
-    (inclusive=False) the bound are ranked. With bound_ns None every history
-    row is ranked — "most recent" is unbounded (the tape's end); inclusive is
-    then unused.
-
-    Shared by state_at.py's build_state_at_sql / build_state_at_end_sql
-    (exclusive horizon, unbounded end) and truncated_tape.py's
-    build_truncated_records_sql (inclusive T) — the identical windowed-rank
-    pattern, parameterized by the bound's inclusivity, so it never drifts
-    between the two point-in-time reconstructions.
+    The as-of rule: the value of the record's latest history row for
+    (kind, prop) at or before the bound (inclusive=True) or strictly before it
+    (inclusive=False), every row when bound_ns is None (the tape's end;
+    inclusive is then unused). NULL is carried as NULL. Rows tied on record
+    and instant resolve to the least value in VARCHAR order, a non-NULL value
+    beating NULL; the answer never depends on row order in the emit. A
+    windowed rank (sim_time DESC, then value ASC NULLS LAST), one probe per
+    record — a plain LEFT JOIN, not an ASOF JOIN (there is no per-row
+    correlated time). Shared by state_at.py's build_state_at_sql /
+    build_state_at_end_sql (exclusive horizon, unbounded end) and
+    truncated_tape.py's build_truncated_records_sql (inclusive T), so the rule
+    never drifts between the point-in-time reconstructions.
 
     The history read is schema-qualified (`main."history"`) and binds
     physical: truncated_tape.py composes this join inside a replacing
@@ -179,7 +186,8 @@ def build_history_asof_join(
         f'SELECT "record_id", "value" FROM ('
         f'SELECT "record_id", "value",'
         f" ROW_NUMBER() OVER ("
-        f'PARTITION BY "record_id" ORDER BY "sim_time" DESC'
+        f'PARTITION BY "record_id" ORDER BY "sim_time" DESC,'
+        f' CAST("value" AS VARCHAR) ASC NULLS LAST'
         f') AS "_rn"'
         f' FROM main."history"'
         f' WHERE "fork_path" = {fp_lit} AND "kind" = {kind_lit}'
@@ -189,3 +197,176 @@ def build_history_asof_join(
     )
     value_expr = f'CAST("{alias}"."value" AS VARCHAR)'
     return join_sql, value_expr
+
+
+def build_tracked_carry_sql(
+    fork_path: str,
+    kind: str,
+    tracked_props: Sequence[str],
+    probes_cte: str,
+    probe_time_column: str,
+    probe_columns: Sequence[str],
+) -> str:
+    """Carry each tracked property's as-of value onto every probe row.
+
+    The one window carry behind row-state-events' tracked after-image and the
+    SCD-2 version reconstruction. The kind's history rows for tracked_props
+    are interleaved with the probe rows per record_id and ordered by time, a
+    history row sorting before a probe at the same instant (the bound is
+    inclusive) and tied history rows sorting by value descending, NULLs
+    first, so the carried one — the last — is the least non-NULL value, or
+    NULL when every tied row is NULL. Each property's value is carried under
+    that one window, wrapped in a one-element list so a NULL history value is
+    a real carry (IGNORE NULLS skips only other properties' rows and the
+    probes). One sort however many properties. Exactly one output row per
+    probe row. Reads "history" unqualified, so under the base_relations shadow
+    wrap it reads the truncated presentation, as its callers do.
+
+    Args:
+        fork_path: The sole branch fork_path.
+        kind: The record kind.
+        tracked_props: The history-tracked properties to carry (bare names),
+            in output order; may be empty (the probes pass through alone).
+        probes_cte: The name of a CTE in the enclosing WITH holding the probe
+            rows; it has a record_id column.
+        probe_time_column: The probe CTE's sim-time column (ns) each probe is
+            read at.
+        probe_columns: The probe CTE's columns passed through, in order,
+            record_id and probe_time_column included.
+
+    Returns:
+        A SELECT body: probe_columns, then one VARCHAR column "_v<i>" per
+        tracked_props[i] holding its as-of value at the probe's time.
+    """
+    probe_cols = ", ".join(f'"{col}"' for col in probe_columns)
+    if not tracked_props:
+        return f'SELECT {probe_cols} FROM "{probes_cte}"'
+
+    # A history row fills the probe columns positionally: its record_id, its
+    # sim_time under the probe time column, NULL for every other probe column.
+    history_sources = {"record_id": '"record_id"', probe_time_column: '"sim_time"'}
+    history_cols = ", ".join(
+        history_sources.get(col, f'NULL AS "{col}"') for col in probe_columns
+    )
+    prop_list = ", ".join(_sql_literal(p) for p in sorted(tracked_props))
+    stream_sql = (
+        f'SELECT {probe_cols}, TRUE AS "_probe",'
+        f' NULL AS "property", CAST(NULL AS VARCHAR) AS "value"'
+        f' FROM "{probes_cte}"'
+        f" UNION ALL SELECT {history_cols}, FALSE,"
+        f' "property", CAST("value" AS VARCHAR)'
+        f' FROM "history"'
+        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
+        f' AND "kind" = {_sql_literal(kind)}'
+        f' AND "property" IN ({prop_list})'
+    )
+    carried = ", ".join(
+        f'LAST_VALUE(CASE WHEN "property" = {_sql_literal(prop)}'
+        f' THEN ["value"] END IGNORE NULLS) OVER "_w"[1] AS "_v{index}"'
+        for index, prop in enumerate(tracked_props)
+    )
+    return (
+        f"SELECT {probe_cols}, {carried}"
+        f" FROM ({stream_sql})"
+        f' WINDOW "_w" AS (PARTITION BY "record_id"'
+        f' ORDER BY "{probe_time_column}", "_probe",'
+        f' "value" DESC NULLS FIRST'
+        f" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"
+        f' QUALIFY "_probe"'
+    )
+
+
+def split_any_kind_history_value(value_expr: str) -> tuple[str, str]:
+    """Split a tracked any-kind reference's history value into kind and id.
+
+    The contract's `<kind>:<id>` form, split at the first colon (a kind never
+    contains one). Shared by the truncated tape and the SCD-2 per-version read
+    so the split cannot drift.
+
+    Args:
+        value_expr: A VARCHAR SQL expression holding the history value.
+
+    Returns:
+        (kind_expr, id_expr): VARCHAR SQL expressions — the text before and
+        after the first colon; both NULL when the value is NULL or holds no
+        colon.
+    """
+    colon = f"STRPOS({value_expr}, ':')"
+    kind_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, 1, {colon} - 1) END"
+    id_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, {colon} + 1) END"
+    return kind_expr, id_expr
+
+
+def selected_property_columns(
+    cols: "tuple[ColumnSpec, ...]", properties: frozenset[str]
+) -> list["ColumnSpec"]:
+    """The `prop__<p>` columns of `cols` whose bare name is selected, in sidecar
+    column-declaration order — the order both folds emit their properties in.
+
+    Args:
+        cols: records__<kind> columns in sidecar declaration order.
+        properties: The selected property names (bare).
+
+    Returns:
+        The selected property columns, in `cols` order.
+    """
+    return [
+        col
+        for col in cols
+        if col.name.startswith(PROP_PREFIX)
+        and col.name[len(PROP_PREFIX) :] in properties
+    ]
+
+
+def fold_property_column_names(col: "ColumnSpec") -> list[str]:
+    """The fold column names one selected `prop__<p>` column yields.
+
+    The one rule both folds' column orders follow: `prop__<p>`, then — when
+    the column carries `references_kind_column` (an any-kind reference) —
+    `ref_kind__<p>` immediately after it. A fixed reference or a scalar
+    yields its one column.
+
+    Args:
+        col: A records__<kind> `prop__<p>` column spec.
+
+    Returns:
+        `[prop__<p>]`, or `[prop__<p>, ref_kind__<p>]` for an any-kind reference.
+    """
+    if col.references_kind_column is None:
+        return [col.name]
+    return [col.name, REF_KIND_PREFIX + col.name[len(PROP_PREFIX) :]]
+
+
+def fold_property_exprs(
+    col: "ColumnSpec", tracked_value_expr: str | None
+) -> list[tuple[str, str]]:
+    """One selected property's fold columns as (VARCHAR expression, name) pairs.
+
+    Names follow fold_property_column_names. A constant (untracked) property
+    reads the records row `"_rec"` verbatim, cast to VARCHAR — for an any-kind
+    reference both the id column and its `references_kind_column`. A tracked
+    property reads `tracked_value_expr`; for an any-kind reference that
+    `<kind>:<id>` history value is split at its first colon
+    (split_any_kind_history_value) into the id (`prop__<p>`) and the kind
+    (`ref_kind__<p>`), both NULL for a NULL value or one with no colon.
+
+    Args:
+        col: A records__<kind> `prop__<p>` column spec.
+        tracked_value_expr: The as-of history value expression (VARCHAR) for a
+            tracked property, or None for a constant one.
+
+    Returns:
+        The (expression, column name) pairs in fold column order.
+    """
+    names = fold_property_column_names(col)
+    if tracked_value_expr is None:
+        sources = [col.name]
+        if col.references_kind_column is not None:
+            sources.append(col.references_kind_column)
+        exprs = [f'CAST("_rec"."{source}" AS VARCHAR)' for source in sources]
+    elif col.references_kind_column is None:
+        exprs = [tracked_value_expr]
+    else:
+        kind_expr, id_expr = split_any_kind_history_value(tracked_value_expr)
+        exprs = [id_expr, kind_expr]
+    return list(zip(exprs, names, strict=True))

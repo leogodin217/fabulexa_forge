@@ -1,18 +1,22 @@
-# FabulMixer demo preset — consumer-side flags for the ride-sharing demo.
+# FabulMixer demo preset: consumer-side flags for the ride-sharing demo.
 # ============================================================
-# Demo glue only — read by the demo launcher (`make mixer-demo EXAMPLE=...`), NEVER
-# by `fabulexa-forge`. Pairs with stream.yaml in this directory; the bundle is at ./bundle.
-# See dev/demo/README.md.
+# Demo glue only: read by the demo launcher (`make mixer-demo
+# EXAMPLE=ride-sharing`), never by `fabulexa-forge`. Pairs with stream.yaml in
+# this directory; the bundle is at ./bundle. See dev/demo/README.md.
 #
-# Ride-sharing topic set (stream.yaml's declared streams — source.yaml's names):
-#   trip             — actor sub-typed to its single declared sub-type (status);
-#                      actor_type=[trip], so the topic is `trip`, not `actor`
-#   trip_lifecycle   — journey_instance (current_state + trip_id); not sub-typed,
-#                      named for source.yaml's trip_lifecycle table
+# Topic set (stream.yaml's declared streams, named for the source extract's
+# tables):
+#   rides.trip    the trips table's changes (busiest strip): status and state
+#   rides.driver  the fleet's allocation: busy flips on each match and drop-off
 #
-# Without an explicit fact->dimension edge declared in the base-layer record_roles
-# for this emit, joins is empty. This is a valid pure read-back preset that
-# demonstrates the two-strip mixer board with no consumer join lag.
+# A read-back preset: no joins. A join is a fact topic whose payload names
+# another topic's key, and no streamed payload here names another streamed
+# record's key. A trip's rider, pickup zone and driver are role bindings, not
+# fields of the trip, so rides.trip carries no driver_id; a driver's payload
+# names its dispatch queue, which is not streamed. The board shows the two
+# strips side by side, demand against supply, with no consumer join lag. That
+# is the lesson of a CDC feed over a normalized schema: the link table does
+# not ride along with the rows it links.
 
 windows:
   - 3600000             # 1h tumbling window

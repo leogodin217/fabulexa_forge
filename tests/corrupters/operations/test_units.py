@@ -1,0 +1,262 @@
+"""Tests for the shared unit helpers in `_units.py`: the series-unit pool and
+the membership reference traversal."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+import pyarrow as pa
+import pytest
+
+from fabulexa_forge.corrupters.operations._units import (
+    membership_referenced_ids,
+    pool_series_units,
+)
+from fabulexa_forge.corrupters.state import CorruptState
+from fabulexa_forge.errors import CorruptError
+
+from .._helpers import column_spec, table_spec, working_table
+
+_FORK_PATH = "trunk"
+_SLICE_AT = 100
+
+
+def _history_spec() -> object:
+    return table_spec(
+        "history",
+        "fixed",
+        (
+            column_spec("fork_path", "VARCHAR"),
+            column_spec("kind", "VARCHAR"),
+            column_spec("record_id", "VARCHAR"),
+            column_spec("property", "VARCHAR"),
+            column_spec("sim_time", "BIGINT"),
+            column_spec("value", "VARCHAR"),
+        ),
+    )
+
+
+def _history_table(rows: Sequence[Mapping[str, object]]) -> pa.Table:
+    return working_table(_history_spec(), rows).data
+
+
+def _series_row(
+    sim_time: int,
+    value: str,
+    *,
+    fork_path: str = _FORK_PATH,
+    kind: str = "actor",
+    record_id: str = "a001",
+    property_: str = "status",
+) -> dict[str, object]:
+    return {
+        "fork_path": fork_path,
+        "kind": kind,
+        "record_id": record_id,
+        "property": property_,
+        "sim_time": sim_time,
+        "value": value,
+    }
+
+
+# ---------------------------------------------------------------------------
+# pool_series_units
+# ---------------------------------------------------------------------------
+
+
+def _series_units(
+    population: pa.Table, timeline_source: pa.Table, fork_path: str
+) -> tuple[tuple[str, str, str], ...]:
+    """`pool_series_units`' units, each located, in pool order."""
+    state = CorruptState(tables={})
+    try:
+        pool = pool_series_units(state, population, timeline_source, fork_path)
+    finally:
+        state.close()
+    return tuple(pool.locate(unit) for unit in range(len(pool)))
+
+
+class TestEnumerateSeriesUnits:
+    def test_lexicographic_order(self) -> None:
+        timeline = _history_table(
+            [
+                _series_row(10, "a", record_id="a002", property_="status"),
+                _series_row(20, "b", record_id="a002", property_="status"),
+                _series_row(10, "a", record_id="a001", property_="name"),
+                _series_row(20, "b", record_id="a001", property_="name"),
+                _series_row(10, "a", record_id="a001", property_="status"),
+                _series_row(20, "b", record_id="a001", property_="status"),
+            ]
+        )
+        units = _series_units(timeline, timeline, _FORK_PATH)
+        assert units == (
+            ("actor", "a001", "name"),
+            ("actor", "a001", "status"),
+            ("actor", "a002", "status"),
+        )
+
+    def test_single_event_series_excluded(self) -> None:
+        timeline = _history_table(
+            [
+                _series_row(10, "a", record_id="a001", property_="name"),
+                _series_row(10, "a", record_id="a002", property_="status"),
+                _series_row(20, "b", record_id="a002", property_="status"),
+            ]
+        )
+        units = _series_units(timeline, timeline, _FORK_PATH)
+        assert units == (("actor", "a002", "status"),)
+
+    def test_population_narrowing_membership_timeline_full(self) -> None:
+        timeline = _history_table(
+            [
+                _series_row(10, "a", record_id="a001", property_="status"),
+                _series_row(20, "b", record_id="a001", property_="status"),
+            ]
+        )
+        # `where` narrows the population to just one row of the series;
+        # membership still holds because the timeline (not the population)
+        # decides event count.
+        population = _history_table(
+            [_series_row(10, "a", record_id="a001", property_="status")]
+        )
+        units = _series_units(population, timeline, _FORK_PATH)
+        assert units == (("actor", "a001", "status"),)
+
+    def test_timeline_source_other_fork_path_rows_not_counted(self) -> None:
+        """A same-triple row on a different fork_path must not count toward
+        the series' timeline-count qualification threshold -- without the
+        fork_path skip, this two-row (one per fork_path) series would
+        wrongly qualify despite carrying only one event on `_FORK_PATH`."""
+        timeline = _history_table(
+            [
+                _series_row(10, "a", record_id="a001", property_="status"),
+                _series_row(
+                    20, "b", record_id="a001", property_="status", fork_path="other"
+                ),
+            ]
+        )
+        population = _history_table(
+            [_series_row(10, "a", record_id="a001", property_="status")]
+        )
+        units = _series_units(population, timeline, _FORK_PATH)
+        assert units == ()
+
+    def test_empty_when_nothing_qualifies(self) -> None:
+        timeline = _history_table([])
+        units = _series_units(timeline, timeline, _FORK_PATH)
+        assert units == ()
+
+    def test_missing_history_column_raises(self) -> None:
+        malformed = pa.table(
+            {
+                "fork_path": pa.array(["trunk"], type=pa.string()),
+                "kind": pa.array(["actor"], type=pa.string()),
+                "record_id": pa.array(["a001"], type=pa.string()),
+                "sim_time": pa.array([10], type=pa.int64()),
+                "value": pa.array(["a"], type=pa.string()),
+                # "property" column deliberately omitted
+            }
+        )
+        with pytest.raises(CorruptError):
+            _series_units(malformed, malformed, _FORK_PATH)
+
+
+# ---------------------------------------------------------------------------
+# membership_referenced_ids
+# ---------------------------------------------------------------------------
+
+
+def _ward_spec() -> object:
+    return table_spec(
+        "membership__patient__ward",
+        "membership",
+        (
+            column_spec("fork_path", "VARCHAR"),
+            column_spec("record_id", "VARCHAR"),
+            column_spec("joined_sim_time", "BIGINT"),
+            column_spec("member__consultant__kind", "VARCHAR"),
+            column_spec("member__consultant__id", "VARCHAR"),
+        ),
+        record_kind="patient",
+        property_="ward",
+    )
+
+
+class TestMembershipReferencedIds:
+    def test_collects_non_null_pairs_excludes_null_pairs(self) -> None:
+        state = CorruptState(
+            tables={
+                "membership__patient__ward": working_table(
+                    _ward_spec(),
+                    [
+                        {
+                            "fork_path": "trunk",
+                            "record_id": "p1",
+                            "joined_sim_time": 1,
+                            "member__consultant__kind": "doctor",
+                            "member__consultant__id": "d1",
+                        },
+                        {
+                            "fork_path": "trunk",
+                            "record_id": "p2",
+                            "joined_sim_time": 2,
+                            "member__consultant__kind": None,
+                            "member__consultant__id": None,
+                        },
+                    ],
+                )
+            }
+        )
+        assert membership_referenced_ids(state, "doctor", {"d1", "d2"}) == {"d1"}
+
+    def test_non_membership_tables_ignored(self) -> None:
+        records_spec = table_spec(
+            "records__doctor",
+            "records",
+            (
+                column_spec("fork_path", "VARCHAR"),
+                column_spec("record_id", "VARCHAR"),
+            ),
+            record_kind="doctor",
+        )
+        state = CorruptState(
+            tables={
+                "records__doctor": working_table(
+                    records_spec, [{"fork_path": "trunk", "record_id": "d1"}]
+                )
+            }
+        )
+        assert membership_referenced_ids(state, "doctor", {"d1"}) == set()
+
+    def test_kind_column_without_partner_id_column_is_skipped(self) -> None:
+        """A `member__<f>__kind` column whose partner `__id` column is absent
+        from the table's current schema -- an engine-invariant edge no
+        contract-conformant emit produces -- must not raise; the traversal
+        simply contributes no pair for it."""
+        malformed_spec = table_spec(
+            "membership__patient__ward",
+            "membership",
+            (
+                column_spec("fork_path", "VARCHAR"),
+                column_spec("record_id", "VARCHAR"),
+                column_spec("member__consultant__kind", "VARCHAR"),
+                # member__consultant__id deliberately omitted
+            ),
+            record_kind="patient",
+            property_="ward",
+        )
+        state = CorruptState(
+            tables={
+                "membership__patient__ward": working_table(
+                    malformed_spec,
+                    [
+                        {
+                            "fork_path": "trunk",
+                            "record_id": "p1",
+                            "member__consultant__kind": "doctor",
+                        }
+                    ],
+                )
+            }
+        )
+        assert membership_referenced_ids(state, "doctor", {"d1"}) == set()

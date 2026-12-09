@@ -60,10 +60,10 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 | [`incremental/fingerprint.py`](../../src/fabulexa_forge/incremental/fingerprint.py) | `compute_fingerprint` — the SHA-256 drip-identity digest |
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `IncrementalConfig` — the cross-mode `incremental` cadence block (sibling of `mode` and `rebase`) and its parse-time validator |
 | [`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py) | `QuerySpec` (`write_mode` / `upsert_key`) and `write_query_specs` — the mode-neutral compiled-table shape and full-export write dispatch every mode's windowed compile produces and this driver consumes |
-| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs(…, window)` — the dimensional horizon compile: the full-export compile over the truncated tape at each of the window's two horizons, composed per delivery class |
-| [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | `window_delivery_class` (the static per-table delivery class) and `check_key_columns_stable` (`KeyColumnsStable`, the always-on key rule `validate_table` runs — [`dimensional.md`](dimensional.md) § Validation Rules), both over the one horizon-invariance reading `_channel_variance`; `check_window_key_unique` (`WindowKeyDuplicate`); `compose_window_delta_sql` |
+| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs(…, window)` — the dimensional horizon compile: the full-export compile over the truncated tape at each of the window's two horizons, composed per delivery class, a records presenter read at more than one site bound `AS MATERIALIZED` |
+| [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | `window_delivery_class` (the static per-table delivery class) and `check_key_columns_stable` (`KeyColumnsStable`, the always-on key rule `resolve_table` runs — [`dimensional.md`](dimensional.md) § Validation Rules), both over the one horizon-invariance reading `_channel_variance`; `check_window_key_unique` (`WindowKeyDuplicate`); `compose_window_delta_sql` |
 | [`derivations/truncated_tape.py`](../../src/fabulexa_forge/derivations/truncated_tape.py) | `open_truncated_tape` / `TruncatedTape` — the emit presented as a producer slice at a horizon ([`derivations.md`](derivations.md) § The truncated-tape surface) |
-| [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `build_windowed_source_query_specs` — the source horizon compile (the plan and full-export renders over the truncated tape at each horizon; `state` / `junction` snapshot, event log append), `source_window_delivery` |
+| [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `build_windowed_source_query_specs` — the source horizon compile (the plan and full-export renders over the truncated tape at the window's end horizon; `state` / `junction` snapshot, the event log narrowed to the window's events and appended), `source_window_delivery` |
 | [`writers/duckdb.py`](../../src/fabulexa_forge/writers/duckdb.py) | `write_duckdb_window` — one-transaction-per-window append / replace / keyed upsert, bookkeeping tables |
 | [`errors.py`](../../src/fabulexa_forge/errors.py) | `IncrementalError` and its subclasses (config, regime, fingerprint, cursor, range) |
 
@@ -102,10 +102,15 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 compile ([`notices.md`](notices.md)). Every driver invocation derives exactly
 one window — an explicit `--from`/`--to` range is a single range-window — and
 the sink threads through with no forwarding or dedup logic. A dimensional
-or source window compiles twice, once per horizon, each a full-export compile,
-so a plan notice reaches the sink once per horizon compiled (twice per window);
-base compiles once. A `--next` drip re-emits its compile's notices
-each invocation; the sequence is deterministic and the repetition is the
+window compiles the end horizon, and the start horizon too when a compiled
+table is delta-bearing, each a full-export compile over the same config and
+sidecar; the end horizon's plan notices reach the sink, and the start
+horizon's (the same set, asserted a subset) are dropped, so a plan notice
+reaches the sink once per window — `predicate-value-outside-domain` and, on a
+marked bundle, `column-absent-from-corrupted-bundle`, the two codes the
+dimensional compile emits. Source compiles the end horizon only; base
+compiles once. A `--next` drip re-emits its compile's notices each
+invocation; the sequence is deterministic and the repetition is the
 contract.
 
 ### Two regimes, one window sequence
@@ -192,13 +197,14 @@ read by the classifier and the key gate alike so the two cannot drift):
 
 | Column form | Horizon-invariant iff |
 |---|---|
-| `from:` / `correlation:` / `value_map.from` / `decimal.from` / `date_parse.from` / `json_precision.from` / `derived: timestamp` `source` / `date_ref` `source` / `from` | The source column is constant: an identity column, `created_sim_time`, `sim_time`, `joined_sim_time`, `value` / `property` on a history grain, an element field, a `temporal_class: constant` property whatever its `history_tracked` flag (the contract's never-changes-after-creation guarantee — a genesis-tracked presentation mint qualifies; `history_tracked` is the SCD class, not the constancy answer, and the sidecar `immutable` flag is never consulted), a `history_tracked: false` property or its `ref_index__` sibling — or, on an `scd: type2` dim, any property (a version row carries its version's value). Not: `active`, `deactivated_at`, `last_mutation_sim_time` (the recorded trail advances), a tracked non-constant property on a non-versioned table, a property declaring neither temporal attribute (unknown constancy — refused, not admitted), `lead_sim_time`, `left_sim_time` |
+| `from:` / `correlation:` / `value_map.from` / `decimal.from` / `date_parse.from` / `json_precision.from` / `derived: timestamp` `source` / `date_ref` `source` / `from` | The source column is constant: an identity column, `created_sim_time`, `sim_time`, `joined_sim_time`, `value` / `property` on a history grain, an element field, a `temporal_class: constant` property whatever its `history_tracked` flag (the contract's never-changes-after-creation guarantee — a genesis-tracked presentation mint qualifies; `history_tracked` is the SCD class, not the constancy answer, and the sidecar `immutable` flag is never consulted), a `history_tracked: false` property — or, on an `scd: type2` dim, any property (a version row carries its version's value). An identity sibling (`ref_kind__<name>`, `ref_index__<name>`) changes only with its `prop__<name>` and is invariant iff that sibling is `temporal_class: constant` — a type-2 read does not excuse it, since history carries no per-version identity (a `slice_only` sibling is refused before this reading). `origin`, `origin_number`, `record_index` and a membership grain's `join_index` are set once and invariant. Not: `active`, `deactivated_at`, `last_mutation_sim_time` (the recorded trail advances), a tracked non-constant property on a non-versioned table, a property declaring neither temporal attribute (unknown constancy — refused, not admitted), `lead_sim_time`, `left_sim_time` |
 | `derived: scd_window: valid_from` / `date_ref: {scd_window: valid_from}` | Always (a version's start is its identity) |
 | `derived: scd_window: valid_to` / `date_ref: {scd_window: valid_to}` | Never (the successor closes it). The bound-shape `date_ref` answers from its own branch of the reading, evaluated before any source-column lookup — the reading's fall-through for a column with no source is "invariant", so the branch is load-bearing |
 | `derived: elapsed` | Never (the counterpart row may land later) |
 | `derived: ordinal` | `order_by` resolves to the grain's raw time key under a window-monotone rendering (`created_sim_time` on a records grain, `sim_time` on a history grain, `joined_sim_time` on a membership grain; not a `time` election — the election-aware ordinal amendment, [`dimensional.md`](dimensional.md) § Derived columns) **and** `partition_by` is horizon-invariant. Later rows then never renumber earlier ones |
-| `fk via: reference` | Every hop column on the resolved path is `temporal_class: constant` or `history_tracked: false` (the terminal `record_id` is identity) |
-| `fk via: membership` | On a membership grain without `as_of` — the FK is the row's own `member__<f>__id`. Never on a records grain (the binding may join later) and never for the point-in-time `as_of` form (its instant may be an interval end) |
+| `fk via: reference` | Every hop column on the resolved path is `temporal_class: constant` or `history_tracked: false` (the terminal `record_id` is identity; an any-kind hop's `ref_kind__` column is read through its `prop__` column's class) — and the destination population admits it (last row) |
+| `fk via: membership` | On a membership grain without `as_of` — the FK is the row's own `member__<f>__id` — and the destination population admits it (last row). Never on a records grain (the binding may join later) and never for the point-in-time `as_of` form (its instant may be an interval end) |
+| any `fk`: its destination population ([`dimensional.md`](dimensional.md) § Foreign keys) | Invariant when the destination is an unfiltered `records` grain (the population is the whole kind), or a `records` grain whose every `filter` key is horizon-invariant by this same column reading (membership in the population is fixed at creation: `origin` qualifies, `active` or a tracked property does not). Any other narrowed destination varies: the target may enter the destination's population later |
 | `lookup` | Always (`LookupColumnSafety` admits only `temporal_class: constant` reads) |
 | `null` | Always |
 
@@ -235,15 +241,24 @@ projected column** — a total order over distinct rows that needs no internal
 column (byte-identical duplicates, which the contract allows and the multiset
 difference preserves, are the only ties and are indistinguishable). A
 `snapshot` table's spec is the end-horizon query alone. The delta relation is
-schema-identical to the one-shot table.
+schema-identical to the one-shot table. Within each horizon's wrap, a truncated
+records presenter (one as-of rank over `history` per tracked property) that the
+compiled query reads at more than one site is bound `AS MATERIALIZED` — derived once
+per query rather than once per read, as DuckDB derives an inlined CTE at each
+reference — and every other replacing relation keeps the inlined binding, so a single
+read still takes the predicates pushed into it and an unread one is never derived. A
+read site is an occurrence of the relation's name in the compiled SQL; a miscount
+moves only memory, never a row. The source mode's event log is not a two-horizon
+difference: it is built once at the end horizon and narrowed to the window
+([`source.md`](source.md) § Incremental composition).
 
 **The compile over a selection.** `build_query_specs` (and the source mode's
 `build_windowed_source_query_specs`) takes a required `tables` argument — a
 collection of declared table names, or `None` for every declared table; every
 caller states its selection, and this driver passes `None`. A selection is a
 projection over the whole-shape compile: every declaration remains visible to
-resolution (fk targets, the election, sub-type domains), while the per-table
-loop — `validate_table`, the SQL compile, `WindowKeyDuplicate`, the fk-edge
+resolution (fk targets, the election), while the per-table
+loop — `resolve_table`, the SQL compile, `WindowKeyDuplicate`, the fk-edge
 elected-key guard, and plan notices — runs for the selected tables only, and
 the dim-side leg guard runs for exactly the dims a selected table's guarded
 edge reaches. An undeclared name is a programming error (an `assert`), never
@@ -251,41 +266,45 @@ an `ExportError`: the caller validates names first (the shaped head's
 selection gates, [`playback.md`](playback.md) § Shaped window), and a
 selection presumes the caller has run the always-on rules over the whole
 shape — unselected declarations are resolved against, never validated. The
-source engine's plan is whole-config at every horizon it opens — the plan
-is that mode's unit of validation, its data-dependent guards plan-scoped, not
-per output table — and `tables` decides only which units' specs are returned
-and whether the start horizon opens ([`source.md`](source.md) § Incremental
-composition).
+source engine opens the end horizon only, and its plan is whole-config there —
+the plan is that mode's unit of validation, its data-dependent guards
+plan-scoped, not per output table — so `tables` decides only which units' specs
+are returned ([`source.md`](source.md) § Incremental composition).
 
-**Horizon economy.** The end horizon is always opened; the start horizon is
-opened only when the compiled selection is **delta-bearing** — some compiled
-table's class is `upsert` or `append` (dimensional), or the event log is among
-the compiled units (source). A delta-free compile — a whole shape of
-`snapshot` tables, a source shape with no event log, or a shaped-head ask
-selecting only `snapshot` tables — opens one horizon: no start-horizon
-compile, guard, or notice. The delivered content is the same either way (a
-`snapshot` spec is the end-horizon query in both cases), and no verdict is
-lost: dimensional elected-key uniqueness is monotone under row-subsetting (a
-creation-constant surface unique over the rows at `h` is unique over the
-subset at `h'`) and `WindowKeyDuplicate` is defined over `state(h)` alone; the
-source plan-time uniqueness guard runs against the physical tape through the
-shared connection whichever truncated view the plan builds over (conservatively
-strict — a collision among rows the truncation drops still refuses), so the
-start-horizon plan's verdict is the end-horizon plan's.
+**Horizon economy.** The end horizon is always opened. A dimensional compile
+opens the start horizon only when the compiled selection is **delta-bearing** —
+some compiled table's class is `upsert` or `append`; a delta-free compile — a
+whole shape of `snapshot` tables, or a shaped-head ask selecting only `snapshot`
+tables — opens one horizon: no start-horizon compile, guard, or notice. A source
+compile always opens one horizon: its event log narrows the end horizon's log to
+the window rather than subtracting a start-horizon log. The delivered content is
+the same either way (a `snapshot` spec is the end-horizon query in both cases),
+and no verdict is lost: dimensional elected-key uniqueness is monotone under
+row-subsetting (a creation-constant surface unique over the rows at `h` is unique
+over the subset at `h'`) and `WindowKeyDuplicate` is defined over `state(h)`
+alone; the source plan reads no rows, and source's one data check — the
+elected-key check — runs once per invocation at the end horizon after the
+compile, reporting a corrupted elected key by the `elected-key-duplicate` notice
+rather than refusing ([`source.md`](source.md) § Identity and key election).
 
 **The recorded-trail condition.** The truncated tape presents
 `last_mutation_sim_time` as the recorded trail, honest at every horizon and
-advancing across windows (an `upsert` channel). The full export reads the
-physical value. The two agree — and the drained warehouse equals the full
-export on an lmst-sourced column — exactly when the producer holds the trail on
-every record ([`playback.md`](playback.md) § The recorded trail); the reference
-producer does.
+advancing across windows (an `upsert` channel). Source's `updated_at` renders the
+trail in its full export too, so a drained source warehouse equals the full export
+by construction. A dimensional lmst-sourced column's full export reads the
+physical value, so there the two agree — and the drained warehouse equals the full
+export on that column — exactly when the producer holds the trail on the record
+([`playback.md`](playback.md) § The recorded trail). The physical value exceeds
+the trail only through writes `history` does not record — at the supported format,
+writes to `slice_only` columns (`entered__<L>` by default), which every mode
+omits or refuses ([`slice-only.md`](slice-only.md)).
 
 | Edge | Result |
 |---|---|
 | Empty window | Header-only delta drops; snapshot tables re-emitted whole; a zero-row DuckDB transaction logging the window row |
 | Author table named `_export_meta` / `_export_windows` | Refused when the config loads — the dimensional mode's always-on `ReservedTableName` rule ([`dimensional.md`](dimensional.md) § Validation Rules), the source mode's plan-build rule — so a full export and a later drip on the same target agree by construction |
 | Semantically defective data (a corrupted emit) | Total: the horizon compile is the full-export compile, which already tolerates it; the only data-level refusal is `WindowKeyDuplicate` |
+| A marked (corrupted) bundle whose config names a column the bundle lacks | The horizon compile is the mode's full-export compile, so it inherits the mode's best-effort rule ([`dimensional.md`](dimensional.md), [`source.md`](source.md), [`base.md`](base.md) § Over a corrupted bundle): the column is dropped with its `column-absent-from-corrupted-bundle` notice, each invocation prints the same notices as the one-shot, and a drip to drained equals the one-shot export. A dimensional table the rule omits is omitted from every window |
 | An emit whose sidecar declares no `history` table | The trail is `greatest(created_sim_time, deactivated_at when ≤ T)`; a tracked property implies a `history` table by contract |
 
 Under `declare_keys` (base and source), the windowed compile resolves declared
@@ -464,8 +483,8 @@ a sibling `<out parent>/.tmp_<label>` and atomically renamed to `out`.
 3. **Reconciliation (DuckDB).** After each window is applied, every author-named
    dimensional table equals `state(end_k − 1)` as a multiset; after the tape drains,
    every table equals the full export under the table's deterministic `ORDER BY`
-   (physical insertion order may differ; the recorded-trail condition on
-   lmst-sourced columns).
+   (physical insertion order may differ; the recorded-trail condition on a
+   dimensional lmst-sourced column).
 4. **Concatenation (CSV).** Per class: `append` — the ordered concatenation of a
    table's drops equals the full export as a multiset; `upsert` — the concatenation
    reduced by latest-drop-wins per key equals the full export as a multiset;
@@ -482,6 +501,9 @@ a sibling `<out parent>/.tmp_<label>` and atomically renamed to `out`.
 7. **Determinism.** Same emit + config + code version → byte-identical CSV drops,
    identical labels and cursor contents, identical warehouse query results (DuckDB file
    bytes excluded, per the repo-wide stance).
+8. **A marked bundle drips as it exports.** A drip of a marked bundle to drained equals
+   its one-shot export, and each invocation emits the one-shot's
+   `column-absent-from-corrupted-bundle` notices, once each.
 
 **Relied on (upstream guarantees).** The sole branch's `slice_at` bounds all data
 `sim_time`s; the run-level `runtime` anchor is never altered by resume/fork; the
@@ -552,7 +574,40 @@ usage error on stderr, exit 1, before the emit opens).
   half-million-row bundle; the design was established empirically over every
   dimensional recipe before it was built, and the acceptance suite that drove it
   (drip-then-`compare` against the one-shot export; window k against a test-side
-  producer slice at the cutoff) is the regression gate.
+  producer slice at the cutoff) is the regression gate. The suite generates a case
+  for every dimensional, source and base recipe that takes a cadence (a recipe whose
+  config pins `base.slice_at` cannot, so it generates none); the recipe world puts a
+  membership transition on each side of every day cutoff — an interval joined in a
+  window with its leave masked open, an open interval closing in a later window, a
+  join and a leave at one instant, a leave at a window's first instant, a wait still
+  open at the tape's end ([`../recipes/README.md`](../recipes/README.md) § The recipe
+  world).
+- **Drip ≡ one-shot holds on real emits.** On the security-logs and nhs emits of
+  composite `5f64ab82` — security-logs weekly (13 windows), nhs monthly (36) — the
+  dimensional, source and base drips each reach drained with every window emitted,
+  equal their one-shot DuckDB export under `compare --tables <author tables>`, and
+  equal the one-shot export of a producer slice at the mid-tape cutoff; the five QA
+  gates pass on every one-shot export, `validate` passes every check (C1–C13,
+  C15–C20) on both emits, and a second nhs source drip is content-identical to the
+  first. Each case's membership collection crosses the cutoffs: the security-logs
+  `engine__decision.bindings` junction, the nhs `consultant.capacity__holders` fact
+  and junction.
+- **Every window peaks under the working bound.** The working bound is 4 GiB peak
+  resident memory. Measured per invocation (`/usr/bin/time -v`), each run alone on the
+  host at the default thread cap and THP `madvise`, every window of the six drips is
+  under it: with no DuckDB memory limit the highest is 3.41 GiB, and under the default
+  3 GiB limit ([`reader.md`](reader.md) § DuckDB resources) 3.465 GiB — both
+  security-logs' source drip, window 13. Under the limit the largest one-shot is
+  security-logs' source export at 2.56 GiB. A source window's peak tracks the tape
+  behind it, its last window 1.35 times its one-shot ([`source.md`](source.md)
+  § Incremental composition); a base window peaks near its one-shot (1.05–1.28 times).
+  A dimensional window still peaks well above its one-shot — 2.52 times on
+  security-logs (2.18 GiB against 0.87) and 3.80 times on nhs (1.61 GiB against a
+  0.42 GiB one-shot) at its last windows, growing with the tape behind each window; the
+  presenter materialization reduced it from 3.68 and 7.25 times. It is under
+  the bound with room, and is revisited if a larger emit pushes a dimensional window
+  toward 4 GiB. Peak figures taken before 2026-12-04 were measured with THP `always`,
+  under which the same compiles peaked between 5 % and 65 % higher.
 - **`upsert` by default, `append` only where total.** Delete-by-key-then-insert is
   correct for every table with a stable unique key; insert-only is an optimization
   admitted only where every channel is provably invariant, because a wrong `append`

@@ -386,7 +386,7 @@ def build_elapsed_expr(
     where_parts = []
     for disc_col, disc_val in el.other_where.items():
         # disc_col existence is guaranteed by check_elapsed_columns_exist at
-        # validate_table; hard lookup fails loud if that invariant is ever bypassed.
+        # resolve_table; hard lookup fails loud if that invariant is ever bypassed.
         col_type = col_types[disc_col]
         where_parts.append(
             render_predicate_condition(disc_col, disc_val, col_type, None)
@@ -608,7 +608,7 @@ def build_column_expr(
         config: The dimensional config (required for fk columns).
         sidecar: The open emit's sidecar (required for fk columns).
         election: The resolved election (for fk columns), or None to
-            resolve the all-default election internally (every population
+            resolve the all-default election internally (every kind
             elects record_id).
         grain_alias: SQL alias of the base grain table (default: "_grain").
             Used to qualify from/correlation column references.
@@ -659,7 +659,6 @@ def build_column_expr(
             check_fk_target_is_dim,
         )
         from fabulexa_forge.exporters.dimensional.populations import (
-            resolve_dim_source_populations,
             resolve_fk_surface,
         )
 
@@ -668,24 +667,17 @@ def build_column_expr(
         resolved_election = (
             election if election is not None else resolve_election(sidecar, None)
         )
-        dim_populations = resolve_dim_source_populations(
-            sidecar, target_kind, target_table_decl.source.filter
-        )
         resolved_surface = resolve_fk_surface(
-            resolved_election,
-            dim_populations,
-            col_decl.fk.target_key,
-            f"{table_decl.name}.{col_decl.name}",
+            resolved_election, target_kind, col_decl.fk.target_key
         )
         return build_fk_expr(
             col_decl=col_decl,
             table_decl=table_decl,
             source_grain=source_grain,
             anchor_kind=anchor_kind,
-            target_kind=target_kind,
+            destination=target_table_decl,
             sidecar=sidecar,
             resolved_surface=resolved_surface,
-            dim_populations=dim_populations,
         )
     if col_decl.derived is not None:
         derived = col_decl.derived
@@ -867,7 +859,7 @@ def build_table_provenance(
 
     Shared by every grain builder (records, history_point, history_interval,
     membership, scd: type2) — all resolve the same source_table_name that
-    `validate_table` already returned, so one pass over table_decl.columns
+    `resolve_table` already returned, so one pass over table_decl.columns
     covers every grain uniformly.
 
     Args:

@@ -2,10 +2,12 @@
 
 Guards single-branch, enforces the conformant-source precondition, checks the
 emit-dependent business rules, materializes the working set, threads the
-operations over it with per-operation seeded RNG sub-streams, hands the result
-to the base-emit writer, and assembles + writes the defect manifest. See
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Solution, §
-Determinism and canonical ordering (normative).
+operations over it with per-operation seeded RNG sub-streams, resolves each
+operation's impact from its drafts, hands the result
+to the base-emit writer, assembles the defect manifest, self-checks the written
+emit against it, and writes the manifest. See
+`docs/architecture/corrupters.md` § Operations apply in order over a shared working
+set, § Determinism, canonical ordering, and the config fingerprint.
 """
 
 from __future__ import annotations
@@ -16,18 +18,28 @@ from typing import TYPE_CHECKING
 
 from fabulexa_forge import __version__
 from fabulexa_forge._sql import quote_identifier
+from fabulexa_forge.corrupters._shapes import row_category_for_table
 from fabulexa_forge.corrupters.base_writer import write_base_emit
 from fabulexa_forge.corrupters.fingerprint import fingerprint_config
+from fabulexa_forge.corrupters.impact.drafts import ResolutionScope
+from fabulexa_forge.corrupters.impact.resolve import resolve_impacts
 from fabulexa_forge.corrupters.manifest import DefectSource
 from fabulexa_forge.corrupters.manifest_build import (
     build_defect_manifest,
     write_defect_manifest,
 )
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
-from fabulexa_forge.corrupters.state import CorruptReport, CorruptState, WorkingTable
+from fabulexa_forge.corrupters.self_check import check_output_against_manifest
+from fabulexa_forge.corrupters.state import (
+    CorruptReport,
+    CorruptState,
+    OperationOutcome,
+    WorkingTable,
+)
 from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.errors import CorruptValidationError
+from fabulexa_forge.reader import CorruptionMark, run_database_error
 from fabulexa_forge.reader.conformance import validate as run_conformance
 
 if TYPE_CHECKING:
@@ -35,7 +47,6 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import CorruptConfig, CorruptOperation
     from fabulexa_forge.corrupters.manifest import DefectRecord
-    from fabulexa_forge.corrupters.state import OperationOutcome
     from fabulexa_forge.reader.emit import Emit
 
 
@@ -58,7 +69,7 @@ def _sidecar_sha256(emit: "Emit") -> str:
 
 
 def _check_source_conformant(emit: "Emit") -> None:
-    """Refuse a source emit that fails any C1-C16 check.
+    """Refuse a source emit that fails any C1-C20 check.
 
     Args:
         emit: The open source emit.
@@ -70,7 +81,7 @@ def _check_source_conformant(emit: "Emit") -> None:
     failing = [result.check for result in report.results if not result.passed]
     if failing:
         raise CorruptValidationError(
-            f"source emit is not C1-C16 conformant; failing checks: {failing}"
+            f"source emit is not C1-C20 conformant; failing checks: {failing}"
         )
 
 
@@ -174,18 +185,32 @@ def corrupt_emit(
     """Apply a corrupter config to an open emit and write the broken emit + defect
     manifest.
 
-    Guards single-branch, verifies the source emit is C1-C16 conformant
+    Guards single-branch, reads the source's forge_corruption marks (a
+    malformed member refuses before any other work), verifies the source emit
+    is C1-C20 conformant
     (conformance.validate; a corrupter refuses to interpret a non-conformant input --
     the agreement invariant's precondition), runs the emit-dependent business rules,
     materializes every source table into a CorruptState, threads the operations in
     list order (each with its own seeded RNG sub-stream and resolved `rule` label),
-    hands the result to write_base_emit, then collects every operation's declared
-    DefectRecords, computes the manifest provenance (source sidecar SHA-256 +
-    base_format_version, the config fingerprint via fingerprint_config, and the code
-    version), calls build_defect_manifest, and writes defects.json beside run.duckdb
-    + base.json via write_defect_manifest. Every corrupt run writes the manifest. The
-    output is a structurally-conformant (C1-C5, C8) base emit that intentionally
-    fails the semantic checks its operations targeted.
+    resolves each applied operation's drafts into DefectRecords through
+    resolve_impacts (over a ResolutionScope of the operation's replaced
+    tables, the working state, the source sidecar, fork_path and the branch's
+    slice_at) and builds its OperationOutcome, hands the result to
+    write_base_emit (with the source's marks followed by this run's mark --
+    `__version__` and the config fingerprint, computed once and shared with
+    the manifest -- and the fork_path as census branch when the source
+    carries a row_census), closes the working set's connection (on failure too),
+    then collects every operation's resolved DefectRecords, computes the
+    manifest provenance (source sidecar SHA-256 + base_format_version, the
+    config fingerprint via fingerprint_config, and the code version), calls
+    build_defect_manifest with the source sidecar's table registry (each name
+    with its RowRef category), runs the self-check
+    (check_output_against_manifest: validate over the written emit, every
+    failing check declared), and writes defects.json beside run.duckdb +
+    base.json via write_defect_manifest. Every corrupt run that passes the
+    self-check writes the manifest. The output is a base emit that fails the
+    checks its operations break -- every break, structural or semantic, is
+    declared.
 
     out_dir is created if absent; if it already holds a run.duckdb or base.json the
     run refuses rather than overwrite (a corrupt run never clobbers an existing emit,
@@ -205,36 +230,83 @@ def corrupt_emit(
     Raises:
         ExportError: The emit is not single-branch (trunk-only stage; from
             require_single_branch).
-        CorruptValidationError: The source emit fails a C1-C16 check, a business
+        SidecarStructureError: The source's forge_corruption member is
+            malformed (before out_dir is touched).
+        CorruptValidationError: The source emit fails a C1-C20 check, a business
             rule fails (checked against the per-operation evolved schema), a
             retype cast is impossible, out_dir already holds an emit, or the
             working set is left with zero rows across every table after the
             last operation (the total-erasure guard).
         RunDatabaseError: Reading a source table via Emit.query_arrow fails (the
-            reader failure domain).
+            reader failure domain), or a DuckDB statement of the operations or
+            the base-emit write runs out of memory (carrying the reader's
+            sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT), or reading the
+            written emit during the self-check fails.
+        CorruptError: The self-check finds a failing check, structural or
+            semantic, that no defect declares (a forge defect); run.duckdb and
+            base.json stay written in out_dir, defects.json is not written.
+        RuntimeEnvironmentError: A FABULEXA_FORGE_DUCKDB_* variable carries a
+            value the reader refuses (the working and output connections open
+            under the reader's settings).
         ExportRuntimeError: Writing the output run.duckdb / base.json /
             defects.json fails (the writer failure domain -- never the reader's
             RunDatabaseError).
     """
+    import duckdb
+
     fork_path = require_single_branch(emit.sidecar)
+    source_marks = emit.sidecar.forge_corruption
+    slice_at = emit.sidecar.branches()[0].slice_at
     _check_source_conformant(emit)
     validate_corrupt_config(config, emit.sidecar)
     _check_out_dir_available(out_dir)
 
+    fingerprint = fingerprint_config(config)
     state = _materialize_state(emit)
 
     outcomes: list[OperationOutcome] = []
     records: list[DefectRecord] = []
-    for index, operation in enumerate(config.operations):
-        rule = _resolve_rule(operation, index)
-        rng = _operation_rng(config.seed, index)
-        handler = CORRUPTER_REGISTRY[operation.kind]
-        outcome = handler.apply(state, operation, rule, rng, fork_path, emit.sidecar)
-        outcomes.append(outcome)
-        records.extend(outcome.defects)
+    try:
+        for index, operation in enumerate(config.operations):
+            rule = _resolve_rule(operation, index)
+            rng = _operation_rng(config.seed, index)
+            handler = CORRUPTER_REGISTRY[operation.kind]
+            applied = handler.apply(
+                state, operation, rule, rng, fork_path, emit.sidecar
+            )
+            defects = resolve_impacts(
+                ResolutionScope(
+                    before=applied.before,
+                    state=state,
+                    drafts=applied.drafts,
+                    sidecar=emit.sidecar,
+                    fork_path=fork_path,
+                    slice_at=slice_at,
+                )
+            )
+            outcomes.append(
+                OperationOutcome(
+                    kind=applied.kind,
+                    tables=applied.tables,
+                    units_selected=applied.units_selected,
+                    units_affected=applied.units_affected,
+                    defects=defects,
+                )
+            )
+            records.extend(defects)
 
-    _check_not_totally_erased(state)
-    write_base_emit(state, emit.sidecar.raw, out_dir)
+        _check_not_totally_erased(state)
+        write_base_emit(
+            state,
+            emit.sidecar.raw,
+            out_dir,
+            marks=(*source_marks, CorruptionMark(__version__, fingerprint)),
+            census_branch=fork_path if emit.sidecar.row_census is not None else None,
+        )
+    except duckdb.OutOfMemoryException as exc:
+        raise run_database_error("corrupt failed", exc) from exc
+    finally:
+        state.close()
 
     source = DefectSource(
         sidecar_sha256=_sidecar_sha256(emit),
@@ -242,10 +314,14 @@ def corrupt_emit(
     )
     manifest = build_defect_manifest(
         source=source,
-        config_fingerprint=fingerprint_config(config),
+        config_fingerprint=fingerprint,
         code_version=__version__,
         records=records,
+        tables={
+            spec.name: row_category_for_table(spec) for spec in emit.sidecar.tables()
+        },
     )
+    check_output_against_manifest(out_dir, manifest)
     write_defect_manifest(manifest, out_dir)
 
     return CorruptReport(outcomes=tuple(outcomes))

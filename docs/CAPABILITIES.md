@@ -37,6 +37,13 @@ as has the Stage-4 corrupter family (`fabulexa-forge corrupt`). Stage 5's
 queue-state export remains planned; its point-in-time prong is retired, delivered
 by `mode: base`.
 
+Every mode reads the vendored contract's declared record types one kind at a time.
+How each mode presents the columns the contract adds — lifecycle state, origins,
+capacity and booking, any-kind references, membership join order — is that mode's
+port. Every mode is ported, as are the derivations layer, incremental export, the
+companion artifacts, playback (both tiers and the stream head), the mixer and the
+corrupters, and so are the datasets.
+
 ---
 
 ## Overview
@@ -62,38 +69,48 @@ through the one reader; the vendored `contract/` is the only coupling (see `../C
 See [`architecture/reader.md`](architecture/reader.md) and
 [`architecture/conformance.md`](architecture/conformance.md).
 
-- ✓ **Open an emit** — `open_emit(emit_dir)` over `run.duckdb` + `base.json`.
+- ✓ **Open an emit** — `open_emit(emit_dir)` over `run.duckdb` + `base.json`, under
+  three DuckDB settings each with an environment override: a 4-thread cap
+  (`FABULEXA_FORGE_DUCKDB_THREADS`), a 3 GiB memory limit past which DuckDB spills
+  (`FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT`), and a per-process spill directory under the
+  system temp directory (`FABULEXA_FORGE_DUCKDB_TEMP_DIR`). None changes a result; a
+  query that cannot finish within the limit fails naming the variable. Every measured
+  run of every mode on the security-logs and nhs emits peaks under 4 GiB at the
+  defaults. A batched read surface (`query_batches`, one cursor per answer) sits
+  beside the row-tuple and columnar ones. See [`architecture/reader.md`](architecture/reader.md) § DuckDB
+  resources.
 - ✓ **Sidecar parse + version-gate** — typed view of `base.json`; refuse any
   `base_format_version` the vendored contract does not define (no auto-upgrade).
 - ✓ **Typed accessors** — tables, columns, branches, `runtime` anchor, `pinned_ids`,
   `enum_domains`, per-column `references`, and the per-column temporal pair
   (`history_tracked` + the `Sidecar.temporal_class` narrowing accessor — verbatim
   carry, never inferred) — all read from the sidecar, never hard-coded.
-- ✓ **Conformance C1–C15** — reimplemented independently of the producer (`fabulexa-forge
-  validate <emit_dir>`). The producer's reference conformance checker is a reference to
-  read, never a dependency.
+- ✓ **Conformance C1–C13, C15–C20** — the contract's nineteen checks (it defines no
+  C14), reimplemented independently of the producer (`fabulexa-forge validate
+  <emit_dir>`), every one exhaustive: the registry-consistency check (C12), reference
+  resolution (C17), lifecycle state (C18), origin and links (C19), and join order
+  (C20) among them. The producer's reference conformance checker is a reference to
+  read, never a dependency. See [`architecture/conformance.md`](architecture/conformance.md).
 - ✓ **Records-column taxonomy** — `records_column_role` classifies every
   records-category column by name family (`identity` / `presentation` / `lifecycle` /
-  `payload`, or loudly *no role*); the one classifier conformance C5, the source
-  planner, and dimensional `init` read through. `ref_index_sibling` owns the
-  `prop__<name>` ↔ `ref_index__<name>` pairing rule.
-- ✓ **Record-role registry accessor** — `Sidecar.record_roles()` exposes the optional
-  `record_roles` registry as a typed `RecordRoles` view (or `None` when absent),
-  resolving each kind's warehouse role (`dimension` / `fact`) — `actor` per sub-type,
-  every other kind as a bare role — without callers re-deriving the object-vs-string
-  rule.
-- ✓ **Sub-type column partition accessor** — `Sidecar.sub_type_columns()` exposes the
-  optional `sub_type_columns` partition as a typed `SubTypeColumns` view (or `None`
-  when absent, distinct from a present-but-empty per-sub-type list), naming the value
-  columns each sub-type of a sub-typed kind declares — the NULL-disambiguation surface
-  (structurally-inapplicable vs value-absent). C14 verifies its consistency; `init`
-  reads it to prune per-sub-type column proposals.
+  `payload`, or loudly *no role*) — `origin`, `origin_number` and `ref_kind__<name>`
+  are identity, engine-written `prop__` columns payload; the one classifier
+  conformance C5, the source planner, and dimensional `init` read through.
+  `ref_index_sibling` owns the `prop__<name>` ↔ `ref_index__<name>` pairing rule.
+- ✓ **Declared registries** — `Sidecar.types()`, `Sidecar.lifecycles()` and
+  `Sidecar.engine_kinds()` expose the sidecar's three registries as typed, verbatim,
+  slice-stable views (a type's role, origins, lifecycles, collections and capacity; a
+  lifecycle's states and subject; an engine kind's role and collections), checked at
+  the structural floor. `Sidecar.role_of(kind)` is the one narrowing point for a
+  kind's warehouse role (`dimension` / `fact`) — read, never inferred. `ColumnSpec` /
+  `TableSpec` carry `engine_written`, `engine_owned`, `references_kinds`,
+  `references_kind_column` and `ids_of_kind_in` verbatim. See
+  [`architecture/reader.md`](architecture/reader.md) § The declared registries.
 - ✓ **Presentation-keys accessor** — `Sidecar.presentation_keys()` exposes the optional
   `presentation_keys` block as a typed `PresentationKeys` view (or `None` when absent —
   "no claims"), strict on read: a present-but-incoherent block raises
   `PresentationKeysInvalidError` rather than yielding claims a consumer would key on.
-  Beside it, the contract's union-safety algebra (`union_safe`, `combined_claim`) as
-  pure, kind-scoped functions. See [`architecture/reader.md`](architecture/reader.md)
+  One `key` claim per kind carrying `presentation_id`. See [`architecture/reader.md`](architecture/reader.md)
   § The presentation-keys registry is strict on read.
 - ✓ **Documentation view** — `Sidecar.documentation()` resolves the emit's five
   documentation surfaces (per-column `description`/`unit`, `tables[].description`,
@@ -113,79 +130,118 @@ See [`architecture/reader.md`](architecture/reader.md) and
 
 Each mode reads the same emit and writes a different target shape.
 
-- ✓ **base** *(Stage 3)* — flat single-branch projection: one table per records kind,
-  one row per record, every tracked property carrying its reconstituted value. No
-  declared-table grammar and no classification — every records kind yields exactly one
-  table; membership, junction, and fact tables are never emitted. Each table presents
+- ✓ **base** *(Stage 3)* — flat single-branch projection: one table per kind (each
+  type and engine kind of the emit), one row per record, every tracked property
+  carrying its reconstituted value. No declared-table grammar and no classification —
+  every kind yields exactly one table, empty when the kind has no rows; membership,
+  junction, and fact tables are never emitted. Each table presents
   both encodings of every identity: an integer `<kind>_key` surrogate first (the
   record's `record_index`), the opaque `id` beside it, and after each reference
   property's id column a `<p>_key` carrying the target's index — re-derived at the
   table's own horizon, never read from the emitted `ref_index__` column, and NULL for a
-  reference that resolves to nothing. It composes the
-  shipped state-at derivation for values and the record-index derivation for keys as its
+  reference that resolves to nothing. Every reference resolves over its declared
+  targets: an **any-kind reference** ships its id, its `ref_kind__<p>` kind and a
+  per-row `<p>_key` into the kind it names, a tracked one's `<kind>:<id>` history value
+  split correctly at every horizon. `origin` and `origin_number` ship on every table.
+  It composes the shipped state-at derivation for values, the record-index derivation
+  for keys and the origin relation for the creation-constant labels as its
   *whole* engine (no new point-in-time
   reconstruction path) at one of three horizons: the tape's end by default (current
   state, via the end-of-tape entry point), an inclusive `slice_at: T` point-in-time
   horizon for a full export, or each window's horizon under an incremental
   invocation (a per-window full-table snapshot) — `slice_at` and `incremental` are
   mutually exclusive at load time. A `slice_only` property is omitted with a
-  `slice-only-column-omitted` notice (the source-style auto-projection posture; the
-  sub-typed-discriminator carve-out honored, a `rename` naming an omitted column
-  errors). Operational presentation defaults (prefix-stripped table names,
+  `slice-only-column-omitted` notice (the source-style auto-projection posture; a
+  `rename` naming an omitted column errors). Operational presentation defaults (prefix-stripped table names,
   `record_id` → `id`, `<kind>_key` / `<p>_key` for the two key families) apply,
-  overridable via `exclude`/`rename` keyed on the contract identity; a name collision
-  fails fast. Data columns cast back from the state-at codec VARCHAR to their
+  overridable via `rename` keyed on the contract identity, with `exclude` one list of
+  kind names; a name collision fails fast. Data columns cast back from the state-at codec VARCHAR to their
   declared sidecar types, so the table is typed, not all-string. The wallclock
   anchor is **optional** — absent one, lifecycle timestamps stay raw sim-time ns
   (explicitly unlike source, which requires a resolved anchor) — so raw sim-time
   keys remain a legitimate landing shape. A base export over a corrupted emit
   surfaces the corrupter's declared defects unchanged (test-guarded, never
-  special-cased). CSV + DuckDB output. See
+  special-cased), and every join is one row per record on a row-duplicated emit.
+  CSV + DuckDB output (CSV byte-identical, DuckDB content-identical across runs). See
   [`architecture/base.md`](architecture/base.md). *Teaches: incremental ETL, SCD
   merge, point-in-time / feature-store reconstruction.*
-- ✓ **dimensional** *(Stage 2)* — star schema. `records__<kind>` → `dim_*` (SCD-2 wide
-  via `LEAD`, or Type-1 sub-type split); `history` point/interval and membership-binding
-  grains → `fact_*`; typed `prop__` columns read directly (no JSON expansion); FK
-  labeled-edge pathfind (reference + membership); `lookup` record-attribute
-  enrichment (slice-value projection, gated to `temporal_class: constant`).
-  Declarative, domain-agnostic config; CSV + DuckDB output. See
+- ✓ **dimensional** *(Stage 2)* — star schema over the contract's declared record
+  types. `records__<kind>` → `dim_*` (SCD-2 wide via `LEAD`, or Type-1; one type
+  splits into several dims by a `source.filter` on any column, `origin` and lifecycle
+  state included); `history` point/interval and membership-binding grains → `fact_*`
+  (a `history_interval` over a lifecycle's state is its journey, keeping the
+  `NULL`-state creation interval of a lifecycle not started at creation); typed
+  `prop__` columns read directly (no JSON expansion). FK labeled-edge pathfind over
+  reference + membership edges, **any-kind references included** — an `engine__decision`
+  fact reaches the dimension of the record it decided about, a `{column, kind}` path
+  hop naming which declared target an any-kind hop takes. **FK closure over the
+  destination**: every FK resolves over the population of the dimension it names, so
+  an FK into a filtered dimension is `NULL` where its target lies outside the filter —
+  no dangling key, full, windowed and shaped playback alike. Membership tables are
+  located by sidecar entry and membership rows keyed and ordered by `join_index`; a
+  membership edge's member kind is checked against the declared `references_kinds`.
+  A filter or `history_point` value outside its column's declared domain (`enum_domains`,
+  a type's origin ids, an any-kind column's `references_kinds`) draws a
+  `predicate-value-outside-domain` notice. **SCD-2 version boundaries over projected
+  tracked columns**: a type-2 table versions only at the change instants of the tracked
+  columns it outputs (a lifecycle it does not project starts no version), never repeats
+  a version, and a type-2 table projecting no tracked column is refused. The
+  contract-added columns (`origin`, `origin_number`, `ref_kind__`, `join_index`, the
+  engine-written lifecycle, capacity, booking and parent-link columns) present through
+  the existing column modes. `lookup` record-attribute enrichment (slice-value
+  projection, gated to `temporal_class: constant`, any-kind hops included).
+  Declarative, domain-agnostic config; CSV + DuckDB output (CSV byte-identical,
+  DuckDB content-identical across runs). See
   [`architecture/dimensional.md`](architecture/dimensional.md). *Teaches: data
   warehousing, BI, star-schema design.*
 - ✓ **source** *(Stage 3)* — the well-architected app database, declared table by
   table: *things get tables; events get the log.* A source config declares every
   output table through the declared-table grammar — author-verbatim name, source
-  populations (`kind`, optional `sub_types` subset, or a `membership` reference),
-  optional per-table `columns` / `rename`, and optional row selection. A records declaration renders as a
+  population (a `kind` or a `membership` reference),
+  optional per-table `columns` or `ignore` / `rename` (`columns` enumerates the
+  projection, `ignore` drops a few source columns from the default projection;
+  both keyed on source column names), and optional row selection. A records declaration renders as a
   `state` thing-table (one current row per record, soft-delete lifecycle:
-  `created_at` / `updated_at` / `active` / `deactivated_at`); a membership
+  `created_at` / `updated_at` / `active` / `deactivated_at`, `updated_at` the recorded
+  trail in every export and window); a membership
   declaration as a `junction` association table (`joined_at` / `left_at`, NULL
-  while open); the single `events` block as one polymorphic audit log at event
+  while open; `join_index` leading its order), located by sidecar entry. Every
+  referencing column renders the elected surface of the kind each row names over its
+  declared targets; an **any-kind reference** presents as a polymorphic `<p>` /
+  `<p>_kind` pair in state tables and changesets; `origin` and `origin_number` are
+  opt-in columns; engine-written lifecycle, capacity, booking and parent-link columns
+  are ordinary payload. The single `events` block as one polymorphic audit log at event
   grain (`id`, `item_type`, `item_id`, `event`, `occurred_at`, `changes` — a
   deterministic JSON changeset of `[old, new]` pairs composing the
   row-state-events and membership-events folds, keyed by a dense tape-anchored
   `id` that publishes the log's total order and is its primary key under
-  `declare_keys`), with `only` / `ignore`
-  audited-property filters per source. Row selection narrows a declared unit on
-  two axes: `sub_types` picks populations, and `where` — a scalar-or-list
-  predicate gated to `temporal_class: constant` payload properties, so its row
-  set is identical at every horizon — picks rows. Both are legal on state
-  tables, junction tables, and event-log sources; on a membership unit they read
-  the *owner* through a fan-out-free identity join, so a sub-typed kind's
-  junctions and join/leave streams split alongside its state tables, and a kind
-  partitioned by an undeclared-but-constant property (a de facto discriminator)
-  splits into separate tables with separate audit streams. Predicate literals
-  are cast against the sidecar's declared type at plan time, and two event
-  sources auditing one item space are legal only where their owner `sub_types`
-  or a common predicated column's typed value sets are disjoint. `init` proposes
-  per-sub-type junction and membership-event stubs for a sub-typed owner, and
-  never proposes a `where`. An author-declared domain vocabulary
+  `declare_keys`; no `[null, null]` entry in any changeset), with `only` / `ignore`
+  audited-property filters per source. Row selection narrows a declared unit by
+  `where` — a scalar-or-list predicate keyed on source column names and gated to
+  creation-constant columns (`constant` properties, `origin` / `origin_number`, a
+  constant reference's kind column), so its row set is identical at every horizon; a
+  value outside the column's declared domain (`enum_domains`, origin ids,
+  `references_kinds`) draws a notice. A kind splits by `origin` into separate tables
+  and audit streams. It is legal
+  on state tables, junction tables, and event-log sources; on a membership unit
+  it reads the *owner* through a fan-out-free identity join, so a kind split by a
+  constant property splits into separate tables with separate audit streams, its
+  junctions alongside. Predicate literals are cast against the sidecar's
+  declared type at plan time, and two event sources auditing one item space are
+  legal only where a common predicated column's typed value sets are disjoint.
+  `init` proposes from the registries: an active state table per type, named for it,
+  engine kinds and collections commented with the name left to the author, the
+  `versions` event log over each type with a tracked column, and never a `where`;
+  a type's reference whose every target kind it proposes commented out is written
+  as a commented `ignore:` on the type's table and its `versions` source, so the
+  unedited proposal ships no edge into a table it does not ship. An author-declared domain vocabulary
   resolves kind names and `changes` keys that would otherwise render engine
   vocabulary as data: `source.kind_labels` (engine kind → domain label,
   applied wherever a kind name renders as a value — item-type defaults,
   `<f>_kind` entries, junction member-kind values, identity fall-through for
   anything unmapped) plus per-events-source `item_type` (wholesale item-type
   override) and `rename` (audited property → `changes` output key). Sidecar facts gate declarations (unknown
-  kind / sub-type / membership fails fast); they never decide layout — omission
+  kind / membership fails fast); they never decide layout — omission
   is the exclusion mechanism, and a config declaring no output is a load-time
   error. Operational presentation defaults (prefix-stripped names,
   `record_id` → `id`) apply throughout; a name collision fails fast. Source
@@ -197,22 +253,23 @@ Each mode reads the same emit and writes a different target shape.
   log appended with exactly the window's events — the no-CDC nightly-extract
   archetype whole. A
   source export over a corrupted emit surfaces the corrupter's declared defects
-  unchanged (test-guarded, never special-cased). CSV + DuckDB output. See
+  unchanged (test-guarded, never special-cased): a corrupted elected key draws the
+  `elected-key-duplicate` notice and the dirty dump still lands, every identity join
+  one row per record. CSV + DuckDB output (CSV byte-identical, DuckDB
+  content-identical across runs). See
   [`architecture/source.md`](architecture/source.md). *Teaches: app-database
   schemas, audit logs, source-to-warehouse ETL.*
 - ◐ **streaming** *(Stage 3)* — `fabulexa-forge stream` replays the base layer as an ordered
   event stream of author-declared streams: a `streams` list of named declarations, each
-  feeding from one kind's populations (one or more sub-types, or the whole kind) or one
-  membership table, where the stream `name` *is* the topic — the Kafka topic, the
+  feeding from one kind or one membership table, where the stream `name` *is* the topic — the Kafka topic, the
   `<name>.jsonl` filename. Each stream projects its own `properties` / `fields` after-image
-  (per-sub-type column lists from the sidecar's `sub_type_columns` partition; `[]` is an
-  identity-only notification feed), while the event set is payload-independent — a fact of
-  the stream's populations, row-level CDC. Two content axes: `state-changes` replays
+  (`[]` is an identity-only notification feed), while the event set is
+  payload-independent — a fact of the stream's kind, row-level CDC. Two content axes: `state-changes` replays
   `history` + the records spine as a `c`/`u`/`d` CDC stream, one event per record state
   change; `membership-events` replays the `membership__<K>__<p>` interval tables,
   unpivoting each interval into a `join` (always) and a `leave` (when the element left
   within the slice), keyed on the owner — an append-only fact log. The cross-mode `keys`
-  election block elects the message key per population (`record_id` default /
+  election block elects the message key per kind (`record_id` default /
   `record_index` / `presentation_id`), with after-image references rendered in their
   target's elected surface ([`architecture/key-election.md`](architecture/key-election.md)).
   Serialized to stdout (all topics interleaved in global `seq` order), one
@@ -221,7 +278,7 @@ Each mode reads the same emit and writes a different target shape.
   resolution). Two formats: `jsonl` (flat `{seq, op, ts, kind, key, after}`) and
   `debezium` (the Debezium value message — `{schema?, payload}` with per-stream value
   schemas, the configurable masquerade `source` identity, the `table_identity` knob
-  reporting the per-event `route_table` leaf or the stream name, and epoch-millisecond
+  reporting the per-event `route_table` leaf (the kind) or the stream name, and epoch-millisecond
   `ts_ms`; requires a resolved anchor; both content types — `membership-events` renders
   insert-only with the domain op as a leading `event` column). Full-row after-images,
   anchored timestamps; composes the row-state-events (two-scope) and membership-events
@@ -229,10 +286,13 @@ Each mode reads the same emit and writes a different target shape.
   cap, or as-fast-as-possible (`--speed` / `--idle-cap` / `--fast`). Each stream carries
   the same three author surfaces the batch modes carry. **Output vocabulary:** after-image
   keys are bare property / field names (a reference field expands to a `<f>_kind` /
-  `<f>_id` pair), renamable per stream with `rename`, while `kind_labels` maps engine kind
-  → domain label wherever a kind name renders as a *value* (the envelope `kind` default,
-  member-kind payload entries; identity fall-through for anything unmapped) and a
-  per-stream `kind_label` names the concept that feed represents. **Identity
+  `<f>_id` pair, and an any-kind reference to a `<p>` / `<p>_kind` pair whose id renders
+  in the elected surface of the kind its row names), renamable per stream with `rename`,
+  while `kind_labels` maps engine kind → domain label wherever a kind name renders as a
+  *value* (the envelope `kind` default, member-kind and `<p>_kind` payload entries;
+  identity fall-through for anything unmapped) and a per-stream `kind_label` names the
+  concept that feed represents. Engine-written columns — lifecycle state, capacity,
+  booking, parent links — are ordinary payload properties. **Identity
   projection:** a per-stream `identity` list declares which gated identity surfaces the
   after-image publishes beside the elected message key (the elected surface alone by
   default), every published surface running the election's gates; a published
@@ -240,15 +300,21 @@ Each mode reads the same emit and writes a different target shape.
   resolved key applies to the message key, the after-image entry, the Debezium `d`
   before-image, and the value schema at once. One naming authority feeds the rendered
   rows and the Debezium value schema, so they cannot disagree. **Row selection:** `where` — the same
-  scalar-or-list predicate gated to `temporal_class: constant` payload properties, so a
-  stream's event set is identical at every instant of the tape — on both stream shapes,
-  plus owner `sub_types` on a membership stream, read through the shared fan-out-free
-  parent lookup; a selection matching nothing yields a declared-but-empty topic, and an
-  unobserved predicate value draws a notice rather than an error. **Change scope:**
+  scalar-or-list predicate keyed by base column names (`prop__<p>`, `origin`,
+  `origin_number`, `ref_kind__<p>`, the spelling source and dimensional use) and gated
+  to creation-constant columns, so a stream's event set is identical at every instant
+  of the tape — on both stream shapes,
+  read through the shared fan-out-free parent lookup (the owner's, on a membership
+  stream); a selection matching nothing yields a declared-but-empty topic, and an
+  out-of-domain predicate value draws a notice rather than an error. **Change scope:**
   `only` / `ignore` narrow which properties' changes fire a `u`, independently of what the
   stream projects — so a notification-shaped feed and a lifecycle-only feed are both
   expressible. `init` proposes none of the three: each is author intent with no
-  sidecar-derived value. The CLI verb is delivered over the playback seam's
+  sidecar-derived value. **Bounded memory:** each stream is one query read in batches
+  from its own cursor and merged lazily, so neither the verb, stream playback nor the
+  mixer holds a tape — security-logs' 1.2-million-event `init` proposal streams in
+  2.63 GiB peak; on a corrupted bundle a duplicated record's copies stream in one
+  fixed order, ranked once per records row (2.92 GiB with 19 duplicated hosts). The CLI verb is delivered over the playback seam's
   stream head + render surface, which also offers (library-only, no CLI or YAML
   surface) bounded replay (`events(T1, T2)`), mid-tape join (`seek(T, end)` —
   Debezium snapshot-then-stream with `r` read events, the live phase bounded
@@ -264,8 +330,10 @@ Each mode reads the same emit and writes a different target shape.
 
 ### Shared exporter features *(Stage 2 unless noted)*
 
-- ✓ **Type / table exclusion** — `exclude.kinds` / `exclude.tables` drop kinds or
-  sidecar tables before export (validated so no declared table sources an excluded one).
+- ✓ **Type / table exclusion** — dimensional's `exclude.kinds` / `exclude.tables` drop
+  kinds or sidecar tables before export (validated so no declared table sources an
+  excluded one); base's `exclude` is one list of kind names; source excludes by
+  omission.
 - ✓ **Table / column rename** — every output `name` is author-verbatim; `init` proposes
   prefix-stripped names with a structural-column collision check. Every output mode can
   name its payload columns: the dimensional grammar names each column outright, source
@@ -282,26 +350,31 @@ Each mode reads the same emit and writes a different target shape.
   ones; `fk`, `correlation`, `ordinal`, and `elapsed` are refused there.
 - ✓ **`init`** — generate a commented candidate config from the sidecar; `--mode`
   selects the target (`dimensional`, the default, `source`, or `streaming`). Dimensional
-  reads `record_roles` for warehouse role, kinds, discriminators, membership tables,
-  `history_tracked`; when the sidecar carries `sub_type_columns`, each
-  per-sub-type stub proposes only that sub-type's declared columns
-  (structurally-inapplicable columns pruned); absent the field, it falls back to
-  the full union. Each SCD-2 column proposal states its versions-per-record ratio
+  proposes **from the registries**: one stub per type in name order (`dim_<T>` or
+  `fact_<T>` by its role from `Sidecar.role_of`; a dimension stub proposes no lifecycle
+  columns and is type-2 only when a column it proposes is tracked), each followed by one
+  active journey fact per lifecycle (`fact_<T>_<L>`, a `history_interval` over its
+  state); then one commented-out stub per engine kind, its name left to the author
+  beside the kind's description, so no active table is named for the base layer's
+  vocabulary. `origin` is proposed on a multi-origin type. A fact stub's constant
+  fixed references to other types are proposed **active**, following the target's
+  declared role — an `fk` to a dimension, a correlation key to a fact — so the
+  unedited proposal's facts join their dimensions. Every other reference edge (on a
+  dimension stub, tracked, any-kind, or into an engine kind) and every membership
+  reference field is offered as a comment candidate; the active part exports unedited. Each SCD-2 column proposal states its versions-per-record ratio
   from the sidecar's advisory `row_census` — the evidence that a tracked column is
   operational state rather than a slowly-changing attribute — and says so
-  explicitly when the emit carries no census. Source proposes one state table per records kind (combined,
-  with the per-sub-type split alternative in comments), one junction table per
+  explicitly when the emit carries no census. Source proposes one state table per records kind, one junction table per
   membership table, an `events` stub covering every tracked kind
   (lifecycle-only kinds and membership sources commented out), and the election-menu
-  `keys` block — consuming no `record_roles`; the emitted config always parses
-  and plans clean. Streaming proposes one live stream per population — per declared
-  sub-type for a sub-typed kind (names verbatim, `properties` from the
-  `sub_type_columns` partition), per kind for a flat kind — with the membership-events
-  alternative fully commented, name-collision losers and topic-illegal names commented
-  out, and the election-menu `keys` block; the emitted config always parses and streams
-  clean, and a recordless emit is refused rather than proposed. Every mode's `keys`
+  `keys` block; the emitted config always parses and plans clean. Streaming
+  proposes one live stream per records kind, named by its kind (types, then engine
+  kinds), the membership-events alternative fully commented with each stream's name
+  left to the author, a commented `debezium.source` skeleton for `--fmt debezium`, and
+  the election-menu `keys` block; the emitted config always parses and streams clean,
+  and a recordless emit is refused rather than proposed. Every mode's `keys`
   proposal is the one shared election menu — a uniform `record_index` active line
-  with each population's resolvable alternatives as comments, rendered by a single
+  with each kind's resolvable alternatives as comments, rendered by a single
   renderer and gate-clean by construction.
 - ✓ **List-valued row predicates** *(dimensional, source, streaming)* — every predicate
   value in
@@ -310,12 +383,10 @@ Each mode reads the same emit and writes a different target shape.
   (`tables[].where`, `events.sources[].where`), and in streaming's two
   (`streams[].where` on either stream shape) is a scalar or a non-empty list of
   alternatives, compiling to `=` or `IN` through one rendering authority. A list is
-  what groups several discriminator values into one named table — the domain's own
+  what groups several values of a constant column into one named table — the domain's own
   shape (an NHS "Emergency Care" dataset spanning several decision types) instead of
   one table per value or one undifferentiated table. Equality and set membership
-  only; entries over distinct columns are AND-joined. On a sub-typed dim's
-  discriminator the value set also selects the dim's source population set, keeping
-  FK output closed over its target. Each mode adds its own gate on which columns are
+  only; entries over distinct columns are AND-joined. Each mode adds its own gate on which columns are
   addressable — never a second value grammar. See
   [`architecture/row-predicates.md`](architecture/row-predicates.md).
   *Teaches: authoring warehouse subject areas that don't line up 1:1 with source
@@ -333,25 +404,52 @@ Each mode reads the same emit and writes a different target shape.
   drips: every table's `key` must identify the same row for the whole run, and
   that is a load-time rule of the mode (`KeyColumnsStable`), not a windowed one,
   so the one-shot export and the drip refuse the same configs. Source: the same
-  horizon compile — `state` / `junction` snapshots, the event log appended. A
-  window with no delta-delivered table compiles the cutoff horizon only. Base: every table reconstructed at the window horizon — a full-table
+  horizon compile at the cutoff alone — `state` / `junction` snapshots, the event log
+  narrowed to the window's events and appended. A dimensional window with no
+  delta-delivered table compiles the cutoff horizon only. Base: every table reconstructed at the window horizon — a full-table
   snapshot per kind per window. Any mode: a growing DuckDB warehouse (cursor
-  atomic with data) or one CSV drop directory per window. See
+  atomic with data) or one CSV drop directory per window. Drip ≡ one-shot is
+  checked on every recipe that takes a cadence and on two real emits
+  (security-logs weekly, nhs monthly). Peak memory is per window and every window of
+  both emits' drips is under 4 GiB (highest 3.465 GiB, security-logs' last source
+  window); a dimensional window still peaks at 2.5–3.8 times its one-shot. See
   [`architecture/incremental.md`](architecture/incremental.md). *Teaches:
   incremental / merge ETL, landing zones, late-arriving data, building SCD-2
   yourself.*
 - ✓ **Playback seam** *(Stage 3; a library surface, no CLI verb of its own)* —
-  drive an emit as a tape from Python. Tier 1: `open_playback` → `events` /
-  `snapshot` / `seek` over atom populations. Tier 2: `open_shaped_playback` →
-  `window(T1, T2, tables=…)` / `state(T, tables=…)` over a declared dimensional
-  or source shape, each answer tagged with its static delivery class
-  (`snapshot` / `upsert` / `append`), with per-ask table selection — any subset
-  of `tables()`, answered identically however the tables are grouped, and a
-  selection with no delta table opening one horizon. Pull-only, deterministic,
-  stateless; every static rule runs at open, so every table that opens can be
-  windowed. See [`architecture/playback.md`](architecture/playback.md).
+  drive an emit as a tape from Python. Tier 1: `open_playback(emit, selection,
+  anchor, notice_sink)` → `events` / `snapshot` / `seek` over atom populations —
+  each kind (declared types and `engine__<name>` kinds alike) and each collection,
+  named as the engine names it (`capacity__holders`, `waiters`, `roles__bound`).
+  It reads in bounded memory (per-atom SQL in batches, merged lazily; Python's peak
+  does not grow with the tape) and numbers `seq` the same from any entry point.
+  Every answer shows what the bundle holds: each record's identity — `record_id`,
+  `presentation_id`, its creation order `record_index` and its cause `origin` /
+  `origin_number` (narrow with `identity`) — engine-written state such as
+  `state__<L>` and `capacity__*` in the default property set, an any-kind reference
+  as the `prop__<p>` / `ref_kind__<p>` pair, and `join_index` on every membership
+  answer, so two stays of one member in one owner are told apart and a `leave`
+  pairs with its `join`. `snapshot` honours the selection's instance ids. A
+  corrupted bundle plays too: a duplicated record's copies replay in the same order
+  every run, and on a `corrupt`-marked bundle a property or field the bundle lacks
+  is omitted with a `column-absent-from-corrupted-bundle` notice instead of an
+  error. Tier 2: `open_shaped_playback` → `window(T1, T2, tables=…)` /
+  `state(T, tables=…)` over a declared dimensional or source shape, each answer
+  tagged with its static delivery class (`snapshot` / `upsert` / `append`), with
+  per-ask table selection — any subset of `tables()`, answered identically however
+  the tables are grouped, and a selection with no delta table opening one horizon.
+  A source shape's `state(T)` is the same compile as its `window()`, so it gives
+  the same `elected-key-duplicate` notice on a corrupted key. Pull-only,
+  deterministic, stateless; every static rule runs at open, so every table that
+  opens can be windowed. At real scale (composite's security-logs and nhs emits,
+  four DuckDB threads, the 3 GiB limit, THP `madvise`) every call peaks under
+  4 GiB — highest 3.52 GiB, security-logs' source `state(slice_at)` — with shaped
+  asks taking about 1–15 s, tier-1 `snapshot` under 3 s and `events` / `seek` under
+  30 s. See [`architecture/playback.md`](architecture/playback.md); loom's view of
+  the surface, with every figure, is
+  [`migrations/loom-base-format-15.md`](migrations/loom-base-format-15.md).
   *Teaches: CDC replay, point-in-time reconstruction, feeding a live consumer
-  from a finished run at its own cadence.*
+  from a finished run at its own cadence, reading a corrupted feed.*
 - ✓ **Timestamp rebasing** *(Stage 2)* — map `sim_time` (ns offset) to wallclock
   through the resolved effective anchor: an author-chosen origin (`rebase.base_date` /
   `--base-date`) and zone (`rebase.timezone` / `--timezone`), falling back to the
@@ -408,8 +506,10 @@ Each mode reads the same emit and writes a different target shape.
   linkage, or ordering derives from a `slice_only` column's value. Author-named reads
   refused always-on (dimensional + streaming); auto-projected surfaces omit with a
   notice (source renders, base's flat projection, `init` proposals); `lookup` regated to
-  `temporal_class: constant`; one mechanical carve-out for the sub-typed
-  discriminator. See [`architecture/slice-only.md`](architecture/slice-only.md).
+  `temporal_class: constant`. The declared class alone decides — engine-written
+  columns included, so a lifecycle's `entered__<L>` column is refused or omitted like
+  any other; dimensional also refuses a `ref_kind__` / `ref_index__` identity column
+  whose sibling reference is `slice_only`. See [`architecture/slice-only.md`](architecture/slice-only.md).
 - ✓ **Declared keys** *(post-Stage 4)* — opt-in `declare_keys` on the base and source
   modes: each output table declares a record-identity primary key plus
   `presentation_id` uniqueness exactly where the sidecar's `presentation_keys` block
@@ -420,14 +520,14 @@ Each mode reads the same emit and writes a different target shape.
   validated against data. See
   [`architecture/declared-keys.md`](architecture/declared-keys.md).
 - ✓ **Key election** *(post-Stage 4)* — cross-mode `keys` config block electing, per
-  population (per sub-type for sub-typed kinds, per kind for flat), which of the emit's
-  identity surfaces — `record_id` / `record_index` / `presentation_id` — presents as
-  that population's exported identity, with every referencing column rendered in its
+  kind, which of the emit's identity surfaces — `record_id` / `record_index` /
+  `presentation_id` — presents as that kind's exported identity, with every referencing column rendered in its
   *target's* elected surface (re-derived at the export horizon through the record-index
   / presentation-key join relations). Statically gated against the sidecar's
-  `presentation_keys` registry and the contract's union-safety algebra (one table, one
-  identity surface; edges pairwise union-safe); one render-time uniqueness guard
-  refuses silently-broken joins over corrupted identities. Source renders the elected
+  `presentation_keys` registry (electing or publishing `presentation_id` on a kind with
+  no claim is refused, on every kind target); a render-time uniqueness guard in base,
+  dimensional and streaming refuses silently-broken joins over corrupted identities,
+  and source reports the same breach as an `elected-key-duplicate` notice. Source renders the elected
   surface per declared table (the event-log `item_id` as a polymorphic edge); base
   makes the id-space value surface elective beside its
   always-on index keys; dimensional FKs inherit the destination dim's election
@@ -435,7 +535,7 @@ Each mode reads the same emit and writes a different target shape.
   elected surface as the message key (one stream, one key surface) and lets a
   per-stream `identity` list publish further gated surfaces in the after-image, every
   published surface running the election's gates; `init` proposes the `keys` block as
-  a visible election menu — a uniform `record_index` active line plus per-population
+  a visible election menu — a uniform `record_index` active line plus per-kind
   commented alternatives, gate-clean by construction, with the config loaders
   refusing duplicate YAML mapping keys so activating an alternative without removing
   the active line is a named error. Absent the block, output keeps the `record_id`
@@ -447,8 +547,10 @@ Each mode reads the same emit and writes a different target shape.
   datasets (inside a CSV output directory; as `<db-stem>-<mode>-*` siblings of a
   `.duckdb` file). The README renders from the packaged per-mode template, the
   optional author `readme_overlay` markdown (H2 slots: `## overview`,
-  `## table: <name>` — exact-match grammar, plan-time refusal of notes naming
-  tables the export does not produce), and derived facts (columns/types from the
+  `## scenario` — replaces, or with an empty body withholds, the emit's
+  scenario narrative in README and manifest, the manifest naming the overlay
+  as its origin — and `## table: <name>` — exact-match grammar, plan-time
+  refusal of notes naming tables the export does not produce), and derived facts (columns/types from the
   materialized Arrow schema, declared keys, row counts, anchor, emit identity).
   The manifest embeds the full config and per-table facts under a pinned byte
   form. Artifacts are inert (dataset bytes, notices, exit codes identical with
@@ -467,7 +569,8 @@ Each mode reads the same emit and writes a different target shape.
   companion-writing mode's config (dimensional column entry, source / base
   `descriptions` maps) re-voices a column's rendered description author-first
   — inherited prose replaced, computed columns documentable, units and value
-  lists untouched. An optional table-level `description` on the same modes'
+  lists untouched; a source events source's `description` re-voices its
+  `item_type` label's gloss. An optional table-level `description` on the same modes'
   table-addressing entries (dimensional / source table entries, base rename
   entries) replaces the forwarded `tables[].description` the same way. The
   source event log — whose forge-constructed table and columns inherit
@@ -520,8 +623,9 @@ Each mode reads the same emit and writes a different target shape.
   *Teaches: the calendar dimension every star schema joins its fact instants
   to for by-month / by-weekday / by-quarter analysis.*
 - ✓ **Notice channel** — deterministic, non-fatal informational records (`Notice`)
-  through a required caller-supplied sink; CLI renders one line per notice to stderr,
-  off stdout. See [`architecture/notices.md`](architecture/notices.md).
+  through a required caller-supplied sink, in every mode and every playback head; CLI
+  renders one line per notice to stderr, off stdout. A library caller imports
+  `Notice` / `NoticeSink` from `fabulexa_forge.playback` (or `fabulexa_forge.notices`). See [`architecture/notices.md`](architecture/notices.md).
 - ○ **Dry-run / combine** — preview without writing; compose multiple emits.
 
 ### Queue-state export *(Stage 5)*
@@ -551,11 +655,10 @@ these are out of reach until the contract restores multi-branch / provenance:
 
 ## Corrupters *(Stage 4)*
 
-Read base, write base. Break **semantic** conformance (C6/C7/C9–C13, including C13's
-genesis clause — now a declared impact) while preserving **structural** conformance
-(C1–C5, C8, C13's structural clauses, and the sidecar-only C14 and C15); output stays base-shaped
-so any exporter can run
-downstream of a corrupter. A `CorruptConfig` YAML envelope (sibling of `ExportConfig` /
+Read base, write base. Break conformance on purpose — the semantic checks (C6, C7,
+C9–C11, C13's genesis clause, C16–C20) and, through `schema_drift`, the structural C3 and
+C12 — and declare every break; every exporter runs downstream of a corrupter, best-effort
+on what the bundle lacks. A `CorruptConfig` YAML envelope (sibling of `ExportConfig` /
 `StreamConfig`) declares a seed and an ordered list of operations over a shared
 selector/distribution/placement grammar; every run also writes `defects.json`, a
 deterministic, label-grade defect manifest naming every injected defect and the guarantee
@@ -567,38 +670,47 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   sentinel-disguised null, identity mutations (typo, case, whitespace), truncation,
   precision-drop, magnitude-scale, mojibake/format-dirt, an intra-column resample, and an
   out-of-domain synthesize. Family A's completion, alongside `null_cells` — never nulls a
-  value itself, and the only corrupter operation that can trip C12.
+  value itself; its out-of-domain synthesize (with `duplicate_rows`' mutation mode)
+  is what trips C16.
 - ✓ **Duplicate, near-duplicate & conflicting-duplicate rows** (`duplicate_rows`) — exact
   copies, near-duplicates perturbed by a numeric-additive `jitter` distribution, or
   conflicting duplicates whose copy is transformed through a `mutation` (the same
   eleven-kind vocabulary `mutate_cells` uses) — the split-brain / fuzzy-entity-resolution
   shape (`"Jon"` / `"John"`, a stale price on a second copy).
 - ✓ **Row deletion** (`delete_rows`) — remove sampled rows from records/membership
-  tables, declaring the referential, pin, and history wake the removal trips: an orphaned
-  `history` series (C6), a dangling pin (C9), a dangling membership reference (C10), or
-  subconformance the check suite cannot see.
+  tables, declaring the referential and history wake the removal trips: an orphaned
+  `history` series (C6), a dangling membership reference (C10), an unresolved reference
+  (C17), an ownerless roles row or subjectless decision (C18), a gap in a member's join
+  order (C20), or a contract-only break (`record_index` gap, ownerless membership). A
+  deletion never trips the pin check (C9 holds a pinned id to at most one row).
 - ✓ **Phantom-row injection** (`insert_rows`) — clone sampled donor rows under a fresh,
   plausible `record_id` guaranteed absent from the kind's id universe; optionally
-  resample matched payload columns so the ghost record doesn't mirror its donor.
-- ✓ **Schema drift** (`schema_drift`) — rename/retype/drop payload columns.
+  resample matched payload columns so the ghost record doesn't mirror its donor. A phantom
+  keeps its donor's cause (`origin`, `origin_number`), so a `generated` / `arrives` /
+  `made_by` phantom is caught by its cause key (C19), and one on a tracked kind by its
+  missing genesis row (C13).
+- ✓ **Schema drift** (`schema_drift`) — rename/retype/drop payload columns,
+  engine-written and enum-domained columns included; a rename or drop of an engine-written
+  column is a declared structural break (C12), of a column an `ids_of_kind_in` names C3.
 - ✓ **Referential breakage** (`dangle_reference`) — rewrite sampled reference ids to a
-  guaranteed-absent sentinel (deliberate C10 violation).
+  guaranteed-absent sentinel (C10 on a member pair, C17 on a records reference), fixed,
+  any-kind and engine-written references alike, every encoding of the edge in one defect.
 - ✓ **Referential mis-pointing** (`mispoint_reference`) — rewrite sampled reference ids to
-  a wrong-but-real donor row from the same target table: RI stays green (C10 and C7 pass
+  a wrong-but-real donor row of the same target kind: RI holds (C10, C7 and C17 pass
   by construction), but the reference points at the wrong entity — recoverable only via
   `defects.json`. `constraint: created_after_reference` narrows the donor pool to a
   point-in-time dangling reference: one that resolves now but was dangling when written.
 - ✓ **Temporal defects over `history`** (family C: `freeze_series`, `drop_events`,
   `shift_sim_time`) — suppress a change series' tail so its value sticks, drop sampled
   events (lost CDC messages), or skew/collide/reorder event timestamps. Each defect
-  declares `C6`, `C11`, `C13`, or `beyond-c1-c12` by mirroring C6's round-trip predicate,
-  C11's converse, and C13's genesis clause against the working state (a drop that empties
-  a series or removes its genesis tick, or an `offset` that shifts the genesis tick).
+  declares `C6`, `C11` or `C13` where C6's round-trip, C11's converse or C13's genesis
+  clause fails, `contract-only` for a tick collision, a non-increasing or post-slice tick
+  or two equal neighbours, and `none` otherwise.
 - ✓ **Interval defects over membership timelines** (family E: `distort_intervals`) —
   overlap an adjacent interval pair, shrink a closed interval into a coverage gap, or
   invert a closed interval's `joined_sim_time`/`left_sim_time`. `overlap`/`gap` declare
-  `beyond-c1-c12`; `left_before_join` declares a genuine `C10` break — the only C10 break
-  besides `dangle_reference`'s.
+  `none` (C10 and C20 cannot fire); `left_before_join` declares `C10`, and `C20` when the
+  raised join passes the member's next join.
 - ✓ **Multi-table class targeting** — a five-way table selector (`table` / `tables` /
   `glob` / `category` / `record_kind`) with exact-or-pattern `columns` entries; one
   operation, one pooled `amount`, over a whole class of tables — emit-portable
@@ -607,6 +719,37 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   units the draw hits: `entity_scoped` (seeded entity subset), `clustered_temporal`
   (sim-time windows), `correlated` (MNAR cross-column weighting); a seeded weighted draw
   that preserves `amount`'s exactness.
+- ✓ **Engine kinds and engine-written columns as targets** — `category`, `record_kind`
+  and `glob` pool engine kinds' tables and engine-written collections like any other;
+  lifecycle state/run/entered, capacity and booking columns, queues, waiters and the
+  decision log are corruptible, each defect declaring what the oracles find (C16 and C18
+  on a state, C17 on a queue or waiter, C6 on a tracked capacity column, …).
+- ✓ **Impact resolved by check oracles** — each operation reports what it did (its acts);
+  one oracle per breakable check mirrors `validate` over the touched subjects, and a
+  contract-rule oracle labels what no check reads: `contract-only` (the contract forbids
+  it — a tick collision, an exact duplicate, a never-NULL engine column nulled) against
+  `none` (legal and wrong — a misspelt name).
+- ✓ **`defects.json` version 2** — locators name tables verbatim from `base.json`
+  (engine kinds and `membership__<K>__<p>` included), membership rows are keyed on
+  `join_index`, impact codes are C3, C6, C7, C9–C13, C16–C20 sorted by number, or one of
+  the sentinels `contract-only` / `none`. Breaking for a version-1 reader. See
+  [`architecture/corrupters.md`](architecture/corrupters.md) § `defects.json` version 2.
+- ✓ **Self-check** — every corrupt run validates its own output: a failing check no
+  defect declares is a forge defect, and `corrupt` exits 1 without writing `defects.json`.
+- ✓ **The marked bundle** — `corrupt` writes a `forge_corruption` marker into the
+  `base.json` it writes and recomputes `row_census` from the written rows. On a marked
+  bundle, a column an export or stream config names but the bundle lacks gives a
+  `column-absent-from-corrupted-bundle` notice and the export carries on without it, in
+  dimensional, source, base, streaming, incremental and playback (a tier-1 selection's
+  properties and fields too); an unmarked bundle raises as always.
+- ✓ **Corrupt at scale** — every DuckDB instance runs under the reader's thread cap,
+  memory limit and spill directory; impact resolves in a fixed number of statements per
+  operation. On security-logs, 21 operations at about 1 % (53,118 defects) take 51.9 s
+  at a 2.814 GiB peak, a 1 % `drop_events` 8.45 s at 2.24 GiB; on nhs the shipped
+  `corrupt.yaml` (1,373 defects) 7.49 s at 1.65 GiB on emit `5f64ab82` (THP `madvise`).
+- ✓ **Bed-world corrupt recipes** — 27 recipes on the bed world, each with its lesson,
+  what `validate` reports and what `defects.json` declares. See
+  [`recipes/README.md`](recipes/README.md) § Corrupters.
 - ✓ **Documentation fidelity** — the base-emit writer round-trips every sidecar
   column attribute the reader models, the documentation and value-declaration
   attributes included, plus `tables[].description`: attributes follow a
@@ -655,12 +798,15 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   example commands. A hygiene test pins every entry's `base_format_version` to
   `SUPPORTED_BASE_FORMAT_VERSION`, so an install can only list datasets its own
   reader opens. Packs are built by a deterministic repo-side builder
-  (`tools/build_dataset_pack.py`). The shipped catalog is currently empty. See
+  (`tools/build_dataset_pack.py`). The shipped catalog lists three packs:
+  `saas-billing` (a dimensional billing warehouse), `nhs` (dimensional, source,
+  base and stream configs over an acute hospital trust) and `security-logs` (a
+  SIEM corpus in two tiers — the unlabeled hunt and the labeled evaluation). See
   [`architecture/datasets.md`](architecture/datasets.md).
 
 ## CLI
 
-- ✓ `fabulexa-forge validate` *(Stage 1)* — run C1–C15 against an emit.
+- ✓ `fabulexa-forge validate` *(Stage 1)* — run C1–C13, C15–C20 against an emit.
 - ✓ `fabulexa-forge export` *(Stage 2)* — run an export config against an emit,
   dispatching on `config.mode` to the dimensional, source, or base engine;
   `--fmt csv|duckdb` selects delivery; `--next` / `--from` / `--to` drive
@@ -673,7 +819,9 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
 - ✓ `fabulexa-forge mixer` *(Stage 3)* — replay the base layer as a live, operator-mixable
   Kafka feed: an asyncio app that serves the FabulMixer control API (play / pause /
   re-speed the master transport; lag, rate-limit, or mute each topic mid-run) and reads
-  producer-side meters back. Kafka-only; `--fmt jsonl|debezium`, `--bootstrap-servers`,
+  producer-side meters back. The mixer pulls the stream engine only as far as its
+  release frontier, so a topic's `backlog` meter counts what lag, rate or mute is
+  holding back, and memory stays bounded however long the run. Kafka-only; `--fmt jsonl|debezium`, `--bootstrap-servers`,
   `--host` / `--port`, plus launch transport / tick flags; `--consumer` enables the
   consumer instrument (`--window` tumbling window sizes in event-time ms, `--join`
   fact/dimension topic pairings, `--consumer-group` / `--consumer-offset` for the
@@ -684,7 +832,9 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   `--mode dimensional` (default), `--mode source`, or `--mode streaming`.
 - ✓ `fabulexa-forge corrupt` *(Stage 4)* — `fabulexa-forge corrupt <emit_dir> --config <corrupt.yaml>
   --out <out_dir>`: apply a corrupter config, writing the broken `run.duckdb` +
-  regenerated `base.json` plus `defects.json` (always written; no suppress flag). See
+  regenerated `base.json` (carrying the `forge_corruption` marker) plus `defects.json`
+  (always written; no suppress flag). Exits 1, writing no `defects.json`, when its
+  self-check finds a failing check no defect declares — a forge defect. See
   [`architecture/corrupters.md`](architecture/corrupters.md).
 - ✓ `fabulexa-forge compare` — `fabulexa-forge compare EXPECTED ACTUAL [--tables ...]
   [--max-row-diffs N] [--format text|json]`: exact-equality verdict + discrepancy

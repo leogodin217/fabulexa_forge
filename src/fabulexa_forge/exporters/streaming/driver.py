@@ -2,13 +2,16 @@
 
 Re-seamed over the tier-2 playback surfaces: `stream_export` opens a
 `StreamPlayback` head and resolves a `StreamRender` (both from
-`fabulexa_forge.playback`) against the one `notice_sink` the caller supplies,
+`fabulexa_forge.playback`); the head's eager pass delivers its notices to the
+`notice_sink` the caller supplies, and the render's repeat of that pass is
+discarded, so each notice reaches the caller once;
 consumes the head's whole-tape events, paces them when realtime, and
 dispatches to a sink. The line-based sinks (stdout/file) share one
 callable-driven writer, `write_line_stream`; the Kafka sink is driven by the
 render's own `render_bytes` / `render_key_bytes` / `timestamp_ms` callables.
 Layer-direction invariant: imports playback, engine (`build_topic_set` only),
-config, anchor, errors — never CLI. The playback imports are deferred inside
+notices (`record_notice`), config, anchor, errors — never CLI. The playback
+imports are deferred inside
 `stream_export` (not module-level): `playback/__init__.py`'s own import of
 `stream.py` / `stream_render.py` reaches back into `exporters.streaming.engine`,
 which — as a submodule of this package — forces this package's `__init__.py`
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -30,15 +34,16 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters.streaming.engine import build_topic_set
 from fabulexa_forge.exporters.streaming.types import StreamOutcome
+from fabulexa_forge.notices import record_notice
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import StreamConfig
-    from fabulexa_forge.exporters.notices import NoticeSink
     from fabulexa_forge.exporters.streaming.pacer import ResolvedClock
     from fabulexa_forge.exporters.streaming.types import StreamEvent
+    from fabulexa_forge.notices import Notice, NoticeSink
     from fabulexa_forge.reader.emit import Emit
 
 _KAFKA_REQUIRES_ANCHOR_MSG = (
@@ -63,8 +68,12 @@ def stream_export(
 
     Opens a `StreamPlayback` head (`open_stream_playback`) and resolves a
     `StreamRender` (`resolve_stream_render`) over the same (emit, config,
-    anchor), passing `notice_sink` to both — the eager business-rule pass
-    therefore runs twice, the accepted double-pass cost of the re-seam.
+    anchor) — the eager business-rule pass therefore runs twice, the
+    accepted double-pass cost of the re-seam. The head's pass delivers its
+    notices to `notice_sink`; the render's pass, the same pure function of
+    (sidecar, config), gets a discarding sink once its notices are asserted
+    a subset of the head's, so each eager-pass notice reaches `notice_sink`
+    exactly once.
     Consumes `head.events(None, None)` (the whole tape), paces it when
     `clock` is not None, then dispatches: 'stdout'/'file' through
     `write_line_stream` driven by `render.render_bytes`; 'kafka' through
@@ -80,9 +89,8 @@ def stream_export(
             Must already exist — the driver refuses a missing directory rather
             than creating one.
         anchor: The resolved effective anchor, or None.
-        notice_sink: The caller-supplied notice receiver, threaded to both the
-            head's open and the render's resolve (required — a caller wanting
-            silence passes a discarding sink).
+        notice_sink: The caller-supplied notice receiver for the head's open
+            (required — a caller wanting silence passes a discarding sink).
         clock: The resolved realtime pacing policy, or None for unpaced delivery.
         bootstrap_servers: The resolved bootstrap-servers string; non-None for
             sink='kafka', None (ignored) otherwise.
@@ -139,8 +147,15 @@ def stream_export(
     from fabulexa_forge.playback.stream import open_stream_playback
     from fabulexa_forge.playback.stream_render import resolve_stream_render
 
-    head = open_stream_playback(emit, config, anchor, notice_sink)
-    render = resolve_stream_render(emit, config, fmt, anchor, notice_sink)
+    head_notices: list[Notice] = []
+    head = open_stream_playback(
+        emit, config, anchor, partial(record_notice, head_notices, notice_sink)
+    )
+    render_notices: list[Notice] = []
+    render = resolve_stream_render(emit, config, fmt, anchor, render_notices.append)
+    assert set(render_notices) <= set(head_notices), (
+        "the render pass's notices are the head pass's"
+    )
 
     raw_events = head.events(None, None)
     paced = clock is not None
@@ -199,22 +214,28 @@ def _write_line_stdout_paced(
     return total_events
 
 
-def _write_line_file_paced(
+def _write_line_file(
     events: "Iterable[StreamEvent]",
     render_value: "Callable[[StreamEvent], bytes]",
     out: Path,
     events_per_topic: dict[str, int],
+    paced: bool,
 ) -> int:
-    """Write rendered lines to per-topic files with lazy open and per-line flush.
+    """Write rendered lines to per-topic files as each event arrives.
 
-    Each topic's handle is opened on first event, kept open across the run, and
-    closed in a finally on completion or abort. A zero-event topic opens no handle.
+    Each topic's handle is opened on its first event, kept open across the
+    run, and closed in a finally on completion or abort; every line is
+    written as its event arrives, so no topic's lines are held in memory
+    (streaming.md § Topics, empty streams, and `route_table`). A zero-event
+    topic opens no handle (its empty file is the driver's). Paced delivery
+    flushes each line; unpaced delivery skips only that flush.
 
     Args:
         events: The ordered events to write.
         render_value: Per-event unframed message-body bytes.
         out: The output directory for topic files.
         events_per_topic: Mutable dict updated with per-topic counts.
+        paced: True to flush each line as written.
 
     Returns:
         Total events written.
@@ -229,7 +250,8 @@ def _write_line_file_paced(
             if topic not in handles:
                 handles[topic] = open(out / f"{topic}.jsonl", "wb")  # noqa: WPS515
             handles[topic].write(render_value(event) + b"\n")
-            handles[topic].flush()
+            if paced:
+                handles[topic].flush()
             events_per_topic[topic] = events_per_topic.get(topic, 0) + 1
             total_events += 1
     finally:
@@ -267,7 +289,8 @@ def write_line_stream(
         topic_set: Ordered topic set for initializing zero-count entries;
             provided by the driver from build_topic_set.
         paced: True to flush each line as written (incremental delivery); False for
-            buffered/at-close delivery. Byte output is identical across modes.
+            unflushed delivery. Either way the file sink writes each line as its
+            event arrives. Byte output is identical across modes.
 
     Returns:
         The StreamOutcome (total and per-topic counts).
@@ -300,21 +323,9 @@ def write_line_stream(
                 total_events += 1
     else:
         assert out is not None
-        if paced:
-            total_events = _write_line_file_paced(
-                events, render_value, out, events_per_topic
-            )
-        else:
-            buffers: dict[str, list[bytes]] = {}
-            for event in events:
-                topic = event.topic
-                buffers.setdefault(topic, []).append(render_value(event) + b"\n")
-                events_per_topic[topic] = events_per_topic.get(topic, 0) + 1
-                total_events += 1
-
-            for topic, lines in buffers.items():
-                file_path = out / f"{topic}.jsonl"
-                file_path.write_bytes(b"".join(lines))
+        total_events = _write_line_file(
+            events, render_value, out, events_per_topic, paced
+        )
 
     return StreamOutcome(
         total_events=total_events,

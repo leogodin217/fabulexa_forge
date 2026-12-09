@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.reader.emit import open_emit, pin_session_timezone
 
-from ._emit_helpers import write_emit
+from ._emit_helpers import write_minimal_emit
 
 
 def _anchor(zone_key: str) -> EffectiveAnchor:
@@ -28,7 +28,7 @@ def _anchor(zone_key: str) -> EffectiveAnchor:
 
 def test_pin_session_timezone_sets_current_setting(tmp_path: Path) -> None:
     """After pinning, current_setting('TimeZone') reflects the anchor zone."""
-    emit_dir = write_emit(tmp_path)
+    emit_dir = write_minimal_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         pin_session_timezone(emit, _anchor("America/New_York"))
         rows = emit.query("SELECT current_setting('TimeZone')", ())
@@ -37,7 +37,7 @@ def test_pin_session_timezone_sets_current_setting(tmp_path: Path) -> None:
 
 def test_pin_session_timezone_covers_query_arrow_surface(tmp_path: Path) -> None:
     """The pin covers query_arrow, not just the row-tuple query surface."""
-    emit_dir = write_emit(tmp_path)
+    emit_dir = write_minimal_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         pin_session_timezone(emit, _anchor("Asia/Tokyo"))
         table = emit.query_arrow("SELECT current_setting('TimeZone') AS tz", ())
@@ -46,7 +46,7 @@ def test_pin_session_timezone_covers_query_arrow_surface(tmp_path: Path) -> None
 
 def test_pin_session_timezone_is_pure_function_of_anchor(tmp_path: Path) -> None:
     """Pinning the same anchor twice leaves the session state unchanged."""
-    emit_dir = write_emit(tmp_path)
+    emit_dir = write_minimal_emit(tmp_path)
     anchor = _anchor("Europe/London")
     with open_emit(emit_dir) as emit:
         pin_session_timezone(emit, anchor)
@@ -57,7 +57,7 @@ def test_pin_session_timezone_is_pure_function_of_anchor(tmp_path: Path) -> None
 
 def test_pin_session_timezone_independent_of_process_tz(tmp_path: Path) -> None:
     """A different process TZ env var does not change the pinned session zone."""
-    emit_dir = write_emit(tmp_path)
+    emit_dir = write_minimal_emit(tmp_path)
     previous_tz = os.environ.get("TZ")
     os.environ["TZ"] = "Pacific/Auckland"
     try:

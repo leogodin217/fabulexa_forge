@@ -1,28 +1,34 @@
 format: debezium
 
 streams:
-  # The declared stream name matches the leaf route_table <owner>__<property>.
-  queue__waiters:
+  bed_waits:
     event_count: 3
     contains_events:
-      # join p001 — insert-only: envelope op c, before null, the domain op rides
-      # the after-image as the leading `event` column; ts_ms from the anchor (+1d)
+      # join p001 -- insert-only: op c, before null, the domain op rides the
+      # after-image as `event`; source.table is the base relation, not the topic
       - op: c
         before: null
         after.event: join
-        after.patient_id: p001
+        after.subject_kind: patient
+        after.subject_id: p001
         after.priority: "2"
-        source.table: queue__waiters     # the membership leaf table (route_table)
+        source.table: engine__queue__waiters
         ts_ms: 1704153600000             # 2024-01-02T00:00:00Z
-      # join p002 — also a c; ranks before the coincident leave at the same instant
+      # join p002 -- also a c; ranks before the coincident leave at day 2
       - op: c
         before: null
         after.event: join
-        after.patient_id: p002
+        after.subject_kind: patient
+        after.subject_id: p002
         after.priority: "1"
-      # leave p001 — still a c (append-only), carrying what left; NOT a tombstone
+        source.table: engine__queue__waiters
+        ts_ms: 1704240000000             # 2024-01-03T00:00:00Z
+      # leave p001 -- still a c (append-only), carrying who left; not a tombstone
       - op: c
         before: null
         after.event: leave
-        after.patient_id: p001
+        after.subject_kind: patient
+        after.subject_id: p001
         after.priority: "2"
+        source.table: engine__queue__waiters
+        ts_ms: 1704240000000             # 2024-01-03T00:00:00Z

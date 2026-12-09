@@ -1,6 +1,6 @@
 ---
 name: export-config
-description: Author or edit a Fabulexa export config YAML — read the bundle's atlas and sub-type partition to learn what the simulation's kinds actually mean in the domain, pick the envelope (ExportConfig — mode dimensional / source / base — or streaming StreamConfig), adapt the nearest known-good recipe, look up only the config types you change in the models via cclsp, then run-iterate to a clean export and profile the output before shipping. Use when writing or modifying an export or streaming config.
+description: Author or edit a Fabulexa export config YAML against a base-format-15 emit — read the bundle's atlas and sidecar (declared types, engine kinds, collections, lifecycles, row census) to learn what the scenario's types mean in the domain, pick the envelope (ExportConfig — mode dimensional / source / base — or streaming StreamConfig), adapt the nearest known-good recipe, look up only the config types you change in the models via cclsp, then run-iterate to a clean export, profile the output, and gate it before shipping. Use when writing or modifying an export or streaming config.
 argument-hint: [what the export should produce]
 ---
 
@@ -8,161 +8,197 @@ argument-hint: [what the export should produce]
 
 Produce or edit an export config YAML that runs clean **and means something**:
 `fabulexa-forge export` / `fabulexa-forge stream` exits 0 against an emit, *and* the
-dataset it writes is a faithful, domain-named model of what that emit actually
-contains.
+dataset it writes is a faithful, domain-named model of what that emit contains.
 
-Exit 0 is the cheap half. Every naming, split, and grain mistake this skill exists to
-prevent exits 0 — a dimension of 400k versions over 31k entities, an all-NULL column
-that belongs to another sub-type, a product catalogue that is one-third the version
-history of a single server. The loader cannot catch any of them. You catch them by
-reading the domain first (§ The bundle speaks simulation) and profiling the output
-after (§ Workflow step 5).
+Exit 0 is the cheap half. Every naming, split and grain mistake this skill exists to
+prevent exits 0: a "dimension" carrying hundreds of versions per record, a table
+named `engine__queue` handed to an analyst, a fact whose foreign key is called `id`,
+a split table whose rows hold another population's columns as NULL. The loader
+catches none of them. You catch them by reading the domain first (§ What an emit is
+made of, § Workflow step 1) and profiling the output after (§ Workflow step 5).
 
-## The bundle speaks simulation, not your domain
+## What an emit is made of
 
-An emit is written in **one common format, optimized for the simulator and for machine
-readability**. Its table and kind names are *engine ontology* — the same handful of
-nouns describes a hospital, a retailer, and a ride-share marketplace:
+An emit is two files, `run.duckdb` and `base.json` (the sidecar), plus `ATLAS.md`
+beside them. The sidecar is authoritative for *this* emit: every table, column,
+type and registry entry you name must be read from it, never from memory of another
+emit. The vendored contract (`contract/base-format.md`) defines every member below.
 
-| Simulation kind | What it actually is — decided per emit, never by the name |
+| Part | Where the sidecar says it | What it is |
+|---|---|---|
+| **Declared types** | `types` (and `tables[]` with `category: records`) | The scenario's own nouns — `trip`, `patient`, `invoice`. Each type is its own `records__<type>` table, one row per record. A population the scenario models separately is its own type, with its own table and its own columns: there is no partition to read and no selector to apply. Each entry carries `role`, `description`, `lifecycles`, `collections`, `origins` (which origin entry made each row: `listed`, `generated`, `arrives`, `made_by`) and `capacity` (`null`, `units` with its `queue`, or `booking`). |
+| **Engine kinds** | `engine_kinds` | The engine's own records, named `engine__<name>`: `engine__decision` (one archival row per decision a lifecycle made), `engine__queue` (the wait-and-promotion record behind unit capacity), `engine__pairing` (an exclusive match between two records), and the booking machinery (`engine__booking`, `engine__waiter`, `engine__timetable_version`, `engine__service`, `engine__occurrence`, `engine__enrollment`, `engine__commitment`). Each entry carries `role`, `collections`, `description` and `machinery` (always `false` on a published emit). An emit carries only the engine kinds its scenario uses. |
+| **Engine-written columns** | `tables[].columns[].engine_written` | Columns the engine writes on a type: `lifecycle_state` / `lifecycle_run` / `lifecycle_entered` (`prop__state__<L>`, `prop__run__<L>`, `prop__entered__<L>`), `parent_link` (the `made_by` link to the record that created this one), `capacity` (`prop__capacity__units`, `__allocated`, `__retiring`, `__queue`), `booking_supply`. Read the attribute; never match on a name. |
+| **Collections** | `tables[]` with `category: membership`, its `record_kind` and `property` | One `membership__<kind>__<property>` table per collection; a row is one membership interval (`joined_sim_time`, `left_sim_time`, `join_index`, then `elem__<f>` fields and `member__<f>__kind` / `member__<f>__id` reference pairs). Locate one by `(kind, property)`, never by parsing the table name (a property name can contain `__`). The common ones: a type's `roles__bound` (who a lifecycle bound into each role — often where a fact's foreign keys live), `capacity__holders` (who held a unit, and when), and `engine__queue`'s `waiters` (who waited, from when to when). |
+| **Lifecycles** | `lifecycles` | Each state machine: its `subject` type, `initial_state`, and `states` in declared order (`terminal`, `occupies`, `deactivates_record`, `description`). The states' descriptions are the only place their meaning is recorded. |
+| **References** | `references` / `references_kinds` on a column | A fixed reference names one kind (`prop__<p>` joins `records__<kind>.record_id`); an any-kind reference adds `ref_kind__<p>` and lists every kind it can name in `references_kinds`. Every reference also has `ref_index__<p>` (the target's `record_index`). |
+| **Value declarations** | `required`, `immutable`, `min` / `max`, `unit`, `description` on a column | What the producer enforces on every write, and the author's meaning and unit. `immutable` is a contract; `temporal_class: constant` only says the value did not change in this run. |
+| **Temporal class** | `temporal_class` on a column | `tracked` (its history is in the `history` table: you can ask its value at time T), `constant`, or `slice_only` (only the final value reached the emit: dimensional refuses it; source, base and streaming omit it with a notice). |
+| **Row census** | `row_census[<fork_path>]` | `table_rows` (rows per table) and `history_series[<kind>][<property>]` (`rows` and distinct `records`): the counts that decide grain. Optional; when absent, count against `run.duckdb`. |
+| **Other registries** | `enum_domains`, `presentation_keys`, `pinned_ids`, `runtime` | Declared closed value sets (intent, not observation), the kinds that mint a `presentation_id`, the listed rows by label, and the wallclock anchor. Every `*sim_time` column (and `deactivated_at`) is an integer count of **nanoseconds** from `runtime.start_datetime`, in `runtime.timezone`. |
+
+**`role` is the simulation's hint, not a verdict.** A type's or engine kind's `role`
+(`dimension` / `fact`) is what the scenario author or the engine declared. The census
+can overrule it: a `dimension` whose tracked property has many versions per record
+is carrying a timeline (§ Decision rules), and an engine kind marked `dimension` can
+hold the fact your consumer most wants in its collection (a queue's waiters are the
+waits of the subjects that had to queue: § Decision rules, collections).
+
+**The atlas is the semantic key.** `ATLAS.md` is prose the scenario wrote for every
+part above. Its sections:
+
+| Section | Tells you |
 |---|---|
-| `actor` | Whoever/whatever the simulation drives. A patient. A shopper. A driver. Often sub-typed into several unrelated populations. |
-| `entity` | The passive catalogue. Wards, theatres and medications; products and a storefront host; pickup zones. Almost always sub-typed. |
-| `journey_instance` | One run of a state machine — a care episode, a shopping session, a trip. Its value is usually its *state timeline*, not its record row. |
-| `resource` | Something with capacity that gets held and released. A consultant. A vehicle. |
-| `queue`, `tick_decision`, `diary` | Engine mechanism (scheduling, per-tick choices, appointment books). Sometimes bookkeeping to drop; sometimes the central fact — decide from the atlas, not the name. |
+| (title line) | The scenario's narrative: what the world is and what it is for |
+| Flow | Which streams feed which lifecycles, and how types connect |
+| Types | One line per declared type: what it is in the domain |
+| Capacity | Which types are seizable supply, how they share a queue, and which lifecycle state seizes them |
+| Lifecycles | Each lifecycle and each of its states, with meaning |
+| Influences | Declared cross-type influences, or `_None declared._` |
+| Streams | Each arrival stream: what arrives and how its timing is shaped |
+| Events | Declared scheduled events, or `_None declared._` |
 
-Some emits add their own kinds (`booking`, `pairing`). Those are simulation-declared
-too — closer to the domain, still not automatically warehouse-ready names.
+Read the atlas before any YAML; read each column's `description` for column-level
+meaning. The sidecar deliberately ships no suggested consumer-facing names: you name
+from the vocabulary these two ship.
 
-**Consequence: every output name is a domain name.** `entity` filtered to
-`entity_type = product` is `dim_product`, not `dim_entity`. `actor` in a hospital emit
-is `dim_patient`. `record_id` becomes `patient_id` / `product_id`, not `id`; a fact's
-FK column carries the same name as the key column it points at. A config whose output
-tables still read `entity` / `actor` / `journey_instance`, or whose every dim keys on
-`id`, has not been authored yet — it has been transcribed.
+## Naming
 
-**The domain meaning is shipped inside the bundle.** You never have to guess it, and
-guessing is a Principle #7 violation. Three sources, in order:
+- **Type names are scenario nouns, not automatically warehouse names.** `patient`
+  becomes `dim_patient`, `trip` becomes `fact_trip` (or `dim_trip` plus a fact, if the
+  census says so). The prefix and the grain are yours to decide; the noun comes from
+  the scenario.
+- **An engine-kind name never names an output.** No table, topic or column is called
+  `engine__queue`, `queue`, `decision` or `pairing` because the engine kind is. Name
+  what the rows mean in the domain: the waiters of the queue in front of a ward's
+  beds are `fact_bed_wait`; a decision recording which clinician an admission was
+  assigned is `fact_clinician_assignment`. `mode: base` names engine kinds in the
+  domain's words too (§ Per mode, Base); only an empty engine kind keeps its
+  contract name there.
+- **Keys are domain-named, and an FK carries its target key's name by default.** A
+  dim keyed on `patient_id` is joined from every fact by a column called `patient_id`.
+  Never ship a bare `id` or `record_id` as an output column name, and never key every
+  dim on `id` (which `init` proposes: rename it). Source mode is the one exception:
+  a state table's identity renders as `id`, the app-database idiom (`patients.id`,
+  joined from `appointments.patient_id`), and the event log's `id` is its published
+  contract. Name every *referencing* column `<target>_id` there too. When the
+  world's live feed already fixes the key words (a `stream.yaml` header naming
+  `riders` keyed `rider_id`), the extract takes them instead: rename the
+  identity (`rename: {presentation_id: rider_id}`, or `record_index:` under
+  that election), so a consumer joins feed and extract on one word. A property
+  whose bare name would collide with the renamed key (a driver's own
+  `prop__driver_id` account code) takes another name in the table and in its
+  `versions` source.
+- **An FK carries a role-prefixed name, `<role>_<target key>`, when the role carries
+  meaning.** Always when two FKs on one table target the same dim (a role-playing
+  dimension), and when an FK through a `roles__bound` binding names a role whose
+  `elem__role_name` differs from the target kind's name: the column is
+  `<role name>_<target key>`, so the role survives the join. In the bed world a
+  patient names its primary and its backup staff, two edges to one `dim_staff`,
+  each picked with `path:` (`examples/recipes/fk-ambiguous-path-hint/config.yaml`):
 
-1. **`<emit_dir>/ATLAS.md`** — prose for every kind *and every sub-type*
-   (`actor.customer`, `entity.infrastructure`), plus each journey's states. This is the
-   semantic key. Read it before anything else.
-2. **`base.json`** — `record_roles` (warehouse role per kind/sub-type),
-   `sub_type_columns` (**which columns are real for which sub-type**), each column's
-   `temporal_class` / `history_tracked` / `references`, and, on columns whose author
-   declared them, `description` (what the property means in the scenario's business
-   domain) and `unit` (what its value is measured in — `rides`, `GBP`, `minutes`).
-   `description` is the second semantic source after the atlas, and the only one
-   that speaks at column granularity.
-3. **`base.json`'s `row_census`, else `run.duckdb`** — the counts that settle grain and
-   sparsity questions. The census carries them precomputed, per table, per
-   `(kind, property)` history series, and per sub-type. It is optional: when it is
-   absent, count against the DuckDB instead.
+  ```yaml
+          - name: primary_staff_id          # role + target key, never a bare staff_id
+            fk: {to: dim_staff, via: reference, path: [prop__primary_staff_id]}
+          - name: backup_staff_id
+            fk: {to: dim_staff, via: reference, path: [prop__backup_staff_id]}
+  ```
+- **Column names come from descriptions, not prefixes.** `prop__capacity__allocated`
+  described as "units currently held" is `seats_in_use` or `busy`, not
+  `capacity__allocated`.
+- If the atlas leaves a type's meaning genuinely ambiguous, ask the author; do not
+  name it from the table name.
 
 ## Source of truth (never hand-author field shapes)
 
-Everything you need is DERIVED from the recipe corpus and the config model tree. There
-is **no author-facing field reference** in this repo — by design (field docs are
+There is **no author-facing field reference** in this repo, by design (field docs are
 developer-only; see `docs/architecture/config-docstrings.md`). You learn fields by
-copying a recipe and, when you change a type, reading that model class via cclsp.
+copying a recipe and, when you change a block, reading that model class via cclsp.
 
 | Material | What it gives you | How to read it |
 |---|---|---|
-| `docs/recipes/README.md` | **Capability index — the primary copy-adapt source.** One narrow recipe per capability (dimensional: SCD-2 / Type-1 dims, sub-type split, facts from history / history-interval / membership, FK via reference/membership plus the `path` hint, `lookup`, the four derived columns, `exclude`, `rebase`, table/column rename, supplements — author-supplied tables carried verbatim from a CSV or inline rows, plain and typed columns; source: state tables, sub-type split, junction, event log, log-only, `columns`/`rename`; streaming: state-changes CDC, membership-events join/leave, identity tombstones, declared streams — custom names, sub-type topics, combining, multi-kind and multi-membership — row selection (`where` on both stream shapes, membership owner `sub_types`), change scope (`only` / `ignore`), after-image `rename`, the kind vocabulary (`kind_labels` / `kind_label`), debezium for both contents plus `table_identity`, realtime pacing, stream `rebase`). | `tools/mdnav` the index, pick the recipe whose capability matches, copy its `config.yaml`. |
-| `src/fabulexa_forge/config/models.py` | **Every config type: its fields, types, required/optional, and the cross-field rules.** The authoritative field shapes (Code Is Truth). | cclsp ONLY — `find_definition` / `get_hover` on the type name (`FkClause`, `SourceDecl`, `StreamConfig`, `KindStream`, `MembershipStream`…). The class docstring + attribute docstrings + `@model_validator` docstrings carry the field meaning and the rules. **Never read the whole file — 2,300+ lines — to find one field.** |
-| `fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** inferred from the sidecar — `--mode dimensional` (the default: roles, SCD, sub-type splits, FK candidates), `--mode source` (the source proposal engine: state/junction tables + event log), or `--mode streaming` (the stream proposal engine: declared streams per population). A starting point to edit, not a finished config. | Use when authoring a dimensional, source, or streaming config from scratch against a real emit. Classification stays author-authoritative — edit the candidate. |
-| `fabulexa-forge export` / `fabulexa-forge stream` | The **mechanical** gate (Pydantic load + the full reshape against an emit). Necessary, not sufficient — it judges grammar, never meaning. | Run until exit 0, then profile the output (§ Workflow step 5). This repo has **no config-only `validate` verb**; running against an emit is the gate. |
-| `docs/examples/<domain>/` | **Worked full-domain configs** — a whole bundle (`bundle/`) with its atlas, and curated `dimensional.yaml` / `source.yaml` / `base.yaml` / `stream.yaml` beside it. Where recipes teach one knob against a domain-agnostic fixture, these show a complete star built from real domain reasoning. `nhs/dimensional.yaml` is the exemplar: read its header decision log. | Read as a model of *reasoning*, never copy its claims — see the warning under § Decision rules. |
-
-Pick the smallest starting point that already does what you need, by capability not by
-size: SCD-2 dimension → `dim-scd2-from-records`; FK through a membership edge →
-`fact-fk-via-membership`; an app-database state table → `source/source-state-tables`;
-a CDC change stream → `streaming/state-changes`; a join/leave presence stream →
-`streaming/membership-events`; choose your own event wallclock → `streaming/rebase-ts`.
+| `docs/recipes/README.md` | **The recipe index: the primary copy-adapt source.** One narrow recipe per capability, every one run by a test against the recipe fixture (the bed world: patients wait in a bed queue and hold beds; the index's § The recipe world lists every row). Dimensional: SCD-2 / Type-1 dims, the discriminator split, facts from records / history / history interval / membership, FK via reference or membership with the `path` hint, `lookup`, derived columns, `exclude`, `rebase`, renames, descriptions, supplements, the generated calendar. Source: state tables, junctions, the event log, `columns` / `ignore` / `rename`, `kind_labels`, render elections. Base: the bare dump, `exclude`, `rename`, `slice_at`, render. Streaming: state-changes, membership-events, `where`, `only` / `ignore`, `rename`, `kind_labels`, debezium, pacing. | `tools/mdnav docs/recipes/README.md`, pick the recipe whose capability matches, copy its `config.yaml`. |
+| `src/fabulexa_forge/config/models.py` | **Every config type: fields, types, required / optional, cross-field rules.** Its field types and validators are authoritative; its docstring prose is checked against a running recipe (Code Is Truth). | Locate the class with cclsp `find_workspace_symbols` / `find_definition` (`TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, `LookupClause`, `ExcludeDecl`, `SourceConfig`, `SourceTableDecl`, `SourceEventSourceDecl`, `BaseConfig`, `RenameEntry`, `StreamConfig`, `KindStream`, `MembershipStream`, `MembershipRef`), then read that class's body from the returned line with an offset and a limit: field types, attribute docstrings (field meaning) and `@model_validator` docstrings (the rules). `get_hover` returns only the class docstring. A first-call timeout means the index is warming: retry. **Never read the whole file to find one field.** |
+| `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out, and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) with no `where` on the role they bind. Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It also proposes what § Decision rules rejects: a Type-2 dim for any type with a tracked column (a capacity counter at hundreds of versions per record included; so is a column whose census series is 1.0x, written once at creation and `temporal_class: constant`, which starts no version: make that dim Type-1), and a lifecycle fact named `fact_<type>_<lifecycle>` keyed `from: record_id`. Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a bare `mode: base` is already complete. |
+| `uv run fabulexa-forge export` / `uv run fabulexa-forge stream` | The **mechanical** gate: the YAML load plus the full reshape against an emit. It judges grammar, never meaning. | Run until exit 0, then profile (§ Workflow step 5). There is no config-only `validate` verb for export configs. |
+| `docs/examples/<world>/` | Curated full-world configs with a header decision log. | Optional: § Decision logs carries a worked header of its own. Read as a model of *reasoning*, never copy their claims. A curated config that names a column or kind this emit's sidecar lacks was written for another emit or format: it teaches nothing about this one. |
 
 ## The four shapes — pick first
 
-This package has two top-level config envelopes, and four shapes across them; the
-top-level key tells you which:
-
-| Shape | Envelope | Distinguishing key | Section / lists | Run with |
+| Shape | Envelope | Distinguishing key | Section | Run with |
 |---|---|---|---|---|
-| Dimensional reshape | **`ExportConfig`** | `mode: dimensional` | a `dimensional:` section (`tables`, optional `exclude`); optional `rebase`, `incremental`, `keys` | `fabulexa-forge export <emit> <config> <out> --fmt <csv\|duckdb>` |
-| Source reshape (operational dump) | **`ExportConfig`** | `mode: source` | a **required** `source:` section (`tables`, `events`, `declare_keys`); optional `rebase`, `incremental`, `keys` | `fabulexa-forge export <emit> <config> <out> --fmt <csv\|duckdb>` |
-| Base flat projection | **`ExportConfig`** | `mode: base` | an *optional* `base:` section (`exclude`, `rename`, `slice_at`, `declare_keys`); optional `rebase`, `incremental`, `keys` | `fabulexa-forge export <emit> <config> <out> --fmt <csv\|duckdb>` |
-| Event-stream delivery | **`StreamConfig`** | `content: state-changes` \| `membership-events` | a `kinds:` list (state-changes) or a `memberships:` list (membership-events); optional `routing`, `rebase`, `debezium`, `clock`, `kafka` | `fabulexa-forge stream <emit> <config> --fmt <jsonl\|debezium> --sink <stdout\|file\|kafka> [--out <dir>]` |
+| Dimensional (star schema) | `ExportConfig` | `mode: dimensional` | `dimensional:` (`tables`, optional `exclude`); optional top-level `keys`, `rebase`, `incremental`, `date_dimension`, `supplements`, `readme_overlay` | `uv run fabulexa-forge export <emit> <config> <out> --fmt <csv\|duckdb>` |
+| Source (operational app database) | `ExportConfig` | `mode: source` | required `source:` (`tables`, `events`, `declare_keys`, `kind_labels`) | same |
+| Base (flat kind-shaped answer key) | `ExportConfig` | `mode: base` | optional `base:` (`exclude`, `rename`, `render`, `slice_at`, `declare_keys`) | same |
+| Event stream | `StreamConfig` | `content: state-changes` or `membership-events` | `streams:` (a list of `KindStream` or `MembershipStream`); optional `keys`, `rebase`, `debezium`, `clock`, `kafka`, `kind_labels` | `uv run fabulexa-forge stream <emit> <config> --fmt <jsonl\|debezium> --sink <stdout\|file\|kafka> [--out <dir>]` |
 
-Dimensional, source, and base are three `mode`s of the *same* envelope (a
-discriminated union — `mode_section_matches` enforces the named mode's section is
-present and the others' absent; base is the one escape hatch — a bare `mode: base`
-with no section is a legal full current-state dump, though an empty `base: {}` block
-is refused) and load through the one `load_export_config`. `StreamConfig` is a
-genuinely separate envelope with its own loader, `load_stream_config` — streaming is
-a delivery driver, not a mode of `ExportConfig`.
-
-All four accept the `--base-date` / `--timezone` rebase overrides. All three
-`ExportConfig` modes also accept a top-level `keys:` block — the cross-mode key
-election choosing, per population, which identity surface (`record_id` /
-`record_index` / `presentation_id`) presents as a table's exported identity, resolved
-against the sidecar's `presentation_keys` registry at export time (a bad election
-fails the run, not the load).
-
-**Source specifics.** Source declares its output shape table by table — *things get
-tables, events get the log* (see
-[`../../docs/architecture/source.md`](../../docs/architecture/source.md)). The
-`source:` section is required and takes `tables` (each entry a `state` table over a
-`kind:`, or a `junction` over a `membership:`), the single `events:` log, and
-`declare_keys`. A config declaring no output is a load-time error.
-
-Three things about the grammar are easy to get wrong:
-
-- **`name:` is author-verbatim, and it is the naming surface.** Nothing defaults it
-  for you, so a config that writes `name: entity` has *chosen* the simulator's noun.
-  Every table name here is a domain decision — see § The bundle speaks simulation.
-- **`sub_types:` narrows rows, NOT columns.** A table declared over one sub-type still
-  projects the whole kind's column set, so the other sub-type's columns come out
-  100% NULL. To get a clean table, enumerate `columns:` from that sub-type's
-  `sub_type_columns` partition. This is invisible until you profile the output.
-- **Structural columns are nameable in `columns:`.** Selecting `columns:` drops the
-  lifecycle unless you ask for it: list `created_sim_time`, `active`,
-  `deactivated_at`, `last_mutation_sim_time` to keep the `created_at` / `active` /
-  `deactivated_at` / `updated_at` soft-delete quartet the source archetype wants.
-
-**Base specifics.** Base has no declared-table grammar and no event log: every records
-kind exports as one table — its state-at reconstruction — at one of three horizons
-(tape's end by default, an inclusive `base.slice_at: T`, or per-window under
-`incremental`). The `base:` section is pure escape hatch: `exclude` drops
-kinds/tables, `rename` relabels (never splits — `sub_type` is rejected), and
-`declare_keys` mirrors source's. Because nothing is renamed by default, base output
-keeps the simulator's nouns — acceptable for a raw dump, but the moment the dataset is
-*for* someone, § The bundle speaks simulation applies and `rename` carries the domain
-names.
+The three `ExportConfig` modes are one discriminated envelope: the named mode's
+section must be present and the others absent (a bare `mode: base` is the one legal
+section-less config; an empty `base: {}` is refused). `StreamConfig` is a separate
+envelope with its own loader. All four accept `--base-date` / `--timezone`. The
+`keys:` block elects, per population, which identity surface (`record_id`,
+`record_index`, `presentation_id`) presents as its exported key, resolved against the
+sidecar's `presentation_keys` at export time. It reaches only fk columns and dim
+keys (§ Per mode, Dimensional).
 
 ## Workflow
 
-1. **Read the domain before the grammar.** Non-optional whenever the target is a real
-   emit rather than the recipe fixture. You are looking for what each kind and sub-type
-   *is*, which columns are real for which sub-type, and where the volume sits.
+1. **Read the domain before the grammar.** Non-optional on a real emit. Read the
+   atlas, then run these four reports from the repo root (each takes the emit
+   directory as its argument and only reads it).
 
    ```bash
-   ./tools/mdnav <emit_dir>/ATLAS.md      # then read Types (per sub-type) + Journeys
+   ./tools/mdnav <emit_dir>/ATLAS.md        # then read every section
    ```
+
+   Types, engine kinds, lifecycles and collections, with roles and descriptions:
+
    ```bash
-   uv run python - <<'EOF'
-   import json; s = json.load(open("<emit_dir>/base.json"))
-   print("record_roles:", json.dumps(s.get("record_roles"), indent=1))
-   print("sub_type_columns:", json.dumps(s.get("sub_type_columns"), indent=1))
-   print("enum_domains:", json.dumps(s.get("enum_domains"), indent=1))
-   print("presentation_keys kinds:", sorted(s.get("presentation_keys", {})))
-   print("pinned_ids:", json.dumps(s.get("pinned_ids"), indent=1))
+   uv run python - <emit_dir> <<'EOF'
+   import json, sys
+   s = json.load(open(f"{sys.argv[1]}/base.json"))
+   print("scenario:", s.get("scenario_description", "-"))
+   print("\nTYPES (declared by the scenario)")
+   for name, t in s["types"].items():
+       cap = (t["capacity"] or {}).get("form", "-")
+       print(f"  {name:18} role={t['role']:9} capacity={cap:7} lifecycles={t['lifecycles']}")
+       print(f"  {'':18} origins={sorted(t['origins'])} collections={t['collections']}")
+       if t.get("description"):
+           print(f"  {'':18} {t['description']}")
+   print("\nENGINE KINDS (the engine's own records; never an output name)")
+   for name, k in s["engine_kinds"].items():
+       print(f"  {name:18} role={k['role']:9} machinery={k['machinery']} collections={k['collections']}")
+       print(f"  {'':18} {k['description']}")
+   print("\nLIFECYCLES")
+   for name, lc in s["lifecycles"].items():
+       print(f"  {name} (subject {lc['subject']}, starts {lc['initial_state']})")
+       for st in lc["states"]:
+           flags = [f for f in ("terminal", "occupies", "deactivates_record") if st.get(f)]
+           print(f"    {st['name']:16} {','.join(flags):28} {st.get('description', '')}")
+   print("\nCOLLECTIONS (membership tables, located by (kind, property))")
    for t in s["tables"]:
-       if not t["name"].startswith("records__"):
+       if t["category"] == "membership":
+           print(f"  ({t['record_kind']}, {t['property']}) -> {t['name']}  rows={t['rows']}")
+   EOF
+   ```
+
+   Every column of every records and membership table: the structural ones on one
+   line, then each value column with its type, `temporal_class`, `required` /
+   `immutable` / bounds / `unit`, the reference targets, the `engine_written` block
+   and the description; then the closed domains, the `presentation_id` kinds and the
+   listed rows:
+
+   ```bash
+   uv run python - <emit_dir> <<'EOF'
+   import json, sys
+   s = json.load(open(f"{sys.argv[1]}/base.json"))
+   for t in s["tables"]:
+       if t["category"] == "fixed":
            continue
-       print("--", t["name"])
-       for c in t["columns"]:
-           if not c["name"].startswith("prop__"):
-               continue
+       print(f"-- {t['name']}  ({t['category']}, kind {t['record_kind']}, rows {t['rows']})")
+       values = [c for c in t["columns"] if c["name"].startswith(("prop__", "elem__", "member__"))]
+       print("   structural:", ", ".join(c["name"] for c in t["columns"] if c not in values))
+       for c in values:
            flags = [k for k in ("required", "immutable") if c.get(k)]
            if "min" in c or "max" in c:
                flags.append(f"[{c.get('min', '')}..{c.get('max', '')}]")
@@ -170,143 +206,232 @@ names.
                flags.append(c["unit"])
            if c.get("references"):
                flags.append("-> " + c["references"])
-           print(f"   {c['name']:34} {c.get('type', ''):9}"
-                 f" {c.get('temporal_class', ''):11}", " ".join(flags))
+           if "references_kinds" in c:
+               flags.append("-> any of " + str(c["references_kinds"]))
+           if c.get("engine_written"):
+               flags.append("engine:" + c["engine_written"])
+           print(f"   {c['name']:34} {c['type']:9} {c.get('temporal_class', ''):10}",
+                 " ".join(flags))
            if c.get("description"):
                print("       ", c["description"])
-   EOF
-   ```
-   ```bash
-   uv run python - <<'EOF'
-   import json; s = json.load(open("<emit_dir>/base.json"))
-   census = s.get("row_census")
-   if not census:
-       print("no row_census — count against run.duckdb instead (next script)")
-   else:
-       (branch,) = census                      # exactly one branch per emit
-       b = census[branch]
-       print("rows per table:")
-       for t, n in sorted(b["table_rows"].items(), key=lambda kv: -kv[1]):
-           print(f"  {t:44} {n:>9}")
-       print("\nsub-type split:")
-       for kind, split in sorted(b["sub_type_rows"].items()):
-           print(" ", kind, dict(sorted(split.items(), key=lambda kv: -kv[1])))
-       print("\nversions per record (history rows / distinct records):")
-       rows = [(k, p, v["rows"], v["records"])
-               for k, props in b["history_series"].items() for p, v in props.items()]
-       for k, p, n, r in sorted(rows, key=lambda x: -x[2])[:15]:
-           ratio = f"{n / r:.1f}x" if r else "-"
-           print(f"  {k + '.' + p:38} {n:>8} rows / {r:>7} records = {ratio}")
+   print("\nclosed domains (declared intent, not observed values):")
+   for kind, props in s.get("enum_domains", {}).items():
+       for p, vals in props.items():
+           print(f"  {kind}.{p}: {[v['value'] for v in vals]}")
+   print("presentation_id minted for:", sorted(s.get("presentation_keys", {})))
+   print("listed rows per type:", {t: len(v) for t, v in s.get("pinned_ids", {}).items()})
    EOF
    ```
 
-   `row_census` is optional. Only when it is absent, derive the same three reports by
-   counting against the DuckDB:
+   The structural columns are half the surface a records grain exposes: `record_id`
+   (the opaque engine id), `presentation_id` (when the type mints one), `record_index`
+   (dense, 0-based, creation order), `created_sim_time`, `deactivated_at`, `active`,
+   `origin`. They are where keys come from, and `created_sim_time` / `deactivated_at`
+   are the record's start and end: both work as a `derived: {timestamp: {source: ...}}`
+   source, as do `sim_time` / `lead_sim_time` on a history grain and
+   `joined_sim_time` / `left_sim_time` on a membership grain.
+
+   The row census — rows per table, and versions per record for every history
+   series:
+
+   ```bash
+   uv run python - <emit_dir> <<'EOF'
+   import json, sys
+   s = json.load(open(f"{sys.argv[1]}/base.json"))
+   census = s.get("row_census")
+   if not census:
+       sys.exit("no row_census: count against run.duckdb instead (next script)")
+   (b,) = census.values()                     # exactly one branch per emit
+   print("rows per table:")
+   for t, n in sorted(b["table_rows"].items(), key=lambda kv: -kv[1]):
+       print(f"  {t:48} {n:>9}")
+   print("\nversions per record, per history series (rows / distinct records):")
+   series = [(k, p, v["rows"], v["records"])
+             for k, props in b["history_series"].items() for p, v in props.items()]
+   for k, p, n, r in sorted(series, key=lambda x: -x[2]):
+       print(f"  {k + '.' + p:40} {n:>8} / {r:>7} = {n / r:.1f}x")
+   EOF
+   ```
+
+   Only when `row_census` is absent, the same two reports counted against the DuckDB:
 
    ```bash
    uv run python - <emit_dir> <<'EOF'
    import json, sys, duckdb
-   b = sys.argv[1]
-   s = json.load(open(f"{b}/base.json"))
-   c = duckdb.connect(f"{b}/run.duckdb", read_only=True)
-   for kind in sorted({t["name"].split("__")[1] for t in s["tables"]
-                       if t["name"].startswith("records__")}):
-       cols = {col["name"] for t in s["tables"] if t["name"] == f"records__{kind}"
-               for col in t["columns"]}
-       n = c.execute(f"select count(*) from records__{kind}").fetchone()[0]
-       disc = f"prop__{kind}_type"
-       split = c.execute(f"select {disc}, count(*) from records__{kind}"
-                         f" group by 1 order by 2 desc").fetchall() if disc in cols else ""
-       print(f"{kind:20} {n:>7}  {split}")
-   print("\nhistory rows per tracked property (vs the kind's record count above):")
-   for row in c.execute("select kind, property, count(*) from history"
-                        " group by 1, 2 order by 3 desc limit 15").fetchall():
-       print("  ", row)
+   s = json.load(open(f"{sys.argv[1]}/base.json"))
+   c = duckdb.connect(f"{sys.argv[1]}/run.duckdb", read_only=True)
+   print("rows per table:")
+   for t in s["tables"]:
+       n = c.execute(f'select count(*) from "{t["name"]}"').fetchone()[0]
+       print(f"  {t['name']:48} {n:>9}")
+   print("\nversions per record, per history series (rows / distinct records):")
+   for k, p, n, r in c.execute(
+           "select kind, property, count(*), count(distinct record_id) from history"
+           " group by 1, 2 order by 3 desc").fetchall():
+       print(f"  {k + '.' + p:40} {n:>8} / {r:>7} = {n / r:.1f}x")
    EOF
    ```
 
-   Versions-per-record is the number that decides grain, whichever report you read it
-   from. A kind whose tracked property has *many times* its record count is carrying a
-   timeline, not an attribute — retail's 31,519 shopping sessions against 399,872
-   `current_state` rows is a fact wearing a dimension's name. The census states both
-   halves of that ratio directly (`history_series[kind][property]` carries `rows` and
-   `records`), so it needs no query to compute.
+   And, for any column you are considering as a discriminator, a filter or an fk
+   `where`, its live values (table and column as arguments: `records__<type>
+   prop__<p>`, or a collection's table from the collections report and an `elem__`
+   field):
 
-   Four sidecar surfaces beyond `record_roles` / `sub_type_columns` carry decisions.
-   `enum_domains` is the *declared* value set for every closed-domain property,
-   including the `prop__<kind>_type` discriminator — intent, not observation, so
-   split/route against it, never against `SELECT DISTINCT` (a declared sub-type with
-   zero live rows is still a sub-type). `presentation_keys` says which kinds mint a
-   `presentation_id` and what key claims it carries — the surface `declare_keys` and
-   the `keys:` election resolve through. And a column whose `temporal_class` is
-   `slice_only` is presentation-only: dimensional refuses it, source and base omit it
-   with a notice — never plan a column or split around one. And the per-column value
-   declarations say what the producer *enforces* on every write: `required` (every
-   record carries a value at creation, so the output column needs no null handling),
-   `min` / `max` (the declared numeric domain — intent, so a bound the live rows never
-   approach is still the domain), and `immutable`, which is the guarantee that no write
-   is permitted and is **not** `temporal_class: constant` restated. A `constant` column
-   merely happens not to have changed in this run; only `immutable` makes a Type-1
-   attribute safe by contract rather than by coincidence.
-
-   Write down the kind → domain mapping (kind/sub-type, what it is, output name, row
-   count) **before** any YAML. Naming, the split/conform call, and the grain call all
-   fall out of that table. Name columns from the atlas and from each column's
-   `description`; the sidecar deliberately ships no suggested consumer-facing names, so
-   a name is yours to choose from the domain vocabulary it does ship. If the atlas
-   leaves a kind genuinely ambiguous, ask the author — do not name it from the engine
-   noun.
-
-2. **Pick the shape and the nearest recipe.**
-   - Decide dimensional vs source vs base vs streaming (table above). For a
-     from-scratch dimensional or source config against a real emit,
-     `fabulexa-forge init <emit_dir> [--mode source|streaming]` gives a candidate to
-     edit (`mode: base` has no `init` candidate — author from a recipe).
-   - `tools/mdnav docs/recipes/README.md`, pick the recipe matching your capability,
-     copy its `config.yaml`. Edit it — add/remove tables, columns, kinds, properties,
-     routing — rather than authoring from a blank file.
-
-3. **Look up only the types you change.** For any field whose value is a config block
-   (`fk:`, `derived:`, `source:`, `routing:`, a `kinds[]` entry…):
-   - Watch for the `source:` name collision — a *dimensional table's* per-table
-     `source:` field (its grain binding, type `SourceDecl`) is unrelated to the
-     top-level `source:` section of a `mode: source` config (type `SourceConfig`,
-     `tables`/`events`/`declare_keys`). Same key, two different types depending
-     on where it appears — check which envelope/mode you're in before you cclsp.
-   - cclsp `find_definition` / `get_hover` on the corresponding model class
-     (`FkClause`, `DerivedSpec`, `SourceDecl`, `SourceConfig`, `BaseConfig`,
-     `RoutingConfig`, `StreamKindSelection`, `MembershipSelection`, `KeySurface`).
-   - Read its attribute docstrings (field meaning) and `@model_validator` docstrings
-     (the cross-field rules — e.g. `via='membership'` forbids `path`; a `DerivedSpec`
-     sets exactly one of ordinal/value_map/timestamp/scd_window/elapsed; a `ColumnDecl`
-     sets exactly one source mode).
-   - cclsp one symbol at a time. Do **not** dump `models.py` to find one field.
-
-4. **Run-iterate against an emit until exit 0.** Build the recipe fixture emit once:
    ```bash
-   uv run python - <<'EOF'
+   uv run python - <emit_dir> <table> <column> <<'EOF'
+   import sys, duckdb
+   emit, table, column = sys.argv[1:4]
+   c = duckdb.connect(f"{emit}/run.duckdb", read_only=True)
+   for value, n in c.execute(f'select "{column}", count(*) from "{table}"'
+                             " group by 1 order by 2 desc").fetchall():
+       print(f"  {value!s:30} {n:>9}")
+   EOF
+   ```
+
+   Run it on a `roles__bound` collection's `elem__role_name` before writing any role
+   `where`: **role names are not kind names** (a role `pickup_zone` can bind a `zone`),
+   and `init`'s commented FK candidates are named by the member's kind
+   (`bound_<kind>_id`), which hides the role.
+
+   To compare history series of one type value by value (a status property against
+   `state__<L>`, § Decision rules), with the kind and its properties as arguments:
+
+   ```bash
+   uv run python - <emit_dir> <kind> state__<L> <property> <<'EOF'
+   import sys, duckdb
+   emit, kind, *props = sys.argv[1:]
+   c = duckdb.connect(f"{emit}/run.duckdb", read_only=True)
+   rows = c.execute("select property, value, count(*) from history"
+                    " where kind = ? and property in (select unnest(?))"
+                    " group by 1, 2 order by 1, 3 desc", [kind, props]).fetchall()
+   for prop, value, n in rows:
+       print(f"  {prop:24} {value!s:24} {n:>9}")
+   EOF
+   ```
+
+   Versions per record is the number that decides grain. A history series with many
+   times its record count is a timeline, not an attribute; a ratio near 1.0x is a
+   value set once. A collection's volume is its `table_rows` entry (collections have no
+   history series).
+
+2. **Write the mapping table before any YAML.** One row per type, engine kind and
+   collection: what it is (from the atlas and the descriptions), its row count, its
+   grain call, and its output name — or why it ships no table. Naming, the split
+   call and the grain call all fall out of this table (§ Decision rules). Then pick
+   the shape and start from `init` (on the real emit) or from the nearest recipe.
+
+3. **Look up only the types you change.** For a block you edit (`source:`, `fk:`,
+   `derived:`, `lookup:`, a `streams[]` entry), locate its class with cclsp
+   `find_workspace_symbols` (or `find_definition`), then read that class's body in
+   `models.py` from the line it returns (an offset and a limit, never the whole
+   file): its field types, its attribute docstrings and its `@model_validator`
+   docstrings. `get_hover` shows only the class docstring, not the fields. A cclsp
+   timeout on the first call means the index is still warming: retry once. Watch the `source:` name collision: a
+   dimensional table's per-table `source:` is a `SourceDecl` (its grain binding); the
+   top-level `source:` section of a `mode: source` config is a `SourceConfig`.
+
+4. **Run-iterate until exit 0.** Against the real emit, or first against the recipe
+   fixture. Build the fixture once per session, into a fresh directory (the build
+   fails on one that already holds a fixture; `PYTHONPATH=tests` resolves the
+   fixture's test-support imports). It prints the path to use as `<fixture>`:
+
+   ```bash
+   FIXTURE="$(mktemp -d)/recipe-emit"
+   PYTHONPATH=tests uv run python - "$FIXTURE" <<'EOF'
+   import sys
    from pathlib import Path
    from tests.recipes._recipe_fixture import build_recipe_emit
-   build_recipe_emit(Path("/tmp/recipe-emit"))
+   build_recipe_emit(Path(sys.argv[1]))
+   print("fixture:", sys.argv[1])
    EOF
    ```
-   Then run your config against it (or against the author's own emit):
+
+   Then run your config, writing to an output path in your scratch directory:
+
    ```bash
-   fabulexa-forge export /tmp/recipe-emit my-config.yaml /tmp/out.duckdb --fmt duckdb
-   # or
-   fabulexa-forge stream /tmp/recipe-emit my-stream.yaml --fmt jsonl --sink file --out /tmp/out
+   uv run fabulexa-forge export <fixture> my-config.yaml <out>.duckdb --fmt duckdb
+   mkdir -p <out-stream> && uv run fabulexa-forge stream <fixture> my-stream.yaml \
+       --fmt jsonl --sink file --out <out-stream>
    ```
-   Exit 0 → the config loaded and the reshape ran. A non-zero exit names what failed
-   (a `ConfigError` for a bad/unknown/missing field or a violated validator; an
-   `ExporterError` for a semantic problem — a kind/column/edge that the sidecar doesn't
-   support). Fix and re-run.
 
-5. **Profile the output — the semantic gate.** Exit 0 means the grammar was legal, not
-   that the dataset is right. Point this at what you just wrote:
+   On a large real emit, where each export is a measured run, check the whole config
+   against the sidecar first. This runs the mode's full open validation (every
+   kind, column, fk path, key election, supplement cast and overlay slot) and reads
+   no table data, so iterate on it instead of re-exporting:
 
    ```bash
-   uv run python - <<'EOF'
-   import duckdb; c = duckdb.connect("/tmp/out.duckdb", read_only=True)
+   uv run python - <emit_dir> my-config.yaml <<'EOF'
+   import sys
+   from pathlib import Path
+   from fabulexa_forge.anchor import resolve_effective_anchor
+   from fabulexa_forge.config.loader import load_export_config
+   from fabulexa_forge.exporters.companion import load_readme_overlay
+   from fabulexa_forge.exporters.companion.overlay import validate_overlay_tables
+   from fabulexa_forge.exporters.supplements import load_supplements
+   from fabulexa_forge.playback.shaped import open_shaped_playback
+   from fabulexa_forge.reader import open_emit
+   emit_dir, cfg = Path(sys.argv[1]), Path(sys.argv[2])
+   config = load_export_config(cfg)
+   supplements = load_supplements(config, cfg.parent)
+   with open_emit(emit_dir) as emit:
+       anchor = resolve_effective_anchor(emit.sidecar.runtime(), config.rebase, None, None)
+       head = open_shaped_playback(emit, config, anchor, print, supplements)
+       names = [t.name for t in head.tables()]
+   if config.readme_overlay:
+       validate_overlay_tables(load_readme_overlay(cfg.parent / config.readme_overlay), names)
+   print("valid:", ", ".join(names))
+   EOF
+   ```
+
+   Data guards (a duplicate elected key, a `date_ref` outside the calendar) still
+   run only in the export.
+
+   That check opens a dimensional or source shape; `mode: base` has no playback
+   head (`open_shaped_playback` fails its `config.dimensional` assertion). For base,
+   compile the plan instead: it resolves every `exclude`, `rename` and `render` key
+   and the `keys` election against the sidecar, prints each `slice-only-column-omitted`
+   notice, and reads no table data:
+
+   ```bash
+   uv run python - <emit_dir> my-config.yaml <<'EOF'
+   import sys
+   from pathlib import Path
+   from fabulexa_forge.anchor import resolve_effective_anchor
+   from fabulexa_forge.config.loader import load_export_config
+   from fabulexa_forge.exporters.base.engine import build_base_query_specs
+   from fabulexa_forge.reader import open_emit
+   emit_dir, cfg = Path(sys.argv[1]), Path(sys.argv[2])
+   config = load_export_config(cfg)
+   with open_emit(emit_dir) as emit:
+       anchor = resolve_effective_anchor(emit.sidecar.runtime(), config.rebase, None, None)
+       specs = build_base_query_specs(emit, config, anchor, None, print)
+   print("valid:", ", ".join(s.table_name for s in specs))
+   EOF
+   ```
+
+   **A `.duckdb` target must not exist yet**: an export onto an earlier run's file
+   fails (`Table with name ... already exists`). Before each re-run delete
+   `<out>.duckdb`, or write a fresh path. Beside a `.duckdb` target the export also
+   writes `<out>-<mode>-readme.md` and `<out>-<mode>-manifest.json` (a `csv` target
+   is a directory holding `<mode>-readme.md` and `<mode>-manifest.json`).
+
+   A non-zero exit names what failed: a validation error for a bad, unknown or
+   missing field or a violated cross-field rule, or an export error for a name the
+   sidecar does not have (a kind, a column, an edge). A `notice:` line on stderr is
+   not a failure but is never noise: a `slice_only` column omitted, a column absent
+   from a corrupted bundle. Read each one. The `slice_only` notice is printed for
+   every such column of the kind (a lifecycle's `prop__entered__<L>`), once per
+   table and per `versions` source over it, even when your `columns:` never named
+   it: on a kind with many lifecycles it is dozens of lines that change nothing.
+   Read past them for any other notice.
+
+5. **Profile the output: the semantic gate.** Exit 0 means the grammar was legal, not
+   that the dataset is right:
+
+   ```bash
+   uv run python - <out>.duckdb <<'EOF'
+   import sys, duckdb
+   c = duckdb.connect(sys.argv[1], read_only=True)
    for (t,) in c.execute("select table_name from information_schema.tables"
                          " order by 1").fetchall():
        n = c.execute(f'select count(*) from "{t}"').fetchone()[0]
@@ -314,139 +439,752 @@ names.
        for (col,) in c.execute("select column_name from information_schema.columns"
                                " where table_name = ? order by ordinal_position",
                                [t]).fetchall():
-           pop = c.execute(f'select count("{col}") from "{t}"').fetchone()[0]
-           if n and (n - pop) / n > 0.30:
-               print(f"   {100 * (n - pop) // n}% NULL: {col}")
+           filled = c.execute(f'select count("{col}") from "{t}"').fetchone()[0]
+           if n and (n - filled) / n > 0.30:
+               print(f"   {100 * (n - filled) // n}% NULL: {col}")
    EOF
    ```
 
-   Read the NULL report for three signatures. An open SCD-2 window makes `valid_to`
-   legitimately NULL on current versions — that one is expected; the rest are not:
+   Read it for these signatures. An open interval or SCD-2 window makes its end column
+   legitimately NULL on current rows (`valid_to`, a `lead_sim_time` column, an open
+   membership's `left_sim_time`); the rest are not expected:
 
-   - **A 100%-NULL column** is a `prop__` column projected outside its sub-type's
-     `sub_type_columns` list — structurally inapplicable, silently empty. Drop it.
-   - **Two blocks of columns with complementary NULL rates** (say 37% and 62%) means you
-     conformed two sub-types into one table that should have been split: each block is
-     one sub-type's columns, NULL for the other's rows. Split on the discriminator.
-   - **Rows vs. entities.** For every dim, compare `count(*)` to `count(distinct <key>)`
-     and to the source population's row count in the emit. Far more rows than entities
-     is a fact that has been mislabelled a dimension (§ Decision rules).
+   - **A table with 0 rows** — a `filter` / `where` matching nothing, or a world fact
+     (§ Decision rules, empty kinds). Decide which before going on.
+   - **A 100%-NULL column** — a property the selected rows never carry, or a
+     collection field no row fills. Drop it, or fix the filter.
+   - **Rows vs. records.** For every dim compare `count(*)` with
+     `count(distinct <key>)` and with the source table's row count. Far more rows
+     than records is a fact labelled a dimension.
 
-   Then check the joins are writable, which the profile cannot see: every FK resolves,
-   and for an SCD-2 target the fact carries a wallclock column comparable to
-   `valid_from` / `valid_to`. Without one, the point-in-time join the star advertises
-   cannot be written at all.
+   Then check the joins are writable, which the profile cannot see: every FK names its
+   target's key column, and for an SCD-2 target the fact carries a timestamp comparable
+   to `valid_from` / `valid_to`. Every SCD-2 dim's windows are checked by the SCD-2
+   gate, which reads your config (§ Publishing an example); run it now:
+   `uv run python tools/qa/scd2_windows.py my-config.yaml <out>.duckdb` must exit 0
+   with every Type-2 table in `scd2_tables_checked`.
+
+   Then read the generated `<out>-<mode>-readme.md`: its table
+   and column descriptions are inherited from the sidecar, so they speak of the
+   *type* and its engine bookkeeping, not your table. A collection fact reads as the
+   collection ("every record currently waiting"), a fact and a dim over one type both
+   get the type's line, and `fk` / `derived` columns get none. Override each wrong or
+   missing one with `description:` on the table or column
+   (`examples/recipes/table-descriptions/config.yaml`).
 
    Fix and re-run from step 4. The config is done when it exits 0 **and** this profile
-   holds no surprises you cannot justify from the atlas.
+   holds no surprise you cannot justify from the atlas.
 
-6. **First publication only — the intent-aware export audit.** A dataset being
-   published for the first time has no prior render, so `fabulexa-forge compare` has
-   nothing to hold it against and the fleet QA round's row-count diff is blind. You
-   are the prior render. With the ATLAS and `base.json` open beside the config, check
-   each table once against the bundle's *intent*, not its data:
-
-   - **Grain** — every fact's row is the unit the atlas names (one leg, one visit, one
-     invoice line), and every dim's row is one entity, not one version of one.
-   - **Dimensions and keys** — each `dim_*` corresponds to a kind or sub-type the
-     atlas describes, keyed on the surface `declare_keys` / `keys:` elects; every
-     fact FK points at that key by the same name.
-   - **README prose** — the `readme_overlay`, if any, describes what the config
-     builds, not what a sibling config built.
-   - **Expected-empty tables** — any table you *expect* to export empty (a declared
-     sub-type with no live rows, a journey that never fires in this horizon) goes in
-     `docs/examples/<example>/expected-empty.yaml` under its mode with the reason;
-     the zero-row gate (`tools/qa/zero_rows.py`) fails every other empty table.
-
-   Run `tools/qa/run_gates.sh <example>` and ship when the matrix is clean. Later
-   publications get this check for free from `compare`; the first one gets it from
-   you.
+6. **Publish only through the gates** (§ Publishing an example).
 
 ## Decision rules
 
-The four calls where a legal config goes wrong. All four are settled by step 1's
-reconnaissance, never by the shape of the kind's name.
+The calls where a legal config goes wrong, each settled by step 1's evidence, never
+by the shape of a name.
 
-- **Split on sub-type, or conform?** If `sub_type_columns` gives the sub-types disjoint
-  column sets, **split** — one dim per sub-type, each projecting only its own columns.
-  Conform only when the sub-types genuinely share a column set *and* something needs a
-  single destination (a polymorphic reference must land on one dim). "The column →
-  sub-type mapping would be guesswork" is never a reason: read `sub_type_columns` and
-  the atlas, which name it outright.
-- **Never project a column outside its sub-type's declared list.** It exports all-NULL.
-  This is what the partition is *for*.
-- **A state machine is a fact, not a dimension.** If a kind's only history-tracked
-  property is a state-machine position (`current_state` and friends), its value is the
-  state timeline: export it at `history_interval` grain, with a thin Type-1 dim for the
-  genuinely constant attributes if one is needed. Compare `history` rows to record
-  count — versions far exceeding entities settles it. `record_roles: dimension` does
-  **not** settle it; the registry describes the simulation's ontology, and overriding it
-  on evidence is the author judgment this skill exists to apply.
-- **Name in the domain, and make the joins match.** Output tables and columns carry
-  domain names; a fact's FK column is named for the key column it points at, so the
-  star can be joined by someone who never saw the emit.
+- **Splitting one type by a discriminator property is a records-grain row filter.**
+  When a type carries a property naming what each record is (a `staff_type`, a
+  `product_category`) and the consumer wants one table per value, write one table per value:
+  a records-grain `filter` in dimensional, a `where` in source and streaming. The
+  pattern is `examples/recipes/dim-type1-filter-split/config.yaml`; streaming's is
+  `examples/recipes/streaming/custom-stream-name/config.yaml`. Split only when the
+  values mean different things to the consumer; a property with a handful of values
+  on one shared column set is usually an attribute column, not a split. Split
+  against the declared domain (`enum_domains`) where there is one: a declared value
+  with no live rows still names a table that will be empty (§ empty kinds below).
+  Two populations the scenario declared as two types need no filter: they already
+  have two tables.
 
-**A warning about decision logs.** The curated configs under `docs/examples/` carry a
-header comment recording what was dropped, split, renamed, and why. Adopt that
-convention — it is the right one. But **every factual claim in it must be re-derived
-against this emit's own sidecar and data.** A claim copied from a sibling config
-(`"the sidecar carries no sub_type_columns"`, `"that derivation is refused on this
-grain"`) becomes a confident, load-bearing falsehood that justifies a bad model and
-survives review because it reads authoritative. If you write a claim, you ran the query
-that shows it. A stale decision log is worse than none.
+  ```yaml
+  mode: dimensional
+  dimensional:
+    tables:
+      - name: dim_nurse                     # one records-grain table per discriminator value
+        role: dim
+        scd: type1
+        source:
+          grain: records
+          kind: staff
+          filter: {prop__staff_type: nurse}
+        key: [nurse_id]
+        columns:
+          - {name: nurse_id, from: record_id}
+          - {name: nurse_name, from: prop__name}
+  ```
+
+  In source and streaming the same split is a `where` on a `constant` column (a
+  `tracked` key is refused: a value that changes has no single answer to "is this
+  record in the table?"):
+
+  ```yaml
+  mode: source
+  source:
+    tables:
+      - name: nurse
+        kind: staff
+        where: {prop__staff_type: nurse}
+        columns: [prop__name, created_sim_time]
+        rename: {prop__name: name, created_sim_time: created_at}
+  ```
+
+  ```yaml
+  content: state-changes
+  streams:
+    - name: nurse_changes
+      kind: staff
+      properties: [name]
+      where: {prop__staff_type: nurse}
+  ```
+
+- **A lifecycle's timeline is a fact.** A type that runs a lifecycle carries
+  `prop__state__<L>` and `prop__run__<L>`, both tracked. Its value to an analyst is
+  the sequence of states and how long each lasted: a `history_interval` fact over
+  `state__<L>` (or over the author's own status property only when it mirrors the
+  states), plus `engine__decision` rows and `roles__bound` intervals for what each step
+  decided and bound. Judge it from the census: `history_series[<type>][state__<L>]`
+  rows over records is the versions-per-record ratio. A status property mirrors the
+  states only when its census line has the same rows as `state__<L>`'s and step 1's
+  history comparison shows the same values with the same counts; its description is
+  not evidence. A status that never records one state (a `matching` the engine
+  passes through) silently drops every interval spent there. The state history can
+  miss a state too: one entered and left at the same instant is never written, though
+  the atlas and `lifecycles` still declare it. Compare the declared states with the
+  history's values (step 1's comparison script) before a header or an overlay names
+  a state as where something happens. A type whose only tracked
+  values are its lifecycle is a fact even when its `role` says `dimension`; a thin
+  Type-1 dim for its constant attributes is optional. The pattern is
+  `examples/recipes/fact-from-history-interval/config.yaml`:
+
+  ```yaml
+  mode: dimensional
+  dimensional:
+    tables:
+      - name: dim_patient
+        role: dim
+        scd: type1
+        source: {grain: records, kind: patient}
+        key: [patient_id]
+        columns:
+          - {name: patient_id, from: record_id}
+          - {name: patient_name, from: prop__name}
+      - name: fact_patient_status           # the timeline is the fact: one row per interval
+        role: fact
+        source: {grain: history_interval, kind: patient, property: status}
+        key: [patient_id, status_from]
+        columns:
+          - name: patient_id                # the FK carries its target key's name
+            fk: {to: dim_patient, via: reference}
+          - {name: status, from: value}
+          - {name: status_from, from: sim_time}
+          - {name: status_to, from: lead_sim_time}
+  ```
+
+  Name a `history_interval` or `history_point` fact's time columns in the domain
+  (`status_from` / `status_to` here, `admitted_at` on a stay): no output column name
+  carries `sim_time`, `lead_sim_time` or `joined_sim_time`.
+
+  A history fact's rows are *changes* of value, never writes: the producer drops a
+  write that repeats the current value. A `history_point` fact over an answer, an
+  outcome or a reading therefore loses every repeat: a repeated answer appears once. When each event must count, read the lifecycle's journey or the
+  decisions instead, or say in the header and overlay that the fact counts changes.
+
+- **A tracked attribute with many versions per record is a timeline too.** The same
+  ratio rule applies to every tracked column, engine-written ones included: a
+  capacity counter (`capacity__allocated`) written hundreds of times per record is
+  utilisation over time, not a dimension attribute. Leave it off the dim (or make the
+  dim Type-1 without it) and answer the utilisation question from the collection that
+  records each hold (`capacity__holders`) or from the history series. An author
+  property at many versions per record (a daily score) ships as a `history_interval`
+  fact over that property, keyed on its dim's fk plus the interval start. Its
+  `value` column is the history value verbatim, so it exports as `VARCHAR` whatever
+  the property's declared type, and a property with no value at creation gives each
+  record a first interval whose `value` is NULL: say both in the column's
+  `description`. A tracked *reference* (a driver's current zone) is the exception:
+  a tracked fixed reference's history `value` is the target's `record_id` text,
+  and a tracked any-kind reference's is `<kind>:<id>`. No dim keyed on a
+  `presentation_id` or `record_index` election carries either, so an interval
+  fact over it joins nothing. Answer its question from a series the target kind carries
+  (a per-zone supply count), or leave it out and say why in the header.
+
+  A tracked column at a low ratio, where most records never change it (a
+  lifetime order count most customers leave at zero), is a judgement, not a
+  rule. A Type-2 dim versions the few that change and makes every join to the
+  dim point-in-time. When another fact already records each change (the
+  purchase actions that increment the count), keep the dim Type-1 and ship the
+  column as its value at the horizon, saying so in its `description` and the
+  header: the timeline is that fact.
+
+- **An fk targets a dimension, and a keyed population reaches other tables only
+  through one.** An `fk`'s `to:` names a declared `role: dim` table of this config
+  (`dim_patient`), never a fact and never a kind; an fk into a fact fails the export
+  (`is not a declared dimension`). When a fact-role type (a `trip`, an `admission`)
+  is joined from other facts (its state history, its holds, its waits), give it a
+  thin records-grain Type-1 dim (its key plus a few constant attributes) and point
+  every fact at that dim: `examples/recipes/fact-identity-via-thin-dim/config.yaml`.
+
+- **A collection is a fact at membership grain.** One row per interval: who waited
+  (`engine__queue.waiters`), who held what (`<type>.capacity__holders`), who was
+  bound into which role (`<type>.roles__bound`, narrowed by `elem__role_name`). Key it
+  on the contract's row key, the owner plus `join_index`. Its member reaches a dim
+  through `fk: {via: membership}`; **its owner reaches a dim through
+  `fk: {via: reference}`**, never a plain `from: record_id`, which ships the raw
+  engine id and joins nothing keyed on an election (§ Per mode, `keys:`). An
+  engine-kind owner (the queue in front of the beds) gets a domain-named dim of its
+  own when the kind holds several records a query tells apart. When the census
+  counts one (every unit shares one queue), that dim is a single row and its fk the
+  same value on every wait: leave the owner out, key the fact on the member and its
+  join instant, and keep `join_index` as a column (it is the queue's join order, so
+  a FIFO check compares it with the leave order); the header says why. The pattern is `examples/recipes/fact-from-membership/config.yaml`; a fact's
+  FK through a role binding is `examples/recipes/fact-fk-via-membership/config.yaml`
+  with `where: {elem__role_name: <role>}` on the `fk`. A `where` value may be a
+  list: when several single-pick roles name the same target kind and each owner
+  binds at most one of them (a view's viewed product, a cart add's carted
+  product), one fk narrowed to the list is one column that fans nothing out.
+  Check the fan-out first: count each owner's bindings over the listed roles
+  (`group by record_id having count(*) > 1` must return nothing). A role that
+  binds several members per owner (a comparison's two products) is the grain
+  of its own membership fact, never an fk:
+
+  ```yaml
+  mode: dimensional
+  keys:                                   # each dim key is from: the surface elected here
+    patient: record_index
+    bed: record_index
+    engine__queue: record_index
+  dimensional:
+    tables:
+      - name: dim_patient
+        role: dim
+        scd: type1
+        source: {grain: records, kind: patient}
+        key: [patient_id]
+        columns:
+          - {name: patient_id, from: record_index}
+          - {name: patient_name, from: prop__name}
+      - name: dim_bed
+        role: dim
+        scd: type1
+        source: {grain: records, kind: bed}
+        key: [bed_id]
+        columns:
+          - {name: bed_id, from: record_index}
+          - {name: ward, from: prop__ward}
+      - name: dim_bed_queue                 # an engine kind's records, named in the domain
+        role: dim
+        scd: type1
+        source:
+          grain: records
+          kind: engine__queue
+          filter: {prop__serves: bed}
+        key: [bed_queue_id]
+        columns:
+          - {name: bed_queue_id, from: record_index}
+      - name: fact_bed_stay                 # one row per interval of a collection
+        role: fact
+        source: {grain: membership, kind: bed, property: capacity__holders}
+        key: [bed_id, join_index]
+        columns:
+          - name: bed_id                    # the owner, rendered by its dim's election
+            fk: {to: dim_bed, via: reference}
+          - {name: join_index, from: join_index}
+          - name: patient_id                # the member
+            fk: {to: dim_patient, via: membership, member_field: subject}
+          - {name: admitted_at, from: joined_sim_time}
+          - {name: discharged_at, from: left_sim_time}
+      - name: fact_bed_wait
+        role: fact
+        source: {grain: membership, kind: engine__queue, property: waiters}
+        key: [bed_queue_id, join_index]
+        columns:
+          - name: bed_queue_id
+            fk: {to: dim_bed_queue, via: reference}
+          - {name: join_index, from: join_index}
+          - name: patient_id
+            fk: {to: dim_patient, via: membership, member_field: subject}
+          - {name: queued_at, from: joined_sim_time}
+          - {name: admitted_at, from: left_sim_time}
+  ```
+
+- **A queue's waiters are the conditional wait.** The waiters collection holds only
+  the subjects that found no free unit and queued; a subject served at once never
+  joins it. So the waiters answer "how long did those who queued wait", not "how
+  long did a request wait". Compare the collection's distinct members (count
+  `member__<f>__id`) with the subject type's record count: fewer means some subjects
+  never queued. For the wait every subject experienced, from request to service,
+  measure it on the lifecycle history: an `elapsed` column on a `history_point` fact
+  at the service state, counted from the request state
+  (`examples/recipes/derived-elapsed/config.yaml`), or the time in each state from the
+  `history_interval` fact. Ship the waiters too when the queued subset is a question.
+
+- **An empty engine kind or collection is a world fact.** `records__engine__pairing`
+  with 0 rows says this world ran no matching; `roles__output` with 0 rows says no
+  output-only select fired. What that means for the export depends on the mode.
+  **Base** ships every kind: keep the empty table and allowlist it in
+  `expected-empty.yaml` with the census line as the reason (§ Publishing an example);
+  excluding it hides an honest fact and leaves other tables' keys pointing at a table
+  that is not there. **Dimensional, source and streaming** ship the tables the model
+  needs: never drop a table the model needs because it is empty (ship it and
+  allowlist it), and never add one only because the kind exists. Either way, write
+  the census line in the decision log.
+
+- **Name in the domain, and make the joins match** (§ Naming).
+
+### Decision logs
+
+A config opens with a header comment recording what each type, engine kind and
+collection became, what was dropped, split or renamed, and why: your mapping table
+(step 2), with its evidence. The curated configs under `docs/examples/` follow the
+convention. **Every factual claim in it must be re-derived against this emit's own
+sidecar and data**: a claim copied from a sibling config becomes a confident
+falsehood that survives review because it reads authoritative. If you write a count,
+you ran the query that shows it; if you write "empty", the census says 0. A stale
+decision log is worse than none.
+
+A worked header, for the bed-world config in § Decision rules (collections), with
+every count from step 1's reports run on the recipe fixture (which has no
+`row_census`, so its counts come from the DuckDB fallback):
+
+```yaml
+# Bed world (recipe fixture): where patients wait for a bed, and which bed they hold.
+#
+# Decision log (counts: step 1's census against this emit)
+# - patient (records__patient 2 rows): dim_patient, Type 1 on name. Its tracked
+#   status (patient.status 4 rows / 2 records = 2.0x) is the admission timeline,
+#   not an attribute: left off the dim.
+# - bed (records__bed 2 rows): dim_bed, Type 1 on ward. capacity__units and
+#   capacity__queue (1.0x each) are engine bookkeeping: not shipped.
+# - engine__queue (2 rows; the values report: one serves bed, one serves team):
+#   dim_bed_queue, filtered to prop__serves = bed (1 row), so the queue that
+#   fact_bed_wait's owner fk lands on has a domain name.
+# - bed.capacity__holders (1 row): fact_bed_stay, keyed (bed_id, join_index).
+# - engine__queue.waiters (2 rows, 2 distinct patients of 2 records): fact_bed_wait.
+#   Here every admitted patient queued; on a world where some are served at once,
+#   this is the conditional wait only.
+# - keys: patient, bed and engine__queue elect record_index (the fixture mints no
+#   presentation_id); every dim key is from: record_index, every other table
+#   reaches it through fk.
+# - Not shipped: doctor, staff, team, admission and team.capacity__holders. This
+#   model answers bed waits and stays; nothing in it references them.
+```
+
+## Per mode
+
+**Dimensional.** Each table declares `name`, `role` (`dim` / `fact`), `scd` (dims
+only), `source` (`grain`: `records`, `history_point`, `history_interval` or
+`membership`, with `kind` and, for the last three, `property`), `key` and `columns`.
+`filter` is the records-grain row predicate; `where` is the membership-grain one;
+`value` narrows a `history_point` grain. `exclude: {kinds: [...], tables: [...]}` is a
+guard that fails the export if any table reads a named kind or table. **It does not
+refuse a name the emit lacks**: a misspelt or stale name guards nothing, silently.
+Check every `exclude.kinds` and `exclude.tables` name against the census output
+before you rely on it.
+
+- **`keys:` reaches only fk columns and dim keys.** An election renders through an
+  `fk` edge (which writes the target dim's kind's elected surface, or `record_id`
+  when the kind elects none) and through a dim key you write `from:` that surface. A
+  plain `from: record_id` or `from: member__<f>__id` column ships the raw engine id
+  whatever the election says, so a fact keyed `from: record_id` joins nothing keyed
+  on the election. Elect each population deliberately (`presentation_id` where
+  `presentation_keys` mints one and an analyst should read it, `record_index` for a
+  dense creation-order number), key its dim `from:` the same surface, and reach it
+  from every other table through `fk`. `init` elects `record_index` for every
+  population, engine kinds included, and keys its fact stubs `from: record_id`;
+  the two agree. Dims and every `fk` render the election (`record_index`), while
+  fact ids and `correlation` columns are `record_id`-space by contract
+  (`docs/architecture/key-election.md` § Boundaries), so a fact-to-fact correlation
+  joins the target fact's `id`. The election reaches a fact-role kind only through
+  an `fk` into a thin dim over it. `init` proposes a fact's constant fixed edges
+  active (`fk` to a dimension type, `correlation` to a fact type) and leaves
+  any-kind, tracked, engine-kind and membership edges as commented candidates: wire
+  those yourself (a membership edge needs the role `where`). An any-kind reference
+  reaches a dim through a typed hop naming the kind,
+  `fk: {to: dim_rider, via: reference, path: [{column: prop__requester, kind: rider}]}`,
+  and a hop chain continues past it to that kind's own constant references
+  (`[{column: prop__requester, kind: rider}, prop__zone]`). `init` proposes such an
+  edge only as a `correlation` when its target kind's `role` is `fact`; when you make
+  that kind a dim, write the `fk` instead.
+- **A Type-2 table carries no `fk`, `lookup`, `correlation`, `ordinal` or `elapsed`
+  column** (refused at export: each is a cross-row read). Its id column is `from:`
+  the elected surface (`{name: account_id, from: presentation_id}`), the same value
+  its Type-1 sibling's key carries, so a query joins the two on it. Key it
+  `[<id>, valid_from]` and nothing more: the SCD-2 gate reads the key less
+  `valid_from` as the entity whose versions it checks, so adding a version
+  attribute (`status`) partitions by it and fails the one-open-version check.
+  Under `as: date`, same-day versions share `(id, valid_from)`; the key is then
+  not unique (say so in the header and overlay), and a windowed render of that
+  table refuses (`WindowKeyDuplicate`). Elect `as: date` only when the consumer
+  wants day grain; TIMESTAMP windows keep the key unique.
+- **`date_dimension`** (`from` / `to`, ISO dates) generates `dim_date`
+  (`examples/recipes/date-dimension/config.yaml`); `date_ref` columns key into it. Its
+  range must cover every date a `date_ref` produces. Span the emit, not its
+  history: from the anchor (`runtime.start_datetime`) to the horizon (the anchor
+  plus the branch's `slice_at`). The history's last `sim_time` falls short of the
+  horizon whenever the world goes quiet before it, and a calendar cut there ends
+  before the emit does. The script prints both and proposes the emit's span (it
+  opens `run.duckdb`); widen the range for any parsed date column (a birth date)
+  outside it:
+
+  ```bash
+  uv run python - <emit_dir> <<'EOF'
+  import json, sys, duckdb
+  from datetime import datetime, timedelta
+  from zoneinfo import ZoneInfo
+  s = json.load(open(f"{sys.argv[1]}/base.json"))
+  rt = s["runtime"]
+  start = datetime.fromisoformat(rt["start_datetime"]).astimezone(ZoneInfo(rt["timezone"]))
+  (branch,) = s["branches"]                  # exactly one branch per emit
+  c = duckdb.connect(f"{sys.argv[1]}/run.duckdb", read_only=True)
+  lo, hi = c.execute("select min(sim_time), max(sim_time) from history").fetchone()
+  first, last, horizon = (start + timedelta(microseconds=ns // 1000)
+                          for ns in (lo, hi, branch["slice_at"]))
+  print(f"anchor {start} ({rt['timezone']}); sim_time is integer nanoseconds from it")
+  print(f"history spans sim_time {lo} .. {hi} = {first} .. {last}")
+  print(f"horizon (slice_at {branch['slice_at']}) = {horizon}")
+  print(f'date_dimension: {{from: "{start.date()}", to: "{horizon.date()}"}}')
+  EOF
+  ```
+
+  The history's span is not every instant a `date_ref` can read. A `prop__` instant
+  column can lie past the horizon: a booking's `prop__opening_at` is the slot
+  assigned, and a booking still `confirmed` at the horizon opens after it. Before giving any `prop__` column a `date_ref`, query its
+  `max` against `slice_at`; when it overshoots, either widen the range to cover it
+  (and say why in the header) or keep that column a `timestamp` with no date key.
+  The export refuses a key outside the range (`date key ... lies outside
+  date_dimension`). The calendar holds one row per date, both bounds included: a
+  span of N whole days that ends at midnight touches N + 1 dates.
+
+**Source.** Things get tables, events get the log
+(`docs/architecture/source.md`). `source.tables` entries are `state` tables (`kind:`)
+or `junction` tables (`membership: {kind, property}`); `source.events` is the one
+`versions` audit log, its `sources` each a kind or a membership.
+
+- `name` is author-verbatim and it is the naming surface: nothing defaults it, so
+  `name: engine__queue` is a choice, and the wrong one.
+- `columns` and `ignore` say two different things, and a table takes at most one.
+  `columns: [...]` is the whole projection, in the records table's column order
+  whatever order you list (the identity first): use it for a narrow table.
+  `ignore: [...]` drops a few named source columns from the default projection, order
+  kept: use it when most columns ship. Both take source column names
+  (`prop__<p>`, `created_sim_time`, `deactivated_at`), and every name is checked
+  against the emit at export time.
+- `init --mode source` proposes every type active, comments out every engine kind and
+  every junction, and writes an `ignore:` for each reference into a commented-out
+  table — on the state table (`ignore: [prop__capacity__queue]`) and on its
+  `versions` source (`ignore: [capacity__queue]`), each with a comment. **When you
+  uncomment that target table, delete both `ignore:` entries**, or the reference you
+  now can join stays dropped. The pattern is
+  `examples/recipes/source/source-ignore/config.yaml`.
+- Engine-kind names leave through `rename` and `kind_labels`
+  (`examples/recipes/source/source-domain-vocabulary/config.yaml`).
+- An any-kind reference whose `references_kinds` holds one kind (an event's
+  `subject`, always a patient) still projects its `<p>_kind` column, the same value
+  on every row: leave `ref_kind__<p>` out of `columns` (or `ignore` it) and name the
+  id after its one target (`patient_id`). A junction's member pair is the same:
+  drop `member__<f>__kind` when its targets are one kind.
+- A junction over a `roles__bound` collection cannot be split by role: a source
+  `where` keys owner columns only, never an `elem__` field. Ship one junction
+  with the role as a column (`elem__role_name` renamed `role_name`) and, when the
+  roles bind different kinds, the member's kind as the column saying which table
+  its id joins.
+- A table `rename` and its `versions` source's `rename` take different keys: the
+  table's are source column names (`prop__capacity__units`), the source's are bare
+  property names (`capacity__units`). Rename a column in both, or the log's
+  `changes` keys disagree with the table's columns; one YAML anchor cannot serve
+  both. A table's `render` election reaches the log on its own (the `changes`
+  values of a render-elected property are in the elected form). A source's
+  `rename` reaches properties only: the update that ends a record carries
+  `active` and `deactivated_at` under those names, whatever the table renames
+  `deactivated_at` to (a source `rename` of it is refused). Say so in the header.
+- A `versions` row's `item_type` is the type's name, not the table's: when the
+  table's noun is not the type's word (`infrastructure` shipped as
+  `storefront_hosts`), set the source's `item_type:` to the table's singular noun
+  (`storefront_host`). Ignoring a tracked property in a source (`ignore:
+  [state__<L>, run__<L>]`) suppresses its update rows, so the log audits only
+  what the table ships.
+- A type's `roles__bound` is not automatically an app-database collection (a
+  cart, a party list). Before shipping it as a junction, check what releases a
+  binding: query each closed binding's `left_sim_time` against the subject's own
+  actions. A binding released by the subject's next action or next lifecycle run
+  is the lifecycle's working set, and its open rows at the horizon are the last
+  run's, not current contents. When the decisions' `bindings` already record
+  each binding at its action, that junction carries the domain fact; the
+  `roles__bound` one repeats it with an engine release time. Record the call.
+
+  ```yaml
+  mode: source
+  source:
+    tables:
+      - name: patient
+        kind: patient
+      - name: bed
+        kind: bed
+        # capacity__queue references engine__queue, which ships no table here
+        ignore: [prop__capacity__queue]
+      - name: bed_stay
+        membership: {kind: bed, property: capacity__holders}
+        rename: {record_id: bed_id}
+    events:
+      name: versions
+      sources:
+        - kind: patient
+  ```
+
+**Base.** Every records kind exports as one flat table, at the tape's end, at an
+inclusive `base.slice_at`, or per window under `incremental`. `base.exclude` is a
+list of kind names (`[engine__booking]`), refused at export when a name is not a kind
+of this emit. **Exclude nothing by default**: base is the kind-shaped answer key, an
+empty kind is a world fact for `expected-empty.yaml`, and an excluded target leaves
+other tables' keys into it (`capacity__queue_key`) pointing at nothing. `rename`
+relabels a table (`table: records__<kind>`) or its columns, never splits:
+
+  ```yaml
+  mode: base
+  base:
+    rename:
+      - table: records__engine__queue
+        name: bed_queues
+  ```
+
+- **Name every table in the domain's words, engine kinds included.** A base table
+  takes the plural noun the world's source extract uses for the same rows (the
+  answer key is read beside the student's extract, so the same rows carry the same
+  noun); where source splits a kind, base takes the noun of the whole; where source
+  does not ship a non-empty kind, the noun the atlas gives it. A kind with no rows
+  keeps its contract name (`engine__pairing`): it has no rows to name, and the name
+  tells a reader exactly which engine surface the world never uses.
+- **Base's default column names are not domain names.** Only the table loses its
+  prefix (`records__patient` -> `patient`); every `prop__<p>` keeps its prefix, and
+  the key columns follow the *kind*, not the renamed table: renaming
+  `records__diagnostic` to `diagnostic_tests` still ships `diagnostic_key`, so
+  rename `record_index` (and `presentation_id` under that election) beside `name`.
+  Rename keys are the pre-default identities: `record_index`, `presentation_id`,
+  `ref_index__<p>` (the `<p>_key` column), `ref_kind__<p>`, `prop__<p>`.
+- **See the output columns before the export.** The plan check in § Workflow prints
+  table names only. Inside its `with open_emit(...)` block, `emit.query(f"DESCRIBE
+  ({spec.sql})", [])` per spec returns each table's output names and types without
+  reading the data: check renames, elected id columns and render types there.
+- **`render` is a list of `{table, render}` entries** keyed like `rename`
+  (`- table: records__customer` then `render: {prop__birth_date: {date_parse:
+  "%Y-%m-%d"}}`), not a map of tables. Render what the extract renders, so a
+  column reads the same type in both.
+- **Elect the same `keys` as the mode the answer key sits beside** (the source
+  extract's or warehouse's), so its ids read and join the same
+  (`patients.patient_id` = source's `patients.id`). A reference whose every target
+  elects `record_index` drops its id column and keeps `<p>_key`; an any-kind
+  reference's id renders in the surface of the kind each row names.
+
+**Streaming.** `streams:` declares each topic. A `KindStream` streams one kind's
+records as `c` / `u` / `d` after-images (`properties` is the payload, `only` /
+`ignore` the change scope, `where` the record selection on constant columns); a
+`MembershipStream` streams one collection's intervals as `join` / `leave`
+(`membership: {kind, property}`, `fields` the element fields, `where` on the owner's
+constant columns). There is no population selector beyond `where`: one stream per
+discriminator value is one `where` per stream. Engine kinds stay active in streaming
+`init`; their names leave the wire through `kind_labels` / `kind_label`
+(`examples/recipes/streaming/kind-vocabulary/config.yaml`):
+
+  ```yaml
+  content: membership-events
+  streams:
+    - name: bed_waits
+      membership: {kind: engine__queue, property: waiters}
+      fields: [subject, priority]
+      kind_label: bed_queue
+  ```
+
+- **One config carries one `content`.** Every stream of a config is a `KindStream`
+  (`state-changes`) or every one a `MembershipStream` (`membership-events`). A
+  kind's collection (an event's `bindings`: which server, account or rule it
+  involved) cannot ride beside that kind's records topic: it is a second config.
+  Say in the header which one ships and where the other lives (the source
+  export's junction).
+- **Keys and names on the wire.** Without a `keys:` block every identity renders
+  `record_id`; elect the same surface as the batch export the feed is joined to
+  (`record_index` in both), or the feed's ids join nothing there. `rename` takes
+  the elected surface's contract name as a key (`record_index: event_id`), so the
+  topic's key is domain-named. Name each topic `<namespace>.<the source table's
+  word, singular>` (`clinic.patient` for a `patients` table), with the source
+  table's column words as `rename` targets, so a consumer joins the feed
+  against the source export without translating. An any-kind reference `<p>` publishes `<p>` and
+  `<p>_kind`; renaming it to `<r>` yields `<r>` and `<r>_kind`, so pick an `<r>`
+  that reads well with the suffix (`subject: source_host` gives `source_host` /
+  `source_host_kind`). Two references to one kind on a payload take the FK rule's
+  role-prefixed names (§ Naming): a rider's `zone` and `dest_zone` publish as
+  `pickup_zone_id` and `dropoff_zone_id`, never one bare `zone_id`. An election
+  renders as the sidecar has it: `record_index` counts from 0, a
+  `presentation_id` counter from its `key_space.start`; say which in the header,
+  since a consumer reads the first id. `init --mode streaming` proposes one stream per kind with
+  every property, engine kinds and empty kinds included: delete what the feed
+  does not need.
+- **A `u` event is a fact even when its payload is not.** A kind stream emits a
+  `u` for every change in its change scope (all audited properties, unless `only`
+  / `ignore` narrows it), whatever `properties` projects. Streaming a kind for its
+  constants still publishes the time of every lifecycle step it takes; narrow the
+  scope with `only`, or do not stream the kind.
+- **A mixer preset is `demo.yaml` beside `stream.yaml`** (`docs/examples/<world>/`,
+  read by `dev/demo/run.sh`, never by `fabulexa-forge`): `windows` (positive ms),
+  `joins` and `consumer_offset`. A join names two TOPICS (`stream.yaml`'s `name`s,
+  never kinds), `{fact: <topic>, dim: <topic>}`, one per fact topic whose payload
+  carries the dimension topic's key (an appointment's `patient_id` -> the patient
+  topic). It is a timing dependency only (the consumer never matches keys), so a
+  lagging dimension strip drives the join's null rate up. Write it in block form
+  (`- fact: ...` / `  dim: ...`; the launcher parses lines, not flow maps), and pin
+  the join list in `tests/recipes/test_demo_presets.py::_EXPECTED_JOINS`, which
+  checks every join against `build_topic_set` (the declared names; no bundle).
+  The same module's `test_no_topic_is_an_engine_kind_name` refuses, in every
+  preset, a topic whose last dotted segment starts with `engine__` or is a
+  format-13 kind name (`actor`, `entity`, ...): the lazy `name: engine__pairing`
+  an unedited proposal writes fails there, so rename it (`marketplace.match`).
+  When no streamed payload names another streamed record's key (a trip's
+  driver is a role binding, not a field of the trip), the preset is read-back:
+  write no `joins:` key, pin `[]`, and say why in its header. Never add a join
+  for the demo's sake.
+
+## Publishing an example
+
+A dataset is published only through the five QA gates
+(`tools/qa/run_gates.sh`): SCD-2 windows, reference resolution, domain trace, zero
+rows, determinism. For an example under `docs/examples/<world>/` run
+`tools/qa/run_gates.sh <world>`; for a config anywhere else, gate the one dataset:
+
+```bash
+tools/qa/run_gates.sh --dataset <out>.duckdb --config my-config.yaml \
+    --bundle <emit_dir> [--expected-empty my-expected-empty.yaml] \
+    [--base-date DATE] [--timezone TZ]
+```
+
+`--expected-empty` is optional: leave it out when no table is empty (the allowlist
+is then empty, and any empty table fails). `--base-date` / `--timezone` are for an
+emit with no `runtime` anchor: give the ones you exported with, and the determinism
+gate re-exports under them (without them its re-export is refused and the cell
+reads FAIL). `tools/qa/determinism.sh --bundle DIR --config FILE` takes the same two
+flags. Ship at 5/5 PASS. A `STALE`, `UNGATED`,
+`UNSTABLE` or `MISSING` cell is not a data defect but is not a pass either: rebuild
+and re-gate. `STALE` compares modification times: a config edited after the export
+you gate, a header comment included, makes that dataset stale. Finish the header
+(its counts come from sidecar queries, not from the export) before the gated run.
+
+**Know what each PASS covers.** The SCD-2 gate reads the config and checks every
+table it declares `scd: type2`, whatever its key and window columns are named
+(`driver_id`, `effective_from`), honouring an `as: date` election (same-day versions
+collapse to `valid_from = valid_to` and pass). A declared Type-2 table it cannot
+check (absent from the dataset, a declared column missing, no `valid_to` declared)
+is UNGATED, never PASS. A config declaring no Type-2 table passes with
+`scd2_tables_declared: []`: an absence of coverage, not evidence.
+
+**An unlabeled tier is checked on what was written.** When an example promises
+that no row names the answer (a source database or feed students hunt in), the
+five gates do not test it. Write the example's `labels.yaml` (`tokens:` each label
+value queried from the sidecar, with its reason; drop a token that is also a
+legitimate value of a shipped column, and say so in its header) and run
+`tools/qa/label_free.py --labels labels.yaml --dataset <out>.duckdb` (or
+`--stream-dir <dir>`): exit 0 or the tier is not unlabeled. Dropping the label
+column is not enough: a kept JSON column can carry it (a decision's `context`
+records its lifecycle state), and no surface drops one JSON key, so the whole
+column goes and the header says what left with it. Both scans match a token
+that is a whole value or JSON-quoted inside JSON text (a dataset cell, a stream
+string leaf); a token inside a longer name is not a hit. So an audit log
+(`events:`) leaks through its JSON keys too: the `changes` of a kind with
+lifecycles carries `state__<lifecycle>` / `run__<lifecycle>` per instant (every
+session boundary, every state), and `session_developer` as a token does not
+match the key `"state__session_developer"`. List those property names as tokens
+of their own (`state__`, `run__`, `entered__` for each lifecycle), list states
+that record the generator's intent rather than an observation, and select an
+audited kind's properties with `only:` so a lifecycle property never rides in by
+default. A top-level
+`unlabeled:` list in `labels.yaml` names the configs of the unlabeled tier
+(`unlabeled: [source.yaml, stream.yaml]`): the merge-gate matrix
+(`tools/merge_gate.py`) label-checks each of their outputs. `label_free.py` itself
+reads only `tokens:`.
+
+**`expected-empty.yaml`** is the zero-row gate's allowlist, keyed by mode, each entry
+a table name and the world fact that makes it empty. Every other empty table fails
+the gate. Write the census line as the reason:
+
+```yaml
+dimensional:
+  fact_refund: "the census counts 0 rows in records__refund: no refund fires in this horizon"
+base:
+  engine__booking: "the census counts 0 rows: this world books nothing; base ships every kind"
+```
+
+**Memory.** Every published run peaks under 4 GiB at the default four DuckDB
+threads. Measure the export once with `/usr/bin/time -v` into a log, onto a fresh
+output path, and read both the exit code and "Maximum resident set size" (piping
+the export into `grep` would hide its exit code):
+
+```bash
+/usr/bin/time -v uv run fabulexa-forge export <emit_dir> my-config.yaml <out>.duckdb \
+    --fmt duckdb > export.log 2>&1; echo "exit $?"
+grep "Maximum resident" export.log
+```
+
+**First publication** has no prior render to `compare` against, so you are the prior
+render: check each table once against the atlas's intent — every fact's row is the
+unit the atlas names, every dim's row is one record (not one version of one), every
+FK names its target key, and any `readme_overlay` describes what this config builds.
+The export checks only the overlay's `## table:` slot names, not the tables and
+columns its prose and SQL cite, so check those yourself: list every
+`dim_*` / `fact_*` / `bridge_*` token and every `table.column` token in the overlay
+and look each up in `duckdb_columns()` of the export (and run each derivation's
+numbers there before you write them).
+
+**The README repeats the emit's scenario narrative** (`scenario_description`)
+after the overlay's `## overview`, and the manifest mirrors it. When that narrative
+gives away what the export's reader is meant to find (an unlabeled hunt tier
+whose emit says how many hosts attack and how), add a `## scenario` slot to the
+overlay: its text renders, and is mirrored, in place of the emit's; an empty
+`## scenario` withholds it. The manifest then records
+`scenario_description_origin: readme_overlay`, so the text is never mistaken for
+the emit's. Write what the dataset's own handout would say (the system, the
+span, the inventory), never the hosts' intent or counts. Leave the slot out of
+a labeled tier's overlay: there the emit's narrative is the point. The same
+emit prose reaches the README a second way: a source event log's `item_type`
+values are glossed with each source kind's description. Give such an events
+source a `description:` (re-voices that label's gloss) and read the rendered
+`Declared values:` lists before you publish.
 
 ## Hard rules
 
-- **Never invent config values (Principle #7).** Grains, keys, kinds, column/table
-  names, FK targets, sub-type discriminators, `topic_template` / `groups`, rebase
-  origins — these are the AUTHOR's to specify, and must name things that actually exist
-  in the target emit's sidecar. If a value is unknown, ASK the author; do not default
-  it. A loader/exporter erroring on missing or unknown config is correct behavior, not
-  a bug to paper over.
-- **Domain meaning is read, never inferred from a name.** The kind is `entity`; what it
-  *is* comes from the atlas, `sub_type_columns`, and the data. Naming an output from
-  the engine noun, or deciding a split/grain question from `record_roles` alone without
-  looking at the rows, is the characteristic failure of this skill — see § The bundle
-  speaks simulation.
-- **Exit 0 is half the gate.** Ship only after the output profile in step 5. Every
-  serious modeling defect this skill guards against exits 0.
-- **Faithful reshaping (Principle #3).** Every output column must trace to a base-layer
-  value — `from` / `fk` / `lookup` / `derived` over real columns. The config never
-  fabricates data. Only a corrupter may break conformance — that's a sibling
-  envelope (`CorruptConfig`) with its own grammar and its own skill,
-  [`corrupt-config`](../corrupt-config/SKILL.md); this skill writes no corrupter
-  configs.
-- **The model is read-scoped, not read-whole.** cclsp → one type. Loading all of
-  `models.py` to find one field is the exact anti-pattern this skill avoids.
-- **Code Is Truth.** The models are authoritative; there is no prose field spec to read
-  or to drift. If a recipe and the model disagree, the model wins (and the recipe is a
-  drift bug — see below).
+- **Never invent config values (Principle #7).** Grains, keys, kinds, table and column
+  names, FK targets, discriminator values, rebase origins: the author's to specify,
+  naming things that exist in this emit's sidecar. If a value is unknown, ask; do not
+  default it. A loader or exporter refusing missing or unknown config is correct.
+- **Domain meaning is read, never inferred from a name.** What a type is comes from
+  the atlas, its descriptions and the census. Naming an output from an engine noun,
+  or settling a grain question from `role` alone without the census, is this skill's
+  characteristic failure.
+- **Exit 0 is half the gate.** Ship only after the profile (step 5) and the five
+  gates. Every serious modeling defect this skill guards against exits 0.
+- **Faithful reshaping (Principle #3).** Every output column traces to a base-layer
+  value (`from` / `fk` / `lookup` / `derived` over real columns), or to a declared
+  supplement or the generated calendar. A corrupter is a sibling envelope
+  (`CorruptConfig`) with its own skill, [`corrupt-config`](../corrupt-config/SKILL.md);
+  this skill writes none.
+- **The model is read-scoped, not read-whole.** cclsp, one type at a time.
+- **Code Is Truth.** The model's field types and validators are the authority; a
+  recipe that disagrees with them is a drift bug. Docstring prose can lag the code:
+  when an attribute docstring and a recipe that a test runs disagree, run a minimal
+  config both ways against the recipe fixture, follow what exports, and flag the
+  loser as drift.
 
 ## Side effect — noticing drift
 
-Reaching for the nearest recipe is also how recipe drift surfaces. While authoring, if
-you notice any of these, flag it (a `note` finding, or fix in passing):
+While authoring, flag (a `note` finding, or fix in passing):
 
-- A capability you need has **no recipe** — especially a knob a recent sprint shipped
-  (e.g. a new `routing` field, a new derived kind). Propose the recipe to add.
-- A recipe exists on disk under `examples/recipes/**` but is **missing from the index**
-  in `docs/recipes/README.md`, or an index entry points at a folder that's gone.
-- A recipe's `config.yaml` comments **disagree with the model** (the model wins).
-
-This is not the skill's main job — authoring a clean config is — but a missing or
-mis-filed recipe is the most common thing you'll trip over, so surface it.
+- A capability you need has **no recipe**.
+- A recipe on disk under `examples/recipes/` is **missing from the index** in
+  `docs/recipes/README.md`, or an index row points at a folder that is gone.
+- A recipe's comments **disagree with the model**, or a model docstring disagrees
+  with what a tested recipe runs (§ Hard rules, Code Is Truth).
+- This skill names a column, kind or field the emit or the model does not have.
 
 ## When authoring a recipe (not just a one-off config)
 
-If the output is a new recipe for the corpus (not a throwaway config):
-
-- **One capability per recipe** — a minimal diff against the nearest existing recipe.
-- It runs against the **recipe fixture emit** (`tests/recipes/_recipe_fixture.py`), so
-  every `expect.yaml` assertion must be hand-traceable to that fixture's contents (do
-  not invent counts or values — Principle #7).
-- The folder holds `{config.yaml, expect.yaml}` — plus, only for a config with a file
-  supplement, the CSV it names (config-relative); place streaming recipes under
-  `examples/recipes/streaming/<name>/`, dimensional ones flat under
-  `examples/recipes/<name>/`.
-- Add it to the `docs/recipes/README.md` index, and confirm the gate is green:
-  `uv run pytest tests/recipes/`.
+- **One capability per recipe**: a minimal diff against the nearest existing recipe.
+- It runs against the recipe fixture (`tests/recipes/_recipe_fixture.py`), so every
+  `expect.yaml` assertion is hand-traceable to that fixture (no invented counts).
+- The folder holds `{config.yaml, expect.yaml}` (plus a file supplement's CSV);
+  dimensional recipes sit flat under `examples/recipes/<name>/`, the others under
+  `examples/recipes/{source,base,streaming}/<name>/`.
+- Add it to the `docs/recipes/README.md` index and run `uv run pytest tests/recipes/`.

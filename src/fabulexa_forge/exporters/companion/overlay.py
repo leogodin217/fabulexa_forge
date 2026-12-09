@@ -4,9 +4,11 @@ export-level and per-table prose, plus the post-compile check that every
 
 Heading matching is exact and case-sensitive
 (`docs/architecture/companion-artifacts.md` § The overlay grammar) — never
-silently normalized. Two slot forms:
+silently normalized. Three slot forms:
 
 - `## overview` — export-level prose.
+- `## scenario` — the author's scenario text in place of the emit's
+  `scenario_description`; an empty body withholds it.
 - `## table: <name>` — one output table's prose, `<name>` taken verbatim.
 """
 
@@ -24,6 +26,7 @@ if TYPE_CHECKING:
 
 _H2_PREFIX = "## "
 _OVERVIEW_HEADING = "overview"
+_SCENARIO_HEADING = "scenario"
 _TABLE_HEADING_RE = re.compile(r"^table: (\S.*)$")
 
 
@@ -32,11 +35,15 @@ class ReadmeOverlay:
     """Parsed author overlay.
 
     `table_notes` keys are author-facing output-table names; values are
-    verbatim markdown bodies. Constructed only by `load_readme_overlay`.
+    verbatim markdown bodies. `scenario` is the `scenario` slot's body: None
+    when the slot is absent (the emit's `scenario_description` renders), the
+    empty string when the slot is present and empty (withheld), else the
+    author's replacement text. Constructed only by `load_readme_overlay`.
     """
 
     overview: str | None
     table_notes: Mapping[str, str]
+    scenario: str | None = None
 
 
 def load_readme_overlay(path: Path) -> ReadmeOverlay:
@@ -50,7 +57,7 @@ def load_readme_overlay(path: Path) -> ReadmeOverlay:
 
     Raises:
         ReadmeOverlayInvalid: unreadable / not UTF-8; content before the
-            first H2; a heading matching neither slot form (exact,
+            first H2; a heading matching no slot form (exact,
             case-sensitive); a duplicate slot key.
     """
     text = _read_overlay_text(path)
@@ -59,13 +66,14 @@ def load_readme_overlay(path: Path) -> ReadmeOverlay:
     _check_no_content_before_first_heading(lines, headings, path)
 
     overview: str | None = None
+    scenario: str | None = None
     table_notes: dict[str, str] = {}
     for position, (line_index, heading_text) in enumerate(headings):
         slot = _parse_slot_heading(heading_text)
         if slot is None:
             raise ReadmeOverlayInvalid(
-                f"{path}: heading '{_H2_PREFIX}{heading_text}' matches neither"
-                " 'overview' nor 'table: <name>'"
+                f"{path}: heading '{_H2_PREFIX}{heading_text}' matches none of"
+                " 'overview', 'scenario', 'table: <name>'"
             )
         kind, name = slot
         body_end = (
@@ -76,12 +84,16 @@ def load_readme_overlay(path: Path) -> ReadmeOverlay:
             if overview is not None:
                 raise ReadmeOverlayInvalid(f"{path}: duplicate slot 'overview'")
             overview = body
+        elif kind == "scenario":
+            if scenario is not None:
+                raise ReadmeOverlayInvalid(f"{path}: duplicate slot 'scenario'")
+            scenario = body
         else:
             if name in table_notes:
                 raise ReadmeOverlayInvalid(f"{path}: duplicate slot 'table: {name}'")
             table_notes[name] = body
 
-    return ReadmeOverlay(overview=overview, table_notes=table_notes)
+    return ReadmeOverlay(overview=overview, table_notes=table_notes, scenario=scenario)
 
 
 def validate_overlay_tables(
@@ -160,14 +172,17 @@ def _check_no_content_before_first_heading(
 
 
 def _parse_slot_heading(heading_text: str) -> tuple[str, str] | None:
-    """Classify one H2 heading's text against the two legal slot forms.
+    """Classify one H2 heading's text against the three legal slot forms.
 
     Returns:
-        `("overview", "")` for `overview`; `("table", name)` for
-        `table: <name>`; None when the heading matches neither form.
+        `("overview", "")` for `overview`; `("scenario", "")` for
+        `scenario`; `("table", name)` for `table: <name>`; None when the
+        heading matches no form.
     """
     if heading_text == _OVERVIEW_HEADING:
         return ("overview", "")
+    if heading_text == _SCENARIO_HEADING:
+        return ("scenario", "")
     match = _TABLE_HEADING_RE.match(heading_text)
     if match is not None:
         return ("table", match.group(1))

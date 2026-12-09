@@ -30,6 +30,7 @@ from fabulexa_forge.errors import (
     StreamOutputNameCollision,
     StreamRenameUnresolvable,
 )
+from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 
 if TYPE_CHECKING:
     from fabulexa_forge.config.models import KeySurface, MembershipRef, StreamConfig
@@ -40,10 +41,11 @@ if TYPE_CHECKING:
 #: config never knows its eventual format, so one eager rule covers both).
 _MEMBERSHIP_EVENT_RESERVED = "event"
 
-#: Every identity surface a `rename` key might name — used only to decide
-#: whether an unresolved rename key gets the published-set suffix (it names
-#: a surface that simply isn't published here) or not (a plain typo).
-_KEY_SURFACE_NAMES: frozenset[str] = frozenset(
+#: Every identity surface name. A `rename` key naming one that this stream
+#: does not publish gets the published-set suffix (not a plain typo); the
+#: engine bars these names from a kind stream's `properties` and holds them
+#: strict on a corrupted bundle (no operation removes an identity column).
+KEY_SURFACE_NAMES: frozenset[str] = frozenset(
     {"record_id", "record_index", "presentation_id"}
 )
 
@@ -128,7 +130,7 @@ def _validate_rename_keys(
     for key in rename:
         if key in selected or key in published_set:
             continue
-        if key in _KEY_SURFACE_NAMES:
+        if key in KEY_SURFACE_NAMES:
             raise StreamRenameUnresolvable(
                 f"rename key '{key}' names no selected {noun} and is not a"
                 f" published identity surface (published: {sorted(published_set)})"
@@ -184,9 +186,15 @@ def resolve_stream_output_columns(
     """Resolve a kind-shaped stream's after-image entries.
 
     The single naming authority. Order: published identity surfaces in
-    sidecar column order, then selected properties in the column-order
+    sidecar column order, then the selected properties in the column-order
     producer's order. No absorption branch — under a presentation_id
-    election the surface is published once, as identity.
+    election the surface is published once, as identity. An any-kind
+    `prop__<p>` yields a payload entry `<p>` (or its rename target `<r>`),
+    and the `ref_kind__<p>` the fold carries right after it yields a payload
+    entry `<p>_kind` (or `<r>_kind`), adjacent. Every output key, the kind
+    columns included, is claimed through the one collision check. A `rename`
+    key `<p>_kind` names no selected property (unless an author property of
+    that name is selected) and is refused.
 
     Args:
         sidecar: The typed sidecar.
@@ -203,10 +211,11 @@ def resolve_stream_output_columns(
         StreamRenameUnresolvable: A rename key names neither a selected
             property nor a published surface; message appends the published
             set only when the key is an unpublished surface name.
-        StreamOutputNameCollision: Two output keys collide, or one collides
-            with a published identity key.
+        StreamOutputNameCollision: Two output keys collide (an author property
+            `<p>_kind` selected beside any-kind `<p>` included), or one
+            collides with a published identity key.
     """
-    fold_columns = resolve_stream_columns(sidecar, kind, frozenset(properties))
+    fold_columns = resolve_stream_columns(sidecar, kind, frozenset(properties), ())
     selected = frozenset(properties)
     _validate_rename_keys(rename, selected, identity.published, "property")
 
@@ -221,10 +230,20 @@ def resolve_stream_output_columns(
     for fold_column in fold_columns:
         if fold_column in ("record_id", "presentation_id"):
             continue
-        prop = fold_column[len("prop__") :]
-        output_key = rename.get(prop, prop) if rename else prop
+        if fold_column.startswith(REF_KIND_PREFIX):
+            prop = fold_column[len(REF_KIND_PREFIX) :]
+            suffix = "_kind"
+        else:
+            prop = fold_column[len(PROP_PREFIX) :]
+            suffix = ""
+        target = rename.get(prop, prop) if rename else prop
         _record_output_entry(
-            entries, claimed, "payload", fold_column, output_key, f"property '{prop}'"
+            entries,
+            claimed,
+            "payload",
+            fold_column,
+            f"{target}{suffix}",
+            f"property '{prop}'",
         )
 
     return entries

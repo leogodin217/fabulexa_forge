@@ -1,20 +1,28 @@
+# Recipe: entity-scoped-placement
+# ============================================================
+# Teaches: Defects concentrated on one record. `entity_scoped` placement with
+#   `entities: {count: 1}` picks one patient and takes both of its cells,
+#   `prop__name` and `prop__dob`; the other patient keeps both. Real losses
+#   cluster like this: one bad intake form, not a sprinkle across the table.
+#
+# validate: nothing fails. Neither the name nor the date of birth is tracked,
+#   closed-domain or referenced.
+#
+# defects.json: missing_value x2, impact `none`, both on p001 (Alice): its
+#   `prop__name` and its `prop__dob`. The seed draws p001.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   patient.csv id 0 (Alice) has `name` and `dob` empty; id 1 (Bob) is intact.
+
 seed: 3
 operations:
   - kind: null_cells
-    name: null_one_scoped_entity_name
-    # Same target shape as category-null-cells: category: records pools every
-    # records__* table (records__actor + records__doctor here), giving a
-    # pooled population of 2 distinct record_ids (a001, d001) to draw over.
+    name: null_one_patient_identity
     target:
-      category: records
-      columns: [prop__name]
+      table: records__patient
+      columns: [prop__name, prop__dob]
     amount: { rate: 1.0 }
-    # NEW here (vs category-null-cells, which draws uniformly over all rows):
-    # placement.entity_scoped concentrates the draw onto a seeded subset of
-    # distinct record_id entities in the pooled population, before the
-    # rate/count amount is applied within that subset. entities: {count: 1}
-    # picks exactly ONE of the 2 pooled entities (a001 or d001, seed-decided);
-    # only that entity's prop__name row(s) are eligible to be nulled.
     placement:
       kind: entity_scoped
       entities: { count: 1 }

@@ -1,0 +1,31 @@
+# Zero-row allowlist for the ride-sharing-marketplace exports
+# (tools/qa/zero_rows.py): mode -> {table: reason}. A table named here may
+# export empty; every other empty table fails the zero-row gate.
+#
+# Census of the 5f64ab82 emit (base.json row_census): six tables are empty,
+# records__engine__decision (the world makes no decisions; its events are the
+# matches) and every membership table (membership__rider__roles__bound,
+# membership__rider__roles__output, membership__driver__roles__bound,
+# membership__driver__roles__output and
+# membership__engine__decision__bindings: no lifecycle binds a role). Every
+# other table carries rows; the smallest is records__zone_market (3, the
+# listed zones).
+#
+# dimensional: none. dimensional.yaml declares no table over an empty one,
+# and every table it declares reads a populated one: the smallest is dim_zone
+# (3 rows); the generated dim_date has 31 rows. The block stays, empty, so
+# every world's gate run reads the same convention.
+dimensional: {}
+#
+# source: none. source.yaml declares no table over an empty one (its header
+# says why there is no events table: the world makes no decisions), and
+# every table it declares reads a populated one: the smallest is zones (3
+# rows). The block stays, empty, for the same reason as dimensional's.
+source: {}
+#
+# base: the one empty records kind. base.yaml excludes nothing, so every kind
+# ships, and engine__decision ships empty under its contract name (a world
+# fact, not a broken export). Base writes no membership-category table, so
+# the five empty collections reach no output.
+base:
+  engine__decision: "the census counts 0 rows in records__engine__decision: the world makes no decisions (its events are the matches); base ships every kind"

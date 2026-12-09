@@ -1,0 +1,181 @@
+sprint: playback-selection-surface
+parent_branch: base-format-15
+baseline_sha: b1d2c77cfe1e2c8b6910cbfaa5a267795ef1cb51
+started: 2026-12-07
+current_phase: 5
+capabilities:
+  - notices: [the channel moved to the mode-neutral fabulexa_forge.notices; Notice and NoticeSink re-exported from fabulexa_forge.playback]
+  - derivations: [record_identity on the record folds and their column-order producers, with_join_index on membership-events, ordered and join_index on membership-state-at]
+  - playback: [required notice sink and the marked-bundle rule, keyword-only selections, membership tables through the locator, identity surfaces record_index/origin/origin_number, the any-kind pair in after-images, join_index typed and in payloads and membership_state, record_state in contract identity order, snapshot instance axis]
+gates:
+  # Tiered (RULES v2 § Gates). This list is the common per-phase floor: the playback
+  # suite, shuffled (pytest-randomly's default; never -p no:randomly). Each phase's own
+  # gate (phases.<N>.gate) adds to it or replaces it. Phases 1 and 2 change shared
+  # surfaces (every mode's notice import, tests/_support; the fold builders) and take the
+  # full make check through the gate script. Phase 5 changes no repo code and gates on
+  # the measurement kit's self-test and its real runs. The sprint-end ledger check is the
+  # full make check once on the final committed tree (spec § Sprint end).
+  tests:
+    - "uv run pytest tests/playback -q"
+phases:
+  1:
+    status: complete
+    name: "The notice channel moves"
+    demo: "docs/sprints/playback-selection-surface/demos/phase_1_notice_channel.py"
+    gate: "uv run pytest tests/test_notices.py tests/playback tests/exporters/streaming -q (~3.5 min) -> ~/.claude/handoffs/control2/gate make check  # shared surface; ~23 min"
+    steps:
+      - kind: source
+        summary: "git mv exporters/notices.py -> fabulexa_forge/notices.py (docstring location only); playback/__init__ re-exports Notice, NoticeSink; every src importer's path (and docstring mentions in playback/shaped.py, streaming/selection.py, exporters/selection_spine.py); git mv tests/exporters/test_notices.py -> tests/test_notices.py plus the re-export / old-path test; the demo"
+        files:
+          - "src/fabulexa_forge/playback/__init__.py"
+          - "tests/test_notices.py"
+          - "src/fabulexa_forge/cli.py"
+          - "src/fabulexa_forge/exporters/base/engine.py"
+          - "src/fabulexa_forge/exporters/base/plan.py"
+          - "src/fabulexa_forge/exporters/dimensional/engine.py"
+          - "src/fabulexa_forge/exporters/dimensional/init.py"
+          - "src/fabulexa_forge/exporters/dimensional/validation.py"
+          - "src/fabulexa_forge/exporters/query_spec.py"
+          - "src/fabulexa_forge/exporters/selection_spine.py"
+          - "src/fabulexa_forge/exporters/source/elected_keys.py"
+          - "src/fabulexa_forge/exporters/source/engine.py"
+          - "src/fabulexa_forge/exporters/source/init.py"
+          - "src/fabulexa_forge/exporters/source/plan.py"
+          - "src/fabulexa_forge/exporters/streaming/driver.py"
+          - "src/fabulexa_forge/exporters/streaming/engine.py"
+          - "src/fabulexa_forge/exporters/streaming/init.py"
+          - "src/fabulexa_forge/exporters/streaming/mixer/scheduler.py"
+          - "src/fabulexa_forge/exporters/streaming/selection.py"
+          - "src/fabulexa_forge/incremental/driver.py"
+          - "src/fabulexa_forge/playback/shaped.py"
+          - "src/fabulexa_forge/playback/stream.py"
+          - "src/fabulexa_forge/playback/stream_render.py"
+      - kind: migrate
+        tactic: codemod
+        change: "fabulexa_forge.exporters.notices -> fabulexa_forge.notices in every test import (one sed over the list, then ruff check --fix for import order); nothing else"
+        files:
+          - "tests/_support/notices.py"
+          - "tests/exporters/base/test_corrupted_bundle.py"
+          - "tests/exporters/base/test_spanning_export.py"
+          - "tests/exporters/dimensional/test_corrupted_bundle.py"
+          - "tests/exporters/dimensional/test_init.py"
+          - "tests/exporters/source/test_corrupted_bundle.py"
+          - "tests/exporters/source/test_elected_key_notice.py"
+          - "tests/exporters/source/test_engine.py"
+          - "tests/exporters/source/test_init.py"
+          - "tests/exporters/source/test_plan.py"
+          - "tests/exporters/source/test_spanning_export.py"
+          - "tests/exporters/source/test_where_plan.py"
+          - "tests/exporters/source/test_windowed_event_log.py"
+          - "tests/exporters/streaming/_helpers.py"
+          - "tests/exporters/streaming/test_bounded_engine.py"
+          - "tests/exporters/streaming/test_corrupted_bundle.py"
+          - "tests/incremental/test_corrupted_drip.py"
+          - "tests/integration/kafka/test_kafka_cli.py"
+          - "tests/playback/test_shaped_date_dimension.py"
+          - "tests/playback/test_shaped_supplements.py"
+  2:
+    status: complete
+    name: "The fold keywords"
+    demo: "docs/sprints/playback-selection-surface/demos/phase_2_fold_keywords.py"
+    gate: "uv run pytest tests/playback tests/derivations tests/exporters/streaming -q (~4.5 min) -> ~/.claude/handoffs/control2/gate make check  # shared surface; ~23 min"
+    steps:
+      - kind: source
+        summary: "record_identity (row-state-events, state-at, resolve_stream_columns, both fold_row_column_names' record one, copy-ranked fold carries what it ranks), with_join_index (membership-events and its name list), ordered + join_index (membership-state-at); COPY_RANK_IDENTITY_COLUMNS -> RECORD_IDENTITY_COLUMNS; off values at engine.py, presentation.py, source/events.py, base/renders.py; tier 1 passes its final fold arguments with by-category after-image builders, output unchanged; snapshot's membership state states today's columns and (joined_sim_time, record_id, field tail, join_index) at its outermost SELECT; the demo"
+        files:
+          - "src/fabulexa_forge/derivations/row_state_events.py"
+          - "src/fabulexa_forge/derivations/state_at.py"
+          - "src/fabulexa_forge/derivations/membership_events.py"
+          - "src/fabulexa_forge/derivations/membership_state_at.py"
+          - "src/fabulexa_forge/derivations/__init__.py"
+          - "src/fabulexa_forge/exporters/streaming/engine.py"
+          - "src/fabulexa_forge/exporters/streaming/presentation.py"
+          - "src/fabulexa_forge/exporters/source/events.py"
+          - "src/fabulexa_forge/exporters/base/renders.py"
+          - "src/fabulexa_forge/playback/events.py"
+          - "src/fabulexa_forge/playback/snapshot.py"
+      - kind: migrate
+        tactic: codemod
+        change: "each test call of a changed builder gains its off value: record_identity=() on build_row_state_events_sql / build_state_at_sql, () as the new last positional argument of resolve_stream_columns and the row-state fold_row_column_names, with_join_index=False on build_membership_events_sql, ordered=True on build_membership_state_at_sql; test_membership_state_at.py's expected columns and order gain join_index (its one intent change, named in the step report)"
+        files:
+          - "tests/derivations/test_row_state_events.py"
+          - "tests/derivations/test_state_at.py"
+          - "tests/derivations/test_state_at_end.py"
+          - "tests/derivations/test_membership_events.py"
+          - "tests/derivations/test_membership_state_at.py"
+          - "tests/derivations/test_any_kind_pair.py"
+          - "tests/derivations/test_as_of_rule.py"
+          - "tests/derivations/test_copy_rank.py"
+          - "tests/derivations/test_fold_identity.py"
+          - "tests/derivations/test_fold_row_grain.py"
+          - "tests/derivations/test_fold_sql_golden.py"
+          - "tests/derivations/_fold_emits.py"
+          - "tests/exporters/base/test_any_kind_references.py"
+          - "tests/exporters/base/test_renders.py"
+      - kind: author
+        summary: "The keywords on: identity columns' order, type, NULL on d, name lists equal the emitted columns, ExportError cases; copy-ranked fold carries and ranks; with_join_index payload and last order component; membership-state-at join_index, order (o01 before o02 at 30), ordered=False text"
+        files:
+          - "tests/derivations/test_fold_keywords.py"
+  3:
+    status: complete
+    name: "The selection surface"
+    demo: "docs/sprints/playback-selection-surface/demos/phase_3_marked_bundle.py"
+    gate: "uv run pytest tests/playback -q  # ~2.5 min"
+    steps:
+      - kind: source
+        summary: "kw_only selections; open_playback and resolve_selection take the required NoticeSink; the marked-bundle rule through BundleTableSites (record atom / membership atom sites, OMITTED_FROM_OUTPUT); field_resolves for named and full field sets; Sidecar.membership_table locator; PropertiesDisjointFromIdentity only without prop__<name>; the demo"
+        files:
+          - "src/fabulexa_forge/playback/types.py"
+          - "src/fabulexa_forge/playback/selection.py"
+          - "src/fabulexa_forge/playback/head.py"
+      - kind: migrate
+        tactic: codemod
+        change: "open_playback(e, s, a) -> open_playback(e, s, a, discard_notice_sink); resolve_selection(sc, s) -> resolve_selection(sc, s, discard_notice_sink); import discard_notice_sink from _support.notices; nothing else"
+        files:
+          - "tests/playback/test_events.py"
+          - "tests/playback/test_snapshot.py"
+          - "tests/playback/test_consistency.py"
+          - "tests/playback/test_copy_order.py"
+          - "tests/playback/test_bounded_read.py"
+          - "tests/playback/_golden_cases.py"
+      - kind: author
+        summary: "test_selection.py's 39 resolve_selection calls take discard_notice_sink (the codemod's transform, done here so the files stay disjoint); claims 15-17 and decisions 22-23 on a corrupt-marked spanning bundle and a Defect bundle; claim 14's locator test (courier__capacity/holders, engine names, team/tags); PropertiesDisjointFromIdentity; the two slice-only notices asserted as their exact messages with owners"
+        files:
+          - "tests/playback/test_marked_bundle.py"
+          - "tests/playback/test_selection.py"
+          - "tests/playback/test_shaped_selection.py"
+  4:
+    status: complete
+    name: "What tier 1 shows"
+    demo: "docs/sprints/playback-selection-surface/demos/phase_4_golden_diff.py"
+    gate: "uv run pytest tests/playback -q  # ~2.5 min; then the demo (the re-capture proof) exits 0"
+    steps:
+      - kind: source
+        summary: "Identity domain with RECORD_IDENTITY_COLUMNS and availability by declaration; PlaybackEvent.join_index; after-images publish identity, ref_kind__<p> beside a selected any-kind prop__<p>, join_index; membership order ends in join_index; record_state in contract column order with the instance semi-join; membership_state with join_index and the owner semi-join; re-capture tests/playback/golden once (FORGE_REGENERATE_GOLDENS=1 on test_tier1_golden.py); the demo, which must pass"
+        files:
+          - "src/fabulexa_forge/playback/types.py"
+          - "src/fabulexa_forge/playback/selection.py"
+          - "src/fabulexa_forge/playback/events.py"
+          - "src/fabulexa_forge/playback/snapshot.py"
+          - "tests/playback/golden"
+      - kind: migrate
+        tactic: fan-out
+        change: "expectations reading the default output gain the named surfaces (identity columns, ref_kind__<p>, typed and payload join_index, record_state column order); intent unchanged"
+        files:
+          - "tests/playback/test_events.py"
+          - "tests/playback/test_snapshot.py"
+          - "tests/playback/test_copy_order.py"
+          - "tests/playback/test_bounded_read.py"
+      - kind: author
+        summary: "Identity domain tests flip (test_selection); claim 12 keyed on (record_id, join_index) over every (T1, T2), instance-restricted too (test_consistency); claims 8, 10 (test_identity_surfaces); claims 11, 13 (test_join_index); the S1 gap and memory mutants on the query spy (test_tier1_queries)"
+        files:
+          - "tests/playback/test_selection.py"
+          - "tests/playback/test_consistency.py"
+          - "tests/playback/test_identity_surfaces.py"
+          - "tests/playback/test_join_index.py"
+          - "tests/playback/test_tier1_queries.py"
+  5:
+    status: complete
+    name: "Tier 1 re-measured on security-logs"
+    demo: "docs/sprints/playback-selection-surface/demos/phase_5_real_emit.py"
+    gate: "bash ~/.claude/handoffs/playback/measure/selftest.sh (8 mutants killed; ~5 min) -> p7-clean-events, p7-copies-events, p7-clean-seek-half, p7-clean-roles once each via run.sh (~/.claude/handoffs/control2/gate --exclusive)  # no repo code change; ~2 min of runs"

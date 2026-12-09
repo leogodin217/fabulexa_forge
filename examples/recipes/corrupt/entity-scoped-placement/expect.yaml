@@ -1,12 +1,19 @@
 defect_counts:
-  missing_value: 1
+  missing_value: 2
 
-impact_union:
-  - C6
+impact_union: []
 
 contains_defects:
   - class: missing_value
-    rule: null_one_scoped_entity_name
-    impact: [C6]
-    location.table: records__actor
+    rule: null_one_patient_identity
+    impact: [none]
+    location.table: records__patient
     location.column: prop__name
+    location.row.keys: [[fork_path, trunk], [record_id, p001]]
+
+  - class: missing_value
+    rule: null_one_patient_identity
+    impact: [none]
+    location.table: records__patient
+    location.column: prop__dob
+    location.row.keys: [[fork_path, trunk], [record_id, p001]]

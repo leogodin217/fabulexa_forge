@@ -1,0 +1,103 @@
+sprint: bounded-tier-one
+parent_branch: base-format-15
+baseline_sha: 5472bbdc5a4842daadc058eb974a649daa616455
+started: 2026-12-07
+current_phase: 6
+capabilities:
+  - playback: [tier-1 bounded events/seek (SQL bounds, instance axis, order; batched reads; lazy merge; SQL seq offset), total copy order in events and record_state]
+  - derivations: [build_copy_rank_sql beside the row-state-events spine]
+  - streaming: [copy order through copy_rank, output identical (conditional on phase 1's measurement)]
+gates:
+  # Tiered (RULES v2 § Gates). This list is the common per-phase floor: the playback
+  # suite, shuffled (pytest-randomly's default; never -p no:randomly). Each phase's own
+  # gate (phases.<N>.gate) adds to it or replaces it. Phase 5 changes a shared surface
+  # (derivations) and takes the full make check through the gate script. Phases 1 and 6
+  # change no repo code and gate on the measurement kit's self-test and their real runs.
+  # The sprint-end ledger check is the full make check once on the final committed
+  # tree (spec § Sprint end).
+  tests:
+    - "uv run pytest tests/playback -q"
+phases:
+  1:
+    status: complete
+    name: "The stream head's copy sort measured"
+    demo: "docs/sprints/bounded-tier-one/demos/phase_1_stream_copies.py"
+    gate: "bash ~/.claude/handoffs/playback/measure/selftest.sh (3 mutants killed) -> stream, stream-seek(slice_at/2) on ~/.cache/forge-control/doc7-probe/sl-copies with host.yaml, once each via ~/.claude/handoffs/control2/gate --exclusive  # no repo code change; ~5 min"
+  2:
+    status: complete
+    name: "The mechanical port"
+    demo: "docs/sprints/bounded-tier-one/demos/phase_2_ported.py"
+    gate: "uv run pytest tests/playback -q  # ~0.5 min"
+    steps:
+      - kind: author
+        summary: "Recast _scenario (patient -> room, widget -> van; ids, times, values, fields, seeds verbatim); test_selection.py's 7 ledgered tests renamed to HOLDERS, keyword selections, cause-2 expectation, claim 9 on the spanning fixture and the bed world; remove the playback key and its 41 entries from tests/port_ledger.yaml"
+        files:
+          - "tests/playback/_scenario.py"
+          - "tests/playback/test_selection.py"
+          - "tests/port_ledger.yaml"
+      - kind: migrate
+        tactic: fan-out
+        change: "team/tags -> HOLDERS and the widget.parts literal; every RecordAtomSelection/MembershipAtomSelection by keyword; patient -> room, widget -> van where the file reads _scenario; triage causes 2-3 expectations; no other edit; each named ledgered test passes"
+        files:
+          - "tests/playback/test_events.py"
+          - "tests/playback/test_consistency.py"
+          - "tests/playback/test_snapshot.py"
+          - "tests/playback/test_shaped_state.py"
+          - "tests/playback/test_shaped_selection.py"
+          - "tests/playback/test_stream_seek.py"
+          - "tests/playback/test_stream_render.py"
+  3:
+    status: complete
+    name: "Identical-output goldens and the scale tests"
+    demo: "docs/sprints/bounded-tier-one/demos/phase_3_goldens.py"
+    gate: "uv run pytest tests/playback -q  # ~1.5 min; the two new ledger entries fail as ledgered"
+    steps:
+      - kind: author
+        summary: "Goldens captured from today's code: golden scenario, spanning, bed world; full play per (fixture, selection) plus snapshot tables; every (S, E) and seek(T) derived from the full play; _support.golden"
+        files:
+          - "tests/playback/_golden_cases.py"
+          - "tests/playback/test_tier1_golden.py"
+      - kind: author
+        summary: "Claim 3 tracemalloc ratio (120 records x 20 tracked, 1x vs 4x, subprocess arms, <= 1.5) and claim 4 read spy; both added to tests/port_ledger.yaml under playback, each confirmed strict-failing on today's code"
+        files:
+          - "tests/playback/test_bounded_read.py"
+          - "tests/port_ledger.yaml"
+      - kind: author
+        summary: "TestSeq: claim 5 (first seq of events(S, None) at S before/at/between/after, with and without an instance restriction) and claim 2 (seek(T) events = full play after T at every instant)"
+        files:
+          - "tests/playback/test_events.py"
+  4:
+    status: complete
+    name: "The bounded read"
+    demo: "docs/sprints/bounded-tier-one/demos/phase_4_bounded_read.py"
+    gate: "uv run pytest tests/playback -q  # ~1.5 min"
+    steps:
+      - kind: source
+        summary: "iter_playback_events per the spec contract: counts first (no-after-image fold for records), per-atom unordered fold with semi-join instance axis and bounds, order at the outermost SELECT, Emit.query_batches at _BATCH_ROWS, heapq.merge, seq = N + position"
+      - kind: author
+        summary: "Goldens over _BATCH_ROWS in {1, 2, default}; events(T, T) runs nothing; empty atom, closed and collected generators release cursors; two answers independent; laziness spies on query_batches; remove the two phase-3 ledger entries and the playback key"
+        files:
+          - "tests/playback/test_bounded_read.py"
+          - "tests/playback/test_tier1_golden.py"
+          - "tests/playback/test_events.py"
+          - "tests/port_ledger.yaml"
+  5:
+    status: complete
+    name: "The copy order"
+    demo: "docs/sprints/bounded-tier-one/demos/phase_5_copy_order.py"
+    gate: "uv run pytest tests/playback tests/derivations -q (+ tests/exporters/streaming with the stream-head step), then ~/.claude/handoffs/control2/gate make check  # shared surface: derivations; ~4.5 + ~21 min"
+    steps:
+      - kind: source
+        summary: "build_copy_rank_sql + COPY_RANK_COLUMN in derivations/row_state_events.py (spine's own numbering); tier-1 record query: repeat check, with_row_ordinal fold joined to copy_rank, ordered by (t, class, record_id, copy_rank); record_state built ordered=False with (created_sim_time, record_id) and, on a repeat, the published-column VARCHAR NULLS FIRST tail"
+      - kind: source
+        summary: "CONDITIONAL - only if phase 1 measured >= 4 GiB: the stream head's kind live query and seek snapshot order copies by copy_rank over its own projection; repeat check moved beside the helper; stream goldens and test_duplicated_record_events.py unchanged. Otherwise skip this step and say so in the phase note."
+      - kind: author
+        summary: "tests/derivations/test_copy_rank.py (numbering equals the spine's; ranks; ExportError) and tests/playback/test_copy_order.py (claims 6, 7 on four spanning variants, 30 runs, stated order); the for-fold note"
+        files:
+          - "tests/derivations/test_copy_rank.py"
+          - "tests/playback/test_copy_order.py"
+  6:
+    status: complete
+    name: "Tier 1 measured on security-logs"
+    demo: "docs/sprints/bounded-tier-one/demos/phase_6_real_emit.py"
+    gate: "kit selftest (6 mutants killed) -> tier-1 events(host) clean, events(host) sl-copies, seek(slice_at/2, host) clean, once each via ~/.claude/handoffs/control2/gate --exclusive  # no repo code change; ~6 min"

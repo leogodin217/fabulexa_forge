@@ -989,11 +989,21 @@ def register_render_functions(conn: "duckdb.DuckDBPyConnection") -> None:
     Every registered function is a pure function of its arguments, so
     registration adds nothing to the determinism statement.
 
+    DuckDB shares one function catalog across every connection to a
+    database, so a function the catalog already holds (registered by an
+    earlier open of the same database in this process) is not registered
+    again; being pure, the held one is the same function.
+
     Args:
         conn: The emit's DuckDB connection.
     """
     from duckdb.typing import VARCHAR
 
+    held = conn.execute(
+        "SELECT 1 FROM duckdb_functions() WHERE function_name = 'forge_json_precision'"
+    ).fetchone()
+    if held is not None:
+        return
     conn.create_function(
         "forge_json_precision",
         forge_json_precision,

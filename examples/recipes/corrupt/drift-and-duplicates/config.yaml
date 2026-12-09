@@ -1,13 +1,31 @@
+# Recipe: drift-and-duplicates
+# ============================================================
+# Teaches: The two defects `validate` cannot see. An exact copy of Bob's row
+#   (p002) breaks the contract's one-row-per-record rule (R4), a rule no check
+#   reads. Renaming the untracked `prop__name` to `prop__full_name` breaks
+#   nothing: nothing tracks, constrains or references the name.
+#
+# validate: nothing fails.
+#
+# defects.json: duplicate_row x1 on p002, impact `contract-only` (a contract
+#   rule breaks that no check reads); column_rename x1,
+#   records__patient.prop__name to prop__full_name, impact `none`.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   patient.csv's header reads `full_name` where it read `name`; id 1 (Bob)
+#   appears twice, and versions.csv carries his copies' events twice (two
+#   identical creates).
+
 seed: 7
 operations:
   - kind: duplicate_rows
-    name: duplicate_alice
+    name: duplicate_bob
     target:
-      table: records__actor
-      where: { record_id: a001 }
+      table: records__patient
+      where: { record_id: p002 }
     amount: { count: 1 }
-
   - kind: schema_drift
-    name: rename_name_column
-    target: { table: records__actor }
+    name: rename_patient_name
+    target: { table: records__patient }
     rename_to: { prop__name: prop__full_name }

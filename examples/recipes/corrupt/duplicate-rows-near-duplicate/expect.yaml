@@ -3,10 +3,10 @@ defect_counts:
 
 impact_union:
   - C6
-  - C9
 
 contains_defects:
   - class: near_duplicate_row
-    rule: duplicate_alice_jittered
-    impact: [C6, C9]
-    location.table: records__actor
+    rule: duplicate_alpha_jittered
+    impact: [C6]
+    location.table: records__team
+    location.row.keys: [[fork_path, trunk], [record_id, t001]]

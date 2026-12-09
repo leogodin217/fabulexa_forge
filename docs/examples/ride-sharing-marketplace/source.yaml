@@ -1,321 +1,296 @@
-# ExportConfig — ride-sharing marketplace, source mode (operational OLTP tables)
-# ============================================================
-# `fabulexa-forge export docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/source.yaml <out> --fmt duckdb`
+# ExportConfig: ride-sharing marketplace, source mode (the platform's app database)
+# =============================================================================
+# uv run fabulexa-forge export docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/source.yaml <out>.duckdb --fmt duckdb
 #
-# Source mode DECLARES its own output shape (docs/architecture/source.md): each
-# `tables[]` entry is a `state` table (current-state, one row per record) over a
-# `kind:`. History is opt-in through the single polymorphic `events:` log.
+# Written from `fabulexa-forge init --mode source` on the 5f64ab82
+# ride-sharing-marketplace emit, its ATLAS.md and the export-config skill.
+# Every count below was queried on that emit (row_census, or run.duckdb
+# opened read-only).
 #
-# This is a TWO-SIDED COUPLED MARKET (see dimensional.yaml), so the declared
-# tables are both sides, the zones they move through, and the match that joins
-# them. `name:` is author-verbatim, and the bundle's `kind:` values are the
-# simulator's ontology, not a marketplace's schema:
+# The world (ATLAS.md): thirty days of a two-sided ride-hailing market across
+# three city zones. Riders (demand) request trips, seek a free driver in
+# their zone, wait or give up; drivers (supply) log on, review a dispatch,
+# drive, reposition home, and log off. A match ties one rider to one driver
+# for one trip, and each zone publishes a demand and a supply pressure signal
+# that together are its local surge.
 #
-#   actor/rider             -> rider
-#   actor/driver            -> driver
-#   entity/zone_market      -> zone
-#   journey_instance        -> user_session
-#   pairing                 -> match
-#   the event log           -> audit_log
+# Source mode declares its own output shape (docs/architecture/source.md): each
+# `tables[]` entry is a state table (current state, one row per record) over a
+# `kind:`, or a junction over a `membership:`; `events:` is the one
+# polymorphic audit log. The shape here is the marketplace's app database,
+# in the live feed's words (stream.yaml's header fixes them): riders,
+# drivers, zones and matches, keyed rider_id, driver_id, zone_id and
+# match_id, so a consumer joins the feed to this extract without translation.
 #
-# RENAMES (realism QA, aug11 round): the mapping above is applied to the
-# VOCABULARY surfaces too — the naming gate failed this config because the
-# tables were renamed while `audit_log.item_type` still declared raw kinds and
-# the FK columns kept engine names.
-#   - `agent_journey` -> `user_session`: "agent" and "journey" are both
-#     simulator words. The kind has NO declared sub-types (journey_type is a
-#     plain property, not the discriminator), so the rider/driver lifecycles
-#     cannot be split into two tables; `user_session` is the app-database name
-#     that honestly covers both (a rider's trip session, a driver's shift
-#     session), with user_id / session_type as its columns. The
-#     rider_journey/driver_journey VALUES are data and stay — values are the
-#     base layer's, not the config's to rewrite.
-#   - The events sources split per actor sub-type so `item_type` carries the
-#     exported table's own name (rider / driver / zone / user_session).
-#   - Per-table `rename:` puts reference columns on the <target_table>_id
-#     convention: match.requester -> rider_id and match.counterpart ->
-#     driver_id (verified: all 5,443 matches pair a rider requester with a
-#     driver counterpart), zone refs -> zone_id / dest_zone_id / base_zone_id.
-#   - Per-source `rename:` keeps the `changes` payload keys in step.
+# Decision log
+# ------------
+# - The proposal: rider, driver and zone_market active under their type
+#   names, every engine kind and every junction commented out, a versions
+#   log over the three types. Kept: the three types (renamed riders,
+#   drivers, zones), the log. Uncommented: engine__pairing, as matches.
+# - keys: rider, driver and zone_market elect presentation_id, the 1-based
+#   number the world mints for each (Rider 1 is the first signup, zones 1..3
+#   are Downtown, Midtown, Riverside); engine__pairing mints none and elects
+#   record_index (match 0 is the first match). These are the feed's ids. Each
+#   state table renames its identity to the feed's key word (riders.rider_id,
+#   not riders.id), so the extract and the feed share one word per key, and
+#   every reference renders its target's key: matches.rider_id joins
+#   riders.rider_id.
+# - No events table. The world makes no decisions (records__engine__decision
+#   is empty): its events are the matches, and an app database keeps no
+#   empty log of something its domain never does.
+# - versions is kept: it is the only place the extract shows time. The
+#   pressures' surge series, a driver's moves between zones, a rider's
+#   loyalty band rising and falling, and each request's wait are update rows
+#   there; the state tables hold only the horizon.
+# - The journeys ship. riders.status and drivers.status are the app's stage
+#   (what the feed shows); riders.journey_state and drivers.journey_state are
+#   the dispatch system's step. The stage hides the wait: a rider's status
+#   reads requesting only at signup and seeking only at the instant a request
+#   resolves, so the request instants and every waiting step live only in
+#   journey_state's changes in versions. request_count (the rider journey's
+#   run) counts the rider's requests.
 #
-# DESCRIPTIONS: each state table carries a `descriptions:` map (keyed by SOURCE
-# identity, pre-rename — the same vocabulary as `rename:`) replacing the
-# engine-voiced inherited prose (creation-order ordinals, sim-time phrasing,
-# copy-pasted place blobs, rider-voiced text on driver columns) with per-table
-# domain sentences. The event log has no `description:` / `descriptions:`
-# config surface — its table and column docs are forge-pinned instead,
-# generated automatically for every export of this mode.
+# Tables (rows on 5f64ab82)
+# -------------------------
+#   riders      2,369  records__rider (no rider leaves: every account active)
+#   drivers     2,162  records__driver (2,153 logged off for good, 9 online)
+#   zones           3  records__zone_market (Downtown, Midtown, Riverside)
+#   matches     6,233  records__engine__pairing (3 still held at the horizon)
+#   versions   62,506  the audit log (below)
 #
-#   SPLIT  actor -> rider + driver, two `state` tables over the same `kind: actor`
-#          (one shared wide records table, `actor_type` discriminator), each
-#          narrowed by its own `sub_types:`. Measured 2,411 riders and 2,451
-#          drivers, and `sub_type_columns` gives them 24 and 21 columns
-#          respectively — overlapping on identity, status, zone, loyalty_band and
-#          basic contact, but disjoint on everything that matters (the rider's
-#          account, payment card and home address; the driver's vehicle and
-#          licence plate).
-#   PLAIN  zone (this market's one entity sub-type), agent_journey (both
-#          lifecycles — measured 6,529 rider journeys and 2,451 driver journeys),
-#          and match — the rider<->driver pairing record. `match` is untracked, so
-#          it carries no `events` source. Its domain name comes straight from the
-#          atlas ("tied by an actor-to-actor match"); `pairing` is the simulator's
-#          word for it.
-#   KEYS   every kind elects `record_index` (the `keys:` block), so each state
-#          table's `id` is a compact BIGINT, every reference column (user_id,
-#          rider_id, driver_id, zone_id...) renders its target's index, and the
-#          audit_log's item_id follows suit. The engine's actor `record_id` is a
-#          64-hex content hash — simulator identity no app database would key
-#          on — and the registry's rider/driver presentation keys are bare
-#          prefixless counters (union-unsafe with each other), so the standalone
-#          `presentation_id` columns are dropped from the projections as a second
-#          integer spelling of the same identity.
-#   HYGIENE (realism QA) rider `propensity` and driver `strategy` — the
-#          generator's behavior classes — and the zone selection weight
-#          (dest_weight, the generator's draw weight) are simulation
-#          machinery, not operational data, and stay out. Rider
-#          `home_place_subdivision` is dropped as measured equal to `home_state`
-#          on all 2,411 riders. `zone` now enumerates `columns:` for exactly this
-#          reason (and to drop the constant single-value `entity_type`); its
-#          surge signals demand_pressure / supply_pressure stay — they are the
-#          operational state an ops database would genuinely hold.
+# - riders: one rider account: contact, home and payment card, the two
+#   zones its trips run between (pickup_zone_id, dropoff_zone_id), status
+#   (at the horizon: completed 1,157, declined 810, abandoned 227, no_show
+#   171, seeking 2, on_trip 2), journey_state, request_count (6,786 requests
+#   in all), ride_count (3,895 completed rides in all) and loyalty_band (new
+#   1,915, silver 355, gold 99). Not shipped: active and deactivated_at (no
+#   rider leaves: true and NULL on every row), propensity (the generator's
+#   behaviour class, which no app records), home_place_subdivision (equal to
+#   home_state on every rider).
+# - drivers: one driver account: contact, vehicle, base_zone_id (home),
+#   current_zone_id (where the driver is now: each trip moves it to the
+#   rider's drop-off zone, each deadhead back to base), status (offline
+#   2,153, available 6, driving 3), journey_state and session_rides. A
+#   driver's account identifier prop__driver_id ships as account_id: driver_id
+#   is the key. Not shipped: strategy (the generator's behaviour class),
+#   full_name (first_name and last_name joined, on every driver), and the
+#   journey's run (1 on every driver: a driver logs on once).
+# - zones: name, the place each covers (neighborhood, state, postal_code,
+#   area_code) and the two pressure signals at the horizon. Not shipped:
+#   dest_weight (the generator's drop-off weight) and created_at (the anchor
+#   on all three).
+# - matches: one row per rider-to-driver match: rider_id, driver_id,
+#   matched_at, released_at (the trip completed, the driver declined or the
+#   rider did not show; NULL on the 3 held at the horizon). Not shipped: the
+#   two sides' kind columns (rider and driver on every row), match_type
+#   (ride_match on every row), active and updated_at (each read off
+#   matched_at and released_at).
+# - versions: the audit log of tracked changes, create and update rows:
+#   rider 35,607 (2,369 creates; 33,238 updates of status, journey_state,
+#   request_count, ride_count and loyalty_band), driver 25,356 (2,162
+#   creates; 21,041 updates of status, journey_state, current_zone_id and
+#   session_rides; 2,153 updates that end the driver, carrying active and
+#   deactivated_at), zone 1,543 (3 creates; 1,540 pressure updates). Each
+#   source ignores what its table drops, so the log audits what the tables
+#   ship, under the tables' column names. The update that ends a driver
+#   carries active and deactivated_at under those names, because a versions
+#   source renames properties only. Matches are not audited: nothing changes
+#   a match between matched_at and released_at.
 #
-# Every kind here is operational domain data — this bundle declares no mechanism
-# kinds (no tick_decision, no queue) and no membership tables at all, so there are
-# no junctions to declare.
+# The wait: matches.matched_at minus the instant the request began, which is
+# the versions row whose changes take journey_state to requesting (and
+# request_count up by one). A request that never matched ends in a versions
+# row taking status to abandoned.
 #
-# COLUMNS: `sub_types:` narrows the ROWS a table draws but NOT its columns —
-# absent `columns:`, `rider` would carry the driver's vehicle_make and
-# license_plate at 100% NULL and `driver` would carry the rider's payment_card the
-# same way. Both therefore enumerate `columns:` from their own partition, prefixed
-# by the record lifecycle the source archetype wants — created_sim_time, active,
-# deactivated_at, last_mutation_sim_time, rendering as created_at, active,
-# deactivated_at, updated_at. `agent_journey` enumerates too, to drop
-# `output_roles` and `bound_roles` (internal coupling bookkeeping, opaque, no
-# domain meaning). `zone` enumerates to drop the generator draw weight (see
-# HYGIENE above); `match` keeps the full projection.
+# Not shipped:
+#   - Empty: engine__decision and its bindings (the world makes no decision),
+#     and every roles__bound and roles__output junction (no lifecycle binds a
+#     role: the match is the only tie between a rider and a driver).
 #
-# A `temporal_class: slice_only` column is auto-omitted with a notice whatever
-# this config says — here agent_journey's state_entry_time and complete. The
-# export's `notice:` lines are the authoritative list.
-#
-# `deactivated_at` comes out largely empty, and that is faithful: measured, 2,440
-# of 2,451 drivers log off and are deactivated, while no rider and no zone ever
-# is — riders lapse out of the market by reaching a terminal journey state, not by
-# being retired as records.
-#
-# History is opt-in and tracked-ness decides who is audited: actor (status, zone,
-# ride_count, loyalty_band, session_rides), entity (demand_pressure /
-# supply_pressure — the per-zone surge signals), journey_instance (current_state).
-#
-# Source is the first mode that REQUIRES a resolved wallclock anchor (the log's
-# `occurred_at` is a real TIMESTAMP). No rebase block is given, so the anchor
-# falls back to the sidecar `runtime` (start 2026-01-09, UTC) — the emit's own
-# clock. Uncomment `rebase:` to override origin/zone.
+# Timestamps: no `rebase:` block. The anchor is the sidecar runtime
+# (2026-01-09T00:00 UTC); the tape runs 30 days to 2026-02-08T00:00.
 
 mode: source
 
 keys:
-  actor: record_index
-  entity: record_index
-  journey_instance: record_index
-  pairing: record_index
+  rider: presentation_id
+  driver: presentation_id
+  zone_market: presentation_id
+  engine__pairing: record_index
 
 source:
   tables:
-    - name: rider
-      kind: actor
-      sub_types: [rider]
-      description: >-
-        A demand-side user hailing rides, carrying their current status,
-        zone, and loyalty tier alongside their account details.
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__account_id, prop__first_name, prop__last_name, prop__email, prop__phone,
-                prop__date_of_birth, prop__home_street, prop__home_state, prop__home_place_city,
-                prop__home_place_postal_code,
-                prop__home_place_area_code, prop__payment_card, prop__app_user_agent,
-                prop__status, prop__zone, prop__dest_zone,
-                prop__ride_count, prop__loyalty_band]
+    # ---- the demand side ---------------------------------------------------
+    - name: riders
+      kind: rider
+      columns: [created_sim_time, last_mutation_sim_time,
+                prop__state__rider_journey, prop__run__rider_journey,
+                prop__status, prop__zone, prop__dest_zone, prop__ride_count,
+                prop__loyalty_band, prop__age, prop__account_id,
+                prop__first_name, prop__last_name, prop__email,
+                prop__home_place_city, prop__home_place_postal_code,
+                prop__home_place_area_code, prop__phone,
+                prop__date_of_birth, prop__home_street, prop__home_state,
+                prop__payment_card, prop__app_user_agent]
       rename:
-        prop__zone: zone_id
-        prop__dest_zone: dest_zone_id
-      # prop__date_of_birth is a plain upstream-minted date string (verified
-      # %Y-%m-%d, no exceptions) — declared, not sniffed.
+        presentation_id: rider_id
+        prop__state__rider_journey: journey_state
+        prop__run__rider_journey: request_count
+        prop__zone: pickup_zone_id
+        prop__dest_zone: dropoff_zone_id
+        prop__home_place_city: home_city
+        prop__home_place_postal_code: home_postal_code
+        prop__home_place_area_code: home_area_code
       render:
         prop__date_of_birth: {date_parse: "%Y-%m-%d"}
+      description: >-
+        One rider account: who the rider is, the zones its trips run between,
+        and where its latest request stands.
       descriptions:
-        record_index: Unique integer identifier of the rider.
-        created_sim_time: When the rider signed up.
-        active: FALSE if the rider account has been soft-deleted.
-        deactivated_at: When the rider account was deactivated; NULL while active.
+        presentation_id: >-
+          The rider's number in signup order, from 1; join target of every
+          rider_id.
+        created_sim_time: When the rider signed up (and made a first request).
         last_mutation_sim_time: When this rider row last changed.
+        prop__state__rider_journey: >-
+          The dispatch system's step for the rider's latest request:
+          requesting, waiting, enroute, arrived, on_trip, tally, idle,
+          penalty or lapsed. Its changes in versions show every wait.
+        prop__run__rider_journey: Requests the rider has made.
         prop__status: >-
-          Where the rider is in the trip flow right now (e.g. seeking, on_trip)
-          — or how their last trip ended (completed, no_show, abandoned,
-          declined).
-        prop__zone: The zone where the rider hails rides; joins zone.id.
-        prop__dest_zone: The zone where the rider's trips usually end; joins zone.id.
-        prop__ride_count: >-
-          Lifetime number of completed rides; enough rides lifts the rider
-          into the next loyalty tier.
+          The app's stage: requesting, seeking, on_trip, then completed,
+          declined, abandoned or no_show. It never reads waiting.
+        prop__zone: The zone the rider hails from; join to zones.zone_id.
+        prop__dest_zone: The zone the rider's trips end in; join to zones.zone_id.
+        prop__ride_count: Completed rides; enough lift the loyalty band.
         prop__loyalty_band: >-
-          The rider's loyalty tier — new, silver, or gold. It climbs with
-          completed rides and drops after a no-show, decline, or abandoned
-          request.
-        prop__home_place_city: City of the rider's home address.
-        prop__home_place_postal_code: Postal code of the rider's home address.
-        prop__home_place_area_code: Phone area code of the rider's home address.
-    - name: driver
-      kind: actor
-      sub_types: [driver]
-      description: >-
-        A supply-side user serving trips, carrying their current status,
-        zone, and loyalty tier alongside their vehicle details.
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__driver_id, prop__full_name, prop__first_name, prop__last_name,
-                prop__phone, prop__date_of_birth, prop__vehicle_make, prop__vehicle_model,
-                prop__vehicle_year, prop__vehicle_color, prop__license_plate,
-                prop__status, prop__zone, prop__base_zone,
-                prop__session_rides, prop__loyalty_band]
+          new, silver or gold. It climbs with completed rides and drops a
+          tier after an abandoned request, a driver's decline or a no-show.
+        prop__age: The rider's age at signup.
+        prop__account_id: The rider's app account identifier (UUID).
+        prop__home_place_city: City of the rider's home.
+        prop__home_place_postal_code: Postal code of the rider's home.
+        prop__home_place_area_code: Phone area code of the rider's home.
+
+    # ---- the supply side ---------------------------------------------------
+    - name: drivers
+      kind: driver
+      columns: [created_sim_time, active, deactivated_at,
+                last_mutation_sim_time, prop__state__driver_journey,
+                prop__status, prop__base_zone, prop__zone,
+                prop__session_rides, prop__age, prop__driver_id,
+                prop__first_name, prop__last_name, prop__phone,
+                prop__date_of_birth, prop__vehicle_make,
+                prop__vehicle_model, prop__vehicle_year,
+                prop__vehicle_color, prop__license_plate]
       rename:
-        prop__zone: zone_id
+        presentation_id: driver_id
+        prop__state__driver_journey: journey_state
         prop__base_zone: base_zone_id
+        prop__zone: current_zone_id
+        prop__driver_id: account_id
       render:
         prop__date_of_birth: {date_parse: "%Y-%m-%d"}
+      description: >-
+        One driver account: who the driver is, the vehicle, the home zone and
+        where the driver is now.
       descriptions:
-        record_index: Unique integer identifier of the driver.
-        created_sim_time: When the driver first logged on to the platform.
-        active: >-
-          FALSE if the driver account has been deactivated — set when a driver
-          logs off for good.
-        deactivated_at: >-
-          When the driver logged off and left the platform; NULL while the
-          driver is still active.
+        presentation_id: >-
+          The driver's number in log-on order, from 1; join target of every
+          driver_id.
+        created_sim_time: When the driver first logged on.
+        active: FALSE once the driver has logged off for good.
+        deactivated_at: When the driver logged off for good; NULL while online.
         last_mutation_sim_time: When this driver row last changed.
-        prop__status: "The driver's current shift state — available, driving, or offline."
+        prop__state__driver_journey: >-
+          The dispatch system's step: available (idle supply), reviewing (a
+          dispatch), driving, repositioning (deadheading home) or offline.
+        prop__status: The app's stage (available, driving or offline).
+        prop__base_zone: The driver's home zone; join to zones.zone_id.
         prop__zone: >-
-          The zone the driver is currently in; trips and repositioning move
-          it. Joins zone.id.
-        prop__base_zone: >-
-          The driver's home zone — where they log on and return when idle;
-          joins zone.id.
-        prop__session_rides: Number of rides the driver has completed in their current shift.
-        prop__loyalty_band: "The driver's loyalty tier: new, silver, or gold."
-        prop__phone: The driver's phone number.
-    - name: zone
-      kind: entity
-      description: >-
-        A city zone — the spatial grain of the market — carrying its current
-        demand and supply pressure.
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__name, prop__demand_pressure, prop__supply_pressure,
-                prop__place_city, prop__place_subdivision, prop__place_postal_code,
+          The zone the driver is in now; join to zones.zone_id. Its changes
+          in versions are the driver's moves.
+        prop__session_rides: Rides the driver has completed.
+        prop__age: The driver's age at first log-on.
+        prop__driver_id: The driver's app account identifier (UUID).
+
+    # ---- the zones and their surge signals -----------------------------------
+    - name: zones
+      kind: zone_market
+      columns: [last_mutation_sim_time, prop__name, prop__demand_pressure,
+                prop__supply_pressure, prop__place_city,
+                prop__place_subdivision, prop__place_postal_code,
                 prop__place_area_code]
+      rename:
+        presentation_id: zone_id
+        prop__place_city: neighborhood
+        prop__place_subdivision: state
+        prop__place_postal_code: postal_code
+        prop__place_area_code: area_code
+      description: >-
+        One city zone and its two pressure signals, the inputs of its local
+        surge.
       descriptions:
-        record_index: Unique integer identifier of the zone.
-        created_sim_time: When the zone was set up.
-        active: FALSE if the zone has been retired; every zone here is active.
-        deactivated_at: When the zone was retired; NULL while active.
-        last_mutation_sim_time: >-
-          When this zone row last changed — the pressure gauges update it
-          continually.
-        prop__name: "The zone's display name: Downtown, Midtown, or Riverside."
+        presentation_id: The zone's number (1 Downtown, 2 Midtown, 3 Riverside).
+        last_mutation_sim_time: When a pressure signal last changed.
+        prop__name: The zone's reporting label.
         prop__demand_pressure: >-
-          How many riders in this zone are currently looking for a ride;
-          against supply_pressure it gives the zone's surge level.
+          The zone's pending riders through the surge transfer curve (1.0 is
+          neutral). Its changes in versions are the demand series.
         prop__supply_pressure: >-
-          How many drivers in this zone are currently free to take a ride —
-          the denominator of the zone's surge level.
-        prop__place_city: City the zone covers.
-        prop__place_subdivision: Two-letter state code of the zone's city.
-        prop__place_postal_code: Postal code of the zone.
-        prop__place_area_code: Phone area code of the zone.
-    - name: user_session
-      kind: journey_instance
-      description: >-
-        One rider's trip request or one driver's shift — the app session a
-        user is currently in, from open to close.
-      columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                prop__actor, prop__journey_type, prop__current_state]
+          The zone's available drivers through the same curve. Read against
+          demand_pressure for local surge.
+        prop__place_city: The neighborhood the zone covers.
+        prop__place_subdivision: Two-letter state code of the zone.
+
+    # ---- the matches -------------------------------------------------------
+    - name: matches
+      kind: engine__pairing
+      columns: [created_sim_time, deactivated_at, prop__requester,
+                prop__counterpart]
       rename:
-        prop__actor: user_id
-        prop__journey_type: session_type
-      descriptions:
-        record_index: Unique integer identifier of the session.
-        created_sim_time: >-
-          When the session started — a rider opening a trip request, or a
-          driver logging on.
-        active: FALSE once the session has ended.
-        deactivated_at: When the session ended; NULL while still open.
-        last_mutation_sim_time: When the session last changed state.
-        prop__actor: >-
-          The rider or driver this session belongs to; joins rider.id or
-          driver.id depending on session_type.
-        prop__journey_type: >-
-          Which side's session this is — rider_journey (a rider's trip through
-          the app) or driver_journey (a driver's shift).
-        prop__current_state: >-
-          The state the session is in right now (e.g. waiting, on_trip, or
-          lapsed for riders; available, driving, or offline for drivers).
-    - name: match
-      kind: pairing
-      description: >-
-        A rider paired with a driver for one trip, held from the moment
-        they're matched to when the trip finishes or falls through.
-      rename:
+        record_index: match_id
+        created_sim_time: matched_at
+        deactivated_at: released_at
         prop__requester: rider_id
         prop__counterpart: driver_id
+      description: One rider-to-driver match, from the match to its release.
       descriptions:
-        record_index: Unique integer identifier of the match.
+        record_index: The match's number in creation order, from 0.
         created_sim_time: When the rider and driver were matched.
-        active: TRUE while the match is held; FALSE once released.
         deactivated_at: >-
-          When the match was released — the trip finished or fell through;
-          NULL while held.
-        last_mutation_sim_time: When this match row last changed.
-        prop__requester: The rider who requested the trip; joins rider.id.
-        prop__counterpart: The driver dispatched to serve it; joins driver.id.
-        prop__match_type: >-
-          What kind of match this is; every match in this dataset is a
-          ride_match — one rider dispatched to one driver for one trip.
-  events:
-    name: audit_log
-    sources:
-      # each actor source ignores the OTHER side's columns (a rider audit row
-      # logging driver vehicle fields as nulls is a conformed-kind tell), the
-      # generator internals (propensity / strategy), the home_place_subdivision
-      # duplicate, and actor_type (fully redundant with item_type)
-      - kind: actor
-        sub_types: [rider]
-        item_type: rider
-        ignore: [actor_type, propensity, home_place_subdivision,
-                 base_zone, driver_id, full_name, license_plate, session_rides,
-                 strategy, vehicle_color, vehicle_make, vehicle_model, vehicle_year]
-        rename:
-          zone: zone_id
-          dest_zone: dest_zone_id
-      - kind: actor
-        sub_types: [driver]
-        item_type: driver
-        ignore: [actor_type, strategy,
-                 account_id, app_user_agent, dest_zone, email, home_place_area_code,
-                 home_place_city, home_place_postal_code, home_place_subdivision,
-                 home_state, home_street, payment_card, propensity, ride_count]
-        rename:
-          zone: zone_id
-          base_zone: base_zone_id
-      # the zone source drops the generator draw weight and the constant
-      # single-value entity_type; the surge signals stay audited. (The current
-      # bundle carries only dest_weight — origin_weight / base_weight no longer
-      # exist on the zone_market partition.)
-      - kind: entity
-        item_type: zone
-        ignore: [dest_weight, entity_type]
-      - kind: journey_instance
-        item_type: user_session
-        rename:
-          actor: user_id
-          journey_type: session_type
+          When the match was released: the trip completed, the driver
+          declined, or the rider did not show. NULL while held.
+        prop__requester: The rider; join to riders.rider_id.
+        prop__counterpart: The driver; join to drivers.driver_id.
 
-# rebase:
-#   base_date: 2024-01-01
-#   timezone: America/New_York
+  # ---- the audit log of tracked changes -------------------------------------
+  events:
+    name: versions
+    sources:
+      - kind: rider
+        ignore: [propensity, home_place_subdivision]
+        rename:
+          state__rider_journey: journey_state
+          run__rider_journey: request_count
+          zone: pickup_zone_id
+          dest_zone: dropoff_zone_id
+          home_place_city: home_city
+          home_place_postal_code: home_postal_code
+          home_place_area_code: home_area_code
+      - kind: driver
+        ignore: [strategy, full_name, run__driver_journey]
+        rename:
+          state__driver_journey: journey_state
+          base_zone: base_zone_id
+          zone: current_zone_id
+          driver_id: account_id
+      - kind: zone_market
+        item_type: zone
+        ignore: [dest_weight]
+        rename:
+          place_city: neighborhood
+          place_subdivision: state
+          place_postal_code: postal_code
+          place_area_code: area_code

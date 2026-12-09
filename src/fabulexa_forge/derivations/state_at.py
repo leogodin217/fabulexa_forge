@@ -28,9 +28,13 @@ if TYPE_CHECKING:
 from fabulexa_forge._sql import _sql_literal
 from fabulexa_forge.derivations.properties import (
     build_history_asof_join,
+    fold_property_exprs,
     has_presentation_id,
     partition_properties,
+    selected_property_columns,
 )
+from fabulexa_forge.derivations.row_state_events import resolve_record_identity
+from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 #: The fixed canonical prefix columns for state-at reconstruction. presentation_id
 #: (when the kind carries it) and prop__<p> columns follow this prefix, per
@@ -110,12 +114,14 @@ def _build_prop_select_and_joins(
     tracked_set: set[str],
     horizon_ns: int | None,
 ) -> tuple[list[str], list[str]]:
-    """Build prop__<p> SELECT expressions and their supporting JOINs.
+    """Build the property SELECT expressions and their supporting JOINs.
 
     Shared between build_state_at_sql and build_state_at_end_sql: iterates
     records__<kind> columns in sidecar declaration order, emitting a tracked
     property's as-of JOIN (bounded by horizon_ns when given, unbounded at the
-    tape's end when None) or a current-value CAST for each selected property.
+    tape's end when None) and each selected property's fold columns
+    (fold_property_exprs: prop__<p>, plus ref_kind__<p> after an any-kind
+    reference).
 
     Args:
         fork_path: The sole branch fork_path.
@@ -127,27 +133,23 @@ def _build_prop_select_and_joins(
             end.
 
     Returns:
-        A 2-tuple (select_parts, joins): the prop__<p> SELECT expressions in
+        A 2-tuple (select_parts, joins): the property SELECT expressions in
         column order, and their supporting LEFT JOIN clauses.
     """
     select_parts: list[str] = []
     joins: list[str] = []
-    for col in cols:
-        if not col.name.startswith("prop__"):
-            continue
-        prop = col.name[len("prop__") :]
-        if prop not in properties:
-            continue
+    for col in selected_property_columns(cols, properties):
+        prop = col.name[len(PROP_PREFIX) :]
+        tracked_value_expr: str | None = None
         if prop in tracked_set:
-            join_sql, value_expr = _build_tracked_prop_join(
+            join_sql, tracked_value_expr = _build_tracked_prop_join(
                 fork_path, kind, prop, horizon_ns
             )
             joins.append(join_sql)
-            select_parts.append(f'{value_expr} AS "prop__{prop}"')
-        else:
-            select_parts.append(
-                f'CAST("_rec"."prop__{prop}" AS VARCHAR) AS "prop__{prop}"'
-            )
+        select_parts.extend(
+            f'{expr} AS "{name}"'
+            for expr, name in fold_property_exprs(col, tracked_value_expr)
+        )
     return select_parts, joins
 
 
@@ -157,6 +159,9 @@ def build_state_at_sql(
     kind: str,
     properties: frozenset[str],
     horizon_ns: int,
+    *,
+    ordered: bool,
+    record_identity: tuple[str, ...],
 ) -> str:
     """Build the canonical state-at SELECT for one kind at a single horizon.
 
@@ -164,16 +169,25 @@ def build_state_at_sql(
     reconstructed from every event with sim_time < horizon_ns. Columns are
     STATE_AT_COLUMNS (record_id, created_sim_time, active, deactivated_at — the
     latter two horizon-rendered, raw ns), plus presentation_id when the kind
-    carries it, plus one prop__<p> per selected property in sidecar
+    carries it, plus record_identity's columns, plus one prop__<p> per selected
+    property in sidecar
     column-declaration order: history-tracked properties as the most-recent
     history.value strictly before the horizon (codec VARCHAR; NULL when none is at
     or before), untracked properties as the current records value (the declared
-    temporally-constant exception) cast to codec VARCHAR. The history_tracked
+    temporally-constant exception) cast to codec VARCHAR. An any-kind reference
+    (a column carrying `references_kind_column`) is followed by ref_kind__<p>:
+    beside an untracked sibling the records prop__<p> and kind values verbatim
+    (VARCHAR); beside a tracked one the as-of history value split at its first
+    colon (split_any_kind_history_value) — the id in prop__<p>, the kind in
+    ref_kind__<p>, both NULL for a NULL value or one with no colon. A fixed
+    reference is one column. No fold column reads ref_index__, and origin and
+    origin_number only through record_identity. The history_tracked
     partition applies the `is True` convention: a flag of exactly True is type-2
-    (history-tracked); False or None is type-1 (current-value). Ordered by
-    (created_sim_time, record_id). Reads history and records__<kind>, filtered to
-    fork_path. Values are raw; wallclock rendering and type casts beyond the
-    codec-VARCHAR after-image rule are the mode's representation.
+    (history-tracked); False or None is type-1 (current-value). Under
+    `ordered`, ordered by (created_sim_time, record_id). Reads history and
+    records__<kind>, filtered to fork_path. Values are raw; wallclock
+    rendering and type casts beyond the codec-VARCHAR after-image rule are the
+    mode's representation.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -182,19 +196,34 @@ def build_state_at_sql(
         properties: The selected property names (bare), of either class; may be
             empty (identity + lifecycle only).
         horizon_ns: The exclusive reconstruction horizon in sim-time ns; >= 0.
+        ordered: True returns the statement with its declared `ORDER BY`,
+            byte-identical to the builder's text before this option existed;
+            False returns the same statement without its trailing `ORDER BY`,
+            for a caller that states the order at its own outermost `SELECT`.
+            Required: every caller states it.
+        record_identity: Identity columns carried verbatim (raw type, not cast)
+            from the row's records row after deactivated_at and presentation_id
+            (when minted) and before the prop__ columns, in contract order
+            whatever the order given; a subset of RECORD_IDENTITY_COLUMNS each
+            declared by records__<kind>. () is byte-identical to the fold before
+            this parameter. Required: every caller states it.
 
     Returns:
-        A complete, deterministic SELECT producing STATE_AT_COLUMNS (plus
-        presentation_id when present, plus one prop__<p> per selected property),
-        ordered by (created_sim_time, record_id).
+        A complete SELECT producing STATE_AT_COLUMNS (plus presentation_id
+        when present, plus record_identity's columns, plus one prop__<p> per
+        selected property, each any-kind one followed by its ref_kind__<p>);
+        under `ordered`, ordered by (created_sim_time, record_id).
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
-        ExportError: A selected property has no prop__<property> column on the kind.
+        ExportError: A selected property has no prop__<property> column on the
+            kind; record_identity names a column outside RECORD_IDENTITY_COLUMNS,
+            or one records__<kind> does not declare.
     """
     table_name, cols, tracked_set, has_pid = _resolve_kind_columns(
         sidecar, kind, properties
     )
+    identity_columns = resolve_record_identity(kind, cols, record_identity)
 
     fp_lit = _sql_literal(fork_path)
 
@@ -217,6 +246,7 @@ def build_state_at_sql(
         select_parts.append(
             'CAST("_rec"."presentation_id" AS VARCHAR) AS "presentation_id"'
         )
+    select_parts.extend(f'"_rec"."{name}"' for name in identity_columns)
 
     prop_select_parts, joins = _build_prop_select_and_joins(
         fork_path, kind, cols, properties, tracked_set, horizon_ns
@@ -226,14 +256,16 @@ def build_state_at_sql(
     select_sql = ", ".join(select_parts)
     joins_sql = "".join(joins)
 
-    return (
+    statement = (
         f"SELECT {select_sql}"
         f' FROM "{table_name}" AS "_rec"'
         f"{joins_sql}"
         f' WHERE "_rec"."fork_path" = {fp_lit}'
         f' AND "_rec"."created_sim_time" < {horizon_ns}'
-        f' ORDER BY "_rec"."created_sim_time", "_rec"."record_id"'
     )
+    if not ordered:
+        return statement
+    return f'{statement} ORDER BY "_rec"."created_sim_time", "_rec"."record_id"'
 
 
 def build_state_at_end_sql(
@@ -248,8 +280,9 @@ def build_state_at_end_sql(
     relation as build_state_at_sql with no horizon — no created-time row filter
     (every record of the kind), active / deactivated_at from the spine verbatim,
     each selected tracked property at its latest recorded history value, constant
-    properties at their current records value. Columns and declared ORDER BY are
-    STATE_AT_COLUMNS exactly as the horizoned builder emits them. "The tape's end"
+    properties at their current records value. Columns — the any-kind
+    ref_kind__<p> pair included — and declared ORDER BY are exactly as the
+    horizoned builder emits them. "The tape's end"
     is structural: the SQL carries no horizon predicate, so composing this relation
     over truncated base relations bounds it at the truncation position with no
     horizon ever computed. Equivalence contract: equal to build_state_at_sql at any

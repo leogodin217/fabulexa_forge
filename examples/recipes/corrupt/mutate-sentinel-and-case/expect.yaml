@@ -1,18 +1,20 @@
 defect_counts:
-  sentinel_value: 3
   case_drift: 1
+  sentinel_value: 1
 
 impact_union: []
 
 contains_defects:
-  - class: sentinel_value
-    rule: sentinel_doctor_name
-    impact: [beyond-c1-c12]
+  - class: case_drift
+    rule: case_doctor_name
+    impact: [none]
     location.table: records__doctor
     location.column: prop__name
+    location.row.keys: [[fork_path, trunk], [record_id, d001]]
 
-  - class: case_drift
-    rule: case_drift_slot
-    impact: [beyond-c1-c12]
-    location.table: membership__actor__appointments
-    location.column: elem__slot
+  - class: sentinel_value
+    rule: sentinel_bed_claim
+    impact: [none]
+    location.table: membership__bed__capacity__holders
+    location.column: elem__claim
+    location.row.keys: [[fork_path, trunk], [record_id, b001], [join_index, "0"]]

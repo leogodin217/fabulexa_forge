@@ -100,6 +100,22 @@ the caller's decision, never the writer's ([`declared-keys.md`](declared-keys.md
    transcribes column DDL from the relation's own Arrow schema and consumes
    declared keys — it never decides them.
 
+## Forward constraints
+
+- **The export writers open DuckDB outside the reader's settings.** The DuckDB writer's
+  output file ([`writers/duckdb.py`](../../src/fabulexa_forge/writers/duckdb.py)), the
+  relation writer's in-memory instance
+  ([`writers/relation.py`](../../src/fabulexa_forge/writers/relation.py)), the
+  incremental cursor's output file
+  ([`incremental/cursor.py`](../../src/fabulexa_forge/incremental/cursor.py)) and
+  `compare`'s instances ([`compare/`](../../src/fabulexa_forge/compare/)) connect
+  without the reader's thread cap, memory limit and spill directory, where the
+  corrupter opens its databases through `connect_configured`
+  ([`reader.md`](reader.md) § DuckDB resources). It is unmeasured as a cost: the
+  export real-emit measurements put the peak in the compile, not the write.
+  Retirement trigger: the next design that changes the writers adopts
+  `connect_configured`.
+
 ## Boundaries
 
 - **Parquet is not shipped.** Planned; not present.

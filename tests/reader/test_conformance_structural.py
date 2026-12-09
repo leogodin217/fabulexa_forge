@@ -1,18 +1,22 @@
-"""Tests for conformance framework + C1–C12 structural checks.
+"""Tests for the conformance framework and the structural checks.
 
-Driven by the session-scoped `base_fixtures` mapping from conftest.py.
-In-memory fixtures supplement where the pre-built set lacks a specific variant.
+C1, C2, C3, C4, C5, C8, C12, C13's structural clauses, C15, `run_check`
+and `validate`, judged on the spanning positive fixture and its negative variants
+(the session-scoped `base_fixtures` mapping). A clause no `SPANNING_VARIANTS`
+entry breaks is exercised by a local `SpanningVariant` of the same spanning
+fixture, built into `tmp_path`; the pure column-list helpers
+(`_check_c5_table`, `_check_c13_structural`) are exercised directly.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+import copy
+from functools import partial
+from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
-from _support.sidecar_builder import write_emit as _write_sidecar
+from _support.sidecar_builder import Defect
 
-from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.reader import (
     CheckResult,
     ConformanceReport,
@@ -27,82 +31,120 @@ from fabulexa_forge.reader.conformance import (
 )
 from fabulexa_forge.reader.sidecar import ColumnSpec
 
-from ._fixtures_build import (
-    _HISTORY_COLUMNS,
-    _RECORDS_ACTOR_COLUMNS,
-    _create_table_ddl,
+from ._fixtures_build import build_spanning_variant
+from ._spanning_variants import (
+    SPANNING_VARIANTS,
+    SpanningVariant,
+    _add_column_defect,
+    _append_column,
+    _column,
+    _database_defect,
+    _drop_table,
+    _execute,
+    _set_column,
+    _set_path,
+    _sidecar_defect,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-_SIDECAR_TOP_LEVEL_KEYS = frozenset({"base_format_version", "branches", "tables"})
+_VALIDATE_IDS = (
+    "C1",
+    "C2",
+    "C3",
+    "C4",
+    "C5",
+    "C6",
+    "C7",
+    "C8",
+    "C9",
+    "C10",
+    "C11",
+    "C12",
+    "C13",
+    "C15",
+    "C16",
+    "C17",
+    "C18",
+    "C19",
+    "C20",
+)
+"""The check ids `validate` returns, in order: C1 to C13, then C15 to C20."""
 
 
-def _write_emit(
-    dest: Path,
-    sidecar: dict[str, object],
-    db_setup: dict[str, list[dict[str, object]]] | None = None,
-    *,
-    schema_valid: bool = True,
-) -> Path:
-    """Write a minimal emit (base.json + run.duckdb) into dest.
+def _check(emit_dir: Path, check_id: str) -> CheckResult:
+    """Open the emit at `emit_dir` and run one check on it."""
+    with open_emit(emit_dir) as emit:
+        return run_check(emit, check_id)
 
-    The base.json write is delegated to `_support.sidecar_builder.write_emit` —
-    the sole sidecar authority; this helper decomposes `sidecar` into that
-    function's tables/branches/extra/base_format_version components and keeps
-    only the run.duckdb construction local.
 
-    Args:
-        dest: Directory to write into.
-        sidecar: The base.json dict.
-        db_setup: Mapping of {table_name: columns_list} for tables to create.
-        schema_valid: Forwarded to sidecar_builder.write_emit. False for the
-            deliberately schema-invalid negative fixtures.
+def _failed_checks(emit_dir: Path) -> frozenset[str]:
+    """The ids of every check `validate` fails on the emit at `emit_dir`."""
+    with open_emit(emit_dir) as emit:
+        report = validate(emit)
+    return frozenset(r.check for r in report.results if not r.passed)
 
-    Returns:
-        dest path.
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    extra = {
-        key: value
-        for key, value in sidecar.items()
-        if key not in _SIDECAR_TOP_LEVEL_KEYS
-    }
-    _write_sidecar(
-        dest,
-        tables=sidecar["tables"],  # type: ignore[arg-type]
-        branches=sidecar.get("branches"),  # type: ignore[arg-type]
-        extra=extra or None,
-        base_format_version=sidecar.get("base_format_version"),  # type: ignore[arg-type]
-        schema_valid=schema_valid,
-    )
-    db_path = dest / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    if db_setup:
-        for tname, cols in db_setup.items():
-            conn.execute(_create_table_ddl(tname, cols))
-    conn.close()
+
+def _write_variant(tmp_path: Path, variant: SpanningVariant) -> Path:
+    """Build a local negative variant of the spanning fixture into tmp_path."""
+    dest = tmp_path / variant.defect.name
+    dest.mkdir()
+    build_spanning_variant(dest, variant)
     return dest
 
 
-def _minimal_sidecar(
-    tables: list[dict[str, object]] | None = None,
+def _assert_variant(
+    emit_dir: Path, variant: SpanningVariant, check_id: str, parts: Sequence[str]
+) -> None:
+    """`validate` fails exactly `variant.fails`, and `check_id`'s result names
+    the defect's site with every string of `parts`."""
+    assert _failed_checks(emit_dir) == variant.fails
+    result = _check(emit_dir, check_id)
+    assert result.passed is False
+    assert any(all(part in m for part in parts) for m in result.messages), (
+        result.messages
+    )
+
+
+def _by_name(name: str) -> SpanningVariant:
+    """The SPANNING_VARIANTS entry whose defect is named `name`."""
+    return next(v for v in SPANNING_VARIANTS if v.defect.name == name)
+
+
+def _drop_member(sidecar: dict[str, object], *, member: str) -> dict[str, object]:
+    """Remove a top-level member of the sidecar."""
+    del sidecar[member]
+    return sidecar
+
+
+def _duplicate_column(
+    sidecar: dict[str, object], *, table: str, column: str
 ) -> dict[str, object]:
-    """Build a minimal valid sidecar with only history (sanitised: no firings)."""
-    default_tables: list[dict[str, object]] = [
-        {
-            "name": "history",
-            "category": "fixed",
-            "columns": list(_HISTORY_COLUMNS),
-            "rows": 0,
-        },
-    ]
-    return {
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-        "tables": tables if tables is not None else default_tables,
-    }
+    """Append a second copy of `table`.`column`'s entry to `table`."""
+    return _append_column(
+        sidecar, table=table, entry=copy.deepcopy(_column(sidecar, table, column))
+    )
+
+
+def _append_table(
+    sidecar: dict[str, object], *, entry: Mapping[str, object]
+) -> dict[str, object]:
+    """Append a table entry to the sidecar."""
+    tables = sidecar["tables"]
+    assert isinstance(tables, list)
+    tables.append(dict(entry))
+    return sidecar
+
+
+def _local(defect: Defect, clause: str, *fails: str) -> SpanningVariant:
+    """A local SpanningVariant for a clause SPANNING_VARIANTS does not break."""
+    return SpanningVariant(defect=defect, clause=clause, fails=frozenset(fails))
 
 
 # ---------------------------------------------------------------------------
@@ -172,383 +214,338 @@ class TestConformanceReport:
 
 
 # ---------------------------------------------------------------------------
-# C1 tests
+# C1: schema validation
 # ---------------------------------------------------------------------------
+
+_UNKNOWN_TOP_LEVEL_MEMBER = _local(
+    _sidecar_defect(
+        "c1_unknown_top_level_member",
+        partial(_set_path, path=("scenario_note",), value="an author's aside"),
+    ),
+    "the schema's top level is open: an unknown member validates",
+)
 
 
 class TestC1:
-    """C1: base.json validates against the vendored JSON Schema."""
+    """C1: base.json validates against the unmodified vendored schema."""
 
     def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
-        """C1 passes on the spanning fixture."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            result = run_check(emit, "C1")
+        """C1 passes on the spanning fixture with no message and no skip."""
+        result = _check(base_fixtures["spanning"], "C1")
         assert result.passed is True
         assert result.messages == ()
+        assert result.skips == ()
 
-    def test_unknown_top_level_field_passes_with_skip(self, tmp_path: Path) -> None:
-        """An unknown top-level sidecar field passes C1 and is recorded in skips."""
-        sidecar = _minimal_sidecar()
-        sidecar["unknown_extra_field"] = "hello"
-        dest = _write_emit(
-            tmp_path / "c1_unknown_top",
-            sidecar,
-            {"history": list(_HISTORY_COLUMNS)},
-            schema_valid=False,
-        )
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C1")
+    def test_unknown_top_level_member_validates_without_skip(
+        self, tmp_path: Path
+    ) -> None:
+        """An unknown top-level member validates and records no skip; the
+        whole procedure passes."""
+        emit_dir = _write_variant(tmp_path, _UNKNOWN_TOP_LEVEL_MEMBER)
+        result = _check(emit_dir, "C1")
         assert result.passed is True
-        assert any("unknown_extra_field" in s for s in result.skips)
+        assert result.skips == ()
+        assert _failed_checks(emit_dir) == frozenset()
 
-    def test_unknown_nested_field_fails_c1(self, tmp_path: Path) -> None:
-        """An unknown field inside a branch object fails C1."""
-        sidecar = _minimal_sidecar()
-        # Inject an unknown key into the first branch object
-        branches = list(sidecar["branches"])  # type: ignore[arg-type]
-        branches[0] = dict(branches[0])  # type: ignore[arg-type]
-        branches[0]["unknown_branch_field"] = "boom"  # type: ignore[index]
-        sidecar["branches"] = branches
-        dest = _write_emit(
-            tmp_path / "c1_nested_unknown",
-            sidecar,
-            {"history": list(_HISTORY_COLUMNS)},
-            schema_valid=False,
-        )
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C1")
-        assert result.passed is False
-        assert len(result.messages) > 0
+    def test_registry_entry_unknown_member_fails(
+        self, base_fixtures: dict[str, Path]
+    ) -> None:
+        """A registry entry is closed: an unknown member of types.ward fails C1
+        naming the member."""
+        name = "c1_registry_entry_unknown_member"
+        _assert_variant(base_fixtures[name], _by_name(name), "C1", ("colour",))
 
 
 # ---------------------------------------------------------------------------
-# C2 tests
+# C2: catalog matches the sidecar
 # ---------------------------------------------------------------------------
+
+_C2_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
+    "c2_type_mismatch": (
+        _local(
+            _sidecar_defect(
+                "c2_type_mismatch",
+                partial(
+                    _set_column,
+                    table="records__ward",
+                    column="prop__name",
+                    members={"type": "BIGINT"},
+                ),
+            ),
+            "the sidecar types records__ward.prop__name BIGINT; the catalog VARCHAR",
+            "C2",
+        ),
+        ("records__ward", "'prop__name'", "type mismatch"),
+    ),
+    "c2_surplus_catalog_column": (
+        _local(
+            _database_defect(
+                "c2_surplus_catalog_column",
+                ('ALTER TABLE "records__ward" ADD COLUMN "prop__extra" VARCHAR',),
+            ),
+            "the catalog's records__ward carries prop__extra; the sidecar does not",
+            "C2",
+        ),
+        ("records__ward", "surplus column 'prop__extra'"),
+    ),
+    "c2_duplicate_sidecar_column": (
+        _local(
+            _sidecar_defect(
+                "c2_duplicate_sidecar_column",
+                partial(_duplicate_column, table="records__ward", column="prop__name"),
+            ),
+            "the sidecar declares records__ward.prop__name twice; the catalog once "
+            "(the column sets agree, so only the count differs)",
+            "C2",
+        ),
+        ("records__ward", "column count mismatch"),
+    ),
+}
 
 
 class TestC2:
-    """C2: DuckDB catalog matches the sidecar."""
+    """C2: the DuckDB catalog matches the sidecar."""
 
     def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
         """C2 passes on the spanning fixture."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            result = run_check(emit, "C2")
+        result = _check(base_fixtures["spanning"], "C2")
         assert result.passed is True
 
-    def test_fails_on_schema_mismatch_names_phantom_column(
+    def test_phantom_column_fails_naming_it(
         self, base_fixtures: dict[str, Path]
     ) -> None:
-        """C2 fails on schema_mismatch and names the phantom sidecar column."""
-        with open_emit(base_fixtures["schema_mismatch"]) as emit:
-            result = run_check(emit, "C2")
-        assert result.passed is False
-        assert any("prop__phantom_column" in m for m in result.messages)
-
-    def test_fails_on_c5_prop_missing_names_missing_column(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """C2 fails on c5_prop_missing and names the dropped DuckDB column."""
-        with open_emit(base_fixtures["c5_prop_missing"]) as emit:
-            result = run_check(emit, "C2")
-        assert result.passed is False
-        assert any("prop__name" in m for m in result.messages)
-
-    def test_type_mismatch_fails_c2(self, tmp_path: Path) -> None:
-        """A type-literal mismatch between catalog and sidecar fails C2."""
-        db_cols = [{"name": "fork_path", "type": "INTEGER"}]
-        sidecar_cols: list[dict[str, object]] = [
-            {"name": "fork_path", "type": "BIGINT"}
-        ]
-        sidecar: dict[str, object] = {
-            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-            "tables": [
-                {
-                    "name": "history",
-                    "category": "fixed",
-                    "columns": sidecar_cols,
-                    "rows": 0,
-                }
-            ],
-        }
-        dest = _write_emit(
-            tmp_path / "c2_type_mismatch",
-            sidecar,
-            {"history": db_cols},
+        """A sidecar column the catalog lacks fails C2 naming table and column."""
+        name = "c2_phantom_column"
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C2",
+            ("records__ward", "'prop__phantom' absent from catalog"),
         )
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C2")
-        assert result.passed is False
-        assert any("type mismatch" in m for m in result.messages)
 
-    def test_row_count_mismatch_fails_c2(self, tmp_path: Path) -> None:
-        """A row count mismatch between catalog and sidecar fails C2."""
-        sidecar_cols = list(_HISTORY_COLUMNS)
-        sidecar: dict[str, object] = {
-            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-            "tables": [
-                {
-                    "name": "history",
-                    "category": "fixed",
-                    "columns": sidecar_cols,
-                    "rows": 5,  # wrong
-                }
-            ],
-        }
-        dest = _write_emit(
-            tmp_path / "c2_row_count",
-            sidecar,
-            {"history": list(_HISTORY_COLUMNS)},
+    def test_row_count_fails(self, base_fixtures: dict[str, Path]) -> None:
+        """A declared row count the table does not hold fails C2."""
+        name = "c2_row_count"
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C2",
+            ("records__ward", "row count mismatch"),
         )
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C2")
-        assert result.passed is False
-        assert any("row count mismatch" in m for m in result.messages)
 
-    def test_cardinality_strict_extra_catalog_column(self, tmp_path: Path) -> None:
-        """C2 fails when catalog has more columns than sidecar (no zip-truncation)."""
-        db_cols = [
-            {"name": "fork_path", "type": "VARCHAR"},
-            {"name": "sim_time", "type": "BIGINT"},
-        ]
-        sidecar_cols: list[dict[str, object]] = [
-            {"name": "fork_path", "type": "VARCHAR"}
-        ]
-        sidecar: dict[str, object] = {
-            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-            "tables": [
-                {
-                    "name": "history",
-                    "category": "fixed",
-                    "columns": sidecar_cols,
-                    "rows": 0,
-                }
-            ],
-        }
-        dest = _write_emit(
-            tmp_path / "c2_extra_catalog",
-            sidecar,
-            {"history": db_cols},
-        )
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C2")
-        assert result.passed is False
-
-    def test_cardinality_strict_extra_sidecar_column(self, tmp_path: Path) -> None:
-        """C2 fails when sidecar declares more columns than catalog (no zip-truncation)."""
-        db_cols = [{"name": "fork_path", "type": "VARCHAR"}]
-        sidecar_cols: list[dict[str, object]] = [
-            {"name": "fork_path", "type": "VARCHAR"},
-            {"name": "sim_time", "type": "BIGINT"},
-        ]
-        sidecar: dict[str, object] = {
-            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-            "tables": [
-                {
-                    "name": "history",
-                    "category": "fixed",
-                    "columns": sidecar_cols,
-                    "rows": 0,
-                }
-            ],
-        }
-        dest = _write_emit(
-            tmp_path / "c2_extra_sidecar",
-            sidecar,
-            {"history": db_cols},
-        )
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C2")
-        assert result.passed is False
-
-    def test_same_names_different_cardinality_fails_c2(self, tmp_path: Path) -> None:
-        """C2 fails with a count mismatch when column *sets* agree but counts differ.
-
-        The sidecar declares fork_path twice while the catalog holds it once:
-        cat_set == sc_set, so neither the surplus nor the missing branch fires,
-        and the duplicate is reported as a column count mismatch.
-        """
-        db_cols = [{"name": "fork_path", "type": "VARCHAR"}]
-        sidecar_cols: list[dict[str, object]] = [
-            {"name": "fork_path", "type": "VARCHAR"},
-            {"name": "fork_path", "type": "VARCHAR"},  # duplicate declaration
-        ]
-        sidecar: dict[str, object] = {
-            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-            "tables": [
-                {
-                    "name": "history",
-                    "category": "fixed",
-                    "columns": sidecar_cols,
-                    "rows": 0,
-                }
-            ],
-        }
-        dest = _write_emit(
-            tmp_path / "c2_dup_sidecar_col",
-            sidecar,
-            {"history": db_cols},
-        )
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C2")
-        assert result.passed is False
-        assert any("column count mismatch" in m for m in result.messages), (
-            f"Expected a column count mismatch message, got {result.messages}"
-        )
+    @pytest.mark.parametrize("name", sorted(_C2_LOCAL_VARIANTS))
+    def test_local_variant_fails_naming_site(self, name: str, tmp_path: Path) -> None:
+        """Type, surplus-column and cardinality disagreements each fail C2 alone."""
+        variant, parts = _C2_LOCAL_VARIANTS[name]
+        _assert_variant(_write_variant(tmp_path, variant), variant, "C2", parts)
 
 
 # ---------------------------------------------------------------------------
-# C3 tests
+# C3: required tables, registry names and reference targets
 # ---------------------------------------------------------------------------
+
+_C3_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c3_name_in_both_registries": ("'engine__queue'", "both types and engine_kinds"),
+    "c3_record_kind_not_a_kind": (
+        "'membership__patient__presence__claims'",
+        "record_kind 'nurse' is not a kind",
+    ),
+    "c3_engine_owned_mismatch": ("'records__engine__decision'", "engine_owned"),
+    "c3_kind_without_records_table": ("kind 'nurse'", "'records__nurse'"),
+    "c3_membership_not_collections": ("kind 'patient'", "presence__claims"),
+    "c3_references_not_a_kind": (
+        "'records__engine__queue'",
+        "'prop__ward'",
+        "references 'nurse' is not a kind",
+    ),
+    "c3_references_kinds_not_a_kind": (
+        "'membership__ward__capacity__holders'",
+        "'member__holder__kind'",
+        "references_kinds entry 'nurse'",
+    ),
+    "c3_references_kind_column_not_next": (
+        "'records__engine__queue'",
+        "'prop__head'",
+        "references_kind_column 'ref_kind__heads'",
+    ),
+    "c3_ids_of_kind_in_unknown_column": (
+        "'membership__engine__queue__waiters'",
+        "'elem__eligible'",
+        "ids_of_kind_in 'prop__serving'",
+    ),
+}
+
+_C3_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
+    "c3_firings_present": (
+        _local(
+            Defect(
+                name="c3_firings_present",
+                sidecar=partial(
+                    _append_table,
+                    entry={
+                        "name": "firings",
+                        "category": "fixed",
+                        "columns": [{"name": "fork_path", "type": "VARCHAR"}],
+                        "rows": 0,
+                    },
+                ),
+                database=partial(
+                    _execute,
+                    statements=('CREATE TABLE "firings" ("fork_path" VARCHAR)',),
+                ),
+                schema_valid=False,
+            ),
+            "a firings table exists (the schema refuses a table named firings, "
+            "so C1 fails with C3)",
+            "C1",
+            "C3",
+        ),
+        ("'firings' must not exist",),
+    ),
+    "c3_history_absent": (
+        _local(
+            _database_defect(
+                "c3_history_absent",
+                ('DROP TABLE "history"',),
+                partial(_drop_table, table="history"),
+            ),
+            "the sidecar declares no history table",
+            "C3",
+        ),
+        ("required table 'history'",),
+    ),
+}
 
 
 class TestC3:
-    """C3: Required tables present; table names well-formed per category."""
+    """C3: required tables, registry names and reference targets."""
 
     def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
-        """C3 passes on the spanning fixture (history only, no firings required)."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            result = run_check(emit, "C3")
+        """C3 passes on the spanning fixture."""
+        result = _check(base_fixtures["spanning"], "C3")
         assert result.passed is True
+        assert result.messages == ()
 
-    def test_records_none_record_kind_fails_c3(self, tmp_path: Path) -> None:
-        """A records table with absent record_kind fails C3 as name-composition mismatch."""
-        sidecar: dict[str, object] = {
-            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-            "tables": [
-                {
-                    "name": "history",
-                    "category": "fixed",
-                    "columns": list(_HISTORY_COLUMNS),
-                    "rows": 0,
-                },
-                {
-                    "name": "records__actor",
-                    "category": "records",
-                    # record_kind intentionally omitted
-                    "columns": list(_RECORDS_ACTOR_COLUMNS),
-                    "rows": 0,
-                },
-            ],
-        }
-        dest = _write_emit(
-            tmp_path / "c3_no_record_kind",
-            sidecar,
-            {
-                "history": list(_HISTORY_COLUMNS),
-                "records__actor": list(_RECORDS_ACTOR_COLUMNS),
-            },
-            schema_valid=False,
+    @pytest.mark.parametrize("name", sorted(_C3_MESSAGE_PARTS))
+    def test_variant_fails_naming_clause_site(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each C3 clause variant fails C3 with a message naming the clause's
+        table and column."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C3", _C3_MESSAGE_PARTS[name]
         )
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C3")
-        assert result.passed is False
-        assert isinstance(result, CheckResult)  # never raised, always a CheckResult
 
-    def test_membership_none_property_fails_c3(self, tmp_path: Path) -> None:
-        """A membership table with absent property fails C3 as name-composition mismatch."""
-        membership_cols: list[dict[str, object]] = [
-            {"name": "fork_path", "type": "VARCHAR"},
-            {"name": "record_id", "type": "VARCHAR"},
-            {"name": "joined_sim_time", "type": "BIGINT"},
-            {"name": "left_sim_time", "type": "BIGINT"},
-        ]
-        sidecar: dict[str, object] = {
-            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
-            "tables": [
-                {
-                    "name": "history",
-                    "category": "fixed",
-                    "columns": list(_HISTORY_COLUMNS),
-                    "rows": 0,
-                },
-                {
-                    "name": "membership__actor__appointments",
-                    "category": "membership",
-                    "record_kind": "actor",
-                    # property intentionally omitted
-                    "columns": membership_cols,
-                    "rows": 0,
-                },
-            ],
-        }
-        dest = _write_emit(
-            tmp_path / "c3_no_property",
-            sidecar,
-            {
-                "history": list(_HISTORY_COLUMNS),
-                "membership__actor__appointments": membership_cols,
-            },
-            schema_valid=False,
-        )
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C3")
-        assert result.passed is False
-        assert isinstance(result, CheckResult)  # never raised
+    @pytest.mark.parametrize("name", sorted(_C3_LOCAL_VARIANTS))
+    def test_local_variant_fails_naming_site(self, name: str, tmp_path: Path) -> None:
+        """A firings table, or no history table, fails C3."""
+        variant, parts = _C3_LOCAL_VARIANTS[name]
+        _assert_variant(_write_variant(tmp_path, variant), variant, "C3", parts)
 
 
 # ---------------------------------------------------------------------------
-# C4 tests
+# C4: fixed and membership column lists
 # ---------------------------------------------------------------------------
+
+_HISTORY_SURPLUS_COLUMN = _local(
+    _add_column_defect("c4_history_surplus_column", "history", "note", "VARCHAR"),
+    "history carries a seventh column",
+    "C4",
+)
 
 
 class TestC4:
-    """C4: history cols 1-6 match the pinned spec exactly (sanitised: no firings)."""
+    """C4: history columns 1-6 exactly; every membership table's prefix."""
 
     def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
-        """C4 passes on the spanning fixture (history 6 base cols only)."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            result = run_check(emit, "C4")
+        """C4 passes on the spanning fixture."""
+        result = _check(base_fixtures["spanning"], "C4")
         assert result.passed is True
+        assert result.messages == ()
 
-    def test_fails_on_c4_wrong_history_type(
+    def test_history_column_type_fails(self, base_fixtures: dict[str, Path]) -> None:
+        """A history column of the wrong type fails C4 naming it."""
+        name = "c4_history_column_type"
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C4",
+            ("table 'history'", "'sim_time'", "type mismatch"),
+        )
+
+    def test_membership_without_join_index_fails_naming_table(
         self, base_fixtures: dict[str, Path]
     ) -> None:
-        """C4 fails on c4_wrong_history_type (fork_path is BIGINT, not VARCHAR)."""
-        with open_emit(base_fixtures["c4_wrong_history_type"]) as emit:
-            result = run_check(emit, "C4")
-        assert result.passed is False
+        """A membership table lacking join_index at column 5 fails C4 naming
+        the table."""
+        name = "c4_membership_without_join_index"
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C4",
+            ("'membership__patient__presence__claims' col[4]", "'join_index'"),
+        )
+
+    def test_history_surplus_column_fails(self, tmp_path: Path) -> None:
+        """history carries columns 1..6 and no others."""
+        _assert_variant(
+            _write_variant(tmp_path, _HISTORY_SURPLUS_COLUMN),
+            _HISTORY_SURPLUS_COLUMN,
+            "C4",
+            ("col[6] 'note'", "no others"),
+        )
 
 
 # ---------------------------------------------------------------------------
-# C5 tests
+# C5: records prefix and reference identity columns
 # ---------------------------------------------------------------------------
+
+_C5_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c5_missing_origin": ("'records__ward' col[8]", "spec='origin'"),
+    "c5_origin_misplaced": ("'records__ward' col[8]", "spec='origin'"),
+    "c5_missing_record_index": (
+        "'records__engine__decision' col[6]",
+        "spec='record_index'",
+    ),
+    "c5_any_kind_identity_out_of_order": (
+        "'records__engine__queue' col[13]",
+        "'ref_index__head'",
+    ),
+    "c5_ref_index_without_reference": ("'records__ward' col[16] 'ref_index__name'",),
+    "c5_ref_index_wrong_type": (
+        "'records__patient' col[15] 'ref_index__ward'",
+        "type mismatch",
+    ),
+    "c5_created_by_column": ("'records__ward' col[16] 'created_by_firing'",),
+}
 
 
 class TestC5:
-    """C5: records__K shape: head + optional presentation_id + tail prefix, then a
-    contiguous prop__ block (no provenance suffix in the sanitised shape)."""
+    """C5: the records prefix, then prop__ columns with their identity siblings."""
 
     def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
-        """C5 passes on the spanning fixture (6-col prefix, prop__ block, no provenance)."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            result = run_check(emit, "C5")
+        """C5 passes on the spanning fixture (presentation_id, origin columns,
+        fixed and any-kind references)."""
+        result = _check(base_fixtures["spanning"], "C5")
         assert result.passed is True
+        assert result.messages == ()
 
-    def test_passes_on_c5_prop_missing_despite_catalog_mismatch(
+    @pytest.mark.parametrize("name", sorted(_C5_MESSAGE_PARTS))
+    def test_variant_fails_naming_column_and_position(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each C5 variant fails C5 alone, its message naming table, position
+        and column."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C5", _C5_MESSAGE_PARTS[name]
+        )
+
+    def test_passes_on_phantom_column_despite_catalog_mismatch(
         self, base_fixtures: dict[str, Path]
     ) -> None:
-        """C5's removed catalog re-check: c5_prop_missing's sidecar is itself a
-        well-formed records shape, so C5 passes even though the DuckDB catalog is
-        missing prop__name -- C2 is the sole carrier of that mismatch."""
-        with open_emit(base_fixtures["c5_prop_missing"]) as emit:
-            result = run_check(emit, "C5")
-        assert result.passed is True
-
-    def test_passes_on_schema_mismatch_despite_catalog_mismatch(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """C5's removed catalog re-check: schema_mismatch's sidecar is itself a
-        well-formed records shape (a phantom trailing prop__ column), so C5 passes
-        even though the DuckDB catalog lacks it -- C2 is the sole carrier."""
-        with open_emit(base_fixtures["schema_mismatch"]) as emit:
-            result = run_check(emit, "C5")
+        """C5 reads the sidecar alone: a well-formed phantom prop__ column the
+        catalog lacks is C2's, not C5's."""
+        result = _check(base_fixtures["c2_phantom_column"], "C5")
         assert result.passed is True
 
 
@@ -571,9 +568,20 @@ _TAIL = [
     _col("deactivated_at", "BIGINT"),
     _col("last_mutation_sim_time", "BIGINT"),
 ]
-# record_index sits immediately after the (possibly presentation_id-shifted)
-# lifecycle tail, before the property block.
-_RECORD_INDEX = _col("record_index", "BIGINT")
+# record_index, origin, origin_number sit immediately after the (possibly
+# presentation_id-shifted) lifecycle prefix, before the property block.
+_IDENTITY = [
+    _col("record_index", "BIGINT"),
+    _col("origin"),
+    _col("origin_number", "BIGINT"),
+]
+
+
+def _c5_messages(cols: list[ColumnSpec]) -> list[str]:
+    """Run _check_c5_table on one column list; return its failure messages."""
+    messages: list[str] = []
+    _check_c5_table("records__actor", cols, messages)
+    return messages
 
 
 class TestC5PresentationId:
@@ -585,15 +593,10 @@ class TestC5PresentationId:
     check operates purely on the ordered sidecar ColumnSpec list.
     """
 
-    def _check(self, cols: list[ColumnSpec]) -> list[str]:
-        messages: list[str] = []
-        _check_c5_table("records__actor", cols, messages)
-        return messages
-
     def test_mechanism_emit_no_presentation_id_passes(self) -> None:
         """A mechanism emit (no presentation_id) still passes — regression guard."""
-        cols = _HEAD + _TAIL + [_RECORD_INDEX, _col("prop__name")]
-        assert self._check(cols) == []
+        cols = _HEAD + _TAIL + _IDENTITY + [_col("prop__name")]
+        assert _c5_messages(cols) == []
 
     def test_bigint_presentation_id_at_index_2_passes(self) -> None:
         """A sequential-strategy emit mints a BIGINT presentation_id at index 2."""
@@ -601,9 +604,10 @@ class TestC5PresentationId:
             _HEAD
             + [_col("presentation_id", "BIGINT")]
             + _TAIL
-            + [_RECORD_INDEX, _col("prop__name")]
+            + _IDENTITY
+            + [_col("prop__name")]
         )
-        assert self._check(cols) == []
+        assert _c5_messages(cols) == []
 
     def test_varchar_presentation_id_at_index_2_passes(self) -> None:
         """A prefixed/uuid-strategy emit mints a VARCHAR presentation_id at index 2."""
@@ -611,14 +615,15 @@ class TestC5PresentationId:
             _HEAD
             + [_col("presentation_id", "VARCHAR")]
             + _TAIL
-            + [_RECORD_INDEX, _col("prop__name")]
+            + _IDENTITY
+            + [_col("prop__name")]
         )
-        assert self._check(cols) == []
+        assert _c5_messages(cols) == []
 
     def test_presentation_id_only_no_props_passes(self) -> None:
         """presentation_id with no scalar properties is a valid minimal projected table."""
-        cols = _HEAD + [_col("presentation_id", "BIGINT")] + _TAIL + [_RECORD_INDEX]
-        assert self._check(cols) == []
+        cols = _HEAD + [_col("presentation_id", "BIGINT")] + _TAIL + _IDENTITY
+        assert _c5_messages(cols) == []
 
     def test_misplaced_presentation_id_after_active_fails(self) -> None:
         """presentation_id past index 2 is not consumed and displaces the tail."""
@@ -630,43 +635,44 @@ class TestC5PresentationId:
             _col("presentation_id", "BIGINT"),
             _col("deactivated_at", "BIGINT"),
             _col("last_mutation_sim_time", "BIGINT"),
-            _RECORD_INDEX,
+            *_IDENTITY,
             _col("prop__name"),
         ]
-        messages = self._check(cols)
+        messages = _c5_messages(cols)
         assert any("presentation_id" in m for m in messages)
 
-    def test_presentation_id_in_record_index_slot_fails(self) -> None:
-        """presentation_id after the lifecycle prefix occupies the record_index
-        slot; not consumed there, it then fails the property block's role check."""
-        cols = _HEAD + _TAIL + [_col("presentation_id", "BIGINT"), _col("prop__name")]
-        messages = self._check(cols)
+    def test_presentation_id_in_property_block_fails(self) -> None:
+        """presentation_id after the identity columns lands in the property
+        block and fails its block-shape clause."""
+        cols = (
+            _HEAD
+            + _TAIL
+            + _IDENTITY
+            + [_col("presentation_id", "BIGINT"), _col("prop__name")]
+        )
+        messages = _c5_messages(cols)
         assert any("presentation_id" in m and "prop__" in m for m in messages)
 
     def test_presentation_id_table_too_short_fails(self) -> None:
-        """presentation_id present but the tail is truncated → length failure."""
+        """presentation_id present but the lifecycle prefix truncated: the
+        first absent pinned column is reported missing at its position."""
         cols = _HEAD + [_col("presentation_id", "BIGINT")]
-        messages = self._check(cols)
-        assert any("expected at least 7 columns" in m for m in messages)
+        messages = _c5_messages(cols)
+        assert any("col[3]: missing (spec='created_sim_time'" in m for m in messages)
 
 
 class TestC5DuplicatedRoleColumnInPropertyBlock:
     """A duplicated lifecycle/identity column inside the property block fails
-    the amended block-shape clause (the column classifies as a role other than
+    the block-shape clause (the column classifies as a role other than
     'payload'), not the no-role clause."""
-
-    def _check(self, cols: list[ColumnSpec]) -> list[str]:
-        messages: list[str] = []
-        _check_c5_table("records__actor", cols, messages)
-        return messages
 
     def test_duplicated_lifecycle_column_fails_block_shape_not_no_role(
         self,
     ) -> None:
         """A second `active` column inside the property block fails, naming
         its classified role rather than 'no records-column taxonomy role'."""
-        cols = _HEAD + _TAIL + [_RECORD_INDEX, _col("active", "BOOLEAN")]
-        messages = self._check(cols)
+        cols = _HEAD + _TAIL + _IDENTITY + [_col("active", "BOOLEAN")]
+        messages = _c5_messages(cols)
         assert any("active" in m and "classifies as 'lifecycle'" in m for m in messages)
         assert not any("matches no records-column taxonomy role" in m for m in messages)
 
@@ -675,67 +681,125 @@ class TestC5DuplicatedRoleColumnInPropertyBlock:
     ) -> None:
         """A second `record_id` column inside the property block fails, naming
         its classified role rather than 'no records-column taxonomy role'."""
-        cols = _HEAD + _TAIL + [_RECORD_INDEX, _col("record_id")]
-        messages = self._check(cols)
+        cols = _HEAD + _TAIL + _IDENTITY + [_col("record_id")]
+        messages = _c5_messages(cols)
         assert any(
             "record_id" in m and "classifies as 'identity'" in m for m in messages
         )
         assert not any("matches no records-column taxonomy role" in m for m in messages)
 
 
-class TestC5NewNegativeFixtures:
-    """The five C5 shape negatives (§ Contracts -- amended
-    _check_c5_table). Each fixture isolates one clause of the positional check
-    to records__actor alone; the DuckDB catalog carries the identical broken
-    shape (write_emit's own records-shape assertion is opted out for these
-    fixtures), so C2 stays silent and C5 fails alone."""
+# ---------------------------------------------------------------------------
+# C12: registry consistency
+# ---------------------------------------------------------------------------
 
-    _EXPECTED_MESSAGE_SUBSTRING: dict[str, str] = {
-        "c5_missing_record_index": "record_index",
-        "c5_misplaced_record_index": "record_index",
-        "c5_prop_without_ref_index": "ref_index__doctor_id",
-        "c5_ref_index_without_reference": "ref_index__actor_type",
-        "c5_ref_index_wrong_type": "ref_index__doctor_id",
-    }
+_C12_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c12_role_out_of_enum": ("type 'ward'", "role 'bridge' is outside"),
+    "c12_lifecycle_column_missing": (
+        "type 'patient' table 'records__patient'",
+        "lacks column 'prop__entered__care'",
+        "lifecycle_entered",
+    ),
+    "c12_lifecycle_subject_mismatch": (
+        "lifecycle 'care'",
+        "subject 'ward' is not a type whose lifecycles name it",
+    ),
+    "c12_origin_positions_not_dense": (
+        "type 'patient'",
+        "origin positions [0, 1, 3, 5] are not 0..3",
+    ),
+    "c12_origin_parent_not_a_type": (
+        "type 'patient'",
+        "parent 'nurse' is not a type",
+    ),
+    "c12_link_references_wrong_kind": (
+        "type 'patient'",
+        "link column 'prop__mother' references 'patient'",
+        "parent 'ward'",
+    ),
+    "c12_link_not_engine_written": (
+        "type 'patient' table 'records__patient' column 'prop__mother'",
+        "expected 'parent_link'",
+    ),
+    "c12_capacity_block_missing": (
+        "type 'ward' table 'records__ward'",
+        "lacks column 'prop__capacity__retiring'",
+        "capacity",
+    ),
+    "c12_booking_block_missing": (
+        "type 'ward' table 'records__ward'",
+        "lacks column 'prop__booking__slot_interval'",
+        "booking_supply",
+    ),
+    "c12_collections_out_of_order": ("type 'patient'", "collections", "in order"),
+    "c12_collection_missing_engine_written": (
+        "type 'patient'",
+        "'membership__patient__roles__bound' engine_written is None",
+        "expected 'roles'",
+    ),
+    "c12_stray_engine_written": (
+        "type 'ward' table 'records__ward' column 'prop__name'",
+        "no engine-written column",
+    ),
+    "c12_author_property_with_double_underscore": (
+        "type 'ward' table 'records__ward' column 'prop__bed__count'",
+        "contains '__'",
+    ),
+    "c12_initial_state_not_a_state": (
+        "lifecycle 'care'",
+        "initial_state 'triage' is not one of its states",
+    ),
+    "c12_duplicate_state_names": (
+        "lifecycle 'care'",
+        "state names ['discharged'] are not distinct",
+    ),
+    "c12_deactivates_record_on_non_terminal": (
+        "lifecycle 'care'",
+        "state 'waiting'",
+        "present exactly on terminal states",
+    ),
+    "c12_state_domain_out_of_order": (
+        "lifecycle 'care'",
+        "enum_domains['patient']['state__care']",
+        "in order",
+    ),
+    "c12_engine_kind_engine_written": (
+        "engine kind 'engine__queue'",
+        "column 'prop__serves' carries engine_written",
+    ),
+}
 
-    # C8 always fails on these fixtures independent of the C5 defect: they are
-    # zero-row structural-only fixtures (§ _write_c5_negative), and C8 requires
-    # the branch's fork_path to appear in at least one data row. Every other
-    # pre-existing zero-row structural fixture in this suite (c4_wrong_history_type,
-    # c5_prop_missing, schema_mismatch) shares that same C8 side effect, so it is
-    # excluded here rather than treated as evidence the shape defect leaked
-    # beyond C5.
-    _EXPECTED_UNRELATED_FAILURES = frozenset({"C8"})
 
-    @pytest.mark.parametrize("name", sorted(_EXPECTED_MESSAGE_SUBSTRING))
-    def test_fails_c5_and_only_c5(
+class TestC12:
+    """C12: the vendored registry-consistency procedure, from the sidecar alone."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C12 passes on the spanning fixture with no message and no skip."""
+        result = _check(base_fixtures["spanning"], "C12")
+        assert result.passed is True
+        assert result.messages == ()
+        assert result.skips == ()
+
+    def test_every_c12_variant_is_covered(self) -> None:
+        """Every C12 variant of SPANNING_VARIANTS has a message expectation."""
+        names = {
+            v.defect.name for v in SPANNING_VARIANTS if v.defect.name.startswith("c12_")
+        }
+        assert names == set(_C12_MESSAGE_PARTS)
+
+    @pytest.mark.parametrize("name", sorted(_C12_MESSAGE_PARTS))
+    def test_variant_fails_naming_site_and_clause(
         self, name: str, base_fixtures: dict[str, Path]
     ) -> None:
-        """Each new C5 negative fails C5 alone; every other check passes."""
-        with open_emit(base_fixtures[name]) as emit:
-            report = validate(emit)
-        results = {r.check: r for r in report.results}
-        assert results["C5"].passed is False
-        for check_id, result in results.items():
-            if check_id == "C5" or check_id in self._EXPECTED_UNRELATED_FAILURES:
-                continue
-            assert result.passed is True, (
-                f"{name}: {check_id} unexpectedly failed: {result.messages}"
-            )
-
-    @pytest.mark.parametrize("name", sorted(_EXPECTED_MESSAGE_SUBSTRING))
-    def test_c5_message_names_the_defective_column(
-        self, name: str, base_fixtures: dict[str, Path]
-    ) -> None:
-        """C5's failure message names the column the defect is about."""
-        expected = self._EXPECTED_MESSAGE_SUBSTRING[name]
-        with open_emit(base_fixtures[name]) as emit:
-            result = run_check(emit, "C5")
-        assert any(expected in m for m in result.messages), result.messages
+        """Each C12 variant fails C12 with a message naming the type, lifecycle
+        or engine kind and the clause it breaks."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C12", _C12_MESSAGE_PARTS[name]
+        )
 
 
 # ---------------------------------------------------------------------------
-# C13 structural clauses (direct, via _check_c13_structural)
+# C13 structural clauses
 # ---------------------------------------------------------------------------
 
 
@@ -847,259 +911,207 @@ class TestC13Structural:
         assert any("'slice_only' requires" in m for m in messages)
 
 
+_C13_ATTRIBUTE_SITES: dict[str, str] = {
+    "c13_attribute_on_origin": "records__ward.origin:",
+    "c13_attribute_on_origin_number": "records__ward.origin_number:",
+    "c13_attribute_on_ref_kind": "records__engine__queue.ref_kind__head:",
+    "c13_attribute_on_ref_index": "records__patient.ref_index__ward:",
+    "c13_attribute_on_join_index": "membership__ward__capacity__holders.join_index:",
+}
+
+
+class TestC13AttributeAbsence:
+    """C13: origin, origin_number, ref_kind__, ref_index__ and membership
+    join_index carry neither temporal attribute."""
+
+    @pytest.mark.parametrize("name", sorted(_C13_ATTRIBUTE_SITES))
+    def test_variant_fails_naming_column(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each attribute variant fails C13 naming table and column."""
+        _assert_variant(
+            base_fixtures[name],
+            _by_name(name),
+            "C13",
+            (_C13_ATTRIBUTE_SITES[name], "must carry neither"),
+        )
+
+
 # ---------------------------------------------------------------------------
-# C8 tests
+# C8: branch enumeration
 # ---------------------------------------------------------------------------
+
+_TWO_BRANCHES = _local(
+    _sidecar_defect(
+        "c8_two_branches",
+        partial(
+            _set_path,
+            path=("branches",),
+            value=[
+                {
+                    "fork_path": "trunk",
+                    "parent": None,
+                    "slice_at": 100,
+                    "replication": "",
+                },
+                {
+                    "fork_path": "trunk/a",
+                    "parent": "trunk",
+                    "slice_at": 100,
+                    "replication": "",
+                },
+            ],
+        ),
+        schema_valid=False,
+    ),
+    "branches carries two entries (the schema pins one, so C1 fails with C8)",
+    "C1",
+    "C8",
+)
 
 
 class TestC8:
-    """C8: Exactly one branch; distinct fork_path across all tables equals that branch."""
+    """C8: exactly one branch; the data's fork_paths equal that branch's."""
 
     def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
         """C8 passes on the spanning fixture (single trunk branch)."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            result = run_check(emit, "C8")
+        result = _check(base_fixtures["spanning"], "C8")
         assert result.passed is True
 
-    def test_multi_branch_fails_c8(self, tmp_path: Path) -> None:
-        """An emit whose branches has != 1 entry fails C8."""
-        sidecar: dict[str, object] = {
-            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [
-                {"fork_path": "trunk", "parent": None, "slice_at": 0},
-                {"fork_path": "branch-a", "parent": "trunk", "slice_at": 10},
-            ],
-            "tables": [
-                {
-                    "name": "history",
-                    "category": "fixed",
-                    "columns": list(_HISTORY_COLUMNS),
-                    "rows": 0,
-                }
-            ],
-        }
-        # The vendored schema pins branches to exactly one entry, so the
-        # multi-branch defect is schema-level as well as C8-level.
-        dest = _write_emit(
-            tmp_path / "c8_multi_branch",
-            sidecar,
-            {"history": list(_HISTORY_COLUMNS)},
-            schema_valid=False,
+    def test_foreign_fork_path_fails(self, base_fixtures: dict[str, Path]) -> None:
+        """A row on a fork_path other than the sole branch's fails C8 naming it."""
+        name = "c8_foreign_fork_path"
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C8", ("'elsewhere'", "not in sidecar")
         )
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C8")
-        assert result.passed is False
-        assert any("exactly 1" in m for m in result.messages)
 
-
-# ---------------------------------------------------------------------------
-# validate tests
-# ---------------------------------------------------------------------------
-
-
-class TestValidate:
-    """validate never raises; returns ConformanceReport with one result per check."""
-
-    def test_never_raises_on_c4_wrong_history_type(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """validate does not raise on the c4_wrong_history_type fixture."""
-        with open_emit(base_fixtures["c4_wrong_history_type"]) as emit:
-            report = validate(emit)
-        assert isinstance(report, ConformanceReport)
-
-    def test_never_raises_on_schema_mismatch(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """validate does not raise on the schema_mismatch fixture (catalog disagreement)."""
-        with open_emit(base_fixtures["schema_mismatch"]) as emit:
-            report = validate(emit)
-        assert isinstance(report, ConformanceReport)
-
-    def test_never_raises_on_c5_prop_missing(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """validate does not raise on the c5_prop_missing fixture."""
-        with open_emit(base_fixtures["c5_prop_missing"]) as emit:
-            report = validate(emit)
-        assert isinstance(report, ConformanceReport)
-
-    def test_results_in_c1_to_c16_order(self, base_fixtures: dict[str, Path]) -> None:
-        """validate returns results in C1..C16 order."""
-        with open_emit(base_fixtures["spanning"]) as emit:
-            report = validate(emit)
-        check_ids = [r.check for r in report.results]
-        assert check_ids == [
-            "C1",
-            "C2",
-            "C3",
-            "C4",
-            "C5",
-            "C6",
-            "C7",
-            "C8",
-            "C9",
-            "C10",
-            "C11",
-            "C12",
-            "C13",
-            "C14",
-            "C15",
-            "C16",
-        ]
-
-    def test_c4_wrong_history_type_fails_c4_not_c2(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """c4_wrong_history_type sidecar matches DuckDB (C2 passes) but C4 fails."""
-        with open_emit(base_fixtures["c4_wrong_history_type"]) as emit:
-            report = validate(emit)
-        c2 = next(r for r in report.results if r.check == "C2")
-        c4 = next(r for r in report.results if r.check == "C4")
-        assert c2.passed is True
-        assert c4.passed is False
-
-    def test_schema_mismatch_fails_c2_only(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """schema_mismatch fixture fails C2 alone; C5's removed catalog
-        re-check no longer sees the sidecar/catalog mismatch."""
-        with open_emit(base_fixtures["schema_mismatch"]) as emit:
-            report = validate(emit)
-        c2 = next(r for r in report.results if r.check == "C2")
-        c5 = next(r for r in report.results if r.check == "C5")
-        assert c2.passed is False
-        assert c5.passed is True
-
-    def test_c5_prop_missing_fails_c2_only(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """c5_prop_missing fixture fails C2 alone; C5's removed catalog
-        re-check no longer sees the sidecar/catalog mismatch."""
-        with open_emit(base_fixtures["c5_prop_missing"]) as emit:
-            report = validate(emit)
-        c2 = next(r for r in report.results if r.check == "C2")
-        c5 = next(r for r in report.results if r.check == "C5")
-        assert c2.passed is False
-        assert c5.passed is True
+    def test_two_branches_fails(self, tmp_path: Path) -> None:
+        """An emit whose branches has two entries fails C8."""
+        _assert_variant(
+            _write_variant(tmp_path, _TWO_BRANCHES), _TWO_BRANCHES, "C8", ("exactly 1",)
+        )
 
 
 # ---------------------------------------------------------------------------
 # C15: surface consistency
 # ---------------------------------------------------------------------------
 
+_C15_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c15_machinery_true": ("'engine__queue' is machinery",),
+    "c15_hidden_column": ("'records__ward.prop__name' carries 'hidden'",),
+    "c15_surface_not_published": ("got 'authoring'",),
+    "c15_projection_block": ("'projection' block",),
+    "c15_rule_docs_block": ("'rule_docs' block",),
+}
 
-class TestC15Surface:
-    """C15: the sidecar's surface discriminator, projection and rule_docs absence."""
+_SURFACE_ABSENT = _local(
+    _sidecar_defect(
+        "c15_surface_absent",
+        partial(_drop_member, member="surface"),
+        schema_valid=False,
+    ),
+    "the sidecar carries no surface (the schema requires it, so C1 fails with C15)",
+    "C1",
+    "C15",
+)
 
-    def test_published_surface_passes(self, tmp_path: Path) -> None:
-        """A sidecar stamped surface 'published' with no projection block passes."""
-        dest = _write_emit(tmp_path / "ok", _minimal_sidecar())
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C15")
+
+class TestC15:
+    """C15: published surface; no projection or rule_docs; no machinery; no hidden."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C15 passes on the spanning fixture with no skip."""
+        result = _check(base_fixtures["spanning"], "C15")
         assert result.passed is True
         assert result.skips == ()
 
-    def test_wrong_surface_fails(self, tmp_path: Path) -> None:
-        """A surface other than 'published' is a C15 failure naming the value."""
-        sidecar = _minimal_sidecar()
-        sidecar["surface"] = "projection"
-        dest = _write_emit(tmp_path / "wrong", sidecar, schema_valid=False)
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C15")
-        assert result.passed is False
-        assert any("projection" in m for m in result.messages)
+    @pytest.mark.parametrize("name", sorted(_C15_MESSAGE_PARTS))
+    def test_variant_fails_naming_clause(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Each C15 variant fails C15 (and C1, whose schema refuses it too)."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C15", _C15_MESSAGE_PARTS[name]
+        )
 
     def test_absent_surface_fails(self, tmp_path: Path) -> None:
-        """An absent surface field is a C15 failure, flagged as absent."""
-        dest_dir = tmp_path / "absent"
-        dest_dir.mkdir()
-        sidecar = _minimal_sidecar()
-        _write_sidecar(
-            dest_dir,
-            tables=sidecar["tables"],  # type: ignore[arg-type]
-            branches=sidecar.get("branches"),  # type: ignore[arg-type]
-            surface=None,
-            schema_valid=False,
+        """An absent surface fails C15, flagged as absent."""
+        _assert_variant(
+            _write_variant(tmp_path, _SURFACE_ABSENT),
+            _SURFACE_ABSENT,
+            "C15",
+            ("(field absent)",),
         )
-        duckdb.connect(str(dest_dir / "run.duckdb")).close()
-        with open_emit(dest_dir) as emit:
-            result = run_check(emit, "C15")
-        assert result.passed is False
-        assert any("absent" in m for m in result.messages)
-
-    def test_projection_block_fails(self, tmp_path: Path) -> None:
-        """A published-surfaced sidecar carrying a projection block fails C15."""
-        sidecar = _minimal_sidecar()
-        sidecar["projection"] = {"kind": "branch"}
-        dest = _write_emit(tmp_path / "proj", sidecar)
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C15")
-        assert result.passed is False
-        assert any("projection" in m for m in result.messages)
-
-    def test_rule_docs_block_fails(self, tmp_path: Path) -> None:
-        """A published-surfaced sidecar carrying a rule_docs block fails C15."""
-        sidecar = _minimal_sidecar()
-        sidecar["rule_docs"] = {"rules": []}
-        dest = _write_emit(tmp_path / "rule_docs", sidecar)
-        with open_emit(dest) as emit:
-            result = run_check(emit, "C15")
-        assert result.passed is False
-        assert any("rule_docs" in m for m in result.messages)
 
 
 # ---------------------------------------------------------------------------
-# run_check tests
+# validate
+# ---------------------------------------------------------------------------
+
+
+class TestValidate:
+    """validate never raises a conformance failure; one result per check, in order."""
+
+    def test_spanning_report_ids_in_order(self, base_fixtures: dict[str, Path]) -> None:
+        """validate returns one result per check, in check-id order."""
+        with open_emit(base_fixtures["spanning"]) as emit:
+            report = validate(emit)
+        assert tuple(r.check for r in report.results) == _VALIDATE_IDS
+
+    def test_returns_nineteen_results_c1_to_c20_without_c14(
+        self, base_fixtures: dict[str, Path]
+    ) -> None:
+        """validate returns nineteen results: C1 to C13, then C15 to C20."""
+        with open_emit(base_fixtures["spanning"]) as emit:
+            ids = [r.check for r in validate(emit).results]
+        assert len(ids) == 19
+        assert ids == [f"C{n}" for n in range(1, 21) if n != 14]
+
+    def test_spanning_is_ok(self, base_fixtures: dict[str, Path]) -> None:
+        """The spanning fixture's report is ok."""
+        with open_emit(base_fixtures["spanning"]) as emit:
+            assert validate(emit).ok is True
+
+    @pytest.mark.parametrize("name", [v.defect.name for v in SPANNING_VARIANTS])
+    def test_variant_reports_without_raising(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """Every variant yields a full, not-ok report rather than raising."""
+        with open_emit(base_fixtures[name]) as emit:
+            report = validate(emit)
+        assert tuple(r.check for r in report.results) == _VALIDATE_IDS
+        assert report.ok is False
+
+
+# ---------------------------------------------------------------------------
+# run_check
 # ---------------------------------------------------------------------------
 
 
 class TestRunCheck:
-    """run_check returns the same result as validate for a recognized id."""
+    """run_check runs one defined check, self-contained."""
 
-    def test_unknown_id_raises_value_error(
-        self, base_fixtures: dict[str, Path]
+    @pytest.mark.parametrize("check_id", ["C99", "C14"])
+    def test_undefined_id_raises_value_error(
+        self, check_id: str, base_fixtures: dict[str, Path]
     ) -> None:
-        """run_check raises ValueError for an unrecognized check id."""
+        """An id that names no defined check ("C14" included) is a ValueError."""
         with open_emit(base_fixtures["spanning"]) as emit:
-            with pytest.raises(ValueError, match="C99"):
-                run_check(emit, "C99")
+            with pytest.raises(ValueError, match=check_id):
+                run_check(emit, check_id)
 
-    def test_recognized_id_matches_validate(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """run_check for a recognized id returns the same result as validate."""
-        with open_emit(base_fixtures["spanning"]) as emit:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "spanning",
+            "c2_phantom_column",
+            "c4_history_column_type",
+            "c12_lifecycle_column_missing",
+        ],
+    )
+    def test_matches_validate(self, name: str, base_fixtures: dict[str, Path]) -> None:
+        """Each check run alone returns exactly the result validate reports."""
+        with open_emit(base_fixtures[name]) as emit:
             report = validate(emit)
-            for result in report.results:
-                single = run_check(emit, result.check)
-                assert single.check == result.check
-                assert single.passed == result.passed
-
-    def test_run_check_c4_on_c4_fixture(self, base_fixtures: dict[str, Path]) -> None:
-        """run_check C4 on c4_wrong_history_type fixture fails."""
-        with open_emit(base_fixtures["c4_wrong_history_type"]) as emit:
-            result = run_check(emit, "C4")
-        assert result.passed is False
-
-    def test_run_check_c5_passes_c2_fails_on_c5_prop_missing(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """run_check C2 fails, C5 passes on c5_prop_missing (C5's removed
-        catalog re-check)."""
-        with open_emit(base_fixtures["c5_prop_missing"]) as emit:
-            c5 = run_check(emit, "C5")
-            c2 = run_check(emit, "C2")
-        assert c5.passed is True
-        assert c2.passed is False
-
-    def test_run_check_c2_fails_c5_passes_on_schema_mismatch(
-        self, base_fixtures: dict[str, Path]
-    ) -> None:
-        """run_check C2 fails, C5 passes on schema_mismatch (C5's removed
-        catalog re-check)."""
-        with open_emit(base_fixtures["schema_mismatch"]) as emit:
-            c2 = run_check(emit, "C2")
-            c5 = run_check(emit, "C5")
-        assert c2.passed is False
-        assert c5.passed is True
+            singles = tuple(run_check(emit, r.check) for r in report.results)
+        assert singles == report.results

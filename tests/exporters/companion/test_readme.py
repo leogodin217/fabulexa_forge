@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -22,17 +23,21 @@ from exporters.companion._fixtures import (
     write_documented_emit,
     write_minimal_emit,
 )
+from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.anchor import EffectiveAnchor
+from fabulexa_forge.exporters.companion import dictionary as dictionary_module
 from fabulexa_forge.exporters.companion import readme as readme_module
 from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
 from fabulexa_forge.exporters.companion.readme import render_readme
 from fabulexa_forge.exporters.query_spec import (
     ColumnProvenance,
     ExportReport,
+    KindValueEntry,
     TableKeys,
     TableReport,
 )
 from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.sidecar import Sidecar
 
 # ---------------------------------------------------------------------------
 # Fakes -- mirrors tests/reader/test_schema_loader.py's convention
@@ -395,6 +400,31 @@ def test_kind_name_as_value_column_glosses_present_and_absent(
     assert "- `Team`:" not in kind_block
 
 
+def test_kind_value_gloss_author_description_wins(tmp_path: Path) -> None:
+    """A label whose entry carries an author description glosses with it, in
+    place of its source kind's table description; a label without one keeps
+    the emit's gloss rule (here: bare)."""
+    report = replace(
+        event_log_table_report(),
+        kind_values={
+            "item_type": (
+                KindValueEntry(
+                    label="Actor", source_kind="actor", author_description="A staffer."
+                ),
+                KindValueEntry(
+                    label="Team", source_kind="team", author_description=None
+                ),
+            )
+        },
+    )
+    text = _render_report(tmp_path, report)
+
+    block = text[text.index("- `item_type`:") :]
+    assert "- `Actor`: A staffer." in block
+    assert ACTOR_TABLE_DESCRIPTION not in block
+    assert "- `Team`:" not in block
+
+
 def _render_report(tmp_path: Path, report: TableReport) -> str:
     """Render one arbitrary table report against the documented fixture emit."""
     emit_dir = tmp_path / "emit"
@@ -456,6 +486,82 @@ def test_structural_identity_strings_rewritten_for_export(tmp_path: Path) -> Non
     assert "records__" not in section
     assert "segment" not in section
     assert "sidecar" not in section
+
+
+def _engine_queue_waiters_junction_report() -> TableReport:
+    """A dimensional junction over `membership__engine__queue__waiters`: the
+    owning queue's id carried from the membership table's `record_id` -- an
+    engine-kind owner whose table name splits on `__` more than once."""
+    return TableReport(
+        name="queue_waiter_bridge",
+        columns=(("queue_id", "VARCHAR"),),
+        row_count=1,
+        keys=None,
+        provenance={
+            "queue_id": ColumnProvenance(
+                "membership__engine__queue__waiters", "record_id"
+            ),
+        },
+        kind_values={},
+        author_descriptions={},
+        author_table_description=None,
+        event_log=False,
+        supplement=None,
+        calendar=None,
+        references={},
+        window_bounds={},
+    )
+
+
+def test_membership_record_id_rewrite_applies_to_engine_owned_junction_column(
+    tmp_path: Path,
+) -> None:
+    """A junction column carried from an engine-kind owner's membership
+    `record_id` takes the membership-family rewrite: the family is read from
+    the sidecar entry's category, so the `engine__queue` owner's multi-`__`
+    table name answers exactly as a user-kind owner's does."""
+    text = _render_report(tmp_path, _engine_queue_waiters_junction_report())
+    section = text[text.index("### queue_waiter_bridge") :]
+
+    assert _column_line(section, "queue_id") == (
+        "- `queue_id` (VARCHAR): Id of the record that owns the collection."
+    )
+    assert "record_kind" not in section
+
+
+def test_fixed_table_other_than_history_answers_no_structural_family() -> None:
+    """A fixed-category sidecar entry not named `history` answers under no
+    pinned-block family: only `history` claims the fixed family, so no
+    structural rewrite can apply to a column carried from any other fixed
+    table."""
+    fixed_columns = [{"name": "fork_path", "type": "VARCHAR"}]
+    sidecar = Sidecar.from_raw(
+        {
+            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
+            "tables": [
+                {
+                    "name": "history",
+                    "category": "fixed",
+                    "columns": fixed_columns,
+                    "rows": 0,
+                },
+                {
+                    "name": "audit",
+                    "category": "fixed",
+                    "columns": fixed_columns,
+                    "rows": 0,
+                },
+            ],
+            "types": {},
+            "lifecycles": {},
+            "engine_kinds": {},
+        }
+    )
+    doc = sidecar.documentation()
+
+    assert dictionary_module._structural_family(doc, "history") == "history"
+    assert dictionary_module._structural_family(doc, "audit") is None
 
 
 def test_structural_string_without_rewrite_stays_contract_verbatim(

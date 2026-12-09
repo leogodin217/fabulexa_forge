@@ -1,9 +1,11 @@
 """Tests for the fabulexa-forge CLI (Phase 6).
 
 Covers:
-- validate on a conforming emit: exit 0, per-check PASS summary
-- validate on a non-conforming emit (C4 wrong history type): non-zero exit, failing check printed
-- validate on wrong_version emit: non-zero exit, UnsupportedBaseFormatVersionError
+- validate on the spanning fixture: exit 0, every check validate returns printed PASS
+- validate on a spanning variant (c4_history_column_type): non-zero exit, C4 FAIL
+  printed with its message
+- validate on an emit stamped UNSUPPORTED_VERSION_SENTINEL: non-zero exit,
+  UnsupportedBaseFormatVersionError
 - validate on a missing directory: non-zero exit, EmitNotFoundError
 - _print_check_result renders the messages (' — ...') and skips (' [skips: N]')
   branches when a validate run produces such CheckResults
@@ -16,16 +18,19 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from reader._fixtures_build import (
-    build_c4_wrong_history_type,
-    build_spanning,
-    build_wrong_version,
-)
+from _support.sidecar_builder import UNSUPPORTED_VERSION_SENTINEL, Defect, write_emit
+from reader._emit_helpers import MINIMAL_TYPES
+from reader._fixtures_build import build_spanning, build_spanning_variant
+from reader._spanning_variants import SPANNING_VARIANTS
 
 from fabulexa_forge.cli import main
+from fabulexa_forge.reader import conformance, open_emit
 from fabulexa_forge.reader.errors import (
     UnsupportedBaseFormatVersionError,
 )
+
+_NONCONFORMING_VARIANT = "c4_history_column_type"
+"""The spanning variant the non-conforming validate test runs on (fails C4 only)."""
 
 # ---------------------------------------------------------------------------
 # Session-scoped fixtures
@@ -34,18 +39,32 @@ from fabulexa_forge.reader.errors import (
 
 @pytest.fixture(scope="session")
 def cli_fixtures(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """Build the fixtures needed by CLI tests once per session."""
+    """Build the spanning fixture, one variant and a wrong-version emit once per
+    session."""
     root = tmp_path_factory.mktemp("cli_fixtures")
-    result: dict[str, Path] = {}
-    for name, builder in [
-        ("spanning", build_spanning),
-        ("c4_wrong_history_type", build_c4_wrong_history_type),
-        ("wrong_version", build_wrong_version),
-    ]:
-        p = root / name
-        builder(p)
-        result[name] = p
-    return result
+    spanning = root / "spanning"
+    spanning.mkdir()
+    build_spanning(spanning)
+    variant = next(
+        v for v in SPANNING_VARIANTS if v.defect.name == _NONCONFORMING_VARIANT
+    )
+    nonconforming = root / _NONCONFORMING_VARIANT
+    nonconforming.mkdir()
+    build_spanning_variant(nonconforming, variant)
+    wrong_version = root / "wrong_version"
+    wrong_version.mkdir()
+    write_emit(
+        wrong_version,
+        types=MINIMAL_TYPES,
+        rows={},
+        defect=Defect(name="unsupported_version", schema_valid=False),
+        base_format_version=UNSUPPORTED_VERSION_SENTINEL,
+    )
+    return {
+        "spanning": spanning,
+        _NONCONFORMING_VARIANT: nonconforming,
+        "wrong_version": wrong_version,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -56,26 +75,43 @@ def cli_fixtures(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
 def test_validate_conforming_exits_zero(
     cli_fixtures: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """main(['validate', spanning]) returns 0 and prints per-check PASS summary."""
+    """main(['validate', spanning]) returns 0 and prints PASS for every check
+    validate returns."""
+    with open_emit(cli_fixtures["spanning"]) as emit:
+        checks = [r.check for r in conformance.validate(emit).results]
     exit_code = main(["validate", str(cli_fixtures["spanning"])])
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert "PASS" in captured.out
-    # Each of C1–C16 should appear in output
-    for i in range(1, 17):
-        assert f"C{i}" in captured.out
+    for check in checks:
+        assert f"  {check}: PASS\n" in captured.out
+    assert f"PASS: all {len(checks)} checks passed" in captured.out
+
+
+def test_validate_help_names_the_checks_validate_runs(
+    cli_fixtures: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The verb list and `validate --help` name the check range validate runs."""
+    with open_emit(cli_fixtures["spanning"]) as emit:
+        checks = [r.check for r in conformance.validate(emit).results]
+    check_range = f"C1-{checks[-1]}"
+    main(["--help"])
+    verb_list = capsys.readouterr().out
+    main(["validate", "--help"])
+    verb_help = capsys.readouterr().out
+    assert f"Run {check_range} conformance checks" in verb_list
+    assert f"Run {check_range} conformance checks" in verb_help
 
 
 def test_validate_nonconforming_exits_nonzero(
     cli_fixtures: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """main(['validate', c4_wrong_history_type]) exits non-zero with failing check printed."""
-    exit_code = main(["validate", str(cli_fixtures["c4_wrong_history_type"])])
+    """main(['validate', c4_history_column_type]) exits non-zero, printing C4's
+    failure with its message."""
+    exit_code = main(["validate", str(cli_fixtures[_NONCONFORMING_VARIANT])])
     captured = capsys.readouterr()
     assert exit_code != 0
-    # C4 should appear as FAIL
-    assert "C4" in captured.out
-    assert "FAIL" in captured.out
+    assert "  C4: FAIL  — " in captured.out
+    assert "FAIL: 1 check(s) failed: C4" in captured.out
 
 
 def test_validate_wrong_version_exits_nonzero(
@@ -85,9 +121,8 @@ def test_validate_wrong_version_exits_nonzero(
     exit_code = main(["validate", str(cli_fixtures["wrong_version"])])
     captured = capsys.readouterr()
     assert exit_code != 0
-    # The error message from UnsupportedBaseFormatVersionError should appear
-    exc = UnsupportedBaseFormatVersionError(999)
-    assert str(exc) in captured.err or "unsupported" in captured.err.lower()
+    exc = UnsupportedBaseFormatVersionError(UNSUPPORTED_VERSION_SENTINEL)
+    assert str(exc) in captured.err
 
 
 def test_validate_missing_dir_exits_nonzero(

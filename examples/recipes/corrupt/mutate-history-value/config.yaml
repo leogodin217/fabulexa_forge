@@ -1,10 +1,25 @@
+# Recipe: mutate-history-value
+# ============================================================
+# Teaches: A history value that no longer matches its record: Alice's last
+#   status change (2024-01-04) reads `DISCHARGED`, her record `discharged`.
+#
+# validate: C6 (the history round-trip) fails.
+#
+# defects.json: case_drift x1 on the history row of p001's status at
+#   2024-01-04, impact C6.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   versions.csv's 2024-01-04 update for patient 0 reads
+#   `["active","DISCHARGED"]`, while patient.csv says `discharged`.
+
 seed: 11
 operations:
   - kind: mutate_cells
-    name: mutate_name_anchor
+    name: mutate_alice_status_anchor
     target:
       table: history
-      where: { property: name, sim_time: "90" }
+      where: { record_id: p001, property: status, sim_time: "259200000000000" }
       columns: [value]
     amount: { rate: 1.0 }
     mutation: { kind: case, form: upper }

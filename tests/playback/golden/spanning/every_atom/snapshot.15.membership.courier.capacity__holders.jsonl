@@ -1,0 +1,1 @@
+[["record_id","string"],["joined_sim_time","int64"],["join_index","int64"],["member__holder__kind","string"],["member__holder__id","string"],["elem__claim","string"],["joined_sim_time_ts","string"]]

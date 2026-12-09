@@ -116,18 +116,33 @@
         },
         "impact": {
           "items": {
-            "enum": [
-              "C6",
-              "C7",
-              "C9",
-              "C10",
-              "C11",
-              "C12",
-              "C13",
-              "C16",
-              "beyond-c1-c12"
-            ],
-            "type": "string"
+            "anyOf": [
+              {
+                "enum": [
+                  "C3",
+                  "C6",
+                  "C7",
+                  "C9",
+                  "C10",
+                  "C11",
+                  "C12",
+                  "C13",
+                  "C16",
+                  "C17",
+                  "C18",
+                  "C19",
+                  "C20"
+                ],
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "contract-only",
+                  "none"
+                ],
+                "type": "string"
+              }
+            ]
           },
           "title": "Impact",
           "type": "array"

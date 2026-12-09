@@ -5,68 +5,63 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from _support.sidecar_builder import identity_column, prop_column
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
 from fabulexa_forge.reader import RunDatabaseError, open_emit
 
-from ._emit_helpers import _minimal_sidecar, write_emit
+from ._emit_helpers import write_minimal_emit
+
+
+def _patient_row(
+    record_id: str, record_index: int, active: bool, age: int, score: float
+) -> dict[str, object]:
+    """One listed records__patient row on the trunk."""
+    return {
+        "fork_path": "trunk",
+        "record_id": record_id,
+        "created_sim_time": 0,
+        "active": active,
+        "deactivated_at": None,
+        "last_mutation_sim_time": 0,
+        "record_index": record_index,
+        "origin": "listed",
+        "origin_number": None,
+        "prop__age": age,
+        "prop__score": score,
+    }
 
 
 def _emit_with_data(tmp_path: Path) -> Path:
-    """Write an emit with two tables containing typed data."""
-    sidecar = _minimal_sidecar(
-        extra_tables=[
-            {
-                "name": "records__patient",
-                "category": "records",
-                "record_kind": "patient",
-                "columns": [
-                    identity_column("fork_path", "VARCHAR"),
-                    identity_column("record_id", "VARCHAR"),
-                    {"name": "created_sim_time", "type": "BIGINT"},
-                    {"name": "active", "type": "BOOLEAN"},
-                    {"name": "deactivated_at", "type": "BIGINT"},
-                    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-                    identity_column("record_index", "BIGINT"),
-                    prop_column(
-                        "prop__age",
-                        "BIGINT",
-                        history_tracked=False,
-                        temporal_class="constant",
-                    ),
-                    prop_column(
-                        "prop__score",
-                        "DOUBLE",
-                        history_tracked=False,
-                        temporal_class="constant",
-                    ),
-                ],
-                "rows": 2,
-            }
-        ]
-    )
-    db_tables = {
-        "firings": ("CREATE TABLE firings (fork_path VARCHAR, sim_time BIGINT)"),
-        "records__patient": (
-            "CREATE TABLE records__patient "
-            "(fork_path VARCHAR, record_id VARCHAR, created_sim_time BIGINT, "
-            "active BOOLEAN, deactivated_at BIGINT, last_mutation_sim_time BIGINT, "
-            "record_index BIGINT, prop__age BIGINT, prop__score DOUBLE)"
+    """Write an emit whose records__patient table holds two rows of typed data."""
+    patient = TypeDecl(
+        name="patient",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(
+            prop_column(
+                "prop__age",
+                "BIGINT",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+            prop_column(
+                "prop__score",
+                "DOUBLE",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
         ),
-    }
-    write_emit(tmp_path, sidecar=sidecar, db_tables=db_tables)
-
-    # Insert rows into the data table
-    import duckdb
-
-    conn = duckdb.connect(str(tmp_path / "run.duckdb"))
-    conn.execute(
-        "INSERT INTO records__patient VALUES "
-        "('trunk', 'p1', 0, true, NULL, 0, 0, 30, 0.75), "
-        "('trunk', 'p2', 0, false, NULL, 0, 1, 45, 0.5)"
     )
-    conn.close()
-
+    write_emit(
+        tmp_path,
+        types=(patient,),
+        rows={
+            "records__patient": [
+                _patient_row("p1", 0, True, 30, 0.75),
+                _patient_row("p2", 1, False, 45, 0.5),
+            ]
+        },
+    )
     return tmp_path
 
 
@@ -123,7 +118,7 @@ def test_query_bound_parameter(tmp_path: Path) -> None:
 
 def test_create_table_raises_run_database_error(tmp_path: Path) -> None:
     """A CREATE TABLE statement raises RunDatabaseError (connection is read-only)."""
-    write_emit(tmp_path)
+    write_minimal_emit(tmp_path)
     with open_emit(tmp_path) as emit:
         with pytest.raises(RunDatabaseError):
             emit.query("CREATE TABLE forbidden (x INT)", ())
@@ -136,7 +131,7 @@ def test_insert_raises_run_database_error(tmp_path: Path) -> None:
         with pytest.raises(RunDatabaseError):
             emit.query(
                 "INSERT INTO records__patient VALUES "
-                "('trunk', 'p3', 0, true, NULL, 0, 2, 50, 0.9)",
+                "('trunk', 'p3', 0, true, NULL, 0, 2, 'listed', NULL, 50, 0.9)",
                 (),
             )
 
@@ -148,7 +143,7 @@ def test_insert_raises_run_database_error(tmp_path: Path) -> None:
 
 def test_close_is_idempotent(tmp_path: Path) -> None:
     """Two calls to close() produce no error."""
-    write_emit(tmp_path)
+    write_minimal_emit(tmp_path)
     emit = open_emit(tmp_path)
     emit.close()
     emit.close()  # second call must not raise
@@ -175,7 +170,7 @@ def test_query_after_close_raises_run_database_error(tmp_path: Path) -> None:
 
 def test_context_manager_closes_on_exit(tmp_path: Path) -> None:
     """with open_emit(...) as emit: closes on exit without error."""
-    write_emit(tmp_path)
+    write_minimal_emit(tmp_path)
     with open_emit(tmp_path) as emit:
         assert emit.emit_dir == tmp_path
     # After the with block, a second close must still be idempotent

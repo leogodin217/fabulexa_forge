@@ -11,7 +11,12 @@ adds top-level `scenario_name` beside it, and format version 5 adds
 `tables[].calendar` and `columns[].references`, all resolved through
 `emit.sidecar.documentation()` via the report's carried provenance
 (`companion/dictionary.py`), the same resolution the README renders.
-Absent -> JSON `null` (the manifest's stable-field-set posture).
+Absent -> JSON `null` (the manifest's stable-field-set posture). One field
+is present only when used: `scenario_description_origin`
+(`"readme_overlay"`) appears when the overlay's `scenario` slot replaced or
+withheld the emit's narrative, so a manifest without the slot is unchanged.
+The version bumps only for an always-present key added, removed, or redefined;
+an optional present-when-used key does not bump it (companion-artifacts.md).
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from fabulexa_forge.anchor import anchor_to_json
 from fabulexa_forge.exporters.companion.dictionary import (
     resolve_column_doc,
     resolve_column_enum_options,
+    resolve_scenario_description,
     resolve_table_description,
 )
 from fabulexa_forge.reader.emit import compute_sidecar_sha256
@@ -33,6 +39,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.exporters.companion.artifacts import WindowedArtifactState
+    from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.query_spec import ExportReport, TableKeys, TableReport
     from fabulexa_forge.reader.documentation import Documentation
     from fabulexa_forge.reader.emit import Emit
@@ -40,6 +47,10 @@ if TYPE_CHECKING:
 _MANIFEST_FORMAT_VERSION = 5
 """The manifest's own format version -- mode-definitional, like the event
 log's dense first id: every manifest of this design renders it identically."""
+
+_SCENARIO_OVERLAY_ORIGIN = "readme_overlay"
+"""`scenario_description_origin`'s one value: the overlay's `scenario` slot,
+which the embedded config's `readme_overlay` names."""
 
 
 @dataclass(frozen=True)
@@ -227,6 +238,7 @@ def build_manifest_document(
     anchor: "EffectiveAnchor | None",
     report: "ExportReport",
     windowed: "WindowedArtifactState | None",
+    overlay: "ReadmeOverlay | None",
 ) -> dict[str, object]:
     """Assemble the manifest's top-level JSON document.
 
@@ -237,18 +249,22 @@ def build_manifest_document(
         anchor: The resolved effective anchor, or None.
         report: The invocation's per-table report.
         windowed: Windowed invocation facts, or None for a full export.
+        overlay: The parsed overlay, or None -- its `scenario` slot, when
+            present, sets `scenario_description` and adds
+            `scenario_description_origin`.
 
     Returns:
         A JSON-serializable mapping of the manifest's field set, ready
         for `render_manifest_bytes`.
     """
     doc = emit.sidecar.documentation()
-    return {
+    scenario_description, authored = resolve_scenario_description(doc, overlay)
+    document: dict[str, object] = {
         "manifest_format_version": _MANIFEST_FORMAT_VERSION,
         "mode": config.mode,
         "format": fmt,
         "forge_version": __version__,
-        "scenario_description": doc.scenario_description(),
+        "scenario_description": scenario_description,
         "scenario_name": doc.scenario_name(),
         "emit": _emit_identity_json(build_emit_identity(emit)),
         "anchor": anchor_to_json(anchor),
@@ -256,6 +272,9 @@ def build_manifest_document(
         "incremental": _incremental_json(windowed),
         "tables": [_table_json(doc, table) for table in report.tables],
     }
+    if authored:
+        document["scenario_description_origin"] = _SCENARIO_OVERLAY_ORIGIN
+    return document
 
 
 def render_manifest_bytes(document: dict[str, object]) -> bytes:

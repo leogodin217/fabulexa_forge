@@ -1,0 +1,47 @@
+sprint: retail-and-ride-sharing
+parent_branch: base-format-15
+baseline_sha: 8037c18ff8dfb32433152e984124807687b3f68b
+started: 2026-12-08
+current_phase: 3
+capabilities:
+  - examples: [ride-sharing all modes + preset + README, retail all modes + preset + corrupt + README, marketplace stream + preset, expected-empty per world]
+  - recipes: [demo-preset ledger entries removed (5 -> 1), format-15 topic-name test replaces the entity test]
+  - base-naming: [engine kinds take the domain's words in base; empty kinds keep contract names]
+gates:
+  # Pre-commit is run by the implementer and reviewer on the files they touch.
+  # Area suites per phase, shuffled (never -p no:randomly); each phase's own gate is
+  # under phases.<N>.gate. The full `~/.claude/handoffs/control2/gate make check` runs
+  # once at the sprint end (RULES v2), not per phase. Real-emit runs are in the spec.
+  tests:
+    - "uv run pytest tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
+phases:
+  1:
+    status: complete
+    name: "ride-sharing"
+    demo: "docs/sprints/retail-and-ride-sharing/demos/phase_1_ride_sharing.py"
+    gate: "uv run pytest tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
+    steps:
+      - kind: source
+        summary: "ride-sharing dimensional.yaml from init + atlas (wait fact over the queue's waiters, busy timeline, role-where fks, dim_date 2026-01-05..12), expected-empty dimensional section, the phase demo, the warehouse run + run_gates"
+      - kind: source
+        summary: "ride-sharing source (queue + waits shipped, no ignore:), base (excludes nothing, domain names incl. engine kinds), stream (rides.*), read-back demo.yaml, README.md, dev/demo row, ledger [ride-sharing] off; their runs, README name/SQL check in the commit message; skill feedback"
+  2:
+    status: complete
+    name: "The retail warehouse, extract and answer key"
+    demo: "docs/sprints/retail-and-ride-sharing/demos/phase_2_retail_tables.py"
+    gate: "uv run pytest tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
+    steps:
+      - kind: source
+        summary: "retail dimensional.yaml from init + atlas (clickstream, catalogue, storefront incident type-2, no session journey, dim_date 2022-03-01..2025-01-01), expected-empty dimensional section, the demo, the warehouse run + run_gates"
+      - kind: source
+        summary: "retail source.yaml and base.yaml (excludes nothing, domain names incl. engine kinds), their expected-empty sections, their runs (run_gates timeout 900, reason in status first); skill feedback"
+  3:
+    status: complete
+    name: "The live feeds, the presets and the corrupted extract"
+    demo: "docs/sprints/retail-and-ride-sharing/demos/phase_3_feeds_presets_corrupt.py"
+    gate: "uv run pytest tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
+    steps:
+      - kind: source
+        summary: "retail stream.yaml (retail.*), demo.yaml (customer_action -> customer join), corrupt.yaml with the corrupt-config skill, README.md, the demo; the stream, corrupt and corrupted-export runs, README check in the commit message"
+      - kind: source
+        summary: "marketplace stream.yaml (marketplace.*) and demo.yaml (four joins), test_demo_presets.py (joins pinned, test_no_topic_is_an_engine_kind_name replaces the entity test, mutant on a copy), dev/demo retail + marketplace rows, ledger 4 -> 1; the marketplace stream run; skill feedback"

@@ -20,8 +20,9 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, write_emit
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
 from fabulexa_forge.config.models import (
     ColumnDecl,
@@ -61,30 +62,16 @@ if TYPE_CHECKING:
 # Emit + config builders
 # ---------------------------------------------------------------------------
 
-_RECORDS_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT", "history_tracked": False},
-    {"name": "active", "type": "BOOLEAN", "history_tracked": False},
-    {"name": "deactivated_at", "type": "BIGINT", "history_tracked": False},
-    {"name": "last_mutation_sim_time", "type": "BIGINT", "history_tracked": False},
-    identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__name",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-]
-
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+_ENTITY = TypeDecl(
+    name="entity",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        prop_column(
+            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
+    ),
+)
 
 _PERIOD_NS = 100
 _SLICE_AT = 350  # 4 emitting windows (last empty), drained on the 5th call
@@ -108,54 +95,43 @@ def _build_emit(tmp_path: Path) -> Path:
     """
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
-    db_path = emit_dir / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _RECORDS_COLUMNS)
-    conn.execute(f'CREATE TABLE "records__entity" ({col_ddl})')
-    for record_index, (entity_id, name, mutation_time) in enumerate(
-        [("e001", "Alice", 10), ("e002", "Bob", 110), ("e003", "Carol", 210)]
-    ):
-        conn.execute(
-            'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-            [
-                "trunk",
-                entity_id,
-                mutation_time,
-                True,
-                mutation_time,
-                record_index,
-                name,
-            ],
-        )
-
-    hist_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _HISTORY_COLUMNS)
-    conn.execute(f'CREATE TABLE "history" ({hist_ddl})')
-    for sim_time, val in [(10, "alpha"), (110, "beta"), (210, "gamma")]:
-        conn.execute(
-            'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-            ["trunk", "entity", "e001", "state", sim_time, val],
-        )
-    conn.close()
-
     write_emit(
         emit_dir,
-        tables=[
+        types=(_ENTITY,),
+        rows={
+            "records__entity": [
+                {
+                    **structural_row(
+                        entity_id,
+                        record_index,
+                        mutation_time,
+                        mutation_time,
+                        "listed",
+                        None,
+                    ),
+                    "prop__name": name,
+                }
+                for record_index, (entity_id, name, mutation_time) in enumerate(
+                    [
+                        ("e001", "Alice", 10),
+                        ("e002", "Bob", 110),
+                        ("e003", "Carol", 210),
+                    ]
+                )
+            ],
+            "history": [
+                history_row("entity", "e001", "state", sim_time, value)
+                for sim_time, value in [(10, "alpha"), (110, "beta"), (210, "gamma")]
+            ],
+        },
+        branches=(
             {
-                "name": "records__entity",
-                "category": "records",
-                "columns": _RECORDS_COLUMNS,
-                "rows": 3,
-                "record_kind": "entity",
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": _SLICE_AT,
+                "replication": "",
             },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLUMNS,
-                "rows": 3,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": _SLICE_AT}],
+        ),
     )
     return emit_dir
 

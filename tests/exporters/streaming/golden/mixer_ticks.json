@@ -1,0 +1,81 @@
+{
+  "scenario": "state_changes",
+  "ticks": [
+    {
+      "step": "play",
+      "released": [
+        2,
+        3,
+        1
+      ]
+    },
+    {
+      "step": "tick",
+      "released": [
+        4
+      ]
+    },
+    {
+      "step": "lag",
+      "released": [
+        5,
+        7
+      ]
+    },
+    {
+      "step": "rate",
+      "released": [
+        6,
+        8
+      ]
+    },
+    {
+      "step": "mute",
+      "released": []
+    },
+    {
+      "step": "pause",
+      "released": []
+    },
+    {
+      "step": "play",
+      "released": []
+    },
+    {
+      "step": "unmute",
+      "released": [
+        9
+      ]
+    },
+    {
+      "step": "lag",
+      "released": [
+        10
+      ]
+    },
+    {
+      "step": "rate",
+      "released": [
+        11,
+        13,
+        14,
+        12
+      ]
+    },
+    {
+      "step": "tick",
+      "released": [
+        15,
+        16
+      ]
+    },
+    {
+      "step": "tick",
+      "released": []
+    },
+    {
+      "step": "tick",
+      "released": []
+    }
+  ]
+}

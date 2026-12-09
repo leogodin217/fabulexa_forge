@@ -1,6 +1,6 @@
 defect_counts:
-  column_drop: 1
   column_retype: 1
+  column_drop: 1
 
 impact_union:
   - C6
@@ -8,13 +8,13 @@ impact_union:
 
 contains_defects:
   - class: column_retype
-    rule: retype_wait_minutes_and_drop_status
+    rule: retype_headcount
     impact: [C6]
-    location.table: records__actor
-    location.column: prop__wait_minutes
+    location.table: records__team
+    location.column: prop__headcount
 
   - class: column_drop
-    rule: retype_wait_minutes_and_drop_status
+    rule: drop_patient_status
     impact: [C11]
-    location.table: records__actor
+    location.table: records__patient
     location.column: prop__status

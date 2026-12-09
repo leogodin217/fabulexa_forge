@@ -8,15 +8,27 @@ pytest never collects it.
 
 from __future__ import annotations
 
+import json
 import random
-from typing import Mapping, Sequence
+from typing import TYPE_CHECKING, Iterable, Mapping, Sequence, TypeVar, cast
 
 import pyarrow as pa
-from _support.sidecar_builder import prop_column
+from _support.sidecar_builder import prop_column, write_emit
 
-from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.corrupters.state import WorkingTable
-from fabulexa_forge.reader.sidecar import BranchEntry, ColumnSpec, Sidecar, TableSpec
+from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from _support.sidecar_builder import (
+        EngineKindDecl,
+        LifecycleDecl,
+        TemporalClass,
+        TypeDecl,
+    )
+
+_T = TypeVar("_T")
 
 _PA_TYPES: dict[str, pa.DataType] = {
     "BIGINT": pa.int64(),
@@ -32,7 +44,7 @@ def column_spec(
     *,
     references: str | None = None,
     history_tracked: bool | None = None,
-    temporal_class: str | None = None,
+    temporal_class: TemporalClass | None = None,
     description: str | None = None,
     unit: str | None = None,
     min: float | int | None = None,
@@ -160,41 +172,48 @@ def working_table(
     return WorkingTable(spec=spec, data=data)
 
 
-def sidecar(
-    tables: tuple[TableSpec, ...],
+def declared_sidecar(
+    dest: Path,
     *,
-    enum_domains: Mapping[str, Mapping[str, tuple[str, ...]]] | None = None,
-    pinned_ids: Mapping[str, Mapping[str, str]] | None = None,
-    branches: tuple[BranchEntry, ...] = (),
+    types: Sequence[TypeDecl],
+    lifecycles: Sequence[LifecycleDecl],
+    engine_kinds: Sequence[EngineKindDecl],
+    extra: Mapping[str, object] | None,
+    slice_at: int,
 ) -> Sidecar:
-    """Build a Sidecar directly from TableSpecs (no base.json round-trip).
+    """A declaration-backed Sidecar: writes an emit with no rows through
+    `_support.sidecar_builder.write_emit` into `dest` and parses its base.json with
+    `Sidecar.from_raw`, so registries, engine-written columns and reference
+    declarations come from the one fixture authority (decision 10).
 
     Args:
-        tables: The tables this sidecar declares.
-        enum_domains: The closed-domain registry, for enum_domains discriminator
-            tests; empty when omitted.
-        pinned_ids: The pin surface {kind: {label: id}}, for C9 tests; empty
-            when omitted.
-        branches: The declared branches; empty when omitted (tests that never
-            resolve a branch's slice_at don't need one).
+        dest: An empty directory the emit is written into.
+        types: The declared types.
+        lifecycles: The declared lifecycles.
+        engine_kinds: The engine kinds.
+        extra: Further top-level blocks (pinned_ids, enum_domains), or None.
+        slice_at: The single trunk branch's `slice_at`.
 
     Returns:
-        A Sidecar exposing exactly `tables`, `branches`, `enum_domains`, and
-        `pinned_ids`.
+        The parsed Sidecar.
     """
-    return Sidecar(
-        raw={},
-        base_format_version=SUPPORTED_BASE_FORMAT_VERSION,
-        branches=branches,
-        tables=tables,
-        runtime=None,
-        pinned_ids=pinned_ids or {},
-        enum_domains=enum_domains or {},
-        record_roles=None,
-        sub_type_columns=None,
-        presentation_keys_raw=None,
-        row_census=None,
+    write_emit(
+        dest,
+        types=types,
+        lifecycles=lifecycles,
+        engine_kinds=engine_kinds,
+        rows={},
+        branches=(
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": slice_at,
+                "replication": "",
+            },
+        ),
+        extra=extra,
     )
+    return Sidecar.from_raw(json.loads((dest / "base.json").read_text()))
 
 
 class FixedSampleRandom(random.Random):
@@ -214,9 +233,13 @@ class FixedSampleRandom(random.Random):
         self._chosen = list(chosen)
 
     def sample(
-        self, population: Sequence[object], k: int, *, counts: object = None
-    ) -> list[object]:
-        return list(self._chosen)
+        self,
+        population: Sequence[_T],
+        k: int,
+        *,
+        counts: Iterable[int] | None = None,
+    ) -> list[_T]:
+        return cast("list[_T]", list(self._chosen))
 
 
 class CallOrderRandom(random.Random):
@@ -235,8 +258,12 @@ class CallOrderRandom(random.Random):
         self.randrange_calls: list[tuple[int, int]] = []
 
     def sample(
-        self, population: Sequence[object], k: int, *, counts: object = None
-    ) -> list[object]:
+        self,
+        population: Sequence[_T],
+        k: int,
+        *,
+        counts: Iterable[int] | None = None,
+    ) -> list[_T]:
         self.calls.append("sample")
         return super().sample(population, k, counts=counts)
 

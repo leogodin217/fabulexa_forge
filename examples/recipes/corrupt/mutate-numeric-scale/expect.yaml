@@ -1,12 +1,20 @@
 defect_counts:
-  scaled_value: 1
+  scaled_value: 2
 
 impact_union:
   - C6
 
 contains_defects:
   - class: scaled_value
-    rule: wait_minutes_scale_1000x
+    rule: headcount_scale_1000x
     impact: [C6]
-    location.table: records__actor
-    location.column: prop__wait_minutes
+    location.table: records__team
+    location.column: prop__headcount
+    location.row.keys: [[fork_path, trunk], [record_id, t001]]
+
+  - class: scaled_value
+    rule: headcount_scale_1000x
+    impact: [C6]
+    location.table: records__team
+    location.column: prop__headcount
+    location.row.keys: [[fork_path, trunk], [record_id, t002]]

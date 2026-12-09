@@ -1,0 +1,52 @@
+sprint: marketplace-and-the-pack
+parent_branch: base-format-15
+baseline_sha: 0b5af79a369a528714b8ff1466c9949cd68e1f6a
+started: 2026-12-09
+current_phase: 4
+capabilities:
+  - examples: [ride-sharing-marketplace dimensional/source/base/corrupt + expected-empty + README, nhs and security-logs base in the domain's words, security-logs README + two tier overlays]
+  - recipes: [bundle-free guard over every docs/examples config (five rules, committed negatives), topic test widened]
+  - datasets: [three format-15 packs (nhs, saas-billing, security-logs new), manifest restamped to datasets-v11 after control's upload, ledger 1 -> 0, workflow skip removed]
+  - docs: [PROCESS.md non-additive bump, CLAUDE.md, CAPABILITIES.md, architecture README at the port's end state]
+gates:
+  # Pre-commit is run by the implementer and reviewer on the files they touch.
+  # Area suites per phase, shuffled (never -p no:randomly); each phase's own gate is
+  # under phases.<N>.gate. The full `~/.claude/handoffs/control2/gate make check` runs
+  # once at the sprint end (RULES v2), not per phase. Real-emit runs are in the spec.
+  tests:
+    - "uv run pytest tests/recipes tests/datasets tests/test_cli_datasets.py tests/test_version_literal_hygiene.py"
+phases:
+  1:
+    status: complete
+    name: "The marketplace"
+    demo: "docs/sprints/marketplace-and-the-pack/demos/phase_1_marketplace.py"
+    gate: "uv run pytest tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
+    steps:
+      - kind: source
+        summary: "marketplace dimensional.yaml from init + atlas (type-1 sides and zone, fact_match over engine__pairing, journey/pressure/location/loyalty timelines as facts, dim_date 2026-01-09..02-08), expected-empty dimensional section, the phase demo, the warehouse run + run_gates"
+      - kind: source
+        summary: "marketplace source (riders/drivers/zones/matches, no events table), base (excludes nothing; engine__decision empty under contract name), corrupt (three families re-sized), their expected-empty sections, README.md; their runs, the corrupted-output export, README name/SQL check in the commit message; skill feedback"
+  2:
+    status: complete
+    name: "The answer keys renamed, the guard and sprint 4's notes"
+    demo: "docs/sprints/marketplace-and-the-pack/demos/phase_2_names_and_guard.py"
+    gate: "uv run pytest tests/recipes tests/datasets tests/test_version_literal_hygiene.py"
+    steps:
+      - kind: source
+        summary: "nhs base (clinical_events, appointments, specialty_queues) and security-logs base (hosts, accounts, servers, firewall_rules, security_events) renamed with their text; security-logs README + README-hunt.md (source) + README-evaluate.md (dimensional, base); 'history-tracked' in retail README, retail corrupt.yaml, corrupt-config skill; the demo; one development export of each renamed base"
+      - kind: author
+        summary: "tests/_support/kind_vocabulary.py (one rule); tests/recipes/test_example_configs.py (R1-R5 over every world, one committed negative per rule); test_no_topic_is_an_engine_kind_name widened with a negative per added word"
+        files:
+          - "tests/recipes/test_demo_presets.py"
+  3:
+    status: complete
+    name: "The packs, built and gated, then the upload stop"
+    demo: "docs/sprints/marketplace-and-the-pack/demos/phase_3_packs.py"
+    gate: "uv run pytest tests/recipes tests/datasets tests/test_cli_datasets.py tests/test_version_literal_hygiene.py"
+    note: "After the phase commit, STOP: end the turn with 'Control session: UPLOAD NEEDED' (archive paths, sizes, sha256s, the commit, proposed release notes). Phase 4 waits for control's asset URLs."
+  4:
+    status: complete
+    name: "The release restamped, the ledger emptied, the docs"
+    demo: "docs/sprints/marketplace-and-the-pack/demos/phase_4_release.py"
+    gate: "uv run pytest tests/recipes tests/datasets tests/test_cli_datasets.py tests/test_version_literal_hygiene.py tests/_support/test_port_ledger.py"
+    requires: "control's reply naming release datasets-v11 and its three asset URLs"

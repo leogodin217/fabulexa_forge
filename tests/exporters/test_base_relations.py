@@ -9,11 +9,10 @@ the every-base-read-binds-physical binding rule (self-read and cross-read,
 the latter so a kind-reference cycle cannot become a circular CTE graph);
 total shadowing across a
 dimensional FK hop (via `build_query_specs`'s own `base_relations`
-parameter) and a source change-log read (history + records spine, via the
-playback seam's post-compile `_rewrite_specs_base_relations` — the source
-engine itself carries no `base_relations` parameter, per § 2 of the
-source-declared-tables design doc), with an unmapped name falling back
-physical.
+parameter) and a source change-log read (history + records spine, each
+compiled spec wrapped by `shadow_base_relations` — the source engine itself
+carries no `base_relations` parameter, per § 2 of the source-declared-tables
+design doc), with an unmapped name falling back physical.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ from exporters.dimensional.test_fk import (
     _from_col,
     build_reference_chain_emit,
 )
-from exporters.source._source_fixtures import build_source_test_emit
+from exporters.source._source_emits import build_source_test_emit
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
     DimensionalConfig,
@@ -51,12 +50,11 @@ from fabulexa_forge.exporters.base_relations import (
 )
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.dimensional.grains import build_grain_sql
-from fabulexa_forge.exporters.dimensional.validation import validate_table
+from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.exporters.source.renders import build_state_render_sql
-from fabulexa_forge.playback.shaped import _rewrite_specs_base_relations
 from fabulexa_forge.reader.emit import open_emit
 
 _MS = 1_000_000
@@ -102,9 +100,9 @@ def test_dimensional_none_byte_identical(tmp_path: Path) -> None:
         sidecar = emit.sidecar
         fork_path = require_single_branch(sidecar)
         table_decl = config.tables[0]
-        source_table_name = validate_table(
-            table_decl, config, sidecar, discard_notice_sink
-        )
+        source_table_name = resolve_table(
+            table_decl, config, sidecar, discard_notice_sink, anchor=None, election=None
+        ).source_table_name
         sql_direct, _ = build_grain_sql(
             table_decl, source_table_name, sidecar, None, fork_path, config
         )
@@ -167,6 +165,20 @@ def test_shadow_wraps_a_query_that_already_opens_with_with() -> None:
     wrapped = shadow_base_relations(inner, {"history": "SELECT 99 AS unused"})
     rows = con.execute(wrapped).fetchall()
     assert rows == [(1,)]
+
+
+def test_shadow_materialized_declares_every_cte_materialized() -> None:
+    """`materialized=True` declares each replacing relation AS MATERIALIZED and
+    returns the rows the inlined wrap returns."""
+    con = duckdb.connect(":memory:")
+    sql = 'SELECT h.sim_time FROM "history" AS h, "history" AS g ORDER BY 1'
+    mapping = {"history": "SELECT * FROM range(3) AS r(sim_time)"}
+    wrapped = shadow_base_relations(sql, mapping, materialized=True)
+    assert wrapped.startswith(
+        'WITH "history" AS MATERIALIZED (SELECT * FROM range(3) AS r(sim_time))'
+    )
+    inlined = shadow_base_relations(sql, mapping)
+    assert con.execute(wrapped).fetchall() == con.execute(inlined).fetchall()
 
 
 def test_apply_base_relations_none_is_identity() -> None:
@@ -273,26 +285,26 @@ def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         config = DimensionalConfig(
             tables=[
-                _dim("dim_actor", "actor", [_from_col("record_id", "record_id")]),
+                _dim("dim_customer", "customer", [_from_col("record_id", "record_id")]),
                 _fact(
-                    "fact_journey",
+                    "fact_order",
                     "records",
-                    "journey_instance",
+                    "order",
                     [
                         _from_col("record_id", "record_id"),
-                        _fk_col("actor_id", "dim_actor", "reference"),
+                        _fk_col("customer_id", "dim_customer", "reference"),
                     ],
                 ),
             ]
         )
-        # records__actor mapped (excludes a002); records__journey_instance left
-        # unmapped — its own rows (j001, j002) must still surface physically.
+        # records__customer mapped (excludes c002); records__order left
+        # unmapped — its own rows (o001, o002) must still surface physically.
         # The replacing relation schema-qualifies its self-read (main.<table>)
         # to reach the physical table under DuckDB's binder (see
         # test_replacing_relations_self_read_binds_physical).
         base_relations = {
-            "records__actor": (
-                "SELECT * FROM main.records__actor WHERE record_id <> 'a002'"
+            "records__customer": (
+                "SELECT * FROM main.records__customer WHERE record_id <> 'c002'"
             )
         }
         specs = build_query_specs(
@@ -304,17 +316,17 @@ def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
             base_relations=base_relations,
             tables=None,
         )
-        fact_spec = next(s for s in specs if s.table_name == "fact_journey")
+        fact_spec = next(s for s in specs if s.table_name == "fact_order")
         rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
 
-    actor_by_journey = dict(zip(rows["record_id"], rows["actor_id"]))
-    # Both journeys still present (records__journey_instance unmapped, physical).
-    assert set(actor_by_journey) == {"j001", "j002"}
-    # j001 -> a001 still resolves (a001 survives the replacing relation).
-    assert actor_by_journey["j001"] == "a001"
-    # j002 -> a002 resolves NULL: the FK hop's join read of records__actor
-    # went through the mapping, which excludes a002 — no physical leak.
-    assert actor_by_journey["j002"] is None
+    customer_by_order = dict(zip(rows["record_id"], rows["customer_id"]))
+    # Both orders still present (records__order unmapped, physical).
+    assert set(customer_by_order) == {"o001", "o002"}
+    # o001 -> c001 still resolves (c001 survives the replacing relation).
+    assert customer_by_order["o001"] == "c001"
+    # o002 -> c002 resolves NULL: the FK hop's join read of records__customer
+    # went through the mapping, which excludes c002 — no physical leak.
+    assert customer_by_order["o002"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -323,8 +335,8 @@ def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
 
 
 def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
-    """The event log's history read resolves through the mapping (applied by
-    the playback seam's `_rewrite_specs_base_relations`, § 2 — the source
+    """The event log's history read resolves through the mapping (each
+    compiled spec wrapped by `shadow_base_relations`, § 2 — the source
     engine itself carries no `base_relations` parameter); the unmapped
     records spine (identity/lifecycle) falls back physical."""
     emit_dir = build_source_test_emit(tmp_path)
@@ -360,13 +372,11 @@ def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
                 f"{150 * _MS})"
             )
         }
-        specs_shadowed = _rewrite_specs_base_relations(
-            list(build_source_query_specs(plan)), base_relations
-        )
-        visit_shadowed = next(
-            s for s in specs_shadowed if s.table_name == "visit_events"
-        )
-        rows_shadowed = emit.query_arrow(visit_shadowed.sql, ()).to_pydict()
+        sql_shadowed = {
+            s.table_name: shadow_base_relations(s.sql, base_relations)
+            for s in build_source_query_specs(plan)
+        }
+        rows_shadowed = emit.query_arrow(sql_shadowed["visit_events"], ()).to_pydict()
 
     # Physical: v001 create; v002 create, update; v003 create, delete -> 5 rows.
     assert len(rows_physical["item_id"]) == 5

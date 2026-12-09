@@ -1,0 +1,3 @@
+[["record_id","string"],["created_sim_time","int64"],["active","bool"],["deactivated_at","int64"],["record_index","int64"],["origin","string"],["origin_number","int64"],["prop__lifecycle","string"],["prop__run","string"],["prop__subject","string"],["ref_kind__subject","string"],["created_sim_time_ts","string"],["deactivated_at_ts","string"]]
+["x01",40,true,null,0,"engine",null,"loyalty","1","k01","customer","2024-01-01T00:00:00+00:00",null]
+["x02",50,true,null,1,"engine",null,"fulfilment","1","o03","order","2024-01-01T00:00:00+00:00",null]

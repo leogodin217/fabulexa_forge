@@ -17,8 +17,9 @@ from pathlib import Path
 import duckdb
 import pytest
 from _support.duckdb_introspect import constraint_types
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, write_emit
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
 from fabulexa_forge.config.models import (
     ColumnDecl,
@@ -35,39 +36,49 @@ from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.writers.duckdb import write_duckdb_window
 
 # ---------------------------------------------------------------------------
-# Shared column declarations
+# Shared type declarations: each old kind a listed-origin dimension type
 # ---------------------------------------------------------------------------
 
-_ENTITY_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT", "history_tracked": False},
-    {"name": "active", "type": "BOOLEAN", "history_tracked": False},
-    {"name": "deactivated_at", "type": "BIGINT", "history_tracked": False},
-    {"name": "last_mutation_sim_time", "type": "BIGINT", "history_tracked": False},
-    identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__name",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-    {
-        "name": "prop__status",
-        "type": "VARCHAR",
-        "history_tracked": True,
-        "temporal_class": "tracked",
-    },
-]
+_PROPERTIES = (
+    prop_column(
+        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+    ),
+    prop_column(
+        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+    ),
+)
 
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+
+def _listed_type(kind: str) -> TypeDecl:
+    """A listed-origin dimension type carrying `prop__name` and the tracked
+    `prop__status`."""
+    return TypeDecl(
+        name=kind,
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=_PROPERTIES,
+    )
+
+
+def _row(
+    record_id: str,
+    record_index: int,
+    created: int,
+    last_mutation: int,
+    name: str,
+    status: str,
+) -> dict[str, object]:
+    """One listed records row on the trunk."""
+    return {
+        **structural_row(
+            record_id, record_index, created, last_mutation, "listed", None
+        ),
+        "prop__name": name,
+        "prop__status": status,
+    }
+
+
+_TRUNK = ({"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},)
 
 
 # ---------------------------------------------------------------------------
@@ -77,47 +88,21 @@ _HISTORY_COLUMNS: list[dict[str, object]] = [
 
 def _build_scd2_emit(tmp_path: Path) -> Path:
     """Build an emit with one actor (a001) having status changes at sim_time 10, 20, 30."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _ENTITY_COLUMNS)
-    conn.execute(f'CREATE TABLE "records__actor" ({col_ddl})')
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "a001", 10, True, None, 30, 0, "Alice", "discharged"],
-    )
-
-    hist_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _HISTORY_COLUMNS)
-    conn.execute(f'CREATE TABLE "history" ({hist_ddl})')
-    for sim_time, state in [
-        (10, "admitted"),
-        (20, "under_treatment"),
-        (30, "discharged"),
-    ]:
-        conn.execute(
-            'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-            ["trunk", "actor", "a001", "status", sim_time, state],
-        )
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            {
-                "name": "records__actor",
-                "category": "records",
-                "columns": _ENTITY_COLUMNS,
-                "rows": 1,
-                "record_kind": "actor",
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLUMNS,
-                "rows": 3,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        types=(_listed_type("actor"),),
+        rows={
+            "records__actor": [_row("a001", 0, 10, 30, "Alice", "discharged")],
+            "history": [
+                history_row("actor", "a001", "status", sim_time, state)
+                for sim_time, state in [
+                    (10, "admitted"),
+                    (20, "under_treatment"),
+                    (30, "discharged"),
+                ]
+            ],
+        },
+        branches=_TRUNK,
     )
     return tmp_path
 
@@ -130,61 +115,29 @@ def _build_fact_emit(tmp_path: Path) -> Path:
       - e002: last_mutation_sim_time=20
       - e003: last_mutation_sim_time=30
     """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _ENTITY_COLUMNS)
-    conn.execute(f'CREATE TABLE "records__entity" ({col_ddl})')
-    for record_index, (rec_id, sim_time, name, status) in enumerate(
-        [
-            ("e001", 10, "Alice", "active"),
-            ("e002", 20, "Bob", "active"),
-            ("e003", 30, "Carol", "active"),
-        ]
-    ):
-        conn.execute(
-            'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [
-                "trunk",
-                rec_id,
-                sim_time,
-                True,
-                None,
-                sim_time,
-                record_index,
-                name,
-                status,
-            ],
-        )
+    entities = [
+        ("e001", 10, "Alice", "active"),
+        ("e002", 20, "Bob", "active"),
+        ("e003", 30, "Carol", "active"),
+    ]
     # prop__status is history-tracked, so each record carries its genesis
     # history row at creation (the contract's unconditional creation seed).
-    hist_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _HISTORY_COLUMNS)
-    conn.execute(f'CREATE TABLE "history" ({hist_ddl})')
-    for rec_id, sim_time in [("e001", 10), ("e002", 20), ("e003", 30)]:
-        conn.execute(
-            'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-            ["trunk", "entity", rec_id, "status", sim_time, "active"],
-        )
-    conn.close()
-
     write_emit(
         tmp_path,
-        tables=[
-            {
-                "name": "records__entity",
-                "category": "records",
-                "columns": _ENTITY_COLUMNS,
-                "rows": 3,
-                "record_kind": "entity",
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLUMNS,
-                "rows": 3,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        types=(_listed_type("entity"),),
+        rows={
+            "records__entity": [
+                _row(rec_id, record_index, sim_time, sim_time, name, status)
+                for record_index, (rec_id, sim_time, name, status) in enumerate(
+                    entities
+                )
+            ],
+            "history": [
+                history_row("entity", rec_id, "status", sim_time, status)
+                for rec_id, sim_time, _, status in entities
+            ],
+        },
+        branches=_TRUNK,
     )
     return tmp_path
 

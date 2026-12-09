@@ -1,13 +1,29 @@
+# Recipe: mnar-correlated-nulls
+# ============================================================
+# Teaches: Missing-not-at-random: the loss depends on the data. The
+#   `correlated` placement weights the draw five to one toward patients whose
+#   `prop__status` is `discharged`, so the discharged patient is the likelier
+#   loss. The bed world has two patients, so the recipe shows the grammar and
+#   one weighted draw (Alice, discharged), not a rate.
+#
+# validate: nothing fails. The name is untracked free text.
+#
+# defects.json: missing_value x1 on p001's `prop__name`, impact `none`.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   patient.csv id 0 (Alice, `discharged`) has `name` empty.
+
 seed: 3
 operations:
   - kind: null_cells
-    name: mnar_null_active_actor_name
+    name: mnar_null_discharged_patient_name
     target:
-      table: records__actor
+      table: records__patient
       columns: [prop__name]
-    amount: { rate: 1.0 }
+    amount: { count: 1 }
     placement:
       kind: correlated
       column: prop__status
-      value: active
+      value: discharged
       weight: 5.0

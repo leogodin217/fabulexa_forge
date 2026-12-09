@@ -1,27 +1,28 @@
 """End-to-end driver tests for the declared-stream grammar: declared-but-empty
-topics, author-declared sub-type multiplicity (replacing the retired Layer-B
-auto-split), Debezium table_identity + per-stream value schemas, and
-determinism.
+topics, Debezium table_identity + per-stream value schemas (a stream's
+route_table leaf is its kind), and determinism.
 
 Layer B (topic_template rendering, groups regrouping) is retired: a stream's
 declared `name` is its topic, one-to-one — there is no successor test for the
 retired `StreamTopicSchemaUnambiguous` cross-kind-topic rule (a topic can no
 longer straddle two kinds; each stream is one kind or one membership table).
 
-All emits are built in-process (no shared recipe fixture).
+Every emit is built in-process through `_support.sidecar_builder.write_emit`.
 """
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
-import duckdb
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import enum_options as _enum_options
-from _support.sidecar_builder import identity_column as _identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
+from _support.sidecar_builder import (
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    write_emit,
+)
 
 from fabulexa_forge.config.models import (
     DebeziumConfig,
@@ -34,154 +35,125 @@ from fabulexa_forge.exporters.streaming.driver import stream_export
 from fabulexa_forge.exporters.streaming.engine import build_topic_set
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import _ddl, _membership_table_spec, make_anchor
+from ._helpers import make_anchor
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from pathlib import Path
+
+    from fabulexa_forge.exporters.streaming.types import StreamOutcome
 
 _DAY = 86_400_000_000_000  # 1 day in nanoseconds
 
-# ---------------------------------------------------------------------------
-# Column definitions
-# ---------------------------------------------------------------------------
-
-_RECORD_COLS_ACTOR: list[dict[str, Any]] = [
-    _identity_column("fork_path", "VARCHAR"),
-    _identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    _identity_column("record_index", "BIGINT"),
-    {"name": "prop__actor_type", "type": "VARCHAR"},
-    {
-        "name": "prop__name",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
+_BRANCHES = [
+    {"fork_path": "trunk", "parent": None, "slice_at": 9999, "replication": ""}
 ]
 
-_HISTORY_COLS: list[dict[str, Any]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+#: Every kind the record emit declares, each with one constant `name`.
+_KINDS = ("customer", "staff", "vip_customer")
 
 # ---------------------------------------------------------------------------
 # Emit builder helpers
 # ---------------------------------------------------------------------------
 
 
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, Any]],
-    rows: int,
-    record_kind: str | None = None,
-) -> dict[str, object]:
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
+def _record_row(record_id: str, record_index: int, name: str) -> dict[str, object]:
+    """One active `records__<kind>` row created on day `record_index + 1`."""
+    created = (record_index + 1) * _DAY
+    return {
+        "fork_path": "trunk",
+        "record_id": record_id,
+        "created_sim_time": created,
+        "active": True,
+        "deactivated_at": None,
+        "last_mutation_sim_time": created,
+        "record_index": record_index,
+        "origin": "listed",
+        "origin_number": record_index,
+        "prop__name": name,
     }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    return spec
 
 
-def _build_actor_emit(
-    tmp_path: Path,
-    actor_rows: list[tuple[Any, ...]],
+def _build_kinds_emit(
+    tmp_path: Path, rows: Mapping[str, Sequence[dict[str, object]]]
 ) -> Path:
-    """Build a minimal emit with a sub-typed 'actor' kind.
-
-    enum_domains maps actor to sub-types {customer, vip_customer, staff}.
-    Columns: fork_path, record_id, created_sim_time, active, deactivated_at,
-    last_mutation_sim_time, record_index, prop__actor_type, prop__name.
-    """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl("records__actor", _RECORD_COLS_ACTOR))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
-    ph = ", ".join("?" for _ in _RECORD_COLS_ACTOR)
-    for row in actor_rows:
-        conn.execute(f'INSERT INTO "records__actor" VALUES ({ph})', list(row))
-    conn.close()
-
-    _write_sidecar(
+    """Build an emit declaring every kind in `_KINDS` as a dimension type
+    with a constant `prop__name`; `rows` maps a kind to its records rows."""
+    write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor",
-                "records",
-                _RECORD_COLS_ACTOR,
-                len(actor_rows),
-                record_kind="actor",
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLS, 0),
+        types=[
+            TypeDecl(
+                name=kind,
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                properties=(
+                    prop_column(
+                        "prop__name",
+                        "VARCHAR",
+                        history_tracked=False,
+                        temporal_class="constant",
+                    ),
+                ),
+            )
+            for kind in _KINDS
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
-        extra={
-            "enum_domains": {
-                "actor": {
-                    "actor_type": _enum_options("customer", "vip_customer", "staff")
-                }
-            },
-        },
+        rows={f"records__{kind}": kind_rows for kind, kind_rows in rows.items()},
+        branches=_BRANCHES,
     )
     return tmp_path
 
 
-# Sample actor rows: (fork_path, record_id, created_sim_time, active,
-#   deactivated_at, last_mutation_sim_time, record_index, prop__actor_type, prop__name)
-_CUSTOMER_ROW = ("trunk", "c1", 1 * _DAY, True, None, 1 * _DAY, 0, "customer", "Alice")
-_VIP_ROW = ("trunk", "v1", 2 * _DAY, True, None, 2 * _DAY, 1, "vip_customer", "Bob")
-_STAFF_ROW = ("trunk", "s1", 3 * _DAY, True, None, 3 * _DAY, 2, "staff", "Charlie")
-
+_ALICE = _record_row("c1", 0, "Alice")
+_BOB = _record_row("v1", 1, "Bob")
+_CHARLIE = _record_row("s1", 2, "Charlie")
 
 # ---------------------------------------------------------------------------
-# Config builder helpers
+# Config and run helpers
 # ---------------------------------------------------------------------------
-
-
-def _kind_stream(
-    name: str,
-    kind: str,
-    properties: list[str],
-    sub_types: list[str] | None = None,
-) -> KindStream:
-    return KindStream(name=name, kind=kind, properties=properties, sub_types=sub_types)
 
 
 def _state_changes_config(
-    streams: list[KindStream],
+    streams: list[KindStream | MembershipStream],
     debezium: DebeziumConfig | None = None,
 ) -> StreamConfig:
     return StreamConfig(content="state-changes", streams=streams, debezium=debezium)
 
 
-def _debezium_source() -> DebeziumSourceIdentity:
-    return DebeziumSourceIdentity(
-        connector="postgresql",
-        name="myserver",
-        db="testdb",
-        **{"schema": "public"},
-        version="1.9.0.Final",
-    )
-
-
 def _debezium_config(
-    schemas_enable: bool = True,
-    table_identity: str = "source_table",
+    schemas_enable: bool, table_identity: Literal["source_table", "topic"]
 ) -> DebeziumConfig:
     return DebeziumConfig(
-        source=_debezium_source(),
+        source=DebeziumSourceIdentity(
+            connector="postgresql",
+            name="myserver",
+            db="testdb",
+            **{"schema": "public"},
+            version="1.9.0.Final",
+        ),
         schemas_enable=schemas_enable,
-        table_identity=table_identity,  # type: ignore[arg-type]
+        table_identity=table_identity,
     )
+
+
+def _export_to_dir(
+    emit_dir: Path,
+    config: StreamConfig,
+    out_dir: Path,
+    fmt: Literal["jsonl", "debezium"],
+) -> StreamOutcome:
+    """Run `stream_export` to a file sink under `out_dir` (created here)."""
+    out_dir.mkdir()
+    anchor = make_anchor() if fmt == "debezium" else None
+    with open_emit(emit_dir) as emit:
+        return stream_export(
+            emit,
+            config,
+            fmt=fmt,
+            sink="file",
+            out=out_dir,
+            anchor=anchor,
+            notice_sink=discard_notice_sink,
+        )
 
 
 def _read_jsonl_lines(path: Path) -> list[dict[str, Any]]:
@@ -194,105 +166,6 @@ def _read_jsonl_lines(path: Path) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Author-declared sub-type multiplicity (replaces the retired auto-split)
-# ---------------------------------------------------------------------------
-
-
-class TestDeclaredSubTypeMultiplicity:
-    """Per-sub-type topics now come from declaring N streams, not auto-splitting."""
-
-    def test_three_streams_one_per_subtype_produce_three_topic_files(
-        self, tmp_path: Path
-    ) -> None:
-        """Three separately-declared sub_types-scoped streams produce three
-        distinct topic files, each named for its own stream."""
-        emit_dir = _build_actor_emit(tmp_path, [_CUSTOMER_ROW, _VIP_ROW, _STAFF_ROW])
-        config = _state_changes_config(
-            [
-                _kind_stream("customers", "actor", [], sub_types=["customer"]),
-                _kind_stream("vips", "actor", [], sub_types=["vip_customer"]),
-                _kind_stream("staff", "actor", [], sub_types=["staff"]),
-            ]
-        )
-        out_dir = tmp_path / "out"
-        out_dir.mkdir()
-        with open_emit(emit_dir) as emit:
-            outcome = stream_export(
-                emit,
-                config,
-                fmt="jsonl",
-                sink="file",
-                out=out_dir,
-                anchor=None,
-                notice_sink=discard_notice_sink,
-            )
-
-        assert (out_dir / "customers.jsonl").exists()
-        assert (out_dir / "vips.jsonl").exists()
-        assert (out_dir / "staff.jsonl").exists()
-        assert outcome.events_per_topic["customers"] == 1
-        assert outcome.events_per_topic["vips"] == 1
-        assert outcome.events_per_topic["staff"] == 1
-
-    def test_kind_field_on_jsonl_stays_actor_regardless_of_sub_type(
-        self, tmp_path: Path
-    ) -> None:
-        """The 'kind' field on the JSONL object stays 'actor', not the sub-type."""
-        emit_dir = _build_actor_emit(tmp_path, [_CUSTOMER_ROW])
-        config = _state_changes_config(
-            [_kind_stream("customers", "actor", [], sub_types=["customer"])]
-        )
-        out_dir = tmp_path / "out"
-        out_dir.mkdir()
-        with open_emit(emit_dir) as emit:
-            stream_export(
-                emit,
-                config,
-                fmt="jsonl",
-                sink="file",
-                out=out_dir,
-                anchor=None,
-                notice_sink=discard_notice_sink,
-            )
-
-        lines = _read_jsonl_lines(out_dir / "customers.jsonl")
-        assert len(lines) == 1
-        assert lines[0]["kind"] == "actor"
-
-
-# ---------------------------------------------------------------------------
-# Combined stream: one topic covers every sub-type
-# ---------------------------------------------------------------------------
-
-
-class TestCombinedStream:
-    """A stream with no sub_types scope covers the kind's full domain in one
-    topic — the combined-stream case."""
-
-    def test_combined_stream_single_topic_all_subtypes(self, tmp_path: Path) -> None:
-        """One 'actors' stream (no sub_types) puts every sub-type's events on
-        one topic."""
-        emit_dir = _build_actor_emit(tmp_path, [_CUSTOMER_ROW, _VIP_ROW, _STAFF_ROW])
-        config = _state_changes_config([_kind_stream("actors", "actor", [])])
-        out_dir = tmp_path / "out"
-        out_dir.mkdir()
-        with open_emit(emit_dir) as emit:
-            outcome = stream_export(
-                emit,
-                config,
-                fmt="jsonl",
-                sink="file",
-                out=out_dir,
-                anchor=None,
-                notice_sink=discard_notice_sink,
-            )
-
-        assert outcome.events_per_topic == {"actors": 3}
-        assert (out_dir / "actors.jsonl").exists()
-        assert not (out_dir / "customer.jsonl").exists()
-
-
-# ---------------------------------------------------------------------------
 # Declared-but-empty topics
 # ---------------------------------------------------------------------------
 
@@ -301,30 +174,20 @@ class TestDeclaredButEmptyTopic:
     """A declared stream with zero matching rows yields an empty file and a
     zero count — declared intent, not observed rows, drives topic existence."""
 
-    def test_empty_subtype_stream_yields_empty_file_and_zero_count(
+    def test_empty_kind_stream_yields_empty_file_and_zero_count(
         self, tmp_path: Path
     ) -> None:
-        """A sub_types-scoped stream matching zero rows creates an empty
-        .jsonl and reports events_per_topic == 0."""
-        emit_dir = _build_actor_emit(tmp_path, [_STAFF_ROW])
+        """A stream over a kind with zero rows creates an empty .jsonl and
+        reports events_per_topic == 0."""
+        emit_dir = _build_kinds_emit(tmp_path, {"staff": [_CHARLIE]})
         config = _state_changes_config(
             [
-                _kind_stream("customers", "actor", [], sub_types=["customer"]),
-                _kind_stream("staff", "actor", [], sub_types=["staff"]),
+                KindStream(name="customers", kind="customer", properties=[]),
+                KindStream(name="staff", kind="staff", properties=[]),
             ]
         )
         out_dir = tmp_path / "out"
-        out_dir.mkdir()
-        with open_emit(emit_dir) as emit:
-            outcome = stream_export(
-                emit,
-                config,
-                fmt="jsonl",
-                sink="file",
-                out=out_dir,
-                anchor=None,
-                notice_sink=discard_notice_sink,
-            )
+        outcome = _export_to_dir(emit_dir, config, out_dir, "jsonl")
 
         customers_file = out_dir / "customers.jsonl"
         assert customers_file.exists()
@@ -335,11 +198,11 @@ class TestDeclaredButEmptyTopic:
     def test_empty_topic_stdout_writes_no_bytes(self, tmp_path: Path) -> None:
         """stdout sink writes no bytes for an empty topic but still reports
         its zero count."""
-        emit_dir = _build_actor_emit(tmp_path, [_STAFF_ROW])
+        emit_dir = _build_kinds_emit(tmp_path, {"staff": [_CHARLIE]})
         config = _state_changes_config(
             [
-                _kind_stream("customers", "actor", [], sub_types=["customer"]),
-                _kind_stream("staff", "actor", [], sub_types=["staff"]),
+                KindStream(name="customers", kind="customer", properties=[]),
+                KindStream(name="staff", kind="staff", properties=[]),
             ]
         )
         with open_emit(emit_dir) as emit:
@@ -388,63 +251,42 @@ class TestBuildTopicSetDeclarationOrder:
 
 
 class TestDebeziumTableIdentity:
-    """source.table follows table_identity even inside a combined stream."""
+    """source.table follows table_identity: the route_table leaf (the kind)
+    or the declaring stream's name."""
 
-    def test_source_table_reports_route_table_inside_combined_stream(
+    def test_route_table_leaf_is_the_kind_under_source_table_identity(
         self, tmp_path: Path
     ) -> None:
-        """table_identity='source_table': inside one combined topic, each
-        event's source.table is its own leaf (sub_type), not the stream name."""
-        emit_dir = _build_actor_emit(tmp_path, [_CUSTOMER_ROW, _VIP_ROW])
+        """table_identity='source_table': every event of a stream reports its
+        kind as source.table, and its value schema is named after the kind —
+        the route_table leaf is the kind, never the stream name."""
+        emit_dir = _build_kinds_emit(tmp_path, {"customer": [_ALICE, _BOB]})
         config = _state_changes_config(
-            [_kind_stream("actors", "actor", [])],
+            [KindStream(name="customers_feed", kind="customer", properties=[])],
             debezium=_debezium_config(
-                schemas_enable=False, table_identity="source_table"
+                schemas_enable=True, table_identity="source_table"
             ),
         )
-        anchor = make_anchor()
         out_dir = tmp_path / "out"
-        out_dir.mkdir()
-        with open_emit(emit_dir) as emit:
-            stream_export(
-                emit,
-                config,
-                fmt="debezium",
-                sink="file",
-                out=out_dir,
-                anchor=anchor,
-                notice_sink=discard_notice_sink,
-            )
+        _export_to_dir(emit_dir, config, out_dir, "debezium")
 
-        lines = _read_jsonl_lines(out_dir / "actors.jsonl")
+        lines = _read_jsonl_lines(out_dir / "customers_feed.jsonl")
         assert len(lines) == 2
-        tables = {ln["source"]["table"] for ln in lines}
-        # Both events share the topic 'actors' but report their own leaf.
-        assert tables == {"customer", "vip_customer"}
+        assert {ln["payload"]["source"]["table"] for ln in lines} == {"customer"}
+        assert {ln["schema"]["name"] for ln in lines} == {"myserver.customer.Envelope"}
 
     def test_source_table_reports_stream_name_under_topic_identity(
         self, tmp_path: Path
     ) -> None:
-        """table_identity='topic': every event in the combined stream reports
-        the declaring stream's name, constant across sub-types."""
-        emit_dir = _build_actor_emit(tmp_path, [_CUSTOMER_ROW, _VIP_ROW])
+        """table_identity='topic': every event in the stream reports the
+        declaring stream's name."""
+        emit_dir = _build_kinds_emit(tmp_path, {"customer": [_ALICE, _BOB]})
         config = _state_changes_config(
-            [_kind_stream("actors", "actor", [])],
+            [KindStream(name="actors", kind="customer", properties=[])],
             debezium=_debezium_config(schemas_enable=False, table_identity="topic"),
         )
-        anchor = make_anchor()
         out_dir = tmp_path / "out"
-        out_dir.mkdir()
-        with open_emit(emit_dir) as emit:
-            stream_export(
-                emit,
-                config,
-                fmt="debezium",
-                sink="file",
-                out=out_dir,
-                anchor=anchor,
-                notice_sink=discard_notice_sink,
-            )
+        _export_to_dir(emit_dir, config, out_dir, "debezium")
 
         lines = _read_jsonl_lines(out_dir / "actors.jsonl")
         assert len(lines) == 2
@@ -456,62 +298,18 @@ class TestDebeziumPerStreamValueSchema:
     """The value schema is built per stream, keyed correctly for each
     table_identity value."""
 
-    def test_schema_present_per_route_table_under_source_table_identity(
-        self, tmp_path: Path
-    ) -> None:
-        """table_identity='source_table': each distinct route_table inside a
-        combined stream gets its own schema (named after that leaf)."""
-        emit_dir = _build_actor_emit(tmp_path, [_CUSTOMER_ROW, _VIP_ROW])
-        config = _state_changes_config(
-            [_kind_stream("actors", "actor", [])],
-            debezium=_debezium_config(
-                schemas_enable=True, table_identity="source_table"
-            ),
-        )
-        anchor = make_anchor()
-        out_dir = tmp_path / "out"
-        out_dir.mkdir()
-        with open_emit(emit_dir) as emit:
-            stream_export(
-                emit,
-                config,
-                fmt="debezium",
-                sink="file",
-                out=out_dir,
-                anchor=anchor,
-                notice_sink=discard_notice_sink,
-            )
-
-        lines = _read_jsonl_lines(out_dir / "actors.jsonl")
-        schema_names = {ln["schema"]["name"] for ln in lines}
-        assert schema_names == {
-            "myserver.customer.Envelope",
-            "myserver.vip_customer.Envelope",
-        }
-
     def test_schema_present_per_stream_under_topic_identity(
         self, tmp_path: Path
     ) -> None:
         """table_identity='topic': one schema, keyed by the stream name,
-        covers every sub-type inside the combined stream."""
-        emit_dir = _build_actor_emit(tmp_path, [_CUSTOMER_ROW, _VIP_ROW])
+        covers every event of the stream."""
+        emit_dir = _build_kinds_emit(tmp_path, {"customer": [_ALICE, _BOB]})
         config = _state_changes_config(
-            [_kind_stream("actors", "actor", [])],
+            [KindStream(name="actors", kind="customer", properties=[])],
             debezium=_debezium_config(schemas_enable=True, table_identity="topic"),
         )
-        anchor = make_anchor()
         out_dir = tmp_path / "out"
-        out_dir.mkdir()
-        with open_emit(emit_dir) as emit:
-            stream_export(
-                emit,
-                config,
-                fmt="debezium",
-                sink="file",
-                out=out_dir,
-                anchor=anchor,
-                notice_sink=discard_notice_sink,
-            )
+        _export_to_dir(emit_dir, config, out_dir, "debezium")
 
         lines = _read_jsonl_lines(out_dir / "actors.jsonl")
         schema_names = {ln["schema"]["name"] for ln in lines}
@@ -519,27 +317,18 @@ class TestDebeziumPerStreamValueSchema:
 
     def test_two_streams_get_two_independent_schemas(self, tmp_path: Path) -> None:
         """Each declared stream gets its own schema — no cross-stream sharing."""
-        emit_dir = _build_actor_emit(tmp_path, [_CUSTOMER_ROW, _STAFF_ROW])
+        emit_dir = _build_kinds_emit(
+            tmp_path, {"customer": [_ALICE], "staff": [_CHARLIE]}
+        )
         config = _state_changes_config(
             [
-                _kind_stream("customers", "actor", ["name"], sub_types=["customer"]),
-                _kind_stream("staff", "actor", [], sub_types=["staff"]),
+                KindStream(name="customers", kind="customer", properties=["name"]),
+                KindStream(name="staff", kind="staff", properties=[]),
             ],
             debezium=_debezium_config(schemas_enable=True, table_identity="topic"),
         )
-        anchor = make_anchor()
         out_dir = tmp_path / "out"
-        out_dir.mkdir()
-        with open_emit(emit_dir) as emit:
-            stream_export(
-                emit,
-                config,
-                fmt="debezium",
-                sink="file",
-                out=out_dir,
-                anchor=anchor,
-                notice_sink=discard_notice_sink,
-            )
+        _export_to_dir(emit_dir, config, out_dir, "debezium")
 
         customer_lines = _read_jsonl_lines(out_dir / "customers.jsonl")
         staff_lines = _read_jsonl_lines(out_dir / "staff.jsonl")
@@ -565,37 +354,19 @@ class TestDeterminism:
         """Two runs of the same emit + config produce byte-identical files."""
         config = _state_changes_config(
             [
-                _kind_stream("customers", "actor", [], sub_types=["customer"]),
-                _kind_stream("vips", "actor", [], sub_types=["vip_customer"]),
-                _kind_stream("staff", "actor", [], sub_types=["staff"]),
+                KindStream(name="customers", kind="customer", properties=[]),
+                KindStream(name="vips", kind="vip_customer", properties=[]),
+                KindStream(name="staff", kind="staff", properties=[]),
             ]
         )
-        emit_dir = _build_actor_emit(tmp_path, [_CUSTOMER_ROW, _VIP_ROW, _STAFF_ROW])
+        emit_dir = _build_kinds_emit(
+            tmp_path,
+            {"customer": [_ALICE], "vip_customer": [_BOB], "staff": [_CHARLIE]},
+        )
         out1 = tmp_path / "out1"
         out2 = tmp_path / "out2"
-        out1.mkdir()
-        out2.mkdir()
-
-        with open_emit(emit_dir) as emit:
-            outcome1 = stream_export(
-                emit,
-                config,
-                fmt="jsonl",
-                sink="file",
-                out=out1,
-                anchor=None,
-                notice_sink=discard_notice_sink,
-            )
-        with open_emit(emit_dir) as emit:
-            outcome2 = stream_export(
-                emit,
-                config,
-                fmt="jsonl",
-                sink="file",
-                out=out2,
-                anchor=None,
-                notice_sink=discard_notice_sink,
-            )
+        outcome1 = _export_to_dir(emit_dir, config, out1, "jsonl")
+        outcome2 = _export_to_dir(emit_dir, config, out2, "jsonl")
 
         assert outcome1.events_per_topic == outcome2.events_per_topic
         assert outcome1.total_events == outcome2.total_events
@@ -611,123 +382,61 @@ class TestDeterminism:
 # ---------------------------------------------------------------------------
 
 
+def _membership_owner(name: str, collection: str) -> EngineKindDecl:
+    """An engine kind owning one element-less membership collection."""
+    return EngineKindDecl(
+        name=name,
+        role="dimension",
+        description=f"Owner of the {collection} membership.",
+        columns=(),
+        element_columns={collection: ()},
+    )
+
+
 class TestMembershipDeclaredButEmptyTopic:
     """A selected membership table present in the emit but yielding zero events."""
-
-    _MEM_COLS: list[dict[str, Any]] = [
-        _identity_column("fork_path", "VARCHAR"),
-        _identity_column("record_id", "VARCHAR"),
-        {"name": "joined_sim_time", "type": "BIGINT"},
-        {"name": "left_sim_time", "type": "BIGINT"},
-    ]
-
-    #: Election resolution requires the owner kind to carry a declared
-    #: records table, even under the no-`keys` default (see
-    #: `test_engine.py`'s `_owner_records_table_spec`).
-    _OWNER_RECORD_COLS: list[dict[str, Any]] = [
-        _identity_column("fork_path", "VARCHAR"),
-        _identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        _identity_column("record_index", "BIGINT"),
-    ]
-
-    def _build_two_membership_emit(
-        self,
-        tmp_path: Path,
-        waiters_rows: list[tuple[Any, ...]],
-        members_rows: list[tuple[Any, ...]],
-    ) -> Path:
-        db_path = tmp_path / "run.duckdb"
-        conn = duckdb.connect(str(db_path))
-        conn.execute(_ddl("membership__queue__waiters", self._MEM_COLS))
-        ph = ", ".join("?" for _ in self._MEM_COLS)
-        for row in waiters_rows:
-            conn.execute(
-                f'INSERT INTO "membership__queue__waiters" VALUES ({ph})', list(row)
-            )
-        conn.execute(_ddl("membership__team__members", self._MEM_COLS))
-        for row in members_rows:
-            conn.execute(
-                f'INSERT INTO "membership__team__members" VALUES ({ph})', list(row)
-            )
-        for owner_kind in ("queue", "team"):
-            conn.execute(_ddl(f"records__{owner_kind}", self._OWNER_RECORD_COLS))
-        conn.close()
-
-        _write_sidecar(
-            tmp_path,
-            tables=[
-                _membership_table_spec(
-                    "membership__queue__waiters",
-                    self._MEM_COLS,
-                    len(waiters_rows),
-                    "queue",
-                    "waiters",
-                ),
-                _membership_table_spec(
-                    "membership__team__members",
-                    self._MEM_COLS,
-                    len(members_rows),
-                    "team",
-                    "members",
-                ),
-                {
-                    "name": "records__queue",
-                    "category": "records",
-                    "record_kind": "queue",
-                    "columns": self._OWNER_RECORD_COLS,
-                    "rows": 0,
-                },
-                {
-                    "name": "records__team",
-                    "category": "records",
-                    "record_kind": "team",
-                    "columns": self._OWNER_RECORD_COLS,
-                    "rows": 0,
-                },
-            ],
-            branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
-        )
-        return tmp_path
 
     def test_empty_table_yields_zero_events_and_empty_file(
         self, tmp_path: Path
     ) -> None:
         """An empty membership table yields zero events and an empty .jsonl file."""
-        emit_dir = self._build_two_membership_emit(
-            tmp_path, [("trunk", "w1", 10, None)], []
+        write_emit(
+            tmp_path,
+            types=(),
+            engine_kinds=(
+                _membership_owner("engine__queue", "waiters"),
+                _membership_owner("engine__team", "members"),
+            ),
+            rows={
+                "membership__engine__queue__waiters": [
+                    {
+                        "fork_path": "trunk",
+                        "record_id": "w1",
+                        "joined_sim_time": 10,
+                        "left_sim_time": None,
+                        "join_index": 0,
+                    }
+                ]
+            },
+            branches=_BRANCHES,
         )
         config = StreamConfig(
             content="membership-events",
             streams=[
                 MembershipStream(
                     name="waiters_feed",
-                    membership={"kind": "queue", "property": "waiters"},
+                    membership={"kind": "engine__queue", "property": "waiters"},
                     fields=[],
                 ),
                 MembershipStream(
                     name="members_feed",
-                    membership={"kind": "team", "property": "members"},
+                    membership={"kind": "engine__team", "property": "members"},
                     fields=[],
                 ),
             ],
         )
         out_dir = tmp_path / "out"
-        out_dir.mkdir()
-
-        with open_emit(emit_dir) as emit:
-            outcome = stream_export(
-                emit,
-                config,
-                fmt="jsonl",
-                sink="file",
-                out=out_dir,
-                anchor=None,
-                notice_sink=discard_notice_sink,
-            )
+        outcome = _export_to_dir(tmp_path, config, out_dir, "jsonl")
 
         assert outcome.events_per_topic["members_feed"] == 0
         assert outcome.events_per_topic["waiters_feed"] >= 1

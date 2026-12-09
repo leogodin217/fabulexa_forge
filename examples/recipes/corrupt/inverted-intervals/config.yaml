@@ -1,10 +1,25 @@
+# Recipe: inverted-intervals
+# ============================================================
+# Teaches: A stay that ends before it begins: Alice's bed stay (b001) now
+#   joins on 2024-01-04 and leaves on 2024-01-03.
+#
+# validate: C10 (membership integrity: an interval may not end before it
+#   starts) fails.
+#
+# defects.json: inverted_interval x1 on b001's holder row (join_index 0),
+#   impact C10.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   The unedited proposal hides it: init comments out every membership
+#   junction. Uncomment the `bed.capacity__holders` junction, name it
+#   `bed_holders` and export again: bed_holders.csv bed_id 0 has `joined_at`
+#   2024-01-04 and `left_at` 2024-01-03.
+
 seed: 502
 operations:
-  # left_before_join swaps a closed interval's joined_sim_time and
-  # left_sim_time -- the C10 timing break: the member's own recorded
-  # interval now ends before it begins.
   - kind: distort_intervals
-    name: invert_oncall
+    name: invert_bed_stay
     mode: left_before_join
-    target: { table: membership__actor__oncall }
+    target: { table: membership__bed__capacity__holders }
     amount: { rate: 1.0 }

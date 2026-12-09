@@ -1,0 +1,67 @@
+sprint: references-timelines-intervals
+parent_branch: base-format-15
+baseline_sha: b1cc5eee7f365bdade99c13de9fcb763bb36c36f
+started: 2026-12-06
+current_phase: 3
+capabilities:
+  - corrupters: [any-kind references as one edge (Decision 11), identity columns refused by every writing class (Decision 12), member timelines on identity finished (Decision 16), conformant corrupter fixtures (Decision 20), the distort_intervals overlap golden]
+gates:
+  # Tiered (RULES v2 § Gates). This list is the common per-phase floor (the corrupter
+  # suites, shuffled; never -p no:randomly). Each phase's own gate (phases.<N>.gate)
+  # replaces or adds to it. No phase changes a shared surface (spec decision 8). The
+  # sprint-end ledger check is the full make check once on the final committed tree
+  # (spec § Sprint end): ~/.claude/handoffs/control2/gate make check
+  tests:
+    - "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q"
+phases:
+  1:
+    status: complete
+    name: "history_series without its post-slice row"
+    demo: "docs/sprints/references-timelines-intervals/demos/phase_1_history_series.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # floor, ~7 min"
+  2:
+    status: complete
+    name: "Member timelines on identity; the interval emit; membership_intervals and oncall retired"
+    demo: "docs/sprints/references-timelines-intervals/demos/phase_2_identity_timelines.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py tests/config/test_corrupt_config.py tests/exporters/base/test_plan.py -q  # floor + two renamed files, ~7.5 min"
+    steps:
+      - kind: source
+        summary: "distort_intervals._location from the operation-start row and its docstrings; tests/corrupters/_intervals.py (build_interval_timelines, build_join_order_pair); _golden_cases.py gains the interval_timelines fixture and ivl-distort-overlap, captured with FORGE_REGENERATE_GOLDENS=1 for that case only; the demo"
+      - kind: author
+        summary: "test_distort_intervals.py: the two ledgered tests re-pointed to build_interval_timelines (one renamed); claims 17, 29 (left_before_join half), 33, 34"
+        files:
+          - "tests/corrupters/operations/test_distort_intervals.py"
+      - kind: author
+        summary: "test_agreement.py: the five ledgered distort tests re-pointed to build_interval_timelines and re-targeted; claim 56; the seven entries run with --runxfail, then removed with the corrupters: key"
+        files:
+          - "tests/corrupters/test_agreement.py"
+          - "tests/port_ledger.yaml"
+      - kind: author
+        summary: "Retire build_membership_intervals, _series_oncall, _oncall_intervals and with_oncall; the recipe suite's emit becomes build_history_series; format-13 collection names renamed in test_corrupt_config.py and test_plan.py"
+        files:
+          - "tests/reader/_fixtures_build.py"
+          - "tests/recipes/test_corrupt_recipes.py"
+          - "tests/config/test_corrupt_config.py"
+          - "tests/exporters/base/test_plan.py"
+  3:
+    status: complete
+    name: "Any-kind references as one edge; the identity columns named"
+    demo: "docs/sprints/references-timelines-intervals/demos/phase_3_any_kind_edge.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # floor, ~7.5 min"
+    steps:
+      - kind: author
+        summary: "Rebuild first, green on today's code: claim 27's identity-column x writing-class matrix in test_validate_config.py; claim 20's five reference lines that hold today in test_engine_written_targets.py, plus the parent link's mispoint C19 branch on a small write_emit emit"
+        files:
+          - "tests/corrupters/test_validate_config.py"
+          - "tests/corrupters/test_engine_written_targets.py"
+      - kind: source
+        summary: "Decision 11: is_records_reference and the five predicates (is_mutable_column takes the ColumnSpec); records_reference_sibling covers any-kind, records_reference_kind_column, reference_target_kind replacing both _resolve_target_kind copies; null_cells writes the three encodings; dangle and mispoint read the row's ref_kind__; test_selection.py's one call adapted; cspan-null-engine-any-kind regenerated; the demo"
+      - kind: author
+        summary: "test_any_kind_references.py (claims 23-25, NULL-kind filter); claim 26 in test_validate_config.py; claim 20's decision lines in test_engine_written_targets.py; the three operations' unit tests"
+        files:
+          - "tests/corrupters/test_any_kind_references.py"
+          - "tests/corrupters/test_validate_config.py"
+          - "tests/corrupters/test_engine_written_targets.py"
+          - "tests/corrupters/operations/test_null_cells.py"
+          - "tests/corrupters/operations/test_dangle_reference.py"
+          - "tests/corrupters/operations/test_mispoint_reference.py"

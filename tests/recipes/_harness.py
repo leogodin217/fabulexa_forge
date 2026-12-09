@@ -12,8 +12,8 @@ Provides:
   - assert_recipe_output — compare DuckDB output against a RecipeExpectation
   - assert_stream_output — compare <kind>.jsonl output against a StreamRecipeExpectation
   - assert_corrupt_output — compare defects.json against a CorruptRecipeExpectation
-  - failing_checks_in_manifest_vocabulary — scope validate()'s failing checks to
-    the manifest's C1-C12 impact vocabulary, for manifest/validate agreement tests
+  - failing_and_declared — validate's whole failing set on a corrupted emit and
+    its manifest's impact union, for manifest/validate agreement tests
   - RecipeCorpusError / RecipeExpectationError — test-only exceptions
 """
 
@@ -22,14 +22,15 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal, get_args
 
 import duckdb
 import yaml
 from pydantic import BaseModel, ValidationError
 
-if TYPE_CHECKING:
-    from fabulexa_forge.reader.conformance import ConformanceReport
+from fabulexa_forge.corrupters.impact.drafts import Sentinel
+from fabulexa_forge.reader.conformance import validate
+from fabulexa_forge.reader.emit import open_emit
 
 # ---------------------------------------------------------------------------
 # Test-only exceptions
@@ -45,35 +46,47 @@ class RecipeExpectationError(Exception):
 
 
 # ---------------------------------------------------------------------------
-# Manifest / validate agreement scoping
+# Manifest / validate agreement
 # ---------------------------------------------------------------------------
 
-# fabulexa_forge.corrupters.manifest.ImpactCode's vocabulary: C6, C7, C9-C13, C16,
-# or the 'beyond-c1-c12' sentinel. C13's genesis clause is breakable and declarable
-# (insert_rows, schema_drift rename, shift_sim_time offset, drop_events), so it is
-# inside the comparison vocabulary, as is C16 (the cell-mutation operations).
-# C14 and C15 stay outside it entirely -- a sidecar-only check and a surface-only
-# check no corrupter can break -- so a manifest impact union never carries them
-# and validate()'s failing set is scoped to exclude them.
-_MANIFEST_VOCABULARY: frozenset[str] = frozenset(
-    {*(f"C{i}" for i in range(1, 14)), "C16"}
+IMPACT_SENTINELS: frozenset[str] = frozenset(get_args(Sentinel))
+"""The impact sentinels ('contract-only', 'none'): a defect's impact when no
+check fires, so never part of an impact union."""
+
+_STRUCTURAL_CHECKS_NEVER_BROKEN: frozenset[str] = frozenset(
+    {"C1", "C2", "C4", "C5", "C8", "C15"}
 )
+"""The structural checks no corrupter breaks: every structural check of the base
+format but C3 and C12, which a `schema_drift` column act breaks on purpose and
+declares. C13, half structural, is compared by code like any declarable check."""
 
 
-def failing_checks_in_manifest_vocabulary(report: "ConformanceReport") -> set[str]:
-    """The subset of validate()'s failing checks within the manifest's vocabulary.
+def failing_and_declared(out_dir: Path) -> tuple[set[str], set[str]]:
+    """validate's whole failing set on a corrupted emit, and its declared impact.
 
     Args:
-        report: A ConformanceReport from conformance.validate().
+        out_dir: A corrupt run's output directory (run.duckdb, base.json and
+            defects.json).
 
     Returns:
-        The failing check ids intersected with C1-C13 and C16. C14 and C15
-        are excluded: the manifest's ImpactCode vocabulary cannot express them (no
-        corrupter can break a sidecar-only sub-type check or a surface-only check),
-        so a C14/C15 break stays outside both sides of a manifest/validate
-        agreement comparison.
+        A tuple of (every check validate fails on the emit, structural or
+        semantic; the union of every defect's impact in defects.json, sentinels
+        included).
+
+    Raises:
+        AssertionError: validate fails a structural check other than C3 and C12.
     """
-    return {r.check for r in report.results if not r.passed} & _MANIFEST_VOCABULARY
+    with open_emit(out_dir) as corrupted:
+        report = validate(corrupted)
+    failing = {result.check for result in report.results if not result.passed}
+    broken_structural = failing & _STRUCTURAL_CHECKS_NEVER_BROKEN
+    if broken_structural:
+        raise AssertionError(
+            f"structural checks other than C3 and C12 fail: {sorted(broken_structural)}"
+        )
+    manifest = json.loads((out_dir / "defects.json").read_text(encoding="utf-8"))
+    declared = {code for defect in manifest["defects"] for code in defect["impact"]}
+    return failing, declared
 
 
 # ---------------------------------------------------------------------------
@@ -496,7 +509,7 @@ class CorruptRecipeExpectation(BaseModel):
     """Expected ``counts.by_class`` mapping — exact match against defects.json."""
     impact_union: list[str]
     """Expected non-sentinel impact-code set (order-insensitive): every real
-    ImpactCode the manifest's defects union to, excluding 'beyond-c1-c12'."""
+    ImpactCode the manifest's defects union to, excluding the sentinels."""
     contains_defects: list[dict[str, Any]] = []
     """Each entry must match at least one manifest defect.
 
@@ -598,7 +611,7 @@ def assert_corrupt_output(
         code
         for defect in manifest["defects"]
         for code in defect["impact"]
-        if code != "beyond-c1-c12"
+        if code not in IMPACT_SENTINELS
     }
     expected_impact_union = set(expectation.impact_union)
     if actual_impact_union != expected_impact_union:

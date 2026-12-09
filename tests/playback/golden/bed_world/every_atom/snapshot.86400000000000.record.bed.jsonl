@@ -1,0 +1,3 @@
+[["record_id","string"],["created_sim_time","int64"],["active","bool"],["deactivated_at","int64"],["record_index","int64"],["origin","string"],["origin_number","int64"],["prop__capacity__units","string"],["prop__capacity__queue","string"],["prop__ward","string"],["created_sim_time_ts","string"],["deactivated_at_ts","string"]]
+["b001",50,true,null,0,"listed",null,"1","q002","north","2024-01-01T00:00:00+00:00",null]
+["b002",50,true,null,1,"listed",null,"1","q002","south","2024-01-01T00:00:00+00:00",null]

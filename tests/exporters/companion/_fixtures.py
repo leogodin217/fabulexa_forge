@@ -1,22 +1,41 @@
 """Shared emit fixtures for companion writer tests (artifacts / manifest /
 readme). `write_minimal_emit` covers the placement/field-set tests, which
 read only sidecar identity facts (version, branch, runtime) -- never table
-contents -- so one bare `fixed`-category table and an empty run.duckdb
-suffice. `write_documented_emit` + `documented_actor_table_report` cover the
+contents -- so an emit declaring no type, only the fixed `history` table,
+suffices. `write_documented_emit` + `documented_actor_table_report` cover the
 data-dictionary resolution tests, which need a records-category source with
 every documentation shape the dictionary module resolves.
+
+Both write through `_support.sidecar_builder.write_emit`, from declarations,
+with no rows. Where the base-format contract forces a difference from the
+format-13 shapes:
+
+- The minimal emit's bare `clinic_settings` fixed table is gone: `history` is
+  the only fixed table a declared emit carries.
+- `team` and `actor` are listed-origin dimension types.
+- The author-declared `membership__actor__team` collection no longer exists:
+  `actor` is a unit-capacity owner type whose
+  `membership__actor__capacity__holders` (holder `team`, `elem__claim`) is
+  the membership-family source, so `records__actor` carries the capacity
+  block before its properties, its `capacity__queue` names the
+  `engine__queue` kind the emit declares, and
+  `structural_identity_table_report` carries `owner_id` from the composed
+  holders table.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import duckdb
+from _support.emit_rows import member_columns
 from _support.sidecar_builder import (
-    identity_column,
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
     key_space,
     partition_key,
     prop_column,
+    reference_columns,
     write_emit,
 )
 
@@ -30,18 +49,6 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Mapping
 
-_MINIMAL_TABLES: list[dict[str, object]] = [
-    {
-        "name": "clinic_settings",
-        "category": "fixed",
-        "rows": 1,
-        "columns": [
-            {"name": "setting_key", "type": "VARCHAR"},
-            {"name": "setting_value", "type": "VARCHAR"},
-        ],
-    }
-]
-
 
 def write_minimal_emit(
     dest: "Path",
@@ -49,15 +56,14 @@ def write_minimal_emit(
     branches: list[dict[str, object]] | None = None,
     extra: dict[str, object] | None = None,
 ) -> None:
-    """Write a minimal one-table emit (sidecar + empty run.duckdb) to `dest`.
+    """Write a minimal emit (no declared type, empty `history`) to `dest`.
 
     Args:
         dest: The emit directory; base.json and run.duckdb are written inside it.
         branches: Overrides the default single-trunk branch, when given.
         extra: Optional extra top-level sidecar blocks (e.g. `runtime`).
     """
-    write_emit(dest, tables=_MINIMAL_TABLES, branches=branches, extra=extra)
-    duckdb.connect(str(dest / "run.duckdb")).close()
+    write_emit(dest, types=(), rows={}, branches=branches, extra=extra)
 
 
 # ---------------------------------------------------------------------------
@@ -73,71 +79,78 @@ FULL_NAME_DESCRIPTION = "Staff member's full legal name."
 STATUS_DESCRIPTION = "Current duty status."
 SHIFT_MINUTES_DESCRIPTION = "Length of the current shift."
 
+_LISTED = (OriginDecl("listed", "listed"),)
 
-def _team_records_columns() -> list[dict[str, object]]:
-    """`records__team`'s columns -- identical whether or not the emit is
-    documented; the kind itself carries no `description` either way, so the
-    dictionary's "label without prose" case needs no doc/no-doc variant."""
-    return [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
+# `team` carries no `description` whether or not the emit is documented, so
+# the dictionary's "label without prose" case needs no doc/no-doc variant.
+_TEAM = TypeDecl(
+    name="team",
+    role="dimension",
+    origins=_LISTED,
+    properties=(
         prop_column(
             "prop__team_name",
             "VARCHAR",
             history_tracked=False,
             temporal_class="constant",
         ),
-    ]
+    ),
+)
+
+_QUEUE = EngineKindDecl(
+    name="engine__queue",
+    role="dimension",
+    description="An actor's request queue",
+    columns=(),
+    element_columns={"waiters": member_columns("waiter", ("team",))},
+)
 
 
-def _actor_records_columns(*, documented: bool) -> list[dict[str, object]]:
-    """`records__actor`'s columns, name/type/reference shape identical either
-    way -- only the description/unit attributes vary with `documented`."""
-    return [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "presentation_id", "type": "VARCHAR"},
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-        prop_column(
-            "prop__full_name",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-            description=FULL_NAME_DESCRIPTION if documented else None,
+def _actor(*, documented: bool) -> TypeDecl:
+    """`actor`, name/type/reference shape identical either way -- only the
+    description/unit attributes vary with `documented`."""
+    return TypeDecl(
+        name="actor",
+        role="dimension",
+        origins=_LISTED,
+        properties=(
+            prop_column(
+                "prop__full_name",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+                description=FULL_NAME_DESCRIPTION if documented else None,
+            ),
+            prop_column(
+                "prop__status",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+                description=STATUS_DESCRIPTION if documented else None,
+            ),
+            prop_column(
+                "prop__shift_minutes",
+                "BIGINT",
+                history_tracked=False,
+                temporal_class="constant",
+                description=SHIFT_MINUTES_DESCRIPTION if documented else None,
+                unit="minutes" if documented else None,
+            ),
+            *reference_columns(
+                "team_id", "team", history_tracked=False, temporal_class="constant"
+            ),
         ),
-        prop_column(
-            "prop__status",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-            description=STATUS_DESCRIPTION if documented else None,
-        ),
-        prop_column(
-            "prop__shift_minutes",
-            "BIGINT",
-            history_tracked=False,
-            temporal_class="constant",
-            description=SHIFT_MINUTES_DESCRIPTION if documented else None,
-            unit="minutes" if documented else None,
-        ),
-        prop_column(
-            "prop__team_id",
-            "VARCHAR",
-            history_tracked=False,
-            temporal_class="constant",
-            references="team",
-        ),
-        identity_column("ref_index__team_id", "BIGINT"),
-    ]
+        capacity="units",
+        queue={"discipline": "fifo", "on_full": "queue"},
+        presentation_id_type="VARCHAR",
+        element_columns={
+            "capacity__holders": (
+                *member_columns("holder", ("team",)),
+                {"name": "elem__claim", "type": "VARCHAR"},
+            ),
+        },
+        description=ACTOR_TABLE_DESCRIPTION if documented else None,
+    )
 
 
 _DOCUMENTED_ENUM_DOMAINS: dict[str, object] = {
@@ -150,21 +163,6 @@ _DOCUMENTED_ENUM_DOMAINS: dict[str, object] = {
 }
 
 
-def _history_columns() -> list[dict[str, object]]:
-    """The fixed `history` table's contract-minimum columns -- present so the
-    dictionary's `history`-sourced resolutions (`sim_time`, the virtual
-    `lead_sim_time`) have a declared table to answer from; documentation is
-    contract-pinned either way."""
-    return [
-        {"name": "fork_path", "type": "VARCHAR"},
-        {"name": "kind", "type": "VARCHAR"},
-        {"name": "record_id", "type": "VARCHAR"},
-        {"name": "property", "type": "VARCHAR"},
-        {"name": "sim_time", "type": "BIGINT"},
-        {"name": "value", "type": "VARCHAR"},
-    ]
-
-
 def write_documented_emit(dest: "Path", *, documented: bool = True) -> None:
     """Write a records-category emit exercising every dictionary resolution
     rule: a forwarded table description (`records__actor`), an undocumented
@@ -173,8 +171,8 @@ def write_documented_emit(dest: "Path", *, documented: bool = True) -> None:
     a closed-domain property (`prop__status`), an undocumented property
     (`prop__team_id`), the fixed `history` table for the
     `sim_time`/`lead_sim_time` structural resolutions, a
-    `membership__actor__team` table for the membership-family pinned
-    strings, and a `presentation_id` column (with its mandatory
+    `membership__actor__capacity__holders` table for the membership-family
+    pinned strings, and a `presentation_id` column (with its mandatory
     `presentation_keys` entry) for the presentation pinned string.
 
     Args:
@@ -195,45 +193,11 @@ def write_documented_emit(dest: "Path", *, documented: bool = True) -> None:
         extra["enum_domains"] = _DOCUMENTED_ENUM_DOMAINS
     write_emit(
         dest,
-        tables=[
-            {
-                "name": "records__team",
-                "category": "records",
-                "record_kind": "team",
-                "rows": 1,
-                "columns": _team_records_columns(),
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "rows": 1,
-                **({"description": ACTOR_TABLE_DESCRIPTION} if documented else {}),
-                "columns": _actor_records_columns(documented=documented),
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "rows": 0,
-                "columns": _history_columns(),
-            },
-            {
-                "name": "membership__actor__team",
-                "category": "membership",
-                "record_kind": "actor",
-                "property": "team",
-                "rows": 0,
-                "columns": [
-                    identity_column("fork_path", "VARCHAR"),
-                    identity_column("record_id", "VARCHAR"),
-                    {"name": "joined_sim_time", "type": "BIGINT"},
-                    {"name": "left_sim_time", "type": "BIGINT"},
-                ],
-            },
-        ],
+        types=(_TEAM, _actor(documented=documented)),
+        engine_kinds=(_QUEUE,),
+        rows={},
         extra=extra,
     )
-    duckdb.connect(str(dest / "run.duckdb")).close()
 
 
 def documented_actor_table_report(
@@ -294,8 +258,12 @@ def documented_actor_table_report(
         },
         kind_values={
             "kind": (
-                KindValueEntry(label="Actor", source_kind="actor"),
-                KindValueEntry(label="Team", source_kind="team"),
+                KindValueEntry(
+                    label="Actor", source_kind="actor", author_description=None
+                ),
+                KindValueEntry(
+                    label="Team", source_kind="team", author_description=None
+                ),
             )
         },
         author_descriptions=author_descriptions or {},
@@ -352,8 +320,12 @@ def event_log_table_report(
         provenance={},
         kind_values={
             "item_type": (
-                KindValueEntry(label="Actor", source_kind="actor"),
-                KindValueEntry(label="Team", source_kind="team"),
+                KindValueEntry(
+                    label="Actor", source_kind="actor", author_description=None
+                ),
+                KindValueEntry(
+                    label="Team", source_kind="team", author_description=None
+                ),
             )
         },
         author_descriptions={},
@@ -461,8 +433,8 @@ def structural_identity_table_report(
 
     - `event_id` <- `records__actor.record_id` (the "use record_index" advice)
     - `public_id` <- `records__actor.presentation_id` (the sidecar clause)
-    - `owner_id` <- `membership__actor__team.record_id` (the table-name
-      segment claim)
+    - `owner_id` <- `membership__actor__capacity__holders.record_id` (the
+      table-name segment claim)
     - `changed_id` <- `history.record_id` (the records__<kind> join advice)
 
     Args:
@@ -487,7 +459,9 @@ def structural_identity_table_report(
         provenance={
             "event_id": ColumnProvenance("records__actor", "record_id"),
             "public_id": ColumnProvenance("records__actor", "presentation_id"),
-            "owner_id": ColumnProvenance("membership__actor__team", "record_id"),
+            "owner_id": ColumnProvenance(
+                "membership__actor__capacity__holders", "record_id"
+            ),
             "changed_id": ColumnProvenance("history", "record_id"),
         },
         kind_values={},

@@ -1,68 +1,110 @@
-# CorruptConfig — ride-sharing marketplace bundle, light realism pass
+# CorruptConfig: ride-sharing marketplace, the platform's data as it really arrives
 # ============================================================
-# `fabulexa-forge corrupt docs/examples/ride-sharing-marketplace/bundle --config docs/examples/ride-sharing-marketplace/corrupt.yaml --out <corrupt_dir>`
+# uv run fabulexa-forge corrupt docs/examples/ride-sharing-marketplace/bundle --config docs/examples/ride-sharing-marketplace/corrupt.yaml --out <corrupt_dir>
 #
-# Purpose (realism QA, step 4): the clean emit's zero-mess signature — no NULL
-# outside SCD-2 open intervals, no duplicate rows, no lost events — is itself
-# the strongest synthetic-data tell. This config injects a small, labeled dose
-# of realistic defects at rates low enough that the market analyses (wait time,
-# idle supply, churn) still work. The output is a structurally-conformant base
-# emit; compose it with any export config:
+# Written with the corrupt-config skill against the 5f64ab82
+# ride-sharing-marketplace emit (populations from its sidecar's row_census)
+# and its ATLAS.md.
 #
-#   fabulexa-forge corrupt docs/examples/ride-sharing-marketplace/bundle --config docs/examples/ride-sharing-marketplace/corrupt.yaml --out /tmp/mp-corrupt
-#   fabulexa-forge export /tmp/mp-corrupt docs/examples/ride-sharing-marketplace/dimensional.yaml /tmp/mp-messy.duckdb --fmt duckdb
+# The clean emit is too clean for a data-quality lesson: every rider has a
+# payment card and a captured app user agent, no match is written twice, and
+# the dispatch system never loses a journey step. A real platform's data is
+# not like that. This config injects three labelled defect families, at
+# rates low enough that every analysis in the export configs still works.
+# The output is a corrupted base emit that every export config reads, so
+# compose it with any of them:
 #
-# `defects.json` in the output dir is the deterministic ground truth naming
-# every injected defect.
+#   uv run fabulexa-forge corrupt docs/examples/ride-sharing-marketplace/bundle --config docs/examples/ride-sharing-marketplace/corrupt.yaml --out <corrupt_dir>
+#   uv run fabulexa-forge export <corrupt_dir> docs/examples/ride-sharing-marketplace/dimensional.yaml <out>.duckdb --fmt duckdb
 #
-# The dose (rates sized against this emit's populations):
-#   - missing device/payment data, MNAR: ~5% of riders have no captured user
-#     agent, and new-tier riders are 4x likelier to have no payment card on
-#     file (~2%) — the not-yet-onboarded cohort.
-#   - double-recorded matches: 12 of the 4,963 pairing records duplicated
-#     verbatim — the dispatch retry that wrote twice.
-#   - a telemetry outage: ~250 journey state-change events dropped inside two
-#     one-hour windows of this 30-day run — location pings lost; lifecycles
-#     jump states there.
+# `defects.json` in <corrupt_dir> names every injected defect, the record it
+# hit and the conformance checks it breaks: hand it to students as the
+# answer key, or withhold it as the exercise.
+#
+# The dose (what the run hits on 5f64ab82)
+# -----------------------------------------
+#   - Missing rider data, missing not at random: 94 of the 2,369
+#     riders (4%) lose their payment card, drawn with a rider still in the
+#     new loyalty band weighted four times a silver or gold one: 91 of the
+#     1,915 new riders (4.8%) against 3 of the 454 silver and gold (0.7%),
+#     the cohort not yet onboarded. 118 riders (5%) lose their app user
+#     agent, uniformly. The warehouse's dim_rider and the source extract's
+#     riders show both gaps (each reads the records row); base carries each
+#     column's latest history value, which still holds the card and agent
+#     recorded at signup. The lesson: count the missing cards by loyalty
+#     band, and the gap is not random.
+#   - Double-recorded matches: 12 of the 6,233 matches (0.2%) are
+#     written twice, verbatim: the dispatch retry. The base layer then holds
+#     two records under one match id. The warehouse's fact_match shows each
+#     doubled match as 32 rows (every reference the row resolves joins on
+#     the doubled id, and each join doubles it again): 6,605 rows, 6,233
+#     distinct match_id. The source extract's matches shows each twice.
+#     Count rows per id to find them; a match rate that counts rows
+#     over-counts.
+#   - A dispatch telemetry outage: every rider journey step written in
+#     two windows of about two hours is lost from history: 232 steps, 122 on
+#     2026-01-30 between 17:01 and 18:30 and 110 on 2026-02-01 between 18:59
+#     and 20:58, both in the evening peak. The warehouse reads that history:
+#     fact_rider_journey has 35,375 rows instead of 35,607 (1,068 steps
+#     entered on 2026-01-30 instead of 1,190, 927 on 2026-02-01 instead of
+#     1,037), and a rider whose step was lost seems to hold the step before
+#     it for longer: a wait that ended in the window looks like a longer
+#     wait, or one that never happened.
+#
+# defects.json declares 456 defects: missing_value 212 (impact C6: the
+# card and the agent are written into history at signup, so the record no
+# longer matches its history), duplicate_row 12 (contract-only: one records
+# row per id is a rule the contract states and its conformance checks do
+# not test, and nothing references a match) and dropped_event 232. Of the
+# lost steps, 204 declare none (a lost middle step leaves a legal series),
+# 26 declare C13 (the lost step was the rider's first, written at signup,
+# so the series no longer starts at the record's creation) and 2 declare C6
+# (the lost step was the rider's last, so the record's journey_state no
+# longer matches its history).
+# Exporting the corrupted output with dimensional.yaml exits 0.
 
-seed: 13
+seed: 509
 
 operations:
-  - kind: null_cells
-    name: missing_app_user_agent
-    target:
-      table: records__actor
-      where: { prop__actor_type: rider }
-      columns: [prop__app_user_agent]
-    amount: { rate: 0.05 }
-
+  # A rider not yet onboarded has no card on file four times as often.
   - kind: null_cells
     name: mnar_missing_payment_card_new_riders
     target:
-      table: records__actor
-      where: { prop__actor_type: rider }
+      table: records__rider
       columns: [prop__payment_card]
-    amount: { rate: 0.02 }
+    amount: {rate: 0.04}
     placement:
       kind: correlated
       column: prop__loyalty_band
       value: new
       weight: 4.0
 
+  # An app version that does not report its user agent, uniformly.
+  - kind: null_cells
+    name: missing_app_user_agent
+    target:
+      table: records__rider
+      columns: [prop__app_user_agent]
+    amount: {rate: 0.05}
+
+  # The dispatch retry that wrote a match twice, verbatim.
   - kind: duplicate_rows
     name: double_recorded_matches
     target:
-      table: records__pairing
-    amount: { count: 12 }
+      table: records__engine__pairing
+    amount: {rate: 0.002}
 
+  # The dispatch system's journey telemetry goes dark twice for about two
+  # hours: every rider journey step in each window is lost. The count is a
+  # cap; the windows hold fewer.
   - kind: drop_events
-    name: telemetry_outage
+    name: dispatch_telemetry_outage
     target:
       table: history
-      where: { kind: journey_instance, property: current_state }
-    amount: { count: 250 }
+      where: {kind: rider, property: state__rider_journey}
+    amount: {count: 1000}
     placement:
       kind: clustered_temporal
       column: sim_time
       clusters: 2
-      width: 3600000000000   # 1h half-width: two ~2-hour outage windows
+      width: 3600000000000   # one hour either side of each outage's centre

@@ -1,11 +1,11 @@
 defect_counts:
-  phantom_row: 2
+  phantom_row: 1
 
-impact_union:
-  - C13
+impact_union: []
 
 contains_defects:
   - class: phantom_row
-    rule: ghost_doctors
-    impact: [C13]
-    location.table: records__doctor
+    rule: ghost_staff
+    impact: [none]
+    location.table: records__staff
+    location.row.keys: [[fork_path, trunk], [record_id, s010]]

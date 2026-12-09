@@ -137,8 +137,12 @@ C15), branch enumeration and the `runtime` wallclock anchor, `pinned_ids`
 vocabularies — ready-made lookup/dimension domains; each option is a value
 object carrying the allowed string and an optional per-value gloss),
 per-column `history_tracked` (which properties have change rows in
-`history`), and the `record_roles` registry (warehouse role per kind). All
-normative semantics: contract § The sidecar.
+`history`), and three registries: `types` (each declared record type — its
+warehouse `role`, its origins, its lifecycles and capacity), `lifecycles` (each
+lifecycle's states and the type that runs it), and `engine_kinds` (the engine's own
+record kinds, `engine__<name>`). A kind is a declared type or an engine kind; each
+has one records table, and its role is declared, never inferred. All normative
+semantics: contract § The sidecar.
 
 Further surfaces describe the emit for a consumer choosing a target shape.
 All are optional; the reader carries the per-column declarations verbatim on
@@ -160,16 +164,22 @@ columns (contract § Structural column descriptions). Top-level, the optional
 `scenario_description` forwards the scenario's declared narrative,
 `scenario_name` its declared display label (each present only when the
 scenario declared it; neither substitutes for the other), and
-`row_census` counts rows per table, per `(kind, property)` history series,
-and per sub-type: the volume evidence that decides grain. It is advisory —
+`row_census` counts rows per table and per `(kind, property)` history series:
+the volume evidence that decides grain. It is advisory —
 no conformance check ranges over its contents.
 
 ---
 
 ## The dense record index
 
-Beyond `prop__` payload, every `records__<kind>` table carries two identity
-column families (contract § Dense record index — the normative statement):
+Beyond `prop__` payload, every `records__<kind>` table carries identity columns
+past `record_id` and `fork_path`: `origin` (the key of the type's origin entry
+that created the row; `"engine"` on an engine kind's rows) and `origin_number`
+follow `record_index`, and an any-kind reference — an engine kind's column that
+may point at several kinds — carries a `ref_kind__<name>` column naming the
+target kind before its `ref_index__<name>`. Membership tables carry `join_index`,
+the owner's 0-based join order. The dense record index is two of these families
+(contract § Dense record index — the normative statement):
 
 - `record_index` — `BIGINT NOT NULL`, immediately after the lifecycle prefix:
   the 0-based `(fork_path, kind)` creation-order ordinal.
@@ -199,8 +209,9 @@ The contract pins four guarantees a consumer may lean on:
 - **Trust class.** Pair agreement (`ref_index__<name>` and its sibling
   `prop__<name>` NULL together and resolving to the same target row) and
   resolution of `ref_index__<name>` values against the target's `record_index`
-  are producer-guaranteed **by construction and not verified by C1–C15** — the
-  same trust class as `prop__` referential integrity.
+  are producer-guaranteed by construction, and conformance verifies them: C7
+  holds the pair NULL-together, C17 resolves each reference to one target row
+  whose `record_index` equals its `ref_index__<name>`.
 
 A records reference is thus **one edge with two encodings**: id-space
 `prop__<name>` (joins the target's `record_id`) and index-space
@@ -221,8 +232,11 @@ record's property writes; no forge check or mode reads that guarantee.
 ## Guarantees that survive into an emit
 
 These invariants hold **by construction** in every conformant emit.
-Exporters must preserve them (faithful reshaping); corrupters break the
-semantic ones deliberately. This is the list of what "them" means:
+Exporters must preserve them (faithful reshaping); corrupters break conformance
+deliberately — the semantic guarantees, and structure only through a `schema_drift`
+column act (C3 or C12) — and declare every break in `defects.json`
+([`corrupters.md`](corrupters.md) § The impact vocabulary). This is the list of what
+"them" means:
 
 | Inherited guarantee | Meaning in the emit |
 |---|---|
@@ -231,13 +245,13 @@ semantic ones deliberately. This is the list of what "them" means:
 | Referential integrity | Reference columns resolve within the emit's scope; the producer guards scope closure at emit time. |
 | Unconditional creation seed | Every `history_tracked: true` property of every record carries a `history` row at that record's `created_sim_time` (NULL-valued when the property was absent at creation) — see § Column temporal classes below. |
 | History↔records property naming | Every `history` row's `property` names a `prop__<property>` column on `records__<kind>`, presentation sub-picks included; `history` introduces no property without a corresponding records column. |
-| Actor identity across forks | The same `(kind, record_id)` in two branches is the same logical individual — identical intrinsic properties (arrival, demographics, identity draws); only consequences downstream of the divergent config differ. |
+| Record identity across forks | The same `(kind, record_id)` in two branches is the same logical individual — identical intrinsic properties (arrival, demographics, identity draws); only consequences downstream of the divergent config differ. |
 | Trunk row-identity | Rows recorded before a fork point are identical across sibling branches. |
 | Complete history | Every state row is reachable from simulated events in `history`; nothing was fabricated mid-process. |
 
-**Conformance is narrower than the guarantee set.** C1–C15 verifies structure
-and a semantic subset; a defect such as a dangling records-property reference
-passes C1–C15 by design (see
+**Conformance is narrower than the guarantee set.** The conformance checks verify
+structure and a semantic subset; a defect such as a duplicate tick passes them by
+design (see
 [`conformance.md`](conformance.md) § Boundaries). The guarantees above hold by
 construction in the emit, not because `fabulexa-forge validate` proves them. Design consequence: an exporter may *lean on* these properties
 (e.g. skip dangling-reference handling) but must not claim to have *verified*
@@ -479,7 +493,7 @@ author's either way.
 | Document | Why |
 |---|---|
 | [`../../contract/base-format.md`](../../contract/base-format.md) + `.schema.json` | The normative emit shape this doc deliberately does not restate |
-| [`reader.md`](reader.md) | The one read path; typed sidecar accessors incl. `record_roles` |
-| [`conformance.md`](conformance.md) | C1–C15 and its boundaries (what validate does *not* prove) |
+| [`reader.md`](reader.md) | The one read path; typed sidecar accessors incl. the `types` / `lifecycles` / `engine_kinds` registries and `role_of` |
+| [`conformance.md`](conformance.md) | C1–C13, C15–C20 and their boundaries (what validate does *not* prove) |
 | [`anchor.md`](anchor.md) | Effective-anchor resolution; time rebasing |
 | [`../CLAUDE.md`](../CLAUDE.md) | Boundary, principles, vocabulary |

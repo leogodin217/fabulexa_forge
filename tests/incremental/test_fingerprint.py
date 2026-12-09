@@ -261,6 +261,27 @@ def test_fingerprint_unaffected_by_source_descriptions_map() -> None:
     assert _fp(config=with_descriptions) == _fp(config=changed_descriptions)
 
 
+def test_fingerprint_unaffected_by_event_source_description() -> None:
+    """An events source's `description` added or changed -> same fingerprint
+    as an otherwise-identical config without it."""
+
+    def config(description: str | None) -> ExportConfig:
+        source: dict[str, object] = {"kind": "patient"}
+        if description is not None:
+            source["description"] = description
+        return ExportConfig.model_validate(
+            {
+                "mode": "source",
+                "source": {"events": {"name": "audit", "sources": [source]}},
+            }
+        )
+
+    assert _fp(config=config(None)) == _fp(config=config("One patient's audit."))
+    assert _fp(config=config("One patient's audit.")) == _fp(
+        config=config("A different gloss.")
+    )
+
+
 def test_fingerprint_unaffected_by_base_rename_descriptions_map() -> None:
     """A base `rename[].descriptions` map added, changed, or removed → same
     fingerprint as an otherwise-identical config with no `descriptions`."""

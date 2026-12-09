@@ -116,6 +116,7 @@ def write_companion_artifacts(
         anchor=anchor,
         report=report,
         windowed=windowed,
+        overlay=overlay,
     )
     manifest_bytes = render_manifest_bytes(manifest_document)
     readme_text = render_readme(

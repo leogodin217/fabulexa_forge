@@ -1,10 +1,9 @@
-"""Fail-fast tests for grain SQL builders when reader raises TableNotFoundError.
+"""Fail-fast tests for grain SQL builders over a missing source table.
 
-Verifies that when the reader builder raises TableNotFoundError (missing source
-table), the composed grain builders surface it rather than silently falling back.
-
-Phase 1 change: missing-table now surfaces TableNotFoundError from the reader
-builder surface, not ExportError from the grain's former filter type-lookup.
+A records grain surfaces the reader builder's TableNotFoundError; a membership
+grain locates its table through `find_membership_table` first, so an absent
+(owner kind, property) pair is MembershipEdgeResolvable before any SQL is
+composed. Neither silently falls back.
 """
 
 from __future__ import annotations
@@ -14,8 +13,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from fabulexa_forge.config.models import ColumnDecl, SourceDecl, TableDecl
+from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.grains import (
-    _membership_order_by_columns,
     build_membership_sql,
     build_records_sql,
 )
@@ -64,22 +63,7 @@ def _simple_membership_table_decl(where_col: str = "elem__role_name") -> TableDe
 
 
 # ---------------------------------------------------------------------------
-# Site 1: _membership_order_by_columns
-# ---------------------------------------------------------------------------
-
-
-def test_membership_order_by_raises_on_missing_table() -> None:
-    """_membership_order_by_columns raises ExportError when the source table is absent."""
-    from fabulexa_forge.errors import ExportError
-
-    sidecar = _make_sidecar_raising("membership__missing__tbl")
-
-    with pytest.raises(ExportError, match="membership__missing__tbl"):
-        _membership_order_by_columns("membership__missing__tbl", sidecar)
-
-
-# ---------------------------------------------------------------------------
-# Site 2: build_records_sql (reader surface raises TableNotFoundError)
+# Site 1: build_records_sql (reader surface raises TableNotFoundError)
 # ---------------------------------------------------------------------------
 
 
@@ -100,21 +84,26 @@ def test_records_grain_filter_raises_table_not_found_from_reader() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Site 3: build_membership_sql (reader surface raises TableNotFoundError)
+# Site 2: build_membership_sql (the locator refuses the absent pair)
 # ---------------------------------------------------------------------------
 
 
-def test_membership_where_raises_table_not_found_from_reader() -> None:
-    """build_membership_sql with fork_path raises TableNotFoundError from the reader."""
+def test_membership_grain_absent_pair_raises_membership_edge_resolvable() -> None:
+    """build_membership_sql refuses a source whose owner kind owns no such
+    collection (MembershipEdgeResolvable), before composing the reader relation."""
     sidecar = _make_sidecar_raising("membership__journey_instance__team_members")
+    sidecar.membership_table.side_effect = TableNotFoundError(
+        "no membership table for (journey_instance, team_members) in sidecar"
+    )
     table_decl = _simple_membership_table_decl()
 
     with pytest.raises(
-        TableNotFoundError, match="membership__journey_instance__team_members"
+        ExportError,
+        match="membership 'fact_membership' is unresolvable: kind"
+        " 'journey_instance' owns no collection 'team_members' in emit",
     ):
         build_membership_sql(
             table_decl=table_decl,
-            source_table_name="membership__journey_instance__team_members",
             sidecar=sidecar,
             anchor=None,
             config=None,

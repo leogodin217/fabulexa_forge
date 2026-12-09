@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
-from fabulexa_forge.exporters.notices import Notice
+from fabulexa_forge.notices import Notice
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -71,12 +71,14 @@ class KindValueEntry:
     """One rendered label of a kind-name-as-value output column.
 
     label is the post-`kind_labels` rendered value; source_kind names the
-    kind whose rows render under it. List order is the plan's event-source
-    compile order.
+    kind whose rows render under it; author_description is the author's
+    gloss for the label (an event source's `description`), None when the
+    author gave none. List order is the plan's event-source compile order.
     """
 
     label: str
     source_kind: str
+    author_description: str | None
 
 
 def build_carried_provenance(

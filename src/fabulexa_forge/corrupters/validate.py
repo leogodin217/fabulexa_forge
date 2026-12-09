@@ -8,9 +8,7 @@ operation order — and checks every rule (column-pattern matching, `where`-key
 existence, and drift-specific rules) against every resolved table's schema
 *as of its position*, so a bad config fails cleanly, before any table is
 materialized or written. See
-`docs/architecture/pending/corrupter-grammar-v2.md` § Validation Rules and
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Business Rules
-— config (normative).
+`docs/architecture/corrupters.md` § Validation Rules.
 """
 
 from __future__ import annotations
@@ -87,6 +85,25 @@ def is_nullable_column(name: str) -> bool:
     return name in _NULLABLE_EXPLICIT or name.startswith(_NULLABLE_PREFIXES)
 
 
+def is_records_reference(col: "ColumnSpec") -> bool:
+    """Whether `col` is a records reference edge's id column.
+
+    A records `prop__<name>` column whose sidecar entry carries `references` (a
+    fixed reference) or `references_kind_column` (an any-kind reference). The one
+    test every column class uses to tell an edge from payload.
+
+    Args:
+        col: The column's current (evolved) ColumnSpec.
+
+    Returns:
+        True iff `col.name` starts with `prop__` and `col.references` or
+        `col.references_kind_column` is set.
+    """
+    return col.name.startswith("prop__") and (
+        col.references is not None or col.references_kind_column is not None
+    )
+
+
 def is_reference_column(col: "ColumnSpec") -> bool:
     """ReferenceColumns: whether `col` is a reference column dangle_reference
     may target.
@@ -95,58 +112,31 @@ def is_reference_column(col: "ColumnSpec") -> bool:
         col: The column's current (evolved) ColumnSpec.
 
     Returns:
-        True iff `col` is a `member__<f>__id` membership column, or a records
-        `prop__` column whose `references` is set.
+        True iff `col` is a `member__<f>__id` membership column, or
+        `is_records_reference(col)` (a fixed or any-kind records reference).
     """
     if col.name.startswith("member__") and col.name.endswith("__id"):
         return True
-    return col.name.startswith("prop__") and col.references is not None
+    return is_records_reference(col)
 
 
-def _is_enum_discriminator(
-    col_name: str, spec: "TableSpec", sidecar: "Sidecar"
-) -> bool:
-    """Whether `col_name` is the `prop__<kind>_type` sub-type discriminator
-    backing an `enum_domains` entry for `spec`'s record kind.
-
-    Args:
-        col_name: The column name (as of this operation's position).
-        spec: The table's current (evolved) TableSpec.
-        sidecar: The source sidecar (enum_domains is copied verbatim by the
-            writer, so its declared shape never drifts).
-
-    Returns:
-        True iff `col_name` is exactly `prop__<record_kind>_type` and
-        `enum_domains` declares that discriminator for the table's kind.
-    """
-    kind = spec.record_kind
-    if kind is None or col_name != f"prop__{kind}_type":
-        return False
-    return f"{kind}_type" in sidecar.enum_domains().get(kind, {})
-
-
-def _is_drift_eligible(
-    col: "ColumnSpec", spec: "TableSpec", sidecar: "Sidecar"
-) -> bool:
+def _is_drift_eligible(col: "ColumnSpec") -> bool:
     """DriftColumnsNonStructural: whether `col` is a payload column
     schema_drift may rename/retype/drop.
 
-    Positively enumerated: a records `prop__*` column with `references` unset
-    that is not the `enum_domains` sub-type discriminator, or a membership
-    `elem__*` column. Every other column — the structural prefixes, all
-    `history` columns, every reference column, and the discriminator — is
-    ineligible.
+    Positively enumerated: a records `prop__*` column that is not a reference,
+    fixed or any-kind (an enum-domained one included), or a membership `elem__*`
+    column. Every other column — the structural prefixes, all `history` columns,
+    and every reference column — is ineligible.
 
     Args:
         col: The column's current (evolved) ColumnSpec.
-        spec: The table's current (evolved) TableSpec.
-        sidecar: The source sidecar, for the enum_domains discriminator check.
 
     Returns:
         True iff `col` is drift-eligible.
     """
-    if col.name.startswith("prop__") and col.references is None:
-        return not _is_enum_discriminator(col.name, spec, sidecar)
+    if col.name.startswith("prop__"):
+        return not is_records_reference(col)
     return col.name.startswith("elem__")
 
 
@@ -176,41 +166,40 @@ def is_jitter_eligible(col: "ColumnSpec") -> bool:
 
     Returns:
         True iff `col` is a `prop__*` / `elem__*` column, is not a `*_sim_time`
-        lifecycle column, is not a records reference `prop__` column (declared
-        ineligible regardless of its DuckDB type -- never a numeric-type
-        coincidence), and its DuckDB type is BIGINT or DOUBLE.
+        lifecycle column, is not a records reference `prop__` column, fixed or
+        any-kind (declared ineligible regardless of its DuckDB type -- never a
+        numeric-type coincidence), and its DuckDB type is BIGINT or DOUBLE.
     """
     if col.name.endswith("_sim_time"):
         return False
-    if col.name.startswith("prop__") and col.references is not None:
+    if is_records_reference(col):
         return False
     if not (col.name.startswith("prop__") or col.name.startswith("elem__")):
         return False
     return col.type.upper() in _JITTER_NUMERIC_TYPES
 
 
-def is_mutable_column(name: str, category: str, references: str | None) -> bool:
+def is_mutable_column(col: "ColumnSpec", category: str) -> bool:
     """MutableColumns name class: whether a column is family-A-eligible by name.
 
     Args:
-        name: The column name (as of the operation's position).
+        col: The column's current (evolved) ColumnSpec.
         category: The table's category ("records" / "membership" / "fixed").
-        references: The column's current ColumnSpec.references (None when the
-            column is not a declared reference).
 
     Returns:
-        True iff the column is a records `prop__*` with `references` unset, a
-        records `presentation_id`, a membership `elem__*`, or the `value`
-        column of a fixed-category table -- that is exactly `history.value`,
-        since `history` is the contract's sole fixed-category table.
+        True iff the column is a records `prop__*` that is not
+        `is_records_reference` (fixed or any-kind), a records
+        `presentation_id`, a membership `elem__*`, or the `value` column of a
+        fixed-category table -- that is exactly `history.value`, since
+        `history` is the contract's sole fixed-category table.
     """
     if category == "records":
-        if name == "presentation_id":
+        if col.name == "presentation_id":
             return True
-        return name.startswith("prop__") and references is None
+        return col.name.startswith("prop__") and not is_records_reference(col)
     if category == "membership":
-        return name.startswith("elem__")
-    return name == "value"
+        return col.name.startswith("elem__")
+    return col.name == "value"
 
 
 def _is_out_of_domain_eligible(
@@ -261,7 +250,7 @@ def mutation_eligible_columns(
     eligible = [
         col.name
         for col in spec.columns
-        if is_mutable_column(col.name, spec.category, col.references)
+        if is_mutable_column(col, spec.category)
         and (gate is None or col.type.upper() in gate)
     ]
     if mutation.kind != "out_of_domain":
@@ -303,14 +292,11 @@ def insert_eligible_columns(spec: "TableSpec") -> list[str]:
 
     Returns:
         The insert-eligible column names in `spec` column order: records
-        `prop__*` columns with `references` unset, plus `presentation_id` --
+        `prop__*` columns that are not references (fixed or any-kind), plus
+        `presentation_id` --
         the match domain for `insert_rows.target.columns` entries.
     """
-    return [
-        col.name
-        for col in spec.columns
-        if is_mutable_column(col.name, spec.category, col.references)
-    ]
+    return [col.name for col in spec.columns if is_mutable_column(col, spec.category)]
 
 
 def _check_columns_exist(
@@ -451,6 +437,75 @@ def _check_membership_only_target(
             )
 
 
+def _first_unmatched_entry(
+    entries: "Sequence[str]", per_table_eligible: "Sequence[Sequence[str]]"
+) -> str | None:
+    """The first `target.columns` entry matching no eligible column in any
+    resolved table.
+
+    Args:
+        entries: The operation's `target.columns` entries, exact or pattern.
+        per_table_eligible: Each resolved table's eligible columns, in
+            resolution order.
+
+    Returns:
+        The first dead entry, or None when every entry matches somewhere.
+    """
+    for entry in entries:
+        if not any(
+            match_column_entries([entry], eligible) for eligible in per_table_eligible
+        ):
+            return entry
+    return None
+
+
+def _unmatched_entry_error(
+    entry: str,
+    operation_label: str,
+    eligible_label: str,
+    resolved_specs: "Sequence[TableSpec]",
+    *,
+    unmatched_label: str,
+) -> CorruptValidationError:
+    """The refusal for a `target.columns` entry no resolved table's eligible
+    columns match (decision 9).
+
+    Args:
+        entry: The unmatched `target.columns` entry (exact name or pattern).
+        operation_label: The reference refusal's prefix,
+            `operation <i> (<operation>)`.
+        eligible_label: The class's existing wording, e.g. "typo-eligible",
+            "eligible", "insert-eligible".
+        resolved_specs: The operation's resolved tables' current TableSpecs, in
+            resolution order.
+        unmatched_label: The class's existing prefix for a non-reference
+            entry -- `operation_label` for mutate_cells and conflict
+            duplicate_rows, `operation[<i>]` for jitter duplicate_rows and
+            insert_rows resample.
+
+    Returns:
+        When `entry` matches a reference column (`is_reference_column`) of a
+        resolved table: the error naming the first such '<table>.<column>' and
+        saying a value operation never rewrites a reference id, with
+        dangle_reference / mispoint_reference / null_cells as what to use.
+        Otherwise the class's existing text, unchanged.
+    """
+    for spec in resolved_specs:
+        references = [col.name for col in spec.columns if is_reference_column(col)]
+        matched = match_column_entries([entry], references)
+        if matched:
+            return CorruptValidationError(
+                f"{operation_label}: columns entry {entry!r} names reference"
+                f" column '{spec.name}.{matched[0]}'; a value operation never"
+                " rewrites a reference id (dangle_reference or"
+                " mispoint_reference breaks a reference, null_cells removes one)"
+            )
+    return CorruptValidationError(
+        f"{unmatched_label}: columns entry {entry!r} matches no {eligible_label}"
+        " column in any resolved table"
+    )
+
+
 def _check_phantom_resample_columns(
     operation: "InsertRows",
     resolved_specs: "Sequence[TableSpec]",
@@ -472,14 +527,15 @@ def _check_phantom_resample_columns(
     entries = operation.target.columns
     assert entries is not None
     per_table_eligible = [insert_eligible_columns(spec) for spec in resolved_specs]
-    for entry in entries:
-        if not any(
-            match_column_entries([entry], eligible) for eligible in per_table_eligible
-        ):
-            raise CorruptValidationError(
-                f"operation[{op_index}]: columns entry {entry!r} matches no"
-                " insert-eligible column in any resolved table"
-            )
+    unmatched = _first_unmatched_entry(entries, per_table_eligible)
+    if unmatched is not None:
+        raise _unmatched_entry_error(
+            unmatched,
+            f"operation {op_index} (insert_rows)",
+            "insert-eligible",
+            resolved_specs,
+            unmatched_label=f"operation[{op_index}]",
+        )
 
 
 def _eligible_columns_for_operation(
@@ -529,14 +585,21 @@ def _check_column_entries_match(
     per_table_eligible = [
         _eligible_columns_for_operation(operation, spec) for spec in resolved_specs
     ]
-    for entry in entries:
-        if not any(
-            match_column_entries([entry], eligible) for eligible in per_table_eligible
-        ):
-            raise CorruptValidationError(
-                f"operation[{op_index}]: columns entry {entry!r} matches no"
-                " eligible column in any resolved table"
-            )
+    unmatched = _first_unmatched_entry(entries, per_table_eligible)
+    if unmatched is None:
+        return
+    if isinstance(operation, DuplicateRows):
+        raise _unmatched_entry_error(
+            unmatched,
+            f"operation {op_index} (duplicate_rows)",
+            "eligible",
+            resolved_specs,
+            unmatched_label=f"operation[{op_index}]",
+        )
+    raise CorruptValidationError(
+        f"operation[{op_index}]: columns entry {unmatched!r} matches no"
+        " eligible column in any resolved table"
+    )
 
 
 def _check_mutable_columns(
@@ -564,15 +627,16 @@ def _check_mutable_columns(
         mutation_eligible_columns(operation.mutation, spec, sidecar)
         for spec in resolved_specs
     ]
-    for entry in entries:
-        if not any(
-            match_column_entries([entry], eligible) for eligible in per_table_eligible
-        ):
-            raise CorruptValidationError(
-                f"operation {op_index} (mutate_cells): columns entry {entry!r}"
-                f" matches no {operation.mutation.kind}-eligible column in any"
-                " resolved table"
-            )
+    unmatched = _first_unmatched_entry(entries, per_table_eligible)
+    if unmatched is not None:
+        operation_label = f"operation {op_index} (mutate_cells)"
+        raise _unmatched_entry_error(
+            unmatched,
+            operation_label,
+            f"{operation.mutation.kind}-eligible",
+            resolved_specs,
+            unmatched_label=operation_label,
+        )
 
 
 def _check_conflict_mutable_columns(
@@ -602,15 +666,16 @@ def _check_conflict_mutable_columns(
     per_table_eligible = [
         conflict_eligible_columns(mutation, spec, sidecar) for spec in resolved_specs
     ]
-    for entry in entries:
-        if not any(
-            match_column_entries([entry], eligible) for eligible in per_table_eligible
-        ):
-            raise CorruptValidationError(
-                f"operation {op_index} (duplicate_rows): columns entry {entry!r}"
-                f" matches no {mutation.kind}-eligible column in any"
-                " resolved table"
-            )
+    unmatched = _first_unmatched_entry(entries, per_table_eligible)
+    if unmatched is not None:
+        operation_label = f"operation {op_index} (duplicate_rows)"
+        raise _unmatched_entry_error(
+            unmatched,
+            operation_label,
+            f"{mutation.kind}-eligible",
+            resolved_specs,
+            unmatched_label=operation_label,
+        )
 
 
 def _check_placement_column_exists(
@@ -787,7 +852,7 @@ def _check_drift_no_target_collision(evolved_spec: "TableSpec", op_index: int) -
 
 
 def _validate_schema_drift(
-    spec: "TableSpec", operation: SchemaDrift, op_index: int, sidecar: "Sidecar"
+    spec: "TableSpec", operation: SchemaDrift, op_index: int
 ) -> "TableSpec":
     """Check ColumnsExist, DriftColumnsNonStructural,
     DriftRenamePreservesCategory, and DriftNoTargetCollision, then fold the
@@ -797,7 +862,6 @@ def _validate_schema_drift(
         spec: The table's current (evolved) TableSpec.
         operation: The parsed schema_drift operation.
         op_index: The operation's 0-based position, for error messages.
-        sidecar: The source sidecar, for the enum_domains discriminator check.
 
     Returns:
         The table's evolved TableSpec after this operation's drift.
@@ -813,11 +877,11 @@ def _validate_schema_drift(
     _check_columns_exist(spec, touched, op_index)
     columns_by_name = {col.name: col for col in spec.columns}
     for col_name in touched:
-        if not _is_drift_eligible(columns_by_name[col_name], spec, sidecar):
+        if not _is_drift_eligible(columns_by_name[col_name]):
             raise CorruptValidationError(
                 f"operation[{op_index}]: {col_name!r} is not a drift-eligible"
                 " payload column; schema_drift touches only non-reference"
-                " prop__ / elem__ columns and preserves C1-C5, C10, C12"
+                " prop__ / elem__ columns"
             )
     _check_rename_preserves_category(rename_to, op_index)
     evolved = _apply_drift_to_spec(spec, operation)
@@ -863,7 +927,7 @@ def validate_corrupt_config(config: "CorruptConfig", sidecar: "Sidecar") -> None
         if isinstance(operation, SchemaDrift):
             table_name = resolved_names[0]
             schema[table_name] = _validate_schema_drift(
-                schema[table_name], operation, op_index, sidecar
+                schema[table_name], operation, op_index
             )
             continue
         resolved_specs = [schema[name] for name in resolved_names]

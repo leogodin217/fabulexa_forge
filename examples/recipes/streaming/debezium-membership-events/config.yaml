@@ -1,37 +1,32 @@
 # Recipe: streaming / debezium-membership-events
 # ============================================================
-# Render the membership-events log in the Debezium format (`--fmt debezium`).
+# The waiting line (`membership-events`) rendered as Debezium (`--fmt debezium`).
 #
-# Membership-events are an APPEND-ONLY event log, not an upsert log, so the
-# Debezium rendering differs from state-changes: every join AND every leave is a
-# canonical INSERT — envelope `op` is always `c`, `before` is always null, `after`
-# is never null. This is the faithful Debezium shape of an owner-keyed event table
-# (an Outbox / Event-Router connector emits `op: c` for every row); there is no
-# `d` and no key-only tombstone.
+# A membership log is APPEND-ONLY, not an upsert log, so its Debezium shape is
+# insert-only: every join AND every leave is an insert -- envelope `op` is
+# always `c`, `before` is always null, `after` is never null. That is the
+# faithful Debezium rendering of an owner-keyed event table (an Outbox /
+# Event-Router connector emits `op: c` for every row); there is no `d` and no
+# key-only tombstone.
 #
 # The domain op rides the after-image as its leading `event` column:
-#   join  -> envelope op c, after {event: "join",  record_id, <element fields>}
-#   leave -> envelope op c, after {event: "leave", record_id, <element fields>}
+#   join  -> op c, after {event: join,  record_id, subject_kind, subject_id, priority}
+#   leave -> op c, after {event: leave, record_id, subject_kind, subject_id, priority}
 #
-# After `event` and the owner `record_id` come the selected element fields, in
-# `fields` declaration order, exactly as the jsonl membership-events `after`:
-#   - a scalar f    -> elem__<f>            (priority -> elem__priority)
-#   - a reference f -> member__<f>__kind / member__<f>__id
-#                      (patient -> member__patient__kind / __id)
+# `source.table` names the base relation the events come from -- the waiters
+# table `engine__queue__waiters` -- whatever the topic is called; the topic
+# itself keeps its domain name, `bed_waits`. `source.lsn` is `seq`; `ts_ms` is
+# the event time on the resolved anchor, so Debezium requires one: the `rebase`
+# block pins a UTC origin.
 #
-# source/lsn/ts_ms/table derive exactly as for state-changes: `table` is the
-# membership leaf table (route_table = <owner>__<property> = queue__waiters),
-# `lsn` = `seq`, `ts_ms` = the rebased event time. A resolved anchor is required
-# (epoch-ms); the `rebase` block pins a UTC origin.
+# Bed world (recipe emit) -- queue q002 serves the beds:
+#   p001 priority 2: joined day 1, left day 2 (to take bed b001) -> join + leave
+#   p002 priority 1: joined day 2, still waiting                 -> join only
 #
-# Fixture world (recipe emit):
-#   membership__queue__waiters on owner q001 —
-#     p001 priority 2: joined@1d, left@2d   (closed interval -> join + leave)
-#     p002 priority 1: joined@2d, open      (open interval   -> join only)
-#
-# Output (one queue__waiters.jsonl stream, global seq order) — three insert
-# messages: join p001 (+1d), join p002 (+2d), leave p001 (+2d, ranks after the
-# coincident join).
+# Output (one bed_waits.jsonl topic) -- three inserts:
+#   join  p001  ts_ms 1704153600000  (2024-01-02)
+#   join  p002  ts_ms 1704240000000  (2024-01-03)
+#   leave p001  ts_ms 1704240000000  (2024-01-03, after the coincident join)
 
 content: membership-events
 
@@ -45,9 +40,9 @@ debezium:
     version: 2.5.0.Final
 
 streams:
-  - name: queue__waiters            # declared verbatim; matches the leaf route_table
-    membership: {kind: queue, property: waiters}
-    fields: [patient, priority]     # bare element-schema names; the sidecar maps each
+  - name: bed_waits
+    membership: {kind: engine__queue, property: waiters}
+    fields: [subject, priority]
 
 rebase:
   base_date: 2024-01-01T00:00:00  # pins ts_ms; Debezium requires an anchor

@@ -1,0 +1,219 @@
+# Label vocabulary for the security-logs unlabeled tier (tools/qa/label_free.py)
+# ============================================================
+# uv run python tools/qa/label_free.py --labels docs/examples/security-logs/labels.yaml --dataset <source>.duckdb
+# uv run python tools/qa/label_free.py --labels docs/examples/security-logs/labels.yaml --stream-dir <stream_dir>
+#
+# The source database and the live feed promise that no row names the attack,
+# a session or the generator's intent: those are what a student finds. This
+# file is what "names" means, as tokens: a cell equal to one,
+# or holding one as a JSON string (a key or a value), is a leaked label and
+# fails the check (exit 1). Matching is exact or JSON-quoted, never a
+# substring, so a hostname containing a token is not a hit; that is why a
+# lifecycle's audit keys (`state__session_developer`, `run__weekend_kiosk`)
+# are tokens of their own below, not caught through the lifecycle name they
+# contain. The warehouse (dimensional) and the answer key (base) are the
+# labeled tier: they carry these tokens on purpose and are not checked.
+#
+# Every token is queried from base.json of the 5f64ab82 emit:
+#   - the 11 lifecycle names `lifecycles` declares: the three approach_* walks
+#     are the four external hosts' intrusion, and a column that names any
+#     session's lifecycle sorts every event into attack or benign;
+#   - the 11 states only the approach_* lifecycles declare (no session_* or
+#     dispatch state shares a name with them): each one names a step of the
+#     intrusion walk;
+#   - the 4 destination-pick states every session_* and weekend_* lifecycle
+#     declares: the generator's intent for a session (routine, off-pattern,
+#     stale route), recorded before anything observable happens. The
+#     observable outcomes (denied, blocked, auth_failed, session_active, ...)
+#     are not tokens: a SIEM logs each as an event of its own;
+#   - the 33 host properties the lifecycles write (state__<lifecycle>,
+#     run__<lifecycle>, entered__<lifecycle>): a column or audit key named by
+#     one carries that lifecycle's walk per instant, which hands over every
+#     session boundary (a run increment is a session start) and, for the
+#     approach_* walks, the attackers.
+#
+# Dropped: `external`, the host role that flags the four attackers
+# (records__host.prop__host_role, 4 rows). It collides with a legitimate value
+# of three shipped columns: the network zone the source tier keeps
+# (records__host.prop__zone and prop__subnet are 'external' on the same 4
+# hosts, managed_hosts.zone / subnet) and the firewall rule source zone
+# (records__fw_rule.prop__src_zone, 2 of 9 rules, firewall_rules.src_zone).
+# Where a host sits on the network is what a SIEM sees, not the answer; the
+# host_role column itself is dropped by source.yaml and never streamed.
+#
+# `prose_tokens:` (end of file) are the phrases the handout must not say:
+# label_free.py checks them against the export's companion README and manifest
+# (`--readme`, `--manifest`), case-insensitive, as substrings. They differ from
+# `tokens:` because prose leaks without an identifier ("four external hosts
+# walk an approach FSM"), and because several tokens (`inside`, `away`,
+# `moving`) are ordinary English words the handout may use.
+#
+# `unlabeled:` names the configs of the unlabeled tier, the outputs this file
+# checks. The merge-gate matrix (tools/merge_gate.py) runs label_free.py on
+# each of their outputs; label_free.py itself reads only `tokens:` and
+# `prose_tokens:`.
+unlabeled: [source.yaml, stream.yaml]
+
+tokens:
+  # --- lifecycle names (the session type an event belongs to) ---
+  approach_anytime: >-
+    Lifecycle: an external host working through the perimeter, on no
+    calendar. One of the three intrusion walks.
+  approach_burst: >-
+    Lifecycle: the same approach, worked through in one sitting rather than
+    over weeks. One of the three intrusion walks.
+  approach_business_hours: >-
+    Lifecycle: the same approach, confined to working hours, arriving inside
+    the crowd. One of the three intrusion walks.
+  dispatch: >-
+    Lifecycle: routes each host to the session lifecycle for its role; a
+    column carrying lifecycle names is the attack/benign split.
+  session_developer: >-
+    Lifecycle: developer workstation session; a benign session type, so a
+    column naming it marks every other value as suspect.
+  session_finance: >-
+    Lifecycle: finance workstation session; a benign session type.
+  session_kiosk: >-
+    Lifecycle: shared kiosk session; a benign session type.
+  session_service_account: >-
+    Lifecycle: batch service account session; a benign session type.
+  weekend_developer: >-
+    Lifecycle: developer working at the weekend; a benign session type.
+  weekend_finance: >-
+    Lifecycle: finance working at the weekend; a benign session type.
+  weekend_kiosk: >-
+    Lifecycle: kiosk used at the weekend; a benign session type.
+  # --- states only the approach_* lifecycles declare ---
+  probing: >-
+    Intrusion state: the host picks a destination and tries it.
+  resolve_probe: >-
+    Intrusion state: the perimeter evaluates the probe's connection.
+  probe_again: >-
+    Intrusion state: that route was shut; the host decides whether to keep
+    looking.
+  presenting_credentials: >-
+    Intrusion state: the host offers credentials for an account it does not
+    own.
+  attempt_rejected: >-
+    Intrusion state: the credentials were refused; the counter advances.
+  persisting: >-
+    Intrusion state: the host decides whether to try again or come back
+    another time.
+  locked_out: >-
+    Intrusion state: the account stopped accepting attempts.
+  inside: >-
+    Intrusion state: the credentials were accepted.
+  staging: >-
+    Intrusion state: an ordinary session, on an unusual destination for this
+    host.
+  moving: >-
+    Intrusion state: a second session, larger, outbound.
+  away: >-
+    Intrusion state: the host is not doing anything observable.
+  # --- destination-pick states every session_* / weekend_* lifecycle declares ---
+  picking_destination: >-
+    Session state: the host decides whether this session is routine or
+    off-pattern; the generator's choice point, logged by no device.
+  habitual_destination: >-
+    Session intent: the host reaches its own service, the routine case. The
+    generator's label for a session, not an observation.
+  exploratory_destination: >-
+    Session intent: the host reaches something outside its habit. The
+    benign explanation of a breadth spike, given away.
+  stale_destination: >-
+    Session intent: the host reaches its old service on a route it no longer
+    has. The benign explanation of a deny, given away.
+  # --- host properties the lifecycles write (audit keys, column values) ---
+  state__approach_anytime: >-
+    Host property: the approach_anytime state per instant; its history is that
+    lifecycle's walk, session by session.
+  run__approach_anytime: >-
+    Host property: the approach_anytime run count; each increment is a session start.
+  entered__approach_anytime: >-
+    Host property: when the host entered its current approach_anytime state.
+  state__approach_burst: >-
+    Host property: the approach_burst state per instant; its history is that
+    lifecycle's walk, session by session.
+  run__approach_burst: >-
+    Host property: the approach_burst run count; each increment is a session start.
+  entered__approach_burst: >-
+    Host property: when the host entered its current approach_burst state.
+  state__approach_business_hours: >-
+    Host property: the approach_business_hours state per instant; its history is that
+    lifecycle's walk, session by session.
+  run__approach_business_hours: >-
+    Host property: the approach_business_hours run count; each increment is a session start.
+  entered__approach_business_hours: >-
+    Host property: when the host entered its current approach_business_hours state.
+  state__dispatch: >-
+    Host property: the dispatch state per instant; its history is that
+    lifecycle's walk, session by session.
+  run__dispatch: >-
+    Host property: the dispatch run count; each increment is a session start.
+  entered__dispatch: >-
+    Host property: when the host entered its current dispatch state.
+  state__session_developer: >-
+    Host property: the session_developer state per instant; its history is that
+    lifecycle's walk, session by session.
+  run__session_developer: >-
+    Host property: the session_developer run count; each increment is a session start.
+  entered__session_developer: >-
+    Host property: when the host entered its current session_developer state.
+  state__session_finance: >-
+    Host property: the session_finance state per instant; its history is that
+    lifecycle's walk, session by session.
+  run__session_finance: >-
+    Host property: the session_finance run count; each increment is a session start.
+  entered__session_finance: >-
+    Host property: when the host entered its current session_finance state.
+  state__session_kiosk: >-
+    Host property: the session_kiosk state per instant; its history is that
+    lifecycle's walk, session by session.
+  run__session_kiosk: >-
+    Host property: the session_kiosk run count; each increment is a session start.
+  entered__session_kiosk: >-
+    Host property: when the host entered its current session_kiosk state.
+  state__session_service_account: >-
+    Host property: the session_service_account state per instant; its history is that
+    lifecycle's walk, session by session.
+  run__session_service_account: >-
+    Host property: the session_service_account run count; each increment is a session start.
+  entered__session_service_account: >-
+    Host property: when the host entered its current session_service_account state.
+  state__weekend_developer: >-
+    Host property: the weekend_developer state per instant; its history is that
+    lifecycle's walk, session by session.
+  run__weekend_developer: >-
+    Host property: the weekend_developer run count; each increment is a session start.
+  entered__weekend_developer: >-
+    Host property: when the host entered its current weekend_developer state.
+  state__weekend_finance: >-
+    Host property: the weekend_finance state per instant; its history is that
+    lifecycle's walk, session by session.
+  run__weekend_finance: >-
+    Host property: the weekend_finance run count; each increment is a session start.
+  entered__weekend_finance: >-
+    Host property: when the host entered its current weekend_finance state.
+  state__weekend_kiosk: >-
+    Host property: the weekend_kiosk state per instant; its history is that
+    lifecycle's walk, session by session.
+  run__weekend_kiosk: >-
+    Host property: the weekend_kiosk run count; each increment is a session start.
+  entered__weekend_kiosk: >-
+    Host property: when the host entered its current weekend_kiosk state.
+
+# Phrases the unlabeled tier's README and manifest must not carry. Judged
+# against the hunt handout's own prose (README-hunt.md): `intrusion` and
+# `attack` are its subject ("an intrusion step", "attack signal") and stay
+# legal; `external` is an observable zone (managed_hosts.zone) and stays legal
+# alone. What may not be said is that the generated hosts approach, or how many
+# attack.
+prose_tokens:
+  approach: >-
+    The intrusion walk's name (approach_*, "an approach FSM", "the four
+    external approach hosts"): it says which hosts attack.
+  attacker: >-
+    Names hosts as attackers (also "attackers"): the answer, stated.
+  four external: >-
+    The count of the external hosts the scenario sends at the network
+    ("four external hosts"): the size of the answer.

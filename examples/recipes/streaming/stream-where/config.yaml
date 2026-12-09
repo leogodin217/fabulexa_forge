@@ -3,7 +3,7 @@
 # Narrow a state-changes stream to the records that satisfy a constant-gated
 # predicate via `where:`.
 #
-# `where` is a map of bare property name -> value, AND-joined across entries.
+# `where` is a map of base column name (`prop__<p>`) -> value, AND-joined.
 # A record either satisfies it or it does not, so a non-satisfying record is
 # excluded WHOLE — its `c`, every `u`, and its `d` all vanish together. That
 # makes the selection faithful rather than a fabrication: the surviving events
@@ -19,9 +19,9 @@
 # cannot gate the record; naming one is a load-time error (Principle #7 — no
 # invented values, no silently-picked as-of instant):
 #
-#   where: {status: pending}
-#     -> ERROR: stream 'patient': where key 'status' is not a constant-class
-#        property of kind 'patient'
+#   where: {prop__status: pending}
+#     -> ERROR: stream 'patient': where key 'prop__status' is not
+#        creation-constant (tracked)
 #
 # Fixture world (recipe emit):
 #   records__patient — p001 Alice, status pending@1d -> active@2d -> discharged@3d
@@ -40,4 +40,4 @@ streams:
   - name: patient
     kind: patient
     properties: [status, name]
-    where: {name: Alice}    # constant-class key only; `status` would be refused
+    where: {prop__name: Alice}    # constant-class key only; `prop__status` would be refused

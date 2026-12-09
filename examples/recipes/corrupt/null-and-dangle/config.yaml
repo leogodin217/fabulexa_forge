@@ -1,15 +1,35 @@
+# Recipe: null-and-dangle
+# ============================================================
+# Teaches: A missing name breaks nothing; a dangling waiter does. Both
+#   patients lose their names, and both waiters on the bed queue (q002) now
+#   name a patient that does not exist.
+#
+# validate: C10 (membership integrity: each member names an existing record)
+#   fails.
+#
+# defects.json: missing_value x2 on p001 and p002 `prop__name`, impact `none`;
+#   dangling_reference x2 on q002's waiters (join_index 0 and 1)
+#   `member__subject__id`, impact C10.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   patient.csv `name` is empty on both rows. The unedited proposal hides it:
+#   init comments out every membership junction. Uncomment the
+#   `engine__queue.waiters` junction, name it `waiters` and export again:
+#   waiters.csv has `subject_id` blank on both rows, with no notice: export
+#   blanks a reference it cannot resolve.
+
 seed: 1
 operations:
   - kind: null_cells
-    name: null_actor_name
+    name: null_patient_name
     target:
-      table: records__actor
+      table: records__patient
       columns: [prop__name]
     amount: { rate: 1.0 }
-
   - kind: dangle_reference
-    name: dangle_appointment_doctor
+    name: dangle_waiter
     target:
-      table: membership__actor__appointments
-      columns: [member__doctor__id]
+      table: membership__engine__queue__waiters
+      columns: [member__subject__id]
     amount: { rate: 1.0 }

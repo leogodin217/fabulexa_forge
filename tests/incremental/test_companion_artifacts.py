@@ -2,9 +2,10 @@
 Phase 4): placement, whole-state rewrite, drained untouched, range's null
 `next_window_index`, and an SCD-2 dim's view-named manifest entry.
 
-Uses tmp_path for all IO. Builds minimal emits inline (base-mode fixtures
-reuse `exporters.base._base_fixtures`, as `tests/incremental/test_driver.py`
-already does for its base-mode dispatch tests).
+Uses tmp_path for all IO. Builds minimal declared-type emits inline (each old
+kind a listed-origin dimension type); base-mode fixtures reuse
+`exporters.base._base_emits`, as `tests/incremental/test_driver.py` already
+does for its base-mode dispatch tests.
 """
 
 from __future__ import annotations
@@ -12,11 +13,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import duckdb
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, write_emit
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
-from exporters.base._base_fixtures import DAY_NS, build_base_test_emit
+from exporters.base._base_emits import DAY_NS, build_base_test_emit
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DerivedSpec,
@@ -105,46 +106,36 @@ def _scd2_config(sim_period_ns: int) -> ExportConfig:
 # Emit builders
 # ---------------------------------------------------------------------------
 
-_ENTITY_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__name",
-        "type": "VARCHAR",
-        "history_tracked": False,
-        "temporal_class": "constant",
-    },
-]
+_LISTED = OriginDecl("listed", "listed")
 
-_ACTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN", "history_tracked": False},
-    {"name": "deactivated_at", "type": "BIGINT", "history_tracked": False},
-    {"name": "last_mutation_sim_time", "type": "BIGINT", "history_tracked": False},
-    identity_column("record_index", "BIGINT"),
-    {
-        "name": "prop__status",
-        "type": "VARCHAR",
-        "history_tracked": True,
-        "temporal_class": "tracked",
-    },
-]
+_ENTITY = TypeDecl(
+    name="entity",
+    role="dimension",
+    origins=(_LISTED,),
+    properties=(
+        prop_column(
+            "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
+        ),
+    ),
+)
 
-_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+_ACTOR = TypeDecl(
+    name="actor",
+    role="dimension",
+    origins=(_LISTED,),
+    properties=(
+        prop_column(
+            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
+    ),
+)
+
+
+def _trunk(slice_at: int) -> tuple[dict[str, object], ...]:
+    """The single trunk branch, sliced at `slice_at`."""
+    return (
+        {"fork_path": "trunk", "parent": None, "slice_at": slice_at, "replication": ""},
+    )
 
 
 def _build_gap_window_emit(tmp_path: Path) -> Path:
@@ -152,31 +143,22 @@ def _build_gap_window_emit(tmp_path: Path) -> Path:
     mutations: e001 mutates at 10, e002 at 210."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _ENTITY_COLUMNS)
-    conn.execute(f'CREATE TABLE "records__entity" ({col_ddl})')
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "e001", 10, True, 10, 0, "Alice"],
-    )
-    conn.execute(
-        'INSERT INTO "records__entity" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "e002", 210, True, 210, 1, "Carol"],
-    )
-    conn.close()
-
     write_emit(
         emit_dir,
-        tables=[
-            {
-                "name": "records__entity",
-                "category": "records",
-                "record_kind": "entity",
-                "columns": _ENTITY_COLUMNS,
-                "rows": 2,
-            }
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 300}],
+        types=(_ENTITY,),
+        rows={
+            "records__entity": [
+                {
+                    **structural_row("e001", 0, 10, 10, "listed", None),
+                    "prop__name": "Alice",
+                },
+                {
+                    **structural_row("e002", 1, 210, 210, "listed", None),
+                    "prop__name": "Carol",
+                },
+            ]
+        },
+        branches=_trunk(300),
     )
     return emit_dir
 
@@ -185,44 +167,26 @@ def _build_scd2_emit(tmp_path: Path) -> Path:
     """Build an SCD-2 actor emit: 3 status changes (sim_time 10/20/30)."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    col_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _ACTOR_COLUMNS)
-    conn.execute(f'CREATE TABLE "records__actor" ({col_ddl})')
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "a001", 0, True, None, 30, 0, "discharged"],
-    )
-    hist_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _HISTORY_COLUMNS)
-    conn.execute(f'CREATE TABLE "history" ({hist_ddl})')
-    for sim_time, state in [
-        (10, "admitted"),
-        (20, "under_treatment"),
-        (30, "discharged"),
-    ]:
-        conn.execute(
-            'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-            ["trunk", "actor", "a001", "status", sim_time, state],
-        )
-    conn.close()
-
     write_emit(
         emit_dir,
-        tables=[
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": _ACTOR_COLUMNS,
-                "rows": 1,
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLUMNS,
-                "rows": 3,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        types=(_ACTOR,),
+        rows={
+            "records__actor": [
+                {
+                    **structural_row("a001", 0, 0, 30, "listed", None),
+                    "prop__status": "discharged",
+                }
+            ],
+            "history": [
+                history_row("actor", "a001", "status", sim_time, state)
+                for sim_time, state in [
+                    (10, "admitted"),
+                    (20, "under_treatment"),
+                    (30, "discharged"),
+                ]
+            ],
+        },
+        branches=_trunk(100),
     )
     return emit_dir
 

@@ -1,0 +1,24 @@
+# Zero-row allowlist for the saas-billing exports (tools/qa/zero_rows.py):
+# mode -> {table: reason}. A table named here may export empty; every other
+# empty table fails the zero-row gate.
+#
+# Census of the 5f64ab82 emit (base.json row_census): three tables are
+# empty, records__engine__pairing (0 rows: the world declares no match) and
+# membership__company__roles__output / membership__user__roles__output
+# (0 rows each: no lifecycle makes an output-only select). Every other table
+# carries rows; the smallest the warehouse reads is records__plan_terms (3).
+#
+# dimensional: none. dimensional.yaml declares no table over
+# engine__pairing or either roles__output collection, and every table it
+# declares reads a populated one; the custom_tier supplement has 28 rows and
+# the generated dim_date 2,222. The block stays, empty, so every world's
+# gate run reads the same convention.
+dimensional: {}
+#
+# base: the one empty records kind. The world has no committed base.yaml; a
+# bare `mode: base` config excludes nothing, so every kind ships, and this one
+# ships empty (a world fact, not a broken export). Base writes no
+# membership-category table, so neither empty roles__output collection
+# reaches its output.
+base:
+  engine__pairing: "the census counts 0 rows in records__engine__pairing: the world declares no match; base ships every kind"

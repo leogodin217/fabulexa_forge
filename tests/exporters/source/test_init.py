@@ -1,69 +1,167 @@
-"""Tests for `exporters.source.init.generate_source_init_config`.
+"""Tests for `exporters.source.init.generate_source_init_config`: the proposal
+from the registries (source.md § `init --mode source` inference contract), claims 70-74
+and the kept rules.
 
 Covers:
-- One state table per population: name verbatim `<kind>` for a flat kind;
-  one stub per declared sub-type (`<kind>_<sub_type>`, `sub_types:
-  [<sub_type>]`) for a sub-typed kind -- `init`'s default split -- with a
-  header comment naming the full domain and a commented combine-alternative
-  after the last sub-type's stub.
-- One junction per membership table, named `<K>_<p>` for a flat owner; one
-  stub per declared sub-type (`<K>_<sub_type>_<p>`, `sub_types:
-  [<sub_type>]`) for a sub-typed owner, with a commented combine-alternative
-  after the last stub -- mirroring the state-table split.
-- Membership event-source entries: one commented entry per declared
-  sub-type, carrying `sub_types: [<sub_type>]`; uncommenting the full set
-  still parses and plans clean.
-- The `versions` events stub: one active source per tracked-property kind,
-  membership sources and lifecycle-only kinds appended commented-out.
-- No tracked property anywhere -> the events stub is fully commented, with
-  the lifecycle-only note.
-- A name collision (underscore-bearing identifiers) comments out the later
-  proposal with a collision note; the emitted config still parses and plans
-  clean.
-- The `keys:` proposal: uniform `record_index` active for every population,
-  with `record_id` always and `presentation_id` (only where registry-declared)
-  offered as commented alternatives -- shape (scalar vs. per-sub-type map)
-  follows whether >= 1 sub-type is declared, never the active values, and
-  the retired degradation mechanism never emits `NOTE: ElectionUnionUnsafe`.
-- Non-exempt `slice_only` columns are never proposed; one notice each.
-- An emit predating `history_tracked` -> `SourceHistoryTrackedRequired`; an
-  incoherent `presentation_keys` block -> `PresentationKeysInvalidError`.
-- Round-trip: generated YAML -> `load_export_config` -> `build_source_plan`
-  clean, over an emit spanning both flat and sub-typed kinds.
-- Proposal order follows sidecar table declaration order; output
-  deterministic across two runs.
+- Claim 70: one active state stub per type, `name` = `kind` = the type, in
+  type-name order; every engine kind and every junction stub commented with
+  its name left for the author.
+- Claim 71: a multi-origin type's origin-id comment and `columns` / `where`
+  note; a zero-row type's no-rows note; a declared type description.
+- Claim 72: the `versions` stub's active sources are the tracked types;
+  engine kinds, untracked types and membership sources commented; the stub
+  fully commented when no type has a tracked column.
+- Claim 73: two runs are byte-identical.
+- Claim 74: the active proposal, unedited, exports clean on spanning to
+  DuckDB and CSV, every active table named for a type (plus `versions`),
+  with no `elected-key-duplicate` notice.
+- References into commented kinds: a type's reference whose every target
+  kind gets no active table is written as an `ignore:` on its state stub and
+  its active `versions` source, each under a comment naming the property and
+  its targets; a reference with a shipped target, or a `slice_only` one, is
+  not; the unedited proposal ships no edge into an unshipped kind.
+- Kept rules: no `where` / `columns` proposed; `slice_only` columns never
+  proposed, one notice each; the keys proposal and the incoherent
+  `presentation_keys` raise; the scenario comment iff declared; a type named
+  `versions` comments the events stub with the collision note.
+
+Emits: the spanning fixture (`_support/spanning.py`), `_source_emits`
+builders, and test-local `write_emit` emits of one listed-origin type.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+import json
+import re
+from dataclasses import replace
+from typing import TYPE_CHECKING, Literal, cast
 
 import duckdb
 import pytest
+import yaml
+from _support.emit_rows import history_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
-    enum_options,
-    identity_column,
+    Defect,
+    EngineKindDecl,
+    any_kind_reference_columns,
     key_space,
     partition_key,
-    prop_column,
+    reference_columns,
     write_emit,
 )
+from _support.spanning import write_spanning
 
-from exporters._emit_fixtures import _create_ddl, _table_spec
-from exporters.source._source_fixtures import _HISTORY_COLUMNS, build_source_test_emit
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.loader import load_export_config
-from fabulexa_forge.errors import SourceHistoryTrackedRequired
 from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.keys_init import (
+    propose_key_election,
+    render_keys_block,
+)
+from fabulexa_forge.exporters.source.elected_keys import ELECTED_KEY_DUPLICATE_CODE
+from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.exporters.source.init import generate_source_init_config
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.reader import open_emit
 from fabulexa_forge.reader.errors import PresentationKeysInvalidError
 
+from ._source_emits import (
+    MS,
+    build_empty_source_emit,
+    build_slice_only_kind_column_emit,
+    build_slice_only_source_emit,
+    listed_row,
+    listed_type,
+    prop,
+)
+from ._spanning_helpers import duckdb_content
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+    from _support.sidecar_builder import TemporalClass, TypeDecl
+
+    from fabulexa_forge.config.models import ExportConfig
+    from fabulexa_forge.notices import Notice
+    from fabulexa_forge.reader.sidecar import ColumnSpec
+
+#: The spanning fixture's types, in name order.
+_SPANNING_TYPES = ["courier", "customer", "depot", "order", "parcel"]
+
+#: The spanning fixture's engine kinds, in name order.
+_SPANNING_ENGINE_KINDS = ["engine__decision", "engine__pairing", "engine__queue"]
+
+#: The spanning fixture's collections, in junction-proposal order: owners as
+#: the state stubs (types, then engine kinds), collections in registry order.
+_SPANNING_COLLECTIONS = [
+    ("courier", "capacity__holders"),
+    ("customer", "roles__bound"),
+    ("customer", "roles__output"),
+    ("depot", "booking__free_list"),
+    ("depot", "booking__supply_modulations"),
+    ("order", "roles__bound"),
+    ("order", "roles__output"),
+    ("engine__pairing", "pairs"),
+    ("engine__queue", "waiters"),
+]
+
+#: The spanning fixture's `slice_only` `prop__` columns, as (kind, column), in
+#: notice order: types in name order, each in records-column order.
+_SPANNING_SLICE_ONLY = [
+    ("courier", "prop__capacity__retiring"),
+    ("customer", "prop__entered__loyalty"),
+    *(
+        ("depot", f"prop__booking__{name}")
+        for name in (
+            "slot_interval",
+            "horizon",
+            "min_lead",
+            "discipline",
+            "window",
+            "retiring",
+        )
+    ),
+    ("order", "prop__entered__fulfilment"),
+]
+
+#: The spanning fixture's per-type state-table `ignore:` proposal: `courier`'s
+#: `capacity__queue` references only `engine__queue`, whose table is
+#: proposed commented out.
+_SPANNING_TABLE_IGNORES: dict[str, dict[str, object]] = {
+    "courier": {"ignore": ["prop__capacity__queue"]}
+}
+
+#: The comment above each `courier` `ignore:` line; `{where}` is `below` on
+#: the state stub, `above` on the `versions` source.
+_QUEUE_COMMENT = (
+    "# capacity__queue references engine__queue, whose table is proposed"
+    " commented out {where}; delete this entry if you uncomment it"
+)
+
+_COMMENTED_STATE_STUB = re.compile(r"^    # - name: <name this (\S+) table>")
+_COMMENTED_JUNCTION_STUB = re.compile(
+    r"^    #   membership: \{kind: (\S+), property: (\S+)\}$"
+)
+_PROPOSED_SELECTION_KEY = re.compile(r"^\s*(#\s*)?(- )?(where|columns):")
+
 # ---------------------------------------------------------------------------
-# Shared helpers
+# Emits and helpers
 # ---------------------------------------------------------------------------
+
+
+def _spanning(dest: Path) -> Path:
+    """Create `dest` and write the spanning fixture into it."""
+    dest.mkdir()
+    write_spanning(dest, None)
+    return dest
+
+
+@pytest.fixture
+def spanning(tmp_path: Path) -> Path:
+    """The spanning fixture's emit directory."""
+    return _spanning(tmp_path / "emit")
 
 
 def _generate(emit_dir: Path) -> str:
@@ -72,21 +170,24 @@ def _generate(emit_dir: Path) -> str:
         return generate_source_init_config(emit, discard_notice_sink)
 
 
-def _generate_recording_notices(emit_dir: Path) -> tuple[str, RecordingNoticeSink]:
-    """Generate the candidate config, recording every notice."""
+def _generate_notices(emit_dir: Path) -> list[Notice]:
+    """Every notice generating the candidate config emits, in order."""
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
-        content = generate_source_init_config(emit, sink)
-    return content, sink
+        generate_source_init_config(emit, sink)
+    return sink.notices
 
 
-def _assert_round_trip_plans_clean(
-    emit_dir: Path, content: str, tmp_path: Path
-) -> None:
-    """Load the generated YAML and build a source plan against it — must not raise."""
+def _load(content: str, tmp_path: Path) -> ExportConfig:
+    """Write the generated YAML under `tmp_path` and load it as an export config."""
     cfg_path = tmp_path / "candidate.yaml"
     cfg_path.write_text(content, encoding="utf-8")
-    config = load_export_config(cfg_path)
+    return load_export_config(cfg_path)
+
+
+def _assert_plans_clean(emit_dir: Path, content: str, tmp_path: Path) -> None:
+    """Load the generated YAML and build a source plan against it — must not raise."""
+    config = _load(content, tmp_path)
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(
             emit.sidecar.runtime(), config.rebase, None, None
@@ -95,906 +196,400 @@ def _assert_round_trip_plans_clean(
         build_source_plan(emit, config, anchor, election, discard_notice_sink)
 
 
-def _flat_records_emit(
-    tmp_path: Path,
-    kind: str,
-    columns: list[dict[str, object]],
-    row_values: list[object],
+def _active_tables(content: str) -> list[dict[str, object]]:
+    """The parsed active `source.tables` entries of a generated config."""
+    parsed = cast(
+        "dict[str, dict[str, list[dict[str, object]]]]", yaml.safe_load(content)
+    )
+    return parsed["source"]["tables"]
+
+
+def _stub(lines: list[str], name: str) -> list[str]:
+    """An active state stub's lines: the comment lines directly above it
+    (stopping at a commented-out stub line), then its `name:` / `kind:` lines.
+    """
+    end = lines.index(f"      kind: {name}")
+    start = end - 1
+    while lines[start - 1].startswith("    # ") and not lines[start - 1].startswith(
+        "    # - "
+    ):
+        start -= 1
+    return lines[start : end + 1]
+
+
+def _write_one_type_emit(
+    dest: Path,
+    decl: TypeDecl,
+    rows: list[dict[str, object]],
+    *,
     extra: dict[str, object] | None = None,
 ) -> Path:
-    """Build a single-kind, single-row source-mode emit."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir(parents=True, exist_ok=True)
-    table_name = f"records__{kind}"
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    conn.execute(_create_ddl(table_name, columns))
-    placeholders = ", ".join(["?"] * len(row_values))
-    conn.execute(f'INSERT INTO "{table_name}" VALUES ({placeholders})', row_values)
-    conn.close()
-    write_emit(
-        emit_dir,
-        tables=[_table_spec(table_name, "records", columns, 1, record_kind=kind)],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra=extra,
-    )
-    return emit_dir
-
-
-_UNTRACKED_FLAT_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
-
-_UNTRACKED_FLAT_ROW: list[object] = ["trunk", "w1", 10, True, None, 10, 0, "Widget"]
-
-
-# ---------------------------------------------------------------------------
-# State tables: one per population -- split by default for a sub-typed kind,
-# with a commented combine-alternative
-# ---------------------------------------------------------------------------
-
-
-def test_state_table_one_per_flat_kind_verbatim_name(tmp_path: Path) -> None:
-    """A flat kind proposes exactly `- name: <kind>\\n  kind: <kind>`."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    build_source_test_emit(emit_dir)
-    content = _generate(emit_dir)
-    assert "    - name: location\n      kind: location\n" in content
-
-
-def test_subtyped_kind_splits_per_subtype_with_combine_alternative(
-    tmp_path: Path,
-) -> None:
-    """A sub-typed kind proposes one live stub per declared sub-type, header
-    comment naming the full domain, with a commented combine-alternative
-    after the last one."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    build_source_test_emit(emit_dir)
-    content = _generate(emit_dir)
-    assert (
-        "    # kind 'actor' declares sub-types: consultant, nurse"
-        " (one table per sub-type below)\n"
-        "    - name: actor_consultant\n"
-        "      kind: actor\n"
-        "      sub_types: [consultant]\n" in content
-    )
-    assert (
-        "    - name: actor_nurse\n"
-        "      kind: actor\n"
-        "      sub_types: [nurse]\n"
-        "    # Combine alternative: one shared table across every declared"
-        " sub-type instead of the per-sub-type split above (valid when the"
-        " sub-types share an identical column set)\n"
-        "    # - name: actor\n"
-        "    #   kind: actor\n" in content
-    )
-    # The active proposals are the split stubs; the combine alternative never
-    # uncomments a live '- name: actor' entry.
-    assert "\n    - name: actor\n" not in content
-
-
-# ---------------------------------------------------------------------------
-# Junction tables: one per membership table, named <K>_<p>
-# ---------------------------------------------------------------------------
-
-
-def test_junction_named_owner_kind_property(tmp_path: Path) -> None:
-    """A membership table proposes `- name: <K>_<p>\\n  membership: {...}`."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    build_source_test_emit(emit_dir)
-    content = _generate(emit_dir)
-    assert (
-        "    - name: visit_team\n"
-        "      membership: {kind: visit, property: team}\n" in content
-    )
-
-
-# ---------------------------------------------------------------------------
-# Sub-typed owner membership estate (Phase 4)
-# ---------------------------------------------------------------------------
-
-_SUBTYPED_TRACKED_ACTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__actor_type", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-]
-
-_SUBTYPED_TRACKED_ACTOR_ROW: list[object] = [
-    "trunk",
-    "a1",
-    10,
-    True,
-    10,
-    0,
-    "consultant",
-    "on-duty",
-]
-
-_OWNER_MEMBERSHIP_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "elem__seat", "type": "VARCHAR"},
-]
-
-
-def _build_subtyped_owner_membership_emit(tmp_path: Path) -> Path:
-    """A sub-typed `actor` owner (consultant/nurse, itself tracked, so the
-    events block stays live) plus a `membership__actor__team` table it owns
-    -- the sub-typed membership estate `init` splits per sub-type."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    conn.execute(_create_ddl("records__actor", _SUBTYPED_TRACKED_ACTOR_COLUMNS))
-    conn.execute(_create_ddl("membership__actor__team", _OWNER_MEMBERSHIP_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        _SUBTYPED_TRACKED_ACTOR_ROW,
-    )
-    conn.execute(
-        'INSERT INTO "membership__actor__team" VALUES (?, ?, ?, NULL, ?)',
-        ["trunk", "a1", 10, "front"],
-    )
-    conn.close()
-    write_emit(
-        emit_dir,
-        tables=[
-            _table_spec(
-                "records__actor",
-                "records",
-                _SUBTYPED_TRACKED_ACTOR_COLUMNS,
-                1,
-                record_kind="actor",
-            ),
-            _table_spec(
-                "membership__actor__team",
-                "membership",
-                _OWNER_MEMBERSHIP_COLUMNS,
-                1,
-                record_kind="actor",
-                property_name="team",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {
-                "actor": {"actor_type": enum_options("consultant", "nurse")}
-            }
-        },
-    )
-    return emit_dir
-
-
-def test_subtyped_owner_junction_splits_per_subtype_with_combine_alternative(
-    tmp_path: Path,
-) -> None:
-    """A sub-typed owner's membership table proposes one junction stub per
-    declared sub-type, named `<K>_<sub_type>_<p>` with `sub_types:
-    [<sub_type>]`; the last stub carries the commented combine-alternative."""
-    emit_dir = _build_subtyped_owner_membership_emit(tmp_path)
-    content = _generate(emit_dir)
-    assert (
-        "    - name: actor_consultant_team\n"
-        "      membership: {kind: actor, property: team}\n"
-        "      sub_types: [consultant]\n" in content
-    )
-    assert (
-        "    - name: actor_nurse_team\n"
-        "      membership: {kind: actor, property: team}\n"
-        "      sub_types: [nurse]\n"
-        "    # Combine alternative: one shared junction across every"
-        " declared sub-type instead of the per-sub-type split above"
-        " (valid when the sub-types share an identical column set)\n"
-        "    # - name: actor_team\n"
-        "    #   membership: {kind: actor, property: team}\n" in content
-    )
-    assert "\n    - name: actor_team\n" not in content
-
-
-def test_membership_event_source_entries_carry_subtypes(tmp_path: Path) -> None:
-    """Membership event-source entries: one commented entry per declared
-    sub-type, carrying `sub_types: [<sub_type>]`."""
-    emit_dir = _build_subtyped_owner_membership_emit(tmp_path)
-    content = _generate(emit_dir)
-    assert (
-        "      # - membership: {kind: actor, property: team}\n"
-        "      #   sub_types: [consultant]\n"
-        "      # - membership: {kind: actor, property: team}\n"
-        "      #   sub_types: [nurse]\n" in content
-    )
-
-
-def test_uncommenting_membership_event_sources_plans_clean(tmp_path: Path) -> None:
-    """Uncommenting the full per-sub-type membership event-source set stays
-    plan-clean: the entries share the default item-type `actor.team` under
-    the extended sharing exception, and their both-declared disjoint
-    `sub_types` satisfy the overlap gate."""
-    emit_dir = _build_subtyped_owner_membership_emit(tmp_path)
-    content = _generate(emit_dir)
-    uncommented = content.replace("# - membership:", "- membership:").replace(
-        "#   sub_types:", "  sub_types:"
-    )
-    _assert_round_trip_plans_clean(emit_dir, uncommented, tmp_path)
-
-
-def test_no_where_ever_proposed(tmp_path: Path) -> None:
-    """No `where` key is ever proposed anywhere in `init` output."""
-    emit_dir = _build_subtyped_owner_membership_emit(tmp_path)
-    content = _generate(emit_dir)
-    assert "where" not in content
-
-
-# ---------------------------------------------------------------------------
-# Events stub
-# ---------------------------------------------------------------------------
-
-
-def test_events_stub_active_per_tracked_kind_rest_commented(tmp_path: Path) -> None:
-    """`versions` carries one active source per tracked kind; lifecycle-only
-    kinds and membership sources are appended commented-out."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    build_source_test_emit(emit_dir)
-    content = _generate(emit_dir)
-    assert "  events:\n    name: versions\n    sources:\n" in content
-    assert "      - kind: visit\n" in content
-    assert "      - kind: shift\n" in content
-    assert (
-        "      # - kind: location  # lifecycle-only: no tracked property\n" in content
-    )
-    assert "      # - kind: order  # lifecycle-only: no tracked property\n" in content
-    assert "      # - kind: actor  # lifecycle-only: no tracked property\n" in content
-    assert "      # - membership: {kind: visit, property: team}\n" in content
-
-
-def test_no_tracked_property_fully_comments_events_stub(tmp_path: Path) -> None:
-    """No kind carries a tracked property -> the whole `events:` block, name
-    included, is commented out with the lifecycle-only note."""
-    emit_dir = _flat_records_emit(
-        tmp_path, "widget", _UNTRACKED_FLAT_COLUMNS, _UNTRACKED_FLAT_ROW
-    )
-    content = _generate(emit_dir)
-    assert "  # events:  # this emit's declared history is lifecycle-only" in content
-    assert "  #   name: versions\n" in content
-    assert "  #   sources:\n" in content
-    assert "  #     - kind: widget\n" in content
-    assert "\n  events:\n" not in content
-
-
-# ---------------------------------------------------------------------------
-# Name collisions
-# ---------------------------------------------------------------------------
-
-
-def _build_collision_emit(tmp_path: Path) -> Path:
-    """A records kind literally named `team_roster` declared before the
-    `membership__team__roster` table it collides with (auto-derived name
-    `team_roster`)."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    team_cols = _UNTRACKED_FLAT_COLUMNS
-    roster_cols = _UNTRACKED_FLAT_COLUMNS
-    membership_cols: list[dict[str, object]] = [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "joined_sim_time", "type": "BIGINT"},
-        {"name": "left_sim_time", "type": "BIGINT"},
-        {"name": "elem__seat", "type": "VARCHAR"},
-    ]
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    conn.execute(_create_ddl("records__team", team_cols))
-    conn.execute(_create_ddl("records__team_roster", roster_cols))
-    conn.execute(_create_ddl("membership__team__roster", membership_cols))
-    conn.execute(
-        'INSERT INTO "records__team" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "t1", 10, True, 10, 0, "Team A"],
-    )
-    conn.execute(
-        'INSERT INTO "records__team_roster" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "r1", 10, True, 10, 0, "Roster"],
-    )
-    conn.execute(
-        'INSERT INTO "membership__team__roster" VALUES (?, ?, ?, NULL, ?)',
-        ["trunk", "t1", 10, "front"],
-    )
-    conn.close()
-    write_emit(
-        emit_dir,
-        tables=[
-            _table_spec("records__team", "records", team_cols, 1, record_kind="team"),
-            _table_spec(
-                "records__team_roster",
-                "records",
-                roster_cols,
-                1,
-                record_kind="team_roster",
-            ),
-            _table_spec(
-                "membership__team__roster",
-                "membership",
-                membership_cols,
-                1,
-                record_kind="team",
-                property_name="roster",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-    )
-    return emit_dir
-
-
-def test_name_collision_comments_out_later_proposal(tmp_path: Path) -> None:
-    """The later `team_roster` proposal (the junction) is commented, with a
-    collision note; the earlier `records__team_roster` state table stays live."""
-    emit_dir = _build_collision_emit(tmp_path)
-    content = _generate(emit_dir)
-    assert "    - name: team_roster\n      kind: team_roster\n" in content
-    assert (
-        "    # NOTE: name 'team_roster' collides with an earlier proposal"
-        " above; rename one before uncommenting\n"
-        "    # - name: team_roster\n"
-        "    #   membership: {kind: team, property: roster}\n" in content
-    )
-    _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
-
-
-def _build_subtyped_junction_collision_emit(tmp_path: Path) -> Path:
-    """A flat kind literally named `actor_consultant_team` declared before the
-    sub-typed `actor` owner's `membership__actor__team` table -- collides with
-    the per-sub-type junction stub for the `consultant` sub-type (auto-derived
-    name `actor_consultant_team`)."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    flat_cols = _UNTRACKED_FLAT_COLUMNS
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    conn.execute(_create_ddl("records__actor_consultant_team", flat_cols))
-    conn.execute(_create_ddl("records__actor", _SUBTYPED_TRACKED_ACTOR_COLUMNS))
-    conn.execute(_create_ddl("membership__actor__team", _OWNER_MEMBERSHIP_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__actor_consultant_team" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "w1", 10, True, 10, 0, "Widget"],
-    )
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        _SUBTYPED_TRACKED_ACTOR_ROW,
-    )
-    conn.execute(
-        'INSERT INTO "membership__actor__team" VALUES (?, ?, ?, NULL, ?)',
-        ["trunk", "a1", 10, "front"],
-    )
-    conn.close()
-    write_emit(
-        emit_dir,
-        tables=[
-            _table_spec(
-                "records__actor_consultant_team",
-                "records",
-                flat_cols,
-                1,
-                record_kind="actor_consultant_team",
-            ),
-            _table_spec(
-                "records__actor",
-                "records",
-                _SUBTYPED_TRACKED_ACTOR_COLUMNS,
-                1,
-                record_kind="actor",
-            ),
-            _table_spec(
-                "membership__actor__team",
-                "membership",
-                _OWNER_MEMBERSHIP_COLUMNS,
-                1,
-                record_kind="actor",
-                property_name="team",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {
-                "actor": {"actor_type": enum_options("consultant", "nurse")}
-            }
-        },
-    )
-    return emit_dir
-
-
-def test_subtyped_junction_name_collision_comments_out_proposal(
-    tmp_path: Path,
-) -> None:
-    """A sub-typed owner's per-sub-type junction stub can itself collide with
-    an earlier proposal; the commented fallback still carries the stub's own
-    `sub_types` line."""
-    emit_dir = _build_subtyped_junction_collision_emit(tmp_path)
-    content = _generate(emit_dir)
-    assert (
-        "    - name: actor_consultant_team\n      kind: actor_consultant_team\n"
-        in content
-    )
-    assert (
-        "    # NOTE: name 'actor_consultant_team' collides with an earlier"
-        " proposal above; rename one before uncommenting\n"
-        "    # - name: actor_consultant_team\n"
-        "    #   membership: {kind: actor, property: team}\n"
-        "    #   sub_types: [consultant]\n" in content
-    )
-    _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
-
-
-# ---------------------------------------------------------------------------
-# `keys:` proposal — uniform record_index active, resolvability alternatives
-# ---------------------------------------------------------------------------
-
-
-_SUBTYPED_ACTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "BIGINT"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__actor_type", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-    prop_column(
-        "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
-    ),
-]
-
-_SUBTYPED_ACTOR_ROW: list[object] = [
-    "trunk",
-    "a1",
-    1,
-    10,
-    True,
-    None,
-    10,
-    0,
-    "driver",
-    "Alice",
-]
-
-
-def _build_subtyped_actor_emit(
-    tmp_path: Path, sub_types: list[str], presentation_keys: dict[str, object] | None
-) -> Path:
-    """A sub-typed `actor` kind, with an optional `presentation_keys` block."""
-    extra: dict[str, object] = {
-        "enum_domains": {"actor": {"actor_type": enum_options(*sub_types)}},
-    }
-    if presentation_keys is not None:
-        extra["presentation_keys"] = presentation_keys
-    return _flat_records_emit(
-        tmp_path, "actor", _SUBTYPED_ACTOR_COLUMNS, _SUBTYPED_ACTOR_ROW, extra=extra
-    )
-
-
-_ACTOR_PARTIAL_KEYS: dict[str, object] = {
-    "actor": {
-        "sub_types": {
-            "driver": partition_key(
-                key_space("record_index", prefix="DRV_", width=4, start=0)
-            ),
-            "bus": partition_key(
-                key_space("record_index", prefix="BUS_", width=4, start=0)
-            ),
-        },
-        "unique_within": "branch",
-        "branch_stable": True,
-        "slice_stable": True,
-    }
-}
-
-
-def test_registry_partial_declaration_proposes_per_subtype_dict(tmp_path: Path) -> None:
-    """`driver`/`bus` declared and `ride` undeclared: the uniform
-    `record_index` active election still proposes a per-sub-type dict (shape
-    follows the alternatives, not the active values); only driver/bus offer
-    the `presentation_id` alternative."""
-    emit_dir = _build_subtyped_actor_emit(
-        tmp_path, ["driver", "bus", "ride"], _ACTOR_PARTIAL_KEYS
-    )
-    content = _generate(emit_dir)
-    assert (
-        "keys:\n"
-        "  actor:\n"
-        "    # NOTE: an uncommented alternative below SWAPS the active line"
-        " for this population -- delete the active line, don't just uncomment\n"
-        "    # driver: record_id\n"
-        "    # driver: presentation_id\n"
-        "    driver: record_index\n"
-        "    # NOTE: an uncommented alternative below SWAPS the active line"
-        " for this population -- delete the active line, don't just uncomment\n"
-        "    # bus: record_id\n"
-        "    # bus: presentation_id\n"
-        "    bus: record_index\n"
-        "    # NOTE: an uncommented alternative below SWAPS the active line"
-        " for this population -- delete the active line, don't just uncomment\n"
-        "    # ride: record_id\n"
-        "    ride: record_index\n" in content
-    )
-    assert "# ride: presentation_id" not in content
-    _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
-
-
-_ORDER_REFERENCING_ACTOR_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__actor_id",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-        references="actor",
-    ),
-    identity_column("ref_index__actor_id", "BIGINT"),
-]
-
-#: `driver`/`bus` both declare a bare (empty-prefix) `counter` key space --
-#: pairwise-unsafe under a uniform `presentation_id` election.
-_ACTOR_BARE_COUNTER_KEYS: dict[str, object] = {
-    "actor": {
-        "sub_types": {
-            "driver": partition_key(key_space("counter", prefix="", width=3, start=1)),
-            "bus": partition_key(key_space("counter", prefix="", width=3, start=1)),
-        },
-        "branch_stable": False,
-        "slice_stable": False,
-    }
-}
-
-
-def _build_subtyped_actor_with_referencing_order_emit(tmp_path: Path) -> Path:
-    """A sub-typed `actor` (driver/bus, bare/ambiguous counter prefixes) plus
-    an `order` table referencing it -- the edge gate needs a referencing
-    column to gate actor's election against, mirroring dimensional's
-    `build_actor_with_referencing_booking_emit`."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    conn.execute(_create_ddl("records__actor", _SUBTYPED_ACTOR_COLUMNS))
-    conn.execute(_create_ddl("records__order", _ORDER_REFERENCING_ACTOR_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "a1", 1, 10, True, None, 10, 0, "driver", "Alice"],
-    )
-    conn.execute(
-        'INSERT INTO "records__order" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "o1", 10, True, None, 10, 0, "a1", 0],
-    )
-    conn.close()
-    write_emit(
-        emit_dir,
-        tables=[
-            _table_spec(
-                "records__actor",
-                "records",
-                _SUBTYPED_ACTOR_COLUMNS,
-                1,
-                record_kind="actor",
-            ),
-            _table_spec(
-                "records__order",
-                "records",
-                _ORDER_REFERENCING_ACTOR_COLUMNS,
-                1,
-                record_kind="order",
-            ),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
-        extra={
-            "enum_domains": {"actor": {"actor_type": enum_options("driver", "bus")}},
-            "presentation_keys": _ACTOR_BARE_COUNTER_KEYS,
-        },
-    )
-    return emit_dir
-
-
-def test_referencing_column_proposes_clean_no_degradation(tmp_path: Path) -> None:
-    """`order.prop__actor_id` references the sub-typed `actor` kind: driver
-    and bus both declaring pairwise-unsafe bare counters proposes the uniform
-    `record_index` map cleanly -- the degradation mechanism is retired, so no
-    `NOTE: ElectionUnionUnsafe` comment appears anywhere in the proposal."""
-    emit_dir = _build_subtyped_actor_with_referencing_order_emit(tmp_path)
-    content = _generate(emit_dir)
-    assert "ElectionUnionUnsafe" not in content
-    assert (
-        "keys:\n"
-        "  actor:\n"
-        "    # NOTE: an uncommented alternative below SWAPS the active line"
-        " for this population -- delete the active line, don't just uncomment\n"
-        "    # driver: record_id\n"
-        "    # driver: presentation_id\n"
-        "    driver: record_index\n" in content
-    )
-    _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
-
-
-_ACTOR_FULL_KEYS: dict[str, object] = {
-    "actor": {
-        "sub_types": {
-            "driver": partition_key(
-                key_space("record_index", prefix="DRV_", width=4, start=0)
-            ),
-            "bus": partition_key(
-                key_space("record_index", prefix="BUS_", width=4, start=0)
-            ),
-        },
-        "unique_within": "branch",
-        "branch_stable": True,
-        "slice_stable": True,
-    }
-}
-
-
-def test_registry_full_declaration_still_proposes_per_subtype_map(
-    tmp_path: Path,
-) -> None:
-    """Every declared sub-type still proposes the per-sub-type map -- shape
-    never collapses to scalar once >= 1 sub-type is declared, independent of
-    the `tables:` layout, which still splits one stub per sub-type."""
-    emit_dir = _build_subtyped_actor_emit(tmp_path, ["driver", "bus"], _ACTOR_FULL_KEYS)
-    content = _generate(emit_dir)
-    assert "keys:\n  actor:\n" in content
-    assert "keys:\n  actor: record_index\n" not in content
-    for sub_type in ("driver", "bus"):
-        assert f"    # {sub_type}: presentation_id\n    {sub_type}: record_index\n" in (
-            content
+    """Write an emit of the one type `decl` holding `rows`, sliced at 100ms.
+
+    Creates `dest`; a tracked property's creation seed is written to
+    `history` for each row.
+    """
+    dest.mkdir()
+    history = [
+        history_row(
+            decl.name,
+            str(row["record_id"]),
+            column.removeprefix("prop__"),
+            cast("int", row["created_sim_time"]),
+            str(row[column]),
         )
-    assert (
-        "    - name: actor_driver\n      kind: actor\n      sub_types: [driver]\n"
-        in content
-    )
-    assert (
-        "    - name: actor_bus\n      kind: actor\n      sub_types: [bus]\n" in content
-    )
-    _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
-
-
-def test_undeclared_registry_proposes_record_index(tmp_path: Path) -> None:
-    """No `presentation_keys` block at all -> every kind proposes the
-    `record_index` scalar, with only the record_id alternative commented."""
-    emit_dir = _flat_records_emit(
-        tmp_path, "widget", _UNTRACKED_FLAT_COLUMNS, _UNTRACKED_FLAT_ROW
-    )
-    content = _generate(emit_dir)
-    assert "  # widget: record_id\n  widget: record_index\n" in content
-    assert "# widget: presentation_id" not in content
-
-
-# ---------------------------------------------------------------------------
-# `init` documentation annotations (documentation-channel Phase 6)
-# ---------------------------------------------------------------------------
-
-#: A sub-typed, tracked `vehicle` kind (car/truck) that owns a
-#: `passengers` membership table -- documented table descriptions on both,
-#: a partially-glossed sub-type domain (car glossed, truck not).
-_DOCUMENTED_VEHICLE_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__vehicle_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-    ),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-]
-
-_DOCUMENTED_PASSENGERS_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "joined_sim_time", "type": "BIGINT"},
-    {"name": "left_sim_time", "type": "BIGINT"},
-    {"name": "elem__seat", "type": "VARCHAR"},
-]
-
-
-def _build_documented_source_emit(
-    tmp_path: Path, *, scenario_description: str | None
-) -> Path:
-    """A documented, sub-typed `vehicle` owner with a `passengers` junction."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    conn = duckdb.connect(str(emit_dir / "run.duckdb"))
-    conn.execute(_create_ddl("records__vehicle", _DOCUMENTED_VEHICLE_COLUMNS))
-    conn.execute(
-        _create_ddl("membership__vehicle__passengers", _DOCUMENTED_PASSENGERS_COLUMNS)
-    )
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-    conn.execute(
-        'INSERT INTO "records__vehicle" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)',
-        ["trunk", "veh1", 10, True, 10, 0, "car", "idle"],
-    )
-    conn.execute(
-        'INSERT INTO "membership__vehicle__passengers" VALUES (?, ?, ?, NULL, ?)',
-        ["trunk", "veh1", 10, "1A"],
-    )
-    # Creation-seed history row (contract § history) for the tracked property.
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "vehicle", "veh1", "status", 10, "idle"],
-    )
-    conn.close()
-    car_option, truck_option = enum_options("car", "truck")
-    car_option["description"] = "A passenger car."
-    vehicle_table = _table_spec(
-        "records__vehicle",
-        "records",
-        _DOCUMENTED_VEHICLE_COLUMNS,
-        1,
-        record_kind="vehicle",
-    )
-    vehicle_table["description"] = "Vehicles operating in the fleet."
-    passengers_table = _table_spec(
-        "membership__vehicle__passengers",
-        "membership",
-        _DOCUMENTED_PASSENGERS_COLUMNS,
-        1,
-        record_kind="vehicle",
-        property_name="passengers",
-    )
-    passengers_table["description"] = "Passengers riding each vehicle."
-    extra: dict[str, object] = {
-        "enum_domains": {"vehicle": {"vehicle_type": [car_option, truck_option]}}
-    }
-    if scenario_description is not None:
-        extra["scenario_description"] = scenario_description
+        for row in rows
+        for column in _tracked_columns(decl)
+    ]
     write_emit(
-        emit_dir,
-        tables=[
-            vehicle_table,
-            passengers_table,
-            _table_spec("history", "fixed", _HISTORY_COLUMNS, 1),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        dest,
+        types=(decl,),
+        rows={f"records__{decl.name}": rows, "history": history},
+        branches=(
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 100 * MS,
+                "replication": "",
+            },
+        ),
         extra=extra,
     )
-    return emit_dir
+    return dest
 
 
-def test_scenario_comment_present_when_declared(tmp_path: Path) -> None:
-    """A declared `scenario_description` renders as a `# Scenario:` block."""
-    emit_dir = _build_documented_source_emit(
-        tmp_path, scenario_description="A city fleet simulation."
-    )
-    content = _generate(emit_dir)
-    assert "# Scenario:\n#   A city fleet simulation.\n" in content
-
-
-def test_scenario_comment_absent_when_not_declared(tmp_path: Path) -> None:
-    """No `scenario_description` -> no `# Scenario:` block anywhere."""
-    emit_dir = _build_documented_source_emit(tmp_path, scenario_description=None)
-    content = _generate(emit_dir)
-    assert "# Scenario:" not in content
-
-
-def test_table_description_annotates_state_and_junction_stubs(tmp_path: Path) -> None:
-    """Each state/junction stub carries its source table's description --
-    once per declared sub-type, plus once more on the trailing commented
-    combine-alternative."""
-    emit_dir = _build_documented_source_emit(tmp_path, scenario_description=None)
-    content = _generate(emit_dir)
-    assert content.count("    # Vehicles operating in the fleet.") == 3
-    assert content.count("    # Passengers riding each vehicle.") == 3
-
-
-def test_sub_type_gloss_on_state_and_junction_stubs(tmp_path: Path) -> None:
-    """A glossed sub-type value's `sub_types:` line carries the gloss; an
-    unglossed sub-type value's line carries none."""
-    emit_dir = _build_documented_source_emit(tmp_path, scenario_description=None)
-    content = _generate(emit_dir)
-    assert "sub_types: [car]  # A passenger car.\n" in content
-    assert "sub_types: [truck]\n" in content
-    assert "sub_types: [truck]  #" not in content
-
-
-def test_documented_proposal_plans_clean(tmp_path: Path) -> None:
-    """The annotated candidate config still loads and plans clean."""
-    emit_dir = _build_documented_source_emit(
-        tmp_path, scenario_description="A city fleet simulation."
-    )
-    content = _generate(emit_dir)
-    _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
-
-
-# ---------------------------------------------------------------------------
-# `slice_only` columns
-# ---------------------------------------------------------------------------
-
-
-_SLICE_ONLY_COLUMNS: list[dict[str, object]] = [
-    *_UNTRACKED_FLAT_COLUMNS,
-    prop_column(
-        "prop__region", "VARCHAR", history_tracked=False, temporal_class="slice_only"
-    ),
-]
-
-_SLICE_ONLY_ROW: list[object] = [*_UNTRACKED_FLAT_ROW, "north"]
-
-
-def test_slice_only_column_never_proposed_one_notice(tmp_path: Path) -> None:
-    """A non-exempt `slice_only` column is never proposed; exactly one
-    'slice-only-column-omitted' notice fires for it."""
-    emit_dir = _flat_records_emit(
-        tmp_path, "widget", _SLICE_ONLY_COLUMNS, _SLICE_ONLY_ROW
-    )
-    content, sink = _generate_recording_notices(emit_dir)
-    assert "prop__region" not in content
-    slice_only_notices = [
-        n for n in sink.notices if n.code == "slice-only-column-omitted"
+def _tracked_columns(decl: TypeDecl) -> list[str]:
+    """The `tracked` property column names of `decl`."""
+    return [
+        str(column["name"])
+        for column in decl.properties
+        if column.get("temporal_class") == "tracked"
     ]
-    assert len(slice_only_notices) == 1
-    assert "prop__region" in slice_only_notices[0].message
-    assert "widget" in slice_only_notices[0].message
 
 
-# ---------------------------------------------------------------------------
-# Refusals
-# ---------------------------------------------------------------------------
+def _widget(temporal_class: TemporalClass) -> TypeDecl:
+    """A listed `widget` type with one `status` property of `temporal_class`."""
+    return listed_type("widget", (prop("status", "VARCHAR", temporal_class),))
 
 
-_NO_HISTORY_TRACKED_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    {"name": "prop__name", "type": "VARCHAR"},
-]
-
-_NO_HISTORY_TRACKED_ROW: list[object] = ["trunk", "w1", 10, True, None, 10, 0, "Widget"]
-
-
-def test_emit_predating_history_tracked_raises(tmp_path: Path) -> None:
-    """No column anywhere in the emit declares `history_tracked` ->
-    `SourceHistoryTrackedRequired`, before any proposal is written."""
-    emit_dir = _flat_records_emit(
-        tmp_path, "widget", _NO_HISTORY_TRACKED_COLUMNS, _NO_HISTORY_TRACKED_ROW
+def _widget_row(presentation_id: object = None) -> dict[str, object]:
+    """Widget w1, created at 10ms, status `on`."""
+    return listed_row(
+        "w1",
+        0,
+        10 * MS,
+        10 * MS,
+        {"prop__status": "on"},
+        presentation_id=presentation_id,
     )
-    with pytest.raises(SourceHistoryTrackedRequired):
-        _generate(emit_dir)
 
 
-_LOCATION_KEYS_INCOHERENT: dict[str, object] = {
+# ---------------------------------------------------------------------------
+# Claim 70: one active state stub per type; the rest commented
+# ---------------------------------------------------------------------------
+
+
+def test_one_active_state_stub_per_type_named_for_it(spanning: Path) -> None:
+    """The active `tables` are one stub per type, `name` = `kind` = the type,
+    in type-name order — no engine kind and no junction (claim 70); `courier`
+    alone carries the `ignore:` of its reference into a commented kind."""
+    tables = _active_tables(_generate(spanning))
+    assert tables == [
+        {"name": name, "kind": name, **_SPANNING_TABLE_IGNORES.get(name, {})}
+        for name in _SPANNING_TYPES
+    ]
+
+
+def test_engine_kind_and_junction_stubs_commented_without_name(spanning: Path) -> None:
+    """Every engine kind's state stub and every collection's junction stub is
+    commented, its name left for the author, in registry order (claim 70)."""
+    lines = _generate(spanning).splitlines()
+    commented_kinds = [
+        match.group(1)
+        for line in lines
+        if (match := _COMMENTED_STATE_STUB.match(line)) is not None
+    ]
+    junctions = [
+        (match.group(1), match.group(2))
+        for line in lines
+        if (match := _COMMENTED_JUNCTION_STUB.match(line)) is not None
+    ]
+    assert commented_kinds == _SPANNING_ENGINE_KINDS
+    assert junctions == _SPANNING_COLLECTIONS
+    for owner, prop_name in _SPANNING_COLLECTIONS:
+        assert f"    # - name: <name this {owner}.{prop_name} junction>" in lines
+
+
+#: The registry description the junction-description test gives the
+#: `engine__queue.waiters` membership table.
+_WAITERS_DESCRIPTION = "Customers and orders waiting on a courier"
+
+
+def _describe_waiters(sidecar: dict[str, object]) -> dict[str, object]:
+    """Give the `engine__queue.waiters` membership table a description."""
+    tables = cast("list[dict[str, object]]", sidecar["tables"])
+    (waiters,) = (
+        table
+        for table in tables
+        if table["category"] == "membership"
+        and table["record_kind"] == "engine__queue"
+        and table["property"] == "waiters"
+    )
+    waiters["description"] = _WAITERS_DESCRIPTION
+    return sidecar
+
+
+def test_engine_kind_and_junction_stubs_carry_registry_descriptions(
+    tmp_path: Path,
+) -> None:
+    """An engine kind's stub carries its `engine_kinds` description, and a
+    junction stub its membership table's description, beside the name; a
+    junction whose table declares none carries no suffix (claim 70)."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_spanning(emit_dir, Defect("described waiters", sidecar=_describe_waiters))
+    lines = _generate(emit_dir).splitlines()
+    assert (
+        "    # - name: <name this engine__queue table>  # A courier's request queue"
+        in lines
+    )
+    assert (
+        "    # - name: <name this engine__queue.waiters junction>"
+        f"  # {_WAITERS_DESCRIPTION}" in lines
+    )
+    assert "    # - name: <name this engine__pairing.pairs junction>" in lines
+
+
+def test_never_composes_a_membership_table_name(spanning: Path) -> None:
+    """No membership table name appears anywhere in the proposal (claim 70)."""
+    assert "membership__" not in _generate(spanning)
+
+
+# ---------------------------------------------------------------------------
+# Claim 71: stub annotations
+# ---------------------------------------------------------------------------
+
+
+def test_multi_origin_type_carries_origin_comment_and_note(spanning: Path) -> None:
+    """`customer` (origins `listed`, `arrives:signup`) carries the origin-id
+    comment and the `columns` / `where` note; single-origin `depot` carries
+    neither (claim 71)."""
+    lines = _generate(spanning).splitlines()
+    assert _stub(lines, "customer") == [
+        "    # origin ids: listed (form listed);"
+        " arrives:signup (form arrives, name signup)",
+        "    # `columns` and `where` can read `origin`"
+        " (e.g. to split this table by origin)",
+        "    - name: customer",
+        "      kind: customer",
+    ]
+    assert _stub(lines, "depot") == ["    - name: depot", "      kind: depot"]
+
+
+def test_zero_row_type_stub_says_it_has_no_rows(tmp_path: Path) -> None:
+    """A type whose records table has zero rows carries a note saying so
+    (claim 71)."""
+    lines = _generate(build_empty_source_emit(tmp_path)).splitlines()
+    assert _stub(lines, "location") == [
+        "    # location has no rows in this emit",
+        "    - name: location",
+        "      kind: location",
+    ]
+
+
+def test_type_with_rows_carries_no_zero_row_note(spanning: Path) -> None:
+    """No spanning type is empty, so no stub carries the no-rows note — not
+    even beside the zero-row engine kind `engine__pairing` (claim 71)."""
+    assert "has no rows" not in _generate(spanning)
+
+
+def test_declared_type_description_is_written(tmp_path: Path) -> None:
+    """A type's registry description is written above its stub (claim 71)."""
+    decl = replace(_widget("constant"), description="Widgets on the shop floor.")
+    emit_dir = _write_one_type_emit(tmp_path / "emit", decl, [_widget_row()])
+    lines = _generate(emit_dir).splitlines()
+    assert _stub(lines, "widget") == [
+        "    # Widgets on the shop floor.",
+        "    - name: widget",
+        "      kind: widget",
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Claim 72: the `versions` events stub
+# ---------------------------------------------------------------------------
+
+
+def test_versions_stub_active_for_tracked_types_rest_commented(spanning: Path) -> None:
+    """`versions` has one active source per type with a tracked column; the
+    untracked `parcel`, every engine kind (`engine__queue`'s tracked `head`
+    included) and every membership source are commented (claim 72); `courier`'s
+    source carries the `ignore:` of its reference into a commented kind."""
+    content = _generate(spanning)
+    assert content.endswith(
+        "  events:\n"
+        "    name: versions\n"
+        "    sources:\n"
+        "      - kind: courier\n"
+        f"        {_QUEUE_COMMENT.format(where='above')}\n"
+        "        ignore: [capacity__queue]\n"
+        "      - kind: customer\n"
+        "      - kind: depot\n"
+        "      - kind: order\n"
+        "      # - kind: parcel  # lifecycle-only: no tracked property\n"
+        "      # - kind: engine__decision  # engine kind\n"
+        "      # - kind: engine__pairing  # engine kind\n"
+        "      # - kind: engine__queue  # engine kind\n"
+        + "".join(
+            f"      # - membership: {{kind: {owner}, property: {prop_name}}}\n"
+            for owner, prop_name in _SPANNING_COLLECTIONS
+        )
+    )
+
+
+def test_no_tracked_type_fully_comments_versions_stub(tmp_path: Path) -> None:
+    """No type has a tracked column -> the whole stub is commented, with the
+    lifecycle-only note, and the active tables still plan clean (claim 72)."""
+    emit_dir = _write_one_type_emit(
+        tmp_path / "emit", _widget("constant"), [_widget_row()]
+    )
+    content = _generate(emit_dir)
+    assert content.endswith(
+        "  # this emit's declared history is lifecycle-only (create/deactivation"
+        " spine events only)\n"
+        "  # -- no type carries a tracked property; uncomment to opt in\n"
+        "  # events:\n"
+        "  #   name: versions\n"
+        "  #   sources:\n"
+        "  #     - kind: widget  # lifecycle-only: no tracked property\n"
+    )
+    assert "\n  events:\n" not in content
+    _assert_plans_clean(emit_dir, content, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Claim 73: determinism
+# ---------------------------------------------------------------------------
+
+
+def test_two_runs_byte_identical(tmp_path: Path) -> None:
+    """Two generations — of one emit, and of a second write of the same
+    fixture — are byte-identical (claim 73)."""
+    first_emit = _spanning(tmp_path / "first")
+    first = _generate(first_emit)
+    assert _generate(first_emit) == first
+    assert _generate(_spanning(tmp_path / "second")) == first
+
+
+# ---------------------------------------------------------------------------
+# Claim 74: the unedited active proposal exports clean
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fmt", ["duckdb", "csv"])
+def test_unedited_proposal_exports_clean(
+    spanning: Path, tmp_path: Path, fmt: Literal["duckdb", "csv"]
+) -> None:
+    """The proposal, unedited, plans and exports on spanning; every written
+    table is named for a type, plus the `versions` log, and no
+    `elected-key-duplicate` notice is emitted (claim 74)."""
+    content = _generate(spanning)
+    _assert_plans_clean(spanning, content, tmp_path)
+    config = _load(content, tmp_path)
+    sink = RecordingNoticeSink()
+    if fmt == "csv":
+        out = tmp_path / "out"
+        out.mkdir()
+    else:
+        out = tmp_path / "out.duckdb"
+    with open_emit(spanning) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        export_source(emit, config, out, fmt, anchor, sink, None)
+    written = (
+        sorted(path.stem for path in out.glob("*.csv"))
+        if fmt == "csv"
+        else [name for name, _, _ in duckdb_content(out)]
+    )
+    assert written == sorted([*_SPANNING_TYPES, "versions"])
+    assert [n for n in sink.notices if n.code == ELECTED_KEY_DUPLICATE_CODE] == []
+
+
+# ---------------------------------------------------------------------------
+# Kept rules
+# ---------------------------------------------------------------------------
+
+
+def test_never_proposes_where_or_columns(spanning: Path) -> None:
+    """No `where` or `columns` key is proposed, active or commented — the
+    origin note names them in prose only."""
+    lines = _generate(spanning).splitlines()
+    assert [line for line in lines if _PROPOSED_SELECTION_KEY.match(line)] == []
+
+
+def test_slice_only_type_columns_never_proposed_one_notice_each(
+    spanning: Path,
+) -> None:
+    """Every `slice_only` `prop__` column of every type draws exactly one
+    `slice-only-column-omitted` notice, types in name order, and is never
+    proposed."""
+    content = _generate(spanning)
+    notices = _generate_notices(spanning)
+    assert [n.code for n in notices] == ["slice-only-column-omitted"] * len(
+        _SPANNING_SLICE_ONLY
+    )
+    assert [n.message for n in notices] == [
+        f"kind '{kind}': column '{column}' is temporal_class: slice_only;"
+        " omitted from the source init proposal"
+        for kind, column in _SPANNING_SLICE_ONLY
+    ]
+    assert all(column not in content for _, column in _SPANNING_SLICE_ONLY)
+
+
+def test_slice_only_column_of_tracked_type_one_notice(tmp_path: Path) -> None:
+    """A tracked type's `slice_only` column draws one notice and is never
+    proposed, its tracked sibling feeding the active `versions` source."""
+    emit_dir = build_slice_only_source_emit(tmp_path)
+    content = _generate(emit_dir)
+    notices = _generate_notices(emit_dir)
+    assert [(n.code, n.message) for n in notices] == [
+        (
+            "slice-only-column-omitted",
+            "kind 'patient': column 'prop__loyalty_tier' is temporal_class:"
+            " slice_only; omitted from the source init proposal",
+        )
+    ]
+    assert "loyalty_tier" not in content
+    assert "      - kind: patient\n" in content
+
+
+def test_slice_only_column_of_commented_engine_kind_one_notice(
+    tmp_path: Path,
+) -> None:
+    """An engine kind's `slice_only` column draws one notice though its stub
+    is commented (Decision 11)."""
+    notices = _generate_notices(build_slice_only_kind_column_emit(tmp_path))
+    assert [(n.code, n.message) for n in notices] == [
+        (
+            "slice-only-column-omitted",
+            "kind 'engine__booking': column 'prop__rebooked_to' is temporal_class:"
+            " slice_only; omitted from the source init proposal",
+        )
+    ]
+
+
+def test_keys_proposal_is_the_cross_mode_block(spanning: Path) -> None:
+    """The `keys` block is the cross-mode proposal verbatim: with no
+    `presentation_keys`, each kind proposes `record_index` with `record_id`
+    the commented alternative."""
+    content = _generate(spanning)
+    with open_emit(spanning) as emit:
+        block = render_keys_block(propose_key_election(emit.sidecar))
+    assert "".join(f"{line}\n" for line in block) in content
+    assert "  # customer: record_id\n  customer: record_index\n" in content
+    assert "presentation_id" not in content
+
+
+_INCOHERENT_WIDGET_KEYS: dict[str, object] = {
     "widget": {
         "key": {
             **partition_key(key_space("counter", prefix="", width=3, start=1)),
@@ -1010,61 +605,274 @@ _LOCATION_KEYS_INCOHERENT: dict[str, object] = {
 
 def test_incoherent_presentation_keys_raises(tmp_path: Path) -> None:
     """A present-but-incoherent `presentation_keys` block ->
-    `PresentationKeysInvalidError`, from the sidecar's strict accessor."""
-    emit_dir = _flat_records_emit(
-        tmp_path,
-        "widget",
-        _UNTRACKED_FLAT_COLUMNS,
-        _UNTRACKED_FLAT_ROW,
-        extra={"presentation_keys": _LOCATION_KEYS_INCOHERENT},
+    `PresentationKeysInvalidError`."""
+    decl = replace(_widget("constant"), presentation_id_type="BIGINT")
+    emit_dir = _write_one_type_emit(
+        tmp_path / "emit",
+        decl,
+        [_widget_row(presentation_id=1)],
+        extra={"presentation_keys": _INCOHERENT_WIDGET_KEYS},
     )
     with pytest.raises(PresentationKeysInvalidError):
         _generate(emit_dir)
 
 
-# ---------------------------------------------------------------------------
-# Round-trip, ordering, determinism
-# ---------------------------------------------------------------------------
+def test_scenario_comment_present_when_declared(tmp_path: Path) -> None:
+    """A declared `scenario_description` opens the proposal as a
+    `# Scenario:` block."""
+    emit_dir = _write_one_type_emit(
+        tmp_path / "emit",
+        _widget("tracked"),
+        [_widget_row()],
+        extra={"scenario_description": "A widget workshop."},
+    )
+    assert _generate(emit_dir).startswith("# Scenario:\n#   A widget workshop.\n")
 
 
-def test_round_trip_flat_and_subtyped_kinds_plan_clean(tmp_path: Path) -> None:
-    """The full candidate — flat and sub-typed state tables, a junction, and
-    the events stub — loads and plans clean."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    build_source_test_emit(emit_dir)
+def test_scenario_comment_absent_when_not_declared(spanning: Path) -> None:
+    """No `scenario_description` -> no `# Scenario:` block."""
+    assert "# Scenario:" not in _generate(spanning)
+
+
+def test_type_named_versions_comments_events_stub(tmp_path: Path) -> None:
+    """A tracked type named `versions` keeps its active state stub; the
+    `versions` events stub is written commented with the collision note,
+    and the active part plans clean."""
+    decl = listed_type("versions", (prop("status", "VARCHAR", "tracked"),))
+    row = listed_row("x01", 0, 10 * MS, 10 * MS, {"prop__status": "on"})
+    emit_dir = _write_one_type_emit(tmp_path / "emit", decl, [row])
     content = _generate(emit_dir)
-    _assert_round_trip_plans_clean(emit_dir, content, tmp_path)
+    assert _active_tables(content) == [{"name": "versions", "kind": "versions"}]
+    assert content.endswith(
+        "  # NOTE: name 'versions' collides with an earlier proposal above;"
+        " rename one before uncommenting\n"
+        "  # events:\n"
+        "  #   name: versions\n"
+        "  #   sources:\n"
+        "  #     - kind: versions\n"
+    )
+    _assert_plans_clean(emit_dir, content, tmp_path)
 
 
-def test_proposal_order_follows_sidecar_declaration_order(tmp_path: Path) -> None:
-    """`tables:` entries appear in sidecar table-declaration order."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    build_source_test_emit(emit_dir)
+# ---------------------------------------------------------------------------
+# References into commented kinds: the `ignore:` proposal
+# ---------------------------------------------------------------------------
+
+_ENGINE_A = EngineKindDecl(
+    name="engine__a",
+    role="fact",
+    description="Engine kind a",
+    columns=(prop("note", "VARCHAR", "constant"),),
+)
+_ENGINE_B = EngineKindDecl(
+    name="engine__b",
+    role="fact",
+    description="Engine kind b",
+    columns=(prop("note", "VARCHAR", "constant"),),
+)
+_GADGET = listed_type("gadget", (prop("label", "VARCHAR", "constant"),))
+
+
+def _write_reference_emit(dest: Path, columns: Sequence[dict[str, object]]) -> Path:
+    """Write a row-less emit: a `widget` type carrying `columns` and a tracked
+    `status`, a `gadget` type, and the engine kinds `engine__a` /
+    `engine__b`. Creates `dest`."""
+    dest.mkdir()
+    widget = listed_type("widget", (*columns, prop("status", "VARCHAR", "tracked")))
+    write_emit(
+        dest,
+        types=(widget, _GADGET),
+        engine_kinds=(_ENGINE_A, _ENGINE_B),
+        rows={},
+        branches=(
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 100 * MS,
+                "replication": "",
+            },
+        ),
+    )
+    return dest
+
+
+def _active_sources(content: str) -> list[dict[str, object]]:
+    """The parsed active `source.events.sources` of a generated config."""
+    parsed = cast(
+        "dict[str, dict[str, dict[str, list[dict[str, object]]]]]",
+        yaml.safe_load(content),
+    )
+    return parsed["source"]["events"]["sources"]
+
+
+def _following(lines: list[str], line: str, count: int) -> list[str]:
+    """The `count` lines directly after the one line equal to `line`."""
+    at = lines.index(line)
+    return lines[at + 1 : at + 1 + count]
+
+
+def test_reference_into_commented_kind_gets_table_ignore(spanning: Path) -> None:
+    """The `courier` stub carries `ignore: [prop__capacity__queue]`, preceded
+    by a comment naming `capacity__queue` and `engine__queue`."""
+    lines = _generate(spanning).splitlines()
+    assert _following(lines, "      kind: courier", 3) == [
+        f"      {_QUEUE_COMMENT.format(where='below')}",
+        "      ignore: [prop__capacity__queue]",
+        "    # origin ids: listed (form listed);"
+        " arrives:signup (form arrives, name signup)",
+    ]
+
+
+def test_reference_into_commented_kind_gets_events_ignore(spanning: Path) -> None:
+    """The active `- kind: courier` source carries `ignore:
+    [capacity__queue]`, under its comment."""
+    lines = _generate(spanning).splitlines()
+    assert _following(lines, "      - kind: courier", 3) == [
+        f"        {_QUEUE_COMMENT.format(where='above')}",
+        "        ignore: [capacity__queue]",
+        "      - kind: customer",
+    ]
+    assert _active_sources(_generate(spanning))[0] == {
+        "kind": "courier",
+        "ignore": ["capacity__queue"],
+    }
+
+
+def test_reference_into_shipped_type_kept(spanning: Path) -> None:
+    """`order` (references `customer`, `courier`) and `parcel` (references
+    `order`) carry no `ignore:`, on their state stub or `versions` source."""
+    content = _generate(spanning)
+    tables = {table["name"]: table for table in _active_tables(content)}
+    assert tables["order"] == {"name": "order", "kind": "order"}
+    assert tables["parcel"] == {"name": "parcel", "kind": "parcel"}
+    assert {"kind": "order"} in _active_sources(content)
+    with open_emit(spanning) as emit:
+        assert _reference_targets(
+            emit.sidecar.column("records__order", "prop__courier")
+        ) == ("courier",)
+
+
+def test_any_kind_reference_into_commented_kinds_ignores_pair(
+    tmp_path: Path,
+) -> None:
+    """An any-kind reference over two engine kinds -> the table `ignore` lists
+    `prop__slot, ref_kind__slot` and the events `ignore` lists `slot`."""
+    columns = any_kind_reference_columns(
+        "slot",
+        ("engine__a", "engine__b"),
+        history_tracked=True,
+        temporal_class="tracked",
+    )
+    content = _generate(_write_reference_emit(tmp_path / "emit", columns))
+    assert _active_tables(content)[1] == {
+        "name": "widget",
+        "kind": "widget",
+        "ignore": ["prop__slot", "ref_kind__slot"],
+    }
+    assert _active_sources(content) == [{"kind": "widget", "ignore": ["slot"]}]
+    assert (
+        "      # slot references engine__a, engine__b, whose tables are proposed"
+        " commented out below; delete this entry if you uncomment them"
+        in content.splitlines()
+    )
+
+
+def test_any_kind_reference_with_a_shipped_target_kept(tmp_path: Path) -> None:
+    """An any-kind reference over one type (`gadget`) and one engine kind ->
+    no `ignore:` anywhere."""
+    columns = any_kind_reference_columns(
+        "slot",
+        ("engine__a", "gadget"),
+        history_tracked=True,
+        temporal_class="tracked",
+    )
+    content = _generate(_write_reference_emit(tmp_path / "emit", columns))
+    assert "ignore:" not in content
+    assert _active_tables(content)[1] == {"name": "widget", "kind": "widget"}
+
+
+def test_slice_only_reference_not_named(tmp_path: Path) -> None:
+    """A `slice_only` reference into an engine kind -> no `ignore:` entry,
+    and its one `slice-only-column-omitted` notice."""
+    columns = reference_columns(
+        "hold", "engine__a", history_tracked=False, temporal_class="slice_only"
+    )
+    emit_dir = _write_reference_emit(tmp_path / "emit", columns)
     content = _generate(emit_dir)
-    names_in_order = [
-        line.strip()[len("- name: ") :]
-        for line in content.splitlines()
-        if line.strip().startswith("- name:")
-    ]
-    assert names_in_order == [
-        "visit",
-        "shift_day",
-        "shift_night",
-        "location",
-        "order",
-        "actor_consultant",
-        "actor_nurse",
-        "visit_team",
+    assert "ignore:" not in content
+    assert "hold" not in content
+    assert [(n.code, n.message) for n in _generate_notices(emit_dir)] == [
+        (
+            "slice-only-column-omitted",
+            "kind 'widget': column 'prop__hold' is temporal_class: slice_only;"
+            " omitted from the source init proposal",
+        )
     ]
 
 
-def test_output_deterministic_across_two_runs(tmp_path: Path) -> None:
-    """Two independent generations of the same emit are byte-identical."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    build_source_test_emit(emit_dir)
-    first = _generate(emit_dir)
-    second = _generate(emit_dir)
-    assert first == second
+def _reference_targets(column: ColumnSpec) -> tuple[str, ...]:
+    """A column's declared target kinds; empty for a non-reference."""
+    if column.references is not None:
+        return (column.references,)
+    return column.references_kinds or ()
+
+
+def _unshipped_properties(
+    emit_dir: Path, kind: str, shipped: frozenset[str]
+) -> list[str]:
+    """`kind`'s reference properties `<p>` whose every (declared) target kind
+    is outside `shipped`, read from the sidecar."""
+    with open_emit(emit_dir) as emit:
+        return [
+            column.name.removeprefix("prop__")
+            for column in emit.sidecar.columns(f"records__{kind}")
+            if column.name.startswith("prop__")
+            and (targets := _reference_targets(column))
+            and shipped.isdisjoint(targets)
+        ]
+
+
+def _export_duckdb(emit_dir: Path, content: str, tmp_path: Path) -> Path:
+    """Export the generated YAML over `emit_dir` to a DuckDB file."""
+    config = _load(content, tmp_path)
+    out = tmp_path / "out.duckdb"
+    with open_emit(emit_dir) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        export_source(emit, config, out, "duckdb", anchor, discard_notice_sink, None)
+    return out
+
+
+def test_unedited_proposal_ships_no_edge_into_an_unshipped_kind(
+    spanning: Path, tmp_path: Path
+) -> None:
+    """Export the unedited proposal: no state table has an output column for
+    a reference whose targets are all unshipped, and no `versions.changes`
+    carries such a key (the proposal's closure; `courier.capacity__queue`
+    into `engine__queue` is the fixture's case)."""
+    content = _generate(spanning)
+    tables = _active_tables(content)
+    shipped = frozenset(str(table["kind"]) for table in tables)
+    unshipped = {
+        str(table["kind"]): _unshipped_properties(spanning, str(table["kind"]), shipped)
+        for table in tables
+    }
+    assert unshipped["courier"] == ["capacity__queue"]
+
+    out = _export_duckdb(spanning, content, tmp_path)
+
+    with duckdb.connect(str(out), read_only=True) as conn:
+        for table in tables:
+            name, kind = str(table["name"]), str(table["kind"])
+            columns = {
+                str(row[0]) for row in conn.execute(f'DESCRIBE "{name}"').fetchall()
+            }
+            for prop_name in unshipped[kind]:
+                assert prop_name not in columns, (name, prop_name)
+                assert f"{prop_name}_kind" not in columns, (name, prop_name)
+        changes = conn.execute(
+            'SELECT "item_type", "changes" FROM "versions"'
+        ).fetchall()
+    assert len(changes) == 16
+    for item_type, cell in changes:
+        keys = set(json.loads(str(cell))) if cell is not None else set()
+        assert not keys & set(unshipped.get(str(item_type), ())), (item_type, keys)

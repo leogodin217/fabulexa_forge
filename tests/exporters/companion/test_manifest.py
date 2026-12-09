@@ -104,6 +104,7 @@ def _build_document(
     with open_emit(emit_dir) as emit:
         return build_manifest_document(
             emit=emit,
+            overlay=None,
             config=ExportConfig(mode="base", readme_overlay=readme_overlay),
             fmt="csv",
             anchor=anchor,
@@ -283,6 +284,7 @@ def _build_documented_document(
     with open_emit(emit_dir) as emit:
         return build_manifest_document(
             emit=emit,
+            overlay=None,
             config=ExportConfig(mode="base"),
             fmt="csv",
             anchor=None,
@@ -393,6 +395,7 @@ def test_override_on_carried_column_renders_author_prose(tmp_path: Path) -> None
     with open_emit(emit_dir) as emit:
         document = build_manifest_document(
             emit=emit,
+            overlay=None,
             config=ExportConfig(mode="base"),
             fmt="csv",
             anchor=None,
@@ -423,6 +426,7 @@ def test_override_on_computed_column_with_no_provenance_renders_description_only
     with open_emit(emit_dir) as emit:
         document = build_manifest_document(
             emit=emit,
+            overlay=None,
             config=ExportConfig(mode="base"),
             fmt="csv",
             anchor=None,
@@ -490,6 +494,7 @@ def test_table_spanning_multiple_source_tables_forwards_no_description(
         )
         document = build_manifest_document(
             emit=emit,
+            overlay=None,
             config=ExportConfig(mode="base"),
             fmt="csv",
             anchor=None,
@@ -512,6 +517,7 @@ def test_author_table_description_overrides_sidecar_forward(tmp_path: Path) -> N
     with open_emit(emit_dir) as emit:
         document = build_manifest_document(
             emit=emit,
+            overlay=None,
             config=ExportConfig(mode="base"),
             fmt="csv",
             anchor=None,
@@ -543,6 +549,7 @@ def test_event_log_table_and_columns_carry_pinned_descriptions(
     with open_emit(emit_dir) as emit:
         document = build_manifest_document(
             emit=emit,
+            overlay=None,
             config=ExportConfig(mode="base"),
             fmt="csv",
             anchor=None,
@@ -602,6 +609,7 @@ def test_readme_and_manifest_render_same_authored_prose(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         document = build_manifest_document(
             emit=emit,
+            overlay=None,
             config=ExportConfig(mode="base"),
             fmt="csv",
             anchor=None,

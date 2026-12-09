@@ -8,16 +8,11 @@ from fabulexa_forge.errors import (
     CorruptValidationError,
     ElectedKeyDuplicate,
     ElectionDimKeyDisagrees,
-    ElectionInheritanceAmbiguous,
     ElectionKindUnknown,
-    ElectionMixedIdentity,
     ElectionPresentationUndeclared,
-    ElectionSubTypeUnknown,
-    ElectionUnionUnsafe,
     ExporterError,
     ExportError,
     ExportRuntimeError,
-    InitRequiresRecordRoles,
     MixerExtraUnavailable,
     RebaseDateNotNaive,
     RebaseDateUnresolvable,
@@ -87,11 +82,6 @@ def test_rebase_subclasses_subclass_rebase_error() -> None:
         assert issubclass(cls, RebaseError), f"{cls.__name__} must subclass RebaseError"
 
 
-def test_init_requires_record_roles_is_exporter_error() -> None:
-    """InitRequiresRecordRoles subclasses ExporterError."""
-    assert issubclass(InitRequiresRecordRoles, ExporterError)
-
-
 def test_mixer_extra_unavailable_is_exporter_error() -> None:
     """MixerExtraUnavailable subclasses ExporterError (sibling of KafkaClientUnavailable)."""
     assert issubclass(MixerExtraUnavailable, ExporterError)
@@ -139,11 +129,7 @@ def test_election_error_classes_subclass_export_error() -> None:
     """Every election error class subclasses ExportError."""
     for cls in (
         ElectionKindUnknown,
-        ElectionSubTypeUnknown,
         ElectionPresentationUndeclared,
-        ElectionMixedIdentity,
-        ElectionUnionUnsafe,
-        ElectionInheritanceAmbiguous,
         ElectionDimKeyDisagrees,
         ElectedKeyDuplicate,
     ):
@@ -154,11 +140,7 @@ def test_election_error_classes_are_catchable_as_exporter_error() -> None:
     """Election error instances are caught by except ExporterError."""
     for cls in (
         ElectionKindUnknown,
-        ElectionSubTypeUnknown,
         ElectionPresentationUndeclared,
-        ElectionMixedIdentity,
-        ElectionUnionUnsafe,
-        ElectionInheritanceAmbiguous,
         ElectionDimKeyDisagrees,
         ElectedKeyDuplicate,
     ):

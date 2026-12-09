@@ -1,0 +1,110 @@
+sprint: shaped-state-and-fixtures
+parent_branch: base-format-15
+baseline_sha: 42ba796b915413904ddd45c89082e8080112c041
+started: 2026-12-07
+current_phase: 6
+capabilities:
+  - source: [build_source_horizon_specs, the one horizon compile; the windowed compile its caller with SQL unchanged]
+  - playback: [shaped state(T) over a source shape on the horizon compile, materialized log wrap and the elected-key check]
+  - tests: [a conformance sweep over every emit write_emit writes in a covered test, a nonconformant_emit marker for negative fixtures, playback's inline emits and the four reconstruction files conformant, three weak shaped tests made able to fail]
+gates:
+  # Tiered (RULES v2 § Gates). This list is the common per-phase floor: the playback
+  # suite, shuffled (pytest-randomly's default; never -p no:randomly). Each phase's own
+  # gate (phases.<N>.gate) adds to it or replaces it. Phase 1 (the horizon compile, which
+  # the incremental driver calls) and phase 3 (tests/_support and the fixture builder)
+  # change shared surfaces and take the full make check through the gate script. Phases 2
+  # and 5 change no repo code and gate on kit self-tests and their real runs. The
+  # sprint-end ledger check is the full make check once on the final committed tree
+  # (spec § Sprint end).
+  tests:
+    - "uv run pytest tests/playback -q"
+phases:
+  1:
+    status: complete
+    name: "The source horizon compile"
+    demo: "docs/sprints/shaped-state-and-fixtures/demos/phase_1_horizon_compile.py"
+    gate: "uv run pytest tests/exporters/source tests/incremental tests/playback tests/exporters/test_base_relations.py tests/test_version_literal_hygiene.py -q (~5 min) -> ~/.claude/handoffs/control2/gate make check  # shared surface; ~23 min"
+    steps:
+      - kind: source
+        summary: "FIRST, on the unmodified tree: demo --capture writes demos/phase_1_windowed_baseline.json, and test_state_log_peak_stays_near_its_one_shot (written now, in test_shaped_state.py) is run to record its failing baseline figure. THEN build_source_horizon_specs in source/engine.py (_compile_at folded in; elected-key check and tables filter inside); build_windowed_source_query_specs calls it at (end_ns - 1, start_ns) and sets write modes off spec.event_log; shaped state() source branch calls it with log_from 0; _rewrite_specs_base_relations and its apply_base_relations import deleted; shaped.py module/state/_compile_state_specs docstrings corrected; tests/exporters/test_base_relations.py onto shadow_base_relations; the demo"
+        files:
+          - "src/fabulexa_forge/exporters/source/engine.py"
+          - "src/fabulexa_forge/playback/shaped.py"
+          - "tests/exporters/test_base_relations.py"
+          - "docs/sprints/shaped-state-and-fixtures/demos/phase_1_horizon_compile.py"
+          - "docs/sprints/shaped-state-and-fixtures/demos/phase_1_windowed_baseline.json"
+      - kind: author
+        summary: "tests/exporters/source/test_horizon_compile.py: log prefix with id at log_from 0; log_from narrowing with whole-tape ids; negative / pre-first-event T empty; one truncated tape per call; elected-key notices after plan notices and scoped by tables; windowed == horizon(end-1, start) except write_mode"
+        files:
+          - "tests/exporters/source/test_horizon_compile.py"
+      - kind: author
+        summary: "tests/playback/test_shaped_state.py: claim 18 (state == the plain-compile reference restated in the test, four emits, listed T); claim 19 (exactly one elected-key-duplicate per ask and notice list == window(T-20, T+1)'s; none on the conformant emit); the memory test finished against the source step's figures; weak test 1 (equal non-empty notices per ask) and weak test 2 (a declared table empty at T answered typed and zero-row)"
+        files:
+          - "tests/playback/test_shaped_state.py"
+  2:
+    status: complete
+    name: "Shaped state measured on security-logs and nhs"
+    demo: "docs/sprints/shaped-state-and-fixtures/demos/phase_2_state_real_emit.py"
+    gate: "~/.claude/handoffs/playback/real-emit/selftest.sh phase-2 part (mutants a, b killed; a few min) -> s3-sl-state-half, s3-sl-state-slice, s3-nhs-state-half, s3-nhs-state-slice once each via ~/.claude/handoffs/playback/measure/run.sh --forge <this worktree> --wall-bound 60 --results ~/.claude/handoffs/playback/real-emit/results.tsv (gate --exclusive)  # no repo code change; a peak >= 4 GiB goes to control"
+  3:
+    status: complete
+    name: "The conformance sweep and playback's emits"
+    demo: "docs/sprints/shaped-state-and-fixtures/demos/phase_3_conformance_sweep.py"
+    gate: "uv run pytest tests/playback tests/_support tests/test_version_literal_hygiene.py -q (~3 min plus the sweep's cost, reported) -> ~/.claude/handoffs/control2/gate make check  # tests/_support and write_emit are shared surfaces; ~23 min"
+    steps:
+      - kind: source
+        summary: "tests/_support/conformance_sweep.py (record_written_emit, markers conformant_emits and nonconformant_emit(checks, reason), the runtest_call wrapper) and its pytester test; write_emit's one closing call; tests/conftest.py registration; tests/playback/conftest.py marking its own items; _data_fixtures.build_data_emit writes the capacity block's creation seeds; _scenario drops duplicated explicit capacity seeds; _shaped_fixtures gives the shipment a last_mutation_sim_time distinct from created_sim_time (weak test 3, conformant); the demo. Most tests/playback files fail the sweep after this step: expected"
+        files:
+          - "tests/_support/conformance_sweep.py"
+          - "tests/_support/test_conformance_sweep.py"
+          - "tests/_support/sidecar_builder.py"
+          - "tests/conftest.py"
+          - "tests/playback/conftest.py"
+          - "tests/playback/_data_fixtures.py"
+          - "tests/playback/_scenario.py"
+          - "tests/playback/_shaped_fixtures.py"
+          - "docs/sprints/shaped-state-and-fixtures/demos/phase_3_conformance_sweep.py"
+      - kind: migrate
+        tactic: fan-out
+        change: "every emit the file writes passes C1-C20 under the sweep: author tracked properties get creation seeds at created_sim_time (scenario data); a tracked records cell equals its latest pre-slice history value (C6); a zero-row emit gains one record per declared kind, seeds included (C8); an emit whose defect is the test's subject keeps it under @pytest.mark.nonconformant_emit(checks=..., reason=...); every moved expectation updated and named with its cause, no assertion weakened; test_selection.py also repoints its three 'stream-playback sprint spec' citations to docs/architecture/stream-playback.md § Boundary"
+        files:
+          - "tests/playback/test_events.py"
+          - "tests/playback/test_stream_head.py"
+          - "tests/playback/test_stream_seek.py"
+          - "tests/playback/test_selection.py"
+          - "tests/playback/test_shaped_selection.py"
+          - "tests/playback/test_shaped_supplements.py"
+          - "tests/playback/test_snapshot.py"
+      - kind: migrate
+        tactic: fan-out
+        change: "a test whose emit is deliberately non-conformant (repeated record_id C2/C17, the truncated-tape oracle C12, an unmarked corrupted copy C11) carries nonconformant_emit naming exactly the checks it breaks, reason = the defect it tests; any other emit it writes is conformant; test_shaped_window.py also rewrites weak test 3 (test_records_fact_windows_on_last_mutation_sim_time) to fail when fact_shipment windows on created_sim_time"
+        files:
+          - "tests/playback/test_copy_order.py"
+          - "tests/playback/test_tier1_queries.py"
+          - "tests/playback/test_shaped_state.py"
+          - "tests/playback/test_shaped_corrupted_bundle.py"
+          - "tests/playback/test_shaped_window.py"
+  4:
+    status: complete
+    name: "The four reconstruction files conformant"
+    demo: "docs/sprints/shaped-state-and-fixtures/demos/phase_4_reconstruction_files.py"
+    gate: "uv run pytest tests/derivations tests/exporters/dimensional tests/exporters/source tests/playback tests/test_version_literal_hygiene.py -q (~6 min; _fold_emits.py reaches all four suites)  # no shared surface; the sprint-end make check follows"
+    steps:
+      - kind: source
+        summary: "tests/derivations/_fold_emits.py gains creation_seeds(kind, records, values) (history rows at each record's created_sim_time with caller-given creation values); write_fold_emit writes nothing new; the demo"
+        files:
+          - "tests/derivations/_fold_emits.py"
+          - "docs/sprints/shaped-state-and-fixtures/demos/phase_4_reconstruction_files.py"
+      - kind: migrate
+        tactic: fan-out
+        change: "pytestmark = pytest.mark.conformant_emits; every emit rebuilt conformant as phase 3 step 2 says (seeds as scenario data via creation_seeds where it fits, C6 records cells, zero-row emits gain rows, test_truncated_records' partial reference group C7 made whole); an emit whose defect is the test's subject (the duplicated spanning target C2/C17; test_windowing's stripped temporal pair C13) under nonconformant_emit, named; moved expectations named with causes"
+        files:
+          - "tests/derivations/test_state_at.py"
+          - "tests/derivations/test_state_at_end.py"
+          - "tests/derivations/test_truncated_records.py"
+          - "tests/exporters/dimensional/test_windowing.py"
+  5:
+    status: complete
+    name: "The real-emit kit"
+    demo: "docs/sprints/shaped-state-and-fixtures/demos/phase_5_real_emit_kit.py"
+    gate: "~/.claude/handoffs/playback/real-emit/selftest.sh (every item's mutant killed) -> check_shapes.py once via ~/.claude/handoffs/control2/gate --exclusive  # no repo code change"

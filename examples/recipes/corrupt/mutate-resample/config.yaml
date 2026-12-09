@@ -1,10 +1,34 @@
+# Recipe: mutate-resample
+# ============================================================
+# Teaches: A plausible wrong value. `resample` replaces each status in history
+#   with one drawn from the same column, so every value is one the data really
+#   uses. On a series' latest row it is caught; where it repeats the row
+#   before it, it breaks the contract's rule that consecutive values differ
+#   (R2), a rule no check reads; elsewhere it is invisible.
+#
+# validate: C6 (the history round-trip) fails.
+#
+# defects.json: resampled_value x7: impact C6 on the four series' latest rows
+#   (p001 at 2024-01-04; p002, t001 and t002 at 2024-01-03); `contract-only`
+#   on p001 at 2024-01-02 and 2024-01-03 (both drew `discharged`, a repeat);
+#   `none` on t001 at 2024-01-02.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   versions.csv: patient 0's create reads `discharged` at 2024-01-02, its
+#   2024-01-03 update is gone (the repeat), and its 2024-01-04 update reads
+#   `discharged` to `pending`, while patient.csv says `discharged`.
+
 seed: 11
 operations:
+  # The draw pool is history.value across kinds: patient and team
+  # statuses share one column. Seed 11 keeps every draw in its own kind;
+  # another seed can hand a patient a team status, which no check reads.
   - kind: mutate_cells
-    name: resample_name_anchor
+    name: resample_status_values
     target:
       table: history
-      where: { property: name, sim_time: "90" }
+      where: { property: status }
       columns: [value]
     amount: { rate: 1.0 }
     mutation: { kind: resample }

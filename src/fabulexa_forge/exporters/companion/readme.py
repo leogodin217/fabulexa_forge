@@ -3,7 +3,8 @@
 Renders the ordering contract (`docs/architecture/companion-artifacts.md`
 § The README, delta per design doc § README ordering): title +
 generated-artifact marker naming the manifest -> overlay overview then the
-run's scenario narrative (either or both absent renders nothing) -> the mode
+run's scenario narrative, or the overlay's `scenario` slot in its place
+(either or both absent renders nothing) -> the mode
 template's semantics prose -> one section per output table (overlay note,
 forwarded table description, documented column inventory, declared-value
 gloss lists, row count) -> resolved anchor facts -> emit identity. Every
@@ -22,6 +23,7 @@ from fabulexa_forge.exporters.companion.dictionary import (
     resolve_column_doc,
     resolve_column_enum_options,
     resolve_kind_value_glosses,
+    resolve_scenario_description,
     resolve_table_description,
 )
 from fabulexa_forge.exporters.companion.manifest import build_emit_identity
@@ -189,7 +191,8 @@ def _render_table_section(
 def _render_overview_section(
     overlay: "ReadmeOverlay | None", doc: "Documentation"
 ) -> str | None:
-    """The overview slot: overlay prose, then the run's scenario narrative.
+    """The overview slot: overlay prose, then the scenario narrative -- the
+    run's, or the overlay `scenario` slot's in its place.
 
     Either or both absent renders nothing (None); present pieces render in
     that order under one `## Overview` heading.
@@ -197,7 +200,7 @@ def _render_overview_section(
     parts: list[str] = []
     if overlay is not None and overlay.overview:
         parts.append(overlay.overview)
-    narrative = doc.scenario_description()
+    narrative, _authored = resolve_scenario_description(doc, overlay)
     if narrative:
         parts.append(narrative)
     return "## Overview\n\n" + "\n\n".join(parts) if parts else None

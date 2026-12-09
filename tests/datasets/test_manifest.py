@@ -47,6 +47,7 @@ def test_load_manifest_returns_populated_catalog() -> None:
     assert [entry.name for entry in manifest.datasets] == [
         "saas-billing",
         "nhs",
+        "security-logs",
     ]
     assert manifest.empty_reason is None
 

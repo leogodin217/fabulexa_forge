@@ -4,20 +4,24 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from pydantic import ValidationError
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.corrupters.manifest import (
+    DEFECT_MANIFEST_VERSION,
     DefectCounts,
     DefectManifest,
     DefectRecord,
     DefectSource,
+    ImpactCode,
     ManifestDefect,
     RowRef,
-    _normalize_impact,
+    normalize_impact,
 )
+from fabulexa_forge.corrupters.manifest_build import build_defect_manifest
 
 _SCHEMA_PATH = (
     Path(__file__).resolve().parents[2]
@@ -50,21 +54,60 @@ def _defect_record_kwargs(**overrides: object) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
+def test_impact_code_vocabulary_is_the_docs_fifteen_entries() -> None:
+    """Claim 12: ImpactCode holds exactly C3, C6, C7, C9, C10, C11, C12, C13,
+    C16 to C20, `contract-only` and `none`."""
+    entries = [entry for member in get_args(ImpactCode) for entry in get_args(member)]
+    assert sorted(entries) == sorted(
+        [
+            *("C3", "C6", "C7", "C9", "C10", "C11", "C12", "C13"),
+            *("C16", "C17", "C18", "C19", "C20"),
+            *("contract-only", "none"),
+        ]
+    )
+
+
+def test_normalize_impact_sorts_codes_by_number() -> None:
+    """Claim 12: ["C17", "C6", "C10"] -> ("C6", "C10", "C17"), check-number
+    order, not text order."""
+    assert normalize_impact(["C17", "C6", "C10"]) == ("C6", "C10", "C17")
+
+
 def test_normalize_impact_sorts_and_dedups() -> None:
     """["C7", "C6", "C6"] -> ("C6", "C7")."""
-    assert _normalize_impact(["C7", "C6", "C6"]) == ("C6", "C7")
+    assert normalize_impact(["C7", "C6", "C6"]) == ("C6", "C7")
+
+
+@pytest.mark.parametrize("sentinel", ["contract-only", "none"])
+def test_normalize_impact_lone_sentinel_accepted(sentinel: str) -> None:
+    """A single sentinel is a whole impact."""
+    assert normalize_impact([sentinel]) == (sentinel,)
 
 
 def test_normalize_impact_empty_rejected() -> None:
     """An empty impact list raises."""
     with pytest.raises(ValueError, match="non-empty"):
-        _normalize_impact([])
+        normalize_impact([])
 
 
-def test_normalize_impact_mixes_sentinel_and_real_code_rejected() -> None:
-    """["beyond-c1-c12", "C6"] raises (the mix is self-contradictory)."""
+@pytest.mark.parametrize(
+    "impact",
+    [["none", "C6"], ["contract-only", "C6"], ["none", "contract-only"]],
+)
+def test_normalize_impact_sentinel_never_joins_another_entry(
+    impact: list[str],
+) -> None:
+    """Claim 12: a sentinel never joins a check code or the other sentinel."""
     with pytest.raises(ValueError, match="cannot mix"):
-        _normalize_impact(["beyond-c1-c12", "C6"])
+        normalize_impact(impact)
+
+
+@pytest.mark.parametrize("entry", ["beyond-c1-c12", "C1", "C8"])
+def test_normalize_impact_rejects_entries_outside_the_vocabulary(entry: str) -> None:
+    """Version 1's sentinel and checks no operation can break are not
+    ImpactCode entries."""
+    with pytest.raises(ValueError, match="not ImpactCode"):
+        normalize_impact([entry])
 
 
 def test_defect_record_impact_normalizes_at_construction() -> None:
@@ -131,16 +174,31 @@ def test_rowref_history_correct_prefix_valid() -> None:
 
 
 def test_rowref_membership_correct_prefix_valid() -> None:
-    """membership prefix is (fork_path, record_id, joined_sim_time)."""
+    """membership prefix is (fork_path, record_id, join_index) -- the owner's
+    join index, not a join time (claim 29's key half)."""
     ref = RowRef(
         category="membership",
         keys=(
             ("fork_path", "trunk"),
             ("record_id", "r1"),
-            ("joined_sim_time", "1"),
+            ("join_index", "0"),
         ),
     )
     assert ref.category == "membership"
+
+
+def test_rowref_membership_joined_sim_time_key_rejected() -> None:
+    """A membership RowRef keyed by joined_sim_time raises: a holder rejoining
+    at the same sim time would otherwise share one locator."""
+    with pytest.raises(ValidationError, match="join_index"):
+        RowRef(
+            category="membership",
+            keys=(
+                ("fork_path", "trunk"),
+                ("record_id", "r1"),
+                ("joined_sim_time", "1"),
+            ),
+        )
 
 
 def test_rowref_wrong_key_names_rejected() -> None:
@@ -226,7 +284,7 @@ def _manifest_defect(**overrides: object) -> ManifestDefect:
 
 def _base_manifest_kwargs(**overrides: object) -> dict[str, object]:
     kwargs: dict[str, object] = {
-        "defect_manifest_version": 1,
+        "defect_manifest_version": DEFECT_MANIFEST_VERSION,
         "source": DefectSource(
             sidecar_sha256="a" * 64, base_format_version=SUPPORTED_BASE_FORMAT_VERSION
         ),
@@ -280,8 +338,23 @@ def test_manifest_multi_code_impact_adds_one_per_code() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Schema drift guard
+# Version and schema drift guard
 # ---------------------------------------------------------------------------
+
+
+def test_built_manifest_is_version_two() -> None:
+    """Claim 30: build_defect_manifest stamps defect_manifest_version 2."""
+    manifest = build_defect_manifest(
+        source=DefectSource(
+            sidecar_sha256="a" * 64, base_format_version=SUPPORTED_BASE_FORMAT_VERSION
+        ),
+        config_fingerprint="b" * 64,
+        code_version="0.0.1",
+        records=[DefectRecord.model_validate(_defect_record_kwargs())],
+        tables={"records__patient": "records"},
+    )
+    assert DEFECT_MANIFEST_VERSION == 2
+    assert manifest.defect_manifest_version == 2
 
 
 def test_schema_drift_guard() -> None:

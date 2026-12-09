@@ -1,20 +1,44 @@
+# Recipe: clock-skew-and-collisions
+# ============================================================
+# Teaches: Two clock defects `validate` cannot see. Clock skew: Alice's
+#   2024-01-03 status change is pushed two days later, to 2024-01-05, past the
+#   slice end (2024-01-04); the contract bounds history by the slice (R3). A
+#   collision: t001's shift change to `night` (2024-01-04) lands on the
+#   instant of its first shift row (`day`, 2024-01-02), two values at one
+#   time; the contract says a series' times strictly increase (R1). C6 breaks
+#   the tie by reading the larger value, `night`, which matches the record, so
+#   it hides the collision.
+#
+# validate: nothing fails. C13 (a tracked property's creation row) still
+#   passes on t001, though the collision lands on its creation instant.
+#
+# defects.json: shifted_event_time x1 (p001's status, now at 2024-01-05) and
+#   tick_collision x1 (t001's shift, now at 2024-01-02), both `contract-only`
+#   (a contract rule breaks that no check reads).
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   versions.csv has a patient 0 update dated 2024-01-05,
+#   `["discharged","active"]`, after the slice and with no notice. t001's
+#   `day` to `night` update is gone (its create reads `day`), while team.csv
+#   says `night`.
+
 seed: 5
 operations:
   - kind: shift_sim_time
-    name: offset_status_anchor
+    name: offset_alice_status
     target:
       table: history
-      where: { property: status, sim_time: "40" }
+      where: { record_id: p001, property: status, sim_time: "172800000000000" }
     amount: { count: 1 }
     shift:
       kind: offset
-      distribution: { shape: uniform, low: 70, high: 70 }
-
+      distribution: { shape: uniform, low: 172800000000000, high: 172800000000000 }
   - kind: shift_sim_time
-    name: collide_future_name_event
+    name: collide_alpha_shift
     target:
       table: history
-      where: { property: name, sim_time: "150" }
+      where: { record_id: t001, property: shift, sim_time: "259200000000000" }
     amount: { count: 1 }
     shift:
       kind: collide

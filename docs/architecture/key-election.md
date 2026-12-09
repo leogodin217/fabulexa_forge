@@ -3,10 +3,11 @@
 The emit carries up to three identity surfaces per record — the opaque
 `record_id` (always), the dense `record_index` (always), and the
 projection-minted `presentation_id` where the `presentation_keys` registry
-declares it. This doc owns the cross-mode **key election** surface: a top-level
-`keys` config block electing, per population, which surface presents as that
-population's exported identity, with every referencing column rendered in its
-*target's* elected surface. Four modes consume it — source, base, dimensional,
+claims it. This doc owns the cross-mode **key election** surface: a top-level
+`keys` config block electing, per kind, which surface presents as that
+kind's exported identity, with every referencing column rendered in its
+*target* kind's elected surface. Each kind carries exactly one elected surface.
+Four modes consume it — source, base, dimensional,
 and streaming (where the elected surface is the message key — § Rendering:
 streaming). The flagship shape is the fully-declared kind, where
 every identity and edge value is an operational code (`location: ALPHA_007`
@@ -17,8 +18,12 @@ block, every mode keys and renders record identity by `record_id`.
 
 **Source:**
 [`exporters/election.py`](../../src/fabulexa_forge/exporters/election.py)
-(`resolve_election`, the `Election` view, the combination gates, the render-time
-uniqueness guard),
+(`resolve_election`, the `Election` view, the presentation-claim gate
+`check_surface_declared`, the identity-translation relation
+`build_identity_translation_sql`, the render-time uniqueness guard
+`check_elected_key_unique`),
+[`exporters/dimensional/populations.py`](../../src/fabulexa_forge/exporters/dimensional/populations.py)
+(`resolve_fk_surface` — an FK edge's resolved surface),
 [`derivations/presentation_key.py`](../../src/fabulexa_forge/derivations/presentation_key.py)
 (the presentation-key join relation),
 [`exporters/keys_init.py`](../../src/fabulexa_forge/exporters/keys_init.py)
@@ -37,11 +42,10 @@ plus per-mode suites (`tests/exporters/{source,base}/test_election_{plan,renders
 ## Boundary
 
 - **In:** the config `keys` block and dimensional's per-edge `fk.target_key`;
-  the sidecar (records kinds, discriminator domains, and
-  `Sidecar.presentation_keys()` — the strict accessor and the contract's
-  normative union-safety algebra, consumed as the reader ships them); at render
-  time, the record-index and presentation-key join relations from the
-  derivations layer.
+  the sidecar (records kinds and `Sidecar.presentation_keys()` — the strict
+  accessor, read through the flat `PresentationKeys` view's `kinds()`, consumed
+  as the reader ships it); at render time, the record-index and
+  presentation-key join relations from the derivations layer.
 - **Out:** the resolved, gate-checked `Election` view every mode plan consumes
   (none re-derives it); refusals (`ExportError` subclasses); identity and
   referencing columns rendered in elected surfaces. Election emits no notices —
@@ -53,61 +57,50 @@ plus per-mode suites (`tests/exporters/{source,base}/test_election_{plan,renders
 
 ### The election grammar
 
-An election addresses a **population**: a flat kind as a whole, or one declared
-sub-type of a sub-typed kind (a kind carrying a synthesized `<kind>_type`
-discriminator domain — the same shape test the registry's entry grammar uses).
-Three surfaces are electable, named by their contract column names:
+An election addresses a **kind** — a declared type or an engine kind with a
+`records__<kind>` table in the emit — and names one of three surfaces, by their
+contract column names:
 
-| Surface | Key-space identity (for the gates) | Type in output |
-|---|---|---|
-| `record_id` | class `record_id` | `VARCHAR`, verbatim |
-| `record_index` | class `record_index`, `prefix ""`, `width 0` | `BIGINT` (digit-rendered in a mixed edge column — below) |
-| `presentation_id` | the population's registry entry's `key_space` | The sidecar's declared `presentation_id` type |
+| Surface | Type in output |
+|---|---|
+| `record_id` | `VARCHAR`, verbatim |
+| `record_index` | `BIGINT` (digit-rendered in a referencing column whose declared targets' surfaces differ in type — § Referencing columns over declared targets) |
+| `presentation_id` | The sidecar's declared `presentation_id` type |
 
-The built-in surfaces' key-space identities are **forge-synthesized** instances
-of the contract's declared classes, not registry declarations — the registry
-declares key spaces for presentation keys only, and its `record_id` /
-`record_index` classes are minting strategies for `presentation_id`. The
-synthesis is exact by construction: each class's semantics *is* the verbatim
-rendering of the corresponding structural column, so the algebra's verdicts
-transfer exactly; the collision rule is the contract's, never a local one.
+| Config shape | Meaning |
+|---|---|
+| `<kind>: <surface>` | The kind's election |
+| `<kind>: <any non-surface value>` (a mapping included) | Load-time error — the value fails the `KeySurface` type |
+| Kind absent from `keys` | `record_id` throughout (the default) |
 
-| Config shape | Kind shape | Meaning |
-|---|---|---|
-| `<kind>: <surface>` | flat | The kind's whole-table election |
-| `<kind>: <surface>` | sub-typed | Shorthand: every declared discriminator-domain sub-type elects `<surface>` uniformly |
-| `<kind>: {<sub_type>: <surface>, …}` | sub-typed | Per-population election; unlisted sub-types elect `record_id` (the default) |
-| `<kind>: {…}` | flat | Load-time error — a flat kind has no populations to address |
-| Kind absent from `keys` | any | `record_id` throughout (the default) |
-
-The grammar is per population; whether elected populations may *share one
-output table* is the mode plan's identity gate (below — source and base;
-dimensional identity columns are author-declared) — one table, one identity
-surface.
+`Election.surface_for(kind)` is total over the emit's kinds. One kind, one
+surface: every table, stream, and edge that renders a kind's identity renders
+that kind's one elected surface, so no identity column and no message key ever
+carries a mix.
 
 ### Static gates (load/plan time, before any data is read)
 
 All gates resolve from the sidecar and config alone — deterministic, data-free.
-The `presentation_id` gates consult the strict accessor, so an incoherent
+The `presentation_id` gate consults the strict accessor, so an incoherent
 `presentation_keys` block fails any election-bearing export exactly as it fails
 `declare_keys` — on the paths that consume claims, never elsewhere. The gates
 run at two moments, both before any data is read: the **resolution gates** at
-election resolution (they need only sidecar + config), and the **combination
-gates** at each mode's plan step (whether an identity column is shared by
-several populations, and which edges a table carries, is mode knowledge —
-source splits some kinds into per-population units, base never splits;
-dimensional's identity columns are author-declared, so the identity gates are
-source's and base's and dimensional runs only the edge gates).
+election resolution (they need only sidecar + config), and the **edge and
+publication gates** at a mode's plan step (which surface an FK resolves, and
+which surfaces a stream publishes, is mode knowledge).
 
 | Gate | Runs at | Rule | On violation |
 |---|---|---|---|
 | Kind exists | resolution | Every `keys` key names a kind with a declared `records__<kind>` table | `ElectionKindUnknown` |
-| Sub-type exists | resolution | Every map key is in the kind's discriminator domain | `ElectionSubTypeUnknown` |
-| `presentation_id` declared | resolution | A population electing `presentation_id` — or, on a stream, *publishing* it through the `identity` projection (§ Identity publication) — has a registry entry: the flat kind's `key`, or the sub-type's `sub_types` entry (`key_for` presence). The uniform-scalar shorthand on a sub-typed kind requires *every* domain sub-type declared | `ElectionPresentationUndeclared`, naming kind, population, and (when the block is absent entirely) that the emit carries no claims |
-| Identity uniformity | mode plan (source, base, streaming) | An output table — or a declared stream: a topic's key is one identity space — whose rows span several populations of one kind requires every spanned population to elect the **same surface**. One table, one identity surface; one stream, one key surface (kind-shaped: the spanned populations; membership-shaped: the addressed owner population set — the declared owner `sub_types`, else the owner kind's full domain) | `ElectionMixedIdentity`, naming the table or stream and the differing (population, surface) pairs |
-| Identity union safety | mode plan (source, base, streaming) | Under a uniform `presentation_id` election, the spanned populations' key spaces must additionally be pairwise union-safe (`union_safe` over the table above) — two bare-counter siblings collide even on one surface | `ElectionUnionUnsafe`, naming the table or stream and the unsafe pair |
-| Edge union safety | mode plan | Every referencing column — a reference edge, a junction owner column, a junction member column, a streaming after-image reference column, or a membership member field — requires its **admitted** target populations' key spaces pairwise union-safe, applied per column. The admitted set is the target kind's full declared domain in the kind-targeted modes — source, base, and streaming (the owner kind's domain for a junction owner column; per member kind for a junction/membership member column; a stream's `sub_types` scope narrows its own rows, never which target populations an edge admits) — and the destination dim's source population set in dimensional. The spaces range over the edge's **resolved surfaces**: the populations' own elections in the kind-targeted modes; in dimensional, the FK's one resolved surface (inherited, or the explicit `target_key`) applied to every admitted population | `ElectionUnionUnsafe`, naming the referencing table/stream · column and the unsafe pair |
-| Edge `presentation_id` declared | mode plan (dimensional) | An FK resolving `presentation_id` — inherited or explicit `target_key` — requires every population of the destination dim's source set registry-declared | `ElectionPresentationUndeclared`, naming the edge and the uncovered population |
+| `presentation_id` claimed | resolution | A kind electing `presentation_id` carries a `presentation_keys` claim (it is in `PresentationKeys.kinds()`) | `ElectionPresentationUndeclared`, naming the electing site, the kind, and (when the block is absent entirely) that the emit carries no claims |
+| Published `presentation_id` claimed | mode plan (streaming) | A stream *publishing* `presentation_id` through its `identity` projection (§ Identity publication), elected or not, publishes it on a claimed kind | `ElectionPresentationUndeclared`, naming the stream and surface |
+| Edge `presentation_id` claimed | mode plan (dimensional) | An FK resolving `presentation_id` — inherited or explicit `target_key` — targets a dim whose source kind is claimed | `ElectionPresentationUndeclared`, naming the edge and the kind |
+| Dim-key agreement | mode plan (dimensional) | An FK inheriting a non-`record_id` surface targets a dim whose declared `key` projects that surface (§ Rendering: dimensional) | `ElectionDimKeyDisagrees` |
+
+The three `presentation_id` gates are one check (`check_surface_declared`) run
+on every kind target: the table identity election, a dimensional FK's resolved
+surface, and a stream's published surfaces. The built-in surfaces
+(`record_id`, `record_index`) always pass.
 
 The kind-exists gate has a consequence worth naming: an emit legally omits
 `records__<K>` when kind *K* has no records in the slice, so a config electing
@@ -117,30 +110,6 @@ also what makes every *edge* resolvable by construction: a kind absent from the
 emit cannot carry an election, so an edge into it renders the default verbatim
 `record_id` and needs no join — no separate target-presence gate exists because
 none is reachable.
-
-The union-safety checks reuse the contract's normative algebra verbatim — forge
-invents no local collision rule; the built-in surfaces enter the algebra
-through their synthesized key spaces, the registry-declared spaces as read.
-Consequences worth naming:
-
-- An identity column never carries a mix — uniformity refuses it before any
-  collision question arises, so `union_safe` is consulted for identity columns
-  only among a uniform `presentation_id` election's key spaces. On *edges* the
-  default matters: a partial map leaves unlisted populations at `record_id`,
-  which is union-unsafe with every digit-rendered and `uuid` space (opaque
-  strings may collide with rendered digits; only another `record_id`-class
-  space — a registry entry minting the record id verbatim — is safe beside it,
-  the contract's own verdict) — an edge admitting such a population beside a
-  digit-rendered or `uuid` election is refused. The remedy is electing
-  `record_index` for the undeclared populations — `""` is incomparable with any
-  non-empty non-digit prefix — which is exactly `init`'s proposed default.
-- Two bare-prefix counter populations are unsafe with each other *and* with
-  `record_index`: a uniform `presentation_id` election over both is refused,
-  and so is any edge admitting the pair. The escape is `record_index` for every
-  population of the kind; per-population tables may keep their own bare-counter
-  keys only when no edge has to render them.
-- The single-branch guard makes `unique_within` `"branch"` and `"emit"` equally
-  table-wide; the distinction is not surfaced (the `declare_keys` posture).
 
 ### The identity join relations
 
@@ -154,7 +123,16 @@ through a join relation keyed on `record_id` — never read from a physical
 | `presentation_id` | the presentation-key derivation — the record-index relation's exact sibling: horizoned + end-of-tape entry points, creation-time filter, verbatim projection, `DISTINCT`, `active` never a predicate ([`derivations.md`](derivations.md) § The presentation-key derivation) | genesis-minted, never re-minted, never in `history` — creation-constant by the same argument that makes the record-index projection temporally honest |
 
 Both relations are fan-out-free on a conformant emit (`record_id` unique per
-kind per branch). The relations compose at the same horizon as the table's
+kind per branch). Source translates through a lookup built from the identity
+relation alone (`build_identity_translation_sql`) — the end-of-tape record-index or
+presentation-key relation grouped by `record_id`, its value the record's **least
+key** (`MIN` over the typed surface before the `VARCHAR` cast, `NULL`s ignored), or
+for a `record_id` surface the records spine's distinct `record_id`s — so the lookup
+is one row per `record_id` on *any* emit and no referencing column, junction owner or
+member column, `item_id` or `changes` reference multiplies a row. A source state
+table's identity column reads its own records row's surface column instead of
+joining. On a conformant emit both equal the joined value; the least key is a value
+the emit carries. The relations compose at the same horizon as the table's
 value reconstruction — end-of-tape, `slice_at: T`, or the incremental window's
 end — the modes' horizon-binding rule. A table with no value-reconstruction
 horizon composes the end-of-tape entry point: the event log (its span
@@ -165,11 +143,10 @@ so this is one rule, not two.
 
 ### The elected-key uniqueness guard
 
-When a population elects a non-`record_id` surface, the export asserts at
-render time — over **every identity relation the export composes**, whether
-for a table's identity column or for an edge render (including an edge into an
-`exclude`d kind) — that, restricted to the population set the consumer draws
-from:
+When a kind's identity renders in a non-`record_id` surface, the export checks
+at render time, over a composed identity relation projecting
+`(record_id, <surface>)`, the four counts of the one shared aggregate
+`elected_key_counts` (rows, distinct `record_id`s, distinct values, `NULL` values):
 
 ```
 row count  =  COUNT(DISTINCT record_id)  =  COUNT(DISTINCT elected value)
@@ -177,16 +154,15 @@ row count  =  COUNT(DISTINCT record_id)  =  COUNT(DISTINCT elected value)
 
 with the elected value non-NULL throughout. The check ranges over the join
 relation, never the output rows (the event log legitimately repeats an item's
-identity once per event; a junction repeats its owner's per binding). The
-population set is, per composed relation, the populations the consumer renders
-*through that relation*: a table's identity column draws from the table's own
-population(s); a source or base edge column from the admitted target
-populations electing that relation's surface (a junction owner column, over
-the owner kind's populations; a junction member column, per member kind); a
-dimensional FK — and the dim-side leg below — from the destination dim's
-source population set. A proper-subset restriction composes the records-spine
-discriminator (§ Per-row population resolution) as a semi-join; the full
-domain needs none.
+identity once per event; a junction repeats its owner's per binding), and the
+relation spans the whole kind. Where it runs, per mode:
+
+| Mode | Guarded relations |
+|---|---|
+| Base | Each emitted table's self identity relation, when its kind's election is non-`record_id` — before any writer runs |
+| Dimensional | Every FK column whose resolved surface is non-`record_id`: the destination dim's source kind's identity relation — the relation the FK render joins, which is also the dim's own key relation, so one check covers both sides of the join |
+| Streaming | Every (kind, surface) relation a stream composes — the message key, each published identity surface, and each reference translation — once per relation |
+| Source | Every `(kind, surface)` the invocation renders — a state table's identity, a referencing column's declared target, a junction owner or member target, the event log's `item_id` or a `changes` reference — once per invocation, at the end horizon. A failure is the `elected-key-duplicate` notice, never a refusal ([`source.md`](source.md) § Identity and key election) |
 
 The three-way equality is deliberate: distinct-values-versus-rows alone would
 pass the one corrupted shape `DISTINCT` cannot collapse — a duplicated row
@@ -194,21 +170,20 @@ whose elected value was then mutated (`duplicate_rows` + `mutate_cells`
 reaches `presentation_id`, unlike `record_index`, whose identity columns sit
 outside every cell operation's eligible population) yields two relation rows
 for one `record_id` with *distinct* values, which fans the identity join's
-spine out. In dimensional the guard runs (a) over every composed relation an
-FK render uses and (b) for each dim that is the destination of at least one
-edge whose resolved non-`record_id` surface its declared `key` also projects,
-over that dim's source population set — the two sides of the join the
-agreement check aligned statically.
+spine out.
 
-The guard is deterministic (no sampling), scoped per composed relation's
-population set, and per window under an incremental invocation. Violation
-fails the export loudly (`ElectedKeyDuplicate`) naming the table or edge and
-the surface. This is the one data check election performs, and it is
-deliberate: election makes the surface *the* join identity of the output, and
-emitting silently-broken joins would violate integrity preservation
-(Principle #4). It complements, not replaces, the static gates — the registry
-describes the emit as produced, and a downstream corruption may falsify it
-(the contract anticipates exactly this).
+The guard is deterministic (no sampling) and runs per window under an
+incremental invocation. In base, dimensional and streaming a violation fails the
+export loudly (`ElectedKeyDuplicate`, raised by `check_elected_key_unique` from
+the counts) naming the table, edge, or kind and the surface. Source reports the
+same counts as a notice and proceeds, because `corrupt → source` is a teaching
+pipeline whose dirty dump must land; its referencing columns then render a
+record's least key. This
+is the one data check election performs, and it is deliberate: election makes
+the surface *the* join identity of the output, and emitting silently-broken
+joins would violate integrity preservation (Principle #4). It complements, not
+replaces, the static gates — the registry describes the emit as produced, and a
+downstream corruption may falsify it (the contract anticipates exactly this).
 
 ### Identity publication
 
@@ -244,48 +219,33 @@ wire, the seam's tier-1 maps). It does not reach typed fields like
 nothing and removing one would conflate "no surrogate" with "suppressed".
 
 On a stream, every published surface — elected or not — runs the election's
-resolution gates, the union-safety algebra, and the render-time uniqueness
-guard, so no identity column reaches a published row unexamined; the gate
-population widens, the algebra does not change. The playback seam is outside
+presentation-claim gate and the render-time uniqueness guard, so no identity
+column reaches a published row unexamined; the gated set widens, the gates do
+not change. The playback seam is outside
 this by its own contract rather than by omission: the uniqueness guard is a
 data check that permissive totality forbids (a corrupted surrogate must play,
 not refuse — on a corrupted tape the colliding surrogate is the deliverable the
-answer key scores against), and the static union-safety gate would require
+answer key scores against), and the static claim gate would require
 tier 1 to reach up into the election, which the layer direction forbids. The
 seam's control is projection alone, and it declares its own surface vocabulary
 as string literals rather than importing the config's `KeySurface` — the two
 layers share the concept and the surface names, not a Python type.
 
-### Per-row population resolution
-
-Mixed-election rendering is a **kind-targeted edge-column** affair — an
-identity column never mixes (the uniformity gate) and a dimensional FK column
-is single-surface by construction. A source or base edge into a mixed-election
-kind decides each row's surface by the target row's population. The deciding
-value is always the **records-spine discriminator column** (`prop__<kind>_type`
-on the target's `records__` table), never a fold after-image: a fold `d` row's
-after-image discriminator is `NULL`, but its identity join lands on the
-records spine where the discriminator is populated. The design relies on an
-invariant the export policy leans on elsewhere: **a row's discriminator value
-is valid at every T** (the same fact that licenses the sub-typed-discriminator
-`slice_only` carve-out and the registry's per-sub-type NULL partition) —
-population membership is a per-record constant, so resolving it from the spine
-is temporally honest at any horizon.
-
 ### Rendering: source
 
 Source's tables are author-declared ([`source.md`](source.md) § Populations and
-declared tables); the identity gates run per declared table over its resolved
-population set. The elected surface renders as each state table's identity
-column, and every referencing column renders its target's election:
+declared tables); each state table is one kind's. The elected surface renders as
+each state table's identity column, and every referencing column renders its
+target kind's election:
 
 | Render site | No election / `record_id` | `record_index` | `presentation_id` |
 |---|---|---|---|
-| State-table `id` | `record_id` verbatim | `BIGINT` index via the join | declared type via the join; the standalone `presentation_id` payload column is absorbed (it *is* `id` — emitting both would duplicate a column) |
-| Reference-valued `prop__<p>` → `<p>` (state render) | verbatim | target's index at the table's horizon | target's `presentation_id` at the table's horizon |
-| Junction owner `<K>_id` | verbatim | owner kind's election, same joins | same |
-| Junction member `<f>_id` | verbatim | per the member row's kind's election (the `<f>_kind` column remains the disambiguator; cross-kind columns carry no uniqueness claim, per the contract's consumer rules) | same |
-| Event-log `item_id` | fold's `record_id` (owner's, for a membership source) | the audited population's election via the identity join — populated on deactivation rows too (identity is not an after-image) | same |
+| State-table `id` | `record_id` verbatim | `BIGINT` index, the row's own `record_index` | declared type, the row's own `presentation_id`; the standalone `presentation_id` payload column is absorbed (it *is* `id` — emitting both would duplicate a column) |
+| Reference-valued `prop__<p>` → `<p>` (state render) | verbatim | target's index through the lookup | target's `presentation_id` through the lookup |
+| Any-kind `prop__<p>` → `<p>` beside `<p>_kind` | verbatim | per the row's named kind's election, typed by the rendered-type rule (§ Referencing columns over declared targets) | same |
+| Junction owner `<K>_id` | verbatim | owner kind's election, same lookup | same |
+| Junction member `<f>_id` | verbatim | per the member row's kind's election over the field's declared targets, typed by the rendered-type rule (the `<f>_kind` column is the disambiguator; cross-kind columns carry no uniqueness claim, per the contract's consumer rules) | same |
+| Event-log `item_id` | fold's `record_id` (owner's, for a membership source) | the audited kind's election via the identity join — populated on deactivation rows too (identity is not an after-image) | same |
 | Reference-valued entries inside event-log `changes` | verbatim after-image strings | target's index, translated before the diff's lag | target's `presentation_id`, same |
 
 Absorption is the `presentation_id` election's effect alone: under a
@@ -293,9 +253,8 @@ Absorption is the `presentation_id` election's effect alone: under a
 payload column ships verbatim.
 
 The event log's `item_id` is a kind-targeted edge render, not a thing-table
-identity column: no identity-uniformity gate applies to it, no gate of any
-kind applies across item-types, and the edge union-safety gate runs per
-item-type over the union of every source addressing it — the full contract is
+identity column: each row's `item_id` renders its item-type's one elected
+surface, and no gate applies across item-types — the full contract is
 [`source.md`](source.md) § The event log.
 
 `rename` addressing follows source identity, so a state table's identity-column
@@ -308,8 +267,8 @@ absorbs or leaves unrendered is unsatisfiable and errors
 
 The index keys (`<kind>_key`, `<p>_key`) always ship; election chooses the
 id-space *value* surface beside them. Self columns follow the table's **own**
-population's election; each edge's value column follows its **target**
-populations' elections — the two axes are independent:
+kind's election; each edge's value column follows its **target** kind's
+election — the two axes are independent:
 
 | Own election | Self identity columns |
 |---|---|
@@ -321,16 +280,17 @@ The standalone `presentation_id` payload column (present when the kind carries
 it) is independent of the identity slot: absorbed under the table's own
 `presentation_id` election, verbatim under `record_id` or `record_index`.
 
-| Target populations' elections | Per-edge columns |
+| Target kind's election | Per-edge columns |
 |---|---|
-| all `record_id` (default) | `prop__<p>` verbatim, `<p>_key` |
-| `presentation_id` (uniform, or a mix the edge gate admits) | `prop__<p>` renders each target row's elected surface, `<p>_key` untouched by the election |
-| all `record_index` | `prop__<p>` dropped — it would duplicate `<p>_key`, which already carries exactly this surface |
-| mix including `record_index` | `prop__<p>` renders per-row (digit-rendered where mixed — below), `<p>_key` untouched by the election |
+| `record_id` (default) | `prop__<p>` verbatim, `<p>_key` |
+| `presentation_id` | `prop__<p>` renders the target's `presentation_id` (its declared type), `<p>_key` untouched by the election |
+| `record_index` | `prop__<p>` dropped — it would duplicate `<p>_key`, which already carries exactly this surface |
 
-A mixed target can arise in base only for an `exclude`d target kind: an
-*emitted* kind's populations are uniformity-gated (base never splits), so its
-inbound edges render one surface.
+An any-kind edge applies the per-edge rule per row, to the kind the row's
+`ref_kind__<p>` names: `prop__<p>` renders that kind's elected surface, typed by the
+rendered-type rule over the declared targets, and is dropped only when its
+`references_kinds` is non-empty and every declared target elects `record_index`
+(`ref_kind__<p>` and `<p>_key` then still ship).
 
 `rename` addressing follows the same rule as source: the self value column's
 rename key is the elected surface's contract column name, and a rename keyed
@@ -348,63 +308,51 @@ condition table for an elected edge value column:
 | Target created at-or-after the horizon | `NULL` |
 | Dangled sentinel (no such record) | `NULL` |
 
-No row renders `NULL` for *undeclaredness*: a population electing
-`presentation_id` is registry-declared (gate), and a declared partition is
-total non-NULL (the contract) — a `NULL` inside one is a corruption and fails
-the uniqueness guard loudly rather than rendering. An author who needs the
+No row renders `NULL` for *undeclaredness*: a kind electing
+`presentation_id` is registry-claimed (gate), and a claimed kind's
+`presentation_id` is total non-NULL (the contract) — a `NULL` inside one is a
+corruption, which the uniqueness guard refuses loudly on the target kind's own
+table when that table is emitted (§ The elected-key uniqueness guard). An author who needs the
 separations keeps the default election; the pair `prop__<p>` + `<p>_key`
 under `record_id` election is the maximally-informative shape.
 
 ### Rendering: dimensional
 
-`fk.to` names a declared dim table; the edge targets that *table*, not the
-kind, so an FK column renders exactly **one** surface and its identity
-relation is **restricted to the destination dim's source population set** —
-the dim's `source.kind`, narrowed to the sub-types the `filter`'s conjunct on the
-synthesized `<kind>_type` discriminator selects when the filter carries one (that
-conjunct's value set — a scalar's singleton or a list's elements — is the
-selected set; any further conjuncts narrow rows *within* it, never widen it), the
-kind's whole population set when no discriminator conjunct is present;
-`via: reference` and `via: membership` edges alike. The set's cardinality ranges
-over any non-empty declared subset, and every gate below takes it as such
+`fk.to` names a declared dim table; the edge targets that *table*, so an FK
+column renders exactly **one** surface, and its identity relation is the
+destination dim's source kind's (`source.kind`) — the whole kind's relation. The
+edge's resolved `record_id` is first narrowed to the destination dim's population
+(the record ids its grain relation holds, so a target outside a `filter` renders
+`NULL`); the identity relation then renders the surviving ids, so every surface
+closes the same way and the uniqueness guard checks the whole kind.
+`via: reference` and `via: membership` edges alike
 ([`dimensional.md`](dimensional.md) § Foreign keys).
 
-An `fk` edge without `target_key` inherits that population set's election.
-Inheritance requires **one** answer: when the set carries more than one
-distinct election, there is nothing coherent to inherit and the edge is
-refused at plan time (`ElectionInheritanceAmbiguous`, naming the edge and the
-differing elections; the remedies are a discriminator-filtered dim, a unified
-election, or an explicit `target_key`). A combined dim over a mixed-election
-kind is legal *on its own* — its key is author-declared and election renders
-none of its columns; every inbound edge must be explicit, and the guard's
-dim-side leg covers its key exactly when an inbound edge's resolved surface
-matches it. An explicit `target_key` — `record_id` / `record_index` /
-`presentation_id` — overrides per edge. Inheritance is resolution-time only;
-the config value the author wrote is never rewritten. `presentation_id`
-resolution (inherited or explicit) requires every population of the dim's
-source set registry-declared and pairwise union-safe
-(`check_edge_union_safety` over the set, the resolved surface passed as
-`surface_override`). The explicit `target_key: presentation_id` is gated and
-population-set-restricted whether or not a `keys` block is present — its
-column-presence condition is the registry-membership gate (statically earlier
-than any data read), and an out-of-set target renders `NULL`.
+An `fk` edge without `target_key` inherits the destination dim's source kind's
+election (`resolve_fk_surface`). An explicit `target_key` — `record_id` /
+`record_index` / `presentation_id` — overrides per edge. Inheritance is
+resolution-time only; the config value the author wrote is never rewritten.
+`presentation_id` resolution (inherited or explicit) requires the dim's source
+kind registry-claimed (`check_surface_declared`, naming the edge). The explicit
+`target_key: presentation_id` is gated whether or not a `keys` block is
+present — its column-presence condition is the registry-membership gate
+(statically earlier than any data read).
 
 Under a non-`record_id` resolved surface, the FK condition table:
 
 | Condition | FK column |
 |---|---|
 | Reference property absent, or path unresolvable | `NULL` (the pathfind posture) |
-| Resolved target inside the dim's source population set | the target's elected-surface value |
-| Resolved target outside the set | `NULL` — the author's `filter` chose the edge's scope (the `via: membership` kind-mismatch posture, generalized) |
+| Resolved target of the dim's source kind | the target's elected-surface value |
+| `via: membership` member of a different kind | `NULL` (the kind-mismatch posture) |
 | Dangled sentinel (no such record) | `NULL` |
 
-The `NULL` conflates absent, dangled, and out-of-set — the same trade base
-accepts, with the same escapes: no election, an explicit
-`target_key: record_id` (a dangling reference stays visible as a verbatim id),
-or a whole-kind dim.
+The `NULL` conflates absent, dangled, and kind-mismatched — the same trade base
+accepts, with the same escapes: no election, or an explicit
+`target_key: record_id` (a dangling reference is visible as a verbatim id).
 
 **Dim-key agreement.** An FK's value is only useful if the destination dim is
-keyed on the same surface. When the destination dim's source population
+keyed on the same surface. When the destination dim's source kind
 carries a non-default election (and the edge does not override with an
 explicit `target_key`), the dim's declared `key` must include a column whose
 declaration projects that surface (`from:` the elected contract column);
@@ -418,18 +366,11 @@ any data is read.
 ### Rendering: streaming
 
 Streaming's declared streams are topics, and the elected surface is the
-**message key** ([`streaming.md`](streaming.md) § Message key). The
-identity-uniformity gate runs per declared stream (one stream, one key
-surface) over the populations that stream's keys draw from: for a kind-shaped
-stream the spanned populations, and for a membership-shaped stream the
-**addressed owner population set** — the declared owner `sub_types`, or the
-owner kind's full declared domain when they are omitted. The granularity is
-source's narrowed-unit resolution: a stream that addresses part of an owner
-kind is gated over that part, so a mixed-election owner kind is splittable per
-sub-type across streams rather than refusing every stream over it. `where`
-never narrows the addressed set — it is value-level, not population-level, so
-the gate and per-row election resolution see the full declared scope whatever
-rows the predicate selects. The render sites are:
+**message key** ([`streaming.md`](streaming.md) § Message key). A stream
+addresses one kind — a kind-shaped stream its own kind, a membership-shaped
+stream its owner kind — so one stream carries one key surface by construction:
+that kind's election. `where` selects rows, never the surface. The render sites
+are:
 
 | Render site | Rendering |
 |---|---|
@@ -444,37 +385,41 @@ value's codec rendering — so no site emits a typed JSON number and streaming's
 byte-determinism needs no extra case. Streaming composes every identity
 relation at the **end-of-tape entry point** (a record's creation precedes its
 every event — the event-log argument), and the uniqueness guard runs per
-composed relation naming the stream or edge. The per-stream `identity`
-projection widens the gated population: every published surface, elected or
-not, runs the resolution gates, the union-safety algebra, and the uniqueness
-guard (§ Identity publication) — a guard violation on a published non-elected
-surface names the surface, not the election. The canonical order and merge key
+composed relation naming the kind and surface. The per-stream `identity`
+projection widens the gated set: every published surface, elected or not, runs
+the presentation-claim gate and the uniqueness guard (§ Identity
+publication). The canonical order and merge key
 still read the fold's `record_id`: election renders identity, it never
 re-sorts. Every electable surface is creation-constant, so a record's events
 keep one key for life and the `d` keys the tombstone — the compaction property
 the gates guarantee.
 
-### Mixed-election edge columns (source, base, and streaming)
+### Referencing columns over declared targets
 
-Only a kind-targeted *referencing* column can mix — an identity column is
-uniformity-gated and a dimensional FK column is single-surface by
-construction. A source, base, or streaming referencing column — a
-reference-valued `prop__` column, a junction owner column, a junction member
-column, or their streaming after-image analogs — into a
-kind whose populations elect different surfaces renders per target row's
-population (streaming's after-image values are codec `VARCHAR` at every site,
-so the column-type rule below is source's and base's alone). Its type: the
-common declared type when all admitted surfaces
-agree, else `VARCHAR` with `record_index` values digit-rendered — the
-algebra's own rendering model, which is precisely what its collision guarantee
-ranges over. A single-election column keeps its native type (`BIGINT` for
-`record_index`, the declared type for `presentation_id`). A junction member
-column spans *kinds*: its type follows the same rule over the **union** of
-every member kind's admitted populations' resolved surfaces — the common
-declared type when all agree across the member kinds, else `VARCHAR` with
-`record_index` values digit-rendered. The union-safety gate is per member
-kind (cross-kind values carry no uniqueness claim; `<f>_kind` disambiguates),
-so the cross-kind union feeds the type rule only, never a collision verdict.
+In source and base, a referencing column renders, per row, the elected surface of the
+kind that row names, over the column's **declared targets** — the reference graph's
+answer ([`derivations.md`](derivations.md) § The reference-resolution derivations):
+a fixed reference's one kind, an any-kind `prop__<p>`'s `references_kinds` (the row's
+`ref_kind__<p>` naming its kind), a member field's `member__<f>__kind`
+`references_kinds`, a junction owner's `record_kind`. Which tables exist never enters
+the answer. One **rendered-type rule** (`rendered_reference_type`, in
+[`election.py`](../../src/fabulexa_forge/exporters/election.py)) types every such
+column, and source's event-log `item_id` over its sources' surfaces:
+
+| Elected surfaces of the declared targets | Column type |
+|---|---|
+| One target, or every target's surface of one type | That type — `VARCHAR` for `record_id`, `BIGINT` for `record_index`, the declared `presentation_id` type |
+| Targets whose surface types differ | `VARCHAR`, a `record_index` digit-rendered |
+| No target (`references_kinds: []`) | `VARCHAR`; every value renders verbatim (no surface to translate to) — on a conformant emit every value is `NULL`, since no rule can fill the column |
+
+A row whose kind column names a kind outside the declared targets (a corrupted cell)
+renders its id verbatim, untranslated, when the column is `VARCHAR` — the label
+render's identity fall-through applied to identity — and `NULL` when the column's
+plan-fixed type cannot hold it, its kind column still naming the undeclared kind; the
+render never errors on it. The no-target column is the same rule: every non-`NULL`
+value names a kind outside the empty set. Cross-kind values carry no uniqueness claim;
+the kind column disambiguates. Streaming's membership `member__<f>` fields are codec
+`VARCHAR` like every streaming site, so the rule does not reach them.
 
 ### `init` proposals
 
@@ -489,40 +434,27 @@ cannot render three ways — the menu is the first thing the proposal engines
 emit that an author is meant to *edit*, and the single-producer discipline
 holds for it exactly as it does for after-image column order.
 
-| Population state | Active proposal | Commented alternatives |
+| Kind state | Active proposal | Commented alternatives |
 |---|---|---|
-| Any population | `record_index` | `record_id`; and `presentation_id` iff the population is registry-declared |
-| Partitioned kind, no sub-type registry-declared | The `record_index` scalar | `record_id` for the kind |
-| Partitioned kind, ≥ 1 sub-type registry-declared | The per-sub-type map, `record_index` throughout | Per sub-type, as above |
+| Any kind | `record_index` | `record_id`; and `presentation_id` iff the kind is registry-claimed |
 
 The rules:
 
-- **The active proposal is uniform `record_index` across every population of
-  every kind.** It is always available (every emit carries `record_index`),
-  needs no registry declaration, and is gate-clean by construction: one shared
-  space per kind, and the empty prefix collides only with digit-prefixed
-  spaces, of which a uniform proposal contains none. Because the proposal
-  cannot fail its own gates, no repair pass exists — the keys block is
-  gate-clean by construction, not by degradation.
-- **The map/scalar shape follows the alternatives, not the active values.** A
-  per-sub-type map whose values agree collapses to the scalar, and under a
-  uniform active election every map would collapse, leaving per-sub-type
-  alternatives nowhere to attach. So a partitioned kind's proposal is a map
-  when at least one sub-type carries a **population-specific** alternative — a
-  `presentation_id` line, the only alternative whose availability varies by
-  population — and the scalar otherwise. `record_id` is offered for every
-  population and never decides the shape: it is kind-wide, and on a scalar
-  proposal it attaches as the kind-wide shorthand. The collapse rule's input is
-  the proposal *with* its alternatives.
+- **The active proposal is uniform `record_index` across every kind.** It is
+  always available (every emit carries `record_index`), needs no registry
+  claim, and is gate-clean by construction: it elects no `presentation_id`,
+  and the dimensional dim keys `init` proposes source `from: record_index`, so
+  the dim-key agreement check holds. Because the proposal cannot fail its own
+  gates, no repair pass exists — the keys block is gate-clean by construction,
+  not by degradation.
 - **Only resolvable alternatives are emitted.** A `presentation_id` line
-  appears only for a registry-declared population (the strict accessor,
-  sharing its refusal behavior) — an alternative that could not resolve would
-  be a trap, not an offer.
+  appears only for a registry-claimed kind (the strict accessor, sharing its
+  refusal behavior) — an alternative that could not resolve would be a trap,
+  not an offer.
 - **Alternatives are resolvability-checked, not gate-checked.** An author who
-  activates an alternative may still hit a union-safety or uniformity gate;
-  that failure is loud and names its remedy. Gate-checking hypothetical
-  variants would require enumerating combinations across populations, which
-  the proposal does not do.
+  activates an alternative may still hit dimensional's dim-key agreement check
+  (the proposed dim keys source `record_index`); that failure is loud and names
+  its remedy.
 - **Alternatives are a swap, not an uncomment.** The comment block leads with
   one line stating that an alternative replaces the active line. The safety
   net is load-time: every config loader parses through `load_yaml_mapping`
@@ -539,15 +471,12 @@ The rules:
   § `init --mode streaming`).
 
 Dimensional's `init` aligns its dim proposals with the active election: each
-proposed dim's key column keeps its default name and sources `from:` the
-population's elected surface's contract column — `record_index` under the
-uniform proposal — so the dim-key agreement check holds by construction, and
+proposed dim's key column keeps its default name and sources
+`from: record_index`, so the dim-key agreement check holds by construction, and
 the natural-key advisory comment naming `presentation_id` as the
-contract-declared natural key is emitted wherever a surrogate is declared (the
-alignment rule is indifferent to which surface is active; only a
-`presentation_id` key sourcing would consume the claim and suppress the
-advisory). FK candidates remain comments and remain `target_key`-free — an
-uncommented candidate inherits, which *is* the aligned rendering. As with
+contract-declared natural key is emitted for every registry-claimed kind. FK
+candidates are comments and carry no `target_key` — an uncommented candidate
+inherits, which *is* the aligned rendering. As with
 every `init` output, the proposal lands in the author's file where they see,
 edit, and own it.
 
@@ -556,11 +485,11 @@ edit, and own it.
 | Feature | Interaction |
 |---|---|
 | Incremental | Elected values are creation-constant, so a record carries the same elected identity in every window of a run — the merge-key property. The `keys` block participates in the config fingerprint as any config field does. Windowed tables resolve their identity joins at each window's horizon (the horizon-binding rule); tables with no value horizon compose the end-of-tape entry point (§ The identity join relations). |
-| `declare_keys` | On a DuckDB export with both features, the declared primary key follows the elected identity column; its table-wide uniqueness is guard-established ([`declared-keys.md`](declared-keys.md) § Key resolution per output table). |
+| `declare_keys` | On a DuckDB export with both features, the declared primary key follows the elected identity column; its table-wide uniqueness is guard-established in base, and in source — whose elected-key check reports by notice rather than refusing — the declared constraint itself is the enforcement point ([`declared-keys.md`](declared-keys.md) § Key resolution per output table). |
 | `slice_only` | Prior and independent: an omitted reference property omits its edge in every encoding, election included. |
 | Playback (tier 2) | Shaped playback compiles the same relations; a `slice_at: T` export and the base-shape compile over the tape truncated at `T` are column-for-column equal with election in the config — the end-of-tape entry points are structural, so truncation bounds them with no horizon computed. |
-| Corrupt→export composition | Election composes over a corrupted emit like any config. Two sharpenings: a corruption that leaves the carried `presentation_keys` block incoherent fails the strict accessor on election-bearing exports (the claim-consuming-path posture); a corruption that falsifies the elected key itself (e.g. `mutate_cells` on `presentation_id`) fails the uniqueness guard loudly. To surface such defects as data, export without election — the default. |
-| `exclude` | An excluded target kind keeps its edge columns in every encoding (the base posture: the author who excluded the kind chose the dangling edge). The election gates still apply to the edge — exclusion changes emitted tables, not the reference graph. A `keys` entry naming an excluded kind is legal and composes the same way: the kind's own tables are not emitted, but edges into it render its elected surface (the records table is still in the emit — exclusion is an output choice, not an input one). The identity gates range over *emitted* tables only, so an excluded kind may legally carry a mixed election — its populations share no output table, and edges into it render per row under the edge gate. |
+| Corrupt→export composition | Election composes over a corrupted emit like any config. Two sharpenings: a corruption that leaves the carried `presentation_keys` block incoherent fails the strict accessor on election-bearing exports (the claim-consuming-path posture); a corruption that falsifies the elected key itself (e.g. `mutate_cells` on `presentation_id`) fails the uniqueness guard loudly wherever the mode guards that relation (§ The elected-key uniqueness guard). To surface such defects as data, export without election — the default. |
+| `exclude` | An excluded target kind keeps its edge columns in every encoding (the base posture: the author who excluded the kind chose the dangling edge). The election gates still apply to the edge — exclusion changes emitted tables, not the reference graph. A `keys` entry naming an excluded kind is legal and composes the same way: the kind's own tables are not emitted, but edges into it render its elected surface (the records table is still in the emit — exclusion is an output choice, not an input one). |
 
 ## Invariants
 
@@ -570,46 +499,42 @@ edit, and own it.
 2. **Faithful selection.** Every elected value traces verbatim to a base-layer
    cell (`record_id`, `record_index`, `presentation_id`); forge mints,
    formats, and renumbers nothing.
-3. **One table, one surface.** No output table's identity column — and no
-   declared stream's message key — mixes surfaces: where the mode renders
-   identity from the election (source, base, streaming), populations combined
-   into one table or stream elect uniformly or the export refuses; a
-   dimensional identity column is a single author-declared projection. Only
-   kind-targeted edge columns render per row.
+3. **One kind, one surface.** Each kind carries exactly one elected surface,
+   so no output table's identity column — and no declared stream's message
+   key — mixes surfaces; a dimensional identity column is a single
+   author-declared projection. Only a cross-kind junction member column
+   varies per row, by member kind.
 4. **Edges agree with identities.** Within one export, a referencing column
    and its target table's identity column render the same surface per
-   population, at the same horizon — a join between them succeeds or the
+   kind, at the same horizon — a join between them succeeds or the
    export failed loudly.
 5. **Gates precede data.** Every election refusal except the uniqueness guard
    is static — load/plan time, sidecar-only, before any output exists. The
    guard is the single data-touching check and it can only fail the export,
    never mend it.
 6. **Absence composes to identity.** A config without a `keys` block (or
-   without an entry for some kind) resolves the affected populations to the
+   without an entry for some kind) resolves the affected kinds to the
    default `record_id` rendering. The one carve-out is dimensional's explicit
-   `target_key: presentation_id`, whose registry gating and population-set
-   restriction apply with or without a `keys` block (§ Rendering:
-   dimensional).
+   `target_key: presentation_id`, whose registry gating applies with or
+   without a `keys` block (§ Rendering: dimensional).
 
 ## Validation Rules
 
 Parse-time, the config is emit-independent: `keys` (when present) is
-non-empty, every scalar and map value is a `KeySurface` literal, every
-per-kind map is non-empty
-([`config/models.py`](../../src/fabulexa_forge/config/models.py)
+non-empty and every value is a `KeySurface` literal — a mapping value fails the
+type ([`config/models.py`](../../src/fabulexa_forge/config/models.py)
 `keys_well_formed`); `fk.target_key` is a `KeySurface` literal by type.
 Emit-dependent checks are deliberately export-time — the same config may be
 applied to many emits.
 
-Export-time, the resolution and combination gates are the table in § Static
-gates: the resolution gates run inside `resolve_election`; the identity gates
-run in the source and base plan steps through `check_identity_election`; the
-edge gates run in every mode's plan step through `check_edge_union_safety`
-(dimensional passes the FK's resolved surface as `surface_override`, and
-additionally runs the inheritance-ambiguity and dim-key-agreement checks — §
-Rendering: dimensional). The render-time uniqueness guard (§ The elected-key
-uniqueness guard) is the single data-touching rule, raising
-`ElectedKeyDuplicate`.
+Export-time, the gates are the table in § Static gates: the resolution gates
+run inside `resolve_election`; the presentation-claim gate
+(`check_surface_declared`) also runs in dimensional's per-table validation for
+every FK's resolved surface and in streaming's identity-projection resolution
+for every published surface; dimensional additionally runs the dim-key
+agreement check (`check_dim_key_agreement` — § Rendering: dimensional). The
+render-time uniqueness guard (§ The elected-key uniqueness guard) is the single
+data-touching rule, raising `ElectedKeyDuplicate`.
 
 ## Rationale
 
@@ -627,31 +552,26 @@ uniqueness guard) is the single data-touching rule, raising
   own key agrees. The `keys` block states the choice once; dimensional edges
   inherit it, and the dim-key agreement check makes both sides of the join
   agree statically.
-- **The registry is composed, not re-derived.** `presentation_id` electability,
-  key-space identities, and every collision verdict come from
-  `Sidecar.presentation_keys()` and the contract's normative union-safety
-  algebra, consumed verbatim. A population whose `presentation_id` is NULL
-  (undeclared sub-type) or collides across sub-types (union-unsafe bare
-  counters) is distinguishable statically — so the gates refuse statically,
-  before any data is read.
+- **The registry is composed, not re-derived.** `presentation_id`
+  electability comes from `Sidecar.presentation_keys()`, consumed verbatim
+  through the flat per-kind view. A kind with no claim is distinguishable
+  statically — so the gate refuses statically, before any data is read.
 - **Re-derive at the horizon, never trust an after-image.** Elected values
   resolve through join relations on the records spine because identity
-  surfaces are creation-constant; an after-image (`NULL` discriminator on a
-  `d` row, `NULL` `presentation_id` on a deletion) reflects event payload, not
-  identity. The join relations make identity rendering temporally honest at
+  surfaces are creation-constant; an after-image (`NULL` `presentation_id` on
+  a deletion) reflects event payload, not identity. The join relations make identity rendering temporally honest at
   any horizon.
 - **The guard exists because the registry describes the emit as produced.** A
   downstream corruption may falsify a claim the static gates accepted;
   emitting silently-broken joins would violate integrity preservation
   (Principle #4). The guard refuses instead — and an author who wants defects
   *surfaced as data* exports without election, the default.
-- **`record_index` is the undeclared-population fallback** because its
-  synthesized key space (`prefix ""`, digit-rendered) is union-safe beside any
-  non-empty non-digit prefix, where `record_id`'s opaque strings are not — the
-  contract's own verdict, and the reason `init` proposes it.
-- **The NULL conflation trade is accepted** (absent / dangled / out-of-set all
-  render `NULL` under a joined surface) because the escapes are cheap and
-  explicit: no election, `target_key: record_id`, or a whole-kind dim — and
+- **`init` proposes `record_index`** because every emit carries it, it needs
+  no registry claim, and it is one dense, creation-constant space per kind —
+  no gate can reject it.
+- **The NULL conflation trade is accepted** (absent / dangled / kind-mismatched
+  all render `NULL` under a joined surface) because the escapes are cheap and
+  explicit: no election or `target_key: record_id` — and
   the maximally-informative shape (`prop__<p>` + `<p>_key` under `record_id`)
   is the default.
 
@@ -661,9 +581,8 @@ uniqueness guard) is the single data-touching rule, raising
   generation. Formatting is the projection layer's surface; forge selects
   among surfaces the emit carries.
 - **The reader and the C-set are consumed, not extended.**
-  `Sidecar.presentation_keys()`, `union_safe`, `combined_claim`,
-  strict-on-read, and conformance C1–C15 are composed as the reader ships
-  them.
+  `Sidecar.presentation_keys()`, strict-on-read, and the conformance checks
+  are composed as the reader ships them.
 - **Dimensional identity columns are author-declared.** Election renders no
   dimensional identity column; its dimensional surface is edge defaults, the
   dim-key agreement check, and `init` proposals. `correlation:` columns are
@@ -683,10 +602,11 @@ uniqueness guard) is the single data-touching rule, raising
   imports no config; its identity control is projection alone, and it runs no
   publication gate — permissive totality obliges it to deliver a corrupted
   tape's colliding surrogate rather than refuse it (§ Identity publication;
-  [`playback.md`](playback.md)). `record_index` is outside the tier-1 domain
-  for the same layer reason: tier 1 composes no election relations, so
-  offering a surface it cannot source would be an empty option — a caller
-  wanting index identity uses tier 2, which inherits the modes'.
+  [`playback.md`](playback.md)). Its identity domain is the records row's own
+  columns — `record_id`, `presentation_id`, `record_index`, `origin`,
+  `origin_number` — published verbatim from the row, so tier 1 sources every
+  surface without composing an election relation; a caller wanting elected
+  rendering uses tier 2, which inherits the modes'.
 - **No new notice codes.** Election's failure modes are errors, not
   degradations; `rename`, `exclude`, `slice_only`, anchor resolution, and the
   notice channel compose with their own semantics.
@@ -699,16 +619,16 @@ uniqueness guard) is the single data-touching rule, raising
 
 | Document | Why |
 |---|---|
-| [`reader.md`](reader.md) | The strict `presentation_keys` accessor and the union-safety algebra every gate composes |
+| [`reader.md`](reader.md) | The strict `presentation_keys` accessor every claim gate composes |
 | [`derivations.md`](derivations.md) | The record-index and presentation-key join relations elected values resolve through |
-| [`source.md`](source.md) · [`base.md`](base.md) | The kind-targeted modes — identity columns rendered from the election, per-declared-table / per-table render surfaces; source's event-log `item_id` edge render |
-| [`streaming.md`](streaming.md) | The fourth consuming mode — the elected surface as the message key, the per-stream `identity` projection and its gate widening, the after-image render sites, and streaming's per-stream uniformity gate |
+| [`source.md`](source.md) · [`base.md`](base.md) | The kind-targeted modes — identity columns rendered from the election, per-declared-table / per-kind-table render surfaces; source's event-log `item_id` edge render |
+| [`streaming.md`](streaming.md) | The fourth consuming mode — the elected surface as the message key, the per-stream `identity` projection and its gate widening, the after-image render sites |
 | [`dimensional.md`](dimensional.md) | The FK pathfind the resolved surface rides; author-declared keys, `target_key`, `init` stubs |
 | [`declared-keys.md`](declared-keys.md) | The declared primary key follows the elected identity column |
 | [`incremental.md`](incremental.md) | The window driver; elected values are creation-constant merge keys |
 | [`playback.md`](playback.md) | Tier-2 shaped compile over the same relations; truncated-tape equivalence |
 | [`corrupters.md`](corrupters.md) | The compositions the guard defends against — falsified claims, duplicated-and-mutated identity |
-| [`../../contract/base-format.md`](../../contract/base-format.md) | `record_id` / `record_index` / `presentation_id`, the key-space classes, the normative union-safety algebra |
+| [`../../contract/base-format.md`](../../contract/base-format.md) | `record_id` / `record_index` / `presentation_id` and the `presentation_keys` claims |
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | The `keys` / `target_key` grammar these semantics bind |
 | [`../CAPABILITIES.md`](../CAPABILITIES.md) | Feature inventory and status |
 | [`README.md`](README.md) | Design index, package layout, staged roadmap |

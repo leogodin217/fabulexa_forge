@@ -29,10 +29,8 @@ sub-directory rather than living flat alongside the dimensional recipes:
   recipe declares the *defects* it must produce, not an output shape — see
   authoring guidance in [`.claude/skills/corrupt-config/SKILL.md`](../../.claude/skills/corrupt-config/SKILL.md).
 
-All four families share the same `config.yaml` + `expect.yaml` folder shape.
-Dimensional, source, and streaming share one fixture emit (below); the corrupter
-family runs against its own, richer fixture — see § Running a recipe and § The recipe
-world.
+All four families share the same `config.yaml` + `expect.yaml` folder shape, and all
+run against one fixture emit, the bed world (§ The recipe world).
 
 ---
 
@@ -90,11 +88,12 @@ container, so all four corpora nest under one tree.
 
 ## Running a recipe
 
-First build the recipe fixture emit (one-time); the dimensional, source, and
-streaming families all run against it:
+First build the recipe fixture emit (one-time, into a directory that does not exist
+yet; `PYTHONPATH=tests` resolves the fixture's test-support imports); the dimensional,
+source, base and streaming families all run against it:
 
 ```bash
-uv run python - <<'EOF'
+PYTHONPATH=tests uv run python - <<'EOF'
 from pathlib import Path
 from tests.recipes._recipe_fixture import build_recipe_emit
 build_recipe_emit(Path("/tmp/recipe-emit"))
@@ -143,20 +142,12 @@ cat /tmp/stream-out/patient.jsonl
 Exit 0 means the config loaded and the reshape ran clean — the same gate the tests use.
 The `--base-date` / `--timezone` rebase overrides are accepted by both verbs.
 
-**Corrupters** — `fabulexa-forge corrupt <emit_dir> --config <config_path> --out <out_dir>`.
-The corrupter recipes run against a *different* fixture emit (`build_history_series`,
-not `build_recipe_emit` — see § The recipe world), because family C's operations need
-a `history` table with real multi-event series to select over:
+**Corrupters** — `fabulexa-forge corrupt <emit_dir> --config <config_path> --out <out_dir>`,
+against the same bed-world emit built above:
 
 ```bash
-uv run python - <<'EOF'
-from pathlib import Path
-from reader._fixtures_build import build_history_series
-build_history_series(Path("/tmp/corrupt-recipe-emit"))
-EOF
-
 fabulexa-forge corrupt \
-  /tmp/corrupt-recipe-emit \
+  /tmp/recipe-emit \
   examples/recipes/corrupt/null-and-dangle/config.yaml \
   --out /tmp/corrupt-out
 
@@ -170,58 +161,77 @@ declaring zero (or fewer) defects than intended. Check `defects.json`'s
 same check `expect.yaml`'s `defect_counts` / `impact_union` encode (§ The expect.yaml
 schema). `fabulexa-forge validate /tmp/corrupt-out` cross-checks independently: its failing
 checks should union to the same impact codes the manifest declares (minus the
-`beyond-c1-c12` sentinel).
+`contract-only` and `none` sentinels).
 
 ---
 
 ## The recipe world (fixture contents)
 
-Dimensional, source, and streaming recipes run against the same small deterministic
-emit. Everything in the fixture is hand-traceable:
+Dimensional, source, base and streaming recipes run against the same small
+deterministic emit ([`tests/recipes/_recipe_fixture.py`](../../tests/recipes/_recipe_fixture.py)).
+Its world is a ward's beds: a bed is unit-capacity supply, and a patient waits for a
+bed in the queue that serves the beds, then holds one. A unit-capacity type carries
+two engine-written collections — its **holders** (`capacity__holders`, service
+episodes) and the **waiters** of the queue that serves it (`engine__queue.waiters`,
+queueing) — so the membership recipes teach exactly what a real emit holds, and the
+two tell one story:
+
+```
+day 1   p001 Alice arrives (pending)       joins the bed queue q002 (priority 2)
+day 2   p001 admitted (active)             leaves q002, holds bed b001 (claim inpatient)
+        p002 Bob arrives (pending)         joins q002 (priority 1), still waiting at the end
+day 3   p001 discharged                    releases b001
+```
+
+Everything in the fixture is hand-traceable:
 
 | Table | Rows | Notes |
 |---|---|---|
-| `records__patient` | 2 | `p001` Alice, `p002` Bob; `prop__status` is history-tracked; `prop__name` is type-1; `prop__doctor_id` → doctor; `prop__primary_staff_id` / `prop__backup_staff_id` → staff (two edges to one kind) |
-| `records__doctor` | 1 | `d001` Dr. Carter (created at 50ns — the earliest record) |
-| `records__staff` | 2 | `s001` Nora Vega (nurse), `s002` Owen Reed (physician); `prop__staff_type` is the sub-type discriminator |
-| `records__admission` | 2 | `a001` active (create only); `a002` deactivated at 2×DAY (create then delete tombstone). Identity + lifecycle kind — the streaming `c`/`d` source |
-| `history` | 4 | `patient.status` changes: p001 pending@1×DAY, active@2×DAY, discharged@3×DAY; p002 pending@2×DAY |
-| `membership__patient__visits` | 1 | p001 in a morning slot with doctor d001; open interval (`left_sim_time` NULL) |
-| `records__queue` | 1 | `q001` Triage — owns the `waiters` collection (the membership-events owner) |
-| `membership__queue__waiters` | 2 | waiters on `q001`: p001 priority 2 (joined 1×DAY, left 2×DAY — closed); p002 priority 1 (joined 2×DAY, open). Element fields `elem__priority` + `member__patient__*` |
-| `records__team` | 2 | `t001` Alpha (surgical), `t002` Bravo (nursing); `prop__team_type` is the sub-type discriminator. The only kind with **two** history-tracked properties — `prop__status` and `prop__shift` — so a stream's change scope (`only` / `ignore`) has more than one audited property to narrow. Owns the `members` collection |
-| `membership__team__members` | 2 | one interval per owner: `t001` holds s002 as "lead" (joined 1×DAY, open); `t002` holds s001 as "float" (joined 2×DAY, left 3×DAY — closed). Element fields `elem__role` + `member__staff__*`. The owner kind is sub-typed and has two records, so a membership stream's owner `sub_types` and owner `where` each select a proper subset |
+| `records__bed` | 2 | `b001` ward north, `b002` ward south (`prop__ward` constant), both created at 50 ns. Unit capacity, one unit each, served by queue `q002`; `capacity__allocated` and `capacity__retiring` are `slice_only` (absent from base output and every truncated sidecar) |
+| `records__engine__queue` | 2 | the engine kind: `q001` serves `team`, `q002` serves `bed`, both created at 50 ns |
+| `records__patient` | 2 | `p001` Alice, `p002` Bob; `prop__status` history-tracked; `prop__name` and `prop__dob` type-1; `prop__doctor_id` → doctor; `prop__primary_staff_id` / `prop__backup_staff_id` → staff (two edges to one kind). No capacity: a patient is a member, never an owner |
+| `records__doctor` | 1 | `d001`, type-1 |
+| `records__staff` | 2 | `s001` nurse, `s002` physician — `prop__staff_type` a plain column a `source.filter` can split the kind on |
+| `records__admission` | 2 | `a001` active (create only); `a002` deactivated at 2×DAY (create then delete) — the streaming `c` / `d` source |
+| `records__team` | 2 | `t001` Alpha (surgical), `t002` Bravo (nursing); the only kind with **two** history-tracked properties, `prop__status` and `prop__shift`, which change at different instants. Unit capacity, served by queue `q001` |
+| `membership__bed__capacity__holders` | 1 | `b001` held by `p001`, claim `inpatient`, joined 2×DAY, left 3×DAY, `join_index` 0. `b002` is never held |
+| `membership__engine__queue__waiters` | 2 | owner `q002`: `p001` priority `2`, joined 1×DAY, left 2×DAY, `join_index` 0; `p002` priority `1`, joined 2×DAY, open, `join_index` 1. The join of `p002` and the leave of `p001` coincide at 2×DAY (the join-before-leave order case) |
+| `membership__team__capacity__holders` | 3 | `t001` holds `s002` with claim `lead` (open, `join_index` 0); `t002` holds `s001` twice with claim `float`: 2×DAY to 2.5×DAY (`join_index` 0), then 2.75×DAY to 3×DAY (`join_index` 1) |
+| `history` | 21 | `patient.status`: p001 pending@1×DAY, active@2×DAY, discharged@3×DAY; p002 pending@2×DAY. `team.status`: t001 forming@1×DAY, active@2×DAY; t002 forming@2×DAY. `team.shift`: t001 day@1×DAY, night@3×DAY; t002 day@2×DAY. `team.headcount`: t001 4@1×DAY, 6@2×DAY; t002 3@2×DAY. Plus the creation seeds of each unit-capacity record's `capacity__units` and `capacity__queue` (b001, b002 at 50 ns; t001 at 1×DAY, t002 at 2×DAY) |
 
-Patient `prop__primary_staff_id` / `prop__backup_staff_id`: `p001` → primary `s001`,
-backup `s002`; `p002` → primary `s002`, backup NULL.
+Every collection's member pair is `member__subject__kind` / `member__subject__id` —
+the engine's own element field name — with `elem__claim` on the holders and
+`elem__priority` on the waiters, so a recipe's `member_field: subject` or `rename` key
+works as written on a real emit. The fixture declares only the element fields the
+recipes read. Patient `prop__primary_staff_id` / `prop__backup_staff_id`: `p001` →
+primary `s001`, backup `s002`; `p002` → primary `s002`, backup NULL.
+
+Engine kind names leave an export through `rename` and `kind_labels` (`bed_waits`,
+`bed_queue`, `queues`), `mode: base` included. Base stays kind-shaped (one table per
+kind), and its derived default for the engine kind is `engine__queue`, self key
+`engine__queue_key`; a base `rename` entry gives the table a domain noun
+(`base/base-rename-table`: `queues`). The base naming rule: every kind that has rows,
+engine kinds included, takes the plural noun the world's source extract uses for the
+same rows; an engine kind with no rows keeps its contract name.
 
 Sidecar extras:
 
 - `runtime`: `timezone=UTC`, `start_datetime=2024-01-01T00:00:00+00:00`
-- `pinned_ids`: `{patient: {alice: p001}}`
-- `enum_domains`: `{patient: {status: [active, discharged, pending]}, staff: {staff_type: [nurse, physician]}}`
-- `record_roles`: `{patient: dimension, doctor: dimension, staff: {nurse: dimension, physician: dimension}, admission: fact, queue: dimension}` — `staff` is sub-typed because its `staff_type` discriminator domain (above) is non-empty (sub-typing follows the `<kind>_type` domain, not the record_roles shape), so a stream's `sub_types` may scope it and its `route_table` leaf is the `prop__staff_type` discriminator value
+- `pinned_ids`: `{patient: {alice: p001}}`; the trunk is sliced at 3×DAY (the tape's end)
+- `enum_domains`: `{patient: {status: [active, discharged, pending]}, team: {status: [active, forming], shift: [day, night]}, engine__queue: {serves: [bed, team]}}`
 
 Time constants are nanosecond offsets from the anchor `2024-01-01T00:00:00Z`:
-`1×DAY` = 2024-01-02, `2×DAY` = 2024-01-03, `3×DAY` = 2024-01-04.
+`1×DAY` = 2024-01-02, `2×DAY` = 2024-01-03, `3×DAY` = 2024-01-04. Under a day cadence
+the windowed export's cutoffs fall at the ends of days 0 to 3, so each sees a
+membership transition: nothing at the end of day 0; `p001` waiting at the end of
+day 1; `p001`'s wait closed, `p002` waiting and `b001` held at the end of day 2; the
+stay closed and `p002` still waiting at the end of day 3.
 
-**Corrupter recipes run against a different fixture** —
-`build_history_series` (`tests/reader/_fixtures_build.py`), not the
-`build_recipe_emit` world above. It carries the same table set, records rows,
-membership rows, branch/pins/enum_domains/record_roles shape as the base-reader's
-spanning fixture, but a richer `history`: at least two distinct change series with
-≥2 events each, one series with ≥4 events (so a random `freeze_series` cut has a real
-range to land in), and at least one event past `slice_at` (so a defect on a
-pre-slice-tracked column still trips C6 rather than the reader's own
-"no history row at or before `slice_at`" skip guard). It exists because family C's
-operations (`freeze_series` / `drop_events` / `shift_sim_time`) need real series and
-event spread to select over — the shared recipe world's `history` is too thin.
-`records__actor` also carries one column beyond the base-reader's spanning shape,
-`prop__wait_minutes` (BIGINT, history-tracked, backed by its own two-event
-`wait_minutes` series, value `12`) — the fixture's only numeric `prop__` column,
-added so `duplicate_rows`'s `jitter` (which only perturbs a `prop__`/`elem__` column
-typed BIGINT or DOUBLE) has something eligible to target. Build the fixture as shown
-in § Running a recipe.
+**Corrupter recipes run against this world too.** Each corrupter recipe's
+`config.yaml` opens with a four-part lesson header: **Teaches** (the defect and why it
+matters), **validate** (which checks fail, or why none do), **defects.json** (what the
+manifest declares, with each defect's impact) and **In an export** (where the defect
+shows in a source export of the corrupted bundle).
 
 ---
 
@@ -264,7 +274,7 @@ streams:
 The declared stream-key set must equal the set of emitted `<topic>.jsonl` stems (file
 sink), including any topic that emits zero events. The topic is the declared stream's
 `name`, verbatim — one `<name>.jsonl` per declared stream (see the Declared-streams
-recipes for naming, combining, and sub-type scoping).
+recipes for naming).
 
 `format: debezium` runs the recipe through the Debezium renderer (`--fmt debezium`); the
 config must then carry a `debezium` block and resolve an anchor. The output is still one
@@ -284,16 +294,16 @@ defect_counts:
                             # every class the config injects must appear, with its
                             # exact count — no partial declarations
 impact_union:
-  - C6                      # every non-sentinel ImpactCode the manifest's defects
-                            # union to (order-insensitive); 'beyond-c1-c12' is
-                            # excluded even when a defect declares it (see the
-                            # event-outage-window recipe, whose only impact is that
-                            # sentinel, so impact_union: [])
+  - C6                      # every check code the manifest's defects union to
+                            # (order-insensitive); the sentinels 'contract-only'
+                            # and 'none' are excluded (a recipe whose defects all
+                            # carry a sentinel, e.g. phantom-ghost-records,
+                            # declares impact_union: [])
 contains_defects:                       # optional; each entry must match ≥1 defect
   - class: missing_value                # defect's top-level `class` field
-    rule: null_actor_name               # the operation's `name`, echoed as `rule`
-    impact: [C6]                        # exact set match (order-insensitive)
-    location.table: records__actor      # dotted traversal into `location`
+    rule: null_patient_name             # the operation's `name`, echoed as `rule`
+    impact: [none]                      # exact set match (order-insensitive)
+    location.table: records__patient    # dotted traversal into `location`
     location.column: prop__name
 ```
 
@@ -317,7 +327,7 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | [`dim-scd2-from-records`](../../examples/recipes/dim-scd2-from-records/config.yaml) | SCD-2 dimension from a history-tracked `records__<kind>` source; `valid_to: null` identifies the open current version |
 | [`dim-scd2-date-window`](../../examples/recipes/dim-scd2-date-window/config.yaml) | `scd_window`'s object form electing a date-grained validity window (`{bound, as: date}`) instead of the default TIMESTAMP bounds; the open version's `valid_to: null` still holds under the election |
 | [`dim-type1-from-records`](../../examples/recipes/dim-type1-from-records/config.yaml) | Type-1 (current-snapshot) dimension from a records source with no history tracking; one row per record, no version history |
-| [`dim-type1-subtype-split`](../../examples/recipes/dim-type1-subtype-split/config.yaml) | Split one polymorphic kind into per-sub-type Type-1 dimensions via a records-grain `filter` on a discriminator column |
+| [`dim-type1-filter-split`](../../examples/recipes/dim-type1-filter-split/config.yaml) | Split one type into Type-1 dimensions, one per value of a discriminator property, via a records-grain `filter` (`prop__staff_type: nurse` / `physician`); a population the scenario declares as its own type already has its own table and needs no filter |
 
 **Facts**
 
@@ -325,16 +335,16 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 |---|---|
 | [`fact-from-history`](../../examples/recipes/fact-from-history/config.yaml) | Fact table from a `history_point` grain — one row per status-change event in the `history` table |
 | [`fact-from-history-interval`](../../examples/recipes/fact-from-history-interval/config.yaml) | Fact table from a `history_interval` grain — one row per state-occupancy interval; the virtual `lead_sim_time` interval end is `NULL` on a series' last (open) interval |
-| [`fact-from-membership`](../../examples/recipes/fact-from-membership/config.yaml) | Fact table from a `membership` grain — one row per membership binding; projects `record_id`, `joined_sim_time`, and `elem__*` slot columns |
+| [`fact-from-membership`](../../examples/recipes/fact-from-membership/config.yaml) | Fact table from a `membership` grain — one row per interval of the beds' engine-written holders (`bed.capacity__holders`: `fact_bed_stay`), keyed on the contract's membership row key `(owner, join_index)`; projects the owner, the member, the interval's two instants and an `elem__` field |
 
 **Foreign keys & lookups**
 
 | Recipe | What it teaches |
 |---|---|
 | [`dim-with-fk-reference`](../../examples/recipes/dim-with-fk-reference/config.yaml) | FK reference resolution: denormalize a related record's identity onto a dimension row via the labeled `references` edge (`via: reference`) |
-| [`fact-fk-via-membership`](../../examples/recipes/fact-fk-via-membership/config.yaml) | FK resolved through a membership edge (`via: membership`) — denormalize the linked member onto the owner row |
+| [`fact-fk-via-membership`](../../examples/recipes/fact-fk-via-membership/config.yaml) | FK resolved through a membership edge (`via: membership`) — denormalize the linked member onto the owner row (`dim_bed.stay_patient_fk`); the edge resolves every binding the owner ever had, so a bed held several times fans out unless a `where` narrows the bindings — it answers who stayed, not who holds a bed now |
 | [`fk-ambiguous-path-hint`](../../examples/recipes/fk-ambiguous-path-hint/config.yaml) | `path` hint that disambiguates a reference FK when multiple edges reach the same target kind |
-| [`fact-identity-via-thin-dim`](../../examples/recipes/fact-identity-via-thin-dim/config.yaml) | A `keys:` election renders only through fk edges and dim key columns — a plain `from:` on a member/reference column stays the raw record_id — so a fact population's elected identity reaches other facts through a thin records-grain dim every fact FKs into |
+| [`fact-identity-via-thin-dim`](../../examples/recipes/fact-identity-via-thin-dim/config.yaml) | A `keys:` election renders only through fk edges and dim key columns — a plain `from:` on a member/reference column stays the raw record_id — so a fact population's elected identity reaches other facts through a thin records-grain dim every fact FKs into; the wait fact over `engine__queue.waiters` keys on the row key `[queue_id, join_index]`, valid when a patient re-queues |
 | [`lookup-reference-property`](../../examples/recipes/lookup-reference-property/config.yaml) | `lookup` column: denormalize a related record's type-1 attribute *value* inline (the FK recipe carries the id; this carries the value) |
 
 **Derived columns**
@@ -377,11 +387,11 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | Recipe | What it teaches |
 |---|---|
 | [`source/source-state-tables`](../../examples/recipes/source/source-state-tables/config.yaml) | A `tables` entry with a `kind` address declares the `state` render: one current row per record, unconditionally — a history-tracked kind exports its current values (one row per record, never one per change; CDC-shaped output is streaming's charter) |
-| [`source/source-subtype-split`](../../examples/recipes/source/source-subtype-split/config.yaml) | `sub_types: [...]` narrows a state table to a subset of the kind's discriminator domain — one author-named table per sub-type, each single-sub-type table's constant discriminator column dropped (table identity carries it) |
-| [`source/source-junction-from-membership`](../../examples/recipes/source/source-junction-from-membership/config.yaml) | A `tables` entry with a `membership` address declares the `junction` render: a faithful read of the interval rows (`<K>_id`, `joined_at`/`left_at`, element/member columns prefix-stripped); an open interval's `left_at` is faithfully null |
+| [`source/source-junction-from-membership`](../../examples/recipes/source/source-junction-from-membership/config.yaml) | A `tables` entry with a `membership` address declares the `junction` render: a faithful read of the interval rows (`<K>_id`, `joined_at`/`left_at`, `join_index`, element/member columns prefix-stripped); an open interval's `left_at` is faithfully null; `rename` gives the engine kind's columns domain names (`bed_waits.queue_id`), beside the two end tables the junction links |
 | [`source/source-event-log`](../../examples/recipes/source/source-event-log/config.yaml) | The `events` block declares the single polymorphic audit log: `id`/`item_type`/`item_id`/`event`/`occurred_at`/`changes`, one `create`/`update`/`destroy` row per audited change with a JSON `[old, new]` changeset — a record's deactivation is an `update` writing the soft-delete pair (`active`/`deactivated_at`), `destroy` marking only a membership leave; `id` is the log's own order, dense and `ORDER BY`-able (a payload update and a deactivation at one instant order payload-update first, which `occurred_at` alone cannot express); `item_id` never NULL |
 | [`source/source-log-only`](../../examples/recipes/source/source-log-only/config.yaml) | A `source:` section declaring only `events` (no `tables`) is a legal, complete config — the audit-stream-only extract; a membership events source audits a junction's fields (`item_type` = `<K>.<property>`, `item_id` = the owner), member references expanding to `<f>_kind`/`<f>_id` entry pairs |
 | [`source/source-columns-rename`](../../examples/recipes/source/source-columns-rename/config.yaml) | Per-table `columns` / `rename` narrow and relabel a table's projection — both keyed on source column names (`prop__<p>`, `created_sim_time`), never derived output names; the identity column always projects and is renamed by its elected surface's contract name |
+| [`source/source-ignore`](../../examples/recipes/source/source-ignore/config.yaml) | Per-table `ignore` drops a few source columns from a state table's default projection, default order kept — here `prop__capacity__queue`, a reference into a kind the config ships no table for, exactly what `init --mode source` writes; absent selection projects the default set, `columns` enumerates a narrow table, `ignore` and `columns` exclude each other, and every `ignore` name is checked against the emit |
 | [`source/source-render-election`](../../examples/recipes/source/source-render-election/config.yaml) | A declared table's unified `render` map elects a structural instant's rendering (`created_sim_time: date`) and, in the same map, declares a payload VARCHAR column a date string (a `date_parse` typed election) — both re-render the projected column in place, keyed on source identity |
 | [`source/source-descriptions`](../../examples/recipes/source/source-descriptions/config.yaml) | A declared table's `description` and `descriptions` map (keyed by source identity, like `rename`) replace the forwarded/inherited prose in the companion README and manifest; `events` takes no description surface — the log's table and columns render forge-pinned prose. Documentation-inert (the dataset is byte-identical) |
 
@@ -394,8 +404,8 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 | Recipe | What it teaches |
 |---|---|
 | [`base/base-current-state`](../../examples/recipes/base/base-current-state/config.yaml) | A bare `mode: base` (no `base:` section) is a legal full current-state dump — one flat table per records kind, tape's-end values, no declared-table grammar and no event log |
-| [`base/base-exclude-kind`](../../examples/recipes/base/base-exclude-kind/config.yaml) | `base: {exclude: {kinds: [...]}}` drops a kind's table before export — a guard, not a filter; the declared remaining table set proves it |
-| [`base/base-rename-table`](../../examples/recipes/base/base-rename-table/config.yaml) | `base: {rename: [...]}` overrides a table's derived default output name; `table` is sidecar identity (`records__<kind>`), never the derived output name |
+| [`base/base-exclude-kind`](../../examples/recipes/base/base-exclude-kind/config.yaml) | `base: {exclude: [...]}` drops a kind's table before export — a guard, not a filter; the declared remaining table set proves it. Excluding `engine__queue` keeps `bed` and `team`'s `capacity__queue_key` into it (an excluded target keeps its key) |
+| [`base/base-rename-table`](../../examples/recipes/base/base-rename-table/config.yaml) | `base: {rename: [...]}` overrides a table's derived default output name; `table` is sidecar identity (`records__<kind>`), never the derived output name — the way an engine kind's table (`records__engine__queue` → `queues`) gets a domain name |
 | [`base/base-slice-at`](../../examples/recipes/base/base-slice-at/config.yaml) | `base: {slice_at: T}` reconstructs every table as of an inclusive point-in-time horizon instead of the tape's end — a tracked property's value as-of T, not its final value |
 | [`base/base-render-election`](../../examples/recipes/base/base-render-election/config.yaml) | `base: {render: [...]}` elects a lifecycle-instant's rendering and declares a payload VARCHAR column a date string, per table — the mode's mirror of `rename`'s per-table structure, keyed on the same pre-default column identities |
 | [`base/base-rename-descriptions`](../../examples/recipes/base/base-rename-descriptions/config.yaml) | A rename entry's `description` and `descriptions` map replace the forwarded/inherited prose in the companion README and manifest; a description-only entry is legal (it counts toward the entry's at-least-one-field rule) and renames nothing. Documentation-inert (the dataset is byte-identical) |
@@ -411,98 +421,93 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 | [`streaming/temporal-grain`](../../examples/recipes/streaming/temporal-grain/config.yaml) | `rebase.grain` election: truncate every rendered temporal value to whole seconds or minutes — realistic operational clock resolution. Shown here on `ts`; the same anchor-borne election coarsens every table mode's rendered instants, while the event set, `seq`, and the full-ns `event_sim_time` key are untouched |
 | [`streaming/clock-realtime`](../../examples/recipes/streaming/clock-realtime/config.yaml) | `clock.mode: realtime` paces delivery to a controlled real-time rate (`speed` = sim-to-real multiplier; `idle_cap_seconds` collapses long quiet gaps); pacing governs only wall-clock timing — bytes, topics, and counts are byte-identical to an unpaced run |
 
-**Declared streams (naming, combining, sub-type scoping)**
+**Declared streams (naming)**
 
 | Recipe | What it teaches |
 |---|---|
-| [`streaming/multi-sub-type-streams`](../../examples/recipes/streaming/multi-sub-type-streams/config.yaml) | A sub-typed kind splits into one topic per sub-type by declaring one stream per sub-type, each `sub_types`-scoped to one discriminator value; there is no implicit split — declaration is the mechanism |
-| [`streaming/combined-stream`](../../examples/recipes/streaming/combined-stream/config.yaml) | Several sub-types fold into one declared stream — one topic, one column list — by listing them in `sub_types`; omitting `sub_types` on a sub-typed kind combines the full discriminator domain the same way |
-| [`streaming/subtype-select`](../../examples/recipes/streaming/subtype-select/config.yaml) | Stream a subset of a sub-typed kind's sub-types: rows outside the `sub_types` scope drop before the merge (a faithful selection), `seq` numbers only emitted events, and an undeclared sub-type gets no topic — not even a declared-but-empty one |
-| [`streaming/custom-stream-name`](../../examples/recipes/streaming/custom-stream-name/config.yaml) | `name` is fully author-chosen (the topic-name rule is the only constraint) — a `cdc.`-prefixed topic is just the `name` string, verbatim; no templating mechanism |
+| [`streaming/custom-stream-name`](../../examples/recipes/streaming/custom-stream-name/config.yaml) | `name` is the author's topic, verbatim — the topic-name rule is the only constraint, so a `cdc.`-prefixed topic is just the `name` string, with no templating mechanism. One kind can feed several named streams: `cdc.nurse` and `cdc.physician` both read `staff`, each selecting its records with `where: {prop__staff_type: …}` |
 
 **Row selection, change scope, and wire naming**
 
 | Recipe | What it teaches |
 |---|---|
-| [`streaming/stream-where`](../../examples/recipes/streaming/stream-where/config.yaml) | `where` gates which records a state-changes stream carries, keyed on the subject kind's `constant`-class properties — a `tracked` key is refused at load time, because a property with different values at different instants has no single answer to "does this record satisfy the predicate?". Exclusion is whole-record (a dropped record's `c` never appears) and `seq` numbers only survivors |
+| [`streaming/stream-where`](../../examples/recipes/streaming/stream-where/config.yaml) | `where` gates which records a state-changes stream carries. Keys are base column names of the subject kind — `prop__<p>` of a `constant`-class property here (`prop__name`), or `origin`, `origin_number`, or a constant any-kind reference's `ref_kind__<p>` — the spelling source and dimensional use; a `tracked` key is refused at load time, because a property with different values at different instants has no single answer to "does this record satisfy the predicate?". Exclusion is whole-record (a dropped record's `c` never appears) and `seq` numbers only survivors |
 | [`streaming/change-scope`](../../examples/recipes/streaming/change-scope/config.yaml) | `only` / `ignore` (mutually exclusive) narrow which property changes spawn a `u` — the *change scope*, independent of `properties`, the *payload projection*. A projected-but-out-of-scope property still rides every surviving after-image at its as-of value, so its later changes never surface at all; genesis values fold into `c` either way, so scope only ever affects post-creation transitions |
 | [`streaming/stream-rename`](../../examples/recipes/streaming/stream-rename/config.yaml) | Per-stream `rename` maps a bare source property name to a different after-image output key. Keys are source identities, never output keys; the fold's internal column vocabulary never reaches the wire. Presentation-only — same event set, same order, only the keys change |
-| [`streaming/kind-vocabulary`](../../examples/recipes/streaming/kind-vocabulary/config.yaml) | The kind vocabulary at every site a kind name renders as a *value*: `kind_labels` maps engine kind → domain label for payload member-kind cells, and a per-stream `kind_label` overrides the envelope `kind` slot alone (precedence: `kind_label` > `kind_labels[subject]` > verbatim). The two knobs have different reach — they are not one knob at two scopes. Identity values, topic names, and op codes never move |
+| [`streaming/kind-vocabulary`](../../examples/recipes/streaming/kind-vocabulary/config.yaml) | An engine kind's name need never reach the wire. `kind_labels` relabels a kind wherever its name renders as a *value* — the envelope `kind` and the member-kind cell (`subject_kind`) — and a per-stream `kind_label` overrides the envelope of its own stream alone (precedence: `kind_label` > `kind_labels[kind]` > verbatim). Two streams over the bed queue's waiters show both: `bed_waits` carries `bed_queue`, `admissions_desk` carries `admissions`, and both carry `subject_kind: inpatient`. Identity values, topic names, and op codes never move |
 
 **Membership-events (membership intervals → topics)**
 
 | Recipe | What it teaches |
 |---|---|
-| [`streaming/membership-events`](../../examples/recipes/streaming/membership-events/config.yaml) | `content: membership-events` streams a collection property's `membership__<owner>__<property>` intervals as an append-only log: each interval unpivots to a `join` (always) and a `leave` (only when the element left — an open interval emits a `join` only). Both carry a full after-image; the owner's identity is the message key; `fields` names bare element-schema fields (`priority` → `elem__priority`; a reference `patient` → `member__patient__kind`/`__id`) |
-| [`streaming/membership-identity-only`](../../examples/recipes/streaming/membership-identity-only/config.yaml) | `fields: []` carries owner identity only — the pure join/leave presence signal, no element columns; the membership analog of a state-changes `properties: []` declaration |
-| [`streaming/multi-membership-streams`](../../examples/recipes/streaming/multi-membership-streams/config.yaml) | Several membership tables in one run, each under its own author-chosen `name` (independent of the owner/property identity it feeds from); a single global `seq` orders events across all streamed relations |
-| [`streaming/membership-owner-sub-types`](../../examples/recipes/streaming/membership-owner-sub-types/config.yaml) | `sub_types` on a membership stream scopes the **owner** population, not the member's — resolved per interval through the parent lookup, and legal only when the owner kind is itself sub-typed. A dropped owner takes its whole interval (join *and* leave) with it; the wire `kind` and message key are the owner's, so owner scoping is consistent with what the stream is keyed by |
-| [`streaming/membership-owner-where`](../../examples/recipes/streaming/membership-owner-where/config.yaml) | `where` on a membership stream reads the **owner** kind's `constant`-class properties through the same parent lookup — element fields are not predicate-addressable at all (a key naming one is read as an owner property and fails the constant-class gate). Drop granularity is the whole interval |
+| [`streaming/membership-events`](../../examples/recipes/streaming/membership-events/config.yaml) | The waiting line as an append-only join/leave log: `content: membership-events` streams a collection — here the waiters of the queue that serves the ward's beds (`engine__queue.waiters`) — from its membership intervals, not from history. Each interval unpivots to a `join` (always) and a `leave` (only when the member left — an open interval emits a `join` only); both carry a full after-image, and the owner queue's identity is the message key. `fields` names bare element fields: a reference `subject` expands to the member pair `subject_kind` / `subject_id`, a scalar `priority` ships as `priority`. At the instant `p002` joins, `p001`'s leave follows the join |
+| [`streaming/membership-identity-only`](../../examples/recipes/streaming/membership-identity-only/config.yaml) | `fields: []` carries owner identity only — the pure presence signal: which bed was taken or freed, and when (`bed.capacity__holders` as `bed_occupancy`). The membership analog of a state-changes `properties: []` declaration |
+| [`streaming/multi-membership-streams`](../../examples/recipes/streaming/multi-membership-streams/config.yaml) | One patient's journey across two topics under one global `seq`: `bed_waits` (the queue's waiters) and `bed_stays` (the beds' holders), each under its own author-chosen `name`. Merging the topics by `seq` recovers the true order — wait, then stay; at one instant every join precedes every leave, and two streams' joins order by stream name |
+| [`streaming/membership-owner-where`](../../examples/recipes/streaming/membership-owner-where/config.yaml) | `where` on a membership stream reads the **owner** kind's creation-constant columns through the parent lookup — here a bed's `prop__ward` — and element fields are never predicate keys. An interval goes whole to the topic whose predicate its owner satisfies: `north_ward_beds` carries `b001`'s stay, and `south_ward_beds` is a declared-but-empty topic, since no south bed is ever held |
 
 **Debezium format (`--fmt debezium`)**
 
 | Recipe | What it teaches |
 |---|---|
 | [`streaming/debezium-state-changes`](../../examples/recipes/streaming/debezium-state-changes/config.yaml) | The state-changes stream as Debezium value messages: the self-describing `{schema, payload}` envelope, the upsert-log `op→before/after` mapping (`c`/`u` carry `before: null`, `d` carries the key-only `before: {record_id}` with `after: null`), the author-set `source` masquerade (`connector`/`name`/`db`/`schema`/`version`) plus derived `lsn`/`table`/`ts_ms`, and the anchor-derived epoch-millisecond `ts_ms` (Debezium requires a resolved anchor) |
-| [`streaming/debezium-membership-events`](../../examples/recipes/streaming/debezium-membership-events/config.yaml) | Membership-events as Debezium: the append-only event log renders insert-only (every join *and* leave is envelope `op: c`, `before: null`, `after` never null — no `d`, no tombstone), with the domain op carried as the leading `event` column of the after-image |
+| [`streaming/debezium-membership-events`](../../examples/recipes/streaming/debezium-membership-events/config.yaml) | Membership-events as Debezium: the append-only log renders insert-only (every join *and* leave is envelope `op: c`, `before: null`, `after` never null — no `d`, no tombstone), with the domain op carried as the leading `event` column of the after-image. `source.table` reports the base relation (`engine__queue__waiters`) whatever the topic is called, unless `table_identity: topic` |
 | [`streaming/debezium-table-identity`](../../examples/recipes/streaming/debezium-table-identity/config.yaml) | `debezium.table_identity` chooses what the Debezium `source.table` masquerade reports — `source_table` (the per-event `route_table` leaf) or `topic` (the declaring stream's `name`); with a stream named off its leaf the two diverge (`cdc.patient` vs `patient`). Debezium-only; the jsonl format ignores it |
 
 ### Corrupters
 
-These run against the `build_history_series` fixture, not the shared recipe world
-above (§ The recipe world). Authoring guidance: [`corrupt-config`
-skill](../../.claude/skills/corrupt-config/SKILL.md).
+These run against the bed world (§ The recipe world), like every other family. Each
+recipe's `config.yaml` header gives the full lesson: what `validate` reports, what
+`defects.json` declares, and where the defect shows in an export. Authoring guidance:
+[`corrupt-config` skill](../../.claude/skills/corrupt-config/SKILL.md).
 
-**Cell-level defects**
+**Cell-level defects (`null_cells`, references, placement, selectors)**
 
-| Recipe | What it teaches |
-|---|---|
-| [`corrupt/null-and-dangle`](../../examples/recipes/corrupt/null-and-dangle/config.yaml) | Two operations in one config: `null_cells` on an exact `table` + `columns` selector (a missing-value defect, C6), and `dangle_reference` on a membership FK column (a fabricated sentinel id absent from its target table, C10) |
-| [`corrupt/mnar-correlated-nulls`](../../examples/recipes/corrupt/mnar-correlated-nulls/config.yaml) | `placement: correlated` — a missing-not-at-random draw biased toward rows where another column equals a given value, instead of the default uniform draw |
-| [`corrupt/category-null-cells`](../../examples/recipes/corrupt/category-null-cells/config.yaml) | `target: category: records` — the five-way selector's whole-table-class mode nulls the same column across every `records__*` table in one operation; one table's defect trips C6, another's lands `beyond-c1-c12` (no history tracks that column there) |
-| [`corrupt/entity-scoped-placement`](../../examples/recipes/corrupt/entity-scoped-placement/config.yaml) | `placement: entity_scoped` — concentrates a `null_cells` draw onto a seeded subset of distinct `record_id` entities in the pooled population (`category: records` pools two entities here) instead of drawing uniformly over rows |
-| [`corrupt/target-glob-and-record-kind`](../../examples/recipes/corrupt/target-glob-and-record-kind/config.yaml) | The two remaining `Target` selector modes: `record_kind` pools every records/membership table of one kind across categories in a single `dangle_reference` (a records FK lands `beyond-c1-c12`, a membership FK lands C10); contrasted with `glob`, which resolves an fnmatch pattern to exactly one table for a `null_cells` op |
-| [`corrupt/mispoint-reference`](../../examples/recipes/corrupt/mispoint-reference/config.yaml) | `mispoint_reference`, unconstrained — rewrites a sampled membership FK id to a wrong-but-real donor drawn from the same target table: RI stays green (C10 resolves, C7 stays whole) but the reference points at the wrong row. Declares `beyond-c1-c12` — the flagship subconformance defect, invisible to `validate` and recoverable only via `defects.json` |
-| [`corrupt/point-in-time-dangle`](../../examples/recipes/corrupt/point-in-time-dangle/config.yaml) | `mispoint_reference` with `constraint: created_after_reference` — the same mechanism, its donor pool restricted to targets created after the reference's write anchor: the reference resolves *now* but was dangling *at event time* (the late-arriving-dimension scenario). Declares `point_in_time_dangling_reference`, still `beyond-c1-c12` |
-| [`corrupt/half-null-pair`](../../examples/recipes/corrupt/half-null-pair/config.yaml) | `null_cells` on one half of a membership C7 pair (`member__<f>__id` alone, its `__kind` partner untouched) — "kind without id," a parameterization of the shipped operation rather than a new mechanism. Trips C7 |
+| Recipe | What it teaches | `validate` fails |
+|---|---|---|
+| [`corrupt/null-and-dangle`](../../examples/recipes/corrupt/null-and-dangle/config.yaml) | A missing name breaks nothing; a dangling waiter does. `null_cells` on both patients' names, `dangle_reference` on both waiters of the bed queue | C10 |
+| [`corrupt/mnar-correlated-nulls`](../../examples/recipes/corrupt/mnar-correlated-nulls/config.yaml) | Missing-not-at-random: `placement: correlated` makes the discharged patient the likelier loss | nothing |
+| [`corrupt/category-null-cells`](../../examples/recipes/corrupt/category-null-cells/config.yaml) | `category: records` pools every records table; tables without the column add nothing | nothing |
+| [`corrupt/entity-scoped-placement`](../../examples/recipes/corrupt/entity-scoped-placement/config.yaml) | `placement: entity_scoped`: defects concentrated on one record (both of one patient's cells) | nothing |
+| [`corrupt/target-glob-and-record-kind`](../../examples/recipes/corrupt/target-glob-and-record-kind/config.yaml) | `record_kind` pools a kind's records and collections, so an engine-written reference (`capacity__queue`) is a target; a `glob` reaches every type's holders | C6, C10, C17 |
+| [`corrupt/mispoint-reference`](../../examples/recipes/corrupt/mispoint-reference/config.yaml) | `mispoint_reference`: a waiter pointing at the wrong, real patient, invisible to `validate` | nothing |
+| [`corrupt/point-in-time-dangle`](../../examples/recipes/corrupt/point-in-time-dangle/config.yaml) | `mispoint_reference` with `constraint: created_after_reference`: a reference that resolves now but did not exist when written | nothing |
+| [`corrupt/half-null-pair`](../../examples/recipes/corrupt/half-null-pair/config.yaml) | A half-present member pair: a bed stay keeps its member kind, loses its member id | C7 |
 
-**Cell-value mutations (`mutate_cells`, family A)**
+**Cell-value mutations (`mutate_cells`)**
 
-`null_cells` injects missingness; `mutate_cells` injects a *wrong* value via a `kind`-discriminated `mutation` — eleven type-preserving transforms, each gated by the mutated column's declared type. Every mutation is subconformance (`beyond-c1-c12`) except where it lands on the records/`history.value` C6 round-trip or the `records__actor.prop__actor_type` C12 sub-type check.
-
-| Recipe | What it teaches |
-|---|---|
-| [`corrupt/mutate-sentinel-and-case`](../../examples/recipes/corrupt/mutate-sentinel-and-case/config.yaml) | Two mutation kinds in one config: `sentinel` replaces a stored value with an author-given literal cast into the column's type (a disguised-null defect); `case` applies a case-form transform (`upper`/`lower`/`title`/`swap`) — both land on untracked columns, so both are pure `beyond-c1-c12` |
-| [`corrupt/mutate-out-of-domain`](../../examples/recipes/corrupt/mutate-out-of-domain/config.yaml) | `mutation: out_of_domain` on the `prop__actor_type` sub-type discriminator — generates a candidate outside the declared `enum_domains` set, deterministically tripping the C12 sub-type predicate (invisible to `null_cells`-style checks, since `enum_domains` membership is checked by no other C1–C14 check) |
-| [`corrupt/mutate-history-value`](../../examples/recipes/corrupt/mutate-history-value/config.yaml) | Targeting `history.value` — the changelog side of the C6 round-trip, new territory `mutate_cells` opened: a `case` mutation on a series' anchor row trips C6 the same way a records-side mutation does |
-| [`corrupt/mutate-typo-mnar-placement`](../../examples/recipes/corrupt/mutate-typo-mnar-placement/config.yaml) | `mutation: typo` (adjacent-character exchange, a dirty-join-key defect) composed with `placement: correlated` — the "dirty key, MNAR-placed" pattern; trips C6 on the mutated tracked column |
-| [`corrupt/mutate-numeric-scale`](../../examples/recipes/corrupt/mutate-numeric-scale/config.yaml) | `mutation: scale` — a magnitude/unit-scale defect (the "cents mistaken for dollars" scenario) on a `BIGINT` `prop__` column; trips C6 |
-| [`corrupt/mutate-string-dirt`](../../examples/recipes/corrupt/mutate-string-dirt/config.yaml) | Two more string mutation kinds: `whitespace` pads a value with a leading/trailing space (always changes a present string; here on an untracked column, `beyond-c1-c12`); `truncate` keeps only the first `max_length` characters (here on a tracked column, tripping C6) |
-| [`corrupt/mutate-resample`](../../examples/recipes/corrupt/mutate-resample/config.yaml) | `mutation: resample` — replaces a value with a distinct value drawn from the same column's own donor pool (a "plausible but wrong for this row" defect, structurally distinct from the other kinds' fixed transforms); on `history.value` this trips C6 |
+| Recipe | What it teaches | `validate` fails |
+|---|---|---|
+| [`corrupt/mutate-sentinel-and-case`](../../examples/recipes/corrupt/mutate-sentinel-and-case/config.yaml) | Case dirt in a record; a sentinel (`unknown`) in an engine-written collection | nothing |
+| [`corrupt/mutate-out-of-domain`](../../examples/recipes/corrupt/mutate-out-of-domain/config.yaml) | Closed domains on author and engine columns alike: a patient's tracked `status` and a queue's `serves` | C6, C16 |
+| [`corrupt/mutate-history-value`](../../examples/recipes/corrupt/mutate-history-value/config.yaml) | A `history.value` that no longer matches its record | C6 |
+| [`corrupt/mutate-typo-mnar-placement`](../../examples/recipes/corrupt/mutate-typo-mnar-placement/config.yaml) | A typo correlated with status that no check can see | nothing |
+| [`corrupt/mutate-numeric-scale`](../../examples/recipes/corrupt/mutate-numeric-scale/config.yaml) | A unit error on a tracked number, caught because the history disagrees | C6 |
+| [`corrupt/mutate-string-dirt`](../../examples/recipes/corrupt/mutate-string-dirt/config.yaml) | The same whitespace dirt, invisible on free text and caught twice on a tracked closed-domain column | C6, C16 |
+| [`corrupt/mutate-resample`](../../examples/recipes/corrupt/mutate-resample/config.yaml) | A plausible wrong value: caught on a series' latest row, `contract-only` where it repeats its neighbour, invisible elsewhere | C6 |
 
 **Row & schema defects**
 
-| Recipe | What it teaches |
-|---|---|
-| [`corrupt/drift-and-duplicates`](../../examples/recipes/corrupt/drift-and-duplicates/config.yaml) | `duplicate_rows` with a `where` row filter (an exact-duplicate defect, C9) composed with `schema_drift`'s `rename_to` — renaming a tracked column strands its `history` under the old property name, so the rename trips both C11 (the forward-clause pair) and C13 (every record loses its genesis row for the new name) — two operations threaded over the same shared working set |
-| [`corrupt/schema-drift-retype-and-drop`](../../examples/recipes/corrupt/schema-drift-retype-and-drop/config.yaml) | One `schema_drift` operation combining `retype_to` and `drop`: a `BIGINT`→`DOUBLE` retype of a tracked column whose round-trip text changes (`"12"` → `"12.0"`) genuinely trips C6, composed with a drop of another tracked column, which trips C11 |
-| [`corrupt/duplicate-rows-near-duplicate`](../../examples/recipes/corrupt/duplicate-rows-near-duplicate/config.yaml) | `duplicate_rows` with `jitter`: a near-duplicate row for a pinned record, its numeric `prop__` cell perturbed by a `Distribution` — breaks both the pin-uniqueness check (C9) and the tracked-column round-trip (C6) in one operation |
-| [`corrupt/hard-deleted-parents`](../../examples/recipes/corrupt/hard-deleted-parents/config.yaml) | `delete_rows`' referential/pin/history "wake": hard-deleting a referenced doctor row trips C10 (a surviving membership reference now dangles); hard-deleting a pinned, history-tracked actor row trips both C6 (orphaned series) and C9 (broken pin) in one op, evaluated against the post-removal survivor count — composed with `insert_rows` (a bystander phantom keeping `records__actor` non-empty so the pin check isn't vacuous) |
-| [`corrupt/phantom-ghost-records`](../../examples/recipes/corrupt/phantom-ghost-records/config.yaml) | `insert_rows` — clones donor rows under fresh, plausible ids (adjacent-character transposition) with `columns` resampled from the donor pool so each phantom doesn't mirror its donor; phantom isolation means no series, reference, or pin is touched, but the phantom carries no `history`, so it lacks its genesis row for the kind's tracked property — the defect declares `C13` |
-| [`corrupt/split-brain-duplicates`](../../examples/recipes/corrupt/split-brain-duplicates/config.yaml) | `duplicate_rows`' `mutation` mode — copies a pinned, history-tracked row and `typo`s the copy's name, so two rows now disagree on one identity (the "Jon"/"John" split-brain shape); the conflicting duplicate trips both C6 (the tracked column no longer round-trips) and C9 (the pinned id now resolves to two rows) |
+| Recipe | What it teaches | `validate` fails |
+|---|---|---|
+| [`corrupt/drift-and-duplicates`](../../examples/recipes/corrupt/drift-and-duplicates/config.yaml) | The two defects `validate` cannot see: an exact duplicate (`contract-only`) and an untracked rename (`none`) | nothing |
+| [`corrupt/schema-drift-retype-and-drop`](../../examples/recipes/corrupt/schema-drift-retype-and-drop/config.yaml) | A retype changes how values encode; a dropped tracked column orphans its history | C6, C11 |
+| [`corrupt/duplicate-rows-near-duplicate`](../../examples/recipes/corrupt/duplicate-rows-near-duplicate/config.yaml) | A near-duplicate whose jittered count disagrees with its history | C6 |
+| [`corrupt/hard-deleted-parents`](../../examples/recipes/corrupt/hard-deleted-parents/config.yaml) | What a hard delete trips, and why the pin check stays silent | C6, C10, C17 |
+| [`corrupt/phantom-ghost-records`](../../examples/recipes/corrupt/phantom-ghost-records/config.yaml) | `insert_rows`: a ghost that passes every check and rule; only `defects.json` knows | nothing |
+| [`corrupt/split-brain-duplicates`](../../examples/recipes/corrupt/split-brain-duplicates/config.yaml) | Two rows for one pinned id, one with a typo of the name | C9 |
 
-**Family C — `history`'s temporal dimension**
+**`history`'s temporal dimension**
 
-| Recipe | What it teaches |
-|---|---|
-| [`corrupt/frozen-status-series`](../../examples/recipes/corrupt/frozen-status-series/config.yaml) | `freeze_series` with `cut: after_first` — selects a whole `(kind, record_id, property)` change series (not a cell or row) and suppresses its tail so the value sticks past its true change point (C6) |
-| [`corrupt/event-outage-window`](../../examples/recipes/corrupt/event-outage-window/config.yaml) | `drop_events` with `placement: clustered_temporal` — removes sampled `history` events clustered into a narrow `sim_time` window (a simulated outage); the defect's only impact is the `beyond-c1-c12` sentinel, so `impact_union: []` |
-| [`corrupt/clock-skew-and-collisions`](../../examples/recipes/corrupt/clock-skew-and-collisions/config.yaml) | `shift_sim_time`'s `kind`-discriminated `ShiftSpec` union: `offset` skews an event's timestamp by a sampled `Distribution`, `collide` forces two events onto the same tick — both break C6 |
-| [`corrupt/shift-sim-time-swap`](../../examples/recipes/corrupt/shift-sim-time-swap/config.yaml) | `shift_sim_time`'s third `ShiftSpec`, `swap` — exchanges an event's value with its predecessor tick's, scrambling the value timeline while preserving the tick set; breaks C6 when the swap crosses the series' latest-pre-slice anchor |
+| Recipe | What it teaches | `validate` fails |
+|---|---|---|
+| [`corrupt/frozen-status-series`](../../examples/recipes/corrupt/frozen-status-series/config.yaml) | `freeze_series`: a stuck feed, the record moved on and its history did not | C6 |
+| [`corrupt/event-outage-window`](../../examples/recipes/corrupt/event-outage-window/config.yaml) | `drop_events`: a CDC outage, one loss invisible, one caught by the round-trip, two by the creation-row check | C6, C13 |
+| [`corrupt/clock-skew-and-collisions`](../../examples/recipes/corrupt/clock-skew-and-collisions/config.yaml) | `shift_sim_time` `offset` and `collide`: two clock defects `validate` cannot see (`contract-only`) | nothing |
+| [`corrupt/shift-sim-time-swap`](../../examples/recipes/corrupt/shift-sim-time-swap/config.yaml) | `shift_sim_time` `swap`: reordered events, so the latest value is the wrong one | C6 |
 
-**Family E — membership intervals' SCD-2 timeline**
+**Membership intervals (`distort_intervals`)**
 
-| Recipe | What it teaches |
-|---|---|
-| [`corrupt/interval-overlap-and-gap`](../../examples/recipes/corrupt/interval-overlap-and-gap/config.yaml) | `distort_intervals`' `overlap` and `gap` modes, composed in one config over one membership table: `overlap` extends an adjacent interval past its successor's join (SCD-2 rebuilt wrong); `gap` shrinks a closed interval into a coverage hole (a lost leave/join message) — its population resolved against `overlap`'s *output*, not the source, the shipped cross-operation composition rule made concrete. Both are pure `beyond-c1-c12` — the subconformance class, invisible to `validate` |
-| [`corrupt/inverted-intervals`](../../examples/recipes/corrupt/inverted-intervals/config.yaml) | `distort_intervals`' `left_before_join` mode — swaps a closed interval's `joined_sim_time` and `left_sim_time`, so the member's own recorded interval now ends before it begins. The only C10 timing break besides `dangle_reference`'s |
+| Recipe | What it teaches | `validate` fails |
+|---|---|---|
+| [`corrupt/interval-overlap-and-gap`](../../examples/recipes/corrupt/interval-overlap-and-gap/config.yaml) | `overlap` and `gap`: a double-booking and a coverage gap, neither visible to `validate` | nothing |
+| [`corrupt/inverted-intervals`](../../examples/recipes/corrupt/inverted-intervals/config.yaml) | `left_before_join`: a stay that ends before it begins | C10 |

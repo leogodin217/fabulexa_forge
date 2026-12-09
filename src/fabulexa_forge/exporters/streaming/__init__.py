@@ -16,7 +16,6 @@ Public surface:
     stream_export       — end-to-end: events → format → sink
     generate_stream_init_config — `init --mode streaming`'s proposal engine
     route_attributes    — derive Layer-A route attributes for one event
-    resolve_subtype_index — index a sub-typed kind by discriminator
     ResolvedClock       — the resolved realtime pacing policy for one stream run
     resolve_clock       — resolve config × CLI into one effective pacing policy
     pace_events         — yield events on a drift-free real-time schedule
@@ -24,8 +23,10 @@ Public surface:
     TopicDials          — per-topic operator controls (mixer)
     ControlState        — full mutable operator state (mixer)
     FrontierState       — evolving frontier / edge state (mixer)
-    advance             — pure per-tick advance (mixer)
-    seed_mixer_run      — drain the engine once and build the initial mixer state
+    MixerFeed           — the engine's merged events with one event of lookahead (mixer)
+    fill_buffers        — move feed events up to a time into their buffers (mixer)
+    advance             — per-tick advance: fill to the frontier, then release (mixer)
+    seed_mixer_run      — prime the feed and build the initial mixer state
     schedule_releases   — async driver loop: advance every tick, drain to completion
 """
 
@@ -46,9 +47,11 @@ from fabulexa_forge.exporters.streaming.kafka_sink import (
 from fabulexa_forge.exporters.streaming.mixer import (
     ControlState,
     FrontierState,
+    MixerFeed,
     TopicDials,
     Transport,
     advance,
+    fill_buffers,
     schedule_releases,
     seed_mixer_run,
 )
@@ -59,7 +62,6 @@ from fabulexa_forge.exporters.streaming.pacer import (
 )
 from fabulexa_forge.exporters.streaming.routing import (
     membership_route_attributes,
-    resolve_subtype_index,
     route_attributes,
 )
 from fabulexa_forge.exporters.streaming.types import StreamEvent, StreamOutcome
@@ -67,6 +69,7 @@ from fabulexa_forge.exporters.streaming.types import StreamEvent, StreamOutcome
 __all__ = [
     "ControlState",
     "FrontierState",
+    "MixerFeed",
     "ResolvedClock",
     "StreamEvent",
     "StreamOutcome",
@@ -75,6 +78,7 @@ __all__ = [
     "advance",
     "build_debezium_value_schema",
     "encode_pinned",
+    "fill_buffers",
     "generate_stream_init_config",
     "iter_stream_events",
     "membership_route_attributes",
@@ -82,7 +86,6 @@ __all__ = [
     "render_debezium_message",
     "render_jsonl_object",
     "resolve_bootstrap_servers",
-    "resolve_subtype_index",
     "route_attributes",
     "pace_events",
     "resolve_clock",

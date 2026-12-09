@@ -1,24 +1,39 @@
 """Unit tests for exporters/dimensional/windowing.py.
 
 The delivery classifier per column form, KeyColumnsStable, WindowKeyDuplicate,
-and the delta composer — each against the recipe emit's sidecar (tracked /
-constant / reference / slice_only columns, membership and history tables) or
-a literal relation. The end-to-end properties (drip ≡ one-shot, honesty at a
-cutoff) are tests/incremental/test_horizon_acceptance.py.
+and the delta composer — each against the spanning fixture's sidecar
+(`_spanning.py`; witness rows in its module docstring), a test-local
+`write_emit` emit, or a literal relation. On the spanning fixture: `order`
+carries the tracked `prop__state__fulfilment` and the constant fixed
+references `customer` / `courier`; `customer` the constant `prop__segment` and
+the tracked `prop__state__loyalty`; `engine__decision` the constant any-kind
+`subject`; `engine__queue` the tracked any-kind `head`; courier
+`capacity__holders` is a membership whose members are orders. The order ->
+customer path is ambiguous (also via courier -> queue -> head), so FKs into a
+customer dim from the order grain name `path: [prop__customer]`. The
+end-to-end properties (drip ≡ one-shot, honesty at a cutoff) are
+tests/incremental/test_horizon_acceptance.py.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import pytest
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, prop_column
-from recipes._recipe_fixture import DAY, build_recipe_emit
+from _support.sidecar_builder import (
+    Defect,
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    reference_columns,
+    write_emit,
+)
 
-from exporters._emit_fixtures import _table_spec
-from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
+from exporters.dimensional._spanning import spanning_dimensional_config
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.config.models import (
     ColumnDecl,
@@ -41,15 +56,24 @@ from fabulexa_forge.exporters.dimensional.windowing import (
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
 from fabulexa_forge.incremental.windows import Window
-from fabulexa_forge.reader.emit import Emit, open_emit
-from fabulexa_forge.reader.sidecar import Sidecar
+from fabulexa_forge.reader.emit import open_emit
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+    import duckdb
+    from _support.sidecar_builder import TemporalClass
+
+    from fabulexa_forge.reader.emit import Emit
+    from fabulexa_forge.reader.sidecar import Sidecar
+
+pytestmark = pytest.mark.conformant_emits
 
 
 @pytest.fixture(scope="module")
-def emit(tmp_path_factory: pytest.TempPathFactory) -> Emit:
-    emit_dir = tmp_path_factory.mktemp("recipe_emit")
-    build_recipe_emit(emit_dir)
-    with open_emit(emit_dir) as opened:
+def emit(spanning_dir: Path) -> Iterator[Emit]:
+    with open_emit(spanning_dir) as opened:
         yield opened
 
 
@@ -66,18 +90,27 @@ def _derived(name: str, **spec: object) -> ColumnDecl:
     return ColumnDecl(name=name, derived=DerivedSpec(**spec))
 
 
-_DIM_DOCTOR = TableDecl(
-    name="dim_doctor",
-    role="dim",
-    scd="type1",
-    source=SourceDecl(grain="records", kind="doctor"),
-    key=["doctor_id"],
-    columns=[_from("doctor_id", "record_id"), _from("name", "prop__name")],
-)
+def _spanning_dims() -> list[TableDecl]:
+    """The spanning config's dims: `dim_customer`, `dim_gold_customer`
+    (`prop__state__loyalty: gold`), `dim_staff_courier` (`origin: listed`),
+    `dim_agency_courier` and `dim_order`."""
+    dimensional = spanning_dimensional_config().dimensional
+    assert dimensional is not None
+    return [table for table in dimensional.tables if table.role == "dim"]
+
+
+_SPANNING_DIMS = _spanning_dims()
+
+
+def _dim_named(name: str) -> TableDecl:
+    return next(table for table in _SPANNING_DIMS if table.name == name)
 
 
 def _config(*tables: TableDecl) -> DimensionalConfig:
-    return DimensionalConfig(tables=[_DIM_DOCTOR, *tables])
+    """The spanning dims (but those `tables` names) and `tables`."""
+    names = {table.name for table in tables}
+    spanning = [table for table in _SPANNING_DIMS if table.name not in names]
+    return DimensionalConfig(tables=[*spanning, *tables])
 
 
 _ANCHOR = EffectiveAnchor(
@@ -87,14 +120,32 @@ _ANCHOR = EffectiveAnchor(
 
 
 def _records_fact(
-    *columns: ColumnDecl, key: list[str] | None = None, **source: object
+    *columns: ColumnDecl,
+    kind: str = "order",
+    key: list[str] | None = None,
+    **source: object,
 ) -> TableDecl:
+    """A records fact over `kind` keyed on `id` (`from: record_id`) unless
+    `key` is given."""
     return TableDecl(
         name="fact",
         role="fact",
-        source=SourceDecl(grain="records", kind="patient", **source),
-        key=key or ["patient_id"],
-        columns=[_from("patient_id", "record_id"), *columns],
+        source=SourceDecl(grain="records", kind=kind, **source),
+        key=key or ["id"],
+        columns=[_from("id", "record_id"), *columns],
+    )
+
+
+def _dim_customer(**source: object) -> TableDecl:
+    """A type-1 customer dim keyed on `id`; `source` adds to the records grain
+    (or replaces it, under `grain`)."""
+    return TableDecl(
+        name="dim_test_customer",
+        role="dim",
+        scd="type1",
+        source=SourceDecl(**{"grain": "records", "kind": "customer", **source}),
+        key=["id"],
+        columns=[_from("id", "record_id")],
     )
 
 
@@ -108,25 +159,24 @@ def _classify(table: TableDecl, sidecar: Sidecar) -> str:
 
 
 def test_type1_dim_is_snapshot(sidecar: Sidecar) -> None:
-    assert window_delivery_class(_DIM_DOCTOR, _config(), sidecar) == "snapshot"
+    assert (
+        window_delivery_class(_dim_named("dim_customer"), _config(), sidecar)
+        == "snapshot"
+    )
 
 
 def test_mutable_filter_is_snapshot(sidecar: Sidecar) -> None:
     """A records filter on a tracked property can shrink the row set."""
-    table = _records_fact(filter={"prop__status": "active"})
+    table = _records_fact(filter={"prop__state__fulfilment": "delivered"})
     assert _classify(table, sidecar) == "snapshot"
 
 
 def test_constant_filter_is_not_snapshot(sidecar: Sidecar) -> None:
-    """The exempt slice_only discriminator is carried verbatim: prefix-monotone."""
-    table = TableDecl(
-        name="fact",
-        role="fact",
-        source=SourceDecl(
-            grain="records", kind="staff", filter={"prop__staff_type": "nurse"}
-        ),
-        key=["staff_id"],
-        columns=[_from("staff_id", "record_id"), _from("name", "prop__name")],
+    """A filter on a constant property is fixed at creation: prefix-monotone."""
+    table = _records_fact(
+        _from("segment", "prop__segment"),
+        kind="customer",
+        filter={"prop__segment": "retail"},
     )
     assert _classify(table, sidecar) == "append"
 
@@ -136,43 +186,55 @@ def test_constant_filter_is_not_snapshot(sidecar: Sidecar) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _channel_case(kind: str, column: ColumnDecl, expected: str) -> object:
+    """One records-grain channel case over `kind`, id'd by column and class."""
+    return pytest.param(kind, column, expected, id=f"{column.name}-{expected}")
+
+
 @pytest.mark.parametrize(
-    ("column", "expected"),
+    ("kind", "column", "expected"),
     [
-        (_from("name", "prop__name"), "append"),
-        (_from("created", "created_sim_time"), "append"),
-        (_from("doctor_ref", "prop__doctor_id"), "append"),
-        (_from("doctor_idx", "ref_index__doctor_id"), "append"),
-        (_from("status", "prop__status"), "upsert"),
-        (_from("active", "active"), "upsert"),
-        (_from("deactivated_at", "deactivated_at"), "upsert"),
-        (_from("mutated_at", "last_mutation_sim_time"), "upsert"),
-        (
+        _channel_case("customer", _from("segment", "prop__segment"), "append"),
+        _channel_case("order", _from("created", "created_sim_time"), "append"),
+        _channel_case("order", _from("customer_ref", "prop__customer"), "append"),
+        _channel_case("order", _from("customer_idx", "ref_index__customer"), "append"),
+        _channel_case("order", _from("state", "prop__state__fulfilment"), "upsert"),
+        _channel_case("order", _from("active", "active"), "upsert"),
+        _channel_case("order", _from("deactivated_at", "deactivated_at"), "upsert"),
+        _channel_case("order", _from("mutated_at", "last_mutation_sim_time"), "upsert"),
+        _channel_case(
+            "order",
             _derived("created_at", timestamp=TimestampSpec(source="created_sim_time")),
             "append",
         ),
-        (
+        _channel_case(
+            "order",
             _derived(
-                "mutated_at", timestamp=TimestampSpec(source="last_mutation_sim_time")
+                "mutated_ts", timestamp=TimestampSpec(source="last_mutation_sim_time")
             ),
             "upsert",
         ),
-        (ColumnDecl(name="placeholder", null=True), "append"),
+        _channel_case("order", ColumnDecl(name="placeholder", null=True), "append"),
+        _channel_case(
+            "engine__decision", _from("subject_kind", "ref_kind__subject"), "append"
+        ),
+        _channel_case(
+            "engine__decision", _from("subject_idx", "ref_index__subject"), "append"
+        ),
+        _channel_case("engine__queue", _from("head_kind", "ref_kind__head"), "upsert"),
+        _channel_case("engine__queue", _from("head_idx", "ref_index__head"), "upsert"),
     ],
-    ids=lambda v: v if isinstance(v, str) else v.name,
 )
 def test_records_grain_channels(
-    sidecar: Sidecar, column: ColumnDecl, expected: str
+    sidecar: Sidecar, kind: str, column: ColumnDecl, expected: str
 ) -> None:
-    assert _classify(_records_fact(column), sidecar) == expected
+    assert _classify(_records_fact(column, kind=kind), sidecar) == expected
 
 
 def test_ordinal_by_grain_time_key_is_invariant(sidecar: Sidecar) -> None:
     table = _records_fact(
         _from("created", "created_sim_time"),
-        _derived(
-            "seq", ordinal=OrdinalSpec(partition_by="patient_id", order_by="created")
-        ),
+        _derived("seq", ordinal=OrdinalSpec(partition_by="id", order_by="created")),
     )
     assert _classify(table, sidecar) == "append"
 
@@ -180,9 +242,7 @@ def test_ordinal_by_grain_time_key_is_invariant(sidecar: Sidecar) -> None:
 def test_ordinal_by_mutable_column_varies(sidecar: Sidecar) -> None:
     table = _records_fact(
         _from("mutated", "last_mutation_sim_time"),
-        _derived(
-            "seq", ordinal=OrdinalSpec(partition_by="patient_id", order_by="mutated")
-        ),
+        _derived("seq", ordinal=OrdinalSpec(partition_by="id", order_by="mutated")),
     )
     assert _classify(table, sidecar) == "upsert"
 
@@ -190,8 +250,8 @@ def test_ordinal_by_mutable_column_varies(sidecar: Sidecar) -> None:
 def test_ordinal_partitioned_by_mutable_column_varies(sidecar: Sidecar) -> None:
     table = _records_fact(
         _from("created", "created_sim_time"),
-        _from("status", "prop__status"),
-        _derived("seq", ordinal=OrdinalSpec(partition_by="status", order_by="created")),
+        _from("state", "prop__state__fulfilment"),
+        _derived("seq", ordinal=OrdinalSpec(partition_by="state", order_by="created")),
     )
     assert _classify(table, sidecar) == "upsert"
 
@@ -225,15 +285,17 @@ def test_date_ref_parse_over_tracked_property_on_dim_is_upsert(
     """A `date_ref` parse shape over a tracked property on an unversioned dim
     varies -- the same reading a tracked `from` carries."""
     table = TableDecl(
-        name="dim_patient_status",
+        name="dim_order_state",
         role="dim",
-        source=SourceDecl(grain="records", kind="patient"),
-        key=["patient_id"],
+        source=SourceDecl(grain="records", kind="order"),
+        key=["order_id"],
         columns=[
-            _from("patient_id", "record_id"),
+            _from("order_id", "record_id"),
             ColumnDecl(
-                name="status_date_key",
-                date_ref=DateRefSpec(**{"from": "prop__status"}, format="%Y-%m-%d"),
+                name="state_date_key",
+                date_ref=DateRefSpec(
+                    **{"from": "prop__state__fulfilment"}, format="%Y-%m-%d"
+                ),
             ),
         ],
     )
@@ -245,16 +307,19 @@ def test_elapsed_varies(sidecar: Sidecar) -> None:
         name="fact",
         role="fact",
         source=SourceDecl(
-            grain="history_point", kind="patient", property="status", value="discharged"
+            grain="history_point",
+            kind="order",
+            property="state__fulfilment",
+            value="delivered",
         ),
-        key=["patient_id"],
+        key=["order_id"],
         columns=[
-            _from("patient_id", "record_id"),
+            _from("order_id", "record_id"),
             _derived(
-                "los_hours",
+                "lead_hours",
                 elapsed=ElapsedSpec(
                     correlate_on="record_id",
-                    other_where={"value": "pending"},
+                    other_where={"value": "placed"},
                     start_source="sim_time",
                     end_source="sim_time",
                     unit="hours",
@@ -269,12 +334,14 @@ def test_history_point_is_append(sidecar: Sidecar) -> None:
     table = TableDecl(
         name="fact",
         role="fact",
-        source=SourceDecl(grain="history_point", kind="patient", property="status"),
-        key=["patient_id", "at"],
+        source=SourceDecl(
+            grain="history_point", kind="order", property="state__fulfilment"
+        ),
+        key=["order_id", "at"],
         columns=[
-            _from("patient_id", "record_id"),
+            _from("order_id", "record_id"),
             _from("at", "sim_time"),
-            _from("status", "value"),
+            _from("state", "value"),
         ],
     )
     assert _classify(table, sidecar) == "append"
@@ -284,10 +351,12 @@ def test_history_interval_end_varies(sidecar: Sidecar) -> None:
     table = TableDecl(
         name="fact",
         role="fact",
-        source=SourceDecl(grain="history_interval", kind="patient", property="status"),
-        key=["patient_id", "start"],
+        source=SourceDecl(
+            grain="history_interval", kind="order", property="state__fulfilment"
+        ),
+        key=["order_id", "start"],
         columns=[
-            _from("patient_id", "record_id"),
+            _from("order_id", "record_id"),
             _from("start", "sim_time"),
             _from("end", "lead_sim_time"),
         ],
@@ -296,13 +365,17 @@ def test_history_interval_end_varies(sidecar: Sidecar) -> None:
 
 
 def _membership_fact(*columns: ColumnDecl, key: list[str] | None = None) -> TableDecl:
+    """A fact over courier `capacity__holders`, keyed on owner and join time
+    unless `key` is given."""
     return TableDecl(
         name="fact",
         role="fact",
-        source=SourceDecl(grain="membership", kind="patient", property="visits"),
-        key=key or ["patient_id", "joined"],
+        source=SourceDecl(
+            grain="membership", kind="courier", property="capacity__holders"
+        ),
+        key=key or ["courier_id", "joined"],
         columns=[
-            _from("patient_id", "record_id"),
+            _from("courier_id", "record_id"),
             _from("joined", "joined_sim_time"),
             *columns,
         ],
@@ -313,12 +386,17 @@ def test_membership_grain_open_end_varies(sidecar: Sidecar) -> None:
     assert (
         _classify(_membership_fact(_from("left", "left_sim_time")), sidecar) == "upsert"
     )
-    assert _classify(_membership_fact(_from("slot", "elem__slot")), sidecar) == "append"
+    assert (
+        _classify(_membership_fact(_from("claim", "elem__claim")), sidecar) == "append"
+    )
 
 
 def test_membership_fk_on_membership_grain_is_invariant(sidecar: Sidecar) -> None:
     table = _membership_fact(
-        ColumnDecl(name="doctor_key", fk=FkClause(to="dim_doctor", via="membership"))
+        ColumnDecl(
+            name="order_id",
+            fk=FkClause(to="dim_order", via="membership", member_field="holder"),
+        )
     )
     assert _classify(table, sidecar) == "append"
 
@@ -326,32 +404,41 @@ def test_membership_fk_on_membership_grain_is_invariant(sidecar: Sidecar) -> Non
 def test_membership_fk_on_records_grain_varies(sidecar: Sidecar) -> None:
     table = _records_fact(
         ColumnDecl(
-            name="doctor_key",
-            fk=FkClause(to="dim_doctor", via="membership", property="visits"),
-        )
+            name="order_id",
+            fk=FkClause(
+                to="dim_order",
+                via="membership",
+                property="capacity__holders",
+                member_field="holder",
+            ),
+        ),
+        kind="courier",
     )
     assert _classify(table, sidecar) == "upsert"
 
 
 def test_reference_fk_over_constant_hop_is_invariant(sidecar: Sidecar) -> None:
     table = _records_fact(
-        ColumnDecl(name="doctor_key", fk=FkClause(to="dim_doctor", via="reference"))
+        ColumnDecl(
+            name="customer_id",
+            fk=FkClause(to="dim_customer", via="reference", path=["prop__customer"]),
+        )
     )
     assert _classify(table, sidecar) == "append"
 
 
 def test_scd2_dim_tracked_read_is_invariant_valid_to_is_not(sidecar: Sidecar) -> None:
     base = [
-        _from("patient_id", "record_id"),
-        _from("status", "prop__status"),
+        _from("customer_id", "record_id"),
+        _from("loyalty", "prop__state__loyalty"),
         _derived("valid_from", scd_window="valid_from"),
     ]
     without_valid_to = TableDecl(
-        name="dim_patient",
+        name="dim_customer_loyalty",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="patient"),
-        key=["patient_id", "valid_from"],
+        source=SourceDecl(grain="records", kind="customer"),
+        key=["customer_id", "valid_from"],
         columns=base,
     )
     with_valid_to = without_valid_to.model_copy(
@@ -361,45 +448,36 @@ def test_scd2_dim_tracked_read_is_invariant_valid_to_is_not(sidecar: Sidecar) ->
     assert _classify(with_valid_to, sidecar) == "upsert"
 
 
-def test_date_ref_bound_valid_from_key_is_append(sidecar: Sidecar) -> None:
-    """A bound-shape `date_ref` `valid_from` key classifies like its
-    `derived: scd_window` sibling: invariant."""
-    table = TableDecl(
-        name="dim_patient_status",
+def _scd2_customer_dim(key: list[str], *bound_keys: str) -> TableDecl:
+    """A type-2 customer dim with its `valid_from` window and one bound-shape
+    `date_ref` `<bound>_key` column per name in `bound_keys`."""
+    return TableDecl(
+        name="dim_customer_loyalty",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="patient"),
-        key=["patient_id", "valid_from"],
+        source=SourceDecl(grain="records", kind="customer"),
+        key=key,
         columns=[
-            _from("patient_id", "record_id"),
+            _from("customer_id", "record_id"),
             _derived("valid_from", scd_window="valid_from"),
-            ColumnDecl(
-                name="valid_from_key", date_ref=DateRefSpec(scd_window="valid_from")
+            *(
+                ColumnDecl(name=f"{bound}_key", date_ref=DateRefSpec(scd_window=bound))
+                for bound in bound_keys
             ),
         ],
     )
+
+
+def test_date_ref_bound_valid_from_key_is_append(sidecar: Sidecar) -> None:
+    """A bound-shape `date_ref` `valid_from` key classifies like its
+    `derived: scd_window` sibling: invariant."""
+    table = _scd2_customer_dim(["customer_id", "valid_from"], "valid_from")
     assert _classify(table, sidecar) == "append"
 
 
 def test_date_ref_bound_valid_to_key_is_upsert(sidecar: Sidecar) -> None:
     """Adding a bound-shape `date_ref` `valid_to` key varies -- upsert."""
-    table = TableDecl(
-        name="dim_patient_status",
-        role="dim",
-        scd="type2",
-        source=SourceDecl(grain="records", kind="patient"),
-        key=["patient_id", "valid_from"],
-        columns=[
-            _from("patient_id", "record_id"),
-            _derived("valid_from", scd_window="valid_from"),
-            ColumnDecl(
-                name="valid_from_key", date_ref=DateRefSpec(scd_window="valid_from")
-            ),
-            ColumnDecl(
-                name="valid_to_key", date_ref=DateRefSpec(scd_window="valid_to")
-            ),
-        ],
-    )
+    table = _scd2_customer_dim(["customer_id", "valid_from"], "valid_from", "valid_to")
     assert _classify(table, sidecar) == "upsert"
 
 
@@ -409,7 +487,7 @@ def test_date_ref_bound_valid_to_key_is_upsert(sidecar: Sidecar) -> None:
 
 
 def test_key_on_interval_end_refused(sidecar: Sidecar) -> None:
-    table = _membership_fact(_from("left", "left_sim_time"), key=["patient_id", "left"])
+    table = _membership_fact(_from("left", "left_sim_time"), key=["courier_id", "left"])
     with pytest.raises(
         ExportError, match=r"key column 'left'.*interval end left_sim_time"
     ):
@@ -417,9 +495,11 @@ def test_key_on_interval_end_refused(sidecar: Sidecar) -> None:
 
 
 def test_key_on_tracked_property_refused(sidecar: Sidecar) -> None:
-    table = _records_fact(_from("status", "prop__status"), key=["patient_id", "status"])
+    table = _records_fact(
+        _from("state", "prop__state__fulfilment"), key=["id", "state"]
+    )
     with pytest.raises(
-        ExportError, match=r"key column 'status'.*tracked property 'status'"
+        ExportError, match=r"key column 'state'.*tracked property 'state__fulfilment'"
     ):
         check_key_columns_stable(table, _config(table), sidecar)
 
@@ -432,7 +512,7 @@ def test_key_on_date_ref_deactivated_at_refused(sidecar: Sidecar) -> None:
         ColumnDecl(
             name="deactivated_key", date_ref=DateRefSpec(source="deactivated_at")
         ),
-        key=["patient_id", "deactivated_key"],
+        key=["id", "deactivated_key"],
     )
     with pytest.raises(
         ExportError, match=r"key column 'deactivated_key'.*deactivated_at"
@@ -445,7 +525,7 @@ def test_key_on_date_ref_created_sim_time_accepted(sidecar: Sidecar) -> None:
     invariant like any other carry of `created_sim_time`."""
     table = _records_fact(
         ColumnDecl(name="created_key", date_ref=DateRefSpec(source="created_sim_time")),
-        key=["patient_id", "created_key"],
+        key=["id", "created_key"],
     )
     check_key_columns_stable(table, _config(table), sidecar)  # must not raise
 
@@ -453,40 +533,14 @@ def test_key_on_date_ref_created_sim_time_accepted(sidecar: Sidecar) -> None:
 def test_key_on_date_ref_bound_valid_from_accepted(sidecar: Sidecar) -> None:
     """A bound-shape `date_ref` `valid_from` key beside the `scd_window`
     column is accepted -- both invariant."""
-    table = TableDecl(
-        name="dim_patient_status",
-        role="dim",
-        scd="type2",
-        source=SourceDecl(grain="records", kind="patient"),
-        key=["patient_id", "valid_from_key"],
-        columns=[
-            _from("patient_id", "record_id"),
-            _derived("valid_from", scd_window="valid_from"),
-            ColumnDecl(
-                name="valid_from_key", date_ref=DateRefSpec(scd_window="valid_from")
-            ),
-        ],
-    )
+    table = _scd2_customer_dim(["customer_id", "valid_from_key"], "valid_from")
     check_key_columns_stable(table, _config(table), sidecar)  # must not raise
 
 
 def test_key_on_date_ref_bound_valid_to_refused(sidecar: Sidecar) -> None:
     """A bound-shape `date_ref` `valid_to` key is refused -- it closes on
     the next version, so it cannot identify a row for the whole run."""
-    table = TableDecl(
-        name="dim_patient_status",
-        role="dim",
-        scd="type2",
-        source=SourceDecl(grain="records", kind="patient"),
-        key=["patient_id", "valid_to_key"],
-        columns=[
-            _from("patient_id", "record_id"),
-            _derived("valid_from", scd_window="valid_from"),
-            ColumnDecl(
-                name="valid_to_key", date_ref=DateRefSpec(scd_window="valid_to")
-            ),
-        ],
-    )
+    table = _scd2_customer_dim(["customer_id", "valid_to_key"], "valid_to")
     with pytest.raises(
         ExportError,
         match="is the SCD-2 valid_to bound, closed by the next version",
@@ -503,14 +557,137 @@ def test_snapshot_table_unstable_key_refused(sidecar: Sidecar) -> None:
     """KeyColumnsStable is always-on: a snapshot table keyed on a mutable
     column refuses too — the delivery class no longer gates the rule."""
     table = _records_fact(
-        _from("status", "prop__status"),
-        key=["status"],
-        filter={"prop__status": "active"},
+        _from("state", "prop__state__fulfilment"),
+        key=["state"],
+        filter={"prop__state__fulfilment": "delivered"},
     )
     with pytest.raises(
-        ExportError, match=r"key column 'status'.*tracked property 'status'"
+        ExportError, match=r"key column 'state'.*tracked property 'state__fulfilment'"
     ):
         check_key_columns_stable(table, _config(table), sidecar)
+
+
+# ---------------------------------------------------------------------------
+# Identity siblings and identity columns in a key (claims 43, 45)
+# ---------------------------------------------------------------------------
+
+
+def test_key_on_constant_any_kind_siblings_accepted(sidecar: Sidecar) -> None:
+    """`ref_kind__subject` / `ref_index__subject` follow the constant
+    `subject`: admitted in a key beside it (claim 43)."""
+    table = _records_fact(
+        _from("subject", "prop__subject"),
+        _from("subject_kind", "ref_kind__subject"),
+        _from("subject_idx", "ref_index__subject"),
+        kind="engine__decision",
+        key=["id", "subject_kind", "subject_idx"],
+    )
+    check_key_columns_stable(table, _config(table), sidecar)  # must not raise
+
+
+def test_key_on_tracked_any_kind_sibling_refused(sidecar: Sidecar) -> None:
+    """`ref_index__head` follows the tracked `head`: refused in a key beside
+    it, naming the sibling (claim 43)."""
+    table = _records_fact(
+        _from("head", "prop__head"),
+        _from("head_idx", "ref_index__head"),
+        kind="engine__queue",
+        key=["id", "head_idx"],
+    )
+    with pytest.raises(
+        ExportError,
+        match=r"key column 'head_idx'.*reads identity sibling of 'head',"
+        r" which is not constant",
+    ):
+        check_key_columns_stable(table, _config(table), sidecar)
+
+
+def test_key_on_records_identity_columns_accepted(sidecar: Sidecar) -> None:
+    """`origin`, `origin_number` and `record_index` are set once at creation:
+    admitted in a records key (claim 45)."""
+    table = _records_fact(
+        _from("origin", "origin"),
+        _from("origin_number", "origin_number"),
+        _from("record_index", "record_index"),
+        key=["origin", "origin_number", "record_index"],
+    )
+    check_key_columns_stable(table, _config(table), sidecar)  # must not raise
+
+
+def test_key_on_membership_join_index_accepted(sidecar: Sidecar) -> None:
+    """`join_index` is verbatim under truncation: admitted in a membership key
+    (claim 45)."""
+    table = _membership_fact(
+        _from("join_index", "join_index"), key=["courier_id", "joined", "join_index"]
+    )
+    check_key_columns_stable(table, _config(table), sidecar)  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# An fk's destination population (claim 46)
+# ---------------------------------------------------------------------------
+
+
+def _order_fact_into(destination: TableDecl, *, keyed: bool) -> TableDecl:
+    """An order fact with a reference fk `dest_key` into `destination` (a
+    customer dim through `prop__customer`, else a courier dim), in its key
+    iff `keyed`."""
+    path = ["prop__customer"] if destination.source.kind == "customer" else None
+    return _records_fact(
+        ColumnDecl(
+            name="dest_key",
+            fk=FkClause(to=destination.name, via="reference", path=path),
+        ),
+        key=["id", "dest_key"] if keyed else None,
+    )
+
+
+_INVARIANT_DESTINATIONS = [
+    pytest.param(_dim_named("dim_staff_courier"), id="origin_filter"),
+    pytest.param(
+        _dim_customer(filter={"prop__segment": "retail"}), id="constant_filter"
+    ),
+]
+
+_VARYING_DESTINATIONS = [
+    pytest.param(_dim_named("dim_gold_customer"), id="tracked_filter"),
+    pytest.param(_dim_customer(filter={"active": "true"}), id="active_filter"),
+    pytest.param(
+        _dim_customer(grain="history_interval", property="state__loyalty"),
+        id="history_interval",
+    ),
+]
+
+
+@pytest.mark.parametrize("destination", _INVARIANT_DESTINATIONS)
+def test_fk_into_invariant_population_is_append(
+    sidecar: Sidecar, destination: TableDecl
+) -> None:
+    """A destination filtered only on columns fixed at creation admits a
+    target at its creation: the fk is invariant, a key and 'append'."""
+    keyed = _order_fact_into(destination, keyed=True)
+    config = _config(destination, keyed)
+    check_key_columns_stable(keyed, config, sidecar)  # must not raise
+    assert window_delivery_class(keyed, config, sidecar) == "append"
+
+
+@pytest.mark.parametrize("destination", _VARYING_DESTINATIONS)
+def test_fk_into_varying_population_refused_as_key_and_upsert(
+    sidecar: Sidecar, destination: TableDecl
+) -> None:
+    """A destination whose population may admit the target later (a filter
+    on a changing column, a history grain): refused in a key by
+    KeyColumnsStable, the table delivered 'upsert'."""
+    keyed = _order_fact_into(destination, keyed=True)
+    unkeyed = _order_fact_into(destination, keyed=False)
+    with pytest.raises(
+        ExportError,
+        match=r"key column 'dest_key'.*the target may enter the destination's"
+        r" population later",
+    ):
+        check_key_columns_stable(keyed, _config(destination, keyed), sidecar)
+    config = _config(destination, unkeyed)
+    assert window_delivery_class(unkeyed, config, sidecar) == "upsert"
 
 
 # ---------------------------------------------------------------------------
@@ -518,61 +695,99 @@ def test_snapshot_table_unstable_key_refused(sidecar: Sidecar) -> None:
 #
 # A projection-minted presentation column is temporal_class: constant WITH
 # history_tracked: true (its history holds only its genesis row); the gates
-# key constancy on temporal_class, not the SCD class. Bespoke sidecars — the
-# recipe emit carries no constant+tracked column.
+# key constancy on temporal_class, not the SCD class. Test-local emits — the
+# spanning fixture carries no constant+tracked column.
 # ---------------------------------------------------------------------------
 
 
-def _structural_records_columns() -> list[dict[str, object]]:
-    return [
-        identity_column("fork_path", "VARCHAR"),
-        identity_column("record_id", "VARCHAR"),
-        {"name": "created_sim_time", "type": "BIGINT"},
-        {"name": "active", "type": "BOOLEAN"},
-        {"name": "deactivated_at", "type": "BIGINT"},
-        {"name": "last_mutation_sim_time", "type": "BIGINT"},
-        identity_column("record_index", "BIGINT"),
-    ]
+def _strip_tail_number_temporal_pair(sidecar: dict[str, object]) -> dict[str, object]:
+    """Drop both temporal attributes from aircraft's `prop__tail_number`, and
+    its seed from the `history` row count (`_drop_tail_number_history`)."""
+    tables = sidecar["tables"]
+    assert isinstance(tables, list)
+    for table in tables:
+        if table["name"] == "records__aircraft":
+            for column in table["columns"]:
+                if column["name"] == "prop__tail_number":
+                    del column["history_tracked"], column["temporal_class"]
+        if table["name"] == "history":
+            table["rows"] -= 1
+    return sidecar
 
 
-def _aircraft_sidecar(*, hop_class: str = "constant") -> Sidecar:
-    """aircraft (constant+tracked tail_number, tracked status) <- flight
-    (reference hop prop__aircraft_id, constant+tracked or plain tracked)."""
-    aircraft_cols = [
-        *_structural_records_columns(),
-        prop_column(
-            "prop__tail_number",
-            "VARCHAR",
-            history_tracked=True,
-            temporal_class="constant",
-        ),
-        prop_column(
-            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-        ),
-    ]
-    flight_cols = [
-        *_structural_records_columns(),
-        prop_column(
-            "prop__aircraft_id",
-            "VARCHAR",
-            history_tracked=True,
-            temporal_class=hop_class,  # type: ignore[arg-type]
-            references="aircraft",
-        ),
-        identity_column("ref_index__aircraft_id", "BIGINT"),
-    ]
-    return Sidecar.from_raw(
-        {
-            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
-            "tables": [
-                _table_spec(
-                    "records__aircraft", "records", aircraft_cols, 2, "aircraft"
-                ),
-                _table_spec("records__flight", "records", flight_cols, 3, "flight"),
-            ],
-        }
+def _drop_tail_number_history(conn: duckdb.DuckDBPyConnection) -> None:
+    """Drop `prop__tail_number`'s seed: a property declaring no
+    `history_tracked` carries no `history` series."""
+    conn.execute(
+        "DELETE FROM history WHERE kind = 'aircraft' AND property = 'tail_number'"
     )
+
+
+_BARE_TAIL_NUMBER = Defect(
+    name="prop__tail_number declares neither temporal attribute",
+    sidecar=_strip_tail_number_temporal_pair,
+    database=_drop_tail_number_history,
+)
+
+
+def _aircraft_sidecar(
+    dest: Path, *, hop_class: TemporalClass = "constant", defect: Defect | None = None
+) -> Sidecar:
+    """aircraft (constant+tracked tail_number, tracked status) <- flight
+    (reference hop prop__aircraft_id, constant+tracked or plain tracked); one
+    record of each kind at 0, each tracked property seeded at its creation."""
+    listed = (OriginDecl("listed", "listed"),)
+    aircraft = TypeDecl(
+        name="aircraft",
+        role="dimension",
+        origins=listed,
+        properties=(
+            prop_column(
+                "prop__tail_number",
+                "VARCHAR",
+                history_tracked=True,
+                temporal_class="constant",
+            ),
+            prop_column(
+                "prop__status",
+                "VARCHAR",
+                history_tracked=True,
+                temporal_class="tracked",
+            ),
+        ),
+    )
+    flight = TypeDecl(
+        name="flight",
+        role="fact",
+        origins=listed,
+        properties=reference_columns(
+            "aircraft_id", "aircraft", history_tracked=True, temporal_class=hop_class
+        ),
+    )
+    rows = {
+        "records__aircraft": [
+            {
+                **structural_row("aircraft-1", 0, 0, 0, "listed", None),
+                "prop__tail_number": "N101",
+                "prop__status": "in_service",
+            }
+        ],
+        "records__flight": [
+            {
+                **structural_row("flight-1", 0, 0, 0, "listed", None),
+                "prop__aircraft_id": "aircraft-1",
+                "ref_index__aircraft_id": 0,
+            }
+        ],
+        "history": [
+            history_row("aircraft", "aircraft-1", "tail_number", 0, "N101"),
+            history_row("aircraft", "aircraft-1", "status", 0, "in_service"),
+            history_row("flight", "flight-1", "aircraft_id", 0, "aircraft-1"),
+        ],
+    }
+    write_emit(dest, types=(aircraft, flight), rows=rows, defect=defect)
+    with open_emit(dest) as opened:
+        return opened.sidecar
 
 
 _DIM_AIRCRAFT = TableDecl(
@@ -603,18 +818,18 @@ def _flight_fact() -> TableDecl:
     )
 
 
-def test_key_on_constant_tracked_property_accepted() -> None:
+def test_key_on_constant_tracked_property_accepted(tmp_path: Path) -> None:
     """A temporal_class: constant key passes whatever its history_tracked flag."""
-    sidecar = _aircraft_sidecar()
+    sidecar = _aircraft_sidecar(tmp_path)
     check_key_columns_stable(
         _DIM_AIRCRAFT, DimensionalConfig(tables=[_DIM_AIRCRAFT]), sidecar
     )  # must not raise
 
 
-def test_constant_tracked_property_channel_is_invariant() -> None:
+def test_constant_tracked_property_channel_is_invariant(tmp_path: Path) -> None:
     """The delivery classifier shares the reading: a constant+tracked carry
     never demotes a table from 'append'."""
-    sidecar = _aircraft_sidecar()
+    sidecar = _aircraft_sidecar(tmp_path)
     table = TableDecl(
         name="fact_aircraft",
         role="fact",
@@ -631,19 +846,19 @@ def test_constant_tracked_property_channel_is_invariant() -> None:
     )
 
 
-def test_constant_tracked_fk_hop_is_invariant() -> None:
+def test_constant_tracked_fk_hop_is_invariant(tmp_path: Path) -> None:
     """A reference fk over a constant+tracked hop is horizon-invariant, as a
     key and for the classifier."""
-    sidecar = _aircraft_sidecar()
+    sidecar = _aircraft_sidecar(tmp_path)
     fact = _flight_fact()
     config = DimensionalConfig(tables=[_DIM_AIRCRAFT, fact])
     check_key_columns_stable(fact, config, sidecar)  # must not raise
     assert window_delivery_class(fact, config, sidecar) == "append"
 
 
-def test_tracked_non_constant_fk_hop_still_refused() -> None:
+def test_tracked_non_constant_fk_hop_still_refused(tmp_path: Path) -> None:
     """A tracked, non-constant hop still varies — refused as key, 'upsert'."""
-    sidecar = _aircraft_sidecar(hop_class="tracked")
+    sidecar = _aircraft_sidecar(tmp_path, hop_class="tracked")
     fact = _flight_fact()
     config = DimensionalConfig(tables=[_DIM_AIRCRAFT, fact])
     with pytest.raises(
@@ -653,9 +868,9 @@ def test_tracked_non_constant_fk_hop_still_refused() -> None:
     assert window_delivery_class(fact, config, sidecar) == "upsert"
 
 
-def test_key_on_tracked_non_constant_property_still_refused() -> None:
+def test_key_on_tracked_non_constant_property_still_refused(tmp_path: Path) -> None:
     """A tracked, non-constant property stays refused as a key."""
-    sidecar = _aircraft_sidecar()
+    sidecar = _aircraft_sidecar(tmp_path)
     table = _DIM_AIRCRAFT.model_copy(update={"key": ["status"]})
     with pytest.raises(
         ExportError, match=r"key column 'status'.*tracked property 'status'"
@@ -663,22 +878,15 @@ def test_key_on_tracked_non_constant_property_still_refused() -> None:
         check_key_columns_stable(table, DimensionalConfig(tables=[table]), sidecar)
 
 
-def test_key_on_property_without_temporal_attributes_refused() -> None:
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C13"}),
+    reason="prop__tail_number declares neither temporal attribute: the "
+    "unknown-constancy key is the test's subject",
+)
+def test_key_on_property_without_temporal_attributes_refused(tmp_path: Path) -> None:
     """A property declaring neither temporal attribute is of unknown
     constancy — refused, never admitted."""
-    bare_cols = [
-        *_structural_records_columns(),
-        {"name": "prop__tail_number", "type": "VARCHAR"},
-    ]
-    sidecar = Sidecar.from_raw(
-        {
-            "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
-            "tables": [
-                _table_spec("records__aircraft", "records", bare_cols, 2, "aircraft")
-            ],
-        }
-    )
+    sidecar = _aircraft_sidecar(tmp_path, defect=_BARE_TAIL_NUMBER)
     table = _DIM_AIRCRAFT.model_copy(
         update={"columns": [_from("tail_number", "prop__tail_number")]}
     )
@@ -701,23 +909,19 @@ def test_duplicate_key_at_horizon_refused(emit: Emit) -> None:
     table = _records_fact()
     with pytest.raises(
         ExportError,
-        match=r"key \['patient_id'\] is not unique.*\(1 duplicated key values\)",
+        match=r"key \['id'\] is not unique.*\(1 duplicated key values\)",
     ):
-        check_window_key_unique(
-            emit, table, _literal("('a'), ('a'), ('b')", "patient_id")
-        )
+        check_window_key_unique(emit, table, _literal("('a'), ('a'), ('b')", "id"))
 
 
 def test_null_keys_count_as_equal(emit: Emit) -> None:
     table = _records_fact()
     with pytest.raises(ExportError, match="not unique"):
-        check_window_key_unique(emit, table, _literal("(NULL), (NULL)", "patient_id"))
+        check_window_key_unique(emit, table, _literal("(NULL), (NULL)", "id"))
 
 
 def test_unique_key_passes(emit: Emit) -> None:
-    check_window_key_unique(
-        emit, _records_fact(), _literal("('a'), ('b')", "patient_id")
-    )
+    check_window_key_unique(emit, _records_fact(), _literal("('a'), ('b')", "id"))
 
 
 def test_delta_is_ordered_multiset_difference(emit: Emit) -> None:
@@ -741,11 +945,10 @@ def test_windowed_date_ref_references_carried_through_replace(emit: Emit) -> Non
     table = _records_fact(
         ColumnDecl(name="created_key", date_ref=DateRefSpec(source="created_sim_time"))
     )
-    config = _config(table)
-    window = Window(index=0, start_ns=0, end_ns=4 * DAY, label="w0")
+    window = Window(index=0, start_ns=0, end_ns=60, label="w0")
     specs = build_query_specs(
         emit,
-        config,
+        _config(table),
         _ANCHOR,
         window,
         discard_notice_sink,

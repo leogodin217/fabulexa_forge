@@ -1,7 +1,7 @@
 """Tests for the elapsed DerivedSpec (F10-grammar): cross-row time-delta.
 
 Covers:
-  (a) happy path — 2 rows same journey, assessment wait = 45.0 minutes
+  (a) happy path — 2 rows same visit, assessment wait = 45.0 minutes
   (b) missing arrival row → NULL output
   (c) duplicate arrival rows → MIN picks earliest, deterministic
   (d) other_where key absent from table → ExportError at validate_table
@@ -17,12 +17,12 @@ from __future__ import annotations
 from datetime import timedelta
 from pathlib import Path
 
-import duckdb
 import pytest
-from _support.sidecar_builder import identity_column
+from _support.emit_rows import structural_row
+from _support.sidecar_builder import EngineKindDecl, write_emit
+from _support.spanning import constant_property
 from pydantic import ValidationError
 
-from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DerivedSpec,
@@ -35,39 +35,72 @@ from fabulexa_forge.exporters.dimensional.columns import (
 from fabulexa_forge.exporters.dimensional.validation import (
     check_elapsed_columns_exist,
 )
+from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import Sidecar
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-_TABLE = "records__tick_decision"
-_COLUMNS = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "prop__journey_instance", "type": "VARCHAR"},
-    {"name": "prop__decision_type", "type": "VARCHAR"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-]
+_KIND = "engine__decision"
+_TABLE = f"records__{_KIND}"
+_SLICE_AT = 2_700_000_000_100
+"""The trunk's slice: the latest sim time any test's rows carry."""
+
+_DECISION = EngineKindDecl(
+    name=_KIND,
+    role="fact",
+    description="A decision taken on a visit",
+    columns=(
+        constant_property("visit_id", "VARCHAR"),
+        constant_property("decision_type", "VARCHAR"),
+    ),
+)
+
+Row = tuple[str, str, str, int]
+"""(record_id, visit_id, decision_type, sim_time)."""
 
 
-def _make_sidecar() -> Sidecar:
-    """Build a minimal Sidecar for tick_decision records."""
-    raw: dict = {
-        "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
-        "tables": [
+def _write_decisions(dest: Path, rows: list[Row]) -> None:
+    """Write an emit whose one engine kind holds the given decision rows.
+
+    Each row is created and last mutated at its sim_time; its record_index is
+    its position in `rows`.
+    """
+    write_emit(
+        dest,
+        types=(),
+        engine_kinds=(_DECISION,),
+        rows={
+            _TABLE: [
+                {
+                    **structural_row(
+                        record_id, record_index, sim_time, sim_time, "engine", None
+                    ),
+                    "prop__visit_id": visit,
+                    "prop__decision_type": decision_type,
+                }
+                for record_index, (record_id, visit, decision_type, sim_time) in (
+                    enumerate(rows)
+                )
+            ]
+        },
+        branches=(
             {
-                "name": _TABLE,
-                "category": "records",
-                "record_kind": "tick_decision",
-                "columns": _COLUMNS,
-                "rows": 0,
-            }
-        ],
-    }
-    return Sidecar.from_raw(raw)
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": _SLICE_AT,
+                "replication": "",
+            },
+        ),
+    )
+
+
+def _make_sidecar(dest: Path) -> Sidecar:
+    """Write an emit with no decision rows and return its Sidecar."""
+    _write_decisions(dest, [])
+    with open_emit(dest) as emit:
+        return emit.sidecar
 
 
 def _make_col(unit: str = "minutes") -> ColumnDecl:
@@ -76,7 +109,7 @@ def _make_col(unit: str = "minutes") -> ColumnDecl:
         name="wait_minutes",
         derived=DerivedSpec(
             elapsed=ElapsedSpec(
-                correlate_on="prop__journey_instance",
+                correlate_on="prop__visit_id",
                 other_where={"prop__decision_type": "ed_arrival"},
                 start_source="last_mutation_sim_time",
                 end_source="last_mutation_sim_time",
@@ -92,7 +125,7 @@ def _make_col_interval() -> ColumnDecl:
         name="wait_interval",
         derived=DerivedSpec(
             elapsed=ElapsedSpec(
-                correlate_on="prop__journey_instance",
+                correlate_on="prop__visit_id",
                 other_where={"prop__decision_type": "ed_arrival"},
                 start_source="last_mutation_sim_time",
                 end_source="last_mutation_sim_time",
@@ -110,7 +143,7 @@ def _make_col_with_other_where(
         name="wait_minutes",
         derived=DerivedSpec(
             elapsed=ElapsedSpec(
-                correlate_on="prop__journey_instance",
+                correlate_on="prop__visit_id",
                 other_where=other_where,
                 start_source="last_mutation_sim_time",
                 end_source="last_mutation_sim_time",
@@ -120,45 +153,23 @@ def _make_col_with_other_where(
     )
 
 
-def _build_db(tmp_path: Path, rows: list[tuple]) -> Path:
-    """Create a DuckDB with tick_decision rows and return its path.
-
-    Each row tuple: (fork_path, record_id, journey_instance, decision_type, sim_time)
-    record_index is minted here, populated 0..rows-1 in insertion order.
-    """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(
-        f'CREATE TABLE "{_TABLE}" ('
-        '"fork_path" VARCHAR, "record_id" VARCHAR,'
-        '"prop__journey_instance" VARCHAR, "prop__decision_type" VARCHAR,'
-        '"last_mutation_sim_time" BIGINT, "record_index" BIGINT'
-        ")"
-    )
-    for record_index, row in enumerate(rows):
-        conn.execute(
-            f'INSERT INTO "{_TABLE}" VALUES (?, ?, ?, ?, ?, ?)',
-            [*row, record_index],
+def _run_elapsed(
+    dest: Path, rows: list[Row], col: ColumnDecl
+) -> list[tuple[object, ...]]:
+    """Write the decision rows, run the elapsed SELECT + JOIN over the emit and
+    return its rows."""
+    _write_decisions(dest, rows)
+    with open_emit(dest) as emit:
+        expr, joins = build_elapsed_expr(col, _TABLE, emit.sidecar)
+        join_sql = " ".join(joins)
+        sql = (
+            f"SELECT {expr}"
+            f' FROM "{_TABLE}" AS "_grain"'
+            f" {join_sql}"
+            f' WHERE "_grain"."prop__decision_type" = \'ed_assessment\''
+            f' ORDER BY "_grain"."record_id"'
         )
-    conn.close()
-    return db_path
-
-
-def _run_elapsed_sql(db_path: Path, col: ColumnDecl, sidecar: Sidecar) -> list:
-    """Execute the elapsed SELECT + JOIN SQL against a DuckDB file and return rows."""
-    expr, joins = build_elapsed_expr(col, _TABLE, sidecar)
-    join_sql = " ".join(joins)
-    sql = (
-        f"SELECT {expr}"
-        f' FROM "{_TABLE}" AS "_grain"'
-        f" {join_sql}"
-        f' WHERE "_grain"."prop__decision_type" = \'ed_assessment\''
-        f' ORDER BY "_grain"."record_id"'
-    )
-    conn = duckdb.connect(str(db_path), read_only=True)
-    result = conn.execute(sql).fetchall()
-    conn.close()
-    return result
+        return emit.query(sql, ())
 
 
 # ---------------------------------------------------------------------------
@@ -169,13 +180,11 @@ def _run_elapsed_sql(db_path: Path, col: ColumnDecl, sidecar: Sidecar) -> list:
 def test_elapsed_happy_wait_minutes(tmp_path: Path) -> None:
     """arrival sim_time=0, assessment sim_time=2_700_000_000_000 → 45.0 minutes."""
     rows = [
-        ("trunk", "r1", "j1", "ed_arrival", 0),
-        ("trunk", "r2", "j1", "ed_assessment", 2_700_000_000_000),
+        ("r1", "j1", "ed_arrival", 0),
+        ("r2", "j1", "ed_assessment", 2_700_000_000_000),
     ]
-    db_path = _build_db(tmp_path, rows)
     col = _make_col("minutes")
-    sidecar = _make_sidecar()
-    result = _run_elapsed_sql(db_path, col, sidecar)
+    result = _run_elapsed(tmp_path, rows, col)
     assert len(result) == 1
     assert result[0][0] == pytest.approx(45.0)
 
@@ -188,12 +197,10 @@ def test_elapsed_happy_wait_minutes(tmp_path: Path) -> None:
 def test_elapsed_missing_arrival_produces_null(tmp_path: Path) -> None:
     """When no matching arrival row exists, elapsed yields NULL."""
     rows = [
-        ("trunk", "r1", "j99", "ed_assessment", 1_000_000_000),
+        ("r1", "j99", "ed_assessment", 1_000_000_000),
     ]
-    db_path = _build_db(tmp_path, rows)
     col = _make_col("minutes")
-    sidecar = _make_sidecar()
-    result = _run_elapsed_sql(db_path, col, sidecar)
+    result = _run_elapsed(tmp_path, rows, col)
     assert len(result) == 1
     assert result[0][0] is None
 
@@ -206,16 +213,14 @@ def test_elapsed_missing_arrival_produces_null(tmp_path: Path) -> None:
 def test_elapsed_duplicate_arrivals_picks_min(tmp_path: Path) -> None:
     """Duplicate arrival rows: MIN(start_ns) selects the earliest, no fan-out."""
     rows = [
-        # Two arrival rows for the same journey — 100 and 200 ns
-        ("trunk", "r1", "j1", "ed_arrival", 100),
-        ("trunk", "r2", "j1", "ed_arrival", 200),
+        # Two arrival rows for the same visit — 100 and 200 ns
+        ("r1", "j1", "ed_arrival", 100),
+        ("r2", "j1", "ed_arrival", 200),
         # One assessment row
-        ("trunk", "r3", "j1", "ed_assessment", 2_700_000_000_100),
+        ("r3", "j1", "ed_assessment", 2_700_000_000_100),
     ]
-    db_path = _build_db(tmp_path, rows)
     col = _make_col("minutes")
-    sidecar = _make_sidecar()
-    result = _run_elapsed_sql(db_path, col, sidecar)
+    result = _run_elapsed(tmp_path, rows, col)
     # Exactly one assessment row, no fan-out
     assert len(result) == 1
     # (2_700_000_000_100 - 100) / 60_000_000_000 = 2_700_000_000_000 / 60B = 45.0
@@ -235,14 +240,12 @@ def test_elapsed_list_other_where_widens_counterpart_set(tmp_path: Path) -> None
     (triage, 50) is the one correlated — earliest-start-wins, unchanged.
     """
     rows = [
-        ("trunk", "r1", "j1", "ed_arrival", 200),
-        ("trunk", "r2", "j1", "triage", 50),
-        ("trunk", "r3", "j1", "ed_assessment", 2_700_000_000_050),
+        ("r1", "j1", "ed_arrival", 200),
+        ("r2", "j1", "triage", 50),
+        ("r3", "j1", "ed_assessment", 2_700_000_000_050),
     ]
-    db_path = _build_db(tmp_path, rows)
     col = _make_col_with_other_where({"prop__decision_type": ["ed_arrival", "triage"]})
-    sidecar = _make_sidecar()
-    result = _run_elapsed_sql(db_path, col, sidecar)
+    result = _run_elapsed(tmp_path, rows, col)
     assert len(result) == 1
     # (2_700_000_000_050 - 50) / 60_000_000_000 = 45.0
     assert result[0][0] == pytest.approx(45.0)
@@ -251,7 +254,7 @@ def test_elapsed_list_other_where_widens_counterpart_set(tmp_path: Path) -> None
 def test_build_elapsed_expr_list_other_where_renders_in(tmp_path: Path) -> None:
     """List-valued other_where renders an IN condition in the counterpart JOIN."""
     col = _make_col_with_other_where({"prop__decision_type": ["ed_arrival", "triage"]})
-    sidecar = _make_sidecar()
+    sidecar = _make_sidecar(tmp_path)
     _, joins = build_elapsed_expr(col, _TABLE, sidecar)
     assert "IN ('ed_arrival', 'triage')" in joins[0]
 
@@ -261,14 +264,14 @@ def test_build_elapsed_expr_list_other_where_renders_in(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_elapsed_absent_other_where_key_raises_export_error() -> None:
+def test_elapsed_absent_other_where_key_raises_export_error(tmp_path: Path) -> None:
     """other_where key absent from source table columns raises ExportError."""
-    sidecar = _make_sidecar()
+    sidecar = _make_sidecar(tmp_path)
     col = ColumnDecl(
         name="wait_minutes",
         derived=DerivedSpec(
             elapsed=ElapsedSpec(
-                correlate_on="prop__journey_instance",
+                correlate_on="prop__visit_id",
                 other_where={"prop__nonexistent_col": "ed_arrival"},
                 start_source="last_mutation_sim_time",
                 end_source="last_mutation_sim_time",
@@ -281,7 +284,7 @@ def test_elapsed_absent_other_where_key_raises_export_error() -> None:
     table_decl = TableDecl(
         name="fact_ed_assessment",
         role="fact",
-        source=SourceDecl(grain="records", kind="tick_decision"),
+        source=SourceDecl(grain="records", kind=_KIND),
         key=["decision_id"],
         columns=[col],
     )
@@ -297,13 +300,11 @@ def test_elapsed_absent_other_where_key_raises_export_error() -> None:
 def test_elapsed_seconds_unit(tmp_path: Path) -> None:
     """unit=seconds: 2_700_000_000_000 ns / 1_000_000_000 = 2700.0 seconds."""
     rows = [
-        ("trunk", "r1", "j1", "ed_arrival", 0),
-        ("trunk", "r2", "j1", "ed_assessment", 2_700_000_000_000),
+        ("r1", "j1", "ed_arrival", 0),
+        ("r2", "j1", "ed_assessment", 2_700_000_000_000),
     ]
-    db_path = _build_db(tmp_path, rows)
     col = _make_col("seconds")
-    sidecar = _make_sidecar()
-    result = _run_elapsed_sql(db_path, col, sidecar)
+    result = _run_elapsed(tmp_path, rows, col)
     assert len(result) == 1
     assert result[0][0] == pytest.approx(2700.0)
 
@@ -322,13 +323,11 @@ def test_elapsed_fractional_quotient_is_not_truncated(tmp_path: Path) -> None:
     against integer truncation.
     """
     rows = [
-        ("trunk", "r1", "j1", "ed_arrival", 0),
-        ("trunk", "r2", "j1", "ed_assessment", 90_000_000_000),
+        ("r1", "j1", "ed_arrival", 0),
+        ("r2", "j1", "ed_assessment", 90_000_000_000),
     ]
-    db_path = _build_db(tmp_path, rows)
     col = _make_col("minutes")
-    sidecar = _make_sidecar()
-    result = _run_elapsed_sql(db_path, col, sidecar)
+    result = _run_elapsed(tmp_path, rows, col)
     assert len(result) == 1
     assert result[0][0] == pytest.approx(1.5)
     assert isinstance(result[0][0], float)
@@ -348,13 +347,11 @@ def test_elapsed_negative_delta_is_not_abs(tmp_path: Path) -> None:
     """
     rows = [
         # Arrival (the other_where "start" row) is LATER than the assessment.
-        ("trunk", "r1", "j1", "ed_arrival", 2_700_000_000_000),
-        ("trunk", "r2", "j1", "ed_assessment", 0),
+        ("r1", "j1", "ed_arrival", 2_700_000_000_000),
+        ("r2", "j1", "ed_assessment", 0),
     ]
-    db_path = _build_db(tmp_path, rows)
     col = _make_col("minutes")
-    sidecar = _make_sidecar()
-    result = _run_elapsed_sql(db_path, col, sidecar)
+    result = _run_elapsed(tmp_path, rows, col)
     assert len(result) == 1
     assert result[0][0] == pytest.approx(-45.0)
 
@@ -368,13 +365,11 @@ def test_elapsed_negative_delta_is_not_abs(tmp_path: Path) -> None:
 def test_elapsed_as_interval_happy_path(tmp_path: Path) -> None:
     """as: interval renders an INTERVAL equal to the 45-minute numeric delta."""
     rows = [
-        ("trunk", "r1", "j1", "ed_arrival", 0),
-        ("trunk", "r2", "j1", "ed_assessment", 2_700_000_000_000),
+        ("r1", "j1", "ed_arrival", 0),
+        ("r2", "j1", "ed_assessment", 2_700_000_000_000),
     ]
-    db_path = _build_db(tmp_path, rows)
     col = _make_col_interval()
-    sidecar = _make_sidecar()
-    result = _run_elapsed_sql(db_path, col, sidecar)
+    result = _run_elapsed(tmp_path, rows, col)
     assert len(result) == 1
     assert result[0][0] == timedelta(minutes=45)
 
@@ -385,13 +380,11 @@ def test_elapsed_as_interval_equal_to_numeric_rendering_at_microseconds(
     """The fractional 1.5-minute case (90e9 ns) renders an INTERVAL equal to
     the numeric rendering at µs — 90 seconds exactly, not truncated."""
     rows = [
-        ("trunk", "r1", "j1", "ed_arrival", 0),
-        ("trunk", "r2", "j1", "ed_assessment", 90_000_000_000),
+        ("r1", "j1", "ed_arrival", 0),
+        ("r2", "j1", "ed_assessment", 90_000_000_000),
     ]
-    db_path = _build_db(tmp_path, rows)
     col = _make_col_interval()
-    sidecar = _make_sidecar()
-    result = _run_elapsed_sql(db_path, col, sidecar)
+    result = _run_elapsed(tmp_path, rows, col)
     assert len(result) == 1
     assert result[0][0] == timedelta(microseconds=90_000_000)
 
@@ -400,21 +393,19 @@ def test_elapsed_as_interval_negative_delta_sign_preserved(tmp_path: Path) -> No
     """Counterpart later than the grain row → a negative INTERVAL, sign
     preserved — no abs()."""
     rows = [
-        ("trunk", "r1", "j1", "ed_arrival", 2_700_000_000_000),
-        ("trunk", "r2", "j1", "ed_assessment", 0),
+        ("r1", "j1", "ed_arrival", 2_700_000_000_000),
+        ("r2", "j1", "ed_assessment", 0),
     ]
-    db_path = _build_db(tmp_path, rows)
     col = _make_col_interval()
-    sidecar = _make_sidecar()
-    result = _run_elapsed_sql(db_path, col, sidecar)
+    result = _run_elapsed(tmp_path, rows, col)
     assert len(result) == 1
     assert result[0][0] == timedelta(minutes=-45)
 
 
-def test_build_elapsed_expr_as_interval_uses_to_microseconds() -> None:
+def test_build_elapsed_expr_as_interval_uses_to_microseconds(tmp_path: Path) -> None:
     """as: interval renders via to_microseconds, not a unit divisor."""
     col = _make_col_interval()
-    sidecar = _make_sidecar()
+    sidecar = _make_sidecar(tmp_path)
     expr, _ = build_elapsed_expr(col, _TABLE, sidecar)
     assert "to_microseconds" in expr
     assert '"wait_interval"' in expr
@@ -425,10 +416,10 @@ def test_build_elapsed_expr_as_interval_uses_to_microseconds() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_build_elapsed_expr_join_clause_shape() -> None:
+def test_build_elapsed_expr_join_clause_shape(tmp_path: Path) -> None:
     """build_elapsed_expr produces a subquery JOIN aliased _el_<colname>."""
     col = _make_col("minutes")
-    sidecar = _make_sidecar()
+    sidecar = _make_sidecar(tmp_path)
     _, joins = build_elapsed_expr(col, _TABLE, sidecar)
     assert len(joins) == 1
     j = joins[0]
@@ -439,28 +430,28 @@ def test_build_elapsed_expr_join_clause_shape() -> None:
     assert "ed_arrival" in j
 
 
-def test_build_elapsed_expr_select_expr_shape() -> None:
+def test_build_elapsed_expr_select_expr_shape(tmp_path: Path) -> None:
     """build_elapsed_expr SELECT fragment contains the divisor and alias."""
     col = _make_col("minutes")
-    sidecar = _make_sidecar()
+    sidecar = _make_sidecar(tmp_path)
     expr, _ = build_elapsed_expr(col, _TABLE, sidecar)
     assert "60000000000" in expr
     assert '"wait_minutes"' in expr
     assert "CAST" in expr
 
 
-def test_build_elapsed_expr_hours_divisor() -> None:
+def test_build_elapsed_expr_hours_divisor(tmp_path: Path) -> None:
     """hours unit uses 3_600_000_000_000 divisor."""
     col = _make_col("hours")
-    sidecar = _make_sidecar()
+    sidecar = _make_sidecar(tmp_path)
     expr, _ = build_elapsed_expr(col, _TABLE, sidecar)
     assert "3600000000000" in expr
 
 
-def test_build_elapsed_expr_seconds_divisor() -> None:
+def test_build_elapsed_expr_seconds_divisor(tmp_path: Path) -> None:
     """seconds unit uses 1_000_000_000 divisor."""
     col = _make_col("seconds")
-    sidecar = _make_sidecar()
+    sidecar = _make_sidecar(tmp_path)
     expr, _ = build_elapsed_expr(col, _TABLE, sidecar)
     assert "1000000000" in expr
 
@@ -476,15 +467,15 @@ def _make_table_decl_with(col: ColumnDecl) -> "object":
     return TableDecl(
         name="fact_ed_assessment",
         role="fact",
-        source=SourceDecl(grain="records", kind="tick_decision"),
+        source=SourceDecl(grain="records", kind=_KIND),
         key=["id"],
         columns=[col],
     )
 
 
-def test_elapsed_absent_correlate_on_raises() -> None:
+def test_elapsed_absent_correlate_on_raises(tmp_path: Path) -> None:
     """correlate_on column absent from source table raises ExportError."""
-    sidecar = _make_sidecar()
+    sidecar = _make_sidecar(tmp_path)
     col = ColumnDecl(
         name="wait_minutes",
         derived=DerivedSpec(
@@ -502,14 +493,14 @@ def test_elapsed_absent_correlate_on_raises() -> None:
         check_elapsed_columns_exist(col, table_decl, _TABLE, sidecar)  # type: ignore[arg-type]
 
 
-def test_elapsed_absent_start_source_raises() -> None:
+def test_elapsed_absent_start_source_raises(tmp_path: Path) -> None:
     """start_source column absent from source table raises ExportError."""
-    sidecar = _make_sidecar()
+    sidecar = _make_sidecar(tmp_path)
     col = ColumnDecl(
         name="wait_minutes",
         derived=DerivedSpec(
             elapsed=ElapsedSpec(
-                correlate_on="prop__journey_instance",
+                correlate_on="prop__visit_id",
                 other_where={"prop__decision_type": "ed_arrival"},
                 start_source="nonexistent_start",
                 end_source="last_mutation_sim_time",
@@ -522,14 +513,14 @@ def test_elapsed_absent_start_source_raises() -> None:
         check_elapsed_columns_exist(col, table_decl, _TABLE, sidecar)  # type: ignore[arg-type]
 
 
-def test_elapsed_absent_end_source_raises() -> None:
+def test_elapsed_absent_end_source_raises(tmp_path: Path) -> None:
     """end_source column absent from source table raises ExportError."""
-    sidecar = _make_sidecar()
+    sidecar = _make_sidecar(tmp_path)
     col = ColumnDecl(
         name="wait_minutes",
         derived=DerivedSpec(
             elapsed=ElapsedSpec(
-                correlate_on="prop__journey_instance",
+                correlate_on="prop__visit_id",
                 other_where={"prop__decision_type": "ed_arrival"},
                 start_source="last_mutation_sim_time",
                 end_source="nonexistent_end",
@@ -553,7 +544,7 @@ def test_elapsed_spec_neither_unit_nor_as_raises() -> None:
     even though `unit` alone is no longer unconditionally required."""
     with pytest.raises(ValidationError, match="exactly one"):
         ElapsedSpec(
-            correlate_on="prop__journey_instance",
+            correlate_on="prop__visit_id",
             other_where={"prop__decision_type": "ed_arrival"},
             start_source="last_mutation_sim_time",
             end_source="last_mutation_sim_time",
@@ -565,7 +556,7 @@ def test_derived_spec_elapsed_exactly_one_validates() -> None:
     """DerivedSpec with elapsed set passes exactly_one_derived."""
     spec = DerivedSpec(
         elapsed=ElapsedSpec(
-            correlate_on="prop__journey_instance",
+            correlate_on="prop__visit_id",
             other_where={"prop__decision_type": "ed_arrival"},
             start_source="last_mutation_sim_time",
             end_source="last_mutation_sim_time",

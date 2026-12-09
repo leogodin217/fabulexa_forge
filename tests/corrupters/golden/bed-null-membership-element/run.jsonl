@@ -1,0 +1,51 @@
+{"table": "history", "columns": [["fork_path", "string"], ["kind", "string"], ["record_id", "string"], ["property", "string"], ["sim_time", "int64"], ["value", "string"]]}
+["trunk", "bed", "b001", "capacity__queue", 50, "q002"]
+["trunk", "bed", "b001", "capacity__units", 50, "1"]
+["trunk", "bed", "b002", "capacity__queue", 50, "q002"]
+["trunk", "bed", "b002", "capacity__units", 50, "1"]
+["trunk", "patient", "p001", "status", 86400000000000, "pending"]
+["trunk", "patient", "p001", "status", 172800000000000, "active"]
+["trunk", "patient", "p001", "status", 259200000000000, "discharged"]
+["trunk", "patient", "p002", "status", 172800000000000, "pending"]
+["trunk", "team", "t001", "capacity__queue", 86400000000000, "q001"]
+["trunk", "team", "t001", "capacity__units", 86400000000000, "1"]
+["trunk", "team", "t001", "headcount", 86400000000000, "4"]
+["trunk", "team", "t001", "headcount", 172800000000000, "6"]
+["trunk", "team", "t001", "shift", 86400000000000, "day"]
+["trunk", "team", "t001", "shift", 259200000000000, "night"]
+["trunk", "team", "t001", "status", 86400000000000, "forming"]
+["trunk", "team", "t001", "status", 172800000000000, "active"]
+["trunk", "team", "t002", "capacity__queue", 172800000000000, "q001"]
+["trunk", "team", "t002", "capacity__units", 172800000000000, "1"]
+["trunk", "team", "t002", "headcount", 172800000000000, "3"]
+["trunk", "team", "t002", "shift", 172800000000000, "day"]
+["trunk", "team", "t002", "status", 172800000000000, "forming"]
+{"table": "records__admission", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__ward", "string"]]}
+["trunk", "a001", 86400000000000, true, null, 86400000000000, 0, "listed", null, "north"]
+["trunk", "a002", 86400000000000, false, 172800000000000, 172800000000000, 1, "listed", null, "south"]
+{"table": "records__bed", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__capacity__units", "int64"], ["prop__capacity__allocated", "int64"], ["prop__capacity__retiring", "bool"], ["prop__capacity__queue", "string"], ["ref_index__capacity__queue", "int64"], ["prop__ward", "string"]]}
+["trunk", "b001", 50, true, null, 50, 0, "listed", null, 1, 0, false, "q002", 1, "north"]
+["trunk", "b002", 50, true, null, 50, 1, "listed", null, 1, 0, false, "q002", 1, "south"]
+{"table": "records__doctor", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__name", "string"]]}
+["trunk", "d001", 50, true, null, 50, 0, "listed", null, "Dr. Carter"]
+{"table": "records__engine__queue", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__serves", "string"]]}
+["trunk", "q001", 50, true, null, 50, 0, "engine", null, "team"]
+["trunk", "q002", 50, true, null, 50, 1, "engine", null, "bed"]
+{"table": "records__patient", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__status", "string"], ["prop__name", "string"], ["prop__dob", "string"], ["prop__doctor_id", "string"], ["ref_index__doctor_id", "int64"], ["prop__primary_staff_id", "string"], ["ref_index__primary_staff_id", "int64"], ["prop__backup_staff_id", "string"], ["ref_index__backup_staff_id", "int64"]]}
+["trunk", "p001", 86400000000000, true, null, 259200000000000, 0, "listed", null, "discharged", "Alice", "1990-05-14", "d001", 0, "s001", 0, "s002", 1]
+["trunk", "p002", 172800000000000, true, null, 172800000000000, 1, "listed", null, "pending", "Bob", "1985-11-02", "d001", 0, "s002", 1, null, null]
+{"table": "records__staff", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__name", "string"], ["prop__staff_type", "string"]]}
+["trunk", "s001", 50, true, null, 50, 0, "listed", null, "Nora Vega", "nurse"]
+["trunk", "s002", 50, true, null, 50, 1, "listed", null, "Owen Reed", "physician"]
+{"table": "records__team", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"], ["prop__capacity__units", "int64"], ["prop__capacity__allocated", "int64"], ["prop__capacity__retiring", "bool"], ["prop__capacity__queue", "string"], ["ref_index__capacity__queue", "int64"], ["prop__name", "string"], ["prop__team_type", "string"], ["prop__headcount", "int64"], ["prop__status", "string"], ["prop__shift", "string"]]}
+["trunk", "t001", 86400000000000, true, null, 259200000000000, 0, "listed", null, 1, 1, false, "q001", 0, "Alpha", "surgical", 6, "active", "night"]
+["trunk", "t002", 172800000000000, true, null, 172800000000000, 1, "listed", null, 1, 0, false, "q001", 0, "Bravo", "nursing", 3, "forming", "day"]
+{"table": "membership__bed__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__subject__kind", "string"], ["member__subject__id", "string"], ["elem__claim", "string"]]}
+["trunk", "b001", 172800000000000, 259200000000000, 0, "patient", "p001", null]
+{"table": "membership__engine__queue__waiters", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__subject__kind", "string"], ["member__subject__id", "string"], ["elem__priority", "string"]]}
+["trunk", "q002", 86400000000000, 172800000000000, 0, "patient", "p001", "2"]
+["trunk", "q002", 172800000000000, null, 1, "patient", "p002", "1"]
+{"table": "membership__team__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__subject__kind", "string"], ["member__subject__id", "string"], ["elem__claim", "string"]]}
+["trunk", "t001", 86400000000000, null, 0, "staff", "s002", "lead"]
+["trunk", "t002", 172800000000000, 216000000000000, 0, "staff", "s001", "float"]
+["trunk", "t002", 237600000000000, 259200000000000, 1, "staff", "s001", "float"]

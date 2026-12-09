@@ -14,14 +14,15 @@
 #   kinds:  base-layer kind names no declared table may source
 #   tables: sidecar (source) table names no declared table may source
 #
-# Fixture world (recipe emit):
-#   kinds: patient, doctor, staff   |   tables include history,
-#   membership__patient__visits, records__doctor, records__staff
+# Fixture world (recipe emit, the bed world):
+#   kinds: patient, doctor, staff, admission, bed, team, engine__queue
+#   tables include history, records__doctor, records__staff,
+#   membership__bed__capacity__holders (which patient occupies which bed)
 #
 # Output:
 #   dim_patient — 2 rows. Only patient is exported; declaring any doctor/staff
-#                 table, or sourcing history / the visits membership, would now
-#                 raise an ExportError instead of exporting.
+#                 table, or sourcing history / the bed holders membership,
+#                 would now raise an ExportError instead of exporting.
 
 mode: dimensional
 
@@ -29,7 +30,7 @@ dimensional:
   # Guardrails: nothing in this export may source these kinds or tables.
   exclude:
     kinds: [doctor, staff]
-    tables: [history, membership__patient__visits]
+    tables: [history, membership__bed__capacity__holders]
 
   tables:
     - name: dim_patient

@@ -19,7 +19,9 @@ if TYPE_CHECKING:
 __all__ = ["apply_base_relations", "shadow_base_relations"]
 
 
-def shadow_base_relations(sql: str, base_relations: "Mapping[str, str]") -> str:
+def shadow_base_relations(
+    sql: str, base_relations: "Mapping[str, str]", *, materialized: bool = False
+) -> str:
     """Wrap a compiled query so mapped base-table names resolve to replacements.
 
     Emits ``WITH "<name>" AS (<replacing SELECT>), ... SELECT * FROM
@@ -36,16 +38,27 @@ def shadow_base_relations(sql: str, base_relations: "Mapping[str, str]") -> str:
     (both pinned by test); the compiled query's unqualified quoted reads
     shadow totally.
 
+    With `materialized`, every CTE is declared ``AS MATERIALIZED``: DuckDB
+    otherwise inlines a CTE at each reference, re-deriving a replacing
+    relation (the truncated records presenter's per-record fold over history)
+    once per read, while a materialized CTE is derived once per query — the
+    same rows either way. DuckDB derives a materialized CTE even when the
+    query never reads it, so only a query that reads the tape at many sites
+    opts in.
+
     Args:
         sql: The compiled query (a complete SELECT, possibly opening with WITH).
         base_relations: Physical base-table name -> replacing relation SELECT.
             Must be non-empty; the None case never reaches this function.
+        materialized: Declare every replacing relation ``AS MATERIALIZED``.
 
     Returns:
         The wrapped SELECT.
     """
+    binding = "AS MATERIALIZED" if materialized else "AS"
     ctes = ", ".join(
-        f'"{name}" AS ({replacement})' for name, replacement in base_relations.items()
+        f'"{name}" {binding} ({replacement})'
+        for name, replacement in base_relations.items()
     )
     return f"WITH {ctes} SELECT * FROM (\n{sql}\n)"
 

@@ -12,22 +12,21 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import enum_options, identity_column
-from _support.sidecar_builder import write_emit as _write_sidecar
 
 from fabulexa_forge.config.models import KindStream, StreamConfig
 from fabulexa_forge.exporters.streaming.driver import stream_export
 from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.exporters.streaming.mixer.scheduler import (
     Transport,
+    fill_buffers,
     seed_mixer_run,
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import make_anchor
+from ._helpers import make_anchor, write_positional_emit
 
 _RECORD_COLS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
@@ -45,53 +44,18 @@ _RECORD_COLS: list[dict[str, object]] = [
     },
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
 
 def _build_single_record_emit(
     tmp_path: Path, extra: dict[str, object] | None = None
 ) -> Path:
     """Build a minimal one-kind, one-record emit: a single 'c' event."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    columns_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _RECORD_COLS)
-    conn.execute(f'CREATE TABLE "records__widget" ({columns_ddl})')
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        ["trunk", "w1", 0, True, None, 0, 0, "pending"],
-    )
-    history_ddl = ", ".join(f'"{c["name"]}" {c["type"]}' for c in _HISTORY_COLS)
-    conn.execute(f'CREATE TABLE "history" ({history_ddl})')
-    conn.close()
-
-    _write_sidecar(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            {
-                "name": "records__widget",
-                "category": "records",
-                "columns": _RECORD_COLS,
-                "rows": 1,
-                "record_kind": "widget",
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLS,
-                "rows": 0,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={
+            "widget": (_RECORD_COLS, [("trunk", "w1", 0, True, None, 0, 0, "pending")])
+        },
         extra=extra,
     )
-    return tmp_path
 
 
 _ENUM_DOMAINS: dict[str, object] = {"widget": {"status": enum_options("pending")}}
@@ -112,7 +76,7 @@ def _where_config() -> StreamConfig:
                 name="widgets",
                 kind="widget",
                 properties=["status"],
-                where={"status": "missing"},
+                where={"prop__status": "missing"},
             )
         ],
     )
@@ -186,7 +150,7 @@ def test_seed_mixer_run_requires_notice_sink(
         transport = Transport(playing=False, speed=1.0)
         with pytest.raises(TypeError):
             seed_mixer_run(  # type: ignore[call-arg]
-                emit, config, anchor, emit.sidecar, transport
+                emit, config, anchor, transport
             )
 
 
@@ -197,17 +161,20 @@ def test_seed_mixer_run_threads_notice_sink(
     with open_emit(emit_dir) as emit:
         anchor = make_anchor()
         transport = Transport(playing=False, speed=1.0)
-        buffers, _control, _frontier = seed_mixer_run(
-            emit, config, anchor, emit.sidecar, transport, discard_notice_sink
+        feed, buffers, _control, _frontier = seed_mixer_run(
+            emit, config, anchor, transport, discard_notice_sink
         )
+        assert all(not buffer for buffer in buffers.values())
+        fill_buffers(feed, buffers, 2**63 - 1)
 
     assert [e.op for e in buffers["widgets"]] == ["c"]
 
 
-def test_stream_export_emits_eager_pass_notices_twice(tmp_path: Path) -> None:
-    """The re-seamed verb opens a head and resolves a render over one sink,
-    each running the eager business-rule pass — so a notice the pass emits
-    arrives twice, the declared double-pass cost of the re-seam."""
+def test_stream_export_emits_eager_pass_notices_once(tmp_path: Path) -> None:
+    """The re-seamed verb opens a head and resolves a render, each running
+    the eager business-rule pass; the head's pass delivers to the sink and
+    the render's (the same notices) is dropped — so a notice the pass emits
+    arrives once."""
     emit_dir = _build_where_notice_emit(tmp_path)
     config = _where_config()
     sink = RecordingNoticeSink()
@@ -215,6 +182,4 @@ def test_stream_export_emits_eager_pass_notices_twice(tmp_path: Path) -> None:
         anchor = make_anchor()
         stream_export(emit, config, "jsonl", "stdout", None, anchor, sink)
 
-    assert len(sink.notices) == 2
-    assert sink.notices[0] == sink.notices[1]
-    assert sink.notices[0].code == "discriminator-value-unobserved"
+    assert [n.code for n in sink.notices] == ["predicate-value-outside-domain"]

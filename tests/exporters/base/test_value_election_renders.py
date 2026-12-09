@@ -1,6 +1,6 @@
 """Render tests for the three new value-rendering elections (`decimal`,
 `instant`, `json_precision`) on `build_base_render_sql`
-(`docs/architecture/pending/value-rendering-elections.md` § Semantics,
+(`docs/architecture/value-rendering-elections.md` § Semantics,
 § Cross-mode identity and determinism).
 
 Each new election's compiled expression is asserted against the shared
@@ -44,18 +44,21 @@ from fabulexa_forge.exporters.base.plan import BaseTableSpec, build_base_plan
 from fabulexa_forge.exporters.base.renders import build_base_render_sql
 from fabulexa_forge.reader.emit import Emit, open_emit
 
-from ._base_fixtures import build_base_value_election_emit, build_reference_edge_emit
+from ._base_emits import build_base_value_election_emit, build_reference_edge_emit
 
 # Emission order for the value-election fixture's default (unrenamed) plan:
 # the self key (record_index -> widget_key; no reference property, so no edge
-# key), STATE_AT_COLUMNS (record_id -> id), then prop__<p> in sidecar
-# declaration order (no presentation_id — the fixture omits it).
+# key), STATE_AT_COLUMNS (record_id -> id), origin then origin_number, then
+# prop__<p> in sidecar declaration order (no presentation_id — the fixture
+# omits it).
 _COLUMN_ORDER = (
     "widget_key",
     "id",
     "created_sim_time",
     "active",
     "deactivated_at",
+    "origin",
+    "origin_number",
     "prop__error_rate",
     "prop__requested_offset_ns",
     "prop__opened_at",

@@ -17,19 +17,21 @@ contract.
 
 **Source:**
 [`exporters/streaming/mixer/scheduler.py`](../../src/fabulexa_forge/exporters/streaming/mixer/scheduler.py)
-(`Transport`, `TopicDials`, `ControlState`, `FrontierState`, `seed_mixer_run`, `advance`,
-`schedule_releases`), consuming the streaming engine
+(`Transport`, `TopicDials`, `ControlState`, `FrontierState`, `MixerFeed`, `seed_mixer_run`,
+`fill_buffers`, `advance`, `schedule_releases`), consuming the streaming engine
 ([`engine.py`](../../src/fabulexa_forge/exporters/streaming/engine.py):
 `iter_stream_events`, `build_topic_set`) and `StreamEvent`
 ([`types.py`](../../src/fabulexa_forge/exporters/streaming/types.py)) unchanged.
 Tests:
-[`tests/exporters/streaming/test_mixer.py`](../../tests/exporters/streaming/test_mixer.py).
+[`tests/exporters/streaming/test_mixer.py`](../../tests/exporters/streaming/test_mixer.py),
+[`tests/exporters/streaming/test_mixer_feed.py`](../../tests/exporters/streaming/test_mixer_feed.py).
 
 ## Boundary
 
-- **Input.** A seeded set of per-topic FIFO buffers of `StreamEvent` (one whole-emit
-  drain from `iter_stream_events`, partitioned by `topic`), a mutable `ControlState`
-  (the operator dials), and an evolving `FrontierState`. Real time and delivery enter
+- **Input.** A `MixerFeed` — the engine's merged `iter_stream_events` iterator with
+  one event of lookahead — per-topic FIFO buffers of `StreamEvent` filled from it only
+  as far as the master frontier, a mutable `ControlState` (the operator dials), and an
+  evolving `FrontierState`. Real time and delivery enter
   `schedule_releases` only through three injected callables — `monotonic`, `sleep`, and
   an async `sink` — so the loop is fully deterministic under fakes, exactly as the pacer
   is.
@@ -45,8 +47,9 @@ Tests:
   base reader.
 - **No config envelope, no Pydantic model, no new error class.** `ControlState` is
   *runtime* state layered over an existing `StreamConfig`, not config; it has no YAML
-  surface. The only failure path is the engine's existing eager validation, surfaced as
-  `ExportError` from `iter_stream_events` at drain time and left unwrapped for the caller.
+  surface. Every failure is the engine's own, left unwrapped for the caller: its eager
+  validation (`ExportError`) at seed, and during a fill a batch read's
+  `RunDatabaseError` or the merge's `ElectedKeyDuplicate` on a kind's first use.
 - **Does not touch the pacer or `fabulexa-forge stream`.** `pace_events` and the streaming CLI
   verb stay deterministic and byte-identical; the mixer adds nothing to them and depends
   on none of their timing.
@@ -69,9 +72,10 @@ the performance clock. It is stored as `FrontierState.frontier_sim_time` and is 
 until the first tick observed with `transport.playing = True`.
 
 - **Initialization tick** — the first tick with `playing = True`, taken iff
-  `frontier_sim_time is None and transport.playing`. If every buffer is empty, the
-  frontier is left uninitialized (`None`) and nothing releases. Otherwise it is set to
-  the **global minimum `event_sim_time`** across all non-empty seeded buffers, each edge
+  `frontier_sim_time is None and transport.playing`. If the feed is exhausted and every
+  buffer is empty, the frontier is left uninitialized (`None`) and nothing releases.
+  Otherwise it is set to the **global minimum `event_sim_time`** among the feed's
+  lookahead and the non-empty buffers' heads, each edge
   is initialized to `frontier − lag_T`, and **no frontier or edge advance is applied this
   tick** — but the per-topic release step still runs.
 - **A subsequent playing tick** advances the frontier by
@@ -131,31 +135,65 @@ arrival order is governed by lag, not by global `seq`.
 
 ### The async shell
 
-`schedule_releases` drives the loop until every buffer is empty. It takes a baseline
-`monotonic` reading before the first tick, so the first iteration's measured delta is
-`0.0`. Each tick begins with the **termination check** — if every buffer is empty, return
-immediately, before the `monotonic` read and the `advance` call, so a zero-event emit
-returns before `advance` is ever invoked. Otherwise it reads `monotonic`, computes the
+`schedule_releases` drives the loop until the feed is exhausted and every buffer is
+empty. It takes a baseline `monotonic` reading before the first tick, so the first
+iteration's measured delta is `0.0`. Each tick begins with the **termination check** — if
+the feed is exhausted and every buffer is empty, return immediately, before the
+`monotonic` read and the `advance` call, so a zero-event emit returns before `advance` is
+ever invoked. Otherwise it reads `monotonic`, computes the
 delta since the previous reading, stores this reading as the new previous reading **on
 every tick including paused ticks** (so a pause's real duration is never folded forward),
 calls `advance`, awaits `sink` once per released event in release order, then awaits
 `sleep(tick_seconds)`.
 
-Draining every buffer is the **only** internal exit: the coroutine carries no stop flag,
-so a run that never drains — a permanently muted non-empty topic, or a launch left paused
-— runs until the caller cancels the task. Because the loop awaits `sleep` every tick,
-cancellation always has a suspension point to land on.
+Draining the feed and every buffer is the **only** internal exit: the coroutine carries
+no stop flag, so a run that never drains — a permanently muted non-empty topic, or a
+launch left paused — runs until the caller cancels the task. Because the loop awaits
+`sleep` every tick, cancellation always has a suspension point to land on. An engine
+error raised by a fill propagates out of `advance` and fails the task; the caller's
+failure path owns it ([`mixer-control-plane.md`](mixer-control-plane.md) § Shutdown and
+error mapping).
 
-### Seeding
+### Seeding and filling
 
-`seed_mixer_run` drains `iter_stream_events` exactly once into one FIFO buffer per topic
-in `build_topic_set` order — declared-but-empty topics included — and builds the initial
-`ControlState` (the launch `Transport` plus one **neutral** `TopicDials` per topic) and a
-fresh `FrontierState` (`frontier_sim_time` `None`, an `edges` and a `delivery_edges` key
-for every topic, all `None`). Because events arrive in global `seq` order, each topic's
-buffer is already in `seq` / `event_sim_time` order. The buffering is whole-emit
-in-memory, appropriate at sanitized-fixture scale; a lagged or muted stream accumulates
-its backlog with no bound logic.
+`seed_mixer_run` runs the engine's eager pass (`iter_stream_events`), wraps the merged
+iterator in a `MixerFeed`, and **primes** it by reading the first event, so every
+stream's query executes during the mixer's synchronous setup, before serving starts. It
+creates one empty FIFO buffer per topic in `build_topic_set` order — declared-but-empty
+topics included — and builds the initial `ControlState` (the launch `Transport` plus one
+**neutral** `TopicDials` per topic) and a fresh `FrontierState` (`frontier_sim_time`
+`None`, an `edges` and a `delivery_edges` key for every topic, all `None`). It holds no
+event but the feed's head.
+
+`advance` fills before it releases. On a playing tick, once the frontier is set or
+advanced, `fill_buffers` moves every feed event with `event_sim_time ≤` the frontier into
+its topic's buffer, in feed order, leaving the first later event as the head; only then
+does the per-topic release step run. Events arrive in global `seq` order, so each topic's
+buffer stays in `seq` / `event_sim_time` order. A paused tick neither fills nor releases.
+Filling reads the feed's cursors on the caller's thread one batch at a time; the large
+read — the streams' sorts — happens at priming, so a fill during serving is short.
+
+| Condition | Result |
+|---|---|
+| Seed | Topic set, neutral dials and a fresh frontier; buffers empty; feed primed (an eager-pass error raises here) |
+| A playing tick | Frontier and edges advance; the buffers fill to the frontier; the release step runs |
+| A paused tick | Nothing advances, fills or releases |
+| A muted topic | Its edge holds, so its buffer keeps every event up to the frontier until unmuted: up to that topic's events in the muted span, never the rest of the run |
+| A zero-event emit | The feed is exhausted at seed; the first termination check returns |
+| `backlog` (buffer depth) | Events at or before the frontier that the topic has not released: 0 before the first play tick and after the drain; it climbs while lag, rate or mute holds a topic back |
+| An engine error during a fill | Propagates out of `fill_buffers` and `advance` unchanged; events released before it stay released |
+
+Releases are identical to a whole-run buffer's for every tick sequence: a topic's release
+edge never exceeds the frontier — lag is never negative and the edge is clamped to
+`frontier − lag` — so every event a whole-run buffer would release at a tick is in the
+filled buffer by then, in the same order. The mixer holds only what the operator is
+holding back.
+
+**The feed owns one idempotent close.** `MixerFeed.events` is a generator delegating to
+the engine's iterator (`yield from`), so `MixerFeed.close()` closes the engine's iterator
+and releases its cursors; closing a closed or exhausted generator does nothing. Its
+callers close it before the emit closes ([`mixer-control-plane.md`](mixer-control-plane.md)
+§ Launch lifecycle).
 
 ## Invariants
 
@@ -168,17 +206,23 @@ its backlog with no bound logic.
    rate is inert.
 3. **Only arrival is perturbed.** Released `StreamEvent`s are identical in `seq`, `op`,
    `kind`, `record_id`, `event_sim_time`, `ts`, `after`, `topic`, `route_table`,
-   `key_column`, and `key_value` to the seeded events. Within a topic, release order is `seq` order;
+   `key_column`, and `key_value` to the engine's events. Within a topic, release order is `seq` order;
    across topics it may differ — the intended out-of-order arrival. No value, no
    `event_sim_time`, and no `seq` is ever rewritten.
-4. **Determinism is relative to the injected clock and observed control.** `advance` is a
-   pure function of `(buffers, control snapshot, frontier state, Δreal)`: the same seeded
-   buffers, the same per-tick `Δreal` sequence, and the same `ControlState` values
+4. **Determinism is relative to the injected clock and observed control.** `advance`'s
+   return value is a function of `(feed contents, buffers, control snapshot, frontier
+   state, Δreal)` — reads beyond the feed's lookahead are its only I/O: the same engine
+   output, the same per-tick `Δreal` sequence, and the same `ControlState` values
    observed at each tick yield an identical released `(topic, event, tick-index)`
    sequence. The mixer makes no absolute-determinism guarantee over wall-clock or operator
    input — that is its declared purpose — but its core is fully reproducible under a fake
    clock and a scripted dial sequence, which is what makes it testable exactly as
    `pace_events` is.
+
+5. **Buffers are filled to the frontier and no further.** After every tick, every
+   buffered event has `event_sim_time` at or before the frontier, and every feed event at
+   or before the frontier is in a buffer. Releases equal a whole-run buffer's releases
+   for every tick sequence.
 
 These build on the engine guarantees the mixer relies on: `event_sim_time` is
 non-decreasing in `seq` within a topic, and every `StreamEvent` carries `topic` and
@@ -192,9 +236,12 @@ is within its documented bounds and does not re-validate or clamp. The wire-leve
 `speed ∈ [0.1, 1000]`, `rate ∈ [0.0, 4.0]`, `lag_ms ∈ [0, 300000]`, unknown-topic
 rejection — are enforced by the control-plane request models, not here. The three release
 invariants are enforced **structurally** by `advance` (the `min` ceiling, the rate-limited
-edge, the monotonic `max`), not by a validation runner. The only error path is the
-engine's existing eager validation, surfaced as `ExportError` from `iter_stream_events` at
-drain time and left to the caller to funnel.
+edge, the monotonic `max`), not by a validation runner. The error paths are the
+engine's: its eager validation, surfaced as `ExportError` from `seed_mixer_run`, and a
+fill's `RunDatabaseError` or `ElectedKeyDuplicate`, raised from `advance`; each is left
+to the caller to funnel. No error is pre-checked at seed: the elected-key guard can fail
+only on a corrupted emit, and reading every identity index at seed to move the error
+earlier would add a pass a conformant emit never needs.
 
 ## Rationale
 
@@ -224,6 +271,18 @@ drain time and left to the caller to funnel.
   (the educator writes none), so they are not a Principle-#7 default. The launch transport
   and the tick quantum, which the caller genuinely chooses, are required parameters with no
   default.
+- **Fill to the frontier, not a whole-run drain.** Draining the engine into per-topic
+  buffers before the first tick would hold every event of the run, each with a dict
+  after-image — more than the engine itself holds. Filling up to the frontier keeps the
+  buffers to what lag, rate or mute holds back, which is also the reading the FabulMixer
+  board shows: turn a lag fader up and that strip's backlog climbs; mute a strip and its
+  backlog runs away; raise the speed to drain. Priming at seed keeps the expensive read
+  in synchronous setup, where an error still exits before serving.
+- **The feed's close is the feed's.** Wrapping the engine's iterator in a delegating
+  generator gives the feed a close that reaches the engine through the language's
+  `yield from` semantics, without changing the engine's published `Iterator` contract
+  (shared by every streaming surface) and without production code testing whether a
+  feed is a generator. Test feeds are built from generators.
 - **`FrontierState` separate from `ControlState`.** The operator owns the dials; only
   `advance` owns the derived schedule. Splitting them keeps the mutation surface
   (`ControlState`) free of schedule internals and gives the meters surface a clean
@@ -247,15 +306,14 @@ The mixer owns the headless scheduler and nothing downstream of it:
 - **Multi-content runs.** A run carries the one content axis of its `StreamConfig`; every
   `TopicDials.content` equals that run's content. Merging `state-changes` and
   `membership-events` into one mixer run is out of scope.
-- **Bounded buffering, `seek`, `solo`, per-event warts (jitter / drop / duplicate),
-  scenes / automation / record, and scripted-determinism replay.** The scheduler buffers
-  whole-emit in memory and exposes only the transport and per-topic lag / rate / mute
-  dials.
+- **`seek`, `solo`, per-event warts (jitter / drop / duplicate), scenes / automation /
+  record, and scripted-determinism replay.** The scheduler exposes only the transport and
+  per-topic lag / rate / mute dials.
 
 ## Related
 
 | Doc | Why |
 |---|---|
-| [`streaming.md`](streaming.md) | The streaming exporter whose `iter_stream_events` / `build_topic_set` / `StreamEvent` the mixer consumes unchanged as its event source and dial-set enumerator — the declared stream names are the topic set (declared-but-empty topics included) the mixer seeds one buffer and one dial strip per. |
+| [`streaming.md`](streaming.md) | The streaming exporter whose `iter_stream_events` / `build_topic_set` / `StreamEvent` the mixer consumes unchanged as its event source and dial-set enumerator, and whose bounded reading (§ Bounded reading) the feed pulls only as far as the frontier — the declared stream names are the topic set (declared-but-empty topics included) the mixer seeds one buffer and one dial strip per. |
 | [`streaming-pacing.md`](streaming-pacing.md) | The pure, deterministic pacing sibling — the same pure-core / injected-clock split, the opposite determinism contract. |
 | [`mixer-control-plane.md`](mixer-control-plane.md) | The control plane that drives this scheduler — the run lifecycle, the HTTP control API, the async Kafka sink, and the meters derivation built over `schedule_releases`'s injection seam. |

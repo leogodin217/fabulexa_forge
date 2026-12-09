@@ -14,20 +14,14 @@ Covers:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import duckdb
+from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, prop_column, write_emit
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
-from exporters._emit_fixtures import (
-    _create_ddl,
-    _table_spec,
-    build_no_runtime_emit,
-    build_test_emit,
-)
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
     ColumnDecl,
@@ -41,49 +35,35 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.exporters.dimensional.engine import export_dimensional
 from fabulexa_forge.reader.emit import open_emit
 
-if TYPE_CHECKING:
-    pass
-
 # ---------------------------------------------------------------------------
 # Emit builders for rebasing tests
 # ---------------------------------------------------------------------------
 
-# sim_time values used in build_test_emit history rows (nanoseconds):
-#   j001.state: 5, 15, 25
-# Entity last_mutation_sim_time: 10, 20
-# UTC origin: 2024-01-01T00:00:00+00:00
+# The derived: timestamp tests read the shared spanning fixture (`spanning_dir`):
+# UTC origin 2024-01-01T00:00:00+00:00; customer last_mutation_sim_time 15, 40.
 
-_UTC_ORIGIN = datetime(2024, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+_CUSTOMER_CREATED = 10_000_000_000
+_CUSTOMER_LAST_MUTATION = 50_000_000_000
 
-_ACTOR_SCD2_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+_CUSTOMER = TypeDecl(
+    name="customer",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    properties=(
+        prop_column(
+            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
     ),
-]
-
-_SCD2_HISTORY_COLUMNS: list[dict[str, object]] = [
-    {"name": "fork_path", "type": "VARCHAR"},
-    {"name": "kind", "type": "VARCHAR"},
-    {"name": "record_id", "type": "VARCHAR"},
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
+)
 
 
 def build_scd2_emit(tmp_path: Path, runtime_block: dict[str, str] | None) -> Path:
     """Build a minimal emit with SCD-2-capable records and history.
 
     Creates:
-      - records__actor: two rows with history_tracked status column
-      - history: status changes at sim_time 10_000_000_000 and 50_000_000_000 ns
+      - records__customer: one row with a history_tracked status column
+      - history: status changes at sim_time 10_000_000_000 (its creation seed)
+        and 50_000_000_000 ns
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -93,42 +73,39 @@ def build_scd2_emit(tmp_path: Path, runtime_block: dict[str, str] | None) -> Pat
         tmp_path (the emit directory).
     """
     tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__actor", _ACTOR_SCD2_COLUMNS))
-    conn.execute(_create_ddl("history", _SCD2_HISTORY_COLUMNS))
-
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "a001", 0, True, 50_000_000_000, 0, "active"],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "actor", "a001", "status", 10_000_000_000, "pending"],
-    )
-    conn.execute(
-        'INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)',
-        ["trunk", "actor", "a001", "status", 50_000_000_000, "active"],
-    )
-    conn.close()
-
-    extra: dict[str, object] = {"enum_domains": {"actor": {}}}
-    if runtime_block is not None:
-        extra["runtime"] = runtime_block
-
     write_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                "records__actor", "records", _ACTOR_SCD2_COLUMNS, 1, record_kind="actor"
-            ),
-            _table_spec("history", "fixed", _SCD2_HISTORY_COLUMNS, 2),
+        types=[_CUSTOMER],
+        rows={
+            "records__customer": [
+                {
+                    **structural_row(
+                        "a001",
+                        0,
+                        _CUSTOMER_CREATED,
+                        _CUSTOMER_LAST_MUTATION,
+                        "listed",
+                        None,
+                    ),
+                    "prop__status": "active",
+                }
+            ],
+            "history": [
+                history_row("customer", "a001", "status", _CUSTOMER_CREATED, "pending"),
+                history_row(
+                    "customer", "a001", "status", _CUSTOMER_LAST_MUTATION, "active"
+                ),
+            ],
+        },
+        branches=[
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 100_000_000_000,
+                "replication": "",
+            }
         ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 100_000_000_000}],
-        extra=extra,
-        # enum_domains.actor is deliberately {} (no domain values declared for
-        # this fixture) — the vendored schema requires a non-empty object here.
-        schema_valid=False,
+        extra={} if runtime_block is None else {"runtime": runtime_block},
     )
     return tmp_path
 
@@ -140,10 +117,10 @@ def make_timestamp_config() -> ExportConfig:
         dimensional=DimensionalConfig(
             tables=[
                 TableDecl(
-                    name="dim_entity",
+                    name="dim_customer",
                     role="dim",
                     scd="type1",
-                    source=SourceDecl(grain="records", kind="entity"),
+                    source=SourceDecl(grain="records", kind="customer"),
                     key=["id"],
                     columns=[
                         ColumnDecl(name="id", **{"from": "record_id"}),
@@ -167,10 +144,10 @@ def make_scd2_config() -> ExportConfig:
         dimensional=DimensionalConfig(
             tables=[
                 TableDecl(
-                    name="dim_actor",
+                    name="dim_customer",
                     role="dim",
                     scd="type2",
-                    source=SourceDecl(grain="records", kind="actor"),
+                    source=SourceDecl(grain="records", kind="customer"),
                     key=["id", "valid_from"],
                     columns=[
                         ColumnDecl(name="id", **{"from": "record_id"}),
@@ -202,19 +179,16 @@ def _query_timestamps(db_path: Path, table: str, col: str) -> list[object]:
 # ---------------------------------------------------------------------------
 
 
-def test_utc_identity_anchor_same_values(tmp_path: Path) -> None:
+def test_utc_identity_anchor_same_values(tmp_path: Path, spanning_dir: Path) -> None:
     """Identity export over a UTC sidecar yields same timestamps as the sidecar origin.
 
-    With UTC timezone and start_datetime=2024-01-01T00:00:00+00:00, sim_time=10s
-    (10_000_000_000 ns) should render as 2024-01-01T00:00:10+00:00.
+    With UTC timezone and start_datetime=2024-01-01T00:00:00+00:00, the
+    customers' last_mutation_sim_time (15 and 40 ns) render on 2024-01-01.
     """
-    emit_path = tmp_path / "emit"
-    emit_path.mkdir()
-    emit_dir = build_test_emit(emit_path)
     config = make_timestamp_config()
     out_path = tmp_path / "out.duckdb"
 
-    with open_emit(emit_dir) as emit:
+    with open_emit(spanning_dir) as emit:
         sidecar_runtime = emit.sidecar.runtime()
         anchor = resolve_effective_anchor(sidecar_runtime, None, None, None)
         export_dimensional(
@@ -228,7 +202,7 @@ def test_utc_identity_anchor_same_values(tmp_path: Path) -> None:
             supplements=(),
         )
 
-    timestamps = _query_timestamps(out_path, "dim_entity", "ts")
+    timestamps = _query_timestamps(out_path, "dim_customer", "ts")
     assert len(timestamps) == 2
     # Both values are TIMESTAMP type (not raw integers) — the anchor was applied
     for ts in timestamps:
@@ -274,7 +248,7 @@ def test_dst_zone_renders_correct_offset(tmp_path: Path) -> None:
             supplements=(),
         )
 
-    valid_froms = _query_timestamps(out_path, "dim_actor", "valid_from")
+    valid_froms = _query_timestamps(out_path, "dim_customer", "valid_from")
     # sim_time=10_000_000_000 ns = 10s after origin = 2024-06-01T12:00:10 UTC
     # In EDT (UTC-4): 2024-06-01T08:00:10
     assert len(valid_froms) >= 1
@@ -288,21 +262,20 @@ def test_dst_zone_renders_correct_offset(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_rebase_origin_shift_moves_all_timestamps(tmp_path: Path) -> None:
+def test_rebase_origin_shift_moves_all_timestamps(
+    tmp_path: Path, spanning_dir: Path
+) -> None:
     """Rebasing to a later base_date shifts every timestamp by exactly the delta.
 
     Inter-event deltas must remain invariant under the shift.
     """
-    emit_path = tmp_path / "emit"
-    emit_path.mkdir()
-    emit_dir = build_test_emit(emit_path)
     config = make_timestamp_config()
 
     out_original = tmp_path / "original.duckdb"
     out_rebased = tmp_path / "rebased.duckdb"
 
     # Original: identity anchor (2024-01-01 UTC)
-    with open_emit(emit_dir) as emit:
+    with open_emit(spanning_dir) as emit:
         sidecar_runtime = emit.sidecar.runtime()
         anchor_original = resolve_effective_anchor(sidecar_runtime, None, None, None)
         export_dimensional(
@@ -318,7 +291,7 @@ def test_rebase_origin_shift_moves_all_timestamps(tmp_path: Path) -> None:
 
     # Rebased: 7 days later (still UTC)
     later_base = datetime(2024, 1, 8, 0, 0, 0)  # naive, 7 days later
-    with open_emit(emit_dir) as emit:
+    with open_emit(spanning_dir) as emit:
         sidecar_runtime = emit.sidecar.runtime()
         anchor_rebased = resolve_effective_anchor(
             sidecar_runtime, None, later_base, "UTC"
@@ -334,8 +307,8 @@ def test_rebase_origin_shift_moves_all_timestamps(tmp_path: Path) -> None:
             supplements=(),
         )
 
-    ts_original = _query_timestamps(out_original, "dim_entity", "ts")
-    ts_rebased = _query_timestamps(out_rebased, "dim_entity", "ts")
+    ts_original = _query_timestamps(out_original, "dim_customer", "ts")
+    ts_rebased = _query_timestamps(out_rebased, "dim_customer", "ts")
 
     assert len(ts_original) == len(ts_rebased)
     expected_delta = timedelta(days=7)
@@ -383,22 +356,21 @@ def test_rebase_origin_shift_moves_all_timestamps(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_rezone_same_instant_different_wall_clock(tmp_path: Path) -> None:
+def test_rezone_same_instant_different_wall_clock(
+    tmp_path: Path, spanning_dir: Path
+) -> None:
     """Re-zone only: same absolute instants, displayed wall clock differs by the zone.
 
     UTC vs America/New_York (UTC-5 in January): timestamps differ by 5 hours wall-clock
     but represent the same absolute instants.
     """
-    emit_path = tmp_path / "emit"
-    emit_path.mkdir()
-    emit_dir = build_test_emit(emit_path)
     config = make_timestamp_config()
 
     out_utc = tmp_path / "utc.duckdb"
     out_ny = tmp_path / "ny.duckdb"
 
     # Identity anchor (UTC)
-    with open_emit(emit_dir) as emit:
+    with open_emit(spanning_dir) as emit:
         sidecar_runtime = emit.sidecar.runtime()
         anchor_utc = resolve_effective_anchor(sidecar_runtime, None, None, None)
         export_dimensional(
@@ -413,7 +385,7 @@ def test_rezone_same_instant_different_wall_clock(tmp_path: Path) -> None:
         )
 
     # Re-zone to America/New_York (no base_date override)
-    with open_emit(emit_dir) as emit:
+    with open_emit(spanning_dir) as emit:
         sidecar_runtime = emit.sidecar.runtime()
         anchor_ny = resolve_effective_anchor(
             sidecar_runtime, None, None, "America/New_York"
@@ -429,8 +401,8 @@ def test_rezone_same_instant_different_wall_clock(tmp_path: Path) -> None:
             supplements=(),
         )
 
-    ts_utc = _query_timestamps(out_utc, "dim_entity", "ts")
-    ts_ny = _query_timestamps(out_ny, "dim_entity", "ts")
+    ts_utc = _query_timestamps(out_utc, "dim_customer", "ts")
+    ts_ny = _query_timestamps(out_ny, "dim_customer", "ts")
 
     assert len(ts_utc) == len(ts_ny)
     # All NY timestamps should be 5 hours behind UTC (Jan = EST = UTC-5)
@@ -504,8 +476,8 @@ def test_scd_window_rebases_same_as_timestamp(tmp_path: Path) -> None:
             supplements=(),
         )
 
-    vf_identity = _query_timestamps(out_identity, "dim_actor", "valid_from")
-    vf_rebased = _query_timestamps(out_rebased, "dim_actor", "valid_from")
+    vf_identity = _query_timestamps(out_identity, "dim_customer", "valid_from")
+    vf_rebased = _query_timestamps(out_rebased, "dim_customer", "valid_from")
 
     assert len(vf_identity) == len(vf_rebased)
     expected_delta = timedelta(days=30)
@@ -526,8 +498,8 @@ def test_scd_window_rebases_same_as_timestamp(tmp_path: Path) -> None:
         )
 
     # valid_to should also shift by 30 days
-    vt_identity = _query_timestamps(out_identity, "dim_actor", "valid_to")
-    vt_rebased = _query_timestamps(out_rebased, "dim_actor", "valid_to")
+    vt_identity = _query_timestamps(out_identity, "dim_customer", "valid_to")
+    vt_rebased = _query_timestamps(out_rebased, "dim_customer", "valid_to")
     # valid_to can be NULL for the last version; check non-null values
     pairs = [
         (o, r)
@@ -558,19 +530,17 @@ def test_scd_window_rebases_same_as_timestamp(tmp_path: Path) -> None:
 
 def test_no_anchor_yields_raw_integers(tmp_path: Path) -> None:
     """No sidecar runtime + no rebase -> raw sim_time integer output."""
-    emit_path = tmp_path / "emit"
-    emit_path.mkdir()
-    emit_dir = build_no_runtime_emit(emit_path)
+    emit_dir = build_scd2_emit(tmp_path / "emit", runtime_block=None)
 
     config = ExportConfig(
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
                 TableDecl(
-                    name="dim_entity",
+                    name="dim_customer",
                     role="dim",
                     scd="type1",
-                    source=SourceDecl(grain="records", kind="entity"),
+                    source=SourceDecl(grain="records", kind="customer"),
                     key=["id"],
                     columns=[
                         ColumnDecl(name="id", **{"from": "record_id"}),
@@ -603,8 +573,8 @@ def test_no_anchor_yields_raw_integers(tmp_path: Path) -> None:
         )
 
     conn = duckdb.connect(str(out_path), read_only=True)
-    rows = conn.execute('SELECT "ts" FROM "dim_entity"').fetchall()
-    describe_rows = conn.execute("DESCRIBE dim_entity").fetchall()
+    rows = conn.execute('SELECT "ts" FROM "dim_customer"').fetchall()
+    describe_rows = conn.execute("DESCRIBE dim_customer").fetchall()
     conn.close()
 
     assert len(rows) == 1
@@ -615,5 +585,5 @@ def test_no_anchor_yields_raw_integers(tmp_path: Path) -> None:
     assert "BIGINT" in col_type_str or "INT" in col_type_str, (
         f"Expected integer type for no-anchor ts, got {col_type_str}"
     )
-    # Value should be the raw sim_time integer (10 from build_no_runtime_emit)
-    assert rows[0][0] == 10
+    # Value should be the raw sim_time integer (the customer's last mutation)
+    assert rows[0][0] == _CUSTOMER_LAST_MUTATION

@@ -1,0 +1,49 @@
+sprint: authoring-surface
+parent_branch: base-format-15
+baseline_sha: 98febcfbb53edca24ecf3f1e056b81d0464cb43a
+started: 2026-12-07
+current_phase: 2
+capabilities:
+  - source-exporter: [table ignore list, init ignore for references into commented-out kinds]
+  - recipes: [source/source-ignore, dim-type1-filter-split rename]
+  - authoring-skills: [export-config rewritten for format 15, corrupt-config sweep]
+  - repo-hygiene: [examples/*/bundle deleted, zero_rows docstring, dead .gitignore entry]
+gates:
+  # Area suites, shuffled order (pytest-randomly default). Never -p no:randomly.
+  # About 3 min on 98febcf. Phase-specific gates beyond this (phase 1's full
+  # make check and its two real-emit runs) are in spec.md and phases.<N>.extra_gates.
+  tests:
+    - "uv run pytest tests/config tests/exporters/source tests/recipes tests/datasets tests/qa tests/test_cli_init.py tests/test_version_literal_hygiene.py"
+sprint_end_gate: "~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: complete
+    name: "ignore: on source tables, and init writes it"
+    demo: "docs/sprints/authoring-surface/demos/phase_1_ignore_closure.py"
+    extra_gates:
+      - "~/.claude/handoffs/control2/gate make check"   # models.py is a shared surface
+      - "~/.claude/handoffs/control2/gate --exclusive /usr/bin/time -v timeout 300 uv run python docs/sprints/authoring-surface/demos/phase_1_ignore_closure.py --emit /home/leo/.cache/forge-control/emits/5f64ab82/nhs/bundle"
+      - "~/.claude/handoffs/control2/gate --exclusive /usr/bin/time -v timeout 300 uv run python docs/sprints/authoring-surface/demos/phase_1_ignore_closure.py --emit /home/leo/.cache/forge-control/emits/5f64ab82/ride-sharing/bundle"
+    steps:
+      - kind: source
+        summary: "SourceTableDecl.ignore + table_shape; plan-time ignore on state and junction tables; init's unshipped-reference rule; source-ignore recipe; closure demo; source.md, CAPABILITIES and recipes-index rows"
+      - kind: author
+        summary: "Parse, plan, export, marked-bundle and init tests per spec Phase 1 Tests, incl. the closure test and its mutant"
+        files:
+          - "tests/config/test_source_config.py"
+          - "tests/exporters/source/test_ignore_plan.py"
+          - "tests/exporters/source/test_init.py"
+          - "tests/exporters/source/test_corrupted_bundle.py"
+  2:
+    status: complete
+    name: "The authoring surface: skills, recipe name, dead folders"
+    demo: "docs/sprints/authoring-surface/demos/phase_2_authoring_surface.py"
+    steps:
+      - kind: source
+        summary: "Rewrite the export-config skill for format 15; sweep corrupt-config; git mv the recipe to dim-type1-filter-split; git rm -r the eight examples/<w>/bundle paths; zero_rows docstring; .gitignore entry; phase 2 demo"
+      - kind: author
+        summary: "Blind skill test: a fresh agent writes a ride-sharing dimensional config from the skill alone, gates it 5/5, and reports every skill gap (spec Phase 2)"
+        files:
+          - "docs/sprints/authoring-surface/skill-test/"
+      - kind: source
+        summary: "Fold each gap in skill-test/report.md into the export-config skill (or record why not); re-run the phase 2 demo"

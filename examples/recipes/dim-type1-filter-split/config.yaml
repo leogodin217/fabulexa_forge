@@ -1,0 +1,61 @@
+# Recipe: dim-type1-filter-split
+# ============================================================
+# Demonstrates splitting one type into several Type-1 dimensions, one per
+# value of a discriminator property, using a records-grain `filter`.
+#
+# A type sometimes carries a property whose value names what kind of thing
+# each record is (e.g. staff with prop__staff_type ∈ {nurse, physician}).
+# When the warehouse wants one dimension per value, filter the records grain
+# on that property: each table keeps only the records holding its value.
+# (A population the scenario declares as its own type needs no filter — it
+# already has its own records__<type> table.)
+#
+# The records-grain `filter`:
+#   filter: { <prop column>: <value> }  — keep only records whose column
+#           equals the value (records grain only). Each filtered table is an
+#           independent dimension.
+#
+# Fixture world (recipe emit):
+#   records__staff — s001 (staff_type=nurse), s002 (staff_type=physician)
+#
+# Output:
+#   dim_nurse     — 1 row (s001 / Nora Vega)
+#   dim_physician — 1 row (s002 / Owen Reed)
+
+mode: dimensional
+
+dimensional:
+  tables:
+    - name: dim_nurse
+      role: dim
+      scd: type1
+      source:
+        grain: records
+        kind: staff
+        filter:
+          prop__staff_type: nurse     # keep only nurse records
+      key: [staff_id]
+      columns:
+        - name: staff_id
+          from: record_id
+        - name: name
+          from: prop__name
+        - name: role_type
+          from: prop__staff_type
+
+    - name: dim_physician
+      role: dim
+      scd: type1
+      source:
+        grain: records
+        kind: staff
+        filter:
+          prop__staff_type: physician  # keep only physician records
+      key: [staff_id]
+      columns:
+        - name: staff_id
+          from: record_id
+        - name: name
+          from: prop__name
+        - name: role_type
+          from: prop__staff_type

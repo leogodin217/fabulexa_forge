@@ -42,8 +42,9 @@ supported `base_format_version`, defined by `contract/base-format.md` +
   coupling. The standalone `.venv` makes this physical — anything outside the contract
   is unresolvable, and mypy-strict and the tests surface any stray import.
 - **Read the sidecar, not this spec.** `base.json` is the authoritative, *per-emit*
-  table and column list. The spec is the *minimum* — producers add provenance columns
-  and future-version fields. Never hard-code column lists from the spec.
+  table and column list. The spec is the *minimum* — each emit carries its own kinds
+  and value columns, and its sidecar may carry fields the spec does not list. Never
+  hard-code column lists from the spec.
 - **Version-gate.** Refuse any `base_format_version` the vendored contract does not
   define. No auto-upgrade.
 - **Vendored, not linked.** `contract/` holds copies, re-synced when the spec version
@@ -96,10 +97,13 @@ Non-negotiable. Every decision must be checkable against these.
      of the author-declared range, byte-identical for the same range; the
      manifest records the range. Its rows are the only exporter values that
      trace to neither the emit nor an author-supplied cell.
-   - **Corrupters** — they intentionally break **semantic** conformance (C6/C7)
-     to inject realistic data-quality defects while preserving **structural**
-     conformance (C1–C5); `defects.json` names every injected defect. Breaking
-     the data is the corrupter's declared purpose; an exporter never does it.
+   - **Corrupters** — they intentionally break conformance to inject realistic
+     data-quality defects, structural checks included (a `schema_drift` column act
+     can break C3 or C12); `defects.json` names every injected defect and every
+     check it breaks, and `corrupt` refuses (exit 1) an output that fails a check it
+     did not declare, as a forge defect. Breaking the data is the corrupter's
+     declared purpose; an exporter never does it — it exports a corrupted bundle as
+     well as it can, warts and all.
 
    Nothing else may fabricate. A new source of output values is an amendment to
    this list, not a local decision.
@@ -203,7 +207,7 @@ one external surface: adapting to its version bumps is versioning, not a shim.)
 
 | Stage | Scope | Status |
 |---|---|---|
-| 1 | Reader + conformance (C1–C15), trunk-only | Shipped |
+| 1 | Reader + conformance (`validate` runs C1–C13 and C15–C20; the contract has no C14), trunk-only | Shipped |
 | 2 | Dimensional exporter, config envelope, CSV/DuckDB writers, anchor, `export` + `init` | Shipped |
 | 3 | Source + base + streaming exporters, derivations layer, incremental driver, playback, mixer | Shipped |
 | 4 | Corrupter family + defect manifest | Shipped |
@@ -219,8 +223,9 @@ parked pending a contract extension.
 
 These come from the bundle contract (`contract/`) — **never alias them**: emit, base layer, sidecar
 (`base.json`), `fork_path`, branch, trunk, slice / `slice_at`, pin / `pinned_ids`,
-`runtime` anchor, firing, history (long-form SCD-2), membership interval,
-fixed-category / records-category / membership-category table, provenance opt-in.
+`runtime` anchor, history (long-form SCD-2), membership interval,
+fixed-category / records-category / membership-category table, declared type, engine
+kind, collection, lifecycle.
 
 Repo-local terms: **exporter** (base → different shape), **corrupter** (base → broken
 base), **export config**, **target shape**, **fidelity**, **reader**, **recipe**
@@ -247,7 +252,7 @@ mode, adjust YAML, and run the CLI. They do not write Python.
 - Fabricate data in an exporter (Principle #3). Supplements and the generated
   calendar are its named exceptions — a supplement's cells are never interpreted,
   filled, or derived from; the calendar derives from nothing but its declared
-  range. Only corrupters break conformance, and only C6/C7.
+  range. Only corrupters break conformance, and only as declared in `defects.json`.
 
 ---
 

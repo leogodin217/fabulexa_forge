@@ -20,7 +20,6 @@ from pathlib import Path
 
 import duckdb
 from _support.sidecar_builder import (
-    enum_options,
     identity_column,
     key_space,
     partition_key,
@@ -117,7 +116,6 @@ def build_base_test_emit(
     conn.close()
 
     extra: dict[str, object] = {
-        "record_roles": {"patient": "dimension"},
         "runtime": {
             "timezone": "UTC",
             "start_datetime": "2024-01-01T00:00:00+00:00",
@@ -241,7 +239,6 @@ def build_base_render_election_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 5 * DAY_NS}],
         extra={
-            "record_roles": {"patient": "dimension"},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
@@ -337,7 +334,6 @@ def build_base_value_election_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 5 * DAY_NS}],
         extra={
-            "record_roles": {"widget": "dimension"},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
@@ -389,7 +385,6 @@ def build_corrupted_presentation_id_patient_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 5 * DAY_NS}],
         extra={
-            "record_roles": {"patient": "dimension"},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
@@ -576,7 +571,6 @@ def build_reference_edge_emit(
     conn.close()
 
     extra: dict[str, object] = {
-        "record_roles": {"target": "dimension", "actor": "dimension"},
         "runtime": {
             "timezone": "UTC",
             "start_datetime": "2024-01-01T00:00:00+00:00",
@@ -611,79 +605,6 @@ def build_reference_edge_emit(
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 5 * DAY_NS}],
         extra=extra,
-    )
-    return tmp_path
-
-
-def build_corrupted_edge_target_emit(tmp_path: Path) -> Path:
-    """Build a `target` kind whose two records share one `presentation_id`
-    ("T_DUP"), referenced by a single `actor` record — the per-edge guard's
-    target: a corrupted elected edge key must fail `build_base_query_specs`
-    before any writer runs.
-
-    Args:
-        tmp_path: Directory to write the emit artifacts into.
-
-    Returns:
-        tmp_path (the emit directory).
-    """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_create_ddl("records__target", _TARGET_ELECTION_COLUMNS))
-    conn.execute(_create_ddl("records__actor", _ACTOR_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-
-    for record_id, record_index in (("t_dup_a", 0), ("t_dup_b", 1)):
-        conn.execute(
-            'INSERT INTO "records__target" VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
-            ["trunk", record_id, "T_DUP", 0, True, 0, record_index],
-        )
-    conn.execute(
-        'INSERT INTO "records__actor" VALUES'
-        " (?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, NULL)",
-        ["trunk", "a001", 0, True, 0, 0, "t_dup_a"],
-    )
-    conn.close()
-
-    write_emit(
-        tmp_path,
-        tables=[
-            {
-                "name": "records__target",
-                "category": "records",
-                "record_kind": "target",
-                "columns": _TARGET_ELECTION_COLUMNS,
-                "rows": 2,
-            },
-            {
-                "name": "records__actor",
-                "category": "records",
-                "record_kind": "actor",
-                "columns": _ACTOR_COLUMNS,
-                "rows": 1,
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLUMNS,
-                "rows": 0,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 5 * DAY_NS}],
-        extra={
-            "record_roles": {"target": "dimension", "actor": "dimension"},
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
-            "presentation_keys": {
-                "target": {
-                    "key": partition_key(
-                        key_space("counter", prefix="T_", width=3, start=1)
-                    )
-                }
-            },
-        },
     )
     return tmp_path
 
@@ -747,7 +668,6 @@ def build_duplicated_target_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 5 * DAY_NS}],
         extra={
-            "record_roles": {"target": "dimension", "actor": "dimension"},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
@@ -759,10 +679,8 @@ def build_duplicated_target_emit(tmp_path: Path) -> Path:
 
 def build_base_keys_emit(tmp_path: Path) -> Path:
     """Build a two-kind emit for `declare_keys` engine tests: `patient` carries
-    a flat whole-column presentation_keys claim, `doctor` carries a
-    partitioned entry whose rollup derives no claim (two counter-class
-    sub-types sharing an empty prefix — not pairwise union-safe) — declared
-    identity keys only despite carrying a `presentation_keys` entry.
+    a presentation_keys claim, `doctor` carries none — declared identity keys
+    only.
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -814,31 +732,15 @@ def build_base_keys_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 5 * DAY_NS}],
         extra={
-            "record_roles": {"patient": "dimension", "doctor": "dimension"},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
             },
-            "enum_domains": {"doctor": {"doctor_type": enum_options("a", "b")}},
             "presentation_keys": {
                 "patient": {
                     "key": partition_key(
                         key_space("record_index", prefix="", width=4, start=1)
                     )
-                },
-                "doctor": {
-                    "sub_types": {
-                        "a": partition_key(
-                            key_space("counter", prefix="", width=3, start=1)
-                        ),
-                        "b": partition_key(
-                            key_space("counter", prefix="", width=3, start=1)
-                        ),
-                    },
-                    # unique_within omitted: both sub-types share an empty
-                    # counter prefix and are not pairwise union-safe.
-                    "branch_stable": False,
-                    "slice_stable": False,
                 },
             },
         },
@@ -900,157 +802,9 @@ def build_multi_kind_base_emit(tmp_path: Path) -> Path:
         ],
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 5 * DAY_NS}],
         extra={
-            "record_roles": {"patient": "dimension", "doctor": "dimension"},
             "runtime": {
                 "timezone": "UTC",
                 "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
-        },
-    )
-    return tmp_path
-
-
-_TARGET_MIXED_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "presentation_id", "type": "VARCHAR"},
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__target_type",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="slice_only",
-    ),
-]
-
-_WIDGET_COLUMNS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__target_id",
-        "VARCHAR",
-        history_tracked=False,
-        temporal_class="constant",
-        references="target",
-    ),
-    identity_column("ref_index__target_id", "BIGINT"),
-]
-
-
-def build_mixed_edge_election_emit(
-    tmp_path: Path, *, corrupt_alpha: bool = False
-) -> Path:
-    """Build a sub-typed `target` kind (alpha/beta domain, presentation_id
-    registry-declared for alpha only) referenced by a flat `widget` kind —
-    the excluded mixed-election edge fixture: `target` is excluded from
-    base's own output (so its own populations need not elect uniformly, per
-    `base.exclude`), but `widget`'s `prop__target_id` edge admits both
-    populations under a mixed election (alpha -> presentation_id, beta ->
-    record_index — a union-safe pair, `ALPHA_` beside the empty
-    record_index prefix), rendering a per-row CASE in one VARCHAR column.
-
-    - w_a1: alpha population, presentation_id "ALPHA_001".
-    - w_b1: beta population, presentation_id NULL (undeclared — beta elects
-        record_index, never reads the registry).
-    - g1: references w_a1 (alpha).
-    - g2: references w_b1 (beta).
-
-    Args:
-        tmp_path: Directory to write the emit artifacts into.
-        corrupt_alpha: When True, adds a second alpha record (`w_a2`) sharing
-            `w_a1`'s "ALPHA_001" presentation_id — the per-edge guard's
-            target: a corrupted elected key within a proper-subset admitted
-            population must fail `build_base_query_specs`.
-
-    Returns:
-        tmp_path (the emit directory).
-    """
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_create_ddl("records__target", _TARGET_MIXED_COLUMNS))
-    conn.execute(_create_ddl("records__widget", _WIDGET_COLUMNS))
-    conn.execute(_create_ddl("history", _HISTORY_COLUMNS))
-
-    conn.execute(
-        'INSERT INTO "records__target" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "w_a1", "ALPHA_001", 0, True, 0, 0, "alpha"],
-    )
-    if corrupt_alpha:
-        conn.execute(
-            'INSERT INTO "records__target" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-            ["trunk", "w_a2", "ALPHA_001", 0, True, 0, 1, "alpha"],
-        )
-    conn.execute(
-        'INSERT INTO "records__target" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-        ["trunk", "w_b1", None, 0, True, 0, 2 if corrupt_alpha else 1, "beta"],
-    )
-
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, NULL)',
-        ["trunk", "g1", 0, True, 0, 0, "w_a1"],
-    )
-    conn.execute(
-        'INSERT INTO "records__widget" VALUES (?, ?, ?, ?, NULL, ?, ?, ?, NULL)',
-        ["trunk", "g2", 0, True, 0, 1, "w_b1"],
-    )
-
-    conn.close()
-
-    write_emit(
-        tmp_path,
-        tables=[
-            {
-                "name": "records__target",
-                "category": "records",
-                "record_kind": "target",
-                "columns": _TARGET_MIXED_COLUMNS,
-                "rows": 3 if corrupt_alpha else 2,
-            },
-            {
-                "name": "records__widget",
-                "category": "records",
-                "record_kind": "widget",
-                "columns": _WIDGET_COLUMNS,
-                "rows": 2,
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": _HISTORY_COLUMNS,
-                "rows": 0,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 5 * DAY_NS}],
-        extra={
-            "record_roles": {"target": "dimension", "widget": "dimension"},
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            },
-            "enum_domains": {"target": {"target_type": enum_options("alpha", "beta")}},
-            "presentation_keys": {
-                "target": {
-                    "sub_types": {
-                        "alpha": partition_key(
-                            key_space("counter", prefix="ALPHA_", width=3, start=1)
-                        ),
-                    },
-                    # A singleton declared set: the rollup equals alpha's own
-                    # scalars (the union algebra over one entry).
-                    "unique_within": "emit",
-                    "branch_stable": False,
-                    "slice_stable": False,
-                },
             },
         },
     )

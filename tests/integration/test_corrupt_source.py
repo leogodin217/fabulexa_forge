@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 
 from _support.notices import discard_notice_sink
-from reader._fixtures_build import build_spanning
+from reader._fixtures_build import build_history_series
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
@@ -34,7 +34,7 @@ from fabulexa_forge.reader.emit import open_emit
 
 def _null_doctor_name_config() -> CorruptConfig:
     """A one-operation corrupt config: null `records__doctor`'s `prop__name`
-    cell on d001 alone (the spanning fixture now carries three doctor rows —
+    cell on d001 alone (the history_series fixture carries several doctor rows —
     `where` scopes the operation to exactly the one row this test declares
     and later observes as the defect).
     """
@@ -59,7 +59,8 @@ def test_corrupt_then_source_export_surfaces_declared_defect(tmp_path: Path) -> 
     """A source export over a corrupted emit succeeds; the declared defect (a
     nulled `records__doctor.prop__name` cell) is observable in the dump."""
     source_dir = tmp_path / "source"
-    build_spanning(source_dir)
+    source_dir.mkdir()
+    build_history_series(source_dir)
 
     corrupt_dir = tmp_path / "corrupted"
     with open_emit(source_dir) as emit:

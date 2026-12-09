@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.streaming.mixer.scheduler import (
         ControlState,
         FrontierState,
+        MixerFeed,
     )
     from fabulexa_forge.exporters.streaming.types import StreamEvent
 
@@ -32,6 +33,9 @@ class MixerRunState:
     anchor: "EffectiveAnchor"
     monotonic: Callable[[], float]
     play_origin_monotonic: float | None
+    feed: "MixerFeed"
+    """The run's feed over the engine's merged events; advance fills buffers from it
+    and serve closes its iterator at shutdown."""
     consumer: "ConsumerRunState | None" = None
     """Present iff launched with --consumer; the second control + derived-state pair the
     same event loop owns. None for a producer-only run (today's behavior)."""

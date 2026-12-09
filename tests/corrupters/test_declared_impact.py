@@ -1,0 +1,477 @@
+"""The declared-impact claims, end to end.
+
+Each test runs `corrupt_emit` on a fixture the claim names, reads the written
+`defects.json` and, where the claim says so, `validate`'s verdict on the
+corrupted emit. One test per claim of
+the corrupters-over-declared-types design (its claim list is in git history at
+tag base-format-15-27; the contract is `docs/architecture/corrupters.md`), named
+`test_claim_<n>_...`; a claim that enumerates cases is parametrized one id per
+case.
+
+Fixtures: the bed world (`recipes._recipe_fixture.build_recipe_emit`), the
+conformance spanning fixture (`reader._fixtures_build.build_spanning`), the
+dimensional spanning fixture (`_support.spanning.write_spanning`) and, for
+claim 16's `required` column, a one-type `write_emit` emit built here.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from _support.emit_rows import structural_row
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
+from reader._fixtures_build import build_spanning
+from recipes._recipe_fixture import DAY, build_recipe_emit
+
+from fabulexa_forge.config.models import (
+    Amount,
+    DeleteRows,
+    Distribution,
+    DuplicateRows,
+    FreezeSeries,
+    InsertRows,
+    MutationTypo,
+    ShiftCollide,
+    ShiftOffset,
+    ShiftSimTime,
+    Target,
+)
+from fabulexa_forge.reader import open_emit
+
+from ._claims import (
+    corrupt_and_validate,
+    null_every,
+    rows_where,
+    write_dimensional_spanning,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from fabulexa_forge.config.models import CorruptOperation
+
+
+def _row_keys(defect: dict[str, Any]) -> dict[str, str]:
+    """A row or cell defect's RowRef keys, by column name."""
+    return dict(defect["location"]["row"]["keys"])
+
+
+def _write_required_name_emit(dest: Path) -> None:
+    """A one-type emit whose author column `prop__name` declares `required`.
+
+    `person` is a listed dimension with one untracked VARCHAR `prop__name`
+    (`required: true`) and one record, p1.
+    """
+    person = TypeDecl(
+        name="person",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(
+            prop_column(
+                "prop__name",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+                required=True,
+            ),
+        ),
+    )
+    write_emit(
+        dest,
+        types=(person,),
+        rows={
+            "history": [],
+            "records__person": [
+                {**structural_row("p1", 0, 0, 0, "listed", None), "prop__name": "Ada"}
+            ],
+        },
+    )
+
+
+def _delete(target: Target) -> DeleteRows:
+    """`delete_rows` of one row of `target`."""
+    return DeleteRows(kind="delete_rows", target=target, amount=Amount(count=1))
+
+
+def _insert(table: str, count: int) -> InsertRows:
+    """`insert_rows` of `count` phantoms into `table`."""
+    return InsertRows(
+        kind="insert_rows", target=Target(table=table), amount=Amount(count=count)
+    )
+
+
+def _exact_copy(target: Target, *, name: str | None = None) -> DuplicateRows:
+    """An exact `duplicate_rows` copy of one row of `target`."""
+    return DuplicateRows(
+        kind="duplicate_rows", name=name, target=target, amount=Amount(count=1)
+    )
+
+
+# ---------------------------------------------------------------------------
+# The impact model
+# ---------------------------------------------------------------------------
+
+
+def test_claim_09_freeze_after_first_declares_c6_on_the_anchor_only(
+    tmp_path: Path,
+) -> None:
+    """Claim 9: freezing p001's status after its first row removes the 2·DAY
+    and 3·DAY rows; only the removed 3·DAY anchor declares C6."""
+    run = corrupt_and_validate(
+        tmp_path,
+        build_recipe_emit,
+        FreezeSeries(
+            kind="freeze_series",
+            target=rows_where(
+                "history", kind="patient", record_id="p001", property="status"
+            ),
+            amount=Amount(count=1),
+            cut="after_first",
+        ),
+    )
+    by_time = {_row_keys(d)["sim_time"]: d["impact"] for d in run.defects}
+    assert by_time == {str(3 * DAY): ["C6"], str(2 * DAY): ["none"]}
+
+
+def test_claim_10_exact_copy_of_a_nulled_membership_row_declares_c20_not_c7(
+    tmp_path: Path,
+) -> None:
+    """Claim 10: after the holders row's member id is nulled (C7), an exact
+    copy of that row declares C20 and no C7."""
+    holders = "membership__bed__capacity__holders"
+    run = corrupt_and_validate(
+        tmp_path,
+        build_recipe_emit,
+        null_every(holders, "member__subject__id", name="null_member"),
+        _exact_copy(Target(table=holders), name="copy_row"),
+    )
+    (copy,) = (d for d in run.defects if d["rule"] == "copy_row")
+    assert "C20" in copy["impact"]
+    assert "C7" not in copy["impact"]
+
+
+# ---------------------------------------------------------------------------
+# Vocabulary and gap rulings
+# ---------------------------------------------------------------------------
+
+
+def test_claim_13_collide_onto_the_records_value_declares_contract_only(
+    tmp_path: Path,
+) -> None:
+    """Claim 13: colliding t001's 3·DAY shift onto 1·DAY leaves C6's
+    `value DESC` reading `night`, the records value: `contract-only`, and
+    validate passes C6 and C13."""
+    run = corrupt_and_validate(
+        tmp_path,
+        build_recipe_emit,
+        ShiftSimTime(
+            kind="shift_sim_time",
+            target=rows_where(
+                "history",
+                kind="team",
+                record_id="t001",
+                property="shift",
+                sim_time=3 * DAY,
+            ),
+            amount=Amount(count=1),
+            shift=ShiftCollide(kind="collide"),
+        ),
+    )
+    assert run.impacts == [["contract-only"]]
+    assert not run.failing & {"C6", "C13"}
+
+
+def test_claim_14_offset_of_a_non_anchor_past_slice_at_declares_contract_only(
+    tmp_path: Path,
+) -> None:
+    """Claim 14: p001's 2·DAY status row (not the anchor) moved +2 days, past
+    `slice_at`, declares `contract-only`."""
+    run = corrupt_and_validate(
+        tmp_path,
+        build_recipe_emit,
+        ShiftSimTime(
+            kind="shift_sim_time",
+            target=rows_where(
+                "history",
+                kind="patient",
+                record_id="p001",
+                property="status",
+                sim_time=2 * DAY,
+            ),
+            amount=Amount(count=1),
+            shift=ShiftOffset(
+                kind="offset",
+                distribution=Distribution(shape="uniform", low=2 * DAY, high=2 * DAY),
+            ),
+        ),
+    )
+    assert run.impacts == [["contract-only"]]
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        pytest.param(
+            rows_where("records__admission", record_id="a001"),
+            ["contract-only"],
+            id="unreferenced_admission",
+        ),
+        pytest.param(
+            rows_where("membership__bed__capacity__holders"), ["C20"], id="holders_row"
+        ),
+    ],
+)
+def test_claim_15_exact_copy_declares(
+    target: Target, expected: list[str], tmp_path: Path
+) -> None:
+    """Claim 15: an exact copy of the unpinned, unreferenced, listed admission
+    a001 declares `contract-only`; of the holders row, C20."""
+    run = corrupt_and_validate(tmp_path, build_recipe_emit, _exact_copy(target))
+    assert run.impacts == [expected]
+
+
+@pytest.mark.parametrize(
+    ("build", "table", "expected"),
+    [
+        pytest.param(build_recipe_emit, "records__patient", "none", id="untracked"),
+        pytest.param(
+            _write_required_name_emit, "records__person", "contract-only", id="required"
+        ),
+    ],
+)
+def test_claim_16_null_of_an_untracked_author_column_declares(
+    build: Callable[[Path], None], table: str, expected: str, tmp_path: Path
+) -> None:
+    """Claim 16: nulling the untracked, not-`required` patient.prop__name
+    declares `none`; the same column declared `required: true` declares
+    `contract-only`."""
+    run = corrupt_and_validate(tmp_path, build, null_every(table, "prop__name"))
+    assert run.impacts
+    assert all(impact == [expected] for impact in run.impacts)
+
+
+@pytest.mark.parametrize(
+    ("join_index", "expected"),
+    [
+        pytest.param(1, ["none"], id="join_index_1"),
+        pytest.param(0, ["C20"], id="join_index_0"),
+    ],
+)
+def test_claim_18_delete_of_a_two_row_owners_row_declares(
+    join_index: int, expected: list[str], tmp_path: Path
+) -> None:
+    """Claim 18: courier r01 holds two rows (`join_index` 0 and 1); deleting
+    row 1 declares `none`, deleting row 0 leaves a gap and declares C20."""
+    run = corrupt_and_validate(
+        tmp_path,
+        write_dimensional_spanning,
+        _delete(
+            rows_where("membership__courier__capacity__holders", join_index=join_index)
+        ),
+    )
+    assert run.impacts == [expected]
+
+
+# ---------------------------------------------------------------------------
+# Manifest version 2
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("build", "table", "column"),
+    [
+        pytest.param(
+            build_recipe_emit,
+            "membership__bed__capacity__holders",
+            "elem__claim",
+            id="membership_table",
+        ),
+        pytest.param(
+            build_spanning,
+            "records__engine__decision",
+            "prop__lifecycle",
+            id="engine_kind",
+        ),
+    ],
+)
+def test_claim_28_corruption_of_an_engine_or_membership_table_writes_its_manifest(
+    build: Callable[[Path], None], table: str, column: str, tmp_path: Path
+) -> None:
+    """Claim 28 (the run half): a corruption of the bed world's holders and of
+    the conformance spanning fixture's `records__engine__decision` writes a
+    `defects.json` locating the defect in that table."""
+    run = corrupt_and_validate(tmp_path, build, null_every(table, column))
+    assert run.defects
+    assert {d["location"]["table"] for d in run.defects} == {table}
+
+
+def test_claim_29_membership_locator_keys_are_fork_path_record_id_join_index(
+    tmp_path: Path,
+) -> None:
+    """Claim 29 (the key half): the holders row's cell locator is keyed
+    `fork_path`, `record_id`, `join_index`, in that order."""
+    run = corrupt_and_validate(
+        tmp_path,
+        build_recipe_emit,
+        null_every("membership__bed__capacity__holders", "elem__claim"),
+    )
+    (defect,) = run.defects
+    assert defect["location"]["row"] == {
+        "category": "membership",
+        "keys": [["fork_path", "trunk"], ["record_id", "b001"], ["join_index", "0"]],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Operation changes
+# ---------------------------------------------------------------------------
+
+
+def _pinned_ward(*columns: str) -> Target:
+    """The pinned ward b01's row, its columns narrowed when any are named."""
+    return Target(
+        table="records__ward",
+        where={"record_id": "b01"},
+        columns=list(columns) if columns else None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("operation", "declares_c9"),
+    [
+        pytest.param(
+            _delete(rows_where("records__patient", record_id="a01")), False, id="delete"
+        ),
+        pytest.param(_exact_copy(_pinned_ward()), True, id="exact_copy"),
+        pytest.param(
+            DuplicateRows(
+                kind="duplicate_rows",
+                target=_pinned_ward("prop__capacity__units"),
+                amount=Amount(count=1),
+                jitter=Distribution(shape="uniform", low=1, high=1),
+            ),
+            True,
+            id="jitter_copy",
+        ),
+        pytest.param(
+            DuplicateRows(
+                kind="duplicate_rows",
+                target=_pinned_ward("prop__name"),
+                amount=Amount(count=1),
+                mutation=MutationTypo(kind="typo"),
+            ),
+            True,
+            id="mutation_copy",
+        ),
+    ],
+)
+def test_claim_31_c9_on_a_pinned_record(
+    operation: CorruptOperation, declares_c9: bool, tmp_path: Path
+) -> None:
+    """Claim 31: deleting the pinned patient a01 never declares C9; a copy of
+    the pinned ward b01 declares C9 in each of `duplicate_rows`' three
+    modes."""
+    run = corrupt_and_validate(tmp_path, build_spanning, operation)
+    (impact,) = run.impacts
+    assert ("C9" in impact) is declares_c9
+
+
+@pytest.mark.parametrize(
+    ("build", "table", "declares_c19"),
+    [
+        pytest.param(write_dimensional_spanning, "records__order", True, id="arrives"),
+        pytest.param(write_dimensional_spanning, "records__parcel", True, id="made_by"),
+        pytest.param(build_recipe_emit, "records__staff", False, id="listed"),
+    ],
+)
+def test_claim_32_insert_rows_clones_origin_and_declares_c19_off_listed(
+    build: Callable[[Path], None], table: str, declares_c19: bool, tmp_path: Path
+) -> None:
+    """Claim 32: a phantom cloned from an `arrives` (order) or `made_by`
+    (parcel) donor carries a donor's `origin` and `origin_number` and declares
+    C19; one cloned from the listed staff declares no C19."""
+    run = corrupt_and_validate(tmp_path, build, _insert(table, 1))
+    (defect,) = run.defects
+    assert ("C19" in defect["impact"]) is declares_c19
+    phantom = _row_keys(defect)["record_id"]
+    with open_emit(run.out_dir) as corrupted:
+        rows = corrupted.query(
+            f"SELECT record_id, origin, origin_number FROM {table}", ()
+        )
+    donors = {(origin, number) for rid, origin, number in rows if rid != phantom}
+    (cloned,) = [(origin, number) for rid, origin, number in rows if rid == phantom]
+    assert cloned in donors
+
+
+# ---------------------------------------------------------------------------
+# Review round 1 additions
+# ---------------------------------------------------------------------------
+
+
+def test_claim_53_delete_of_a_roles_owner_declares_c18(tmp_path: Path) -> None:
+    """Claim 53: deleting patient a02, which owns the `roles__output` row,
+    declares C18, and validate fails C18."""
+    run = corrupt_and_validate(
+        tmp_path,
+        build_spanning,
+        _delete(rows_where("records__patient", record_id="a02")),
+    )
+    (impact,) = run.impacts
+    assert "C18" in impact
+    assert "C18" in run.failing
+
+
+def test_claim_53_delete_of_the_governing_queue_declares_c17(tmp_path: Path) -> None:
+    """Claim 53: deleting queue c01, which governs a03's waiter row, declares
+    C17; validate's C17 failures name the waiter's `elem__eligible` beside the
+    capacity owner's `prop__capacity__queue` (the subjects the C17 oracle
+    mirrors)."""
+    run = corrupt_and_validate(
+        tmp_path,
+        build_spanning,
+        _delete(rows_where("records__engine__queue", record_id="c01")),
+    )
+    (impact,) = run.impacts
+    assert "C17" in impact
+    (c17,) = (r for r in run.report.results if r.check == "C17")
+    assert any("'elem__eligible'" in message for message in c17.messages)
+    assert any("'prop__capacity__queue'" in message for message in c17.messages)
+
+
+@pytest.mark.parametrize(
+    ("table", "count", "expected"),
+    [
+        pytest.param("records__patient", 2, "C13", id="tracked_property"),
+        pytest.param("records__doctor", 1, "none", id="no_tracked_property"),
+    ],
+)
+def test_claim_54_insert_rows_declares_c13_exactly_on_a_tracked_type(
+    table: str, count: int, expected: str, tmp_path: Path
+) -> None:
+    """Claim 54: each phantom of patient (tracked `status`) declares C13; a
+    phantom of doctor (no tracked property) declares `none`."""
+    run = corrupt_and_validate(tmp_path, build_recipe_emit, _insert(table, count))
+    assert len(run.impacts) == count
+    assert all(expected in impact for impact in run.impacts)
+
+
+# ---------------------------------------------------------------------------
+# Probe pass additions
+# ---------------------------------------------------------------------------
+
+
+def test_claim_58_null_of_capacity_retiring_declares_contract_only(
+    tmp_path: Path,
+) -> None:
+    """Claim 58: nulling bed.prop__capacity__retiring breaks only R8
+    (`contract-only`), and validate passes."""
+    run = corrupt_and_validate(
+        tmp_path,
+        build_recipe_emit,
+        null_every("records__bed", "prop__capacity__retiring"),
+    )
+    assert run.impacts
+    assert all(impact == ["contract-only"] for impact in run.impacts)
+    assert run.failing == frozenset()

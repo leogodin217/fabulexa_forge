@@ -1,456 +1,287 @@
-# ExportConfig — retail (TechMart) bundle, dimensional mode (star schema)
-# ============================================================
-# `fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/dimensional.yaml <out> --fmt duckdb`
+# ExportConfig: retail, dimensional mode (TechMart's e-commerce analytics star)
+# ============================================================================
+# uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/dimensional.yaml <out>.duckdb --fmt duckdb
 #
-# Started from `fabulexa-forge init docs/examples/retail/bundle`, then curated
-# against the atlas into the star an e-commerce analytics team would run.
+# Written from `fabulexa-forge init --mode dimensional` on the 5f64ab82 retail
+# emit, its ATLAS.md and the export-config skill. Every count below was queried
+# on that emit (row_census, or run.duckdb opened read-only).
 #
-# The bundle speaks the simulator's ontology, not TechMart's: `actor`, `entity`,
-# `journey_instance`, `tick_decision`. The atlas names what each one is, and the
-# sidecar's `sub_type_columns` names which columns are real for which sub-type.
-# Every output name below is the domain's. Exact row counts live in the
-# generated companion README/manifest; this log keeps its measured claims
-# qualitative so a regenerated emit cannot strand them.
+# The world (ATLAS.md): TechMart Electronics, an online consumer-electronics
+# shop, over nearly three years (2022-03-01 to 2025-01-01). Customers arrive at
+# a growing rate; each visit is one run of the `shopping_session` lifecycle,
+# which funnels from the visit through product views, cart adds and comparisons
+# to checkout and purchase, and a customer who bought may come back. One
+# storefront host serves the shop; five incidents degrade it, and while it is
+# degraded checkout completion for regular shoppers collapses. A seasonal
+# calendar shapes traffic: weekends, Black Friday and Cyber Monday, the holiday
+# season, an October 2024 loyalty push aimed at VIP shoppers only.
 #
-# The governing curation rule: the star models what a real retail site's
-# instrumentation could observe. The simulator's internal machinery — state-machine
-# occupancies, the ops bot's monitoring journey — is how the emit was GENERATED,
-# not data a warehouse would hold. Observable clickstream and entity state stay;
-# engine mechanism goes.
+# Census
+# ------
+#   customer        11,400 records, all active, one shopping_session lifecycle
+#                   (31,148 runs: one per visit). 338 vip, 11,062 regular.
+#   product         199 records: 149 accessories, 13 audio, 13 gaming, 9
+#                   smartphones, 8 laptops, 7 tablets. Origins: listed 4,
+#                   generated 40, minted over the run 155. 12 retired (11
+#                   gaming, 1 smartphone).
+#   infrastructure  1 record, the storefront host. status and error_rate: 119
+#                   history rows each, written together at the same 119
+#                   instants (59 degraded intervals, 60 healthy): each of the
+#                   five incidents flaps in and out before it holds.
+#   engine__decision  122,886: every customer action, each by one customer in
+#                   one session (session_key, 31,148 distinct = the runs).
+#                   visit 31,148, product_view 46,237, add_to_cart 36,045,
+#                   product_comparison 3,924, begin_checkout 2,461, purchase
+#                   3,071 (one row per product line bought, in 1,866 sessions).
+#   engine__decision.bindings  93,201: viewed_product 46,237 (one per view),
+#                   carted_product 39,116 (one per cart add and per purchase
+#                   line), compared_products 7,848 (two per comparison, pick 0
+#                   and 1). Every binding names a product.
+#   customer.roles__bound  89,879, customer.state__shopping_session 399,022
+#                   history rows; engine__pairing 0, customer.roles__output 0,
+#                   infrastructure.roles__bound and .roles__output 0.
 #
-# Curation decisions (the author judgment init can't make):
+# Decision log
+# ------------
+# - keys: customer, product and infrastructure elect presentation_id, the
+#   codes the world mints (CUST_000001, SKU_00001, INFRA_0001). Every dim keys
+#   on it and every fact reaches a dim through `fk`.
+# - dim_customer is Type 1. init proposed Type 2 because total_purchases is
+#   tracked; its series is 13,266 rows over 11,400 customers (1.2x): the
+#   11,400 zeros at arrival and 1,866 increments, one per session that bought.
+#   1,590 customers ever buy. A lifetime counter that versions a sixth of the
+#   customers once is a current attribute: dim_customer carries its value at
+#   the horizon, and its timeline is the customer's purchase sessions in
+#   fact_customer_action (count distinct session_key where action_type =
+#   'purchase'). Every other customer column is constant. store (the one
+#   host, the same reference on every customer) does not ship; neither do the
+#   shopping_session state and run, which are the journey (below). The
+#   username, phone, street address and the split first and last name repeat
+#   or extend customer_name and email: left out of an analytics dim.
+# - dim_product is Type 1: every column is constant. The naming machinery
+#   (identity_naming_style, designator: inputs to how product_name was
+#   minted) does not ship. added_at and retired_at keep the catalogue's drift:
+#   minted SKUs arrive through the run, and the gaming line retires.
+# - dim_storefront is Type 2 over status and error_rate, the five incidents:
+#   119 versions of the one host. It is the warehouse's incident timeline; an
+#   action joins the version open at its occurred_at. primary_ip and domain
+#   (constant on the one host) do not ship.
+# - fact_customer_action: records grain over engine__decision, one row per
+#   action (122,886). action_id is the engine's record_id (a fact's id is
+#   record_id-space), action_number the world's 1-based number beside it.
+#   customer_id is an fk through the decision's subject (always a customer).
+#   session_key and session_number (the lifecycle run) name the visit.
+#   product_id is a membership fk over engine__decision.bindings narrowed to
+#   the two single-pick roles, viewed_product and carted_product: each view,
+#   cart add and purchase line binds exactly one, so the fk fans nothing out.
+#   It is NULL on visits, checkouts and comparisons. lifecycle is
+#   shopping_session on every row: not shipped.
+# - fact_product_comparison: membership grain over engine__decision.bindings
+#   where the role is compared_products (7,848 rows, two per comparison). A
+#   comparison binds two products, so a single product_id on the action would
+#   drop one: the binding is the grain. Keyed (action_id, pick_index); here
+#   join_index equals pick_index on every row.
+# - The shopping-session state journey (state__shopping_session, 399,022 rows)
+#   does not ship: most rows are gate and loop states a shop never observes
+#   (browse_view_gate, browse_loop), and its milestones repeat the actions.
+#   Abandonment is found by sessionizing fact_customer_action, as a real
+#   warehouse does. The base export keeps the journey. customer.roles__bound
+#   (the products bound into each session's roles; 13,286 cart bindings still
+#   open at the horizon) is a session's working state, not an event: not
+#   declared either. The actions' bindings carry what was viewed, carted and
+#   compared.
+# - Not declared: engine__pairing and the three empty role collections. No
+#   table reads them, so no `exclude` is needed.
+# - date_dimension: the emit's span, runtime.start_datetime 2022-03-01T00:00
+#   UTC to the horizon (slice_at 89,596,800,000,000,000 ns = 1,037 days),
+#   2025-01-01: 1,038 dates. Each fact instant carries a date key.
 #
-#   SPLIT    actor -> dim_customer / dim_ops_agent, by prop__actor_type.
-#            `sub_type_columns.actor` partitions into customer (22 columns) and
-#            ops (2: presentation_id, prop__component) with no overlap beyond
-#            presentation_id. Measured: the whole shopper population against a
-#            single ops agent. Each dim
-#            projects exactly its own sub-type's columns; NO output table mixes
-#            the two concepts (see SEPARATE below). NOTE `prop__store` is a
-#            CUSTOMER column — projecting it on the ops dim would export all-NULL.
-#            It is not projected on dim_customer either: this run has ONE
-#            storefront host, so the column is one constant reference value on
-#            every customer row, carrying no information.
-#   SPLIT    entity -> dim_product / dim_storefront. `sub_type_columns.entity`
-#            partitions into product (11 columns) and infrastructure (5), with NO
-#            overlap beyond presentation_id. Measured: a full product catalogue
-#            against a single storefront
-#            host. Conforming them into one dim exports a table where the product
-#            columns are NULL for every infrastructure row and vice versa — and
-#            because only the infrastructure columns (status, error_rate) are
-#            history-tracked, SCD-2 over the conformed table buries the
-#            catalogue under the lone server's version rows.
-#            Split, each dim projects exactly its own sub-type's columns.
-#   SEPARATE customer tables carry only customer activity. The single
-#            storefront_ops journey is the monitoring loop, and its rows
-#            previously left dangling references on the customer tables (the ops
-#            agent is not in dim_customer; the storefront host is not in
-#            dim_product). Each customer-side table now filters to its concept:
-#              - dim_session: filter prop__journey_type = shopping_session
-#                (every journey_instance row but the single ops journey)
-#              - fact_customer_action: filter prop__decision_type IN the six
-#                shopping actions (every tick_decision but the ops journey's
-#                single `store_bound` row — tick_decision carries no journey
-#                column, and decision_type partitions the two journeys exactly)
-#              - fact_action_product: where elem__role_name IN the three product
-#                roles (every binding but the ops journey's single
-#                `store`-role binding to the host)
-#            Every FK now resolves completely — no dangling references remain.
-#   DROPPED  the ops journey's mechanism rows (1 session, 1 store_bound decision,
-#            1 store binding). The monitoring loop is engine mechanism; its
-#            business-visible OUTPUT is the storefront health timeline, which IS
-#            exported — dim_storefront's SCD-2 versions. The ops AGENT itself
-#            stays exported (dim_ops_agent), so the actor kind is fully covered.
-#   DROPPED  journey_instance's current_state history (previously exported as a
-#            fact_session_state occupancy fact several times the clickstream's
-#            size). The state machine
-#            is how the simulator generates shopper behaviour, not something a
-#            retail site's instrumentation records: measured, its milestone
-#            entries duplicate the clickstream exactly (browsing entries =
-#            visit actions, checkout entries = begin_checkout actions, and
-#            purchased sessions = the sessions with a purchase action), the
-#            bulk of its rows are gate/loop decision states
-#            (browse_view_gate, browse_cart_gate, browse_loop, browse_advance),
-#            and the remainder (considering entries, the *_stop abandonment
-#            terminals) is engine-internal knowledge — a real site never observes
-#            "the customer is considering" or an explicit abandon event; sessions
-#            just go quiet. Abandonment is inferred by sessionization over
-#            fact_customer_action (last action + no purchase), exactly as a real
-#            warehouse does it.
-#   DIM->T1  dim_product is Type-1: every value-carrying column in the product
-#            partition is `temporal_class: constant` (presentation_id is an
-#            identity column and carries none). Nothing versions.
-#   DIM->T1  dim_ops_agent is Type-1: prop__component is `temporal_class:
-#            constant`. One row — the storefront monitor bot.
-#   SCD-2    dim_storefront: `status` and `error_rate` are the only `tracked`
-#            columns in the entity kind, and they are the incident timeline the
-#            atlas is built around (five storefront degradations across the run,
-#            during which checkout completion collapses). One host, versioned
-#            through every incident.
-#   SCD-2    dim_customer: `total_purchases` is `tracked` — the lifetime order
-#            count genuinely versions per completed order.
-#   DIM      dim_session keeps what genuinely does NOT version about a session
-#            (its customer, its journey type, its handle) as a thin Type-1 dim, so
-#            the facts have an unambiguous single-row session to join. Its
-#            journey_type is not projected: after the SEPARATE filter it is the
-#            constant 'shopping_session'.
-#   FACT     tick_decision -> fact_customer_action. The atlas is explicit that this
-#            is an event-grain "customer actions" dataset and tick_decision IS that
-#            event: one row per funnel action (view / cart / compare / checkout /
-#            purchase in `decision_type`). A real fact, not engine bookkeeping —
-#            and the ONLY behavioural fact: it is the site's observable
-#            clickstream.
-#   BRIDGE   the product binding is NOT an FK on fact_customer_action. The
-#            `bindings` membership carries a MULTI-PICK role — `compared_products`
-#            binds TWO products to one comparison decision, ordered by
-#            elem__pick_index — and dimensional.md § "Membership-
-#            grain facts (multi-pick)" is explicit that a multi-pick role's fact
-#            grain must be the BINDING, not the owner. So the bindings become their
-#            own binding-grain fact, fact_action_product, carrying every
-#            product-role binding; dropping a compared product to force 1:1
-#            would be a fidelity violation.
-#   KEYS     actor and entity elect presentation_id, whole-kind. Every sub-type
-#            is registry-declared with its own prefixed counter space (CUST_ /
-#            OPS_ / SKU_ / INFRA_ — pairwise union-safe), and the engine
-#            record_ids are the mess the election exists to hide: products mix
-#            two upstream id-assignment schemes (measured: a minority of short
-#            integer ids amid 64-char hashes — seeded vs runtime-spawned
-#            creation paths), and
-#            customers are 64-char hashes. Each dim keys on its registry code
-#            and every FK renders the same surface; the fact's customer_id is a
-#            two-hop `fk:` (decision -> session -> actor), which the election
-#            re-renders — the `lookup` it replaces projected the raw prop__actor
-#            hash and was the one join that previously blocked electing actor.
-#            journey_instance and tick_decision carry no registry claim and stay
-#            on their verbatim digit-string record ids (session_id, action_id).
-#   HYGIENE  (realism QA) dim_product drops the generator's naming machinery
-#            (identity_naming_style, designator — inputs to how product names
-#            were minted, not catalogue attributes). dim_storefront drops
-#            primary_ip / domain: constant on every row and drawn from reserved
-#            documentation ranges (203.0.113.10 is RFC 5737 TEST-NET,
-#            techmart.example.com an example.com name) — values a cold read
-#            instantly flags as synthetic. The raw `*_ns` sim-epoch twins are
-#            gone: every instant renders once, as a TIMESTAMP via the anchor.
-#   DROPPED  journey_instance.output_roles — engine role bookkeeping, no domain
-#            meaning. journey_instance's slice_only columns (state_entry_time,
-#            complete, bound_roles) are not projectable in any mode; in dimensional
-#            naming one is a hard refusal, so they simply appear nowhere here.
+# What each table teaches
+# -----------------------
+#   fact_customer_action: funnel conversion. Sessions with a visit 31,148,
+#     with a cart add 22,025, with a checkout 2,461, with a purchase 1,866.
+#   fact_customer_action + dim_storefront: incident impact on checkout. Join
+#     each begin_checkout to the storefront version open at occurred_at and
+#     count the sessions that went on to buy: 28 of 90 checkouts while
+#     degraded (31%), 1,838 of 2,371 while healthy (78%).
+#   fact_customer_action + dim_customer: the October 2024 VIP push. VIP
+#     visits rise to 61 of 1,210 in October 2024 (5.0%), against 43 of 1,252
+#     in September (3.4%).
+#   fact_customer_action + dim_date: Black Friday. 132 visits on 2024-11-29
+#     against 35 to 65 on each of the five days before it.
+#   fact_product_comparison + dim_product: which products are weighed against
+#     which.
 #
-# TIME: the sidecar carries a `runtime` anchor (2022-03-01T00:00:00 UTC), so no
-# `rebase:` block is needed. `derived: {timestamp: ...}` renders wallclock
-# TIMESTAMPs through it. The fact carries a wallclock event time, so the
-# point-in-time join against the SCD-2 dims' valid_from/valid_to is actually
-# writable:
-#   JOIN dim_customer d ON f.customer_id = d.customer_id
-#                      AND f.occurred_at >= d.valid_from
-#                      AND (f.occurred_at < d.valid_to OR d.valid_to IS NULL)
-#
-# ELECTED: dim_customer.birth_date is a clean upstream-minted date string
-# (verified every value matches `%Y-%m-%d`, no NULLs), so it is declared
-# via `date_parse` and reinterpreted as a real DATE — the same election
-# source.yaml / base.yaml apply to the same column. dim_customer is
-# `scd: type2`, which admits the per-record derived modes on a
-# `temporal_class: constant` source: birth_date is a presentation property, so
-# the sidecar marks it history_tracked, but its class is constant (it holds
-# exactly its genesis row) and the value is therefore identical on every one
-# of a customer's version rows.
-#
-# CALENDAR: dim_date spans the run's three calendar years (2022-01-01 ..
-# 2024-12-31; the tape runs 2022-03-01 .. 2024-12-31 UTC). The two SCD-2 dims
-# key their version windows into it (`date_ref: {scd_window: valid_from |
-# valid_to}`, the bound shape): valid_from_date_key / valid_to_date_key sit
-# beside the TIMESTAMP bounds, valid_to_date_key NULL on the current row, so
-# "how many customers changed tier in a month" reads off the calendar by key
-# without giving up the instant-grained point-in-time join above. Both facts
-# carry occurred_date_key beside occurred_at for the same reason. birth_date
-# is NOT keyed: it is decades before the range, and a key outside dim_date is
-# a refusal (DateRefOutOfRange), not a NULL — compare it as a DATE.
+# Traps
+# -----
+#   - A purchase row is one product line, not one order: count distinct
+#     session_key for orders (1,866), rows for lines (3,071).
+#   - product_id is NULL on a comparison: the two products are in
+#     fact_product_comparison.
+#   - dim_storefront has 119 rows for one host: join on time, not on the id
+#     alone.
+#   - dim_customer.total_purchases is the count at the horizon, not at the
+#     time of an action.
+#   - session_key is the engine's own name for the visit: its first part is
+#     the customer's engine id, not customer_id. Group by it; do not parse it.
 
 mode: dimensional
 
-date_dimension:
-  from: "2022-01-01"
-  to: "2024-12-31"
-
-# Every population presents as its registry-declared prefixed presentation key
-# (see the KEYS decision above).
 keys:
-  actor: presentation_id
-  entity: presentation_id
+  customer: presentation_id
+  product: presentation_id
+  infrastructure: presentation_id
+
+date_dimension:
+  from: "2022-03-01"
+  to: "2025-01-01"
 
 dimensional:
   tables:
-    # --- dim: customer (the shopper) — SCD-2, total_purchases versions ---
+    # ---- dimensions -------------------------------------------------------
     - name: dim_customer
       role: dim
-      scd: type2
-      description: "One TechMart shopper, versioned as their lifetime order
-        count changes."
-      source:
-        grain: records
-        kind: actor
-        filter: {prop__actor_type: customer}
-      key: [customer_id, valid_from]
-      columns:
-        # the elected surface: the CUST_-prefixed registry key (KEYS note)
-        - {name: customer_id, from: presentation_id,
-           description: "Unique customer identifier (CUST_-prefixed)."}
-        - {name: acquisition_source, from: prop__acquisition_source,
-           description: "Marketing channel the customer first arrived through:
-             organic, paid_search, social, or referral."}
-        - {name: tier, from: prop__tier,
-           description: "Loyalty tier: most customers are regular, with a small
-             vip minority who buy and return more often."}
-        - {name: segment, from: prop__segment,
-           description: "Price segment the customer shops in: budget,
-             mainstream, or premium."}
-        - {name: income, from: prop__income,
-           description: "Household income in whole dollars; higher-income
-             customers complete checkout more often."}
-        - {name: age, from: prop__age,
-           description: "Customer's age in years when the account was created."}
-        - {name: country, from: prop__country,
-           description: "Country of the customer's home address (US, MX, or UK)."}
-        # prop__store (the storefront reference) is NOT projected: one host in
-        # this run, so it is a single constant value on every row (SPLIT note).
-        - {name: total_purchases, from: prop__total_purchases,
-           description: "Lifetime number of completed orders; increases by one
-             with each purchase, opening a new version row."}
-        - {name: first_name, from: prop__first_name}
-        - {name: last_name, from: prop__last_name}
-        - {name: full_name, from: prop__name}
-        - {name: city, from: prop__place_city,
-           description: "City of the customer's home address."}
-        - {name: state_province, from: prop__place_subdivision,
-           description: "State or province of the customer's home address."}
-        - {name: postal_code, from: prop__place_postal_code,
-           description: "Postal code of the customer's home address."}
-        - {name: area_code, from: prop__place_area_code,
-           description: "Telephone area code of the customer's home address;
-             matches the customer's phone number."}
-        - name: birth_date
-          derived:
-            date_parse: {from: prop__birth_date, format: "%Y-%m-%d"}
-        - {name: email, from: prop__email}
-        - {name: username, from: prop__username}
-        - {name: phone, from: prop__phone}
-        - {name: street_address, from: prop__street_address}
-        - {name: valid_from, derived: {scd_window: valid_from},
-           description: "When this version row became current."}
-        - {name: valid_from_date_key, date_ref: {scd_window: valid_from},
-           description: "dim_date.date_key of the day this version row became
-             current."}
-        - {name: valid_to, derived: {scd_window: valid_to},
-           description: "When this version row stopped being current; NULL on
-             the customer's current row."}
-        - {name: valid_to_date_key, date_ref: {scd_window: valid_to},
-           description: "dim_date.date_key of the day this version row stopped
-             being current; NULL on the customer's current row."}
-
-    # --- dim: ops_agent (the storefront monitor bot) — Type-1, one row.
-    #     The actor kind's other sub-type; projects exactly the ops partition of
-    #     sub_type_columns. Its monitoring JOURNEY is dropped as engine mechanism
-    #     (see the header); its output — the host's health timeline — is
-    #     dim_storefront's SCD-2 versions. ---
-    - name: dim_ops_agent
-      role: dim
       scd: type1
-      description: "The storefront operations monitor: the automated agent
-        that watches the storefront host and flips it degraded during
-        incidents."
-      source:
-        grain: records
-        kind: actor
-        filter: {prop__actor_type: ops}
-      key: [agent_id]
+      description: "One row per TechMart customer: the commercial attributes that steer the funnel and the recorded demographics."
+      source: {grain: records, kind: customer}
+      key: [customer_id]
       columns:
-        - {name: agent_id, from: presentation_id,
-           description: "Unique identifier of the monitoring agent
-             (OPS_-prefixed)."}
-        - {name: component, from: prop__component}
+        - {name: customer_id, from: presentation_id}
+        - {name: customer_name, from: prop__name}
+        - {name: email, from: prop__email}
+        - name: acquisition_source
+          from: prop__acquisition_source
+          description: "The channel the customer arrived through: organic, paid_search, social or referral."
+        - name: loyalty_tier
+          from: prop__tier
+          description: "regular or vip."
+        - name: price_segment
+          from: prop__segment
+          description: "Willingness-to-buy band: budget, mainstream or premium."
+        - name: household_income
+          from: prop__income
+          description: "Household income in whole dollars."
+        - {name: age, from: prop__age}
+        - name: birth_date
+          derived: {date_parse: {from: prop__birth_date, format: "%Y-%m-%d"}}
+        - {name: country, from: prop__country}
+        - {name: city, from: prop__place_city}
+        - {name: region, from: prop__place_subdivision}
+        - {name: postal_code, from: prop__place_postal_code}
+        - name: total_purchases
+          from: prop__total_purchases
+          description: "Sessions in which the customer bought, counted at the horizon (2025-01-01)."
+        - name: arrived_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: "When the customer first arrived at the shop."
 
-    # --- dim: product (the catalogue) — Type-1, every column constant ---
     - name: dim_product
       role: dim
       scd: type1
-      description: "One catalog item TechMart sells."
-      source:
-        grain: records
-        kind: entity
-        filter: {prop__entity_type: product}
+      description: "One row per catalogue product, retired ones included."
+      source: {grain: records, kind: product}
       key: [product_id]
       columns:
-        # the elected surface (keys: entity/product) — SKU_xxxxx, the registry's
-        # uniform counter key space; the dim-key-agreement gate requires the
-        # declared key to project it. No separate `sku` column: it would be an
-        # exact duplicate of this one.
-        - {name: product_id, from: presentation_id,
-           description: "Unique product identifier (SKU_-prefixed)."}
+        - {name: product_id, from: presentation_id}
         - {name: product_name, from: prop__product_name}
-        - {name: category, from: prop__category,
-           description: "Product category: smartphones, laptops, tablets,
-             audio, gaming, or accessories."}
-        - {name: price_cents, from: prop__price_cents,
-           description: "Retail price in cents (129900 = $1,299.00)."}
-        - {name: margin, from: prop__margin,
-           description: "Gross margin on the product, in whole percentage
-             points."}
-        # governs how often shoppers view / compare / cart / buy this item
-        - {name: popularity, from: prop__popularity,
-           description: "Relative popularity weight: higher values mean
-             shoppers view, cart, compare, and buy this product more often."}
-        - {name: brand, from: prop__identity_brand,
-           description: "Brand the product is sold under."}
-        - {name: product_line, from: prop__identity_line,
-           description: "Product line (series or family) within the brand."}
-        - {name: brand_tier, from: prop__identity_tier,
-           description: "Market tier of the brand, from value to premium."}
+        - {name: category, from: prop__category}
+        - {name: brand, from: prop__identity_brand}
+        - {name: product_line, from: prop__identity_line}
+        - {name: market_tier, from: prop__identity_tier}
+        - {name: price_cents, from: prop__price_cents}
+        - name: popularity
+          from: prop__popularity
+          description: "The weight with which shoppers view, compare, cart and buy the product."
+        - name: margin_pct
+          from: prop__margin
+          description: "Gross margin in whole percentage points."
+        - name: added_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: "When the product joined the catalogue."
+        - name: retired_at
+          derived: {timestamp: {source: deactivated_at}}
+          description: "When the product left the catalogue; NULL on a product still sold at the horizon."
 
-    # --- dim: storefront (the serving host) — SCD-2: THE incident timeline ---
-    #     status/error_rate are the only tracked columns in the entity kind; the
-    #     atlas's five degradation events live in these versions.
     - name: dim_storefront
       role: dim
       scd: type2
-      description: "The storefront host serving the shop, versioned through
-        every incident."
-      source:
-        grain: records
-        kind: entity
-        filter: {prop__entity_type: infrastructure}
+      description: "The storefront host's health timeline: one row per version of its status and error rate. The degraded versions are the five incidents."
+      source: {grain: records, kind: infrastructure}
       key: [storefront_id, valid_from]
       columns:
-        - {name: storefront_id, from: presentation_id,
-           description: "Unique identifier of the storefront host
-             (INFRA_-prefixed)."}
-        - {name: status, from: prop__status,
-           description: "Health of the storefront host: healthy, or degraded
-             during a site incident."}
-        - {name: error_rate, from: prop__error_rate,
-           description: "Fraction of requests failing on the storefront host;
-             near zero while healthy, elevated during incidents."}
-        - {name: valid_from, derived: {scd_window: valid_from},
-           description: "When this version row became current."}
-        - {name: valid_from_date_key, date_ref: {scd_window: valid_from},
-           description: "dim_date.date_key of the day this version row became
-             current."}
-        - {name: valid_to, derived: {scd_window: valid_to},
-           description: "When this version row stopped being current; NULL on
-             the current row."}
-        - {name: valid_to_date_key, date_ref: {scd_window: valid_to},
-           description: "dim_date.date_key of the day this version row stopped
-             being current; NULL on the current row."}
+        - {name: storefront_id, from: presentation_id}
+        - name: status
+          from: prop__status
+          description: "healthy or degraded."
+        - name: error_rate
+          from: prop__error_rate
+          description: "The host's error rate over the version."
+        - {name: valid_from, derived: {scd_window: valid_from}}
+        - {name: valid_to, derived: {scd_window: valid_to}}
 
-    # --- dim: session — Type-1, shopping sessions only (see SEPARATE).
-    #     Only what does NOT version about a session; its state-machine timeline
-    #     is engine mechanism and is not exported (see the header). ---
-    - name: dim_session
-      role: dim
-      scd: type1
-      description: "One customer's single visit to the store, funneling from
-        browsing through cart and checkout to a purchase or an abandonment."
-      source:
-        grain: records
-        kind: journey_instance
-        filter: {prop__journey_type: shopping_session}
-      key: [session_id]
-      columns:
-        - {name: session_id, from: record_id,
-           description: "Unique shopping-session identifier."}
-        - {name: customer_id, fk: {to: dim_customer, via: reference},
-           description: "The customer who ran this session; joins to
-             dim_customer.customer_id."}
-        - {name: customer_handle, from: prop__customer_handle}
-
-    # --- fact: customer_action (the funnel event) — grain: one tick_decision.
-    #     The site's observable clickstream, filtered to the six shopping
-    #     actions (see SEPARATE). ---
+    # ---- the clickstream --------------------------------------------------
     - name: fact_customer_action
       role: fact
-      description: "One funnel action a customer took during a session: a
-        view, cart add, comparison, checkout start, or purchase."
-      source:
-        grain: records
-        kind: tick_decision
-        filter:
-          prop__decision_type:
-            [visit, product_view, add_to_cart,
-             product_comparison, begin_checkout, purchase]
+      description: "The clickstream: one row per customer action, from the visit through views, cart adds, comparisons and checkout to each product line bought."
+      source: {grain: records, kind: engine__decision}
       key: [action_id]
       columns:
-        - {name: action_id, from: record_id,
-           description: "Unique identifier of this customer action."}
-        - {name: session_id, fk: {to: dim_session, via: reference},
-           description: "The shopping session the action happened in; joins to
-             dim_session.session_id."}
-        # the shopper, reached by the two-hop reference path decision -> session
-        # -> actor, rendered in dim_customer's elected CUST_ key (KEYS note)
+        - name: action_id
+          from: record_id
+          description: "The action's id; fact_product_comparison.action_id joins it."
+        - name: action_number
+          from: presentation_id
+          description: "The action's number in time order, starting at 1."
         - name: customer_id
-          fk:
-            to: dim_customer
-            via: reference
-            path: [prop__journey_instance, prop__actor]
-          description: "The customer who took the action; joins to
-            dim_customer.customer_id."
-        - {name: action_type, from: prop__decision_type,
-           description: "The kind of shopping action: visit, product_view,
-             add_to_cart, product_comparison, begin_checkout, or purchase."}
-        # context.discount_pct rounded in place to 4dp (raw float64 noise
-        # otherwise — up to 19 fraction digits); other payload bytes verbatim
-        - {name: context, derived: {json_precision: {from: prop__context, leaves: {discount_pct: 4}}},
-           description: "JSON details of the action (e.g. quantity for cart
-             adds, discount_pct at checkout)."}
-        # wallclock event time, so this fact is point-in-time joinable against the
-        # SCD-2 dims' valid_from/valid_to windows
-        - {name: occurred_at, derived: {timestamp: {source: created_sim_time}},
-           description: "When the action happened."}
-        - {name: occurred_date_key, date_ref: {source: created_sim_time},
-           description: "dim_date.date_key of the day the action happened."}
+          fk: {to: dim_customer, via: reference, path: [{column: prop__subject, kind: customer}]}
+          description: "The customer who acted; joins dim_customer.customer_id."
+        - name: session_key
+          from: prop__session_key
+          description: "The visit the action belongs to; every action of one session carries the same key."
+        - name: session_number
+          from: prop__run
+          description: "The customer's visit count at this action: 1 on the first visit."
+        - name: action_type
+          from: prop__decision_type
+          description: "visit, product_view, add_to_cart, product_comparison, begin_checkout or purchase."
+        - name: product_id
+          fk: {to: dim_product, via: membership, property: bindings, member_field: bound, where: {elem__role_name: [viewed_product, carted_product]}}
+          description: "The product viewed, carted or bought; NULL on a visit, a checkout and a comparison (fact_product_comparison holds its two products)."
+        - name: details
+          from: prop__context
+          description: "The action's details as JSON: the funnel stage, quantity on add_to_cart, discount_pct on purchase."
+        - name: occurred_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: "When the action happened."
+        - name: occurred_date_key
+          date_ref: {source: created_sim_time}
+          description: "dim_date.date_key of the day the action happened."
 
-    # --- fact: action_product (the binding bridge) — grain: one binding,
-    #     product roles only (see SEPARATE). Single-pick roles contribute one
-    #     row; the multi-pick compared_products role contributes one row per
-    #     compared product, keyed by comparison_position (from
-    #     elem__pick_index), so BOTH compared products survive. Output names
-    #     are the domain's, not the engine's: the binding-role / pick-index /
-    #     joined-time membership vocabulary renders as interaction_type /
-    #     comparison_position / occurred_at. ---
-    - name: fact_action_product
+    - name: fact_product_comparison
       role: fact
-      description: "One product bound to a customer action: the item viewed,
-        carted, or on one side of a comparison — one row per compared product
-        when two are compared."
+      description: "One row per product in a side-by-side comparison: two rows per product_comparison action."
       source:
         grain: membership
-        kind: tick_decision
-        property: bindings           # membership__tick_decision__bindings
-        where:
-          elem__role_name: [viewed_product, carted_product, compared_products]
-      key: [action_id, product_id, comparison_position]
+        kind: engine__decision
+        property: bindings
+        where: {elem__role_name: compared_products}
+      key: [action_id, pick_index]
       columns:
-        - {name: action_id, from: record_id,
-           description: "The customer action this product was part of; joins
-             to fact_customer_action.action_id."}
-        # Inherits entity/product's presentation_id election: SKU_xxxxx values.
+        - name: action_id
+          correlation: record_id
+          description: "The comparison action; joins fact_customer_action.action_id."
+        - name: pick_index
+          from: elem__pick_index
+          description: "Which side of the comparison: 0 or 1."
+        - name: customer_id
+          fk: {to: dim_customer, via: reference, path: [{column: prop__subject, kind: customer}]}
+          description: "The customer comparing; joins dim_customer.customer_id."
         - name: product_id
-          fk:
-            to: dim_product
-            via: membership
-            member_field: entity
-          description: "The product the action touched; joins to
-            dim_product.product_id."
-        - {name: interaction_type, from: elem__role_name,
-           description: "How the action touched the product: viewed_product,
-             carted_product, or compared_products."}
-        # zero-based slot within one product_comparison's compared pair;
-        # 0 for the single-pick view/cart bindings
-        - {name: comparison_position, from: elem__pick_index,
-           description: "Position of the product among the pair compared in a
-             product_comparison; 0 for views and cart adds."}
-        - {name: occurred_at, derived: {timestamp: {source: joined_sim_time}},
-           description: "When the action touched the product."}
-        - {name: occurred_date_key, date_ref: {source: joined_sim_time},
-           description: "dim_date.date_key of the day the action touched the
-             product."}
-        # left_sim_time is not projected: no product binding is ever released
-        # within the run, so the column is empty on every row.
+          fk: {to: dim_product, via: membership, member_field: bound}
+          description: "The product compared; joins dim_product.product_id."
+        - name: compared_at
+          derived: {timestamp: {source: joined_sim_time}}
+          description: "When the comparison happened."
+        - name: compared_date_key
+          date_ref: {source: joined_sim_time}
+          description: "dim_date.date_key of the day of the comparison."

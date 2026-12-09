@@ -11,9 +11,10 @@ drive the `tables()` and `state()` cases; the membership-grain `mem_widget_parts
 table is windowed-grain-rejected under `window()` (§ `_shaped_fixtures`), so the
 `window()` cases use `windowable_dimensional_shape_config` instead (no
 membership table, every declared class windowable). Horizon-economy cases
-reuse the dimensional engine's own unobserved-value fixture
-(`exporters.dimensional.test_selection`'s `_build_selection_emit` /
-`_selection_config`) rather than duplicating that scaffolding here.
+reuse the dimensional engine's own outside-domain-value fixture declarations
+and config (`exporters.dimensional.test_selection`'s types, rows and
+`_selection_config`), writing them with the creation seeds of the tracked
+`status` property (`_shaped_fixtures.build_seeded_selection_emit`) so the emit is conformant.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from _support.notices import RecordingNoticeSink, discard_notice_sink
 from pydantic import ValidationError
 
 from exporters.dimensional.test_selection import (
-    _build_selection_emit,
+    _OUTSIDE_DOMAIN,
     _selection_config,
 )
 from fabulexa_forge.anchor import resolve_effective_anchor
@@ -42,6 +43,7 @@ from fabulexa_forge.playback.shaped import ShapedTableDecl, open_shaped_playback
 from fabulexa_forge.reader.emit import Emit, open_emit
 
 from ._shaped_fixtures import (
+    build_seeded_selection_emit,
     build_shaped_test_emit,
     dimensional_shape_config,
     source_shape_config,
@@ -54,7 +56,7 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
-    from fabulexa_forge.exporters.notices import NoticeSink
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.playback.shaped import ShapedPlayback
 
 
@@ -255,7 +257,7 @@ def _one_supplement() -> tuple[ResolvedSupplement, ...]:
 
 
 def test_supplement_only_window_emits_no_notices(tmp_path: "Path") -> None:
-    emit_dir = _build_selection_emit(tmp_path)
+    emit_dir = build_seeded_selection_emit(tmp_path)
     config = ExportConfig(mode="dimensional", dimensional=_selection_config())
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
@@ -266,7 +268,7 @@ def test_supplement_only_window_emits_no_notices(tmp_path: "Path") -> None:
 
 
 def test_supplement_only_state_emits_no_notices(tmp_path: "Path") -> None:
-    emit_dir = _build_selection_emit(tmp_path)
+    emit_dir = build_seeded_selection_emit(tmp_path)
     config = ExportConfig(mode="dimensional", dimensional=_selection_config())
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
@@ -277,17 +279,18 @@ def test_supplement_only_state_emits_no_notices(tmp_path: "Path") -> None:
 
 
 def test_mixed_selection_emits_dimensional_part_notices_only(tmp_path: "Path") -> None:
-    """`dim_gadget` filters on an unobserved value (one notice per compile,
-    § test_selection); mixing it with a supplement still delivers exactly
-    that one notice, not two and not zero."""
-    emit_dir = _build_selection_emit(tmp_path)
+    """`dim_gadget` filters on a value outside its declared domain (one
+    'predicate-value-outside-domain' notice per compile, § test_selection);
+    mixing it with a supplement still delivers exactly that one notice, not
+    two and not zero."""
+    emit_dir = build_seeded_selection_emit(tmp_path)
     config = ExportConfig(mode="dimensional", dimensional=_selection_config())
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
         head = _open_head(emit, config, _one_supplement(), sink)
         before = len(sink.notices)
         head.window(0, 100, tables={"region_code", "dim_gadget"})
-    assert len(sink.notices) - before == 1
+    assert [n.code for n in sink.notices[before:]] == [_OUTSIDE_DOMAIN]
 
 
 # ---------------------------------------------------------------------------

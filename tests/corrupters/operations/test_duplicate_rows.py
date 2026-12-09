@@ -3,104 +3,182 @@
 from __future__ import annotations
 
 import random
+from typing import TYPE_CHECKING
 
 import pyarrow as pa
 import pytest
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    enum_options,
+    identity_column,
+    prop_column,
+)
 
-from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.config.models import (
     Amount,
     Distribution,
     DuplicateRows,
     EntityScoped,
     MutationCase,
+    MutationOutOfDomain,
     MutationResample,
     MutationSentinel,
     MutationTypo,
     NullCells,
     Target,
 )
+from fabulexa_forge.corrupters.impact.drafts import (
+    AppliedOperation,
+    ResolutionScope,
+    RowAddedAct,
+)
+from fabulexa_forge.corrupters.impact.resolve import resolve_impacts
+from fabulexa_forge.corrupters.manifest import RowLocator
 from fabulexa_forge.corrupters.operations._mutations import (
     apply_typo_int,
     apply_typo_str,
 )
 from fabulexa_forge.corrupters.operations.duplicate_rows import DuplicateRowsCorrupter
 from fabulexa_forge.corrupters.operations.null_cells import NullCellsCorrupter
-from fabulexa_forge.corrupters.state import CorruptState
+from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 from fabulexa_forge.errors import CorruptValidationError
-from fabulexa_forge.reader.sidecar import BranchEntry, RecordRoles, Sidecar
 
-from .._helpers import (
-    FixedSampleRandom,
-    column_spec,
-    sidecar,
-    table_spec,
-    working_table,
-)
+from .._helpers import FixedSampleRandom, declared_sidecar, working_table
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from pathlib import Path
+
+    from fabulexa_forge.config.models import MutationSpec
+    from fabulexa_forge.corrupters.manifest import ImpactCode
+    from fabulexa_forge.reader.sidecar import Sidecar
 
 _FORK_PATH = "trunk"
+_SLICE_AT = 100
+_CREATED = 10
 _DUP = DuplicateRowsCorrupter()
 _NULL = NullCellsCorrupter()
+_LISTED = (OriginDecl("listed", "listed"),)
 
 
-def _patient_spec() -> "object":
-    return table_spec(
-        "records__patient",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec(
-                "prop__age", "BIGINT", history_tracked=True, temporal_class="tracked"
-            ),
-            column_spec(
-                "prop__score",
-                "DOUBLE",
-                history_tracked=True,
-                temporal_class="tracked",
-            ),
-        ),
-        record_kind="patient",
+def _tracked(name: str, duckdb_type: str) -> dict[str, object]:
+    return prop_column(
+        name, duckdb_type, history_tracked=True, temporal_class="tracked"
     )
 
 
-def _history_spec() -> "object":
-    return table_spec(
-        "history",
-        "fixed",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("kind", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("property", "VARCHAR"),
-            column_spec("sim_time", "BIGINT"),
-            column_spec("value", "VARCHAR"),
-        ),
+def _untracked(name: str, duckdb_type: str) -> dict[str, object]:
+    return prop_column(
+        name, duckdb_type, history_tracked=False, temporal_class="constant"
     )
 
 
-def _doctor_spec() -> "object":
-    return table_spec(
-        "records__doctor",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("prop__name", "VARCHAR"),
-        ),
-        record_kind="doctor",
+_PATIENT = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=_LISTED,
+    properties=(_tracked("prop__age", "BIGINT"), _tracked("prop__score", "DOUBLE")),
+)
+_DOCTOR = TypeDecl(
+    name="doctor",
+    role="dimension",
+    origins=_LISTED,
+    properties=(_untracked("prop__name", "VARCHAR"),),
+)
+_PINNED = {"patient": {"alice": "p1"}}
+
+
+def _declared(
+    dest: Path,
+    *types: TypeDecl,
+    pinned_ids: Mapping[str, Mapping[str, str]] | None = None,
+    enum_domains: Mapping[str, Mapping[str, object]] | None = None,
+) -> Sidecar:
+    extra: dict[str, object] = {}
+    if pinned_ids is not None:
+        extra["pinned_ids"] = pinned_ids
+    if enum_domains is not None:
+        extra["enum_domains"] = enum_domains
+    return declared_sidecar(
+        dest,
+        types=types,
+        lifecycles=(),
+        engine_kinds=(),
+        extra=extra or None,
+        slice_at=_SLICE_AT,
     )
 
 
-def _history_row(record_id: str, property_: str, value: str) -> dict[str, object]:
+def _records(
+    sc: Sidecar, table: str, rows: Sequence[Mapping[str, object]]
+) -> WorkingTable:
+    """A records working table: each row's structural cells filled in (a
+    listed, active record created at `_CREATED`, `record_index` its
+    position)."""
+    return working_table(
+        sc.table(table),
+        [
+            {
+                "created_sim_time": _CREATED,
+                "active": True,
+                "last_mutation_sim_time": _CREATED,
+                "record_index": index,
+                "origin": "listed",
+                **row,
+            }
+            for index, row in enumerate(rows)
+        ],
+    )
+
+
+def _history_row(
+    record_id: str, property_: str, value: object, *, kind: str = "patient"
+) -> dict[str, object]:
     return {
         "fork_path": _FORK_PATH,
-        "kind": "patient",
+        "kind": kind,
         "record_id": record_id,
         "property": property_,
-        "sim_time": 10,
+        "sim_time": _CREATED,
         "value": value,
     }
+
+
+def _genesis(
+    sc: Sidecar, table: str, rows: Sequence[Mapping[str, object]]
+) -> list[dict[str, object]]:
+    """Each row's creation-seed `history` row per tracked property: its
+    whole series, the record unchanged since creation."""
+    spec = sc.table(table)
+    assert spec.record_kind is not None
+    return [
+        _history_row(
+            str(row["record_id"]),
+            column.name.removeprefix("prop__"),
+            None if row[column.name] is None else str(row[column.name]),
+            kind=spec.record_kind,
+        )
+        for row in rows
+        for column in spec.columns
+        if column.history_tracked
+    ]
+
+
+def _working_set(
+    sc: Sidecar,
+    records: Mapping[str, Sequence[Mapping[str, object]]],
+    history: Sequence[Mapping[str, object]] | None = None,
+) -> CorruptState:
+    """A conformant working set of `records` (table -> rows) and `history`,
+    which defaults to every record's creation-seed rows."""
+    if history is None:
+        history = [
+            row for table, rows in records.items() for row in _genesis(sc, table, rows)
+        ]
+    tables = {table: _records(sc, table, rows) for table, rows in records.items()}
+    tables["history"] = working_table(sc.table("history"), history)
+    return CorruptState(tables=tables)
 
 
 def _patient_row(record_id: str, age: object, score: object) -> dict[str, object]:
@@ -113,14 +191,11 @@ def _patient_row(record_id: str, age: object, score: object) -> dict[str, object
 
 
 def _state(
-    rows: list[dict[str, object]], history_rows: list[dict[str, object]]
+    sc: Sidecar,
+    rows: list[dict[str, object]],
+    history: list[dict[str, object]] | None = None,
 ) -> CorruptState:
-    return CorruptState(
-        tables={
-            "history": working_table(_history_spec(), history_rows),
-            "records__patient": working_table(_patient_spec(), rows),
-        }
-    )
+    return _working_set(sc, {"records__patient": rows}, history)
 
 
 def _op(
@@ -141,14 +216,40 @@ def _op(
     )
 
 
-def _apply(state: CorruptState, op: DuplicateRows, sc: object, seed: int = 1) -> object:
+def _apply(
+    state: CorruptState, op: DuplicateRows, sc: Sidecar, seed: int = 1
+) -> AppliedOperation:
     return _DUP.apply(state, op, "rule#0", random.Random(seed), _FORK_PATH, sc)
 
 
 def _apply_with_rng(
-    state: CorruptState, op: DuplicateRows, sc: object, rng: random.Random
-) -> object:
+    state: CorruptState, op: DuplicateRows, sc: Sidecar, rng: random.Random
+) -> AppliedOperation:
     return _DUP.apply(state, op, "rule#0", rng, _FORK_PATH, sc)
+
+
+def _impacts(
+    state: CorruptState, applied: AppliedOperation, sc: Sidecar
+) -> list[tuple[ImpactCode, ...]]:
+    """Each draft's resolved impact, in draft order."""
+    records = resolve_impacts(
+        ResolutionScope(
+            before=applied.before,
+            state=state,
+            drafts=applied.drafts,
+            sidecar=sc,
+            fork_path=_FORK_PATH,
+            slice_at=_SLICE_AT,
+        )
+    )
+    return [record.impact for record in records]
+
+
+def _act(applied: AppliedOperation, index: int = 0) -> RowAddedAct:
+    """The one act of draft `index`: the copy it added."""
+    (act,) = applied.drafts[index].acts
+    assert isinstance(act, RowAddedAct)
+    return act
 
 
 # ---------------------------------------------------------------------------
@@ -156,54 +257,55 @@ def _apply_with_rng(
 # ---------------------------------------------------------------------------
 
 
-def test_exact_duplicate_of_pinned_records_row_declares_c9() -> None:
-    state = _state(
-        [_patient_row("p1", 30, 1.5)],
-        [_history_row("p1", "age", "30")],
-    )
-    sc = sidecar((_patient_spec(),), pinned_ids={"patient": {"alice": "p1"}})
+def test_exact_duplicate_of_pinned_records_row_declares_c9(tmp_path: Path) -> None:
+    sc = _declared(tmp_path, _PATIENT, pinned_ids=_PINNED)
+    state = _state(sc, [_patient_row("p1", 30, 1.5)])
     op = _op("records__patient", Amount(count=1))
     outcome = _apply(state, op, sc)
     assert outcome.units_selected == 1
     assert outcome.units_affected == 1
-    assert outcome.defects[0].defect_class == "duplicate_row"
-    assert outcome.defects[0].impact == ("C9",)
+    assert outcome.drafts[0].defect_class == "duplicate_row"
+    assert _act(outcome).transformed == ()
+    assert _impacts(state, outcome, sc) == [("C9",)]
     assert state.tables["records__patient"].data.num_rows == 2
 
 
-def test_exact_duplicate_of_non_pinned_row_declares_beyond_c1_c12() -> None:
-    state = _state(
-        [_patient_row("p2", 40, 2.5)],
-        [],
-    )
-    sc = sidecar((_patient_spec(),), pinned_ids={"patient": {"alice": "p1"}})
+def test_exact_duplicate_of_non_pinned_row_declares_contract_only(
+    tmp_path: Path,
+) -> None:
+    sc = _declared(tmp_path, _PATIENT, pinned_ids=_PINNED)
+    state = _state(sc, [_patient_row("p2", 40, 2.5)])
     op = _op("records__patient", Amount(count=1))
     outcome = _apply(state, op, sc)
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _impacts(state, outcome, sc) == [("contract-only",)]
 
 
-def test_exact_duplicate_of_history_row_declares_beyond_c1_c12() -> None:
-    state = _state([], [_history_row("p1", "age", "30")])
-    sc = sidecar(
-        (_patient_spec(), _history_spec()), pinned_ids={"patient": {"alice": "p1"}}
-    )
-    op = _op("history", Amount(count=1))
+def test_exact_duplicate_of_history_row_declares_contract_only(
+    tmp_path: Path,
+) -> None:
+    sc = _declared(tmp_path, _PATIENT, pinned_ids=_PINNED)
+    state = _state(sc, [_patient_row("p1", 30, 1.5)])
+    op = _op("history", Amount(count=1), where={"property": "age"})
     outcome = _apply(state, op, sc)
-    assert outcome.defects[0].defect_class == "duplicate_row"
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert outcome.drafts[0].defect_class == "duplicate_row"
+    assert _impacts(state, outcome, sc) == [("contract-only",)]
 
 
-def test_count_exceeding_identical_rows_produces_multiplicity_at_one_row_locator() -> (
-    None
-):
+def test_count_exceeding_identical_rows_produces_multiplicity_at_one_row_locator(
+    tmp_path: Path,
+) -> None:
+    sc = _declared(tmp_path, _PATIENT)
     tick = _history_row("p1", "age", "30")
-    state = _state([], [tick, dict(tick), dict(tick)])
-    sc = sidecar((_patient_spec(), _history_spec()))
+    state = _state(sc, [], [tick, dict(tick), dict(tick)])
     op = _op("history", Amount(count=3))
     outcome = _apply(state, op, sc)
     assert outcome.units_selected == 3
-    assert len(outcome.defects) == 3
-    locations = {d.location.row.keys for d in outcome.defects}
+    assert len(outcome.drafts) == 3
+    locators = [d.location for d in outcome.drafts]
+    assert all(isinstance(locator, RowLocator) for locator in locators)
+    locations = {
+        locator.row.keys for locator in locators if isinstance(locator, RowLocator)
+    }
     assert locations == {
         (
             ("fork_path", "trunk"),
@@ -221,9 +323,9 @@ def test_count_exceeding_identical_rows_produces_multiplicity_at_one_row_locator
 # ---------------------------------------------------------------------------
 
 
-def test_jitter_double_stores_value_plus_delta() -> None:
-    state = _state([_patient_row("p1", 30, 1.5)], [_history_row("p1", "score", "1.5")])
-    sc = sidecar((_patient_spec(),))
+def test_jitter_double_stores_value_plus_delta(tmp_path: Path) -> None:
+    sc = _declared(tmp_path, _PATIENT)
+    state = _state(sc, [_patient_row("p1", 30, 1.5)])
     jitter = Distribution(shape="uniform", low=1.0, high=1.0)
     op = _op(
         "records__patient", Amount(count=1), columns=["prop__score"], jitter=jitter
@@ -233,27 +335,27 @@ def test_jitter_double_stores_value_plus_delta() -> None:
         1.5,
         2.5,
     ]
-    assert outcome.defects[0].defect_class == "near_duplicate_row"
-    assert outcome.defects[0].impact == ("C6",)
+    assert outcome.drafts[0].defect_class == "near_duplicate_row"
+    assert _act(outcome).transformed == ("prop__score",)
+    assert _impacts(state, outcome, sc) == [("C6",)]
 
 
-def test_jitter_bigint_rounds_half_to_even_and_keeps_type() -> None:
-    state = _state([_patient_row("p1", 30, 1.5)], [_history_row("p1", "age", "30")])
-    sc = sidecar((_patient_spec(),))
+def test_jitter_bigint_rounds_half_to_even_and_keeps_type(tmp_path: Path) -> None:
+    sc = _declared(tmp_path, _PATIENT)
+    state = _state(sc, [_patient_row("p1", 30, 1.5)])
     jitter = Distribution(shape="uniform", low=4.5, high=4.5)
     op = _op("records__patient", Amount(count=1), columns=["prop__age"], jitter=jitter)
     outcome = _apply(state, op, sc, seed=3)
     mutated = state.tables["records__patient"].data
     assert mutated.column("prop__age").to_pylist() == [30, 34]  # round(34.5) -> 34
     assert mutated.schema.field("prop__age").type.equals(pa.int64())
-    assert outcome.defects[0].impact == ("C6",)
+    assert _act(outcome).transformed == ("prop__age",)
+    assert _impacts(state, outcome, sc) == [("C6",)]
 
 
-def test_jitter_null_cell_stays_null_and_consumes_no_delta() -> None:
-    state = _state(
-        [_patient_row("p1", None, 1.5)], [_history_row("p1", "score", "1.5")]
-    )
-    sc = sidecar((_patient_spec(),))
+def test_jitter_null_cell_stays_null_and_consumes_no_delta(tmp_path: Path) -> None:
+    sc = _declared(tmp_path, _PATIENT)
+    state = _state(sc, [_patient_row("p1", None, 1.5)])
     jitter = Distribution(shape="uniform", low=0.0, high=10.0)
     op = _op(
         "records__patient",
@@ -271,28 +373,30 @@ def test_jitter_null_cell_stays_null_and_consumes_no_delta() -> None:
     expected_rng.sample(range(1), 1)
     expected_delta = expected_rng.uniform(0.0, 10.0)
     assert mutated.column("prop__score").to_pylist() == [1.5, 1.5 + expected_delta]
-    assert outcome.defects[0].impact == ("C6",)
+    assert _act(outcome).transformed == ("prop__score",)
+    assert _impacts(state, outcome, sc) == [("C6",)]
 
 
-def test_jitter_vanishing_delta_still_injects_copy_without_c6() -> None:
-    state = _state([_patient_row("p1", 30, 1.5)], [_history_row("p1", "age", "30")])
-    sc = sidecar((_patient_spec(),))
+def test_jitter_vanishing_delta_still_injects_copy_without_c6(tmp_path: Path) -> None:
+    sc = _declared(tmp_path, _PATIENT)
+    state = _state(sc, [_patient_row("p1", 30, 1.5)])
     jitter = Distribution(shape="uniform", low=0.2, high=0.2)
     op = _op("records__patient", Amount(count=1), columns=["prop__age"], jitter=jitter)
     outcome = _apply(state, op, sc, seed=3)
     mutated = state.tables["records__patient"].data
     assert mutated.column("prop__age").to_pylist() == [30, 30]
     assert outcome.units_affected == 1
-    assert len(outcome.defects) == 1
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert len(outcome.drafts) == 1
+    assert _act(outcome).transformed == ()
+    assert _impacts(state, outcome, sc) == [("contract-only",)]
 
 
-def test_jitter_deltas_drawn_canonical_row_then_column_order() -> None:
+def test_jitter_deltas_drawn_canonical_row_then_column_order(tmp_path: Path) -> None:
+    sc = _declared(tmp_path, _PATIENT)
     state = _state(
+        sc,
         [_patient_row("p1", 10, 1.0), _patient_row("p2", 20, 2.0)],
-        [_history_row("p1", "age", "10"), _history_row("p2", "age", "20")],
     )
-    sc = sidecar((_patient_spec(),))
     jitter = Distribution(shape="uniform", low=0.0, high=10.0)
     op = _op(
         "records__patient",
@@ -315,58 +419,51 @@ def test_jitter_deltas_drawn_canonical_row_then_column_order() -> None:
     assert outcome.units_selected == 2
 
 
-def test_jitter_c9_recomputed_not_inherited_from_exact() -> None:
-    state = _state([_patient_row("p1", 30, 1.5)], [])
-    sc = sidecar((_patient_spec(),), pinned_ids={"patient": {"alice": "p1"}})
+def test_jitter_c9_recomputed_not_inherited_from_exact(tmp_path: Path) -> None:
+    sc = _declared(tmp_path, _PATIENT, pinned_ids=_PINNED)
+    state = _state(sc, [_patient_row("p1", 30, 1.5)])
     jitter = Distribution(shape="uniform", low=0.0, high=0.0)
     op = _op("records__patient", Amount(count=1), columns=["prop__age"], jitter=jitter)
     outcome = _apply(state, op, sc, seed=3)
-    assert outcome.defects[0].impact == ("C9",)
+    assert _impacts(state, outcome, sc) == [("C9",)]
 
 
-def test_jitter_excludes_reference_prop_column_regardless_of_duckdb_type() -> None:
+def test_jitter_excludes_reference_prop_column_regardless_of_duckdb_type(
+    tmp_path: Path,
+) -> None:
     """A records reference `prop__` column is jitter-ineligible by declared
     rule, not by numeric-type coincidence -- deliberately typed BIGINT (never
     a real contract shape; a real reference `prop__` is VARCHAR) to isolate
     the exclusion from the type gate. `prop__age` still jitters; the
     reference pair travels into the near-duplicate untouched."""
-    spec = table_spec(
-        "records__patient",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec(
-                "prop__age", "BIGINT", history_tracked=True, temporal_class="tracked"
-            ),
-            column_spec(
+    patient = TypeDecl(
+        name="patient",
+        role="dimension",
+        origins=_LISTED,
+        properties=(
+            _tracked("prop__age", "BIGINT"),
+            prop_column(
                 "prop__doctor_ref",
                 "BIGINT",
-                references="doctor",
                 history_tracked=False,
                 temporal_class="constant",
+                references="doctor",
             ),
+            identity_column("ref_index__doctor_ref", "BIGINT"),
         ),
-        record_kind="patient",
     )
-    history_rows = [_history_row("p1", "age", "30")]
-    state = CorruptState(
-        tables={
-            "history": working_table(_history_spec(), history_rows),
-            "records__patient": working_table(
-                spec,
-                [
-                    {
-                        "fork_path": _FORK_PATH,
-                        "record_id": "p1",
-                        "prop__age": 30,
-                        "prop__doctor_ref": 7,
-                    }
-                ],
-            ),
-        }
+    sc = _declared(tmp_path, patient, _DOCTOR)
+    state = _state(
+        sc,
+        [
+            {
+                "fork_path": _FORK_PATH,
+                "record_id": "p1",
+                "prop__age": 30,
+                "prop__doctor_ref": 7,
+            }
+        ],
     )
-    sc = sidecar((spec,))
     jitter = Distribution(shape="uniform", low=1.0, high=1.0)
     op = _op(
         "records__patient",
@@ -388,30 +485,33 @@ def test_jitter_excludes_reference_prop_column_regardless_of_duckdb_type() -> No
 # ---------------------------------------------------------------------------
 
 
-def test_only_target_table_entry_replaced() -> None:
-    state = _state([_patient_row("p1", 30, 1.5)], [_history_row("p1", "age", "30")])
-    sc = sidecar((_patient_spec(),))
+def test_only_target_table_entry_replaced(tmp_path: Path) -> None:
+    sc = _declared(tmp_path, _PATIENT)
+    state = _state(sc, [_patient_row("p1", 30, 1.5)])
     other = state.tables["history"]
     _apply(state, _op("records__patient", Amount(count=1)), sc)
     assert state.tables["history"] is other
 
 
-def test_rerun_with_same_seed_is_identical() -> None:
-    sc = sidecar((_patient_spec(),), pinned_ids={"patient": {"alice": "p1"}})
-    state_a = _state([_patient_row("p1", 30, 1.5)], [])
-    state_b = _state([_patient_row("p1", 30, 1.5)], [])
+def test_rerun_with_same_seed_is_identical(tmp_path: Path) -> None:
+    sc = _declared(tmp_path, _PATIENT, pinned_ids=_PINNED)
+    state_a = _state(sc, [_patient_row("p1", 30, 1.5)])
+    state_b = _state(sc, [_patient_row("p1", 30, 1.5)])
     op = _op("records__patient", Amount(count=1))
     outcome_a = _apply(state_a, op, sc, seed=9)
     outcome_b = _apply(state_b, op, sc, seed=9)
-    assert outcome_a.defects == outcome_b.defects
+    assert outcome_a.drafts == outcome_b.drafts
+    assert _impacts(state_a, outcome_a, sc) == _impacts(state_b, outcome_b, sc)
     assert state_a.tables["records__patient"].data.equals(
         state_b.tables["records__patient"].data
     )
 
 
-def test_duplicate_injected_by_prior_op_is_selectable_by_later_null_cells() -> None:
-    state = _state([_patient_row("p1", 30, 1.5)], [_history_row("p1", "age", "30")])
-    sc = sidecar((_patient_spec(),))
+def test_duplicate_injected_by_prior_op_is_selectable_by_later_null_cells(
+    tmp_path: Path,
+) -> None:
+    sc = _declared(tmp_path, _PATIENT)
+    state = _state(sc, [_patient_row("p1", 30, 1.5)])
     _apply(state, _op("records__patient", Amount(count=1)), sc)
     assert state.tables["records__patient"].data.num_rows == 2
 
@@ -433,43 +533,38 @@ def test_duplicate_injected_by_prior_op_is_selectable_by_later_null_cells() -> N
 # ---------------------------------------------------------------------------
 
 
-def _pooled_state() -> CorruptState:
-    patients = working_table(_patient_spec(), [_patient_row("p1", 30, 1.5)])
-    doctors = working_table(
-        _doctor_spec(),
-        [{"fork_path": _FORK_PATH, "record_id": "d1", "prop__name": "Bob"}],
+def _pooled(dest: Path) -> tuple[CorruptState, Sidecar]:
+    sc = _declared(dest, _PATIENT, _DOCTOR)
+    state = _working_set(
+        sc,
+        {
+            "records__patient": [_patient_row("p1", 30, 1.5)],
+            "records__doctor": [
+                {"fork_path": _FORK_PATH, "record_id": "d1", "prop__name": "Bob"}
+            ],
+        },
     )
-    return CorruptState(
-        tables={"records__patient": patients, "records__doctor": doctors}
-    )
+    return state, sc
 
 
-def _pooled_sidecar() -> "object":
-    return sidecar((_patient_spec(), _doctor_spec()))
-
-
-def _apply_target(
-    state: CorruptState, op: DuplicateRows, sc: object, seed: int = 1
-) -> object:
-    return _DUP.apply(state, op, "rule#0", random.Random(seed), _FORK_PATH, sc)
-
-
-def test_exact_mode_every_resolved_table_contributes_all_rows() -> None:
-    state = _pooled_state()
+def test_exact_mode_every_resolved_table_contributes_all_rows(tmp_path: Path) -> None:
+    state, sc = _pooled(tmp_path)
     op = DuplicateRows(
         kind="duplicate_rows",
         target=Target(tables=["records__doctor", "records__patient"]),
         amount=Amount(count=2),
     )
-    outcome = _apply_target(state, op, _pooled_sidecar())
+    outcome = _apply(state, op, sc)
     assert outcome.tables == ("records__doctor", "records__patient")
     assert outcome.units_selected == 2
     assert state.tables["records__doctor"].data.num_rows == 2
     assert state.tables["records__patient"].data.num_rows == 2
 
 
-def test_near_mode_table_with_no_jitter_eligible_match_contributes_zero_rows() -> None:
-    state = _pooled_state()
+def test_near_mode_table_with_no_jitter_eligible_match_contributes_zero_rows(
+    tmp_path: Path,
+) -> None:
+    state, sc = _pooled(tmp_path)
     jitter = Distribution(shape="uniform", low=0.0, high=0.0)
     op = DuplicateRows(
         kind="duplicate_rows",
@@ -479,7 +574,7 @@ def test_near_mode_table_with_no_jitter_eligible_match_contributes_zero_rows() -
         amount=Amount(count=5),
         jitter=jitter,
     )
-    outcome = _apply_target(state, op, _pooled_sidecar())
+    outcome = _apply(state, op, sc)
     # records__doctor has no BIGINT/DOUBLE prop__ column matching "prop__age":
     # it contributes zero row units; only records__patient's one row is in N_pooled.
     assert outcome.units_selected == 1
@@ -492,21 +587,23 @@ def test_near_mode_table_with_no_jitter_eligible_match_contributes_zero_rows() -
 # ---------------------------------------------------------------------------
 
 
-def _four_patient_state() -> CorruptState:
+def _four_patient_state(sc: Sidecar) -> CorruptState:
     return _state(
+        sc,
         [
             _patient_row("p1", 10, 1.0),
             _patient_row("p2", 20, 2.0),
             _patient_row("p3", 30, 3.0),
             _patient_row("p4", 40, 4.0),
         ],
-        [],
     )
 
 
-def test_entity_scoped_duplicated_rows_within_drawn_subset_and_subset_size() -> None:
-    state = _four_patient_state()
-    sc = sidecar((_patient_spec(),))
+def test_entity_scoped_duplicated_rows_within_drawn_subset_and_subset_size(
+    tmp_path: Path,
+) -> None:
+    sc = _declared(tmp_path, _PATIENT)
+    state = _four_patient_state(sc)
     op = _op(
         "records__patient",
         Amount(count=2),
@@ -524,9 +621,11 @@ def test_entity_scoped_duplicated_rows_within_drawn_subset_and_subset_size() -> 
     assert set(duplicated_ids) == {"p2", "p4"}
 
 
-def test_entity_scoped_drawable_ceiling_selects_exactly_positive_weight_units() -> None:
-    state = _four_patient_state()
-    sc = sidecar((_patient_spec(),))
+def test_entity_scoped_drawable_ceiling_selects_exactly_positive_weight_units(
+    tmp_path: Path,
+) -> None:
+    sc = _declared(tmp_path, _PATIENT)
+    state = _four_patient_state(sc)
     op = _op(
         "records__patient",
         Amount(count=100),
@@ -547,65 +646,17 @@ def test_entity_scoped_drawable_ceiling_selects_exactly_positive_weight_units() 
 # Conflicting duplicates (mutation mode)
 # ---------------------------------------------------------------------------
 
-_SLICE_AT = 100
-
-
-def _conflict_patient_spec() -> "object":
-    return table_spec(
-        "records__patient",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec(
-                "prop__name",
-                "VARCHAR",
-                history_tracked=True,
-                temporal_class="tracked",
-            ),
-            column_spec(
-                "prop__age", "BIGINT", history_tracked=True, temporal_class="tracked"
-            ),
-            column_spec(
-                "prop__dob", "DATE", history_tracked=True, temporal_class="tracked"
-            ),
-            column_spec("prop__code", "VARCHAR"),
-        ),
-        record_kind="patient",
-    )
-
-
-def _conflict_actor_spec() -> "object":
-    return table_spec(
-        "records__actor",
-        "records",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec(
-                "prop__actor_type",
-                "VARCHAR",
-                history_tracked=True,
-                temporal_class="tracked",
-            ),
-        ),
-        record_kind="actor",
-    )
-
-
-def _conflict_history_spec() -> "object":
-    return table_spec(
-        "history",
-        "fixed",
-        (
-            column_spec("fork_path", "VARCHAR"),
-            column_spec("kind", "VARCHAR"),
-            column_spec("record_id", "VARCHAR"),
-            column_spec("property", "VARCHAR"),
-            column_spec("sim_time", "BIGINT"),
-            column_spec("value", "VARCHAR"),
-        ),
-    )
+_CONFLICT_PATIENT = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=_LISTED,
+    properties=(
+        _tracked("prop__name", "VARCHAR"),
+        _tracked("prop__age", "BIGINT"),
+        _tracked("prop__dob", "DATE"),
+        _untracked("prop__code", "VARCHAR"),
+    ),
+)
 
 
 def _conflict_patient_row(
@@ -621,64 +672,24 @@ def _conflict_patient_row(
     }
 
 
-def _conflict_actor_row(record_id: str, actor_type: object) -> dict[str, object]:
-    return {
-        "fork_path": _FORK_PATH,
-        "record_id": record_id,
-        "prop__actor_type": actor_type,
-    }
+def _actor_row(record_id: str, title: object) -> dict[str, object]:
+    return {"fork_path": _FORK_PATH, "record_id": record_id, "prop__title": title}
 
 
-def _conflict_history_row(
-    record_id: str, property_: str, value: str, *, kind: str = "patient"
-) -> dict[str, object]:
-    return {
-        "fork_path": _FORK_PATH,
-        "kind": kind,
-        "record_id": record_id,
-        "property": property_,
-        "sim_time": 10,
-        "value": value,
-    }
-
-
-def _conflict_state(
-    patient_rows: list[dict[str, object]], history_rows: list[dict[str, object]]
-) -> CorruptState:
-    return CorruptState(
-        tables={
-            "history": working_table(_conflict_history_spec(), history_rows),
-            "records__patient": working_table(_conflict_patient_spec(), patient_rows),
-        }
-    )
-
-
-def _conflict_sidecar(
-    tables: tuple[object, ...],
+def _conflict(
+    dest: Path,
+    patient_rows: list[dict[str, object]],
     *,
-    pinned_ids: dict[str, dict[str, str]] | None = None,
-    record_roles: RecordRoles | None = None,
-    enum_domains: dict[str, dict[str, tuple[str, ...]]] | None = None,
-) -> Sidecar:
-    return Sidecar(
-        raw={},
-        base_format_version=SUPPORTED_BASE_FORMAT_VERSION,
-        branches=(BranchEntry(fork_path=_FORK_PATH, parent=None, slice_at=_SLICE_AT),),
-        tables=tables,
-        runtime=None,
-        pinned_ids=pinned_ids or {},
-        enum_domains=enum_domains or {},
-        record_roles=record_roles,
-        sub_type_columns=None,
-        presentation_keys_raw=None,
-        row_census=None,
-    )
+    pinned_ids: Mapping[str, Mapping[str, str]] | None = None,
+) -> tuple[CorruptState, Sidecar]:
+    sc = _declared(dest, _CONFLICT_PATIENT, pinned_ids=pinned_ids)
+    return _state(sc, patient_rows), sc
 
 
 def _mutation_op(
     table: str,
     columns: list[str],
-    mutation: object,
+    mutation: MutationSpec,
     *,
     amount: Amount = Amount(count=1),
     where: dict[str, str] | None = None,
@@ -691,263 +702,283 @@ def _mutation_op(
     )
 
 
-def _apply_conflict(
-    state: CorruptState, op: DuplicateRows, sc: object, seed: int = 1
-) -> object:
-    return _DUP.apply(state, op, "rule#0", random.Random(seed), _FORK_PATH, sc)
-
-
-def test_mutation_transforms_only_the_copys_matched_cells() -> None:
-    state = _conflict_state(
-        [_conflict_patient_row("p1", name="Alice", age=10, dob="1980-01-01")], []
+def test_mutation_transforms_only_the_copys_matched_cells(tmp_path: Path) -> None:
+    state, sc = _conflict(
+        tmp_path,
+        [_conflict_patient_row("p1", name="Alice", age=10, dob="1980-01-01")],
     )
-    sc = _conflict_sidecar((_conflict_patient_spec(),))
     op = _mutation_op("records__patient", ["prop__name"], MutationTypo(kind="typo"))
-    outcome = _apply_conflict(state, op, sc, seed=3)
-    assert outcome.defects[0].defect_class == "conflicting_duplicate_row"
+    outcome = _apply(state, op, sc, seed=3)
+    assert outcome.drafts[0].defect_class == "conflicting_duplicate_row"
     names = state.tables["records__patient"].data.column("prop__name").to_pylist()
     assert names[0] == "Alice"  # original row untouched
     assert names[1] != "Alice"  # copy's matched cell transformed
     assert sorted(names[1]) == sorted("Alice")  # typo: adjacent swap only
+    assert _act(outcome).transformed == ("prop__name",)
 
 
-def test_mutation_resample_donor_pool_excludes_source_value() -> None:
-    state = _conflict_state(
+def test_mutation_resample_donor_pool_excludes_source_value(tmp_path: Path) -> None:
+    state, sc = _conflict(
+        tmp_path,
         [
             _conflict_patient_row("p1", name="Alice", age=10, dob="1980-01-01"),
             _conflict_patient_row("p2", name="Bob", age=20, dob="1990-01-01"),
         ],
-        [],
     )
-    sc = _conflict_sidecar((_conflict_patient_spec(),))
     op = _mutation_op(
         "records__patient",
         ["prop__name"],
         MutationResample(kind="resample"),
         where={"record_id": "p1"},
     )
-    outcome = _apply_conflict(state, op, sc, seed=7)
+    outcome = _apply(state, op, sc, seed=7)
     names = state.tables["records__patient"].data.column("prop__name").to_pylist()
     assert names[0] == "Alice"
     assert names[1] == "Bob"
     assert names[2] == "Bob"  # the only donor once "Alice" is excluded
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)  # no history series
+    # the copy's resampled name disagrees with p1's tracked series
+    assert _act(outcome).transformed == ("prop__name",)
+    assert _impacts(state, outcome, sc) == [("C6",)]
 
 
-def test_mutation_null_cell_stays_null() -> None:
-    state = _conflict_state(
-        [_conflict_patient_row("p1", name=None, age=10, dob="1980-01-01")], []
+def test_mutation_null_cell_stays_null(tmp_path: Path) -> None:
+    state, sc = _conflict(
+        tmp_path,
+        [_conflict_patient_row("p1", name=None, age=10, dob="1980-01-01")],
     )
-    sc = _conflict_sidecar((_conflict_patient_spec(),))
     op = _mutation_op(
         "records__patient", ["prop__name"], MutationSentinel(kind="sentinel", value="Z")
     )
-    outcome = _apply_conflict(state, op, sc, seed=1)
+    outcome = _apply(state, op, sc, seed=1)
     names = state.tables["records__patient"].data.column("prop__name").to_pylist()
     assert names == [None, None]
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _act(outcome).transformed == ()
+    assert _impacts(state, outcome, sc) == [("contract-only",)]
 
 
-def test_mutation_all_no_mutation_degenerates_to_exact_copy_still_injected() -> None:
-    state = _conflict_state(
+def test_mutation_all_no_mutation_degenerates_to_exact_copy_still_injected(
+    tmp_path: Path,
+) -> None:
+    state, sc = _conflict(
+        tmp_path,
         [_conflict_patient_row("p1", name="ALICE", age=10, dob="1980-01-01")],
-        [_conflict_history_row("p1", "name", "ALICE")],
     )
-    sc = _conflict_sidecar((_conflict_patient_spec(),))
     op = _mutation_op(
         "records__patient",
         ["prop__name"],
         MutationCase(kind="case", form="upper"),
     )
-    outcome = _apply_conflict(state, op, sc, seed=1)
+    outcome = _apply(state, op, sc, seed=1)
     assert state.tables["records__patient"].data.num_rows == 2
     assert outcome.units_affected == 1
     names = state.tables["records__patient"].data.column("prop__name").to_pylist()
     assert names == ["ALICE", "ALICE"]
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _act(outcome).transformed == ()
+    assert _impacts(state, outcome, sc) == [("contract-only",)]
 
 
-def test_mutation_sentinel_unrepresentable_literal_names_duplicate_rows() -> None:
-    state = _conflict_state(
-        [_conflict_patient_row("p1", name="Alice", age=10, dob="1980-01-01")], []
+def test_mutation_sentinel_unrepresentable_literal_names_duplicate_rows(
+    tmp_path: Path,
+) -> None:
+    state, sc = _conflict(
+        tmp_path,
+        [_conflict_patient_row("p1", name="Alice", age=10, dob="1980-01-01")],
     )
-    sc = _conflict_sidecar((_conflict_patient_spec(),))
     op = _mutation_op(
         "records__patient",
         ["prop__age"],
         MutationSentinel(kind="sentinel", value="not-an-int"),
     )
     with pytest.raises(CorruptValidationError, match=r"duplicate_rows"):
-        _apply_conflict(state, op, sc, seed=1)
+        _apply(state, op, sc, seed=1)
 
 
-def test_mutation_c9_fires_when_pinned_untracked_column_mutated() -> None:
-    state = _conflict_state(
+def test_mutation_c9_fires_when_pinned_untracked_column_mutated(
+    tmp_path: Path,
+) -> None:
+    state, sc = _conflict(
+        tmp_path,
         [
             _conflict_patient_row(
                 "p1", name="Alice", age=10, dob="1980-01-01", code="x1"
             )
         ],
-        [],
-    )
-    sc = _conflict_sidecar(
-        (_conflict_patient_spec(),), pinned_ids={"patient": {"alice": "p1"}}
+        pinned_ids=_PINNED,
     )
     op = _mutation_op(
         "records__patient", ["prop__code"], MutationCase(kind="case", form="upper")
     )
-    outcome = _apply_conflict(state, op, sc, seed=1)
-    assert outcome.defects[0].impact == ("C9",)
+    outcome = _apply(state, op, sc, seed=1)
+    assert _act(outcome).transformed == ("prop__code",)
+    assert _impacts(state, outcome, sc) == [("C9",)]
 
 
-def test_mutation_c6_fires_for_round_trippable_tracked_column_with_divergence() -> None:
-    state = _conflict_state(
+def test_mutation_c6_fires_for_round_trippable_tracked_column_with_divergence(
+    tmp_path: Path,
+) -> None:
+    state, sc = _conflict(
+        tmp_path,
         [_conflict_patient_row("p1", name="Alice", age=10, dob="1980-01-01")],
-        [_conflict_history_row("p1", "name", "Alice")],
     )
-    sc = _conflict_sidecar((_conflict_patient_spec(),))
     op = _mutation_op("records__patient", ["prop__name"], MutationTypo(kind="typo"))
-    outcome = _apply_conflict(state, op, sc, seed=3)
-    assert outcome.defects[0].impact == ("C6",)
+    outcome = _apply(state, op, sc, seed=3)
+    assert _impacts(state, outcome, sc) == [("C6",)]
 
 
-def test_mutation_c6_skipped_for_non_round_trippable_tracked_column() -> None:
+def test_mutation_c6_skipped_for_non_round_trippable_tracked_column(
+    tmp_path: Path,
+) -> None:
     """prop__dob is DATE (not round-trippable). `resample`'s any-type gate
     admits it (unlike `typo`'s VARCHAR/BIGINT gate) and diverges the stored
     value with no DuckDB cast involved, but the C6 gate still skips it."""
-    state = _conflict_state(
+    state, sc = _conflict(
+        tmp_path,
         [
             _conflict_patient_row("p1", name="Alice", age=10, dob="1980-01-01"),
             _conflict_patient_row("p2", name="Bob", age=20, dob="1990-01-01"),
         ],
-        [_conflict_history_row("p1", "dob", "1980-01-01")],
     )
-    sc = _conflict_sidecar((_conflict_patient_spec(),))
     op = _mutation_op(
         "records__patient",
         ["prop__dob"],
         MutationResample(kind="resample"),
         where={"record_id": "p1"},
     )
-    outcome = _apply_conflict(state, op, sc, seed=1)
+    outcome = _apply(state, op, sc, seed=1)
     dobs = state.tables["records__patient"].data.column("prop__dob").to_pylist()
     assert dobs[2] == "1990-01-01"  # the only donor once p1's own value excluded
     assert dobs[2] != dobs[0]
-    assert outcome.defects[0].impact == ("beyond-c1-c12",)
+    assert _act(outcome).transformed == ("prop__dob",)
+    assert _impacts(state, outcome, sc) == [("contract-only",)]
 
 
-def test_mutation_c12_actor_subtype_undeclared() -> None:
-    state = CorruptState(
-        tables={
-            "records__actor": working_table(
-                _conflict_actor_spec(), [_conflict_actor_row("a1", "doctor")]
-            )
-        }
+_TITLE_DOMAIN = {"actor": {"title": enum_options("doctor", "nurse")}}
+
+
+def _actor(
+    dest: Path,
+    rows: list[dict[str, object]],
+    enum_domains: Mapping[str, Mapping[str, object]] | None,
+    *,
+    tracked: bool,
+) -> tuple[CorruptState, Sidecar]:
+    """An actor working set whose `prop__title` is history-tracked (each
+    record carrying its series) or not (no series)."""
+    title = (
+        _tracked("prop__title", "VARCHAR")
+        if tracked
+        else _untracked("prop__title", "VARCHAR")
     )
-    roles = RecordRoles(_registry={"actor": {"doctor": "dimension", "nurse": "fact"}})
-    sc = _conflict_sidecar((_conflict_actor_spec(),), record_roles=roles)
-    op = _mutation_op(
-        "records__actor",
-        ["prop__actor_type"],
-        MutationSentinel(kind="sentinel", value="ghost"),
+    actor = TypeDecl(
+        name="actor", role="dimension", origins=_LISTED, properties=(title,)
     )
-    outcome = _apply_conflict(state, op, sc, seed=1)
-    assert outcome.defects[0].impact == ("C12",)
-
-
-def test_mutation_c12_and_c6_union() -> None:
-    state = CorruptState(
-        tables={
-            "records__actor": working_table(
-                _conflict_actor_spec(), [_conflict_actor_row("a1", "doctor")]
-            ),
-            "history": working_table(
-                _conflict_history_spec(),
-                [_conflict_history_row("a1", "actor_type", "doctor", kind="actor")],
-            ),
-        }
-    )
-    roles = RecordRoles(_registry={"actor": {"doctor": "dimension", "nurse": "fact"}})
-    sc = _conflict_sidecar((_conflict_actor_spec(),), record_roles=roles)
-    op = _mutation_op(
-        "records__actor",
-        ["prop__actor_type"],
-        MutationSentinel(kind="sentinel", value="ghost"),
-    )
-    outcome = _apply_conflict(state, op, sc, seed=1)
-    assert set(outcome.defects[0].impact) == {"C6", "C12"}
-
-
-_ACTOR_TYPE_DOMAIN = {"actor": {"actor_type": ("doctor", "nurse")}}
+    sc = _declared(dest, actor, enum_domains=enum_domains)
+    return _working_set(sc, {"records__actor": rows}), sc
 
 
 def _actor_mutation_impact(
-    mutation: object,
+    dest: Path,
+    mutation: MutationSpec,
     *,
-    enum_domains: dict[str, dict[str, tuple[str, ...]]] | None,
+    enum_domains: Mapping[str, Mapping[str, object]] | None,
     tracked: bool = False,
-) -> tuple[str, ...]:
-    """Apply a conflicting-duplicate mutation to an actor_type cell and return
-    the declared impact."""
-    history = (
-        [_conflict_history_row("a1", "actor_type", "doctor", kind="actor")]
-        if tracked
-        else []
+) -> tuple[ImpactCode, ...]:
+    """Apply a conflicting-duplicate mutation to a title cell and return the
+    resolved impact."""
+    state, sc = _actor(
+        dest, [_actor_row("a1", "doctor")], enum_domains, tracked=tracked
     )
-    state = CorruptState(
-        tables={
-            "records__actor": working_table(
-                _conflict_actor_spec(), [_conflict_actor_row("a1", "doctor")]
-            ),
-            "history": working_table(_conflict_history_spec(), history),
-        }
-    )
-    sc = _conflict_sidecar((_conflict_actor_spec(),), enum_domains=enum_domains)
-    op = _mutation_op("records__actor", ["prop__actor_type"], mutation)
-    return _apply_conflict(state, op, sc, seed=1).defects[0].impact
+    op = _mutation_op("records__actor", ["prop__title"], mutation)
+    (impact,) = _impacts(state, _apply(state, op, sc, seed=1), sc)
+    return impact
 
 
-def test_mutation_c16_enum_domained_cell_out_of_domain() -> None:
+def test_mutation_c16_enum_domained_cell_out_of_domain(tmp_path: Path) -> None:
     impact = _actor_mutation_impact(
+        tmp_path,
         MutationSentinel(kind="sentinel", value="ghost"),
-        enum_domains=_ACTOR_TYPE_DOMAIN,
+        enum_domains=_TITLE_DOMAIN,
     )
     assert impact == ("C16",)
 
 
-def test_mutation_c16_joins_c6_union() -> None:
+def test_mutation_c16_joins_c6_union(tmp_path: Path) -> None:
     impact = _actor_mutation_impact(
+        tmp_path,
         MutationSentinel(kind="sentinel", value="ghost"),
-        enum_domains=_ACTOR_TYPE_DOMAIN,
+        enum_domains=_TITLE_DOMAIN,
         tracked=True,
     )
     assert set(impact) == {"C6", "C16"}
 
 
-def test_mutation_declared_value_on_enum_domained_cell_declares_no_c16() -> None:
+def test_mutation_declared_value_on_enum_domained_cell_declares_no_c16(
+    tmp_path: Path,
+) -> None:
     impact = _actor_mutation_impact(
+        tmp_path,
         MutationSentinel(kind="sentinel", value="nurse"),
-        enum_domains=_ACTOR_TYPE_DOMAIN,
+        enum_domains=_TITLE_DOMAIN,
     )
-    assert impact == ("beyond-c1-c12",)
+    assert impact == ("contract-only",)
 
 
-def test_mutation_without_registry_declares_no_c16() -> None:
+def test_mutation_without_registry_declares_no_c16(tmp_path: Path) -> None:
     impact = _actor_mutation_impact(
-        MutationSentinel(kind="sentinel", value="ghost"), enum_domains=None
+        tmp_path, MutationSentinel(kind="sentinel", value="ghost"), enum_domains=None
     )
-    assert impact == ("beyond-c1-c12",)
+    assert impact == ("contract-only",)
 
 
-def test_mutation_seeded_kind_draws_once_per_row_per_resolved_column_in_order() -> None:
-    state = _conflict_state(
+def test_mutation_out_of_domain_rewrites_each_copy_outside_the_declared_domain(
+    tmp_path: Path,
+) -> None:
+    """`out_of_domain` on an enum-domained `prop__` (the per-(table, column)
+    domain cache): each copy's non-null cell leaves the declared domain, a null
+    stays null; C16 for every out-of-domain copy, joined by C6 against the
+    record's tracked series. Values pinned to the pre-sprint implementation's
+    output for this seed."""
+    state, sc = _actor(
+        tmp_path,
+        [_actor_row("a1", "doctor"), _actor_row("a2", "nurse"), _actor_row("a3", None)],
+        _TITLE_DOMAIN,
+        tracked=True,
+    )
+    op = _mutation_op(
+        "records__actor",
+        ["prop__title"],
+        MutationOutOfDomain(kind="out_of_domain"),
+        amount=Amount(count=3),
+    )
+    outcome = _apply(state, op, sc, seed=5)
+    data = state.tables["records__actor"].data
+    assert data.column("record_id").to_pylist() == ["a1", "a2", "a3", "a1", "a2", "a3"]
+    assert data.column("prop__title").to_pylist() == [
+        "doctor",
+        "nurse",
+        None,
+        "docotr",
+        "nures",
+        None,
+    ]
+    assert _impacts(state, outcome, sc) == [
+        ("C6", "C16"),
+        ("C6", "C16"),
+        ("contract-only",),
+    ]
+    assert (outcome.units_selected, outcome.units_affected) == (3, 3)
+
+
+def test_mutation_seeded_kind_draws_once_per_row_per_resolved_column_in_order(
+    tmp_path: Path,
+) -> None:
+    state, sc = _conflict(
+        tmp_path,
         [
             _conflict_patient_row("p1", name="Alice", age=10, dob="1980-01-01"),
             _conflict_patient_row("p2", name="Bob", age=20, dob="1990-01-01"),
         ],
-        [],
     )
-    sc = _conflict_sidecar((_conflict_patient_spec(),))
     op = _mutation_op(
         "records__patient",
         ["prop__age", "prop__name"],
@@ -955,7 +986,7 @@ def test_mutation_seeded_kind_draws_once_per_row_per_resolved_column_in_order() 
         amount=Amount(count=2),
     )
     seed = 7
-    outcome = _apply_conflict(state, op, sc, seed=seed)
+    outcome = _apply(state, op, sc, seed=seed)
     assert outcome.units_selected == 2
 
     expected_rng = random.Random(seed)
@@ -972,7 +1003,9 @@ def test_mutation_seeded_kind_draws_once_per_row_per_resolved_column_in_order() 
     assert data.column("prop__name").to_pylist()[2:] == [name_p1, name_p2]
 
 
-def test_mutation_non_seeded_kind_result_independent_of_rng_stream() -> None:
+def test_mutation_non_seeded_kind_result_independent_of_rng_stream(
+    tmp_path: Path,
+) -> None:
     """A non-seeded kind (`case`) draws nothing beyond `draw_sample`'s own
     consumption: the transformed value is identical regardless of the RNG
     stream that follows (the eight non-seeded kinds draw nothing -- the
@@ -982,29 +1015,28 @@ def test_mutation_non_seeded_kind_result_independent_of_rng_stream() -> None:
     )
     results = []
     for seed in (1, 2, 3):
-        state = _conflict_state(
-            [_conflict_patient_row("p1", name="alice", age=10, dob="1980-01-01")], []
+        dest = tmp_path / str(seed)
+        dest.mkdir()
+        state, sc = _conflict(
+            dest,
+            [_conflict_patient_row("p1", name="alice", age=10, dob="1980-01-01")],
         )
-        sc = _conflict_sidecar((_conflict_patient_spec(),))
-        _apply_conflict(state, op, sc, seed=seed)
+        _apply(state, op, sc, seed=seed)
         results.append(
             state.tables["records__patient"].data.column("prop__name").to_pylist()[1]
         )
     assert results == ["ALICE", "ALICE", "ALICE"]
 
 
-def test_mutation_rerun_with_same_seed_is_identical() -> None:
-    sc = _conflict_sidecar((_conflict_patient_spec(),))
+def test_mutation_rerun_with_same_seed_is_identical(tmp_path: Path) -> None:
     op = _mutation_op("records__patient", ["prop__name"], MutationTypo(kind="typo"))
-    state_a = _conflict_state(
-        [_conflict_patient_row("p1", name="Alice", age=10, dob="1980-01-01")], []
-    )
-    state_b = _conflict_state(
-        [_conflict_patient_row("p1", name="Alice", age=10, dob="1980-01-01")], []
-    )
-    outcome_a = _apply_conflict(state_a, op, sc, seed=9)
-    outcome_b = _apply_conflict(state_b, op, sc, seed=9)
-    assert outcome_a.defects == outcome_b.defects
+    row = _conflict_patient_row("p1", name="Alice", age=10, dob="1980-01-01")
+    state_a, sc = _conflict(tmp_path, [row])
+    state_b = _state(sc, [row])
+    outcome_a = _apply(state_a, op, sc, seed=9)
+    outcome_b = _apply(state_b, op, sc, seed=9)
+    assert outcome_a.drafts == outcome_b.drafts
+    assert _impacts(state_a, outcome_a, sc) == _impacts(state_b, outcome_b, sc)
     assert state_a.tables["records__patient"].data.equals(
         state_b.tables["records__patient"].data
     )

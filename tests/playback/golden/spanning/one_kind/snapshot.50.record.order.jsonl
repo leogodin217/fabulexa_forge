@@ -1,0 +1,4 @@
+[["record_id","string"],["created_sim_time","int64"],["active","bool"],["deactivated_at","int64"],["record_index","int64"],["origin","string"],["origin_number","int64"],["prop__state__fulfilment","string"],["prop__run__fulfilment","string"],["prop__customer","string"],["prop__courier","string"],["created_sim_time_ts","string"],["deactivated_at_ts","string"]]
+["o01",5,true,null,0,"arrives:web",0,"dispatched","1","k01","r01","2024-01-01T00:00:00+00:00",null]
+["o03",20,true,null,1,"arrives:web",1,"placed","1","k01","r02","2024-01-01T00:00:00+00:00",null]
+["o02",25,true,null,2,"arrives:phone",0,"dispatched","1","k02","r01","2024-01-01T00:00:00+00:00",null]

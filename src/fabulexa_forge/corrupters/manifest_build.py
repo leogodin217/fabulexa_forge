@@ -5,21 +5,18 @@ The assembly side of the corrupter engine's one seam: operations emit
 `DefectRecord`s (`manifest.py`); this module sorts them into the canonical
 total order, assigns each a deterministic `defect_id`, computes the summary
 counts, and writes `defects.json`. See
-`docs/architecture/pending/corrupter-engine-and-manifest.md` § Determinism
-and canonical ordering / § The occurrence ordinal and defect_id (normative).
+`docs/architecture/corrupters.md` § Determinism, canonical ordering, and the config
+fingerprint / § The occurrence ordinal, `defect_id`, and the `rule` label.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import re
-from collections.abc import Sequence
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fabulexa_forge.corrupters.manifest import (
     DEFECT_MANIFEST_VERSION,
-    IDENTIFIER_PATTERN,
     ColumnLocator,
     DefectCounts,
     DefectManifest,
@@ -27,66 +24,61 @@ from fabulexa_forge.corrupters.manifest import (
     DefectSource,
     Locator,
     ManifestDefect,
-    RowCategory,
     RowLocator,
     RowRef,
+    impact_rank,
 )
 from fabulexa_forge.errors import CorruptError, ExportRuntimeError
 
-_TABLE_NAME_RE = re.compile(
-    rf"^history$|^records__{IDENTIFIER_PATTERN}$"
-    rf"|^membership__{IDENTIFIER_PATTERN}__{IDENTIFIER_PATTERN}$"
-)
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from pathlib import Path
+
+    from fabulexa_forge.corrupters.manifest import RowCategory
 
 
-def _table_category(table: str) -> RowCategory | None:
-    """Return the RowCategory a locator's table name implies, or None.
-
-    Purely lexical: `history` -> history; `records__<seg>` -> records;
-    `membership__<seg>__<seg>` -> membership; anything else is malformed.
+def _check_known_locator_table(
+    table: str, tables: Mapping[str, RowCategory]
+) -> RowCategory:
+    """KnownLocatorTable: the locator's table is a table of the source sidecar.
 
     Args:
-        table: The locator's table name.
+        table: The locator's table name, verbatim (never parsed).
+        tables: The source sidecar's table names, each with its RowRef category.
 
     Returns:
-        The implied RowCategory, or None when the name is malformed.
+        The table's RowRef category.
+
+    Raises:
+        CorruptError: table is absent from the source sidecar.
     """
-    if not _TABLE_NAME_RE.match(table):
-        return None
-    if table == "history":
-        return "history"
-    if table.startswith("records__"):
-        return "records"
-    return "membership"
+    category = tables.get(table)
+    if category is None:
+        raise CorruptError(
+            f"locator table '{table}' is not a table of the source sidecar"
+        )
+    return category
 
 
-def _check_well_formed_table_name(table: str) -> None:
-    """WellFormedTableName: table matches the locator table-name grammar.
+def _check_rowref_category_matches_table(
+    table: str, category: RowCategory, expected: RowCategory
+) -> None:
+    """RowRefCategoryMatchesTable: RowRef.category equals the table's sidecar
+    category.
 
     Args:
         table: The locator's table name.
-
-    Raises:
-        CorruptError: table matches no recognized shape.
-    """
-    if _table_category(table) is None:
-        raise CorruptError(f"malformed locator table '{table}'")
-
-
-def _check_rowref_category_matches_table(table: str, category: RowCategory) -> None:
-    """RowRefCategoryMatchesTable: RowRef.category agrees with the table name.
-
-    Args:
-        table: The locator's table name (already well-formed).
         category: The RowRef's declared category.
+        expected: The table's RowRef category, from the source sidecar.
 
     Raises:
-        CorruptError: category disagrees with the category the table name
-            implies.
+        CorruptError: category differs from the table's.
     """
-    expected = _table_category(table)
-    if expected != category:
-        raise CorruptError(f"row category '{category}' does not match table '{table}'")
+    if category != expected:
+        raise CorruptError(
+            f"row category '{category}' does not match table '{table}' "
+            f"(category '{expected}')"
+        )
 
 
 def _locator_row_ref(location: Locator) -> RowRef | None:
@@ -105,13 +97,16 @@ def _locator_column(location: Locator) -> str:
 
 def canonical_sort_key(
     record: DefectRecord,
-) -> tuple[str, int, tuple[tuple[str, str], ...], str, str, str, tuple[str, ...]]:
+) -> tuple[
+    str, int, tuple[tuple[str, str], ...], str, str, str, tuple[tuple[int, int], ...]
+]:
     """The canonical total order key for one defect record.
 
     `(table, locator-kind rank [column < row < cell], RowRef.keys tuple,
     column-or-empty, class, rule, impact)` -- impact compares as its
-    normalized (sorted, deduplicated) code sequence, so it is a stable final
-    discriminator.
+    normalized sequence in impact order (check codes by number, then the
+    sentinels, `contract-only` before `none`; `impact_rank`), so it is a
+    stable final discriminator.
 
     Args:
         record: The defect record (pre-id).
@@ -130,7 +125,7 @@ def canonical_sort_key(
         _locator_column(location),
         record.defect_class,
         record.rule,
-        record.impact,
+        tuple(impact_rank(code) for code in record.impact),
     )
 
 
@@ -168,10 +163,12 @@ def derive_defect_id(record: DefectRecord, ordinal: int) -> str:
 
 
 def build_defect_manifest(
+    *,
     source: DefectSource,
     config_fingerprint: str,
     code_version: str,
     records: Sequence[DefectRecord],
+    tables: Mapping[str, RowCategory],
 ) -> DefectManifest:
     """Assemble a deterministic manifest from operation-declared defect records.
 
@@ -190,23 +187,27 @@ def build_defect_manifest(
         code_version: The fabulexa-export package version string.
         records: Every defect declared by every operation in this corrupt
             run, in any order.
+        tables: The source sidecar's table names, each with its RowRef
+            category (records, membership, or history for the fixed table).
+            A locator's table is checked against it, never parsed.
 
     Returns:
         The canonicalized, id-assigned DefectManifest.
 
     Raises:
         CorruptError: A driver-level build invariant fails on the assembled
-            records -- a malformed locator table name (WellFormedTableName),
-            a RowRef.category that disagrees with its locator's table
-            category (RowRefCategoryMatchesTable), or a defect_id collision
+            records -- a locator table absent from `tables`
+            (KnownLocatorTable), a RowRef.category that differs from its
+            table's (RowRefCategoryMatchesTable), or a defect_id collision
             (UniqueDefectId).
     """
     for record in records:
-        _check_well_formed_table_name(record.location.table)
+        table = record.location.table
+        table_category = _check_known_locator_table(table, tables)
         row_ref = _locator_row_ref(record.location)
         if row_ref is not None:
             _check_rowref_category_matches_table(
-                record.location.table, row_ref.category
+                table, row_ref.category, table_category
             )
 
     ordered = sorted(records, key=canonical_sort_key)

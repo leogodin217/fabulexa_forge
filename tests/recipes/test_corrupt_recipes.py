@@ -2,45 +2,46 @@
 
 The corrupter sibling of test_recipes.py / test_stream_recipes.py. The corpus lives
 under ``examples/recipes/corrupt/``; each recipe is a ``config.yaml`` (a
-CorruptConfig) plus an ``expect.yaml`` (a CorruptRecipeExpectation over the
-emitted defects.json).
+CorruptConfig whose header comment teaches the lesson) plus an ``expect.yaml`` (a
+CorruptRecipeExpectation over the emitted defects.json). Every recipe runs on the
+bed world, the ``recipe_emit_dir`` fixture the other recipe suites use.
 
-Four gates:
+Five gates:
 1. config-load    : load_corrupt_config succeeds for every corrupt recipe.
 2. run-and-assert : open emit -> load config -> corrupt_emit -> assert_corrupt_output
-                    over defects.json (defect counts by class, impact union,
-                    spot-checked defects).
+                    over defects.json (exact defect counts by class, exact impact
+                    union, the lesson's defects named by record with their
+                    impacts).
 3. corpus guard   : corpus is non-empty; every folder contains exactly the two
                     expected files.
-4. set equality   : validate's failing-check set, scoped to the manifest's
-                    C1-C13 + C16 impact vocabulary, == manifest impact union minus
-                    'beyond-c1-c12' -- the recipes are curated so every declared
-                    code fires (no heals, no skip-guard cases). Containment alone
-                    is asserted more broadly in tests/corrupters/test_agreement.py.
-                    The C1-C13 + C16 scoping keeps a sentinel-labeled C14 break
-                    accurate, not false: C14 (a sidecar-only sub-type check) is outside the
-                    manifest's ImpactCode vocabulary entirely, and no corrupter can
-                    break it.
+4. set equality   : validate's whole failing set, structural checks included,
+                    == manifest impact union minus the sentinels ('contract-only',
+                    'none') -- the recipes are curated so every declared code fires
+                    (no heals, no skip-guard cases), and no structural check but
+                    C3 and C12 may fail. Containment alone is asserted more broadly
+                    in tests/corrupters/test_agreement.py.
+5. source export  : the corrupted bundle goes through the CLI's source ``init``
+                    proposal and an unedited ``export`` of it, both exit 0 -- a
+                    corrupted bundle exports as well as it can.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
-from reader._fixtures_build import build_membership_intervals
 
+from fabulexa_forge.cli import main
 from fabulexa_forge.config.loader import load_corrupt_config
 from fabulexa_forge.corrupters.engine import corrupt_emit
-from fabulexa_forge.reader import conformance
 from fabulexa_forge.reader.emit import open_emit
 
 from ._harness import (
+    IMPACT_SENTINELS,
     RecipeFolder,
     assert_corrupt_output,
     discover_recipes,
-    failing_checks_in_manifest_vocabulary,
+    failing_and_declared,
     load_corrupt_expectation,
 )
 
@@ -52,30 +53,16 @@ _CORRUPT_RECIPES_ROOT = (
 _ALL_CORRUPT_RECIPES: list[RecipeFolder] = discover_recipes(_CORRUPT_RECIPES_ROOT)
 
 
-@pytest.fixture(scope="session")
-def corrupt_recipe_emit_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Session-scoped source emit for the corrupt recipe corpus.
-
-    Uses the base-reader "membership_intervals" fixture
-    (tests/reader/_fixtures_build.py) -- the family-E superset of
-    "history_series": identical history, records, and
-    membership__actor__appointments rows (so its `slice_at` (100) still sits
-    after each history series' latest pre-slice row, keeping the null_cells /
-    schema_drift C6 trip the curated recipes' strict manifest/validate
-    set-equality gate depends on), plus one added interval-rich membership
-    table, `membership__actor__oncall`, family E's recipes select over. The
-    records/membership rows `build_spanning` and `build_history_series` share
-    are identical here too, so the four exact-`table:` recipes predating this
-    sprint are unaffected; only `target-glob-and-record-kind`, whose
-    `record_kind: actor` selector pools every actor-kind table, now also pools
-    the added oncall rows (its expect.yaml is re-baselined for this).
+def _corrupt(recipe: RecipeFolder, emit_dir: Path, out_dir: Path) -> Path:
+    """Corrupt the emit with the recipe's config into out_dir.
 
     Returns:
-        Path to the emit directory containing run.duckdb and base.json.
+        out_dir, now holding the corrupted bundle and its defects.json.
     """
-    dest = tmp_path_factory.mktemp("corrupt_recipe_emit")
-    build_membership_intervals(dest)
-    return dest
+    config = load_corrupt_config(recipe.config_path)
+    with open_emit(emit_dir) as emit:
+        corrupt_emit(emit, config, out_dir)
+    return out_dir
 
 
 # ---------------------------------------------------------------------------
@@ -96,15 +83,12 @@ def test_corrupt_recipe_config_loads(recipe: RecipeFolder) -> None:
 
 @pytest.mark.parametrize("recipe", _ALL_CORRUPT_RECIPES, ids=lambda r: r.name)
 def test_corrupt_recipe_run_and_assert(
-    recipe: RecipeFolder, corrupt_recipe_emit_dir: Path, tmp_path: Path
+    recipe: RecipeFolder, recipe_emit_dir: Path, tmp_path: Path
 ) -> None:
     """Full round-trip: corrupt the recipe emit and assert against expect.yaml."""
-    config = load_corrupt_config(recipe.config_path)
     expectation = load_corrupt_expectation(recipe.expect_path)
 
-    out_dir = tmp_path / recipe.name
-    with open_emit(corrupt_recipe_emit_dir) as emit:
-        corrupt_emit(emit, config, out_dir)
+    out_dir = _corrupt(recipe, recipe_emit_dir, tmp_path / recipe.name)
 
     assert_corrupt_output(expectation, out_dir / "defects.json")
 
@@ -141,28 +125,46 @@ def test_corrupt_recipe_folder_well_formed(recipe: RecipeFolder) -> None:
 
 @pytest.mark.parametrize("recipe", _ALL_CORRUPT_RECIPES, ids=lambda r: r.name)
 def test_corrupt_recipe_agreement_set_equality(
-    recipe: RecipeFolder, corrupt_recipe_emit_dir: Path, tmp_path: Path
+    recipe: RecipeFolder, recipe_emit_dir: Path, tmp_path: Path
 ) -> None:
-    """validate's C1-C12-scoped failing-check set == manifest impact union minus
-    'beyond-c1-c12'.
+    """validate's whole failing set == manifest impact union minus the sentinels.
 
     Curated recipes avoid heals and skip-guard cases, so containment tightens to
     strict set equality here.
     """
-    config = load_corrupt_config(recipe.config_path)
-    out_dir = tmp_path / f"{recipe.name}_agreement"
-    with open_emit(corrupt_recipe_emit_dir) as emit:
-        corrupt_emit(emit, config, out_dir)
+    out_dir = _corrupt(recipe, recipe_emit_dir, tmp_path / f"{recipe.name}_agreement")
 
-    with open_emit(out_dir) as corrupted:
-        report = conformance.validate(corrupted)
-    failing = failing_checks_in_manifest_vocabulary(report)
+    failing, declared = failing_and_declared(out_dir)
+    assert failing == declared - IMPACT_SENTINELS
 
-    manifest = json.loads((out_dir / "defects.json").read_text(encoding="utf-8"))
-    impact_union = {
-        code
-        for defect in manifest["defects"]
-        for code in defect["impact"]
-        if code != "beyond-c1-c12"
-    }
-    assert failing == impact_union
+
+# ---------------------------------------------------------------------------
+# Gate 5 — the corrupted bundle exports through its source proposal
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("recipe", _ALL_CORRUPT_RECIPES, ids=lambda r: r.name)
+def test_corrupt_recipe_exports_through_source_proposal(
+    recipe: RecipeFolder,
+    recipe_emit_dir: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The corrupted bundle's source ``init`` proposal, exported unedited, exits 0.
+
+    The owner ruling: a corrupted bundle exports as well as it can. ``init``
+    proposes over the corrupted bundle's own sidecar, and ``export`` reads that
+    bundle, so a defect the recipe declares never stops the export.
+    """
+    corrupted = _corrupt(recipe, recipe_emit_dir, tmp_path / "corrupted")
+    proposal = tmp_path / "source.yaml"
+    exported = tmp_path / "export"
+    exported.mkdir()
+
+    init_code = main(["init", "--mode", "source", str(corrupted), str(proposal)])
+    assert init_code == 0, f"init exited {init_code}: {capsys.readouterr().err}"
+    export_code = main(
+        ["export", str(corrupted), str(proposal), str(exported), "--fmt", "csv"]
+    )
+    assert export_code == 0, f"export exited {export_code}: {capsys.readouterr().err}"
+    assert any(exported.iterdir()), "the source export wrote no file"

@@ -1,57 +1,74 @@
 """`insert_rows`: phantom-row injection into records-category tables.
 
-See `docs/architecture/corrupters.md` § `insert_rows` for the population/unit,
-id-universe, phantom-assembly, and impact rule this handler implements.
+Each phantom is reported as one draft of one `RowAddedAct` naming its fresh
+identity columns and resampled cells; the engine resolves its impact. See
+`docs/architecture/corrupters.md` § `insert_rows` for the population/unit,
+id-universe and phantom-assembly rules this handler implements.
 """
 
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import dataclass
+from functools import partial
+from itertools import islice
 from typing import TYPE_CHECKING
 
-import pyarrow as pa
-
 from fabulexa_forge.config.models import InsertRows
-from fabulexa_forge.corrupters.manifest import DefectRecord
-from fabulexa_forge.corrupters.operations._impact import (
-    enumerate_row_units,
-    kind_has_tracked_genesis_property,
-    membership_kind_id_pairs,
-    placement_populations,
-    resolve_pooled_populations,
-    row_category_for_table,
-    row_dict,
-    row_locator,
-    unit_row_weights,
-    with_c13,
+from fabulexa_forge.corrupters._shapes import row_category_for_table
+from fabulexa_forge.corrupters.impact.drafts import (
+    AppliedOperation,
+    DefectDraft,
+    RowAddedAct,
 )
+from fabulexa_forge.corrupters.operations._acts import append_rows
 from fabulexa_forge.corrupters.operations._mutations import (
     apply_resample,
     resample_donor_pool,
     rotation,
     swap_adjacent,
 )
+from fabulexa_forge.corrupters.operations._units import (
+    PooledRows,
+    column_values_among,
+    draw_pooled_rows,
+    membership_referenced_ids,
+    resolve_pooled_populations,
+    row_dict,
+    row_locator,
+)
 from fabulexa_forge.corrupters.selection import (
-    derive_row_weights,
-    draw_sample,
-    draw_weighted_sample,
     match_column_entries,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.state import OperationOutcome, WorkingTable
 from fabulexa_forge.corrupters.validate import insert_eligible_columns
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Sequence
+    from collections.abc import Callable, Collection, Iterator, Sequence
 
     from fabulexa_forge.config.models import CorruptOperation
+    from fabulexa_forge.corrupters.operations._units import TablePopulation
     from fabulexa_forge.corrupters.state import CorruptState
     from fabulexa_forge.reader.sidecar import Sidecar
 
 
-def _kind_id_universe(state: "CorruptState", sidecar: "Sidecar", kind: str) -> set[str]:
-    """The absence domain for a fresh kind-K phantom id, at the operation's
-    start (design doc § Semantics, `insert_rows` -- the id universe): the
+@dataclass
+class _KnownIds:
+    """What one operation knows of a kind's id universe (design doc §
+    Semantics, `insert_rows` -- the id universe): the ids it has looked up,
+    and which of those -- or of its own phantoms -- are taken. O(selected)."""
+
+    looked_up: set[str]
+    """Every id checked against the universe so far, phantoms included."""
+    taken: set[str]
+    """The looked-up ids in the universe, plus every phantom assigned."""
+
+
+def _taken_ids(
+    state: "CorruptState", sidecar: "Sidecar", kind: str, candidates: "Collection[str]"
+) -> set[str]:
+    """The `candidates` in kind K's id universe at the operation's start: the
     working `records__<K>` ids, `history.record_id` values for K, non-NULL
     `member__<f>__id` cells whose partner kind cell is K, non-NULL cells of
     every records `prop__` column whose `references` target is K, the
@@ -61,72 +78,139 @@ def _kind_id_universe(state: "CorruptState", sidecar: "Sidecar", kind: str) -> s
         state: The working set, as of this operation's start.
         sidecar: The source emit's sidecar.
         kind: The donor's own records kind (K).
+        candidates: The ids to look up.
 
     Returns:
-        The id universe, mutated in place by the caller as phantoms are
-        assigned (buying "earlier phantoms of the same operation" for free).
+        The subset of `candidates` the universe holds.
     """
-    universe: set[str] = set()
-
+    taken: set[str] = set()
     records_table = state.tables.get(f"records__{kind}")
     if records_table is not None:
-        universe.update(records_table.data.column("record_id").to_pylist())
-
+        taken |= column_values_among(state, records_table, "record_id", candidates)
     history_table = state.tables.get("history")
     if history_table is not None:
-        data = history_table.data
-        kinds = data.column("kind")
-        record_ids = data.column("record_id")
-        for i in range(data.num_rows):
-            if kinds[i].as_py() == kind:
-                universe.add(record_ids[i].as_py())
-
-    for kind_val, id_val in membership_kind_id_pairs(state):
-        if kind_val == kind:
-            universe.add(id_val)
-
+        taken |= column_values_among(
+            state, history_table, "record_id", candidates, ("kind", kind)
+        )
+    taken |= membership_referenced_ids(state, kind, candidates)
     for working_table in state.tables.values():
-        spec = working_table.spec
-        if spec.category != "records":
+        if working_table.spec.category != "records":
             continue
-        data = working_table.data
-        for col in spec.columns:
+        for col in working_table.spec.columns:
             if col.name.startswith("prop__") and col.references == kind:
-                for value in data.column(col.name).to_pylist():
-                    if value is not None:
-                        universe.add(value)
-
-    universe.update(sidecar.pinned_ids().get(kind, {}).values())
-    universe.update(state.deleted_record_ids.get(kind, set()))
-    return universe
+                taken |= column_values_among(state, working_table, col.name, candidates)
+    pinned = set(sidecar.pinned_ids().get(kind, {}).values())
+    tombstones = state.deleted_record_ids.get(kind, set())
+    taken.update(id_ for id_ in candidates if id_ in pinned or id_ in tombstones)
+    return taken
 
 
-def _derive_phantom_id(donor_id: str, seed: float, universe: set[str]) -> str:
-    """A fresh id derived from `donor_id`, absent from `universe` (design doc
-    § Semantics, `insert_rows` -- phantom assembly): the first adjacent-
-    character exchange, positions scanned in seeded rotation, absent from
-    `universe`; failing that, the total fallback of `donor_id` with its final
-    character (or `"0"`, when `donor_id` is empty) appended repeatedly.
+def _known_ids_by_kind(
+    state: "CorruptState",
+    sidecar: "Sidecar",
+    populations: "Sequence[TablePopulation]",
+    drawn: "Sequence[tuple[int, int]]",
+) -> dict[str, _KnownIds]:
+    """Each drawn donor kind's universe, looked up at once for every
+    candidate `_derive_phantom_id` can reach without colliding with the
+    universe: every transposition of every drawn donor's id, and as many of
+    its fallback ids as the id is drawn -- one statement set per kind.
 
     Args:
-        donor_id: The donor row's record_id.
-        seed: The id-derivation rotation's per-phantom draw.
-        universe: The kind's id universe (donor_id is always a member, so a
-            transposition that reproduces it is never chosen).
+        state: The working set, as of this operation's start.
+        sidecar: The source emit's sidecar.
+        populations: The operation's resolved-table populations, canonical
+            table order.
+        drawn: The drawn `(table_index, row_pos)` donor units.
 
     Returns:
-        A fresh id, guaranteed absent from `universe`.
+        `{kind: _KnownIds}` for every kind a drawn donor belongs to.
     """
-    for pos in rotation(len(donor_id) - 1, seed):
-        candidate = swap_adjacent(donor_id, pos)
-        if candidate not in universe:
-            return candidate
+    draws_by_kind: dict[str, Counter[str]] = {}
+    for table_idx, row_pos in drawn:
+        population = populations[table_idx]
+        kind = population.working_table.spec.record_kind
+        assert kind is not None  # RecordsCategoryTarget confines to records
+        donor_id = population.content.column("record_id")[row_pos].as_py()
+        assert isinstance(donor_id, str)
+        draws_by_kind.setdefault(kind, Counter())[donor_id] += 1
+    candidates_by_kind: dict[str, set[str]] = {}
+    for kind, draws in draws_by_kind.items():
+        candidates = candidates_by_kind.setdefault(kind, set())
+        for donor_id, times in draws.items():
+            candidates.update(
+                swap_adjacent(donor_id, pos) for pos in range(len(donor_id) - 1)
+            )
+            candidates.update(islice(_fallback_ids(donor_id), times))
+    return {
+        kind: _KnownIds(
+            looked_up=candidates, taken=_taken_ids(state, sidecar, kind, candidates)
+        )
+        for kind, candidates in candidates_by_kind.items()
+    }
+
+
+def _is_taken(
+    state: "CorruptState",
+    sidecar: "Sidecar",
+    kind: str,
+    known: _KnownIds,
+    candidate: str,
+) -> bool:
+    """Whether `candidate` is in kind K's id universe, looking it up on the
+    working set the first time it is asked.
+
+    Args:
+        state: The working set, as of this operation's start.
+        sidecar: The source emit's sidecar.
+        kind: The donor's own records kind (K).
+        known: K's looked-up ids, mutated in place.
+        candidate: The id to check.
+
+    Returns:
+        True iff `candidate` is taken.
+    """
+    if candidate not in known.looked_up:
+        known.taken |= _taken_ids(state, sidecar, kind, (candidate,))
+        known.looked_up.add(candidate)
+    return candidate in known.taken
+
+
+def _fallback_ids(donor_id: str) -> "Iterator[str]":
+    """`donor_id` with its final character (or `"0"`, when `donor_id` is
+    empty) appended once, twice, ... -- the phantom id's total fallback."""
     filler = donor_id[-1] if donor_id else "0"
     candidate = donor_id
     while True:
         candidate += filler
-        if candidate not in universe:
+        yield candidate
+
+
+def _derive_phantom_id(
+    donor_id: str, seed: float, is_taken: "Callable[[str], bool]"
+) -> str:
+    """A fresh id derived from `donor_id`, absent from the id universe (design
+    doc § Semantics, `insert_rows` -- phantom assembly): the first adjacent-
+    character exchange, positions scanned in seeded rotation, absent from
+    the universe; failing that, the total fallback of `donor_id` with its
+    final character (or `"0"`, when `donor_id` is empty) appended repeatedly.
+
+    Args:
+        donor_id: The donor row's record_id.
+        seed: The id-derivation rotation's per-phantom draw.
+        is_taken: Whether an id is in the kind's universe (donor_id always
+            is, so a transposition that reproduces it is never chosen).
+
+    Returns:
+        A fresh id, guaranteed absent from the universe.
+    """
+    for pos in rotation(len(donor_id) - 1, seed):
+        candidate = swap_adjacent(donor_id, pos)
+        if not is_taken(candidate):
             return candidate
+    return next(
+        candidate for candidate in _fallback_ids(donor_id) if not is_taken(candidate)
+    )
 
 
 class InsertRowsCorrupter:
@@ -141,7 +225,7 @@ class InsertRowsCorrupter:
         rng: "random.Random",
         fork_path: str,
         sidecar: "Sidecar",
-    ) -> OperationOutcome:
+    ) -> AppliedOperation:
         assert isinstance(operation, InsertRows)
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
@@ -158,40 +242,32 @@ class InsertRowsCorrupter:
         else:
             per_table_columns = [[] for _ in populations]
 
-        row_units = enumerate_row_units(populations, [True for _ in populations])
-        if operation.placement is not None:
-            row_weights = derive_row_weights(
-                operation.placement, placement_populations(populations), rng
-            )
-            weights = unit_row_weights(row_units, row_weights)
-            drawn = draw_weighted_sample(weights, operation.amount, rng)
-        else:
-            drawn = draw_sample(len(row_units), operation.amount, rng)
+        pool = PooledRows(tuple(populations), tuple(True for _ in populations))
+        drawn = draw_pooled_rows(
+            state, pool, operation.placement, operation.amount, rng
+        )
         units_selected = len(drawn)
         if not drawn:
-            return OperationOutcome(
+            return AppliedOperation(
                 kind="insert_rows",
                 tables=tuple(table_names),
                 units_selected=0,
                 units_affected=0,
-                defects=(),
+                drafts=(),
+                before={},
             )
 
-        id_universe_cache: dict[str, set[str]] = {}
-        c13_by_kind: dict[str, bool] = {}
+        known_ids = _known_ids_by_kind(state, sidecar, populations, drawn)
         donor_pool_cache: dict[tuple[int, str], list[object]] = {}
         new_rows_by_table: list[list[dict[str, object]]] = [[] for _ in populations]
-        defects: list[DefectRecord] = []
-        for unit_index in sorted(drawn):
-            table_idx, row_pos = row_units[unit_index]
+        drafts: list[DefectDraft] = []
+        for table_idx, row_pos in drawn:
             population = populations[table_idx]
             table_spec = population.working_table.spec
             kind = table_spec.record_kind
             assert kind is not None  # RecordsCategoryTarget confines to records
 
-            if kind not in id_universe_cache:
-                id_universe_cache[kind] = _kind_id_universe(state, sidecar, kind)
-            universe = id_universe_cache[kind]
+            known = known_ids[kind]
 
             donor = row_dict(population.content, row_pos)
             donor_id = donor["record_id"]
@@ -199,12 +275,16 @@ class InsertRowsCorrupter:
             # RNG order: one draw for the id-derivation rotation, then one
             # draw per resolved resample column, per phantom.
             id_seed = rng.random()
-            phantom_id = _derive_phantom_id(donor_id, id_seed, universe)
-            universe.add(phantom_id)
+            phantom_id = _derive_phantom_id(
+                donor_id, id_seed, partial(_is_taken, state, sidecar, kind, known)
+            )
+            known.looked_up.add(phantom_id)
+            known.taken.add(phantom_id)
 
             phantom = dict(donor)
             phantom["record_id"] = phantom_id
             phantom["record_index"] = state.mint_record_index(population.table_name)
+            resampled: list[str] = []
             for column in per_table_columns[table_idx]:
                 seed = rng.random()
                 current = donor[column]
@@ -213,50 +293,42 @@ class InsertRowsCorrupter:
                 cache_key = (table_idx, column)
                 if cache_key not in donor_pool_cache:
                     donor_pool_cache[cache_key] = resample_donor_pool(
-                        population.working_table, fork_path, column, None
+                        state, population.working_table, fork_path, column, None
                     )
                 phantom[column] = apply_resample(
                     current, seed, donor_pool_cache[cache_key]
                 )
+                if phantom[column] != current:
+                    resampled.append(column)
 
             new_rows_by_table[table_idx].append(phantom)
-            # C13: a phantom carries no history, so it lacks its genesis row for
-            # every history_tracked, round-trippable prop of its kind. When the
-            # kind has no such property the phantom breaks no conformance code.
-            if kind not in c13_by_kind:
-                c13_by_kind[kind] = kind_has_tracked_genesis_property(
-                    population.working_table
-                )
-            impact = with_c13(("beyond-c1-c12",), c13_by_kind[kind])
-            row_category = row_category_for_table(table_spec)
-            defects.append(
-                DefectRecord.model_validate(
-                    {
-                        "class": "phantom_row",
-                        "rule": rule,
-                        "impact": impact,
-                        "location": row_locator(
-                            population.table_name, row_category, table_spec, phantom
+            drafts.append(
+                DefectDraft(
+                    defect_class="phantom_row",
+                    rule=rule,
+                    location=row_locator(
+                        population.table_name,
+                        row_category_for_table(table_spec),
+                        table_spec,
+                        phantom,
+                    ),
+                    acts=(
+                        RowAddedAct(
+                            table=population.table_name,
+                            row=phantom,
+                            transformed=("record_id", "record_index", *resampled),
                         ),
-                    }
+                    ),
                 )
             )
 
-        for table_idx, population in enumerate(populations):
-            new_rows = new_rows_by_table[table_idx]
-            if not new_rows:
-                continue
-            schema = population.working_table.data.schema
-            new_rows_table = pa.Table.from_pylist(new_rows, schema=schema)
-            new_data = pa.concat_tables([population.working_table.data, new_rows_table])
-            state.tables[population.table_name] = WorkingTable(
-                spec=population.working_table.spec, data=new_data
-            )
+        before = append_rows(state, populations, new_rows_by_table)
 
-        return OperationOutcome(
+        return AppliedOperation(
             kind="insert_rows",
             tables=tuple(table_names),
             units_selected=units_selected,
-            units_affected=len(defects),
-            defects=tuple(defects),
+            units_affected=len(drafts),
+            drafts=tuple(drafts),
+            before=before,
         )

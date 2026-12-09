@@ -15,10 +15,9 @@ from pathlib import Path
 from typing import Any, Literal
 from unittest.mock import patch
 
-import duckdb
 import pytest
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, prop_column, write_emit
+from _support.sidecar_builder import identity_column, prop_column
 
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.config.models import (
@@ -39,7 +38,13 @@ from fabulexa_forge.exporters.streaming.types import StreamEvent, StreamOutcome
 from fabulexa_forge.playback.stream_render import StreamRender, resolve_stream_render
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import _ddl, _membership_table_spec, make_anchor
+from ._helpers import (
+    HOLDERS,
+    QUEUE_KIND,
+    WAITERS,
+    make_anchor,
+    write_positional_emit,
+)
 
 # ---------------------------------------------------------------------------
 # Column / sidecar helpers (minimal, mirrors test_engine.py patterns)
@@ -58,33 +63,6 @@ _RECORD_COLS: list[dict[str, object]] = [
     ),
 ]
 
-_HISTORY_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    {"name": "kind", "type": "VARCHAR"},
-    identity_column("record_id", "VARCHAR"),
-    {"name": "property", "type": "VARCHAR"},
-    {"name": "sim_time", "type": "BIGINT"},
-    {"name": "value", "type": "VARCHAR"},
-]
-
-
-def _table_spec(
-    name: str,
-    category: str,
-    cols: list[dict[str, object]],
-    rows: int,
-    record_kind: str | None = None,
-) -> dict[str, object]:
-    spec: dict[str, object] = {
-        "name": name,
-        "category": category,
-        "columns": cols,
-        "rows": rows,
-    }
-    if record_kind is not None:
-        spec["record_kind"] = record_kind
-    return spec
-
 
 def _build_emit(
     tmp_path: Path,
@@ -93,33 +71,11 @@ def _build_emit(
     history_rows: list[tuple[Any, ...]],
 ) -> Path:
     """Build a minimal emit with one kind."""
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-    conn.execute(_ddl(f"records__{kind}", _RECORD_COLS))
-    conn.execute(_ddl("history", _HISTORY_COLS))
-
-    ph = ", ".join("?" for _ in _RECORD_COLS)
-    for row in record_rows:
-        conn.execute(f'INSERT INTO "records__{kind}" VALUES ({ph})', list(row))
-    for row in history_rows:
-        conn.execute('INSERT INTO "history" VALUES (?, ?, ?, ?, ?, ?)', list(row))
-    conn.close()
-
-    write_emit(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _table_spec(
-                f"records__{kind}",
-                "records",
-                _RECORD_COLS,
-                len(record_rows),
-                record_kind=kind,
-            ),
-            _table_spec("history", "fixed", _HISTORY_COLS, len(history_rows)),
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={kind: (_RECORD_COLS, record_rows)},
+        history=history_rows,
     )
-    return tmp_path
 
 
 def _make_config(kind: str, properties: list[str] | None = None) -> StreamConfig:
@@ -773,7 +729,7 @@ class TestWriteLineStreamPacedAbort:
     ) -> None:
         """An exception mid-stream closes every per-topic handle (finally cleanup).
 
-        Covers _write_line_file_paced's ``finally: for handle in
+        Covers _write_line_file's ``finally: for handle in
         handles.values(): handle.close()`` abort path: when the event source
         raises mid-run (e.g. the pacer's clock fails), the exception propagates
         AND every lazily-opened per-topic handle is closed — no leaked open
@@ -1130,8 +1086,7 @@ _MEMBERSHIP_MEMBERS_COLS: list[dict[str, object]] = [
 ]
 
 #: Election resolution requires the owner kind to carry a declared records
-#: table, even under the no-`keys` default (see test_engine.py's
-#: `_owner_records_table_spec`).
+#: table, even under the no-`keys` default.
 _OWNER_RECORD_COLS: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
     identity_column("record_id", "VARCHAR"),
@@ -1150,68 +1105,22 @@ def _build_membership_emit(
 ) -> Path:
     """Build a minimal emit with two membership tables.
 
-    Table membership__queue__waiters has elem__priority; membership__team__members
-    has no element fields. waiters_rows is (fork_path, record_id, joined_sim_time,
+    The adapter maps them to membership__engine__queue__waiters (elem__priority)
+    and membership__team__capacity__holders (no element fields). waiters_rows is (fork_path, record_id, joined_sim_time,
     left_sim_time, elem__priority); members_rows is (fork_path, record_id,
     joined_sim_time, left_sim_time).
     """
     tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "run.duckdb"
-    conn = duckdb.connect(str(db_path))
-
-    conn.execute(_ddl("membership__queue__waiters", _MEMBERSHIP_WAITERS_COLS))
-    ph_w = ", ".join("?" for _ in _MEMBERSHIP_WAITERS_COLS)
-    for row in waiters_rows:
-        conn.execute(
-            f'INSERT INTO "membership__queue__waiters" VALUES ({ph_w})', list(row)
-        )
-
-    conn.execute(_ddl("membership__team__members", _MEMBERSHIP_MEMBERS_COLS))
-    ph_m = ", ".join("?" for _ in _MEMBERSHIP_MEMBERS_COLS)
-    for row in members_rows:
-        conn.execute(
-            f'INSERT INTO "membership__team__members" VALUES ({ph_m})', list(row)
-        )
-
-    for owner_kind in ("queue", "team"):
-        conn.execute(_ddl(f"records__{owner_kind}", _OWNER_RECORD_COLS))
-    conn.close()
-
-    write_emit(
+    return write_positional_emit(
         tmp_path,
-        tables=[
-            _membership_table_spec(
-                "membership__queue__waiters",
-                _MEMBERSHIP_WAITERS_COLS,
-                len(waiters_rows),
-                "queue",
-                "waiters",
-            ),
-            _membership_table_spec(
-                "membership__team__members",
-                _MEMBERSHIP_MEMBERS_COLS,
-                len(members_rows),
-                "team",
-                "members",
-            ),
-            {
-                "name": "records__queue",
-                "category": "records",
-                "record_kind": "queue",
-                "columns": _OWNER_RECORD_COLS,
-                "rows": 0,
-            },
-            {
-                "name": "records__team",
-                "category": "records",
-                "record_kind": "team",
-                "columns": _OWNER_RECORD_COLS,
-                "rows": 0,
-            },
-        ],
-        branches=[{"fork_path": "trunk", "parent": None, "slice_at": 9999}],
+        records={
+            owner_kind: (_OWNER_RECORD_COLS, []) for owner_kind in ("queue", "team")
+        },
+        memberships={
+            ("queue", "waiters"): (_MEMBERSHIP_WAITERS_COLS, waiters_rows),
+            ("team", "members"): (_MEMBERSHIP_MEMBERS_COLS, members_rows),
+        },
     )
-    return tmp_path
 
 
 def _make_membership_config(
@@ -1224,12 +1133,12 @@ def _make_membership_config(
         streams=[
             MembershipStream(
                 name="queue-waiters",
-                membership=MembershipRef(kind="queue", property="waiters"),
+                membership=MembershipRef(kind=QUEUE_KIND, property=WAITERS),
                 fields=waiters_fields if waiters_fields is not None else ["priority"],
             ),
             MembershipStream(
                 name="team-members",
-                membership=MembershipRef(kind="team", property="members"),
+                membership=MembershipRef(kind="team", property=HOLDERS),
                 fields=members_fields if members_fields is not None else [],
             ),
         ],
@@ -1450,12 +1359,12 @@ def _make_membership_debezium_config(
         streams=[
             MembershipStream(
                 name="queue-waiters",
-                membership=MembershipRef(kind="queue", property="waiters"),
+                membership=MembershipRef(kind=QUEUE_KIND, property=WAITERS),
                 fields=waiters_fields if waiters_fields is not None else ["priority"],
             ),
             MembershipStream(
                 name="team-members",
-                membership=MembershipRef(kind="team", property="members"),
+                membership=MembershipRef(kind="team", property=HOLDERS),
                 fields=members_fields if members_fields is not None else [],
             ),
         ],

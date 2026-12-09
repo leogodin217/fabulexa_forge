@@ -35,6 +35,9 @@ def _raw_with_columns(columns: list[dict[str, object]]) -> dict[str, object]:
                 "rows": 1,
             }
         ],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
     }
 
 

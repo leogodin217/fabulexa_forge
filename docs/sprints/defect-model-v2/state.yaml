@@ -1,0 +1,173 @@
+sprint: defect-model-v2
+parent_branch: base-format-15
+baseline_sha: 49f85934b2d0119c056bfc5c6a1918a49ebd1547
+started: 2026-12-06
+current_phase: 8
+capabilities:
+  - reader: [C18 reads run values through TRY_CAST AS BIGINT (Decision 26)]
+  - corrupters: [defects.json version 2 (registry locators, join_index keys, contract-only/none, C3 and C17-C20), acts and drafts, thirteen check oracles and the contract-rule oracle (R1-R8), the resolver, all twelve operations on drafts, the self-check, the widened agreement harness, Decision 17 drift eligibility, declaration-backed test sidecars]
+gates:
+  # Tiered (RULES v2 § Gates). This list is the common per-phase floor (the corrupter
+  # suites, shuffled; never -p no:randomly). Each phase's own gate (phases.<N>.gate)
+  # replaces or adds to it. Phase 1 changes a shared surface (the reader) and takes the
+  # full make check through the gate script. The sprint-end ledger check is the full
+  # make check once on the final committed tree (spec § Sprint end).
+  tests:
+    - "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q"
+phases:
+  1:
+    status: complete
+    name: "Claims first, and the reader's C18 run cast"
+    demo: "docs/sprints/defect-model-v2/demos/phase_1_claims_first.py"
+    gate: "~/.claude/handoffs/control2/gate make check  # shared surface: the reader; ~13.5 min"
+    steps:
+      - kind: source
+        summary: "Decision 26: C18 reads every run value (prop__run__<L>, roles elem__run, engine__decision/engine__waiter prop__run) through TRY_CAST AS BIGINT; a non-casting non-NULL value fails C18 at its row. tests/reader/test_conformance_run_cast.py: each engine-written run column retyped to VARCHAR and DOUBLE on copies of build_spanning, validate returns; casting values pass C18; a non-numeric value fails it. Also creates the demo."
+      - kind: author
+        summary: "tests/corrupters/test_declared_impact.py: end-to-end tests of claims 9, 10, 13, 14, 15, 16, 18, 28 (run half), 29 (key half), 31, 32, 53, 54, 58 through corrupt_emit + defects.json + validate; each confirmed failing today with --runxfail (the next step writes every new ledger entry); doc wrong against a fixture is fixed in the doc and listed"
+        files:
+          - "tests/corrupters/test_declared_impact.py"
+      - kind: author
+        summary: "tests/corrupters/test_engine_written_targets.py: claim 20's S2 lines (spec decision 15, one parametrized id per line), claims 21, 22, 57 (corrupt halves); claim 19 in test_selection.py; test_class_targeted_config_corrupts_every_resolved_table re-expected for Decision 9 and its ledger entry removed; claim 35 in test_validate_config.py; golden case cspan-shift-collide (shift_sim_time collide on history, seed 2, count 5) captured on today's code with FORGE_REGENERATE_GOLDENS=1 for that case only; every new failing test of this step and the previous one ledgered under corrupters, every new passing test not"
+        files:
+          - "tests/corrupters/test_engine_written_targets.py"
+          - "tests/corrupters/test_selection.py"
+          - "tests/corrupters/test_engine.py"
+          - "tests/corrupters/test_validate_config.py"
+          - "tests/corrupters/_golden_cases.py"
+          - "tests/port_ledger.yaml"
+  2:
+    status: complete
+    name: "Locators from the sidecar"
+    demo: "docs/sprints/defect-model-v2/demos/phase_2_locators.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # ~3.5 min"
+    steps:
+      - kind: source
+        summary: "Decision 13 locator half: build_defect_manifest(tables=) with KnownLocatorTable and RowRefCategoryMatchesTable from the registry (name parser deleted); membership RowRef (fork_path, record_id, join_index) in manifest.py and operations/_impact.py _ROW_REF_KEYS; engine passes {name: category} (fixed -> history); schema regenerated if it changed; version stays 1. Also creates the demo (golden-diff classifier against the phase start commit)."
+      - kind: author
+        summary: "test_manifest_build.py and test_manifest_models.py for the registry rules and membership keys (claim 28 refusal half, claim 29 key half); goldens: apply level removed from _golden_cases.py and test_golden_output.py, every case run level, regenerated with FORGE_REGENERATE_GOLDENS=1 and classified by the demo; ledger rule"
+        files:
+          - "tests/corrupters/test_manifest_build.py"
+          - "tests/corrupters/test_manifest_models.py"
+          - "tests/corrupters/_golden_cases.py"
+          - "tests/corrupters/test_golden_output.py"
+      - kind: migrate
+        tactic: fan-out
+        change: "Re-point the 10 ledgered test_engine.py entries that name format-13 tables (records__actor, membership__actor__appointments) to the fixture of the shape each tests (bed world membership, conformance spanning engine kinds, history_series); intent preserved; remove from tests/port_ledger.yaml each that passes; one still failing only on a version-1 impact stays ledgered, named, for phase 5"
+        files:
+          - "tests/corrupters/test_engine.py"
+  3:
+    status: complete
+    name: "Acts, drafts and the oracles for today's checks"
+    demo: "docs/sprints/defect-model-v2/demos/phase_3_oracles_today.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # ~4 min"
+    steps:
+      - kind: source
+        summary: "corrupters/impact/: drafts.py (CheckCode, Sentinel, acts, DefectDraft, AppliedOperation, ResolutionScope), touched.py (act_series, the one series-key builder, and the other touched-subject builders), oracles_history.py (C6 with the anchor-participant refinement, C11, C13, on mirrors.py), oracles_rows.py (C7, C9, C10, C16); copy refinement; zero statements when no act reaches a read set. Also creates the demo."
+      - kind: author
+        summary: "Per-oracle decision cases; claim 6 differential over tests/reader/_spanning_variants for the seven checks plus the passing fixture (a tied series with a NULL value included for C6); claim 5 statement counts 1 vs 1000 drafts and zero when unreached"
+        files:
+          - "tests/corrupters/impact/__init__.py"
+          - "tests/corrupters/impact/test_oracles_history.py"
+          - "tests/corrupters/impact/test_oracles_rows.py"
+          - "tests/corrupters/impact/test_oracle_differential.py"
+          - "tests/corrupters/impact/test_oracle_statements.py"
+  4:
+    status: complete
+    name: "The oracles for the new checks, and the contract rules"
+    demo: "docs/sprints/defect-model-v2/demos/phase_4_oracles_new.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # ~4.5 min"
+    steps:
+      - kind: source
+        summary: "impact/oracles_structural.py (C3, C12 over post-operation WorkingTable specs, no statement), oracles_references.py (C17 incl. ids_of_kind_in elements and the C3-skip, C18 with the run cast), oracles_identity.py (C19, C20), contract_rules.py (contract_rule_drafts, R1-R8). Also creates the demo."
+      - kind: author
+        summary: "Decision cases per oracle and per rule (a breaking and a non-breaking draft each); claim 6 differential and claim 5 statement counts extended to the six oracles and contract_rule_drafts"
+        files:
+          - "tests/corrupters/impact/test_oracles_structural.py"
+          - "tests/corrupters/impact/test_oracles_references.py"
+          - "tests/corrupters/impact/test_oracles_identity.py"
+          - "tests/corrupters/impact/test_contract_rules.py"
+          - "tests/corrupters/impact/test_oracle_differential.py"
+          - "tests/corrupters/impact/test_oracle_statements.py"
+  5:
+    status: complete
+    name: "Every operation on drafts; the resolver; manifest version 2"
+    demo: "docs/sprints/defect-model-v2/demos/phase_5_drafts_and_v2.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # ~4.5 min"
+    steps:
+      - kind: source
+        summary: "git mv operations/_impact.py -> operations/_units.py and rewrite every importer under src and tests (one import line each, nothing else); impact/resolve.py (CHECK_ORACLES, resolve_impacts); Corrupter.apply -> AppliedOperation; engine resolves per operation and builds OperationOutcome; manifest vocabulary (ImpactCode = CheckCode | Sentinel, normalize_impact numeric, sentinel rules), impact-sequence canonical order, DEFECT_MANIFEST_VERSION = 2, schema regenerated. Also creates the demo (golden-diff classifier)."
+      - kind: source
+        summary: "null_cells, mutate_cells, duplicate_rows, delete_rows, insert_rows, schema_drift return drafts with acts; delete their rule tables and impact-only helpers (_tracked_series, _cell_series, _series_verdicts and the like)"
+      - kind: source
+        summary: "dangle_reference, mispoint_reference, drop_events, freeze_series, shift_sim_time, distort_intervals return drafts with acts (semantics unchanged); delete their _tracked_series and every _units.py function left without a caller (find_references)"
+      - kind: author
+        summary: "declared_sidecar(dest, *, types, lifecycles, engine_kinds, extra) in tests/corrupters/_helpers.py: write_emit with no rows, then Sidecar.from_raw of its base.json"
+        files:
+          - "tests/corrupters/_helpers.py"
+      - kind: migrate
+        tactic: fan-out
+        change: "Corrupter.apply returns AppliedOperation (drafts with acts) instead of OperationOutcome with impacts; assert acts where impact was asserted; build sidecars with declared_sidecar (no format-13 author collection, no _type-suffixed discriminator); test_impact.py drops tests of deleted impact helpers; test_engine.py reads resolved impacts; report each ledgered test of the file that now passes (the final author step edits tests/port_ledger.yaml, never this step)"
+        files:
+          - "tests/corrupters/operations/test_null_cells.py"
+          - "tests/corrupters/operations/test_mutate_cells.py"
+          - "tests/corrupters/operations/test_duplicate_rows.py"
+          - "tests/corrupters/operations/test_delete_rows.py"
+          - "tests/corrupters/operations/test_insert_rows.py"
+          - "tests/corrupters/operations/test_schema_drift.py"
+          - "tests/corrupters/operations/test_dangle_reference.py"
+          - "tests/corrupters/operations/test_mispoint_reference.py"
+          - "tests/corrupters/operations/test_drop_events.py"
+          - "tests/corrupters/operations/test_freeze_series.py"
+          - "tests/corrupters/operations/test_shift_sim_time.py"
+          - "tests/corrupters/operations/test_distort_intervals.py"
+          - "tests/corrupters/operations/test_impact.py"
+          - "tests/corrupters/test_engine.py"
+      - kind: author
+        summary: "test_manifest_models.py (claims 12, 30), test_manifest_build.py (impact-sequence order, the {C6, C10} vs {C6} swap), tests/corrupters/impact/test_resolve.py; goldens regenerated with FORGE_REGENERATE_GOLDENS=1 and classified by the demo; expect.yaml of every corrupt recipe passing at phase start moved to version-2 impacts (classified), schema-drift-retype-and-drop/config.yaml comment restated; phase-1 ledger entries that pass removed and named; no beyond-c1-c12 under src or examples"
+        files:
+          - "tests/corrupters/test_manifest_models.py"
+          - "tests/corrupters/test_manifest_build.py"
+          - "tests/corrupters/impact/test_resolve.py"
+          - "examples/recipes/corrupt"
+          - "tests/port_ledger.yaml"
+  6:
+    status: complete
+    name: "The self-check and the widened agreement harness"
+    demo: "docs/sprints/defect-model-v2/demos/phase_6_self_check.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # ~5 min"
+    steps:
+      - kind: source
+        summary: "corrupters/self_check.py (check_output_against_manifest, the doc's message); engine.py steps 5-7 (build manifest, self-check, write defects.json); docstrings restated in cli.py, corrupters/__init__.py, engine.py, manifest.py per the doc's Text for the fold. Also creates the demo."
+      - kind: author
+        summary: "Claim 11 in test_engine.py (resolver double dropping C17 from one draft: CorruptError naming C17, run.duckdb and base.json written, no defects.json); tests/recipes/_harness.py widened to the whole failing set (C14/C15 comments gone; a structural code other than C3/C12 fails); test_agreement.py's 16 S2 entries re-pointed per case, restated for version 2, claim 7 on every agreement case, removed from the ledger; the 5 distort entries stay for sprint 3"
+        files:
+          - "tests/corrupters/test_engine.py"
+          - "tests/recipes/_harness.py"
+          - "tests/corrupters/test_agreement.py"
+          - "tests/port_ledger.yaml"
+  7:
+    status: complete
+    name: "Drift eligibility restated; the last empty-registry sidecars"
+    demo: "docs/sprints/defect-model-v2/demos/phase_7_drift_eligibility.py"
+    gate: "uv run pytest tests/corrupters tests/recipes/test_corrupt_recipes.py tests/test_cli_corrupt.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_base.py -q  # ~5 min"
+    steps:
+      - kind: source
+        summary: "Decision 17: delete validate._is_enum_discriminator and its use in _is_drift_eligible. Also creates the demo."
+      - kind: migrate
+        tactic: fan-out
+        change: "Build every sidecar with declared_sidecar instead of the empty-registry sidecar(); intent preserved; a test asserting the prop__<kind>_type drift refusal is restated as acceptance"
+        files:
+          - "tests/corrupters/test_validate_config.py"
+          - "tests/corrupters/test_selection.py"
+          - "tests/corrupters/test_scale.py"
+      - kind: author
+        summary: "Delete sidecar() from tests/corrupters/_helpers.py (find_references empty first); remove claim 35's ledger entry and any other that now passes, named"
+        files:
+          - "tests/corrupters/_helpers.py"
+          - "tests/port_ledger.yaml"
+  8:
+    status: complete
+    name: "Measured on security-logs"
+    demo: "docs/sprints/defect-model-v2/demos/phase_8_measured.py"
+    gate: "~/.claude/handoffs/corrupters/measure/selftest.sh, then run.sh drop_1pct.yaml and every_op_1pct.yaml once each (each forge call through ~/.claude/handoffs/control2/gate --exclusive); exit 0, < 120 s, < 4 GiB, THP recorded  # ~10 min with waits"

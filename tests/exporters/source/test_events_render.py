@@ -1,15 +1,20 @@
 """Tests for the event-log render (`exporters/source/events.py`).
 
 `SourceEventSourcePlan` / `SourceEventLogPlan` are hand-constructed directly
-(bypassing the plan builder) against `build_events_test_emit` (a tracked,
-sub-typed `ticket` kind referencing a flat `agent` kind, plus a
-`ticket.watchers` membership table) and `build_windowed_source_test_emit`
-(the windowed visit/order/location/junction fixture, reused for the window
-test). Every hand-constructed source here leaves `SourceEventSourcePlan.render`
+(bypassing the plan builder) against the declared-type emits of
+`_source_emits` — chiefly `build_events_test_emit` (a tracked `ticket` type
+referencing a flat `agent` type, whose watchers are its `MEMBERS_PROPERTY`
+membership table). Every hand-constructed source here leaves `SourceEventSourcePlan.render`
 at its default `()` (uniformly silent), so every `changes` entry stays raw
 codec text — the render-election dispatch at the codec seam (`ElectionKindConflict`,
 elected `changes` text, the export-time guards) is `test_value_election_events.py`'s
 charter, plan-builder-driven end to end.
+
+The any-kind pair and null-entry scenarios (doc § Source: the event log) plan
+through `build_source_plan` instead, over `build_kind_change_emit` and
+`build_null_audited_emit`: `only` / `ignore` / `rename` resolve there. So do
+the no-declared-target scenario (`build_declared_targets_emit`) and the one
+records-arm elected-`changes` scenario (`build_elected_amount_emit`).
 """
 
 from __future__ import annotations
@@ -19,11 +24,22 @@ from datetime import date, datetime
 from pathlib import Path
 
 import duckdb
+import pytest
 
 from fabulexa_forge.anchor import TemporalRender, resolve_effective_anchor
-from fabulexa_forge.config.models import KeySurface
+from fabulexa_forge.config.models import (
+    DecimalElection,
+    ExportConfig,
+    KeySurface,
+    MembershipRef,
+    SourceConfig,
+    SourceEventsDecl,
+    SourceEventSourceDecl,
+    SourceTableDecl,
+)
 from fabulexa_forge.derivations.guard import require_single_branch
-from fabulexa_forge.exporters.populations import Population
+from fabulexa_forge.errors import SourceColumnUnresolved
+from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.selection_spine import WhereEntry
 from fabulexa_forge.exporters.source.events import (
     SourceEventLogPlan,
@@ -31,17 +47,27 @@ from fabulexa_forge.exporters.source.events import (
     build_changes_object_expr,
     build_event_log_sql,
 )
-from fabulexa_forge.exporters.source.plan import SourceEdgeSurface
+from fabulexa_forge.exporters.source.plan import SourceEdgeSurface, build_source_plan
 from fabulexa_forge.reader.emit import open_emit
 
 from ._event_log_helpers import changes_of as _changes
 from ._event_log_helpers import event_log_rows as _rows
 from ._event_log_helpers import row_for as _row_for
-from ._source_fixtures import (
+from ._source_emits import (
+    GAUGE_KIND,
+    HOP_KIND,
+    LINK_KIND,
+    MEMBERS_PROPERTY,
+    UNDECLARED_KIND_CELLS,
+    build_declared_targets_emit,
+    build_elected_amount_emit,
     build_event_log_suppressed_update_test_emit,
     build_event_tie_test_emit,
     build_events_test_emit,
+    build_kind_change_emit,
+    build_null_audited_emit,
     build_source_junction_selection_emit,
+    members_table,
 )
 
 # ---------------------------------------------------------------------------
@@ -49,19 +75,16 @@ from ._source_fixtures import (
 # ---------------------------------------------------------------------------
 
 
-_RECORD_ID_SURFACE: tuple[tuple[str | None, KeySurface], ...] = (
-    ("bug", "record_id"),
-    ("feature", "record_id"),
-)
-
-
-def _agent_record_index_edge(source_column: str) -> SourceEdgeSurface:
+def _agent_record_index_edge(
+    source_column: str, kind_column: str | None = None
+) -> SourceEdgeSurface:
     """A single-target-kind change edge translating `source_column` through
-    `agent`'s record_index surface (digit-rendered)."""
+    `agent`'s record_index surface (digit-rendered). `kind_column` is the
+    per-row kind column of a member id column; None for a fixed reference."""
     return SourceEdgeSurface(
         source_column=source_column,
-        target_kinds=("agent",),
-        per_kind_populations=(("agent", ((None, "record_index"),)),),
+        per_kind_surfaces=(("agent", "record_index"),),
+        kind_column=kind_column,
         rendered_type="VARCHAR",
     )
 
@@ -78,22 +101,18 @@ def _identity_pairs(
 def _ticket_source(
     audited_properties: tuple[str, ...],
     *,
-    sub_types: tuple[str, ...] | None = None,
-    item_surface: tuple[tuple[str | None, KeySurface], ...] = _RECORD_ID_SURFACE,
+    item_surface: KeySurface = "record_id",
     change_edges: tuple[SourceEdgeSurface, ...] = (),
     item_type: str = "ticket",
     rename: dict[str, str] | None = None,
     kind_labels: tuple[tuple[str, str], ...] = (),
     where: tuple[WhereEntry, ...] = (),
 ) -> SourceEventSourcePlan:
-    """A records-source unit over `ticket`, addressing `sub_types` (default:
-    both bug and feature)."""
-    domain = sub_types if sub_types is not None else ("bug", "feature")
+    """A records-source unit over `ticket`."""
     return SourceEventSourcePlan(
         item_type=item_type,
         kind="ticket",
         property=None,
-        populations=tuple(Population(kind="ticket", sub_type=st) for st in domain),
         audited_properties=_identity_pairs(audited_properties, rename),
         kind_labels=kind_labels,
         item_surface=item_surface,
@@ -109,53 +128,33 @@ def _watchers_source(
     kind_labels: tuple[tuple[str, str], ...] = (),
     item_type: str = "ticket.watchers",
 ) -> SourceEventSourcePlan:
-    """A membership-source unit over `ticket.watchers`."""
+    """A membership-source unit over ticket's watchers (its
+    `MEMBERS_PROPERTY`)."""
     return SourceEventSourcePlan(
         item_type=item_type,
         kind="ticket",
-        property="watchers",
-        populations=(
-            Population(kind="ticket", sub_type="bug"),
-            Population(kind="ticket", sub_type="feature"),
-        ),
+        property=MEMBERS_PROPERTY,
         audited_properties=_identity_pairs(audited_properties, rename),
         kind_labels=kind_labels,
-        item_surface=_RECORD_ID_SURFACE,
-        change_edges=(_agent_record_index_edge("member__party__id"),),
-    )
-
-
-def _visit_source() -> SourceEventSourcePlan:
-    """A flat, untyped records-source unit over `visit` (the windowed
-    fixture)."""
-    return SourceEventSourcePlan(
-        item_type="visit",
-        kind="visit",
-        property=None,
-        populations=(Population(kind="visit", sub_type=None),),
-        audited_properties=_identity_pairs(("status", "priority")),
-        kind_labels=(),
-        item_surface=((None, "record_id"),),
-        change_edges=(),
+        item_surface="record_id",
+        change_edges=(
+            _agent_record_index_edge("member__party__id", "member__party__kind"),
+        ),
     )
 
 
 def _worker_ward_source(*, where: tuple[WhereEntry, ...] = ()) -> SourceEventSourcePlan:
-    """A membership-source unit over `worker.ward`
-    (`build_source_junction_selection_emit`): two owners, day/night,
+    """A membership-source unit over worker's ward (its `MEMBERS_PROPERTY`,
+    `build_source_junction_selection_emit`): two owners, day/night,
     `prop__region` constant east/west, one interval each — the owner
     `where` narrowing fixture (doc § The parent lookup)."""
     return SourceEventSourcePlan(
         item_type="worker.ward",
         kind="worker",
-        property="ward",
-        populations=(
-            Population(kind="worker", sub_type="day"),
-            Population(kind="worker", sub_type="night"),
-        ),
+        property=MEMBERS_PROPERTY,
         audited_properties=_identity_pairs(("desk",)),
         kind_labels=(),
-        item_surface=(("day", "record_id"), ("night", "record_id")),
+        item_surface="record_id",
         change_edges=(),
         where=where,
     )
@@ -232,13 +231,13 @@ class TestRecordsSourceCreateUpdateDeactivation:
             "assignee_id": [None, "0"],
         }
 
-        # t003's assignee_id is NULL — translation stays NULL, not omitted.
+        # t003's assignee_id is NULL — a `[null, null]` entry records
+        # nothing, so the create omits it (source.md § The event log).
         t003_create = _row_for(rows, "t003", "create")
         assert _changes(t003_create) == {
             "ticket_type": [None, "feature"],
             "status": [None, "pending"],
             "priority": [None, "9"],
-            "assignee_id": [None, None],
         }
 
     def test_update_exactly_differing_entries_no_discriminator(
@@ -257,7 +256,7 @@ class TestRecordsSourceCreateUpdateDeactivation:
         by_changes = sorted((_changes(r) for r in updates), key=lambda c: list(c))
         assert by_changes[1] == {"status": ["open", "closed"]}
         assert by_changes[0] == {"priority": ["1", "5"]}
-        # The discriminator never appears in an update changeset.
+        # An unchanged audited property never appears in an update changeset.
         for changes in by_changes:
             assert "ticket_type" not in changes
 
@@ -283,26 +282,6 @@ class TestRecordsSourceCreateUpdateDeactivation:
             "active": ["true", "false"],
             "deactivated_at": [None, "2024-01-01 00:00:00.180000"],
         }
-
-
-class TestSubTypesNarrowedRecordsSource:
-    def test_only_addressed_populations_emit_events(self, tmp_path: Path) -> None:
-        source = _ticket_source(
-            ("status",), sub_types=("bug",), item_surface=(("bug", "record_id"),)
-        )
-        log = SourceEventLogPlan(
-            name="versions", sources=(source,), item_id_type="VARCHAR", keys=None
-        )
-        emit_dir = build_events_test_emit(tmp_path)
-        with open_emit(emit_dir) as emit:
-            fork_path = require_single_branch(emit.sidecar)
-            anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-            assert anchor is not None
-            sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
-        item_ids = {r["item_id"] for r in rows}
-        assert item_ids == {"t001", "t002"}
-        assert "t003" not in item_ids
 
 
 # ---------------------------------------------------------------------------
@@ -443,9 +422,7 @@ class TestEmptyAuditedSet:
         event is itself information) while the deactivation update still
         carries the soft-delete pair — it is the event's own content, not
         an audited-set projection."""
-        source = _ticket_source(
-            (), sub_types=("bug",), item_surface=(("bug", "record_id"),)
-        )
+        source = _ticket_source(())
         log = SourceEventLogPlan(
             name="versions", sources=(source,), item_id_type="VARCHAR", keys=None
         )
@@ -468,10 +445,7 @@ class TestEmptyAuditedSet:
 
 class TestItemIdTypeRule:
     def test_non_varchar_item_id_type_casts(self, tmp_path: Path) -> None:
-        source = _ticket_source(
-            ("status",),
-            item_surface=(("bug", "record_index"), ("feature", "record_index")),
-        )
+        source = _ticket_source(("status",), item_surface="record_index")
         log = SourceEventLogPlan(
             name="versions", sources=(source,), item_id_type="BIGINT", keys=None
         )
@@ -613,11 +587,6 @@ class TestDeterminism:
 
 
 # ---------------------------------------------------------------------------
-# Windowed
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # `id`: dense ROW_NUMBER, suppression-transparent, tape-anchored under a window
 # ---------------------------------------------------------------------------
 
@@ -697,7 +666,7 @@ class TestCoincidentUpdateAndDeactivation:
     def _log() -> SourceEventLogPlan:
         return SourceEventLogPlan(
             name="audit_log",
-            sources=(_ticket_source(("status",), sub_types=("bug",)),),
+            sources=(_ticket_source(("status",)),),
             item_id_type="VARCHAR",
             keys=None,
         )
@@ -906,7 +875,7 @@ class TestMembershipKindLabeling:
         emit_dir = build_events_test_emit(tmp_path)
         with duckdb.connect(str(emit_dir / "run.duckdb")) as conn:
             conn.execute(
-                'UPDATE "membership__ticket__watchers"'
+                f'UPDATE "{members_table("ticket")}"'
                 " SET \"member__party__kind\" = 'mutant_kind'"
                 " WHERE \"elem__note\" = 'urgent'"
             )
@@ -973,46 +942,6 @@ class TestResolvedItemTypeOrdering:
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
             rows = _rows(emit, sql)
         assert {r["item_type"] for r in rows} == {"issue"}
-
-    def test_two_sources_aliased_to_one_item_type_interleave_by_time(
-        self, tmp_path: Path
-    ) -> None:
-        """Two split records sources resolving one aliased item_type union
-        and order as a single population — later events from either source
-        sort after earlier ones from the other, not grouped by source."""
-        bug_source = _ticket_source(
-            ("status",),
-            sub_types=("bug",),
-            item_surface=(("bug", "record_id"),),
-            item_type="issue",
-        )
-        feature_source = _ticket_source(
-            ("status",),
-            sub_types=("feature",),
-            item_surface=(("feature", "record_id"),),
-            item_type="issue",
-        )
-        log = SourceEventLogPlan(
-            name="versions",
-            sources=(bug_source, feature_source),
-            item_id_type="VARCHAR",
-            keys=None,
-        )
-        emit_dir = build_events_test_emit(tmp_path)
-        with open_emit(emit_dir) as emit:
-            fork_path = require_single_branch(emit.sidecar)
-            anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-            assert anchor is not None
-            sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
-
-        assert {r["item_type"] for r in rows} == {"issue"}
-        creates_by_item_id = {
-            r["item_id"]: r["id"] for r in rows if r["event"] == "create"
-        }
-        # t001/t002 (bug, 100ms) precede t003 (feature, 120ms).
-        assert creates_by_item_id["t001"] < creates_by_item_id["t003"]
-        assert creates_by_item_id["t002"] < creates_by_item_id["t003"]
 
     def test_aliased_split_orders_by_resolved_names_not_natural_kind(
         self, tmp_path: Path
@@ -1106,3 +1035,230 @@ class TestEventLogRender:
             rows = _rows(emit, sql)
         t001_create = _row_for(rows, "t001", "create")
         assert isinstance(t001_create["occurred_at"], date)
+
+
+# ---------------------------------------------------------------------------
+# Any-kind pairs and null-entry drops (doc § Source: the event log), planned
+# through `build_source_plan`
+# ---------------------------------------------------------------------------
+
+
+def _discard(notice: object) -> None:
+    """A notice sink that drops every notice — no scenario here asserts on
+    notices."""
+
+
+def _planned_log_rows(
+    emit_dir: Path, *sources: SourceEventSourceDecl
+) -> list[dict[str, object]]:
+    """Plan a log-only source config auditing `sources` over `emit_dir` and
+    render its event log's rows, `id` order."""
+    return _planned_config_rows(
+        emit_dir,
+        ExportConfig(
+            mode="source",
+            source=SourceConfig(events=SourceEventsDecl(name="log", sources=sources)),
+        ),
+    )
+
+
+def _planned_config_rows(
+    emit_dir: Path, config: ExportConfig
+) -> list[dict[str, object]]:
+    """Plan `config` (which declares an events block) over `emit_dir` and
+    render its event log's rows, `id` order."""
+    with open_emit(emit_dir) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        assert anchor is not None
+        election = resolve_election(emit.sidecar, config.keys)
+        plan = build_source_plan(emit, config, anchor, election, _discard)
+        assert plan.events is not None
+        sql = build_event_log_sql(
+            emit.sidecar, plan.fork_path, plan.events, plan.anchor
+        )
+        return _rows(emit, sql)
+
+
+def _changes_keys(rows: list[dict[str, object]]) -> set[str]:
+    """Every `changes` key any of `rows` carries."""
+    return {key for row in rows for key in _changes(row)}
+
+
+def _event_identity(rows: list[dict[str, object]]) -> list[tuple[object, ...]]:
+    """Each row's event identity — every column but `changes` — row order."""
+    return [
+        (r["id"], r["item_type"], r["item_id"], r["event"], r["occurred_at"])
+        for r in rows
+    ]
+
+
+class TestAnyKindPairAddressing:
+    def test_rename_renames_both_entries_only_ignore_take_bare_name(
+        self, tmp_path: Path
+    ) -> None:
+        """Claim 34: a source `rename` of an any-kind property renames both
+        entries (`<r>`, `<r>_kind`); `only` / `ignore` address the bare
+        name — `only: [at]` keeps the pair, `ignore: [at]` drops it, and
+        `at_kind` is no audited property to address."""
+        emit_dir = build_kind_change_emit(tmp_path)
+
+        renamed = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(kind=HOP_KIND, rename={"at": "place"})
+        )
+        assert _changes(_row_for(renamed, "h01", "create")) == {
+            "place": [None, "x01"],
+            "place_kind": [None, "alpha"],
+            "note": [None, "a"],
+        }
+        assert _changes_keys(renamed) == {"place", "place_kind", "note"}
+
+        only = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(kind=HOP_KIND, only=("at",))
+        )
+        assert _changes_keys(only) == {"at", "at_kind"}
+
+        ignored = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(kind=HOP_KIND, ignore=("at",))
+        )
+        assert _changes_keys(ignored) == {"note"}
+
+        with pytest.raises(SourceColumnUnresolved, match="at_kind"):
+            _planned_log_rows(
+                emit_dir, SourceEventSourceDecl(kind=HOP_KIND, only=("at_kind",))
+            )
+
+
+class TestAnyKindPairChangeDetection:
+    def test_kind_change_carries_both_halves_unchanged_pair_carries_neither(
+        self, tmp_path: Path
+    ) -> None:
+        """Claim 35 (source.md § The event log, any-kind entries): h01's `at`
+        moves `alpha:x01` -> `beta:x01` — the id text is unchanged, yet the
+        update carries both
+        `at` and `at_kind`; the later `note` update changes neither half and
+        carries neither."""
+        rows = _planned_log_rows(
+            build_kind_change_emit(tmp_path), SourceEventSourceDecl(kind=HOP_KIND)
+        )
+
+        updates = [r for r in rows if r["event"] == "update"]
+        assert [_changes(r) for r in updates] == [
+            {"at": ["x01", "x01"], "at_kind": ["alpha", "beta"]},
+            {"note": ["a", "b"]},
+        ]
+
+
+class TestMembershipNullFieldsOmitted:
+    def test_join_and_leave_omit_null_fields(self, tmp_path: Path) -> None:
+        """Claim 37: g01's NULL-note member joins and leaves with `{}` — the
+        join omits the `NULL` field, the leave omits the field whose old
+        value is `NULL` — while the valued member's join carries its entry."""
+        rows = _planned_log_rows(
+            build_null_audited_emit(tmp_path),
+            SourceEventSourceDecl(
+                membership=MembershipRef(kind="guest", property=MEMBERS_PROPERTY)
+            ),
+        )
+
+        creates = [r for r in rows if r["event"] == "create"]
+        destroys = [r for r in rows if r["event"] == "destroy"]
+        assert [_changes(r) for r in creates] == [{}, {"note": [None, "vip"]}]
+        assert [_changes(r) for r in destroys] == [{}]
+
+    def test_every_field_ignored_keeps_every_join_and_leave(
+        self, tmp_path: Path
+    ) -> None:
+        """A membership source whose `ignore` lists every element field audits
+        no field: each join and leave still logs, with `changes = {}`, under
+        the same ids and event set as the unfiltered source — the order key's
+        field tail is then NULL for every row of the source."""
+        emit_dir = build_null_audited_emit(tmp_path)
+        members = MembershipRef(kind="guest", property=MEMBERS_PROPERTY)
+
+        audited = _planned_log_rows(emit_dir, SourceEventSourceDecl(membership=members))
+        bare = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(membership=members, ignore=("note",))
+        )
+
+        assert {r["event"] for r in bare} == {"create", "destroy"}
+        assert [_changes(r) for r in bare] == [{}] * len(bare)
+        assert _event_identity(bare) == _event_identity(audited)
+
+
+class TestNullEntryDropsKeepEventIdentity:
+    def test_same_ids_and_event_set_with_and_without_null_valued_property(
+        self, tmp_path: Path
+    ) -> None:
+        """Claim 39: auditing g01's NULL `nickname` (its create drops the
+        entry) or ignoring it yields the same `id`s and event set — omission
+        decides on raw values beneath the numbering."""
+        emit_dir = build_null_audited_emit(tmp_path)
+
+        with_null = _planned_log_rows(emit_dir, SourceEventSourceDecl(kind="guest"))
+        without = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(kind="guest", ignore=("nickname",))
+        )
+
+        # Guards the fixture: the property is audited, and g01's create
+        # dropped its `[null, null]` entry.
+        assert "nickname" in _changes(_row_for(with_null, "g02", "create"))
+        assert "nickname" not in _changes(_row_for(with_null, "g01", "create"))
+        assert _event_identity(with_null) == _event_identity(without)
+
+
+class TestNoDeclaredTargetChanges:
+    def test_no_target_property_renders_verbatim_varchar_as_the_state_table(
+        self, tmp_path: Path
+    ) -> None:
+        """Claim 12's event-log half (with claim 11): an audited any-kind
+        property with empty `references_kinds` has no surface to translate
+        to, so its `changes` entry renders the raw id verbatim — l02's defect
+        cell `alpha:a01` reads `a01` / `alpha`, the state table's own
+        `none` / `none_kind` values for that cell — and the conformant rows'
+        `NULL` pair is omitted from their creates."""
+        emit_dir = build_declared_targets_emit(tmp_path, UNDECLARED_KIND_CELLS)
+
+        rows = _planned_log_rows(
+            emit_dir, SourceEventSourceDecl(kind=LINK_KIND, only=("none",))
+        )
+
+        assert [(r["item_id"], r["event"], _changes(r)) for r in rows] == [
+            ("l01", "create", {}),
+            ("l02", "create", {"none": [None, "a01"], "none_kind": [None, "alpha"]}),
+            ("l03", "create", {}),
+        ]
+
+
+class TestRecordsElectedChanges:
+    def test_elected_property_renders_elected_text_in_both_halves(
+        self, tmp_path: Path
+    ) -> None:
+        """A records property whose declared table elects `decimal: [6, 3]`
+        renders that elected text in both halves of its `changes` entries
+        (doc § Event-log and after-image reach: the log's `changes` text is
+        the declaring table's rendering), while the update set stays decided
+        on raw values — the 45.6789 -> 45.6791 change still emits, though
+        both halves render `45.679`."""
+        config = ExportConfig(
+            mode="source",
+            source=SourceConfig(
+                tables=(
+                    SourceTableDecl(
+                        name="gauges",
+                        kind=GAUGE_KIND,
+                        render={"prop__amount": DecimalElection(decimal=(6, 3))},
+                    ),
+                ),
+                events=SourceEventsDecl(
+                    name="log", sources=(SourceEventSourceDecl(kind=GAUGE_KIND),)
+                ),
+            ),
+        )
+
+        rows = _planned_config_rows(build_elected_amount_emit(tmp_path), config)
+
+        assert [(r["item_id"], r["event"], _changes(r)) for r in rows] == [
+            ("g01", "create", {"amount": [None, "12.346"]}),
+            ("g01", "update", {"amount": ["12.346", "45.679"]}),
+            ("g01", "update", {"amount": ["45.679", "45.679"]}),
+        ]

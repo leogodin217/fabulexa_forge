@@ -1,9 +1,10 @@
 """`freeze_series`: suppress a series' timeline tail so its value sticks.
 
-See `docs/architecture/pending/corrupter-history-sequence-operations.md`
-§ What each operation does, § Placement over the new units, § The impact rule
-(normative) for the cut semantics, the terminal-row placement-weight rule, and
-the anchor-participant impact rule this handler implements.
+See `docs/architecture/corrupters.md` § What freeze_series, drop_events, and
+shift_sim_time do, § Placement: weights over units for the cut semantics and
+the terminal-row placement-weight rule this handler implements. Each removed
+row is one defect whose draft carries its `RowRemovedAct`; the engine
+resolves its impact.
 """
 
 from __future__ import annotations
@@ -13,28 +14,33 @@ from typing import TYPE_CHECKING
 import pyarrow as pa
 
 from fabulexa_forge.config.models import FreezeSeries
-from fabulexa_forge.corrupters.manifest import DefectRecord
-from fabulexa_forge.corrupters.operations._impact import (
+from fabulexa_forge.corrupters._shapes import (
     SeriesKey,
-    anchor_participant_impact,
-    branch_slice_at,
-    enumerate_series_units,
-    resolve_c6_anchor,
-    resolve_pooled_populations,
     row_category_for_table,
+    with_ordinal_column,
+)
+from fabulexa_forge.corrupters.impact.drafts import (
+    AppliedOperation,
+    DefectDraft,
+    RowRemovedAct,
+)
+from fabulexa_forge.corrupters.mirrors import UNIT_COLUMN, timelines_by_series
+from fabulexa_forge.corrupters.operations._units import (
+    PooledSeries,
+    pool_series_units,
+    resolve_pooled_populations,
     row_dict,
     row_locator,
-    series_key,
-    series_round_trip_fails,
-    series_timeline,
+    without_physical_rows,
 )
 from fabulexa_forge.corrupters.selection import (
+    build_predicate_clause,
     derive_row_weights,
     draw_sample,
     draw_weighted_sample,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.state import OperationOutcome, WorkingTable
+from fabulexa_forge.corrupters.state import WorkingTable
 
 if TYPE_CHECKING:
     import random
@@ -44,15 +50,20 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 _SeriesUnit = tuple[str, str, str]
-"""A series unit key, `(kind, record_id, property)` -- `enumerate_series_units`'
+"""A series unit key, `(kind, record_id, property)` -- `PooledSeries.locate`'s
 tuple order, the canonical order the series-unit draw, placement weights, and
 mode draws all index against. Scoped to population/enumeration bookkeeping
 only; `_series_key` is the sole boundary that reorders a unit into the
-shared `SeriesKey` order (`_impact.py`) for the anchor/round-trip calls."""
+shared `SeriesKey` order (`_units.py`) for the timeline lookup."""
+
+
+_RANK_COLUMN = "__rank__"
+"""`_series_terminal_rows`' scratch column: each row's rank within its series
+under reversed canonical order."""
 
 
 def _series_key(unit: _SeriesUnit) -> SeriesKey:
-    """Reorder an `enumerate_series_units`-order unit `(kind, record_id,
+    """Reorder a `PooledSeries.locate`-order unit `(kind, record_id,
     property)` into the shared `SeriesKey` order `(kind, property,
     record_id)` -- the sole place the two orders cross, so no call site
     positionally unpacks one order into the other."""
@@ -61,31 +72,48 @@ def _series_key(unit: _SeriesUnit) -> SeriesKey:
 
 
 def _series_terminal_rows(
-    history_table: "WorkingTable", fork_path: str, units: tuple[_SeriesUnit, ...]
+    state: "CorruptState",
+    history_table: "WorkingTable",
+    fork_path: str,
+    pool: PooledSeries,
 ) -> pa.Table:
-    """Each series' terminal row, one per `units`, in `units`' order -- the
+    """Each series' terminal row, one per unit of `pool`, in unit order -- the
     population a placement weight derivation runs over (§ Placement over the
-    new units). A series' terminal row is its timeline's last row: the
-    timeline's canonical order already ranks by `(sim_time DESC, value DESC)`
-    at the maximal `sim_time`.
+    new units). A series' terminal row is its timeline's last row in
+    canonical content order (`series_timelines`' order): the first under that
+    order reversed. One statement on the working connection.
 
     Args:
+        state: The run's working set, whose connection runs the statement.
         history_table: The working `history` table, as of the operation's
             start.
         fork_path: The sole branch's fork_path.
-        units: The series universe, in canonical series order.
+        pool: The series universe, in canonical series order.
 
     Returns:
-        One row per `units` entry, `history_table`'s schema, `units`' order.
+        One row per unit of `pool`, `history_table`'s schema, unit order.
     """
-    rows: list[dict[str, object]] = []
-    for unit in units:
-        kind, record_id, property_name = unit
-        timeline, _indices = series_timeline(
-            history_table, fork_path, kind, record_id, property_name
+    series = '"kind", "record_id", "property"'
+    reversed_order = ", ".join(
+        f'"{col.name}" DESC NULLS LAST' for col in history_table.spec.columns
+    )
+    columns = ", ".join(f'h."{name}"' for name in history_table.data.schema.names)
+    predicate = build_predicate_clause(history_table, fork_path, None)
+    units = with_ordinal_column(pool.series, UNIT_COLUMN)
+    with (
+        state.register_relation(history_table.data) as history,
+        state.register_relation(units) as unit_relation,
+    ):
+        sql = (
+            f"SELECT {columns} FROM (SELECT *, row_number() OVER"
+            f" (PARTITION BY {series} ORDER BY {reversed_order}) AS {_RANK_COLUMN}"
+            f" FROM {history} {predicate}) AS h"
+            f" JOIN {unit_relation} AS u ON h.kind = u.kind"
+            " AND h.record_id = u.record_id AND h.property = u.property"
+            f" WHERE h.{_RANK_COLUMN} = 1 ORDER BY u.{UNIT_COLUMN}"
         )
-        rows.append(row_dict(timeline, timeline.num_rows - 1))
-    return pa.Table.from_pylist(rows, schema=history_table.data.schema)
+        terminal_rows = state.connection.execute(sql).fetch_arrow_table()
+    return terminal_rows.cast(history_table.data.schema)
 
 
 class FreezeSeriesCorrupter:
@@ -100,7 +128,7 @@ class FreezeSeriesCorrupter:
         rng: "random.Random",
         fork_path: str,
         sidecar: "Sidecar",
-    ) -> OperationOutcome:
+    ) -> AppliedOperation:
         assert isinstance(operation, FreezeSeries)
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
@@ -109,91 +137,69 @@ class FreezeSeriesCorrupter:
         history_population = populations[0]
         history_table = history_population.working_table
 
-        series_units = enumerate_series_units(
-            history_population.content, history_table.data, fork_path
+        pool = pool_series_units(
+            state, history_population.content, history_table.data, fork_path
         )
         if operation.placement is not None:
-            terminal_rows = _series_terminal_rows(
-                history_table, fork_path, series_units
-            )
+            terminal_rows = _series_terminal_rows(state, history_table, fork_path, pool)
             weights_by_table = derive_row_weights(
-                operation.placement, [(history_table, terminal_rows)], rng
+                state, operation.placement, [(history_table, terminal_rows)], rng
             )
             drawn = draw_weighted_sample(weights_by_table[0], operation.amount, rng)
         else:
-            drawn = draw_sample(len(series_units), operation.amount, rng)
+            drawn = draw_sample(len(pool), operation.amount, rng)
         units_selected = len(drawn)
         if not drawn:
-            return OperationOutcome(
+            return AppliedOperation(
                 kind="freeze_series",
                 tables=tuple(table_names),
                 units_selected=0,
                 units_affected=0,
-                defects=(),
+                drafts=(),
+                before={},
             )
 
-        slice_at = branch_slice_at(sidecar, fork_path)
-        selected_units = [series_units[i] for i in sorted(drawn)]
-        selected_keys = [_series_key(unit) for unit in selected_units]
+        selected_keys = [_series_key(pool.locate(i)) for i in sorted(drawn)]
+        timelines = timelines_by_series(
+            state.connection, history_table, fork_path, selected_keys
+        )
 
-        pre_anchor: dict[SeriesKey, tuple[int, str] | None] = {}
-        timelines: dict[SeriesKey, tuple[pa.Table, list[int]]] = {}
-        for unit, key in zip(selected_units, selected_keys):
-            kind, record_id, property_name = unit
-            pre_anchor[key] = resolve_c6_anchor(
-                history_table.data, fork_path, slice_at, *key
-            )
-            timelines[key] = series_timeline(
-                history_table, fork_path, kind, record_id, property_name
-            )
-
-        removed: list[tuple[int, dict[str, object]]] = []
+        row_category = row_category_for_table(history_table.spec)
+        physical_rows: list[int] = []
+        drafts: list[DefectDraft] = []
         for key in selected_keys:
             timeline, indices = timelines[key]
             n = timeline.num_rows
             cut = 1 if operation.cut == "after_first" else rng.randrange(1, n)
             for row_pos in range(cut, n):
-                removed.append((indices[row_pos], row_dict(timeline, row_pos)))
-
-        remove_positions = {physical_row for physical_row, _row in removed}
-        keep_indices = [
-            i for i in range(history_table.data.num_rows) if i not in remove_positions
-        ]
-        new_data = history_table.data.take(pa.array(keep_indices, type=pa.int64()))
-        state.tables["history"] = WorkingTable(spec=history_table.spec, data=new_data)
-
-        round_trip_fails = {
-            key: series_round_trip_fails(state, fork_path, slice_at, *key)
-            for key in selected_keys
-        }
-
-        row_category = row_category_for_table(history_table.spec)
-        defects: list[DefectRecord] = []
-        for _physical_row, row in removed:
-            key = series_key(row)
-            impact = anchor_participant_impact(
-                row, pre_anchor[key], round_trip_fails[key]
-            )
-            defects.append(
-                DefectRecord.model_validate(
-                    {
-                        "class": "frozen_series_event",
-                        "rule": rule,
-                        "impact": impact,
-                        "location": row_locator(
+                physical_rows.append(indices[row_pos].as_py())
+                row = row_dict(timeline, row_pos)
+                drafts.append(
+                    DefectDraft(
+                        defect_class="frozen_series_event",
+                        rule=rule,
+                        location=row_locator(
                             history_population.table_name,
                             row_category,
                             history_table.spec,
                             row,
                         ),
-                    }
+                        acts=(
+                            RowRemovedAct(table=history_population.table_name, row=row),
+                        ),
+                    )
                 )
-            )
 
-        return OperationOutcome(
+        state.tables["history"] = WorkingTable(
+            spec=history_table.spec,
+            data=without_physical_rows(history_table.data, physical_rows),
+        )
+
+        return AppliedOperation(
             kind="freeze_series",
             tables=tuple(table_names),
             units_selected=units_selected,
             units_affected=units_selected,
-            defects=tuple(defects),
+            drafts=tuple(drafts),
+            before={"history": history_table.data},
         )

@@ -5,7 +5,8 @@ impact_union: []
 
 contains_defects:
   - class: mispointed_reference
-    rule: mispoint_appointment_doctor
-    impact: [beyond-c1-c12]
-    location.table: membership__actor__appointments
-    location.column: member__doctor__id
+    rule: mispoint_open_waiter
+    impact: [none]
+    location.table: membership__engine__queue__waiters
+    location.column: member__subject__id
+    location.row.keys: [[fork_path, trunk], [record_id, q002], [join_index, "1"]]
