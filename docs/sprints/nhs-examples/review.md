@@ -10,12 +10,12 @@ Diff base 87a6f59 (plan commit); code commits 9fcd41d, 83bacda, 4d247d0; sprint 
 | Gate | Severity | Findings | Notes |
 |---|---|---|---|
 | 1. Dead code | clean | 0 | No src/ in the diff: the four greps and both diff greps are empty. Demos define no uncalled helper. |
-| 2. Consistency / DRY | observations | 1 | Demos import shared helpers (phase 2 from 1; phase 3 from 1 and 2). Stale cross-reference in a recipe comment. |
-| 3. Test names | observations | 1 | New init test pins what its name says; the pinned-joins docstring is stale. |
+| 2. Consistency / DRY | clean (cycle 2; was observations) | 0 | Demos import shared helpers (phase 2 from 1; phase 3 from 1 and 2). Stale cross-reference in a recipe comment. |
+| 3. Test names | clean (cycle 2; was observations) | 0 | New init test pins what its name says; the pinned-joins docstring is stale. |
 | 4. Test value | clean | 0 | Exact-membership assertions; no weak shapes; no type-ignore in the diff. |
 | 5. Coverage | clean | 0 | Scoped to the changed tests' target: init.py 96% under test_init.py; the line-280 branch is covered. No full sweep (no src change). |
 | 6. Type-ignore density | clean | 0 | 0 added. |
-| 7. Spec <-> codebase | blockers | 3 | One false header claim in corrupt.yaml; one Success Criterion half unrecorded; stale doc number. |
+| 7. Spec <-> codebase | observations (cycle 2; was blockers) | 2 | One false header claim in corrupt.yaml; one Success Criterion half unrecorded; stale doc number. |
 | 8. Workspace | clean | 0 | `git status --porcelain` empty before this file; demos' `__pycache__` is gitignored. |
 | 9. Pre-commit | clean | 0 | `pre-commit run --all-files` once: every hook Passed, exit 0. |
 | 10. Demos | clean | 0 | Each demo run twice (exit 0 each time); output byte-identical between runs (cmp). |
@@ -72,6 +72,22 @@ Requested specific checks:
 7. No kind-vocabulary names, no sub_types / exclude kinds: phase_1 check_vocabulary (:180-193), phase_2 check_no_sub_types (:70-74), phase_3 (a); greps above.
 8. Sprint-end `gate make check`: GAP (not run here); ledger unchanged and three presets xfailed verified (O5).
 
+## Cycle 2 (HEAD 9e10cbc, "review cleanup")
+
+Read `git show 9e10cbc` in full: five files besides review.md (CAPABILITIES.md, corrupt.yaml, the recipe comment, test_demo_presets.py docstring, and this report as first committed). Every code-side change is a comment or docstring; no parsed config changed. Original findings above are kept as written.
+
+| Finding | Status | Evidence |
+|---|---|---|
+| B1 | resolved | corrupt.yaml:41-44 now reads "`fact_booking` (one row per booking, its status at the horizon) holds 26 booking_ids twice", matching dimensional.yaml:586-608. |
+| B2 | resolved | Overlay check re-run read-only under `timeout 300`: `overlay_check.py README-overlay.md p1ev/nhs.duckdb` gives 39 tables, 34 table.column, PASS, exit 0; against `ovl/mutant.duckdb` it prints MISSING lines (e.g. fact_ward_stay.assigned_at), FAIL, exit 1. README-overlay.md is byte-identical to its 9fcd41d version (cmp). Recorded in the cleanup commit message. Caveat: the export's age (00:40, before 9fcd41d) rests on the message and the run_gates PASS recorded then; this checkout's file mtimes cannot show it. |
+| O1 | resolved | The recipe comment now says presentation_id for the seven minting types, record_index for the clinic books; matches dimensional.yaml:154-164. |
+| O2 | resolved | The docstring names nhs's two pairs and the marketplace's four; the test run gives 13 passed, 1 skipped, 3 xfailed. |
+| O3 | resolved | CAPABILITIES.md:747 now gives the shipped corrupt.yaml (1,373 defects, 7.49 s, 1.65 GiB), as corrupters.md:741. |
+| O4 | open, left for control | Unchanged; not a blocker. |
+| O5 | pending | Sprint-end `gate make check` runs after this verdict; not a blocker. Ledger still 5 entries (no change in 9e10cbc). |
+
+Re-scan of the cleanup diff for new issues: none. The new comments make no count claim beyond the existing ones (26 duplicates, 1,373 defects, already verified). `git status` is clean apart from this file. Pre-commit and the demos were not re-run: the cleanup touches no code path they read except comments and a docstring (the preset test file was re-run).
+
 ## Recommendation
 
-**REVISIONS NEEDED** (2 blockers: B1, B2; 5 observations: O1-O5).
+**APPROVED-WITH-NOTES** (cycle 2: 0 blockers; open observations: O4, and O5 pending the sprint-end make check). Cycle 1 was REVISIONS NEEDED (B1, B2).
