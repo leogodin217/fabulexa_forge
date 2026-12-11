@@ -464,7 +464,9 @@ def _scd_sidecar() -> Sidecar:
     property, for build_scd2_column_expr_flag's source-class unit tests."""
     raw: dict[str, object] = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 100}
+        ],
         "tables": [
             {
                 "name": _SCD_SOURCE_TABLE,

@@ -103,13 +103,23 @@ class TableSpec:
 
 @dataclass(frozen=True)
 class BranchEntry:
-    """One branch present in the emit."""
+    """One branch present in the emit.
+
+    Attributes:
+        fork_path: The @-joined fork path.
+        parent: The @-joined parent path, or None for the root branch.
+        forked_at: The sim_time this branch forked from its parent, the instant
+            it starts at; None exactly on a root branch (C8 holds the pairing
+            and forked_at <= slice_at). A floor field: the key must be present.
+        slice_at: The sim_time this branch was sliced at.
+        replication: The effective replication label, populated by presence
+            (C1 requires it); None when absent or mis-typed.
+    """
 
     fork_path: str
-    parent: str | None  # @-joined parent path, or None for the root branch
-    slice_at: int  # sim_time this branch was sliced at
-    # The effective replication label, populated by presence (C1 requires it);
-    # None when absent or mis-typed.
+    parent: str | None
+    forked_at: int | None
+    slice_at: int
     replication: str | None = None
 
 
@@ -128,12 +138,15 @@ class OriginEntry:
     Attributes:
         origin_id: The entry's id — the value of the `origin` column on its rows.
             Opaque: never parsed.
-        form: Declared form, verbatim ("listed", "generated", "arrives", "made_by").
+        form: Declared form, verbatim ("listed", "generated", "arrives",
+            "made_by", "rate_per").
         position: The entry's index in the type's origin list; parent-link columns
             follow ascending `position`.
         name: The stream's or named generated entry's name; None otherwise.
-        parent: The parent type name on a made_by entry; None otherwise.
-        link: The link property a made_by entry fills; None otherwise.
+        parent: The parent type name on a made_by or rate_per entry; None
+            otherwise.
+        link: The link property a made_by or rate_per entry fills; None
+            otherwise.
         step: The creating step (`<lifecycle>.<state>.<step>`) on a made_by
             entry; None otherwise.
         copies: Property name -> source as the author wrote it; empty when the
@@ -157,12 +170,15 @@ class QueueSpec:
     Attributes:
         discipline: Declared discipline ("fifo", "priority", "preempt").
         on_full: Declared full-queue behaviour ("queue", "reject", "reroute", "retry").
-        shared_by: The type sharing this queue, or None.
+        shared_by: The properties whose values the rows sharing one queue have
+            alike, in declared order; None when the queue is not shared, or when
+            the member is present but not a list of strings (parses as absent,
+            C1 diagnoses it).
     """
 
     discipline: str
     on_full: str
-    shared_by: str | None
+    shared_by: tuple[str, ...] | None
 
 
 @dataclass(frozen=True)
@@ -172,10 +188,16 @@ class CapacitySpec:
     Attributes:
         form: "units" or "booking", verbatim.
         queue: The queue for form "units"; None for "booking".
+        gated: True exactly when the entry carries `open_when` as an object: the
+            type takes work only while a listed state of its gating lifecycle is
+            under way, and its records table carries prop__capacity__open.
+            A present but mis-typed `open_when` parses as absent (False).
+            `open_when`'s members and `on_close` are not parsed.
     """
 
     form: str
     queue: QueueSpec | None
+    gated: bool
 
 
 @dataclass(frozen=True)
@@ -415,6 +437,10 @@ def _parse_origin(origin_id: str, raw: Mapping[str, object], where: str) -> Orig
 def _parse_capacity(raw: Mapping[str, object], where: str) -> CapacitySpec | None:
     """Parse a type entry's `capacity` member: null, or an object at the floor.
 
+    `queue.shared_by` parses to a tuple when it is a list of strings; `gated` is
+    read from the presence of an `open_when` object. Neither is a floor member:
+    neither raises.
+
     Args:
         raw: The type entry.
         where: The registry and entry, for the message.
@@ -448,10 +474,12 @@ def _parse_capacity(raw: Mapping[str, object], where: str) -> CapacitySpec | Non
         queue = QueueSpec(
             discipline=_floor_str(raw_queue, "discipline", queue_where),
             on_full=_floor_str(raw_queue, "on_full", queue_where),
-            shared_by=_optional_str(raw_queue.get("shared_by")),
+            shared_by=_optional_str_tuple(raw_queue.get("shared_by")),
         )
     return CapacitySpec(
-        form=_floor_str(raw_capacity, "form", capacity_where), queue=queue
+        form=_floor_str(raw_capacity, "form", capacity_where),
+        queue=queue,
+        gated=isinstance(raw_capacity.get("open_when"), dict),
     )
 
 
@@ -661,6 +689,10 @@ def _parse_table(raw_table: object, table_idx: int) -> TableSpec:
 def _parse_branch(raw_branch: object, branch_idx: int) -> BranchEntry:
     """Parse a single branch entry from the sidecar branches list.
 
+    `forked_at` is a floor field like `parent`: the key must be present and its
+    value an integer (not a boolean) or null. Whether null pairs with a null
+    `parent`, and whether it exceeds `slice_at`, is C8's, not the floor's.
+
     Args:
         raw_branch: The raw branch object from the sidecar.
         branch_idx: The branch index, for error messages.
@@ -669,7 +701,10 @@ def _parse_branch(raw_branch: object, branch_idx: int) -> BranchEntry:
         A BranchEntry.
 
     Raises:
-        SidecarStructureError: The branch is not a mapping or missing required fields.
+        SidecarStructureError: The branch is not a mapping; `fork_path` is
+            missing or not a string; `parent` is missing or neither a string nor
+            null; `forked_at` is missing or neither an integer nor null;
+            `slice_at` is missing or not an integer.
     """
     if not isinstance(raw_branch, dict):
         raise SidecarStructureError(f"branches[{branch_idx}] is not an object")
@@ -691,6 +726,19 @@ def _parse_branch(raw_branch: object, branch_idx: int) -> BranchEntry:
         )
     parent: str | None = parent_raw
 
+    if "forked_at" not in raw_branch:
+        raise SidecarStructureError(
+            f"branches[{branch_idx}] '{fork_path_raw}' is missing 'forked_at' key"
+        )
+    forked_at_raw = raw_branch["forked_at"]
+    if forked_at_raw is not None and (
+        not isinstance(forked_at_raw, int) or isinstance(forked_at_raw, bool)
+    ):
+        raise SidecarStructureError(
+            f"branches[{branch_idx}] 'forked_at' must be an integer or null"
+        )
+    forked_at: int | None = forked_at_raw
+
     slice_at_raw = raw_branch.get("slice_at")
     if not isinstance(slice_at_raw, int) or isinstance(slice_at_raw, bool):
         raise SidecarStructureError(
@@ -700,6 +748,7 @@ def _parse_branch(raw_branch: object, branch_idx: int) -> BranchEntry:
     return BranchEntry(
         fork_path=fork_path_raw,
         parent=parent,
+        forked_at=forked_at,
         slice_at=slice_at_raw,
         replication=_optional_str(raw_branch.get("replication")),
     )

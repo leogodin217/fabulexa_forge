@@ -2,26 +2,38 @@
 # =============================================================================
 # uv run fabulexa-forge export <emit_dir> docs/examples/nhs/base.yaml <out>.duckdb --fmt duckdb
 #
-# Written for base format 15 from the 5f64ab82 nhs emit's sidecar, its ATLAS.md
-# and the export-config skill. Every count below was queried on that emit
-# (row_census, or run.duckdb opened read-only).
+# What it teaches: the answer key a student's extract or warehouse query is
+# checked against. Every record of every kind, at the tape's end, in the same
+# ids and words as the extract, including what the extract and the warehouse
+# leave out on purpose (the pathway dice rolled at arrival).
+#
+# Written for base format 19 from the nhs emit built at composite 4a284c048:
+# its sidecar, its ATLAS.md and the export-config skill. Every count below was
+# queried on that emit (row_census, or run.duckdb opened read-only).
 #
 # Base mode reconstructs one flat table per records kind at the tape's end:
 # every tracked property carries its LATEST history value. No row filtering, no
-# splits, no joins: the bundle's own shape, one row per record.
+# splits, no joins: the bundle's own shape, one row per record. It writes no
+# membership table, so the bed stays, consultant holds and queue waits live in
+# source.yaml (ward_stays, consultant_assignments, specialty_queue_waits) and
+# the warehouse, not here: base shows each ward's and consultant's count at
+# the tape's end (occupied_beds, active_cases).
 #
 # THIS IS THE ANSWER KEY. The warehouse (dimensional.yaml) and the trust's app
 # database (source.yaml) leave things out on purpose: the simulation's
-# pre-rolled pathway dice on the patient, the consultant queues. Base hides
-# nothing. Every kind ships, every column the emit carries ships (bar the
-# slice_only ones, below), and the ids are the ones source and the warehouse
-# use, so a teacher can check a student's answer against it row by row.
+# pre-rolled pathway dice on the patient. Base hides nothing. Every kind ships,
+# every column the emit carries ships (bar the slice_only ones, below), and the
+# ids are the ones source and the warehouse use, so a teacher can check a
+# student's answer against it row by row.
 #
 # Census (trunk, row_census):
-#   records__patient             15,313  80 deactivated (died in hospital)
+#   records__patient             15,481  84 deactivated (died in hospital)
 #   records__consultant              30  5 per specialty; each references its
-#                                        specialty's queue
-#   records__ward                    10
+#                                        specialty's consultant queue
+#   records__ward                    10  2 per ward specialty (110, 300, 301,
+#                                        320, 340), 75 beds; capacity equals
+#                                        total_beds on every ward; each
+#                                        references its specialty's bed queue
 #   records__theatre                  5
 #   records__diagnostic              12
 #   records__procedure               30
@@ -29,37 +41,32 @@
 #   records__outpatient_clinic        5
 #   records__cancer_clinic            5
 #   records__operating_list           5
-#   records__engine__decision   118,764  every subject a patient
-#   records__engine__booking      9,554  outpatient_clinic 5,359, cancer_clinic
-#                                        2,337, operating_list 1,858;
+#   records__engine__decision   119,968  every subject a patient
+#   records__engine__booking      9,668  outpatient_clinic 5,414, cancer_clinic
+#                                        2,375, operating_list 1,879;
 #                                        rebooked_from / rebooked_to NULL on
 #                                        every row (no diary cut its supply)
-#   records__engine__queue            6  one per consultant specialty
-#                                        (main_specialty 110, 180, 300, 301,
-#                                        320, 340): each serves consultant,
-#                                        discipline priority, on_full queue
+#   records__engine__queue           11  one per consultant specialty (110,
+#                                        180, 300, 301, 320, 340) and one per
+#                                        ward specialty (110, 300, 301, 320,
+#                                        340): discipline priority, on_full
+#                                        queue
 #   records__engine__pairing          0  the world declares no match
-#   records__engine__waiter           0  no demand ever went unmet: no patient
-#                                        waited for a consultant or a diary slot
-#   history                     743,708  the tracked series base reads
-#   membership__* (12 tables)            8 of them 0 rows; base writes none
+#   records__engine__waiter           0  no booking demand ever went unmet
+#   history                     757,011  the tracked series base reads
+#   membership__* (13 tables)            7 of them 0 rows; base writes none
 #
 # Author decisions
 # ----------------
 #   EXCLUDE  nothing, so every kind ships, the engine kinds included.
-#            engine__queue (6 rows) ships as specialty_queues because
-#            consultants.queue_key points at it: excluding it would leave that
-#            key joining nothing, and the answer key is where the queues the
-#            extract leaves out (see source.yaml, "The consultant queue") can
-#            be read.
-#            engine__pairing and engine__waiter ship empty: that they are
-#            empty is a fact of this world (nothing is
-#            matched; no patient ever waited), and expected-empty.yaml
-#            allowlists both with their census lines. The format-13 config's
-#            guard, `exclude: {kinds: [queue]}`, is not carried over: base
-#            hides nothing, and format 15 has no `queue` kind. Base writes no
+#            engine__queue (11 rows) ships as specialty_queues, the name
+#            source.yaml gives the same rows; consultants and wards key into
+#            it. engine__pairing and engine__waiter ship empty: that they are
+#            empty is a fact of this world (nothing is matched; no booking
+#            request ever waited unmet), and expected-empty.yaml allowlists
+#            both with their census lines. Base writes no
 #            membership-category table at all (a flat projection has no
-#            junctions), so the eight empty collections reach no output and
+#            junctions), so the seven empty collections reach no output and
 #            need no allowlist entry.
 #   KEYS     the same election as source.yaml and the warehouse. The seven
 #            types that mint a presentation_id elect it, so patients.patient_id
@@ -69,28 +76,29 @@
 #            every reference ships its <p>_key beside the id: one join surface
 #            in integers, one in readable ids. A reference whose every target
 #            elects record_index drops its id column for the key
-#            (appointments' book, consultants' queue).
+#            (appointments' book, consultants' and wards' queue).
 #   RENAME   every table with rows takes the domain's word, so a teacher
 #            grading a student's query meets the table and key words the
 #            student used. The ten types take source.yaml's table words
 #            (patients, consultants, wards, theatres, diagnostic_tests,
 #            procedures, medications, outpatient_clinics, cancer_clinics,
-#            operating_lists); engine__decision and engine__booking take the
-#            extract's words for the same rows, clinical_events and
-#            appointments; engine__queue, which the extract does not ship, is
-#            specialty_queues (one per consultant specialty).
+#            operating_lists); the three populated engine kinds take the
+#            extract's words for the same rows, clinical_events, appointments
+#            and specialty_queues.
 #            engine__pairing and engine__waiter have no rows to name and keep
 #            their contract names: each says exactly which engine surface
 #            this world never uses. Columns lose the prop__ prefix and take
 #            source.yaml's column words where it renames one (consultant_code,
-#            case_capacity, active_cases, the diary settings, occurred_at,
-#            pathway, episode_number, event_type, appointment_at, book_type);
-#            created_sim_time is otherwise created_at; each table's identity
-#            takes a domain name (patient_id / patient_key, event_key, the key
-#            clinical_event_resources.event_id names in the extract;
-#            appointment_key; queue_key, which consultants.queue_key joins;
-#            ...), and a reference to a patient is patient_id / patient_key
-#            wherever it appears.
+#            case_capacity, active_cases, occupied_beds, the diary settings,
+#            occurred_at, pathway, episode_number, event_type, appointment_at,
+#            book_type); created_sim_time is otherwise created_at; each table's
+#            identity takes a domain name (patient_id / patient_key, event_key,
+#            the key clinical_event_resources.event_id names in the extract;
+#            appointment_key; specialty_queue_key, which consultants' and
+#            wards' specialty_queue_key joins; ...), and a reference to a
+#            patient is patient_id / patient_key wherever it appears. The
+#            ward's capacity__units, which source ignores as a copy of
+#            total_beds, ships as bed_capacity.
 #   KEEP     the patient's pathway dice that source and the warehouse ignore
 #            (admission_disposition, diagnostic_required,
 #            outpatient_diagnostic_required, diagnostic_test_type,
@@ -104,7 +112,7 @@
 #            engine__waiter's requested_at and deadline stay raw BIGINT: the
 #            table is empty, so there is no row to check their meaning on.
 #            patients.birth_date stays the VARCHAR the emit carries (%Y-%m-%d
-#            on all 15,313 rows), as in the extract.
+#            on all 15,481 rows), as in the extract.
 #
 # Columns dropped, but not by us: a `temporal_class: slice_only` column is
 # always omitted with a notice: the patient's nine entered__<pathway> instants
@@ -247,7 +255,7 @@ base:
         prop__capacity__units: case_capacity
         prop__capacity__allocated: active_cases
         prop__capacity__retiring: retiring
-        ref_index__capacity__queue: queue_key
+        ref_index__capacity__queue: specialty_queue_key
         prop__entity_code: consultant_code
         prop__main_specialty: main_specialty
         prop__grade: grade
@@ -261,13 +269,20 @@ base:
         prop__capacity__allocated: How many patients this consultant carries at the tape's end.
         ref_index__capacity__queue: >-
           The specialty queue a patient waits in when every consultant of
-          this specialty is busy; join to specialty_queues.queue_key.
+          this specialty is busy; join to specialty_queues.specialty_queue_key.
 
     - table: records__ward
       name: wards
+      description: >-
+        One inpatient ward: its beds are its capacity, so occupied_beds never
+        exceeds total_beds; wards of a specialty share one bed queue.
       columns:
         presentation_id: ward_id
         created_sim_time: created_at
+        prop__capacity__units: bed_capacity
+        prop__capacity__allocated: occupied_beds
+        prop__capacity__retiring: retiring
+        ref_index__capacity__queue: specialty_queue_key
         prop__entity_code: ward_code
         prop__main_specialty: main_specialty
         prop__ward_type: ward_type
@@ -275,6 +290,12 @@ base:
         prop__cost_per_bed_day: cost_per_bed_day
         prop__site_code: site_code
         prop__name: name
+      descriptions:
+        prop__capacity__units: The ward's capacity in beds; equals total_beds.
+        prop__capacity__allocated: How many of the ward's beds are taken at the tape's end.
+        ref_index__capacity__queue: >-
+          The specialty queue a patient waits in when every bed of this
+          specialty is taken; join to specialty_queues.specialty_queue_key.
 
     - table: records__theatre
       name: theatres
@@ -433,21 +454,23 @@ base:
     - table: records__engine__queue
       name: specialty_queues
       description: >-
-        One consultant specialty's priority queue: where a patient would wait
-        when every consultant of the specialty is busy.
+        One specialty's priority queue for its consultants or its ward beds:
+        where a patient waits when every one of them is taken.
       columns:
-        record_index: queue_key
+        record_index: specialty_queue_key
         created_sim_time: created_at
         prop__serves: serves
         prop__discipline: discipline
         prop__on_full: on_full
         prop__shared__main_specialty: main_specialty
       descriptions:
-        record_index: Integer key of this queue; consultants.queue_key joins it.
-        prop__serves: The kind of record the queue hands out; consultant on every row.
+        record_index: >-
+          Integer key of this queue; consultants' and wards'
+          specialty_queue_key joins it.
+        prop__serves: What the queue hands out, consultant or ward (a bed).
         prop__discipline: The order waiters are served in; priority on every row.
-        prop__on_full: What a request does when no consultant is free; queue on every row.
-        prop__shared__main_specialty: The specialty whose consultants share this queue.
+        prop__on_full: What a request does when none is free; queue on every row.
+        prop__shared__main_specialty: The specialty whose consultants or wards share this queue.
 
     # ---- the empty engine kinds (contract names) ------------------------------
     - table: records__engine__pairing

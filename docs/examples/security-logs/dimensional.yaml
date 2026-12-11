@@ -2,8 +2,8 @@
 # ============================================================
 # `uv run fabulexa-forge export <emit_dir> docs/examples/security-logs/dimensional.yaml <out>.duckdb --fmt duckdb`
 #
-# Base format 15. Every count below was queried on the published emit of
-# composite 5f64ab82 (world security-logs).
+# Base format 19. Every count below was queried on the emit built at
+# composite 4a284c048 (world security-logs).
 #
 # The LABELED tier. This warehouse keeps the sessions and the intrusion
 # journeys by name: fact_security_event carries session_type /
@@ -31,7 +31,7 @@
 #   SESSION  a session is (host_id, session_type, session_number): the
 #            decision's lifecycle and the host's run count of it (110,734
 #            sessions; 2,687 events belong to an approach_* session). No
-#            session record exists in format 15, so there is no single
+#            session record exists in the emit, so there is no single
 #            session key.
 #   SPARSE   by design (the SIEM shape): each decision carries at most one
 #            `bindings` row (325,939 bindings over 438,499 decisions; max 1

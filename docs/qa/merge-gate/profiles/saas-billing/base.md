@@ -4,22 +4,20 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| company | 533 | 11 | 533 |
-| company_hub | 533 | 30 | 533 |
-| credit | 406 | 12 | 406 |
-| engine__decision | 474354 | 14 | 474354 |
+| company | 533 | 30 | 533 |
+| credit | 370 | 12 | 370 |
+| engine__decision | 425794 | 14 | 425794 |
 | engine__pairing | 0 | 14 | 0 |
 | plan_terms | 3 | 13 | 3 |
 | promotion | 5 | 13 | 5 |
 | rate_tier | 10 | 14 | 10 |
 | sku | 7 | 13 | 7 |
-| user | 9749 | 21 | 9749 |
+| user | 10132 | 21 | 10132 |
 
 ## Signatures
 
 - company.deactivated_at: 100 % NULL
-- company_hub.deactivated_at: 100 % NULL
-- company_hub.prop__allowance_override: 85.4 % NULL
+- company.prop__allowance_override: 87.1 % NULL
 - credit.deactivated_at: 100 % NULL
 - engine__decision.deactivated_at: 100 % NULL
 - engine__pairing: 0 rows
@@ -39,11 +37,7 @@
 ### company
 
 - deactivated_at (TIMESTAMP): 100.0 %
-
-### company_hub
-
-- deactivated_at (TIMESTAMP): 100.0 %
-- prop__allowance_override (BIGINT): 85.4 %
+- prop__allowance_override (BIGINT): 87.1 %
 
 ### credit
 

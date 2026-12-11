@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.documentation import Documentation
     from fabulexa_forge.reader.emit import Emit
 
-_MANIFEST_FORMAT_VERSION = 5
+_MANIFEST_FORMAT_VERSION = 6
 """The manifest's own format version -- mode-definitional, like the event
 log's dense first id: every manifest of this design renders it identically."""
 
@@ -67,20 +67,23 @@ class EmitIdentity:
     emit-identity section.
 
     `sidecar_sha256` is base.json's SHA-256 hex digest; `fork_path` /
-    `slice_at` are the emit's sole branch's; `runtime` is the sidecar's
-    wallclock anchor block, or None when the emit declares none.
+    `forked_at` / `slice_at` are the emit's sole branch's, `forked_at` None
+    on a root branch; `runtime` is the sidecar's wallclock anchor block, or
+    None when the emit declares none.
     """
 
     base_format_version: int
     sidecar_sha256: str
     fork_path: str
+    forked_at: int | None
     slice_at: int
     runtime: RuntimeIdentity | None
 
 
 def build_emit_identity(emit: "Emit") -> EmitIdentity:
     """Compute one emit's identity facts, shared verbatim by the manifest's
-    `emit` block and the README's emit-identity section.
+    `emit` block and the README's emit-identity section. `forked_at` is the
+    sole branch's, None on a root branch.
 
     Args:
         emit: The open emit.
@@ -95,6 +98,7 @@ def build_emit_identity(emit: "Emit") -> EmitIdentity:
         base_format_version=sidecar.base_format_version,
         sidecar_sha256=compute_sidecar_sha256(emit),
         fork_path=branch.fork_path,
+        forked_at=branch.forked_at,
         slice_at=branch.slice_at,
         runtime=(
             None
@@ -107,11 +111,14 @@ def build_emit_identity(emit: "Emit") -> EmitIdentity:
 
 
 def _emit_identity_json(identity: EmitIdentity) -> dict[str, object]:
-    """The manifest's `emit` block as a JSON-serializable mapping."""
+    """The manifest's `emit` block as a JSON-serializable mapping:
+    base_format_version, sidecar_sha256, fork_path, forked_at, slice_at,
+    runtime. `forked_at` is always present, JSON null on a root branch."""
     return {
         "base_format_version": identity.base_format_version,
         "sidecar_sha256": identity.sidecar_sha256,
         "fork_path": identity.fork_path,
+        "forked_at": identity.forked_at,
         "slice_at": identity.slice_at,
         "runtime": (
             None

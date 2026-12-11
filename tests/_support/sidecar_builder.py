@@ -74,7 +74,13 @@ _INSERT_BATCH_ROWS = 256
 """Rows per multi-row `INSERT ... VALUES` statement in `_write_database`."""
 
 _DEFAULT_BRANCHES: tuple[dict[str, object], ...] = (
-    {"fork_path": "trunk", "parent": None, "slice_at": 0, "replication": ""},
+    {
+        "fork_path": "trunk",
+        "parent": None,
+        "forked_at": None,
+        "slice_at": 0,
+        "replication": "",
+    },
 )
 
 _HISTORY_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -460,15 +466,20 @@ class LifecycleDecl:
 
 @dataclass(frozen=True)
 class OriginDecl:
-    """An origin entry. `origin_id` is a value the test writes, as it writes each row's `origin`."""
+    """An origin entry. `origin_id` is a value the test writes, as it writes each
+    row's `origin`. `rate_while` and `scale_by` are written as the entry's
+    `while` and `scale_by` on a rate_per entry (always both; `while` null when
+    rate_while is None) and refused on any other form."""
 
     origin_id: str
-    form: Literal["listed", "generated", "arrives", "made_by"]
+    form: Literal["listed", "generated", "arrives", "made_by", "rate_per"]
     name: str | None = None
     parent: str | None = None
     link: str | None = None
     step: str | None = None
     copies: Mapping[str, str] | None = None
+    rate_while: tuple[str, ...] | None = None
+    scale_by: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -484,7 +495,9 @@ class TypeDecl:
     ] = ()  # prop_column / reference_columns entries
     lifecycles: tuple[str, ...] = ()  # same relative order as write_emit's `lifecycles`
     capacity: Literal["units", "booking"] | None = None
-    queue: Mapping[str, str] | None = None
+    queue: Mapping[str, object] | None = None  # shared_by is a list of property names
+    open_when: Mapping[str, object] | None = None  # {"lifecycle", "states"}; units only
+    on_close: Mapping[str, str] | None = None  # {"in_hand", "waiting"}; with open_when
     presentation_id_type: str | None = None
     # collection name -> element columns; keys equal the derived collections
     element_columns: Mapping[str, tuple[dict[str, object], ...]] = field(
@@ -569,6 +582,9 @@ def _engine_prop(
     return _EngineProp(property, tuple(columns), rule)
 
 
+_LINKED_FORMS = frozenset({"made_by", "rate_per"})
+"""The origin forms whose entry fills a parent link."""
+
 _TRACKED: tuple[bool, TemporalClass] = (True, "tracked")
 _SLICE_ONLY: tuple[bool, TemporalClass] = (False, "slice_only")
 
@@ -593,12 +609,19 @@ def _lifecycle_props(lifecycle: str) -> list[_EngineProp]:
     ]
 
 
-def _units_props() -> list[_EngineProp]:
-    """The unit-capacity block, in contract order."""
+def _units_props(gated: bool) -> list[_EngineProp]:
+    """The unit-capacity block, in contract order; a gated type's carries
+    `capacity__open` after `capacity__retiring`."""
+    gate = (
+        [_engine_prop("capacity__open", "BOOLEAN", "capacity", _TRACKED, "free")]
+        if gated
+        else []
+    )
     return [
         _engine_prop("capacity__units", "BIGINT", "capacity", _TRACKED, "fixed"),
         _engine_prop("capacity__allocated", "BIGINT", "capacity", _TRACKED, "free"),
         _engine_prop("capacity__retiring", "BOOLEAN", "capacity", _SLICE_ONLY, "free"),
+        *gate,
         _engine_prop(
             "capacity__queue",
             "VARCHAR",
@@ -631,10 +654,15 @@ def _booking_props() -> list[_EngineProp]:
 
 
 def _parent_link_props(decl: TypeDecl) -> list[_EngineProp]:
-    """The parent links of a type's `made_by` entries, by position, each once."""
+    """The parent links of a type's `made_by` and `rate_per` entries, by
+    position, each once."""
     props: dict[str, _EngineProp] = {}
     for origin in decl.origins:
-        if origin.form != "made_by" or origin.link is None or origin.link in props:
+        if (
+            origin.form not in _LINKED_FORMS
+            or origin.link is None
+            or origin.link in props
+        ):
             continue
         props[origin.link] = _engine_prop(
             origin.link,
@@ -698,7 +726,7 @@ def _type_records_columns(
         for prop in _lifecycle_props(lifecycle)
     ]
     if decl.capacity == "units":
-        props += _units_props()
+        props += _units_props(gated=decl.open_when is not None)
     elif decl.capacity == "booking":
         props += _booking_props()
     props += _parent_link_props(decl)
@@ -743,6 +771,11 @@ def _origin_entry(origin: OriginDecl, position: int) -> dict[str, object]:
     }
     entry: dict[str, object] = {"form": origin.form, "position": position}
     entry.update({key: value for key, value in optional.items() if value is not None})
+    if origin.form == "rate_per":
+        entry["while"] = (
+            list(origin.rate_while) if origin.rate_while is not None else None
+        )
+        entry["scale_by"] = list(origin.scale_by)
     return entry
 
 
@@ -753,6 +786,10 @@ def _type_entry(decl: TypeDecl, collections: Sequence[str]) -> dict[str, object]
         capacity = {"form": decl.capacity}
         if decl.queue is not None:
             capacity["queue"] = dict(decl.queue)
+        if decl.open_when is not None:
+            capacity["open_when"] = dict(decl.open_when)
+        if decl.on_close is not None:
+            capacity["on_close"] = dict(decl.on_close)
     entry: dict[str, object] = {
         "key": decl.key if decl.key is not None else decl.name,
         "role": decl.role,
@@ -892,12 +929,47 @@ def _lifecycle_subjects(
     return subjects
 
 
+def _check_capacity_gate(decl: TypeDecl) -> None:
+    """Refuse `open_when` without `on_close` or the reverse, or either on a type
+    whose capacity is not "units".
+
+    Raises:
+        ValueError: Naming the type at fault.
+    """
+    if (decl.open_when is None) != (decl.on_close is None):
+        raise ValueError(
+            f"type {decl.name!r}: open_when and on_close are declared together"
+        )
+    if decl.open_when is not None and decl.capacity != "units":
+        raise ValueError(
+            f"type {decl.name!r}: open_when / on_close need capacity 'units', "
+            f"not {decl.capacity!r}"
+        )
+
+
+def _check_origin(type_name: str, origin: OriginDecl, type_names: set[str]) -> None:
+    """Refuse a linked origin whose parent is undeclared, or a rate member
+    (`rate_while`, `scale_by`) on an origin whose form is not rate_per.
+
+    Raises:
+        ValueError: Naming the type and origin at fault.
+    """
+    where = f"type {type_name!r} origin {origin.origin_id!r}"
+    if origin.form in _LINKED_FORMS and origin.parent not in type_names:
+        raise ValueError(f"{where}: parent {origin.parent!r} is not a declared type")
+    if origin.form != "rate_per" and (origin.rate_while is not None or origin.scale_by):
+        raise ValueError(
+            f"{where}: rate_while / scale_by are rate_per members, not {origin.form!r}"
+        )
+
+
 def _check_declarations(
     types: Sequence[TypeDecl],
     lifecycles: Sequence[LifecycleDecl],
     collections: Mapping[str, Sequence[str]],
 ) -> None:
-    """The declaration nets: names, `made_by` parents, `element_columns` keys.
+    """The declaration nets: names, `made_by` / `rate_per` parents and their
+    rate members, the capacity gate, `element_columns` keys.
 
     Raises:
         ValueError: Naming the type, lifecycle or origin at fault.
@@ -907,12 +979,9 @@ def _check_declarations(
         _check_author_name("lifecycle", lifecycle.name)
     for decl in types:
         _check_author_name("type", decl.name)
+        _check_capacity_gate(decl)
         for origin in decl.origins:
-            if origin.form == "made_by" and origin.parent not in type_names:
-                raise ValueError(
-                    f"type {decl.name!r} origin {origin.origin_id!r}: parent "
-                    f"{origin.parent!r} is not a declared type"
-                )
+            _check_origin(decl.name, origin, type_names)
         if set(decl.element_columns) != set(collections[decl.name]):
             raise ValueError(
                 f"type {decl.name!r}: element_columns keys "
@@ -1099,6 +1168,26 @@ def _derive_tables(
     ]
 
 
+def _branch_entry(branch: Mapping[str, object]) -> dict[str, object]:
+    """One `branches[]` entry as written: a root entry (parent None) that
+    omits `forked_at` gets `forked_at: None`, the one value the contract
+    allows it.
+
+    Raises:
+        ValueError: A non-root entry omits forked_at.
+    """
+    entry = dict(branch)
+    if "forked_at" not in entry:
+        if entry.get("parent") is not None:
+            raise ValueError(
+                f"branch {entry.get('fork_path')!r} has parent "
+                f"{entry['parent']!r} but no forked_at; a non-root branch "
+                "must state it"
+            )
+        entry["forked_at"] = None
+    return entry
+
+
 def write_emit(
     dest: Path,
     *,
@@ -1126,9 +1215,12 @@ def write_emit(
         engine_kinds: The engine kinds the emit carries.
         rows: Table name -> rows; each row maps every column of its table to a
             value. "history" carries the history rows. Absent tables are empty.
-        branches: The branches list; defaults to the single trunk entry,
-            `{"fork_path": "trunk", "parent": None, "slice_at": 0,
-            "replication": ""}` (the schema requires `replication`).
+        branches: The branches list; defaults to the single trunk entry
+            `{"fork_path": "trunk", "parent": None, "forked_at": None,
+            "slice_at": 0, "replication": ""}` (the schema requires
+            `replication`). A root entry (parent None) that omits `forked_at`
+            is written with `forked_at: None` (the contract fixes it); a
+            non-root entry must state it.
         extra: Further top-level blocks (runtime, pinned_ids, author
             enum_domains, presentation_keys, scenario prose), verbatim.
         defect: The one named defect of a negative fixture, applied after the
@@ -1139,7 +1231,10 @@ def write_emit(
 
     Raises:
         ValueError: A declaration or row fails a construction net; the message
-            names the type, table, row or column.
+            names the type, table, row or column. A non-root branch omits
+            forked_at; open_when without on_close or the reverse, or either on
+            a type whose capacity is not "units"; rate_while or scale_by on an
+            origin whose form is not rate_per.
         jsonschema.ValidationError: The written sidecar fails the vendored
             schema and the defect did not declare schema_valid=False.
     """
@@ -1179,7 +1274,7 @@ def write_emit(
         ),
         "surface": "published",
         "branches": [
-            dict(branch)
+            _branch_entry(branch)
             for branch in (_DEFAULT_BRANCHES if branches is None else branches)
         ],
         "types": {

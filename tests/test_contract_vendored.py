@@ -22,7 +22,13 @@ _MINIMAL_SIDECAR = {
     "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
     "surface": "published",
     "branches": [
-        {"fork_path": "trunk", "parent": None, "slice_at": 0, "replication": ""}
+        {
+            "fork_path": "trunk",
+            "parent": None,
+            "forked_at": None,
+            "slice_at": 0,
+            "replication": "",
+        }
     ],
     "tables": [
         {

@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -288,8 +289,37 @@ def test_minimal_emit_writes_agreeing_valid_files(tmp_path: Path) -> None:
     assert sidecar["base_format_version"] == SUPPORTED_BASE_FORMAT_VERSION
     assert sidecar["surface"] == "published"
     assert sidecar["branches"] == [
-        {"fork_path": "trunk", "parent": None, "slice_at": 0, "replication": ""}
+        {
+            "fork_path": "trunk",
+            "parent": None,
+            "forked_at": None,
+            "slice_at": 0,
+            "replication": "",
+        }
     ]
+
+
+def test_non_root_branch_without_forked_at_raises(tmp_path: Path) -> None:
+    """A non-root branch that omits forked_at is refused with ValueError
+    naming it: the builder never picks a non-root branch's start."""
+    branch = {
+        "fork_path": "trunk@surge",
+        "parent": "trunk",
+        "slice_at": 1000,
+        "replication": "",
+    }
+    with pytest.raises(ValueError, match="'trunk@surge'.*forked_at"):
+        write_emit(tmp_path, types=(), rows={}, branches=[branch])
+
+
+def test_root_branch_without_forked_at_is_written_null(tmp_path: Path) -> None:
+    """A root branch passed without forked_at is written with forked_at null,
+    the one value the contract allows a root branch."""
+    branch = {"fork_path": "trunk", "parent": None, "slice_at": 7, "replication": ""}
+    write_emit(tmp_path, types=(), rows={}, branches=[branch])
+
+    sidecar = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))
+    assert sidecar["branches"] == [{**branch, "forked_at": None}]
 
 
 def test_format_15_emit_spanning_declarations_writes_agreeing_files(
@@ -475,6 +505,108 @@ def test_booking_capacity_renders_booking_block(tmp_path: Path) -> None:
         ("prop__booking__retiring", "BOOLEAN", False, "slice_only"),
     ]
     assert {c["engine_written"] for c in booking} == {"booking_supply"}
+
+
+_OPEN_WHEN = {"lifecycle": "shift", "states": ["on"]}
+_ON_CLOSE = {"in_hand": "finish", "waiting": "stay"}
+
+
+def test_gated_units_capacity_renders_open_after_retiring(tmp_path: Path) -> None:
+    """A gated unit-capacity type carries `prop__capacity__open` (BOOLEAN,
+    engine_written "capacity", tracked) directly after
+    `prop__capacity__retiring`, and its capacity entry carries `open_when` and
+    `on_close` verbatim; an ungated one carries neither."""
+    sidecar = _write(
+        tmp_path,
+        types=[
+            _units_type("server", open_when=_OPEN_WHEN, on_close=_ON_CLOSE),
+            _units_type("desk"),
+        ],
+        engine_kinds=[_ENGINE_QUEUE],
+    )
+
+    server = _table(sidecar, "records__server")
+    assert _column_names(server)[len(_RECORDS_PREFIX) :] == [
+        "prop__capacity__units",
+        "prop__capacity__allocated",
+        "prop__capacity__retiring",
+        "prop__capacity__open",
+        "prop__capacity__queue",
+        "ref_index__capacity__queue",
+    ]
+    assert _column(server, "prop__capacity__open") == {
+        "name": "prop__capacity__open",
+        "type": "BOOLEAN",
+        "engine_written": "capacity",
+        "history_tracked": True,
+        "temporal_class": "tracked",
+    }
+    assert sidecar["types"]["server"]["capacity"] == {
+        "form": "units",
+        "queue": _QUEUE,
+        "open_when": _OPEN_WHEN,
+        "on_close": _ON_CLOSE,
+    }
+    assert "prop__capacity__open" not in _column_names(_table(sidecar, "records__desk"))
+    assert sidecar["types"]["desk"]["capacity"] == {"form": "units", "queue": _QUEUE}
+
+
+def _rate_per(**fields: Any) -> OriginDecl:
+    """A `rate_per` origin of stream `requests` filling link `shop_ref` from
+    parent `shop`, with the given further fields."""
+    return OriginDecl(
+        "rate_per:requests",
+        "rate_per",
+        name="requests",
+        parent="shop",
+        link="shop_ref",
+        **fields,
+    )
+
+
+@pytest.mark.parametrize(
+    ("origin", "expected_while", "expected_scale_by"),
+    [
+        pytest.param(_rate_per(), None, [], id="defaults"),
+        pytest.param(
+            _rate_per(rate_while=("shift.on",), scale_by=("size", "weight")),
+            ["shift.on"],
+            ["size", "weight"],
+            id="given",
+        ),
+    ],
+)
+def test_rate_per_origin_writes_while_scale_by_and_its_link(
+    tmp_path: Path,
+    origin: OriginDecl,
+    expected_while: list[str] | None,
+    expected_scale_by: list[str],
+) -> None:
+    """A `rate_per` entry always writes `while` (null when not given) and
+    `scale_by`, beside its name, parent and link; its link gets
+    `prop__<link>` + `ref_index__<link>` (engine_written "parent_link")."""
+    sidecar = _write(
+        tmp_path, types=[_dimension("shop"), _dimension("trip", origins=(origin,))]
+    )
+
+    assert sidecar["types"]["trip"]["origins"]["rate_per:requests"] == {
+        "form": "rate_per",
+        "position": 0,
+        "name": "requests",
+        "parent": "shop",
+        "link": "shop_ref",
+        "while": expected_while,
+        "scale_by": expected_scale_by,
+    }
+    trip = _table(sidecar, "records__trip")
+    assert _column_names(trip)[len(_RECORDS_PREFIX) :] == [
+        "prop__shop_ref",
+        "ref_index__shop_ref",
+    ]
+    assert {
+        _column(trip, name)["engine_written"]
+        for name in ("prop__shop_ref", "ref_index__shop_ref")
+    } == {"parent_link"}
 
 
 @pytest.mark.parametrize(
@@ -1248,6 +1380,76 @@ def test_net_made_by_parent_undeclared(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="made_by:ward.add.*'ward'"):
         write_emit(tmp_path, types=[bed], rows={})
+
+
+_MADE_BY_SHOP = OriginDecl(
+    "made_by:shop.open",
+    "made_by",
+    step="life.state.step",
+    parent="shop",
+    link="shop_ref",
+)
+
+
+@pytest.mark.parametrize(
+    ("decl", "match"),
+    [
+        pytest.param(
+            _units_type("server", open_when=_OPEN_WHEN),
+            "'server': open_when and on_close are declared together",
+            id="open_when_without_on_close",
+        ),
+        pytest.param(
+            _units_type("server", on_close=_ON_CLOSE),
+            "'server': open_when and on_close are declared together",
+            id="on_close_without_open_when",
+        ),
+        pytest.param(
+            _dimension(
+                "slot",
+                capacity="booking",
+                open_when=_OPEN_WHEN,
+                on_close=_ON_CLOSE,
+                element_columns=_elements(
+                    "booking__free_list", "booking__supply_modulations"
+                ),
+            ),
+            "'slot': open_when / on_close need capacity 'units', not 'booking'",
+            id="open_when_on_booking",
+        ),
+        pytest.param(
+            _dimension(
+                "order",
+                origins=(dataclasses.replace(_MADE_BY_SHOP, rate_while=("a.b",)),),
+            ),
+            "'made_by:shop.open': rate_while / scale_by are rate_per members, "
+            "not 'made_by'",
+            id="rate_while_on_made_by",
+        ),
+        pytest.param(
+            _dimension(
+                "order",
+                origins=(dataclasses.replace(_MADE_BY_SHOP, scale_by=("size",)),),
+            ),
+            "'made_by:shop.open': rate_while / scale_by are rate_per members, "
+            "not 'made_by'",
+            id="scale_by_on_made_by",
+        ),
+    ],
+)
+def test_net_capacity_gate_and_rate_members(
+    tmp_path: Path, decl: TypeDecl, match: str
+) -> None:
+    """`open_when` and `on_close` come together and only on a unit-capacity
+    type; `rate_while` and `scale_by` only on a `rate_per` origin. Each
+    breach is refused, naming the type or origin."""
+    with pytest.raises(ValueError, match=re.escape(match)):
+        write_emit(
+            tmp_path,
+            types=[_dimension("shop"), decl],
+            engine_kinds=[_ENGINE_QUEUE],
+            rows={},
+        )
 
 
 def test_net_reference_target_undeclared(tmp_path: Path) -> None:

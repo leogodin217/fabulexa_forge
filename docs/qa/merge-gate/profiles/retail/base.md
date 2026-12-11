@@ -4,8 +4,8 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| customer_actions | 122886 | 15 | 122886 |
-| customers | 11400 | 30 | 11400 |
+| customer_actions | 123565 | 15 | 123565 |
+| customers | 11447 | 30 | 11447 |
 | engine__pairing | 0 | 13 | 0 |
 | products | 199 | 17 | 199 |
 | storefront_hosts | 1 | 13 | 1 |

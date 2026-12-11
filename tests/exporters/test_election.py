@@ -84,7 +84,9 @@ def _sidecar(
 ) -> Sidecar:
     raw: dict[str, object] = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 1000}
+        ],
         "tables": tables,
         "types": {},
         "lifecycles": {},

@@ -16,7 +16,9 @@ playback — a repo-local name for the seam's view of it; the input remains the
 emit, and the **truncated tape** (the emit presented as if its slice ended at
 T) is how shaped `state` is realized. The seam is loom's only dependency on
 forge; what loom meets on the current surface is collected in
-[`migrations/loom-base-format-15.md`](../migrations/loom-base-format-15.md).
+[`migrations/loom-base-format-15.md`](../migrations/loom-base-format-15.md), and what
+the move to base format 19 adds beside it in
+[`migrations/loom-base-format-19.md`](../migrations/loom-base-format-19.md).
 
 **Source:** [`playback/`](../../src/fabulexa_forge/playback/),
 [`tests/playback/`](../../tests/playback/). Public API:
@@ -1161,3 +1163,4 @@ any id.
 | [`notices.md`](notices.md) | The mode-neutral notice channel both tiers deliver through; `column-absent-from-corrupted-bundle` and `elected-key-duplicate` |
 | [`corrupters.md`](corrupters.md) | The marked bundle and the `duplicate_rows` copies tier 1 plays with notices and a fixed copy order |
 | [`migrations/loom-base-format-15.md`](../migrations/loom-base-format-15.md) | What loom meets on this surface: changed calls, columns, notices, and the real-scale latency figures |
+| [`migrations/loom-base-format-19.md`](../migrations/loom-base-format-19.md) | What the move to base format 19 adds for loom: the manifest's `emit.forked_at` and the pass-through columns a selection can meet; no call changes |

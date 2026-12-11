@@ -51,7 +51,14 @@ def _entity_sidecar() -> Sidecar:
             "types": {},
             "lifecycles": {},
             "engine_kinds": {},
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
+            "branches": [
+                {
+                    "fork_path": "trunk",
+                    "parent": None,
+                    "forked_at": None,
+                    "slice_at": 1000,
+                }
+            ],
             "tables": [_records_table("entity"), _records_table("widget")],
         }
     )

@@ -16,6 +16,7 @@ import pytest
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.datasets import fetch as fetch_module
 from fabulexa_forge.datasets.fetch import DatasetError, get_dataset
+from fabulexa_forge.datasets.manifest import load_manifest
 from fabulexa_forge.datasets.models import DatasetEntry, DatasetManifest
 
 _PACK_CONTENT = {
@@ -204,6 +205,49 @@ def test_unknown_name_raises_and_never_calls_transport(tmp_path: Path) -> None:
         get_dataset(
             manifest, "missing", tmp_path / "out", False, _unreachable_transport, None
         )
+
+
+def test_unknown_name_on_populated_catalog_names_the_valid_names(
+    tmp_path: Path,
+) -> None:
+    """On a populated catalog the unknown-name message lists every valid name."""
+    manifest = _manifest_with(_make_entry(name="known"), _make_entry(name="other"))
+    with pytest.raises(DatasetError) as excinfo:
+        get_dataset(
+            manifest, "missing", tmp_path / "out", False, _unreachable_transport, None
+        )
+    assert str(excinfo.value) == "unknown dataset 'missing'; valid names: known, other"
+
+
+def test_get_on_shipped_empty_catalog_names_its_empty_reason(tmp_path: Path) -> None:
+    """`get_dataset("nhs", ...)` on the shipped (empty) catalog raises a
+    DatasetError whose message carries the manifest's declared empty_reason."""
+    manifest = load_manifest()
+    assert manifest.empty_reason is not None
+    with pytest.raises(DatasetError) as excinfo:
+        get_dataset(
+            manifest, "nhs", tmp_path / "nhs", False, _unreachable_transport, None
+        )
+    assert str(excinfo.value) == (
+        f"unknown dataset 'nhs': no datasets are published; {manifest.empty_reason}"
+    )
+
+
+def test_get_on_empty_catalog_leaves_target_path_untouched(tmp_path: Path) -> None:
+    """An empty catalog refuses before the target path is checked or prepared:
+    an absent target stays absent and an occupied one keeps its contents."""
+    manifest = DatasetManifest.model_validate(
+        {"datasets": [], "empty_reason": "no pack is published yet"}
+    )
+    absent = tmp_path / "absent"
+    occupied = tmp_path / "occupied"
+    occupied.mkdir()
+    (occupied / "keep.txt").write_bytes(b"keep")
+    for target, force in ((absent, False), (occupied, True)):
+        with pytest.raises(DatasetError, match="no pack is published yet"):
+            get_dataset(manifest, "nhs", target, force, _unreachable_transport, None)
+    assert not absent.exists()
+    assert _tree_snapshot(occupied) == {"keep.txt": b"keep"}
 
 
 def test_occupied_nonempty_directory_without_force_refuses(

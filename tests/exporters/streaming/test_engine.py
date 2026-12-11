@@ -133,10 +133,17 @@ def _build_single_kind_emit(
 ) -> Path:
     """Build a minimal emit with one kind and optional multi-branch support."""
     branches: list[dict[str, object]] = [
-        {"fork_path": "trunk", "parent": None, "slice_at": 9999}
+        {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 9999}
     ]
     if n_branches != 1:
-        branches.append({"fork_path": "trunk@alt", "parent": "trunk", "slice_at": 100})
+        branches.append(
+            {
+                "fork_path": "trunk@alt",
+                "parent": "trunk",
+                "forked_at": 0,
+                "slice_at": 100,
+            }
+        )
     return write_positional_emit(
         tmp_path,
         records={kind: (record_cols or _RECORD_COLS, record_rows)},

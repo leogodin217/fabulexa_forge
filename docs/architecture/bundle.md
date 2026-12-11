@@ -435,6 +435,13 @@ form (`"trunk@A"`). Consequences:
   `branches[].fork_path`. A branch's `parent` field may name a fork path not
   present in the emit (a descendant branch selected at export names an absent
   parent); C8 constrains `fork_path` values only, not `parent` values.
+- **What forge reads of the branch entry.** `fork_path`, `parent`, `forked_at`,
+  `slice_at` and `replication`. `forked_at` is the instant the branch starts at —
+  the `sim_time` it forked from its parent — `null` exactly on a root branch and
+  never later than `slice_at` (C8 holds both). Before it the branch's rows are its
+  parent's. Forge carries it into every export's identity (the manifest's `emit`
+  block and the README) and cuts nothing at it: no export, window or playback ask
+  starts at a branch's start.
 - **Paired comparison needs a future contract.** Branch-aware export — joining two
   branches on `(kind, record_id)` under identity preservation — is parked: a
   sanitised emit carries one branch, so a multi-branch view is out of reach until
@@ -485,6 +492,29 @@ inferred). This costs less than it appears to: a minted `prop__email` and an
 authored `prop__income` are both simply columns, usable when useful, and the
 export decision that actually matters — what to *call* them in the output — is the
 author's either way.
+
+### Columns that pass through by the sidecar
+
+Several engine-written surfaces reach every mode, playback and `corrupt` with no
+code that names them: each is an ordinary column the sidecar describes, read by its
+declared type and `temporal_class`.
+
+- **`rate_per` origins.** A `rate_per` row was made by its parent's own arrival
+  chain. Its `origin` is `rate_per:<stream key>`, its `origin_number` restarts per
+  parent (the row's number among that parent's arrivals), and it fills a parent
+  link column (`prop__<link>` + `ref_index__<link>`, `engine_written: parent_link`)
+  exactly as a `made_by` row does. The origin key is `(origin, origin_number)` plus
+  the link value; C19 holds it, and `init` proposes the link as a foreign key.
+- **`prop__capacity__open`.** On a gated unit-capacity type (its capacity declares
+  `open_when`), a tracked BOOLEAN, never NULL and `false` at creation: whether the
+  row is taking work now. It versions like any tracked column.
+- **`elem__acquired_delay`.** The last element column of an `engine__queue`'s
+  `waiters` membership table: the delay a queued seize drew when it joined (BIGINT,
+  nanoseconds; 0 when the seize declares none). It reaches source, streaming and
+  playback output beside the other element columns; base mode emits no membership
+  tables.
+- **Several `shared__` columns.** A shared queue declares `shared_by` as a list, so
+  an `engine__queue` row carries one `prop__shared__<p>` per listed property.
 
 ---
 

@@ -9,12 +9,13 @@
 #   nhs.patient         the patient register's state changes (busiest strip)
 #   nhs.appointment     appointments booked and resolved
 #   nhs.consultant      consultant allocation (active_cases)
+#   nhs.ward            the bed board (occupied_beds)
 #   nhs.clinical_event  the clinical event log
 #
 # The joins name TOPICS, not kinds. Each is a fact->dimension edge the payload
 # carries: an appointment's and a clinical event's patient_id is the patient's
-# id, the key of nhs.patient. nhs.consultant names no patient (its holders are a
-# collection, not a field), so it joins nothing. Lag or mute nhs.patient and
+# id, the key of nhs.patient. nhs.consultant and nhs.ward name no patient
+# (their holders are a collection, not a field), so they join nothing. Lag or mute nhs.patient and
 # both joins' null rate climbs: the enriched appointment and event feeds stall
 # on the one slow dimension strip.
 

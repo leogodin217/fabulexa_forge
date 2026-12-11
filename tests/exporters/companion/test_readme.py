@@ -9,6 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from _support.branches import SURGE_BRANCH
 
 from exporters.companion._fixtures import (
     ACTOR_TABLE_DESCRIPTION,
@@ -123,10 +124,11 @@ def _render(
     overlay: ReadmeOverlay | None,
     anchor: EffectiveAnchor | None,
     row_count: int | None = 1,
+    branches: list[dict[str, object]] | None = None,
 ) -> str:
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
-    write_minimal_emit(emit_dir)
+    write_minimal_emit(emit_dir, branches=branches)
     with open_emit(emit_dir) as emit:
         return render_readme(
             mode="base",
@@ -170,6 +172,32 @@ def test_ordering_contract_full_sequence(tmp_path: Path) -> None:
         < anchor_index
         < identity_index
     )
+
+
+@pytest.mark.parametrize(
+    ("branches", "branch_lines"),
+    [
+        (
+            None,
+            "- fork_path: trunk\n- forked_at: none (root branch)\n- slice_at: 0\n",
+        ),
+        (
+            [SURGE_BRANCH],
+            "- fork_path: trunk@surge\n- forked_at: 500\n- slice_at: 1000\n",
+        ),
+    ],
+    ids=["trunk", "non_root"],
+)
+def test_emit_identity_renders_forked_at_after_fork_path(
+    tmp_path: Path, branches: list[dict[str, object]] | None, branch_lines: str
+) -> None:
+    """The emit-identity section renders the branch's start between fork_path
+    and slice_at: `none (root branch)` on trunk, the integer on a non-root
+    branch."""
+    text = _render(tmp_path, overlay=None, anchor=None, branches=branches)
+
+    identity = text[text.index("## Emit Identity") :]
+    assert branch_lines in identity
 
 
 def test_table_with_overlay_note_renders_it(tmp_path: Path) -> None:
@@ -538,7 +566,9 @@ def test_fixed_table_other_than_history_answers_no_structural_family() -> None:
     sidecar = Sidecar.from_raw(
         {
             "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
+            "branches": [
+                {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 0}
+            ],
             "tables": [
                 {
                     "name": "history",

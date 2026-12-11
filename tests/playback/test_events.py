@@ -787,7 +787,12 @@ class TestBounds:
         base_json = emit_dir / "base.json"
         raw = json.loads(base_json.read_text(encoding="utf-8"))
         raw["branches"].append(
-            {"fork_path": "trunk@alt", "parent": "trunk", "slice_at": 100}
+            {
+                "fork_path": "trunk@alt",
+                "parent": "trunk",
+                "forked_at": 0,
+                "slice_at": 100,
+            }
         )
         base_json.write_text(json.dumps(raw), encoding="utf-8")
 

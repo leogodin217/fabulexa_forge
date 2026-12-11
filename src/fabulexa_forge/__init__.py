@@ -8,6 +8,7 @@ vendored contract — the base-layer contract is the only coupling. See CLAUDE.m
 
 __version__ = "0.0.1"
 
-# The format version this package's vendored contract covers. The reader refuses any
-# base.json whose base_format_version is not this value (no auto-upgrade).
-SUPPORTED_BASE_FORMAT_VERSION = 15
+SUPPORTED_BASE_FORMAT_VERSION = 19
+"""The one base_format_version this package interprets: the vendored
+contract's (contract/base-format.schema.json pins it as `const`). The reader
+refuses any other (no auto-upgrade)."""

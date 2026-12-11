@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 _TRUNK_BRANCH: dict[str, object] = {
     "fork_path": "trunk",
     "parent": None,
+    "forked_at": None,
     "slice_at": 0,
 }
 
@@ -64,8 +65,13 @@ def _full_raw() -> dict[str, object]:
     return {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
         "branches": [
-            {"fork_path": "trunk", "parent": None, "slice_at": 0},
-            {"fork_path": "trunk@branch_a", "parent": "trunk", "slice_at": 100},
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 0},
+            {
+                "fork_path": "trunk@branch_a",
+                "parent": "trunk",
+                "forked_at": 40,
+                "slice_at": 100,
+            },
         ],
         "tables": [
             {
@@ -128,9 +134,11 @@ def test_from_raw_fully_populated_branches() -> None:
     sidecar = Sidecar.from_raw(_full_raw())
     branches = sidecar.branches()
     assert len(branches) == 2
-    assert branches[0] == BranchEntry(fork_path="trunk", parent=None, slice_at=0)
+    assert branches[0] == BranchEntry(
+        fork_path="trunk", parent=None, forked_at=None, slice_at=0
+    )
     assert branches[1] == BranchEntry(
-        fork_path="trunk@branch_a", parent="trunk", slice_at=100
+        fork_path="trunk@branch_a", parent="trunk", forked_at=40, slice_at=100
     )
 
 
@@ -385,6 +393,52 @@ def test_child_branch_parent_is_string() -> None:
     sidecar = Sidecar.from_raw(_full_raw())
     child = sidecar.branches()[1]
     assert child.parent == "trunk"
+
+
+def test_root_branch_forked_at_is_none() -> None:
+    """A root branch carries forked_at: null -> BranchEntry.forked_at is None."""
+    sidecar = Sidecar.from_raw(_minimal_raw())
+    assert sidecar.branches()[0].forked_at is None
+
+
+def test_non_root_branch_forked_at_parses_integer() -> None:
+    """A non-root branch's integer forked_at parses verbatim."""
+    raw = _minimal_raw(
+        branches=[
+            {
+                "fork_path": "trunk@surge",
+                "parent": "trunk",
+                "forked_at": 500,
+                "slice_at": 1000,
+            }
+        ]
+    )
+    assert Sidecar.from_raw(raw).branches()[0].forked_at == 500
+
+
+def test_branch_absent_forked_at_key_raises_naming_it() -> None:
+    """forked_at is a floor field: an absent key (not null) raises
+    SidecarStructureError naming forked_at."""
+    raw = _minimal_raw(branches=[{"fork_path": "trunk", "parent": None, "slice_at": 0}])
+    with pytest.raises(SidecarStructureError, match="forked_at"):
+        Sidecar.from_raw(raw)
+
+
+@pytest.mark.parametrize("forked_at", [True, "500"])
+def test_branch_mistyped_forked_at_raises(forked_at: object) -> None:
+    """A boolean or string forked_at raises SidecarStructureError naming it."""
+    raw = _minimal_raw(
+        branches=[
+            {
+                "fork_path": "trunk@surge",
+                "parent": "trunk",
+                "forked_at": forked_at,
+                "slice_at": 1000,
+            }
+        ]
+    )
+    with pytest.raises(SidecarStructureError, match="forked_at"):
+        Sidecar.from_raw(raw)
 
 
 # ---------------------------------------------------------------------------
@@ -655,7 +709,7 @@ def test_structure_error_column_missing_type() -> None:
 def test_structure_error_branch_missing_fork_path() -> None:
     """from_raw raises SidecarStructureError when a branch is missing fork_path."""
     raw = _minimal_raw()
-    raw["branches"] = [{"parent": None, "slice_at": 0}]
+    raw["branches"] = [{"parent": None, "forked_at": None, "slice_at": 0}]
     with pytest.raises(SidecarStructureError):
         Sidecar.from_raw(raw)
 
@@ -663,7 +717,7 @@ def test_structure_error_branch_missing_fork_path() -> None:
 def test_structure_error_branch_missing_slice_at() -> None:
     """from_raw raises SidecarStructureError when a branch is missing slice_at."""
     raw = _minimal_raw()
-    raw["branches"] = [{"fork_path": "trunk", "parent": None}]
+    raw["branches"] = [{"fork_path": "trunk", "parent": None, "forked_at": None}]
     with pytest.raises(SidecarStructureError):
         Sidecar.from_raw(raw)
 
@@ -671,7 +725,7 @@ def test_structure_error_branch_missing_slice_at() -> None:
 def test_structure_error_branch_absent_parent_key() -> None:
     """from_raw raises SidecarStructureError when a branch has no parent key (absent, not null)."""
     raw = _minimal_raw()
-    raw["branches"] = [{"fork_path": "trunk", "slice_at": 0}]
+    raw["branches"] = [{"fork_path": "trunk", "forked_at": None, "slice_at": 0}]
     with pytest.raises(SidecarStructureError):
         Sidecar.from_raw(raw)
 

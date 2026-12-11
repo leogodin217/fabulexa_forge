@@ -1,138 +1,160 @@
-# ExportConfig — saas-billing bundle, dimensional mode (billing-input warehouse)
-# ============================================================
-# `uv run fabulexa-forge export <emit_dir> docs/examples/saas-billing/dimensional.yaml <out>.duckdb --fmt duckdb`
+# ExportConfig: saas-billing, dimensional mode (the billing-input warehouse)
+# =============================================================================
+# uv run fabulexa-forge export <emit_dir> docs/examples/saas-billing/dimensional.yaml <out>.duckdb --fmt duckdb
 #
-# Base format 15. Every count below was queried on the published emit of
-# composite 5f64ab82 (world saas-billing): the sidecar's row_census, or a
-# SELECT on run.duckdb where the census has no line for it.
+# What it teaches: billing from inputs. Five years of a B2B SaaS vendor's
+# companies, their negotiated terms, seats, usage sessions, credits, rate
+# card and promotions, and none of the outcomes: no invoice, commit balance
+# or applied credit is stored, so computing them is the exercise
+# (README-overlay.md carries the billing spec and its traps). It also shows
+# one record read three ways (the company as a commercial entity, as status
+# versions and as term versions), a per-parent arrival counter
+# (dim_user.seat_number) and an author-supplied side table that nothing
+# checks (custom_tier).
 #
-# WHAT IT IS FOR. The warehouse behind the inherited-complex-query track
-# (fabulexa_complex_queries): five years of a B2B SaaS vendor's billing
-# INPUTS — accounts, their negotiated terms, seats, usage sessions, credits,
-# the rate card and the promotions — and none of the outcomes. No invoice,
-# commit balance or applied credit is stored; computing them is the
-# exercise (README-overlay.md carries the billing spec and the traps).
+# Written for base format 19 from `fabulexa-forge init --mode dimensional` on
+# the saas-billing emit built at composite 4a284c048, its ATLAS.md and the
+# export-config skill. Every count below was queried on that emit (row_census,
+# or run.duckdb opened read-only).
 #
-# NAME MAPPING. complex_queries' exercises query twelve warehouse names plus
-# the custom_tier supplement. A name is kept when its table's grain and
-# meaning hold on this emit; when one old table became two, the known name
-# keeps the old meaning and the other half gets a new domain name.
+# The world (ATLAS.md): companies arrive in one stream (533; 83 enterprise,
+# 189 professional, 261 starter) and run the account lifecycle: onboarding,
+# active, a repeating renewal review (reviewed, sometimes credit_issued) and,
+# for 284 of them, cancelled. Each company draws its own stream of users
+# (10,132 seats over 473 companies) while its subscription runs; a seat cycles
+# between active and using, and when its company is cancelled it goes through
+# offboarding to offboarded.
 #
-#   name                      verdict  rows   source on 5f64ab82
-#   dim_company               kept     1,360  company.status history (533 companies)
-#   dim_account               kept       533  records__company_hub
-#   dim_account_terms         kept     3,101  company_hub's four commercial terms
-#   dim_plan_terms            kept         3  records__plan_terms
-#   dim_sku                   kept         7  records__sku
-#   dim_rate_tier             kept        10  records__rate_tier
-#   dim_promotion             kept         5  records__promotion
-#   dim_user                  kept     9,749  records__user
-#   dim_user_status           kept    25,567  user.status history
-#   fact_credit               kept       406  records__credit
-#   fact_usage_event          kept   474,354  engine__decision (usage_event)
-#   fact_lifecycle_interval   kept     7,119  company.state__company_lifecycle
-#   custom_tier               kept        28  custom_tier.csv (author-supplied)
-#   fact_seat_lifecycle_interval  new  974,260  user.state__user_lifecycle
-#   fact_account_engagement   new     10,929  company_hub.engagement_score
-#   dim_date                  generated 2,222  date_dimension 2025-12-01..2031-12-31
+# NAME MAPPING. The inherited-complex-query track (fabulexa_complex_queries)
+# queries twelve warehouse names plus the custom_tier supplement. Every name
+# is kept; the company is the one commercial record, so the account tables
+# read it too.
 #
-#   Renamed: none. Dropped: none.
-#   Split: the format-12 fact_lifecycle_interval held both lifecycles in one
-#   table (a lifecycle_type column told them apart). Format 15 has one history
-#   series per lifecycle, so it is two tables: fact_lifecycle_interval keeps
-#   the account lifecycle (the reviews, credits and churn every exercise
-#   reads it for) and the seat lifecycle is fact_seat_lifecycle_interval.
-#   Its lifecycle_id, lifecycle_type and user_id columns are gone; both
-#   halves' last interval starts in December 2030, so "the extract's last
-#   month" (max(started_at)) reads the same month either way.
-#   New: fact_account_engagement (below, TIMELINES).
+#   name                      verdict    rows     source
+#   dim_company               kept         1,350  company.status history (533 companies)
+#   dim_account               re-sourced     533  records__company
+#   dim_account_terms         re-sourced   3,089  company's four tracked commercial terms
+#   dim_plan_terms            kept             3  records__plan_terms
+#   dim_sku                   kept             7  records__sku
+#   dim_rate_tier             kept            10  records__rate_tier
+#   dim_promotion             kept             5  records__promotion
+#   dim_user                  kept        10,132  records__user (gains seat_number)
+#   dim_user_status           kept        24,043  user.status history
+#   fact_credit               kept           370  records__credit
+#   fact_usage_event          kept       425,794  engine__decision (usage_event)
+#   fact_lifecycle_interval   kept         7,085  company.state__company_lifecycle
+#   custom_tier               re-derived      28  custom_tier.csv (author-supplied)
+#   fact_seat_lifecycle_interval  kept   879,411  user.state__user_lifecycle
+#   fact_account_engagement   re-sourced  10,245  company.engagement_score
+#   dim_date                  generated    2,222  date_dimension 2025-12-01..2031-12-31
+#
+#   Renamed: none. Dropped: none. The emit has no separate account record:
+#   the plan, add-ons, address, commercial terms and engagement score are
+#   the company's own columns. dim_account, dim_account_terms and
+#   fact_account_engagement therefore read `company`, and account_id is the
+#   company's CMP- id, the same value as company_id.
 #
 # CURATION DECISIONS
 #
-#   TWO "COMPANIES"  company (533, CMP-#####) is the subscribing organisation
-#            and runs the account lifecycle; company_hub (533, ACC-#####,
-#            one per company, made by its onboarding) is the commercial
-#            account: plan, add-ons, address, pricing. They ship as
-#            dim_company and dim_account. The user's source column is named
-#            `company` but references company_hub, so dim_user.account_id
-#            is an ACC- key; dim_account.company_id and fact_credit.company_id
-#            are CMP- keys.
-#   SCD-2    dim_company: company.status (1,360 rows / 533 = 2.6x;
-#            onboarding 533, active 533, churned 294) — renewal reviews never
-#            touch it. dim_user_status: user.status (25,567 / 9,749 = 2.6x;
-#            provisioned 9,749, active 9,747, offboarded 6,071) — it never
-#            records `using`, so an active window spans the seat's sessions.
-#            Both windows are elected `as: date` (coarse milestones); same-day
-#            changes collapse to valid_from = valid_to, so (id, valid_from) is
-#            not unique on either: 218 company days (219 zero-length versions;
-#            CMP-00022 onboards, activates and churns on 2026-04-13) and 3,599
-#            user days repeat. The key stays [id, valid_from] because the
-#            SCD-2 gate reads the key less valid_from as the entity a history
-#            is partitioned by; adding status would partition by (id, status).
-#            A windowed (incremental) render of these two tables refuses the
-#            duplicate keys (WindowKeyDuplicate): this config is for full
-#            exports.
+#   ONE COMPANY, THREE TABLES  dim_account (533 rows, one per company: plan,
+#            add-ons, profile, address), dim_company (1,350 status versions)
+#            and dim_account_terms (3,089 term versions) all name the
+#            company; account_id and company_id carry the same CMP-#####
+#            id. They are not copies: one row per entity against two
+#            different version series, with disjoint attribute columns
+#            (442 of the 533 companies carry more than one term version).
+#            dim_account.company_id is the same id, written as a reference to
+#            the row's own record (an fk with no path) so the account joins
+#            dim_company and fact_credit the way the exercises read it. A
+#            second `from: presentation_id` would carry the same value but
+#            leave the reference gate unable to tell which column is
+#            dim_account's key, and every fk into it would go unchecked.
+#   SCD-2    dim_company: company.status (1,350 rows / 533 = 2.5x;
+#            onboarding 533, active 533, cancelled 284); renewal reviews
+#            never touch it. dim_user_status: user.status (24,043 / 10,132 =
+#            2.4x; provisioned 10,132, active 10,123, offboarded 3,788); it
+#            records neither `using` nor `offboarding`, so an active window
+#            spans the seat's sessions and its wind-down. Both windows are
+#            elected `as: date` (coarse milestones); same-day changes
+#            collapse to valid_from = valid_to, so (id, valid_from) is not
+#            unique on either: 218 company days (219 zero-length versions;
+#            CMP-00287 onboards, activates and is cancelled on 2028-10-31)
+#            and 3,699 user days repeat. The key stays [id, valid_from]
+#            because the SCD-2 gate reads the key less valid_from as the
+#            entity a history is partitioned by; adding status would
+#            partition by (id, status). A windowed (incremental) render of
+#            these two tables refuses the duplicate keys
+#            (WindowKeyDuplicate): this config is for full exports.
 #            dim_account_terms: the four tracked commercial terms
-#            (seat_price 3,095 rows / 533 = 5.8x, term_commit 995,
-#            allowance_override 990, pct_of_list_rate 983); a version starts
-#            only where one of them changes: 3,101 versions, TIMESTAMP windows
-#            (unique per account). term_commit, allowance_override and a
-#            pct_of_list_rate below 100 occur only on the 83 enterprise
-#            accounts.
-#   TIMELINES the hub's engagement_score (10,929 rows / 533 = 20.5x; 2 to 85
-#            per account) is the daily health roll-up, a timeline, not a
-#            term: on dim_account_terms it would start ~20 versions per
-#            account that change no price. It ships as the interval fact
+#            (seat_price 3,087 rows / 533 = 5.8x, term_commit 929,
+#            allowance_override 927, pct_of_list_rate 921); a version starts
+#            only where one of them changes: 3,089 versions, TIMESTAMP
+#            windows (unique per company). term_commit, allowance_override
+#            and pct_of_list_rate change only on the 83 enterprise companies
+#            (69 of them reach a pct_of_list_rate below 100).
+#   TIMELINES the company's engagement_score (10,245 rows / 533 = 19.2x; 2 to
+#            76 per company) is the daily health roll-up, a timeline, not a
+#            term: on dim_account_terms it would start ~19 versions per
+#            company that change no price. It ships as the interval fact
 #            fact_account_engagement; its score is the history value as text
-#            (cast it to DOUBLE), NULL on each account's first interval, from
-#            provisioning to the first roll-up (533 rows). Lifecycles are
-#            facts too: the account lifecycle (7,119 intervals: onboarding
-#            533, active 3,206, reviewed 2,680, credit_issued 406, churned
-#            294) and the seat
-#            lifecycle (974,260: provisioned 9,749, active 484,086, using
-#            474,354, offboarded 6,071; 99.9x per user).
-#   USAGE    engine__decision: 474,354 rows, every one a user_lifecycle
+#            (cast it to DOUBLE), NULL on each company's first interval, from
+#            sign-up to the first roll-up (533 rows). Lifecycles are facts
+#            too: the account lifecycle (7,085 intervals: onboarding 533,
+#            active 3,212, reviewed 2,686, credit_issued 370, cancelled 284)
+#            and the seat lifecycle (879,411: provisioned 10,132, active
+#            435,867, using 425,794, offboarding 3,830, offboarded 3,788;
+#            86.8x per user; 42 seats are still offboarding at the end).
+#   SEATS    users arrive per company (origin rate_per:user_arrivals), so
+#            each carries its company's arrival counter: dim_user.seat_number
+#            is origin_number, 0 for a company's first seat and restarting
+#            at 0 in every company (CMP-00311's last is 820). It orders seats
+#            within a company; it is not unique across them.
+#   USAGE    engine__decision: 425,794 rows, every one a user_lifecycle
 #            usage_event (its declared domain has one value), each with
-#            exactly one `sku` binding (474,354 bindings). One row per usage
+#            exactly one `sku` binding (425,794 bindings). One row per usage
 #            session; the metered volume is the `volume` key of its JSON
 #            context, kept whole (no surface drops or extracts a JSON key).
 #            The user is the any-kind `subject` (every one names a user); the
-#            SKU is the binding. 80 of 9,749 users never open a session.
-#   NOT SHIPPED  company_hub.attach_weight and churn_flag (827 rows each:
-#            533 openings + 294 churns) — the arrival pull and the
-#            offboarding cascade signal, simulation mechanics; churn is read
-#            from dim_company. user.company_name / company_domain /
-#            email_convention (copies of the account's attributes; all 9,749
-#            company_name values equal the hub's name). sku.popularity (the
-#            generator's session weight) and promotion.campaign (the
-#            name in other capitals). membership__company__roles__bound (939:
-#            533 hub + 406 credit bindings, the same edges as the
-#            prop__company references) and membership__user__roles__bound
-#            (318,037 sku picks; the decision's binding is the session's
-#            SKU, one per session). engine__pairing and both roles__output
-#            collections are empty (0 rows each) and the model needs none of
-#            them.
-#   SUPPLEMENT custom_tier (28 rows, custom_tier.csv): negotiated per-account
-#            ladders for the four largest enterprise accounts by total usage
-#            volume on this emit — sum of the usage decisions' context
-#            `volume` per account (user -> company_hub), plan enterprise:
-#            ACC-00045 3,669,291, ACC-00036 3,083,093, ACC-00088 2,486,501,
-#            ACC-00006 1,736,767. Keyed as dim_account keys accounts
-#            (ACC-#####) and dim_sku keys SKUs. Every effective_from is one of
-#            that account's renewal-review dates; a churned account's ladder
-#            ends on its churn date (ACC-00045 2030-10-15, ACC-00006
-#            2028-05-19). The bands and rates are the author's data, not the
-#            emit's: forge casts them to the declared types and claims no
-#            reference for them.
+#            SKU is the binding. 206 of 10,132 users never open a session.
+#   NOT SHIPPED  company.attach_weight (the arrival pull on new seats,
+#            simulation mechanics). user.company_name / company_domain /
+#            email_convention (copies of the company's attributes; all
+#            10,132 company_name values equal the company's name).
+#            sku.popularity (the generator's session weight) and
+#            promotion.campaign (the shipped name in other capitals).
+#            membership__company__roles__bound (370: the credit bindings,
+#            the same edges as credit.prop__company) and
+#            membership__user__roles__bound (288,885 sku picks; the
+#            decision's binding is the session's SKU, one per session).
+#            engine__pairing and both roles__output collections are empty
+#            (0 rows each) and the model needs none of them.
+#   SUPPLEMENT custom_tier (28 rows, custom_tier.csv): negotiated
+#            per-company ladders, derived on this emit by one rule. The
+#            companies are the four enterprise companies with the largest
+#            summed usage volume (the usage decisions' context `volume`,
+#            user -> company): CMP-00311 4,542,854, CMP-00079 3,056,206,
+#            CMP-00016 2,403,557, CMP-00077 1,964,377 (units, rounded). Each
+#            ladder opens on one of its company's renewal-review dates (the
+#            day it entered `reviewed`): on the first review (CMP-00311
+#            2029-03-05, CMP-00079 2027-06-03, CMP-00077 2026-10-31),
+#            except that a repriced ladder and a ladder that starts mid-life
+#            open on the company's fifth review (CMP-00079's second Core
+#            ladder 2028-06-18, its first closing the day before; CMP-00016
+#            2029-01-10). A cancelled company's ladder ends on its
+#            cancellation date (CMP-00077 2030-04-05); the other three are
+#            open. Keyed as dim_account keys companies (CMP-#####) and
+#            dim_sku keys SKUs. The bands and rates are the author's data,
+#            not the emit's: forge casts them to the declared types and
+#            claims no reference for them.
 #
-# KEYS. Every type with a table elects presentation_id (CMP-, ACC-, USR-,
-# SKU-, PLN-, RT-, PRM-): the readable ids the exercises and custom_tier use.
+# KEYS. Every type with a table elects presentation_id (CMP-, USR-, SKU-,
+# PLN-, RT-, PRM-): the readable ids the exercises and custom_tier use.
 # fact_credit.credit_id is the credit's CRD- id; usage_event_id is the
 # decision's record_index (dense BIGINT, creation order).
 #
 # TIMESTAMPS. No `rebase:` block: the anchor is the sidecar runtime
 # (2026-01-01T00:00:00 UTC); the tape runs to 2030-12-31. dim_date spans
-# 2025-12-01..2031-12-31: the month before the first account (2026-01-04),
+# 2025-12-01..2031-12-31: the month before the first company (2026-01-04),
 # so a month-recursive credit ledger has an anchor month, and the year after
 # the run, so the latest credit's expiry (issued 2030-12-25, valid 365 days)
 # and a term end a year out still key into the calendar.
@@ -147,7 +169,6 @@ date_dimension:
 
 keys:
   company: presentation_id
-  company_hub: presentation_id
   user: presentation_id
   sku: presentation_id
   plan_terms: presentation_id
@@ -156,13 +177,13 @@ keys:
 
 dimensional:
   tables:
-    # --- dim: the subscribing organisation, versioned by its status ---
+    # --- dim: the subscribing company, versioned by its status ---
     - name: dim_company
       role: dim
       scd: type2
       description: >-
         One version of one subscribing company's subscription status
-        (onboarding, active, churned). Renewal reviews never change it.
+        (onboarding, active, cancelled). Renewal reviews never change it.
       source:
         grain: records
         kind: company
@@ -197,26 +218,29 @@ dimensional:
           date_ref: {scd_window: valid_to}
           description: dim_date.date_key of valid_to; NULL on the current version.
 
-    # --- dim: the commercial account (company_hub), constant attributes ---
+    # --- dim: the company as a commercial account, constant attributes ---
     - name: dim_account
       role: dim
       scd: type1
       description: >-
-        One commercial account: the plan tier, add-on subscriptions and
-        customer profile a company's onboarding provisioned.
+        One subscribing company as a commercial account: the plan tier,
+        add-on subscriptions and customer profile picked at sign-up.
       source:
         grain: records
-        kind: company_hub
+        kind: company
       key: [account_id]
       columns:
         - name: account_id
           from: presentation_id
           description: >-
-            The account's id (ACC-#####); join target of dim_user.account_id,
-            dim_account_terms.account_id and custom_tier.account_id.
+            The company's id (CMP-#####) as the account key; join target of
+            dim_user.account_id, dim_account_terms.account_id,
+            fact_account_engagement.account_id and custom_tier.account_id.
         - name: company_id
-          fk: {to: dim_company, via: reference, path: [prop__company]}
-          description: The company that owns this account; join to dim_company.company_id.
+          fk: {to: dim_company, via: reference}
+          description: >-
+            The company itself: the same CMP-##### id as account_id; join
+            to dim_company.company_id and fact_credit.company_id.
         - {name: name, from: prop__name}
         - {name: domain, from: prop__domain}
         - {name: industry, from: prop__industry}
@@ -236,32 +260,32 @@ dimensional:
         - {name: addon_support, from: prop__addon_support}
         - name: created_at
           derived: {timestamp: {source: created_sim_time}}
-          description: Time the account was provisioned (the start of its free trial).
+          description: Time the company signed up (the start of its free trial).
         - name: created_date_key
           date_ref: {source: created_sim_time}
-          description: dim_date.date_key of the provisioning day.
+          description: dim_date.date_key of the sign-up day.
 
-    # --- dim: the account's negotiated commercial terms, versioned ---
+    # --- dim: the company's negotiated commercial terms, versioned ---
     - name: dim_account_terms
       role: dim
       scd: type2
       description: >-
-        One version of one account's negotiated terms: seat price, usage
+        One version of one company's negotiated terms: seat price, usage
         discount, committed spend and allowance. A version starts where any
         of the four changes.
       source:
         grain: records
-        kind: company_hub
+        kind: company
       key: [account_id, valid_from]
       columns:
         - name: account_id
           from: presentation_id
-          description: The account's id (ACC-#####); join to dim_account.account_id.
+          description: The company's id (CMP-#####); join to dim_account.account_id.
         - {name: seat_price, from: prop__seat_price}
         - name: pct_of_list_rate
           from: prop__pct_of_list_rate
           description: >-
-            Percent of the list rate this account pays for usage; 100 until an
+            Percent of the list rate this company pays for usage; 100 until an
             enterprise renewal negotiates a discount.
         - name: term_commit
           from: prop__term_commit
@@ -417,8 +441,7 @@ dimensional:
           fk: {to: dim_company, via: reference, path: [prop__company]}
           description: >-
             The company whose review issued the credit (CMP-#####); join to
-            dim_company.company_id, and to the account through
-            dim_account.company_id.
+            dim_company.company_id or dim_account.company_id.
         - {name: amount, from: prop__amount}
         - {name: reason, from: prop__reason}
         - name: issued_at
@@ -433,7 +456,7 @@ dimensional:
       role: dim
       scd: type1
       description: >-
-        One seat holder working inside a subscribing company's account.
+        One seat holder working inside a subscribing company.
       source:
         grain: records
         kind: user
@@ -447,8 +470,14 @@ dimensional:
         - name: account_id
           fk: {to: dim_account, via: reference, path: [prop__company]}
           description: >-
-            The account (ACC-#####) this seat belongs to; join to
+            The company (CMP-#####) this seat belongs to; join to
             dim_account.account_id.
+        - name: seat_number
+          from: origin_number
+          description: >-
+            The seat's place in its company's arrival order, counted from 0
+            in every company. Orders seats within one company; unique only
+            together with account_id.
         - {name: first_name, from: prop__first_name}
         - {name: last_name, from: prop__last_name}
         - {name: email, from: prop__email}
@@ -467,7 +496,8 @@ dimensional:
       scd: type2
       description: >-
         One version of one seat's status (provisioned, active, offboarded);
-        a seat in a usage session stays active.
+        a seat in a usage session or winding down after its company's
+        cancellation stays active.
       source:
         grain: records
         kind: user
@@ -538,7 +568,8 @@ dimensional:
       role: fact
       description: >-
         One interval a company spent in a state of its account lifecycle:
-        onboarding, active, reviewed (a renewal review), credit_issued, churned.
+        onboarding, active, reviewed (a renewal review), credit_issued,
+        cancelled.
       source: {grain: history_interval, kind: company, property: state__company_lifecycle}
       key: [company_id, started_at]
       columns:
@@ -564,7 +595,9 @@ dimensional:
       role: fact
       description: >-
         One interval a seat spent in a state of its lifecycle: provisioned,
-        active (idle between sessions), using (inside a session), offboarded.
+        active (idle between sessions), using (inside a session),
+        offboarding (winding down after its company's cancellation),
+        offboarded.
       source: {grain: history_interval, kind: user, property: state__user_lifecycle}
       key: [user_id, started_at]
       columns:
@@ -585,29 +618,29 @@ dimensional:
           date_ref: {source: lead_sim_time}
           description: dim_date.date_key of ended_at; NULL like ended_at.
 
-    # --- fact: the account health timeline ---
+    # --- fact: the company health timeline ---
     - name: fact_account_engagement
       role: fact
       description: >-
-        One interval during which an account's daily engagement score (0-100,
+        One interval during which a company's daily engagement score (0-100,
         from its count of actively seated users) held one value.
-      source: {grain: history_interval, kind: company_hub, property: engagement_score}
+      source: {grain: history_interval, kind: company, property: engagement_score}
       key: [account_id, score_from]
       columns:
         - name: account_id
           fk: {to: dim_account, via: reference}
-          description: The account; join to dim_account.account_id.
+          description: The company; join to dim_account.account_id.
         - name: engagement_score
           from: value
           description: >-
             The published score as text (cast to DOUBLE to compute); NULL on
-            the account's first interval, before the first daily roll-up.
+            the company's first interval, before the first daily roll-up.
         - name: score_from
           derived: {timestamp: {source: sim_time}}
           description: Time the roll-up published this score.
         - name: score_to
           derived: {timestamp: {source: lead_sim_time}}
-          description: Time a different score replaced it; NULL on the account's last score.
+          description: Time a different score replaced it; NULL on the company's last score.
         - name: score_from_date_key
           date_ref: {source: sim_time}
           description: dim_date.date_key of score_from.
@@ -626,19 +659,19 @@ supplements:
       effective_from: DATE
       effective_to: DATE
     description: >-
-      Negotiated per-account price ladders for the four largest enterprise
-      accounts by total usage volume, maintained by account management
+      Negotiated per-company price ladders for the four largest enterprise
+      companies by total usage volume, maintained by account management
       outside the product. The bands and rates are the author's data, not
       the simulation's; forge carries them verbatim and enforces no
-      reference. Rows override dim_rate_tier for that account and SKU while
+      reference. Rows override dim_rate_tier for that company and SKU while
       effective.
     descriptions:
-      account_id: The account (ACC-#####), written as dim_account.account_id; nothing checks it exists.
+      account_id: The company (CMP-#####), written as dim_account.account_id; nothing checks it exists.
       sku_id: The SKU (SKU-###), written as dim_sku.sku_id.
-      ordinal: Band position within this account's ladder for the SKU, restarting at 1 in each window.
+      ordinal: Band position within this company's ladder for the SKU, restarting at 1 in each window.
       from_units: Inclusive lower bound of cumulative monthly volume.
       to_units: Inclusive upper bound; empty on the open-ended top band.
       rate: Per-unit price for the band; empty when the row carries pct_of_list instead.
-      pct_of_list: Percent of dim_sku.standard_rate charged in the band, replacing the account's pct_of_list_rate; empty when the row carries rate.
-      effective_from: First day the row is in force (one of the account's renewal-review dates).
+      pct_of_list: Percent of dim_sku.standard_rate charged in the band, replacing the company's pct_of_list_rate; empty when the row carries rate.
+      effective_from: First day the row is in force (one of the company's renewal-review dates).
       effective_to: Last day the row is in force, inclusive; empty while still in force.

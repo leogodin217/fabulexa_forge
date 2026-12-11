@@ -19,8 +19,8 @@
 ### dim_group
 
 - label (VARCHAR): 100.0 %
-- valid_to (BIGINT): 100.0 %
+- valid_to (TIMESTAMP): 100.0 %
 
 ### fact_member_membered
 
-- left_at (BIGINT): 100.0 %
+- left_at (TIMESTAMP): 100.0 %

@@ -604,28 +604,17 @@ def _events_source_descriptions() -> str:
     return "\n\n".join(s["description"] for s in sources if "description" in s)
 
 
-def _catalog_description() -> str:
-    """The shipped dataset catalog's security-logs description."""
-    catalog = yaml.safe_load(
-        (REPO_ROOT / "src" / "fabulexa_forge" / "datasets" / "manifest.yaml").read_text(
-            encoding="utf-8"
-        )
-    )
-    (entry,) = [d for d in catalog["datasets"] if d["name"] == "security-logs"]
-    return str(entry["description"])
-
-
 @pytest.mark.parametrize(
     "prose",
-    [_hunt_scenario, _events_source_descriptions, _catalog_description],
-    ids=["hunt-scenario", "events-source-descriptions", "catalog-description"],
+    [_hunt_scenario, _events_source_descriptions],
+    ids=["hunt-scenario", "events-source-descriptions"],
 )
 def test_shipped_unlabeled_prose_passes_shipped_prose_tokens(
     prose: Callable[[], str], tmp_path: Path
 ) -> None:
     """Each shipped unlabeled-tier text a student reads -- the hunt handout's
-    scenario, the audit's event-source glosses, the catalog entry -- carries
-    no shipped prose phrase: exit 0."""
+    scenario, the audit's event-source glosses -- carries no shipped prose
+    phrase: exit 0."""
     text = prose()
     assert text.strip()
     code, report = _readme_gate(

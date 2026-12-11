@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from pydantic import ValidationError
@@ -40,16 +41,20 @@ ENTRY_TWO = DatasetEntry.model_validate(
 )
 
 
-def test_load_manifest_returns_populated_catalog() -> None:
-    """load_manifest() returns the shipped catalog, offline: populated with the
-    packs rebuilt at the supported version, empty_reason omitted."""
+def test_load_manifest_returns_empty_catalog_naming_prior_release() -> None:
+    """load_manifest() returns the shipped catalog, offline: empty, its
+    empty_reason naming the datasets-v11 release and the earlier base format
+    its packs were built at (spelled as the reason spells it, both as prose
+    and as the forge tag)."""
     manifest = load_manifest()
-    assert [entry.name for entry in manifest.datasets] == [
-        "saas-billing",
-        "nhs",
-        "security-logs",
-    ]
-    assert manifest.empty_reason is None
+    assert manifest.datasets == []
+    reason = manifest.empty_reason
+    assert reason is not None
+    assert "datasets-v11" in reason
+    prior = re.search(r"base format (\d+) packs", reason)
+    assert prior is not None
+    assert int(prior.group(1)) != SUPPORTED_BASE_FORMAT_VERSION
+    assert f"tag base-format-{prior.group(1)}" in reason
 
 
 def test_empty_reason_valid_on_empty_catalog() -> None:
@@ -78,10 +83,12 @@ def test_blank_or_multiline_empty_reason_rejected() -> None:
             DatasetManifest.model_validate({"datasets": [], "empty_reason": reason})
 
 
-def test_render_of_shipped_catalog_lists_every_entry() -> None:
-    """The shipped catalog's text render names every entry, in authored order."""
-    text = render_dataset_listing(load_manifest(), "text")
-    assert text.index("saas-billing") < text.index("nhs")
+def test_render_of_shipped_catalog_shows_empty_reason() -> None:
+    """The empty shipped catalog's text render shows its declared empty_reason."""
+    manifest = load_manifest()
+    assert manifest.empty_reason is not None
+    text = render_dataset_listing(manifest, "text")
+    assert text.endswith(f"\n{manifest.empty_reason}")
 
 
 def test_text_render_of_empty_manifest_is_no_datasets_line() -> None:

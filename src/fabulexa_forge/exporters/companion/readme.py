@@ -222,7 +222,13 @@ def _render_anchor_section(anchor: "EffectiveAnchor | None") -> str:
 
 
 def _render_emit_identity_section(identity: "EmitIdentity") -> str:
-    """The emit-identity facts section, from the manifest's `emit` block."""
+    """The emit-identity facts section, from the manifest's `emit` block.
+
+    `forked_at` renders after fork_path, as `none (root branch)` when None.
+    """
+    forked_at_line = (
+        "none (root branch)" if identity.forked_at is None else str(identity.forked_at)
+    )
     runtime = identity.runtime
     runtime_line = (
         "none declared"
@@ -234,6 +240,7 @@ def _render_emit_identity_section(identity: "EmitIdentity") -> str:
         f"- base_format_version: {identity.base_format_version}\n"
         f"- base.json SHA-256: {identity.sidecar_sha256}\n"
         f"- fork_path: {identity.fork_path}\n"
+        f"- forked_at: {forked_at_line}\n"
         f"- slice_at: {identity.slice_at}\n"
         f"- runtime: {runtime_line}"
     )

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _support.capacity_origin_worlds import write_rate_per_world
 from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
@@ -642,6 +643,71 @@ def test_role_of_out_of_enum_raises_registry_value_error(
 
 
 # ---------------------------------------------------------------------------
+# Capacity: queue.shared_by and the open_when gate
+# ---------------------------------------------------------------------------
+
+
+def _with_members(
+    emit_dir: Path, path: _Path, members: dict[str, object]
+) -> dict[str, Any]:
+    """The emit's raw sidecar with `members` merged into the object at `path`."""
+    raw = _raw(emit_dir)
+    target: Any = raw
+    for step in path:
+        target = target[step]
+    target.update(members)
+    return raw
+
+
+@pytest.mark.parametrize(
+    ("members", "expected"),
+    [
+        pytest.param({"shared_by": ["zone"]}, ("zone",), id="one"),
+        pytest.param(
+            {"shared_by": ["zone", "skill"]}, ("zone", "skill"), id="two_in_order"
+        ),
+        pytest.param({}, None, id="absent"),
+        pytest.param({"shared_by": "zone"}, None, id="string"),
+    ],
+)
+def test_queue_shared_by_parses_a_list_of_strings_to_a_tuple(
+    registry_emit: Path, members: dict[str, object], expected: object
+) -> None:
+    """`queue.shared_by` parses to a tuple in declared order when it is a list
+    of strings; absent, or the pre-list string shape, parses as None."""
+    sidecar = Sidecar.from_raw(_with_members(registry_emit, _QUEUE, members))
+    capacity = sidecar.types()["bay"].capacity
+    assert capacity is not None and capacity.queue is not None
+    assert capacity.queue.shared_by == expected
+
+
+@pytest.mark.parametrize(
+    ("members", "expected"),
+    [
+        pytest.param(
+            {
+                "open_when": {"lifecycle": "upkeep", "states": ["open"]},
+                "on_close": {"in_hand": "finish", "waiting": "stay"},
+            },
+            True,
+            id="object",
+        ),
+        pytest.param({}, False, id="absent"),
+        pytest.param({"open_when": "upkeep"}, False, id="string"),
+    ],
+)
+def test_capacity_gated_exactly_when_open_when_is_an_object(
+    registry_emit: Path, members: dict[str, object], expected: bool
+) -> None:
+    """`CapacitySpec.gated` is True exactly when `open_when` is an object; an
+    absent or mis-typed `open_when` parses as ungated."""
+    sidecar = Sidecar.from_raw(_with_members(registry_emit, _CAPACITY, members))
+    capacity = sidecar.types()["bay"].capacity
+    assert capacity is not None
+    assert capacity.gated is expected
+
+
+# ---------------------------------------------------------------------------
 # OriginEntry (claim 28)
 # ---------------------------------------------------------------------------
 
@@ -667,6 +733,23 @@ def test_origin_entries_carry_every_member_verbatim(registry_emit: Path) -> None
         name="walk_in",
         parent=None,
         link=None,
+        step=None,
+        copies={},
+    )
+
+
+def test_rate_per_origin_carries_name_parent_and_link(tmp_path: Path) -> None:
+    """A `rate_per` entry parses with its form, stream name, parent and link;
+    `step` and `copies` stay absent (made_by only)."""
+    write_rate_per_world(tmp_path)
+    origins = _parse(tmp_path).types()["trip"].origins
+    assert origins["rate_per:trip_requests"] == OriginEntry(
+        origin_id="rate_per:trip_requests",
+        form="rate_per",
+        position=0,
+        name="trip_requests",
+        parent="rider",
+        link="rider",
         step=None,
         copies={},
     )

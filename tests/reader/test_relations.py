@@ -73,7 +73,9 @@ def _make_sidecar_raw(
         tables.extend(extra_tables)
     return {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 0}
+        ],
         "tables": tables,
         "types": {},
         "lifecycles": {},
@@ -308,7 +310,9 @@ def test_history_relation_written_by_columns_included() -> None:
     # duplicate it) by building the sidecar dict directly.
     sidecar_raw: dict[str, object] = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 0}
+        ],
         "tables": [
             {
                 "name": "firings",
@@ -352,7 +356,9 @@ def test_history_relation_absent_history_table_falls_back_to_fixed_six() -> None
     """
     sidecar_raw: dict[str, object] = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 0}
+        ],
         "tables": [
             {
                 "name": "firings",

@@ -2,29 +2,32 @@
 # =============================================================================
 # uv run fabulexa-forge export docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/base.yaml <out>.duckdb --fmt duckdb
 #
-# Written from the 5f64ab82 ride-sharing-marketplace emit's sidecar, its
+# Written from the 4a284c048 ride-sharing-marketplace emit's sidecar, its
 # ATLAS.md and the export-config skill. Every count below was queried on that
 # emit (row_census, or run.duckdb opened read-only).
 #
-# Base mode reconstructs one flat table per records kind at the tape's end:
-# every tracked property carries its LATEST history value. No row filtering, no
-# splits, no joins: the bundle's own shape, one row per record.
+# What it teaches: the answer key. Base mode reconstructs one flat table per
+# records kind at the tape's end: every tracked property carries its LATEST
+# history value. No row filtering, no splits, no joins: the bundle's own
+# shape, one row per record.
 #
-# THIS IS THE ANSWER KEY. The warehouse (dimensional.yaml) and the app
-# database (source.yaml) leave things out on purpose: the generator's
-# behaviour classes, the zones' drop-off weights, the columns that hold one
-# value on every row. Base hides nothing. Every kind ships, every column the
+# The warehouse (dimensional.yaml) and the app database (source.yaml) leave
+# things out on purpose: the generator's behaviour classes, the zones'
+# drop-off weights, the columns that hold one value on every row. Base hides
+# nothing. Every kind ships, every column the
 # emit carries ships (bar the slice_only ones, below), and the ids are the
 # ones source and the live feed use, so a teacher can check a student's
 # answer against it row by row.
 #
 # Census (trunk, row_census):
-#   records__rider             2,369  every rider active at the horizon
-#   records__driver            2,162  2,153 logged off for good, 9 online
+#   records__rider             2,421  every rider active at the horizon;
+#                                     each made by its pickup zone's chain
+#   records__driver            2,073  2,060 logged off for good, 13 online;
+#                                     each made by its base zone's chain
 #   records__zone_market           3  Downtown, Midtown, Riverside
-#   records__engine__pairing   6,233  the matches; 3 still held at the horizon
+#   records__engine__pairing   6,520  the matches; 1 still held at the horizon
 #   records__engine__decision      0  the world makes no decision
-#   history                  184,650  the tracked series base reads
+#   history                  187,181  the tracked series base reads
 #   membership__* (5 tables)       0  every one empty; base writes none
 #
 # Author decisions
@@ -55,7 +58,8 @@
 #            words where it renames one (journey_state, request_count,
 #            pickup_zone_id, dropoff_zone_id, home_city, base_zone_id,
 #            current_zone_id, account_id, neighborhood, matched_at,
-#            released_at, rider_id, driver_id); created_sim_time is the
+#            released_at, rider_id, driver_id, rider_share, driver_share,
+#            rider_pull, driver_pull); created_sim_time is the
 #            row's creation instant under the table's own word; each table's
 #            identity and integer key take domain names.
 #   RENDER   date_of_birth is a %Y-%m-%d string on every rider and driver:
@@ -64,7 +68,8 @@
 #            driver's strategy (the generator's behaviour classes),
 #            home_subdivision (equal to home_state on every rider),
 #            full_name, the driver journey's run (1 on every driver), the
-#            zone's dest_weight, origin and origin_number, active, and the
+#            zone's dest_weight, origin and origin_number (on a rider or
+#            driver, its number in its zone's chain, from 0), active, and the
 #            matches' kind columns (rider and driver on every row) and
 #            match_type (ride_match on every row).
 #
@@ -132,8 +137,8 @@ base:
         presentation_id: The rider's number in signup order; source's riders.rider_id.
         created_sim_time: When the rider signed up.
         prop__state__rider_journey: >-
-          The dispatch system's step for the rider's last request (lapsed or
-          idle for all but four riders at the tape's end).
+          The dispatch system's step for the rider's last request (idle,
+          the request over, for all but one rider at the tape's end).
         prop__run__rider_journey: Requests the rider made.
         prop__status: The app's stage, or how the last request ended.
         prop__propensity: >-
@@ -196,14 +201,19 @@ base:
     - table: records__zone_market
       name: zones
       description: >-
-        One city zone at the tape's end: the place it covers and its two
-        pressure signals' last values.
+        One city zone at the tape's end: the place it covers, its shares of
+        the city's signups and log-ons, and its two pressure signals' and two
+        pulls' last values.
       columns:
         record_index: zone_key
         presentation_id: zone_id
         created_sim_time: created_at
         prop__name: name
         prop__dest_weight: dest_weight
+        prop__rider_share: rider_share
+        prop__driver_share: driver_share
+        prop__rider_pull: rider_pull
+        prop__driver_pull: driver_pull
         prop__demand_pressure: demand_pressure
         prop__supply_pressure: supply_pressure
         prop__place_city: neighborhood
@@ -216,6 +226,10 @@ base:
         prop__dest_weight: >-
           The zone's weight in drawing where a trip ends. The generator's
           input; no app records it.
+        prop__rider_share: The zone's share of the city's rider signups.
+        prop__driver_share: The zone's share of the city's driver log-ons.
+        prop__rider_pull: Surge's last factor on the zone's rider signups (1.0 none).
+        prop__driver_pull: Surge's last factor on the zone's driver log-ons (1.0 none).
         prop__demand_pressure: The demand signal's last value (1.0 is neutral).
         prop__supply_pressure: The supply signal's last value (1.0 is neutral).
 
@@ -236,7 +250,7 @@ base:
       descriptions:
         record_index: The match's number in creation order; source's matches.match_id.
         created_sim_time: When the rider and driver were matched.
-        deactivated_at: When the match was released; NULL on the 3 still held.
+        deactivated_at: When the match was released; NULL on the 1 still held.
         prop__requester: The rider; join to riders.rider_id.
         ref_kind__requester: The requester's kind (rider on every row).
         ref_index__requester: Integer key of the rider; join to riders.rider_key.

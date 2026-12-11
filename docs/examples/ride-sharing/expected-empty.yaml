@@ -2,7 +2,7 @@
 # mode -> {table: reason}. A table named here may export empty; every other
 # empty table fails the zero-row gate.
 #
-# Census of the 5f64ab82 emit (base.json row_census): two tables are empty,
+# Census of the 4a284c048 emit (base.json row_census): two tables are empty,
 # records__engine__pairing (the world declares no match) and
 # membership__trip__roles__output (no output-only select fired). Every other
 # table carries rows; the smallest are records__engine__queue (1) and

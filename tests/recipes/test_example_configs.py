@@ -14,7 +14,7 @@ returns `[]`):
 - R2 no output name is kind vocabulary (`_support.kind_vocabulary`).
 - R3 base excludes nothing.
 - R4 base names an engine kind in the domain's words iff it has rows.
-- R5 the calendar covers the emit's span (pinned per world, 5f64ab82).
+- R5 the calendar covers the emit's span (pinned per world, 4a284c048).
 
 Each rule has a negative test that builds one violation in a copy of a real
 world under tmp_path, so every run proves the rule non-vacuous.
@@ -67,7 +67,7 @@ _RECORDS_PREFIX = "records__"
 _STAR_PREFIX = re.compile(r"^(?:dim|fact)_")
 
 #: Each world's emit span: runtime start to start + `slice_at`, in UTC days
-#: (5f64ab82). A regenerated emit updates these with the configs.
+#: (4a284c048). A regenerated emit updates these with the configs.
 CALENDAR_SPANS: dict[str, tuple[date, date]] = {
     "nhs": (date(2023, 1, 1), date(2025, 12, 31)),
     "retail": (date(2022, 3, 1), date(2025, 1, 1)),

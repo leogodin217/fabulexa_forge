@@ -17,10 +17,14 @@ from typing import TYPE_CHECKING, cast
 
 import pyarrow as pa
 import pytest
+from _support.capacity_origin_worlds import write_gated_world
 from _support.emit_rows import structural_row
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
-from fabulexa_forge.corrupters.impact.contract_rules import contract_rule_drafts
+from fabulexa_forge.corrupters.impact.contract_rules import (
+    contract_rule_drafts,
+    engine_column_contract,
+)
 from fabulexa_forge.reader.emit import open_emit
 
 from ._working import StatementCounter, Working, draft, probe
@@ -426,3 +430,18 @@ def test_no_candidates_issue_no_statement(working: Working) -> None:
 
     assert contract_rule_drafts(working.scope(breaking), frozenset()) == frozenset()
     assert counter.count == 0
+
+
+# ---------------------------------------------------------------------------
+# The engine-column contract
+# ---------------------------------------------------------------------------
+
+
+def test_gated_open_column_is_a_never_null_boolean(tmp_path: Path) -> None:
+    """A gated type's `prop__capacity__open` is a BOOLEAN whose emitted values
+    are never NULL (§ Engine-written columns)."""
+    write_gated_world(tmp_path)
+    with open_emit(tmp_path) as emit:
+        table = emit.sidecar.table("records__server")
+        column = emit.sidecar.column("records__server", "prop__capacity__open")
+        assert engine_column_contract(table, column) == ("BOOLEAN", True)

@@ -81,7 +81,9 @@ def _sidecar(
 ) -> Sidecar:
     raw: dict[str, object] = {
         "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 1000}],
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 1000}
+        ],
         "tables": tables,
         "types": {},
         "lifecycles": {},
@@ -274,7 +276,13 @@ def _build_cross_mode_emit(tmp_path: Path) -> Path:
             ],
         },
         branches=(
-            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "forked_at": None,
+                "slice_at": 100,
+                "replication": "",
+            },
         ),
         extra={"presentation_keys": _counter_claim("actor", "DRV_")},
     )

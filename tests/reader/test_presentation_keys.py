@@ -20,7 +20,12 @@ from fabulexa_forge.reader.sidecar import Gaps, KeyClaim, KeySpace, Sidecar
 # Raw-dict helpers (sidecar JSON shape, for Sidecar.from_raw fixtures)
 # ---------------------------------------------------------------------------
 
-_TRUNK_BRANCH: dict[str, object] = {"fork_path": "trunk", "parent": None, "slice_at": 0}
+_TRUNK_BRANCH: dict[str, object] = {
+    "fork_path": "trunk",
+    "parent": None,
+    "forked_at": None,
+    "slice_at": 0,
+}
 
 
 def _records_table(kind: str, *, presentation_id: bool) -> dict[str, object]:

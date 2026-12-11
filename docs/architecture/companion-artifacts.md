@@ -167,7 +167,10 @@ rule yields them), then declared-value gloss lists for closed-domain and
 kind-name-as-value columns, then row count (full exports only); then the
 resolved anchor facts (start instant and IANA zone — plus the elected grain
 when one is declared — or their absence); then
-emit identity. Per-column documentation resolves through the reader's
+emit identity — the base-format version, the `base.json` digest, the branch's
+`fork_path`, then its `forked_at` (the sim_time the branch forked from its parent,
+rendered `none (root branch)` on a trunk emit), `slice_at`, and the runtime
+anchor. Per-column documentation resolves through the reader's
 documentation view via the provenance maps on the report
 ([`documentation-channel.md`](documentation-channel.md) § The
 column-inheritance rule, § Provenance carriage); an undocumented item renders
@@ -188,7 +191,8 @@ only change driver is a mode's own contract changing.
 `<prefix>-manifest.json` is a single JSON document; its field set is defined
 by [`manifest.py`](../../src/fabulexa_forge/exporters/companion/manifest.py)
 (`build_manifest_document`) — mode, format, package version, emit identity
-(including the SHA-256 of `base.json`'s bytes), the resolved anchor, the
+(including the SHA-256 of `base.json`'s bytes and the sole branch's `fork_path`,
+`forked_at` and `slice_at`), the resolved anchor, the
 embedded config, windowed facts, and per-table entries. Its own
 `manifest_format_version` is mode-definitional, like the event log's first id.
 Normative rules the code conforms to:
@@ -233,7 +237,9 @@ Normative rules the code conforms to:
   manifest carries is added, removed, or changes meaning. An optional key
   written only when its feature is used (e.g. `scenario_description_origin`)
   does not bump it. The embedded config copy follows the config models, so a
-  new optional config key appears there (as `null`) without a bump.
+  new optional config key appears there (as `null`) without a bump. It is 6:
+  the last bump added `emit.forked_at`, which every manifest carries — JSON `null`
+  on a trunk emit (a root branch has no start), the integer on a non-root emit.
 - **Keys are transcribed declarations, never inferences.** `primary_key` /
   `unique` carry only what `declare_keys` declared — a surface the base and
   source modes have and the dimensional mode does not, so a dimensional

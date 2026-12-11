@@ -247,6 +247,11 @@ fabulexa-forge datasets get <name> [--dir DIR] [--force]
 pack from GitHub Releases, verifies its checksum and size, extracts it, and prints
 ready-to-run example commands.
 
+No pack is published yet for base format 19, the format this forge reads; the next
+dataset release carries one. Until then `list` shows no entries and says why, and
+`get <name>` fails (exit `1`) naming the same reason. The `datasets-v11` release holds
+the base format 15 packs, for forge commits before the re-vendor (tag `base-format-15`).
+
 | Option | Meaning |
 |---|---|
 | `--format text\|json` | `list` output rendering. Default `text`. |

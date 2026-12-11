@@ -1,6 +1,6 @@
 ---
 name: export-config
-description: Author or edit a Fabulexa export config YAML against a base-format-15 emit — read the bundle's atlas and sidecar (declared types, engine kinds, collections, lifecycles, row census) to learn what the scenario's types mean in the domain, pick the envelope (ExportConfig — mode dimensional / source / base — or streaming StreamConfig), adapt the nearest known-good recipe, look up only the config types you change in the models via cclsp, then run-iterate to a clean export, profile the output, and gate it before shipping. Use when writing or modifying an export or streaming config.
+description: Author or edit a Fabulexa export config YAML against a base-format-19 emit — read the bundle's atlas and sidecar (declared types, engine kinds, collections, lifecycles, row census) to learn what the scenario's types mean in the domain, pick the envelope (ExportConfig — mode dimensional / source / base — or streaming StreamConfig), adapt the nearest known-good recipe, look up only the config types you change in the models via cclsp, then run-iterate to a clean export, profile the output, and gate it before shipping. Use when writing or modifying an export or streaming config.
 argument-hint: [what the export should produce]
 ---
 
@@ -26,10 +26,10 @@ emit. The vendored contract (`contract/base-format.md`) defines every member bel
 
 | Part | Where the sidecar says it | What it is |
 |---|---|---|
-| **Declared types** | `types` (and `tables[]` with `category: records`) | The scenario's own nouns — `trip`, `patient`, `invoice`. Each type is its own `records__<type>` table, one row per record. A population the scenario models separately is its own type, with its own table and its own columns: there is no partition to read and no selector to apply. Each entry carries `role`, `description`, `lifecycles`, `collections`, `origins` (which origin entry made each row: `listed`, `generated`, `arrives`, `made_by`) and `capacity` (`null`, `units` with its `queue`, or `booking`). |
+| **Declared types** | `types` (and `tables[]` with `category: records`) | The scenario's own nouns — `trip`, `patient`, `invoice`. Each type is its own `records__<type>` table, one row per record. A population the scenario models separately is its own type, with its own table and its own columns: there is no partition to read and no selector to apply. Each entry carries `role`, `description`, `lifecycles`, `collections`, `origins` (which origin entry made each row: `listed`, `generated`, `arrives`, `made_by`, `rate_per` — a `rate_per` row was made by its parent's own arrival chain, numbered per parent) and `capacity` (`null`, `units` with its `queue` — whose `shared_by`, when present, lists the properties the rows sharing one queue have alike — or `booking`; a `units` type with `open_when` is gated: it takes work only while a gating state is under way). |
 | **Engine kinds** | `engine_kinds` | The engine's own records, named `engine__<name>`: `engine__decision` (one archival row per decision a lifecycle made), `engine__queue` (the wait-and-promotion record behind unit capacity), `engine__pairing` (an exclusive match between two records), and the booking machinery (`engine__booking`, `engine__waiter`, `engine__timetable_version`, `engine__service`, `engine__occurrence`, `engine__enrollment`, `engine__commitment`). Each entry carries `role`, `collections`, `description` and `machinery` (always `false` on a published emit). An emit carries only the engine kinds its scenario uses. |
-| **Engine-written columns** | `tables[].columns[].engine_written` | Columns the engine writes on a type: `lifecycle_state` / `lifecycle_run` / `lifecycle_entered` (`prop__state__<L>`, `prop__run__<L>`, `prop__entered__<L>`), `parent_link` (the `made_by` link to the record that created this one), `capacity` (`prop__capacity__units`, `__allocated`, `__retiring`, `__queue`), `booking_supply`. Read the attribute; never match on a name. |
-| **Collections** | `tables[]` with `category: membership`, its `record_kind` and `property` | One `membership__<kind>__<property>` table per collection; a row is one membership interval (`joined_sim_time`, `left_sim_time`, `join_index`, then `elem__<f>` fields and `member__<f>__kind` / `member__<f>__id` reference pairs). Locate one by `(kind, property)`, never by parsing the table name (a property name can contain `__`). The common ones: a type's `roles__bound` (who a lifecycle bound into each role — often where a fact's foreign keys live), `capacity__holders` (who held a unit, and when), and `engine__queue`'s `waiters` (who waited, from when to when). |
+| **Engine-written columns** | `tables[].columns[].engine_written` | Columns the engine writes on a type: `lifecycle_state` / `lifecycle_run` / `lifecycle_entered` (`prop__state__<L>`, `prop__run__<L>`, `prop__entered__<L>`), `parent_link` (the `made_by` or `rate_per` link to the parent record behind this one), `capacity` (`prop__capacity__units`, `__allocated`, `__retiring`, `__queue`, and `__open` on a gated type: a tracked BOOLEAN, whether the row is taking work now), `booking_supply`. Read the attribute; never match on a name. |
+| **Collections** | `tables[]` with `category: membership`, its `record_kind` and `property` | One `membership__<kind>__<property>` table per collection; a row is one membership interval (`joined_sim_time`, `left_sim_time`, `join_index`, then `elem__<f>` fields and `member__<f>__kind` / `member__<f>__id` reference pairs). Locate one by `(kind, property)`, never by parsing the table name (a property name can contain `__`). The common ones: a type's `roles__bound` (who a lifecycle bound into each role — often where a fact's foreign keys live), `capacity__holders` (who held a unit, and when), and `engine__queue`'s `waiters` (who waited, from when to when; `elem__acquired_delay` is the delay a queued seize drew before its acquire, in nanoseconds). A shared queue's `engine__queue` row carries one `prop__shared__<p>` per `shared_by` property. |
 | **Lifecycles** | `lifecycles` | Each state machine: its `subject` type, `initial_state`, and `states` in declared order (`terminal`, `occupies`, `deactivates_record`, `description`). The states' descriptions are the only place their meaning is recorded. |
 | **References** | `references` / `references_kinds` on a column | A fixed reference names one kind (`prop__<p>` joins `records__<kind>.record_id`); an any-kind reference adds `ref_kind__<p>` and lists every kind it can name in `references_kinds`. Every reference also has `ref_index__<p>` (the target's `record_index`). |
 | **Value declarations** | `required`, `immutable`, `min` / `max`, `unit`, `description` on a column | What the producer enforces on every write, and the author's meaning and unit. `immutable` is a contract; `temporal_class: constant` only says the value did not change in this run. |
@@ -814,6 +814,36 @@ before you rely on it.
   not unique (say so in the header and overlay), and a windowed render of that
   table refuses (`WindowKeyDuplicate`). Elect `as: date` only when the consumer
   wants day grain; TIMESTAMP windows keep the key unique.
+- **Two tables over one kind must not be copies.** A Type-1 dim (one row per
+  record) and a Type-2 dim over a tracked subset of the same kind earn their place
+  only when the tracked columns change: count versions per record (distinct
+  `history.sim_time` per `record_id` over those properties) before shipping both.
+  When every record has one version, the Type-2 table repeats the Type-1 rows;
+  drop it or fold its columns into the Type-1 dim, and say which in the header.
+- **A dim repeats its own id as an `fk` with no path, never a second `from:`.**
+  When a dim must carry its key under a second name (an account's `company_id`
+  beside `account_id`, both the record's own id), write the second column
+  `fk: {to: <the other dim>, via: reference}` with no `path`: the reference is the
+  row's own record. Two `from:` columns of the elected surface carry the same
+  values, but the reference gate cannot tell which one is the key, and every fk
+  into that dim reads UNGATED.
+- **`origin_number` is a per-cause counter, not a key.** On a `rate_per` or
+  `made_by` row it numbers the row within its parent's chain, from 0 and
+  restarting under every parent; the contract does not make it dense. Ship it
+  `from: origin_number` as a within-parent ordinal beside the parent's `fk`, and
+  say in its `description` that it is unique only together with the parent.
+  In source mode it is opt-in: name `origin_number` in the state table's
+  `columns` (it is not in the default set), beside the parent link's
+  `prop__<link>`. A state-changes stream cannot carry it: a stream's identity
+  is `record_id`, `record_index` or `presentation_id` and its payload is
+  properties, so say in the stream header that the number stays in the
+  extract.
+- **A duration element column ships as its integer.** A membership element the
+  sidecar declares with a `unit` (a queue waiter's `elem__acquired_delay`,
+  `unit: nanoseconds`) is a span, not an instant: `timestamp` would misread it
+  as a sim time, and `elapsed` measures between two correlated rows, never one
+  column. Ship it `from:` as the BIGINT and name the unit and its conversion in
+  the column's `description`.
 - **`date_dimension`** (`from` / `to`, ISO dates) generates `dim_date`
   (`examples/recipes/date-dimension/config.yaml`); `date_ref` columns key into it. Its
   range must cover every date a `date_ref` produces. Span the emit, not its
@@ -1124,10 +1154,24 @@ render: check each table once against the atlas's intent — every fact's row is
 unit the atlas names, every dim's row is one record (not one version of one), every
 FK names its target key, and any `readme_overlay` describes what this config builds.
 The export checks only the overlay's `## table:` slot names, not the tables and
-columns its prose and SQL cite, so check those yourself: list every
-`dim_*` / `fact_*` / `bridge_*` token and every `table.column` token in the overlay
-and look each up in `duckdb_columns()` of the export (and run each derivation's
-numbers there before you write them).
+columns its prose and SQL cite. `tools/qa/readme_sql.py` checks the SQL and the
+`table.column` names on the export:
+
+```bash
+uv run python tools/qa/readme_sql.py --dataset <out>.duckdb \
+    --readme <overlay>.md --readme <out>-<mode>-readme.md
+```
+
+Every fenced ```sql block runs on a UTC cursor and fails when it raises; a block
+whose first non-blank line is exactly `-- expect: no rows` also fails when it
+returns a row, so write a lesson's invariant that way ("no ward is ever over its
+beds" as the query for the over-full instants) and the text that teaches it is
+the check that holds it. Every backticked `table.column` token of the prose whose
+table is in the export must name one of its columns; a token on a table the
+export lacks (a sidecar column) is not checked. Ship at exit 0 (1 is a finding,
+3 an unreadable input). Bare `dim_*` / `fact_*` / `bridge_*` names are not
+checked: look each up in `duckdb_columns()` of the export, and run each
+derivation's numbers there before you write them.
 
 **The README repeats the emit's scenario narrative** (`scenario_description`)
 after the overlay's `## overview`, and the manifest mirrors it. When that narrative

@@ -3,9 +3,16 @@
 # uv run fabulexa-forge stream <emit_dir> docs/examples/nhs/stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
 # uv run fabulexa-forge mixer  <emit_dir> docs/examples/nhs/stream.yaml --fmt jsonl --bootstrap-servers localhost:9092
 #
-# Written for base format 15 from `fabulexa-forge init --mode streaming` on the
-# 5f64ab82 nhs emit, its ATLAS.md and the export-config skill. Every count below
-# was queried on that emit (run.duckdb opened read-only).
+# What it teaches: the trust's app database (source.yaml) going live as CDC.
+# A consumer watches patients move through their pathways, appointments
+# resolve, consultants' caseloads and wards' occupied beds rise and fall (the
+# bed board: every bed taken or freed is a `u` on its ward), and the clinical
+# events land, each joinable against the source export by the same ids.
+#
+# Written for base format 19 from `fabulexa-forge init --mode streaming` on the
+# nhs emit built at composite 4a284c048, its ATLAS.md and the export-config
+# skill. Every count below was queried on that emit (run.duckdb opened
+# read-only).
 #
 #   content: state-changes — the tape replayed as an ordered c/u/d CDC stream.
 #
@@ -15,14 +22,16 @@
 # use the source table's column names, so a consumer joins the feed against the
 # source export without meeting an engine noun.
 #
-# Topic set (four topics, events on 5f64ab82)
-# -------------------------------------------
-#   nhs.patient          189,420  the patient register's state changes:
-#                                 15,313 c, 174,027 u, 80 d (died in hospital)
-#   nhs.appointment       16,574  appointments: 9,554 c, 7,020 u (status)
-#   nhs.consultant        25,661  consultant allocation: 30 c, 25,631 u
+# Topic set (five topics, events on the 4a284c048 emit)
+# -----------------------------------------------------
+#   nhs.patient          191,422  the patient register's state changes:
+#                                 15,481 c, 175,857 u, 84 d (died in hospital)
+#   nhs.appointment       16,765  appointments: 9,668 c, 7,097 u (status)
+#   nhs.consultant        25,808  consultant allocation: 30 c, 25,778 u
 #                                 (every u an active_cases change)
-#   nhs.clinical_event   118,764  the clinical event log: c only
+#   nhs.ward               5,390  the bed board: 10 c, 5,380 u (every u an
+#                                 occupied_beds change: a bed taken or freed)
+#   nhs.clinical_event   119,968  the clinical event log: c only
 #
 # - nhs.patient: the after-image is the patients table's row: demographics,
 #   clinical attributes, care status, and each lifecycle's state__<pathway>
@@ -33,20 +42,25 @@
 #   outpatient_diagnostic_required, diagnostic_test_type, suspicious_finding,
 #   surgical_indicated, procedure_code; constants, so they spawn no `u`) and
 #   fft_invited, the survey's re-invite guard. fft_invited stays in the change
-#   scope: it never changes at an instant nothing else on the patient changes
-#   (0 such instants), so ignoring it would drop no event.
+#   scope: it never changes at an instant nothing else on the patient changes,
+#   so ignoring it would drop no event.
 # - nhs.appointment: who (patient_id), which diary (book_id, joining the source
 #   table book_id_kind names: outpatient_clinic, cancer_clinic or
 #   operating_list), requested_at, appointment_at and status (confirmed,
 #   attended, no_show). The `u` events are the status changes. rebooked_from and
 #   rebooked_to are NULL on every row and are not projected.
 # - nhs.consultant: the consultants table's row, with active_cases (how many
-#   patients the consultant carries now) the field that moves.
-#   `ignore: [capacity__queue]`: the queue reference points at engine__queue,
-#   six records of engine configuration the source extract does not ship (its
-#   header says why: no patient ever waited in this emit), so it stays out of
-#   the change scope and the payload. Each consultant's queue is stamped once,
-#   at creation (30 history rows, all at the genesis instant).
+#   patients the consultant carries now) the field that moves, and
+#   specialty_queue_id the queue its specialty shares (source's
+#   specialty_queues.id; stamped once, at creation, so it adds no `u`).
+# - nhs.ward: the wards table's row, with occupied_beds the field that moves;
+#   it never exceeds total_beds. `ignore: [capacity__units]`, as source
+#   ignores it: it equals total_beds on every ward. Which patient took or
+#   freed the bed is a collection (ward.capacity__holders, the source
+#   export's ward_stays): a config carries one `content`, so it cannot ride
+#   beside these state-changes topics; nhs.patient's state__inpatient_spell
+#   moving to ward_assignment, and later to inpatient_discharged or deceased,
+#   is the same moment from the patient's side.
 # - nhs.clinical_event: one `c` per decision a pathway made (the kind has no
 #   tracked property): event_id (the source's clinical_events.id), patient_id,
 #   pathway, episode_number and event_type. Not projected, as in source:
@@ -58,25 +72,27 @@
 # patient), and book_id_kind is the diary's table word.
 #
 # Not streamed, and why (the init proposal streams fifteen kinds):
-#   - The three clinic books' next_opening drift (outpatient_clinic 5,364,
-#     cancer_clinic 2,342, operating_list 1,863 history rows). After the 15
+#   - The three clinic books' next_opening drift (outpatient_clinic 5,419,
+#     cancer_clinic 2,380, operating_list 1,884 history rows). After the 15
 #     creates, every cursor move happens at the instant an appointment is
-#     booked in that diary (9,554 of 9,554 moves), so the three topics would
-#     replay nhs.appointment's `c` events with no fact of their own; a
-#     consumer reads the diaries from the source export's outpatient_clinics,
-#     cancer_clinics and operating_lists. A world whose diaries reuse freed
-#     slots or modulate supply (both collections are empty here) would move
-#     the cursor apart from its bookings, and would stream them.
-#   - The catalogues (ward 10, theatre 5, diagnostic 12, procedure 30,
-#     medication 10): constants, creates at seed only; consumers take them from
-#     the source export.
-#   - engine__queue (above), engine__pairing and engine__waiter (0 rows each).
-#   - The consultant assignments and the clinical events' resources: both are
-#     collections (consultant.capacity__holders, engine__decision.bindings).
+#     booked in that diary (9,668 of 9,668 moves), so the three topics would replay nhs.appointment's
+#     `c` events with no fact of their own; a consumer reads the diaries from
+#     the source export's outpatient_clinics, cancer_clinics and
+#     operating_lists. A world whose diaries reuse freed slots or modulate
+#     supply (both collections are empty here) would move the cursor apart
+#     from its bookings, and would stream them.
+#   - The catalogues (theatre 5, diagnostic 12, procedure 30, medication 10)
+#     and the specialty queues (engine__queue 11): constants, creates at seed
+#     only; consumers take them from the source export.
+#   - engine__pairing and engine__waiter (0 rows each).
+#   - The collections: the consultant assignments, the bed stays, the queue
+#     waits and the clinical events' resources (consultant and
+#     ward.capacity__holders, engine__queue.waiters, engine__decision.bindings).
 #     A config carries one `content`, so they cannot ride beside these
 #     state-changes topics; they would be a `content: membership-events`
-#     config, and the source export's consultant_assignments and
-#     clinical_event_resources carry them.
+#     config, and the source export's consultant_assignments, ward_stays,
+#     specialty_queue_waits and clinical_event_resources carry them. The 52
+#     waits over three years would teach nothing live.
 #
 # Timestamps: no `rebase:`. The anchor is the sidecar runtime
 # (2023-01-01T00:00:00 UTC); the tape runs 1,095 days to 2025-12-31T00:00.
@@ -92,11 +108,13 @@ kind_labels:
 keys:
   patient: presentation_id
   consultant: presentation_id
+  ward: presentation_id
   outpatient_clinic: record_index
   cancer_clinic: record_index
   operating_list: record_index
   engine__decision: record_index
   engine__booking: record_index
+  engine__queue: record_index
 
 streams:
   - name: nhs.patient
@@ -133,16 +151,29 @@ streams:
   - name: nhs.consultant
     kind: consultant
     properties: [entity_code, main_specialty, grade, quality_rating,
-                 capacity__units, capacity__allocated, capacity__retiring]
-    # capacity__queue references engine__queue, which the source export does
-    # not ship (header)
-    ignore: [capacity__queue]
+                 capacity__units, capacity__allocated, capacity__retiring,
+                 capacity__queue]
     rename:
       presentation_id: consultant_id
       entity_code: consultant_code
       capacity__units: case_capacity
       capacity__allocated: active_cases
       capacity__retiring: retiring
+      capacity__queue: specialty_queue_id
+
+  - name: nhs.ward
+    kind: ward
+    properties: [entity_code, main_specialty, ward_type, total_beds,
+                 capacity__allocated, capacity__retiring, capacity__queue,
+                 cost_per_bed_day, site_code, name]
+    # capacity__units equals total_beds on every ward, as in source (header)
+    ignore: [capacity__units]
+    rename:
+      presentation_id: ward_id
+      entity_code: ward_code
+      capacity__allocated: occupied_beds
+      capacity__retiring: retiring
+      capacity__queue: specialty_queue_id
 
   - name: nhs.clinical_event
     kind: engine__decision

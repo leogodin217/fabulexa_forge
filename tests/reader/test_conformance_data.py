@@ -14,6 +14,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.capacity_origin_worlds import MINUTE, write_rate_per_world
 from _support.sidecar_builder import enum_options
 
 from fabulexa_forge.reader.conformance import to_csv_text
@@ -36,6 +37,7 @@ from .test_conformance_structural import (
     _failed_checks,
     _local,
     _write_variant,
+    _write_world_variant,
 )
 
 if TYPE_CHECKING:
@@ -918,6 +920,74 @@ class TestC19:
         _assert_variant(
             base_fixtures[name], _by_name(name), "C19", _C19_MESSAGE_PARTS[name]
         )
+
+
+_TRIPS = "records__trip"
+
+_RIDER_A_NUMBER_REPEATED = _local(
+    _database_defect(
+        "c19_rate_per_number_repeated_per_parent",
+        (
+            f'INSERT INTO "{_TRIPS}" SELECT * REPLACE ('
+            "'t06' AS record_id, 5 AS record_index, "
+            f"{35 * MINUTE} AS created_sim_time, "
+            f"{35 * MINUTE} AS last_mutation_sim_time, 1 AS origin_number) "
+            f"FROM \"{_TRIPS}\" WHERE record_id = 't05'",
+        ),
+        partial(_set_table, table=_TRIPS, members={"rows": 6}),
+    ),
+    "a second trip of rider A numbered 1 (rate_per numbers restart per parent)",
+    "C19",
+)
+_RATE_PER_LINK_NULL = _local(
+    _database_defect(
+        "c19_rate_per_link_null",
+        (
+            f'UPDATE "{_TRIPS}" SET prop__rider = NULL, ref_index__rider = NULL '
+            "WHERE record_id = 't05'",
+        ),
+    ),
+    "a rate_per row whose parent link is NULL",
+    "C19",
+)
+
+
+class TestC19RatePer:
+    """C19 over the `rate_per` world: origin_number is unique per entry, branch
+    and parent link, and the link is set on every rate_per row."""
+
+    def test_passes_with_numbers_restarting_per_parent(self, tmp_path: Path) -> None:
+        """Riders A and B both number their trips from 0, and C19 passes."""
+        _assert_passes_clean(
+            _write_world_variant(tmp_path, write_rate_per_world, None), "C19"
+        )
+
+    @pytest.mark.parametrize(
+        ("variant", "parts"),
+        [
+            pytest.param(
+                _RIDER_A_NUMBER_REPEATED,
+                (
+                    "table 'records__trip'",
+                    "2 rows of origin 'rate_per:trip_requests' share",
+                    "'origin_number': 1, 'prop__rider': 'ra'",
+                ),
+                id="number_repeated",
+            ),
+            pytest.param(
+                _RATE_PER_LINK_NULL,
+                ("table 'records__trip' record_id 't05'", "prop__rider None"),
+                id="link_null",
+            ),
+        ],
+    )
+    def test_variant_fails_naming_the_rows(
+        self, tmp_path: Path, variant: SpanningVariant, parts: tuple[str, ...]
+    ) -> None:
+        """Each variant of the rate_per world fails exactly C19, naming the
+        table and the offending rows."""
+        dest = _write_world_variant(tmp_path, write_rate_per_world, variant.defect)
+        _assert_variant(dest, variant, "C19", parts)
 
 
 # ---------------------------------------------------------------------------

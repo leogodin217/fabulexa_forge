@@ -3,7 +3,7 @@
 # uv run fabulexa-forge stream docs/examples/retail/bundle docs/examples/retail/stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
 # uv run fabulexa-forge mixer  docs/examples/retail/bundle docs/examples/retail/stream.yaml --fmt jsonl --bootstrap-servers localhost:9092
 #
-# Written from `fabulexa-forge init --mode streaming` on the 5f64ab82 retail
+# Written from `fabulexa-forge init --mode streaming` on the 4a284c048 retail
 # emit, its ATLAS.md and the export-config skill. Every count below was
 # queried on that emit (the sidecar's row_census, and the feed written once
 # with --fast).
@@ -18,11 +18,11 @@
 # names, so a consumer joins the feed against the source export without
 # meeting an engine noun.
 #
-# Topic set (four topics, events on 5f64ab82)
+# Topic set (four topics, events on 4a284c048)
 # -------------------------------------------
-#   retail.customer_action  122,886  the clickstream: one `c` per action, no
+#   retail.customer_action  123,565  the clickstream: one `c` per action, no
 #                                    `u` or `d` (an action is written once)
-#   retail.customer          13,266  the accounts: 11,400 c, 1,866 u (each a
+#   retail.customer          13,338  the accounts: 11,447 c, 1,891 u (each a
 #                                    total_purchases increment); none leaves
 #   retail.product              211  the catalogue: 199 c, 12 d (the
 #                                    retirements)
@@ -38,7 +38,7 @@
 #   strip (demo.yaml).
 # - retail.customer: the customers row's account and commercial columns.
 #   Its change scope leaves out the shopping session's state and run
-#   (399,022 and 31,148 history rows): every session step would otherwise be
+#   (401,157 and 31,300 history rows): every session step would otherwise be
 #   a `u` on the customer, and the feed would be the engine's state machine,
 #   not the shop's clickstream. What remains in scope is total_purchases,
 #   which moves once per session that bought. storefront_host_id does not

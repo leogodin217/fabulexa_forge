@@ -118,7 +118,16 @@ not only what it adds — the bump becomes a port, run as its own line of work:
 - **Examples rewritten, never converted.** Each example config is written afresh
   from the new emit's `init` proposal and the `ATLAS.md` guide the emit ships
   beside `run.duckdb` and `base.json`; the old config may be read for the lesson
-  it taught, never edited into the new one.
+  it taught, never edited into the new one. Each rebuilt emit is profiled on
+  arrival with `uv run python tools/qa/emit_facts.py <emit_dir> --title T --out
+  PAGE.md` (its version, branches, table census, and each type's tracked columns,
+  capacity, gating, queue sharing and origins, read through the reader), and the
+  config headers quote that page or a query on the emit. Each rewritten README and
+  overlay is checked on its export with `uv run python tools/qa/readme_sql.py
+  --dataset X.duckdb --readme FILE.md`: every SQL block runs, a block opening
+  `-- expect: no rows` must return nothing, and every `table.column` prose token
+  on an exported table must name its column. Both tools are tested on synthetic
+  emits and datasets before they meet real data.
 - **The merge-gate matrix run before the merge.** One command,
   `uv run python tools/merge_gate.py --work DIR --report DIR [--wrap CMD]`, runs
   every world under `docs/examples/` through `validate`, every mode (the curated

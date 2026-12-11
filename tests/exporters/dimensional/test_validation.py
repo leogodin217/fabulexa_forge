@@ -1643,7 +1643,9 @@ def _bare_sidecar(tables: list[dict[str, object]]) -> Sidecar:
         "types": {},
         "lifecycles": {},
         "engine_kinds": {},
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 0}
+        ],
         "tables": tables,
     }
     return Sidecar.from_raw(raw)

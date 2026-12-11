@@ -2,7 +2,7 @@
 # ============================================================
 # `fabulexa-forge corrupt docs/examples/nhs/bundle --config docs/examples/nhs/corrupt.yaml --out <corrupt_dir>`
 #
-# Purpose: the clean emit's zero-mess signature (no NULL outside open
+# What it teaches: the clean emit's zero-mess signature (no NULL outside open
 # intervals, no duplicate rows, no lost events) is itself the strongest
 # synthetic-data tell. This config injects a small, labelled dose of the
 # defects every real trust dataset carries, at rates low enough that the star
@@ -15,33 +15,35 @@
 # `defects.json` in the output dir is the deterministic answer key naming
 # every injected defect, its class and the checks it breaks.
 #
-# The dose (sized against this emit: 15,313 patients, of whom 6,551 arrived
-# as emergencies; 9,554 bookings; 31,179 inpatient-spell history rows over
-# the run's three years, 15,313 of them the empty creation rows):
+# The dose (sized against the nhs emit built at composite 4a284c048: 15,481
+# patients, of whom 6,614 arrived as emergencies; 9,668 bookings; 31,512
+# inpatient-spell history rows over the run's three years, 15,481 of them the
+# empty creation rows):
 #   1. Incomplete demographics, missing not at random: ethnicity coding is
 #      famously patchy, and patchiest for emergency arrivals. 6% of patients
-#      (918) lose `ethnic_category`, the draw weighted 3x toward
-#      `pathway_type = emergency`: 623 of the 918 losses (68%) are
+#      (928) lose `ethnic_category`, the draw weighted 3x toward
+#      `pathway_type = emergency`: 629 of the 928 losses (68%) are
 #      emergencies, against their 43% share of patients.
-#   2. Missing GP practice codes: 2% of patients (306), drawn uniformly.
+#   2. Missing GP practice codes: 2% of patients (309), drawn uniformly.
 #      Both columns are declared required, so each loss breaks the
 #      declaration (`contract-only`); no conformance check reads them.
 #   3. Double-keyed appointments: 26 booking records copied verbatim (about
-#      0.27% of 9,554), the clinic clerk keying one referral twice. Each copy
+#      0.27% of 9,668), the clinic clerk keying one referral twice. Each copy
 #      shares its original's record id (`contract-only`: one row per id).
 #   4. An ADT feed outage: the admission/discharge/transfer interface was
-#      down twice, about two days each (two windows of a one-day half-width).
-#      Every inpatient-spell state change inside them is lost, so spells jump
-#      states there. `count: 500` is a cap above what the two windows hold
-#      (123 events, all dropped). A lost change whose spell moved on later is
-#      invisible (`none`, 69); a lost latest change leaves the history
-#      disagreeing with the record (C6, 6); a lost creation row breaks the
-#      creation-row census (C13, 48).
+#      down twice, about two days each (two windows of a one-day half-width,
+#      21-23 June 2024 and 24-26 June 2025). Every inpatient-spell state
+#      change inside them is lost, so spells jump states there. `count: 500`
+#      is a cap above what the two windows hold (86 events, all dropped). A
+#      lost change whose spell moved on later is invisible (`none`, 40); a
+#      lost latest change leaves the history disagreeing with the record (C6,
+#      4); a lost creation row breaks the creation-row census (C13, 42).
 #
 # In the dimensional export above: `dim_patient` rows with an empty
 # `ethnic_category`; `fact_booking` (one row per booking, its status at the
-# horizon) holds 26 booking_ids twice; `fact_inpatient_spell_state` is 123
-# rows short of the clean export's.
+# horizon) holds 26 booking_ids twice; `fact_inpatient_spell_state` is 86
+# rows short of the clean export's. No operation touches a capacity
+# collection: the bed stays and the queue waits are the clean emit's.
 
 seed: 12
 

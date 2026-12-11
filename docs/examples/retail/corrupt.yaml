@@ -2,7 +2,7 @@
 # ============================================================
 # uv run fabulexa-forge corrupt docs/examples/retail/bundle --config docs/examples/retail/corrupt.yaml --out <corrupt_dir>
 #
-# Written with the corrupt-config skill against the 5f64ab82 retail emit
+# Written with the corrupt-config skill against the 4a284c048 retail emit
 # (populations from its sidecar's row_census) and its ATLAS.md.
 #
 # The clean emit is too clean for a data-quality lesson: every customer has a
@@ -20,25 +20,25 @@
 # hit and the conformance checks it breaks: hand it to students as the
 # answer key, or withhold it as the exercise.
 #
-# The dose (what the run hits on 5f64ab82)
+# The dose (what the run hits on 4a284c048)
 # -----------------------------------------
-#   - Missing contact data, missing not at random: 456 of the 11,400
+#   - Missing contact data, missing not at random: 457 of the 11,447
 #     customers (4%) lose their phone, drawn with a budget-segment shopper
-#     weighted four times any other: 301 of 3,900 budget shoppers (7.7%)
-#     against 118 of 5,733 mainstream and 37 of 1,767 premium (2.1% each).
+#     weighted four times any other: 298 of 3,915 budget shoppers (7.6%)
+#     against 117 of 5,750 mainstream (2.0%) and 42 of 1,782 premium (2.4%).
 #     228 (2%) lose their street address, uniformly. The source extract's
 #     customers.phone and customers.street_address show the gaps; the
 #     warehouse carries neither column, and base carries each history-tracked
 #     column's latest history value, which still holds the phone and address
 #     recorded at arrival. The lesson: count the missing phones by
 #     price_segment, and the gap is not random.
-#   - Double-fired actions: 245 of the 122,886 customer actions (0.2%) are
+#   - Double-fired actions: 247 of the 123,565 customer actions (0.2%) are
 #     written twice, a double-submitted click. The base layer then holds two
 #     records under one id, and the warehouse's fact_customer_action shows
-#     each doubled action as four rows under its action_id (123,621 rows,
-#     122,886 distinct action_id); the eight doubled comparisons show as two
+#     each doubled action as four rows under its action_id (124,306 rows,
+#     123,565 distinct action_id); the eight doubled comparisons show as two
 #     rows per side in fact_product_comparison. The source extract's
-#     customer_actions shows each twice (123,131 rows). Count rows per id to
+#     customer_actions shows each twice (123,812 rows). Count rows per id to
 #     find them; a funnel that counts rows over-counts.
 #   - A monitoring outage: every event the storefront host's health monitor
 #     wrote inside one two-day window is lost from history: 45 events, 15
@@ -47,12 +47,12 @@
 #     dim_storefront, the Type-2 incident timeline, has 104 versions instead
 #     of 119, and the May 2024 incident starts on 2024-05-21 at 18:27 instead
 #     of 2024-05-20 at 07:45. A checkout in the lost day and a half joins a
-#     healthy version: the warehouse counts 88 checkouts while degraded,
-#     not 90.
+#     healthy version: the warehouse counts 89 checkouts while degraded,
+#     not 91.
 #
-# defects.json declares 974 defects: missing_value 684 (impact C6: phone and
+# defects.json declares 977 defects: missing_value 685 (impact C6: phone and
 # street address are written into history at creation, so the record no
-# longer matches its history), duplicate_row 245 and dropped_event 45 (both
+# longer matches its history), duplicate_row 247 and dropped_event 45 (both
 # contract-only: each breaks a rule the contract states and its conformance
 # checks do not test, one records row per id for the copies).
 # Exporting the corrupted output with dimensional.yaml exits 0.

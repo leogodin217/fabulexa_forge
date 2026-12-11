@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 import pytest
+from _support.branches import SURGE_BRANCH
+from _support.emit_rows import history_row, structural_row
 from _support.sidecar_builder import (
     OriginDecl,
     TypeDecl,
@@ -18,8 +20,9 @@ from _support.sidecar_builder import (
 )
 from reader._fixtures_build import build_spanning
 
+from fabulexa_forge.config.models import Amount, CorruptConfig, NullCells, Target
 from fabulexa_forge.corrupters.base_writer import write_base_emit
-from fabulexa_forge.corrupters.engine import _materialize_state
+from fabulexa_forge.corrupters.engine import _materialize_state, corrupt_emit
 from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.reader import CorruptionMark, conformance
@@ -1186,3 +1189,90 @@ def test_schema_drift_renamed_column_keeps_carriage_attributes(
     assert front["references_kinds"] == ["patient", "ward"]
     assert front["references_kind_column"] == "ref_kind__head"
     assert front["ids_of_kind_in"] == "prop__serves"
+
+
+def _write_surge_emit(dest: Path) -> None:
+    """A conformant emit on `SURGE_BRANCH`: one listed `item` type, two
+    records carrying a tracked `status` (with its history) and an untracked
+    `label`."""
+    fork_path = SURGE_BRANCH["fork_path"]
+    item = TypeDecl(
+        name="item",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(
+            prop_column(
+                "prop__status",
+                "VARCHAR",
+                history_tracked=True,
+                temporal_class="tracked",
+            ),
+            prop_column(
+                "prop__label",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+        ),
+    )
+    ids = ("i0", "i1")
+    write_emit(
+        dest,
+        types=(item,),
+        rows={
+            "records__item": [
+                {
+                    **structural_row(record_id, n, 0, 0, "listed", None),
+                    "fork_path": fork_path,
+                    "prop__status": "open",
+                    "prop__label": f"label {n}",
+                }
+                for n, record_id in enumerate(ids)
+            ],
+            "history": [
+                {
+                    **history_row("item", record_id, "status", 0, "open"),
+                    "fork_path": fork_path,
+                }
+                for record_id in ids
+            ],
+        },
+        branches=[SURGE_BRANCH],
+    )
+
+
+def test_corrupt_over_non_root_emit_keeps_branches(tmp_path: Path) -> None:
+    """`corrupt` over a non-root emit with one `null_cells` act writes a
+    base.json whose `branches` equals the source's (forked_at included), and
+    the output fails exactly the checks defects.json declares (impact `none`
+    declares no check)."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    _write_surge_emit(src_dir)
+    out_dir = tmp_path / "out"
+    config = CorruptConfig(
+        seed=2,
+        operations=[
+            NullCells(
+                kind="null_cells",
+                target=Target(table="records__item", columns=["prop__label"]),
+                amount=Amount(rate=1.0),
+            )
+        ],
+    )
+
+    with open_emit(src_dir) as source:
+        corrupt_emit(source, config, out_dir)
+
+    source_sidecar = json.loads((src_dir / "base.json").read_text(encoding="utf-8"))
+    output_sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
+    assert source_sidecar["branches"] == [SURGE_BRANCH]
+    assert output_sidecar["branches"] == source_sidecar["branches"]
+
+    manifest = json.loads((out_dir / "defects.json").read_text(encoding="utf-8"))
+    declared = {
+        check for d in manifest["defects"] for check in d["impact"] if check != "none"
+    }
+    with open_emit(out_dir) as emit:
+        report = conformance.validate(emit)
+    assert {r.check for r in report.results if not r.passed} == declared
