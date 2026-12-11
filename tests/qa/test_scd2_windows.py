@@ -1,8 +1,8 @@
 """Tests for the SCD-2 window gate, `tools/qa/scd2_windows.py`.
 
 The gate is a data-only script (duckdb + yaml + stdlib; never imports
-`fabulexa_forge`), so it is run the way the harness runs it: as a subprocess
-over `<config.yaml> <dataset.duckdb>`, judged on its exit code and JSON report.
+`fabulexa_forge`); its `main` runs in-process (`qa._gate_runs.run_gate`) over
+`<config.yaml> <dataset.duckdb>`, judged on its exit code and JSON report.
 
 Datasets are DuckDB exports of the recipe configs `dim-scd2-from-records`
 (`dim_patient` keyed `[patient_id, valid_from]`, TIMESTAMP windows) and
@@ -117,6 +117,46 @@ def test_domain_named_type2_dim_is_checked(records_export: tuple[Path, Path]) ->
         "valid_to",
     )
     assert result["date_grain"] is False
+
+
+#: The open version written as a far-future sentinel instead of NULL.
+PLANT_SENTINEL = (
+    "UPDATE dim_patient SET valid_to = TIMESTAMP '9999-12-31 00:00:00'"
+    " WHERE valid_to IS NULL"
+)
+
+#: p001's first (closed) version given the sentinel too: two open versions.
+PLANT_SECOND_SENTINEL = (
+    "UPDATE dim_patient SET valid_to = TIMESTAMP '9999-12-31 00:00:00'"
+    " WHERE patient_id = 'p001'"
+    " AND valid_from = (SELECT min(valid_from) FROM dim_patient"
+    " WHERE patient_id = 'p001')"
+)
+
+
+def test_sentinel_open_rows_are_detected_from_the_data(
+    records_export: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """With no NULL valid_to in the table, the open version is the one at the
+    column's maximum (the sentinel convention, read from the data): one per
+    key passes; a second sentinel row on p001 fails as two open versions."""
+    config, dataset = records_export
+    sentinel = plant(dataset, tmp_path / "sentinel.duckdb", PLANT_SENTINEL)
+    code, report = run_gate(_GATE, config, sentinel)
+    assert code == 0, report
+    result = _result(report)
+    assert (result["open_convention"], result["open_sentinel"]) == (
+        "sentinel",
+        "9999-12-31 00:00:00",
+    )
+
+    twice = plant(sentinel, tmp_path / "twice.duckdb", PLANT_SECOND_SENTINEL)
+    code, report = run_gate(_GATE, config, twice)
+    assert code == 1, report
+    violations = _result(report)["open_row_violations"]
+    assert isinstance(violations, dict)
+    assert violations["multi_open_keys"] == 1
+    assert violations["sample"] == [{"key": {"patient_id": "p001"}, "n_open": 2}]
 
 
 def test_planted_overlap_fails(

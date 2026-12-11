@@ -1,8 +1,5 @@
-"""Shared steps of the merge-gate tool tests: load a `tools/` script as a
-module, and write the synthetic worlds the tools run on.
-
-`tools/` is not a package, so each script is loaded from its file
-(`load_tool`). Two worlds, both through the fixture builders only:
+"""Shared steps of the merge-gate tool tests: the synthetic worlds the tools
+run on. Two worlds, both through the fixture builders only:
 
 - the bed world (`recipes._recipe_fixture.build_recipe_emit`), anchored, with
   every table class: records, history and membership;
@@ -12,20 +9,15 @@ module, and write the synthetic worlds the tools run on.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from typing import TYPE_CHECKING
 
 from _support.emit_rows import structural_row
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 from recipes._recipe_fixture import build_recipe_emit
 
-from qa._gate_runs import REPO_ROOT
-
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
-    from types import ModuleType
 
 #: The bed world's one curated config: a type-1 doctor dimension.
 CURATED_DIMENSIONAL = """\
@@ -61,25 +53,6 @@ source:
 #: Records of `write_item_emit`'s one type: 5 % of 40 is 2, under the count
 #: cap of 3, so the share bound is the binding one.
 ITEM_RECORDS = 40
-
-
-def load_tool(relative: str, name: str) -> ModuleType:
-    """`REPO_ROOT / relative` loaded as the module `name`, registered in
-    `sys.modules` (its dataclasses resolve their module through it). The
-    tool's directory is appended to `sys.path`, as running it as a script puts
-    it first, so it imports its siblings (`tools/qa/qa_sql.py`); appended, so
-    a tool named like a stdlib module (`profile.py`) shadows nothing."""
-    if name in sys.modules:
-        return sys.modules[name]
-    path = REPO_ROOT / relative
-    if str(path.parent) not in sys.path:
-        sys.path.append(str(path.parent))
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def write_world(world: Path, files: Mapping[str, str]) -> Path:

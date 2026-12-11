@@ -25,7 +25,8 @@ from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.reader import open_emit
 from fabulexa_forge.reader.emit import compute_sidecar_sha256
 from fabulexa_forge.reader.sidecar import TableSpec
-from qa._matrix_worlds import load_tool, write_item_emit, write_world
+from qa._gate_runs import load_tool
+from qa._matrix_worlds import write_item_emit, write_world
 
 if TYPE_CHECKING:
     from pathlib import Path

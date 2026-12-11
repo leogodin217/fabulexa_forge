@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -368,7 +369,7 @@ def _ungated(args: argparse.Namespace, reason: str) -> int:
     return UNGATED_EXIT
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
     """`scd2_windows.py <config.yaml> <dataset.duckdb>`.
 
     Prints JSON: dataset, config, `scd2_tables_declared`, `scd2_tables_checked`,
@@ -386,7 +387,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", help="Path to the export config YAML")
     parser.add_argument("dataset", help="Path to the dataset .duckdb file")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)  # exits 2 on a usage error
 
     try:
         declared = load_type2_tables(args.config)
@@ -427,4 +428,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

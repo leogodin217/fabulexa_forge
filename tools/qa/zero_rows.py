@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 
 import duckdb
 import yaml
@@ -98,7 +99,7 @@ def count_rows(con: duckdb.DuckDBPyConnection) -> dict[str, int]:
     }
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", help="Path to the export config YAML")
     parser.add_argument("dataset", help="Path to the dataset .duckdb file")
@@ -108,7 +109,7 @@ def main() -> int:
         default=None,
         help="Allowlist YAML: mode -> {table: reason} for tables expected empty",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)  # exits 2 on a usage error
 
     cfg = load_yaml(args.config)
     mode = cfg["mode"]
@@ -181,4 +182,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

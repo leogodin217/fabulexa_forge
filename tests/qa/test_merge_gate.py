@@ -25,10 +25,10 @@ from typing import TYPE_CHECKING
 import duckdb
 import pytest
 
+from qa._gate_runs import load_tool
 from qa._matrix_worlds import (
     CURATED_DIMENSIONAL,
     ITEM_SOURCE_CONFIG,
-    load_tool,
     write_item_emit,
     write_world,
 )
