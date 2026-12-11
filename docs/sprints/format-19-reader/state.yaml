@@ -1,0 +1,83 @@
+sprint: format-19-reader
+parent_branch: revendor-19
+baseline_sha: 639c6e9042a93b3e1ef585cb2c95089d0d0910c8
+started: 2026-12-10
+current_phase: 1
+capabilities:
+  - reader: [version gate at the vendored contract, BranchEntry.forked_at (floor), QueueSpec.shared_by tuple, CapacitySpec.gated]
+  - conformance: [C8 forked_at clauses, C12 prop__capacity__open by presence]
+  - companion-artifacts: [manifest emit.forked_at, README identity line]
+  - corrupters: [prop__capacity__open contract entry, goldens regenerated with a checked diff]
+  - datasets: [shipped catalog empty with empty_reason, datasets get names the reason]
+  - test-infrastructure: [builder forked_at default for root branches, rate_per origins, gated types, list shared_by, capacity_origin_worlds]
+  - docs: [reader, conformance, companion-artifacts, bundle, datasets, playback, architecture README, CAPABILITIES, README, skills, loom-base-format-19 note]
+gates:
+  # Pre-commit is run by the implementer and reviewer on the files they touch.
+  # Area suites run shuffled (never -p no:randomly); each phase's own gate is under
+  # phases.<N>.gate. Phases 1 and 2 change shared surfaces (the reader, the fixture
+  # builder) and gate on the full `~/.claude/handoffs/control2/gate make check`; the
+  # sprint end runs it once more on the final committed tree (RULES v2). No real emits.
+  tests:
+    - "uv run pytest tests/reader tests/_support tests/datasets tests/test_contract_vendored.py tests/test_version_literal_hygiene.py"
+phases:
+  1:
+    status: pending
+    name: "Version and branches"
+    demo: "docs/sprints/format-19-reader/demos/phase_1_branch_start.py"
+    gate: "~/.claude/handoffs/control2/gate make check"
+    note: "Develop against: uv run pytest tests/reader tests/_support tests/exporters/companion tests/corrupters tests/datasets tests/test_contract_vendored.py tests/test_version_literal_hygiene.py. Mutants recorded in the commit message (file:line, change, failing test, cmp restore)."
+    steps:
+      - kind: source
+        summary: "Version constant; BranchEntry.forked_at + _parse_branch (floor); C8 clauses; EmitIdentity.forked_at in manifest emit block and README line; builder D10 default; manifest.yaml emptied with empty_reason (D15); the phase demo"
+      - kind: migrate
+        tactic: fan-out
+        change: "forked_at is required on a branch entry and on BranchEntry; the shipped dataset catalog is empty with a reason"
+        files:
+          - "tests/test_contract_vendored.py"
+          - "tests/corrupters/operations/test_mutate_cells.py"
+          - "tests/datasets/test_manifest.py"
+      - kind: migrate
+        tactic: codemod
+        change: "Regenerate corrupter goldens (FORGE_REGENERATE_GOLDENS=1 on tests/corrupters/test_golden_output.py); a scratch checker allows only base.json base_format_version + branches[*].forked_at and defects.json source.base_format_version + source.sidecar_sha256 to differ"
+        files:
+          - "tests/corrupters/test_golden_output.py"
+      - kind: author
+        summary: "forked_at parse, C8 clauses, manifest/README identity, corrupt round-trip, builder default pin + non-root guard; each with its killed mutant"
+        files:
+          - "tests/reader/test_sidecar.py"
+          - "tests/reader/test_conformance_structural.py"
+          - "tests/exporters/companion/test_manifest.py"
+          - "tests/exporters/companion/test_readme.py"
+          - "tests/corrupters/test_base_writer.py"
+          - "tests/_support/test_sidecar_builder.py"
+  2:
+    status: pending
+    name: "Capacity and origins"
+    demo: "docs/sprints/format-19-reader/demos/phase_2_capacity_and_origins.py"
+    gate: "~/.claude/handoffs/control2/gate make check"
+    note: "Develop against: uv run pytest tests/reader tests/_support tests/exporters tests/playback tests/corrupters tests/test_version_literal_hygiene.py. A pass-through test that fails is a finding for control, not a licence for a name-keyed branch."
+    steps:
+      - kind: source
+        summary: "QueueSpec.shared_by tuple; CapacitySpec.gated; OriginEntry docstring; C12 prop__capacity__open; contract-rule entry; builder rate_per / gated / list shared_by; tests/_support/capacity_origin_worlds.py; the phase demo"
+      - kind: author
+        summary: "Reader parse, C12, C19, builder nets and contract-rule tests over the three worlds, each new clause with its killed mutant"
+        files:
+          - "tests/reader/test_registries.py"
+          - "tests/reader/test_conformance_structural.py"
+          - "tests/reader/test_conformance_data.py"
+          - "tests/_support/test_sidecar_builder.py"
+          - "tests/corrupters/impact/test_contract_rules.py"
+      - kind: author
+        summary: "Per-area pass-through tests (base, source, dimensional + init, streaming, playback, corrupt) over the three worlds, with the D19 mutants"
+        files:
+          - "tests/exporters/base/test_capacity_and_origin_columns.py"
+          - "tests/exporters/source/test_capacity_and_origin_columns.py"
+          - "tests/exporters/dimensional/test_capacity_and_origin_columns.py"
+          - "tests/exporters/streaming/test_capacity_and_origin_columns.py"
+          - "tests/playback/test_capacity_and_origin_columns.py"
+          - "tests/corrupters/test_capacity_and_origin_targets.py"
+  3:
+    status: pending
+    name: "Docs and datasets"
+    demo: "docs/sprints/format-19-reader/demos/phase_3_datasets_and_docs.py"
+    gate: "uv run pytest tests/datasets tests/test_cli_datasets.py tests/test_contract_vendored.py tests/test_version_literal_hygiene.py"
