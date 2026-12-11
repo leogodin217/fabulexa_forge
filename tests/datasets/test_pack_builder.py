@@ -404,6 +404,34 @@ def test_readme_overlay_becomes_archive_member(tmp_path: Path) -> None:
     assert member_bytes == overlay_bytes
 
 
+def test_overlay_named_by_two_configs_is_one_member(tmp_path: Path) -> None:
+    """Two configs naming the same `readme_overlay` (security-logs'
+    `dimensional.yaml` and `base.yaml` share README-evaluate.md): the archive
+    holds it once."""
+    example_dir = tmp_path / "example"
+    _write_full_example(example_dir, ["dimensional.yaml", "base.yaml"])
+    (example_dir / "dimensional.yaml").write_text(
+        "mode: dimensional\nreadme_overlay: README-evaluate.md\n"
+        + _DIMENSIONAL_TABLE_YAML,
+        encoding="utf-8",
+    )
+    (example_dir / "base.yaml").write_text(
+        "mode: base\nreadme_overlay: README-evaluate.md\n", encoding="utf-8"
+    )
+    (example_dir / "README-evaluate.md").write_bytes(b"## overview\n\nShared.\n")
+
+    out_path = tmp_path / "out" / "demo-pack.tar.gz"
+    pack_builder.build_pack(
+        _entry(configs=["dimensional.yaml", "base.yaml"]), example_dir, out_path
+    )
+
+    with tarfile.open(out_path, mode="r:gz") as archive:
+        names = [m.name for m in archive.getmembers()]
+
+    assert names.count("README-evaluate.md") == 1
+    assert len(names) == len(set(names))
+
+
 def test_missing_readme_overlay_names_dataset_config_path(tmp_path: Path) -> None:
     example_dir = tmp_path / "example"
     _write_full_example(example_dir)

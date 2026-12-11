@@ -188,27 +188,40 @@ def _packed_config_members(
         example_dir: The dataset's example directory.
 
     Returns:
-        (archive path, source path) pairs: each config in the entry's
-        authored order, then each of its supplement files in declaration
-        order, then its overlay. Determinism is unaffected —
-        `_write_deterministic_archive` sorts members by path.
+        (archive path, source path) pairs, one per archive path: each config
+        in the entry's authored order, then each of its supplement files in
+        declaration order, then its overlay. A file two configs name (one
+        overlay shared by `dimensional.yaml` and `base.yaml`) is one member.
+        Determinism is unaffected — `_write_deterministic_archive` sorts
+        members by path.
 
     Raises:
         PackBuildError: A configs entry is absent, naming it; a config is
             neither an export nor a stream config; a config its loader
             refuses (the loader's diagnostic, prefixed `"dataset '{name}':
             config '{cfg}': "`); a supplement file or overlay file that is
-            missing or whose resolved path is outside `example_dir`.
+            missing or whose resolved path is outside `example_dir`; two
+            different files at one archive path.
     """
     resolved_example_dir = example_dir.resolve()
-    members: list[tuple[str, Path]] = []
+    members: dict[str, Path] = {}
+
+    def add(archive_path: str, source_path: Path) -> None:
+        """Add one member, once per archive path."""
+        kept = members.setdefault(archive_path, source_path)
+        if kept.resolve() != source_path.resolve():
+            raise PackBuildError(
+                f"dataset '{entry.name}': two files at archive path"
+                f" '{archive_path}': {kept} and {source_path}"
+            )
+
     for filename in entry.configs:
         config_path = example_dir / filename
         if not config_path.is_file():
             raise PackBuildError(f"missing configs file: {config_path}")
         prefix = f"dataset '{entry.name}': config '{filename}': "
         config = _load_packed_config(entry.name, filename, config_path)
-        members.append((filename, config_path))
+        add(filename, config_path)
         if not isinstance(config, ExportConfig):
             continue
         try:
@@ -218,8 +231,8 @@ def _packed_config_members(
         for supplement in supplements:
             if supplement.path is None:
                 continue
-            members.append(
-                _config_file_member(
+            add(
+                *_config_file_member(
                     entry.name,
                     filename,
                     f"supplement '{supplement.decl.name}'",
@@ -233,8 +246,8 @@ def _packed_config_members(
                 raise PackBuildError(
                     f"{prefix}readme_overlay: missing file {overlay_path}"
                 )
-            members.append(
-                _config_file_member(
+            add(
+                *_config_file_member(
                     entry.name,
                     filename,
                     "readme_overlay",
@@ -242,7 +255,7 @@ def _packed_config_members(
                     resolved_example_dir,
                 )
             )
-    return members
+    return list(members.items())
 
 
 def _open_bundle_version(bundle_dir: Path) -> int:

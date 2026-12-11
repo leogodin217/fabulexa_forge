@@ -143,7 +143,10 @@ substitutes to the path as given — never absolutized. Behavior cases:
   manifest-named config YAMLs at the archive root, and every config-relative
   file those configs name (file supplements, `readme_overlay`) at its
   config-relative path. All member paths relative; no wrapper directory; no
-  `exports/`, no demo-glue files.
+  `exports/`, no demo-glue files. Each archive path is one member: a file
+  several configs name (security-logs' `dimensional.yaml` and `base.yaml`
+  share `README-evaluate.md`) is packed once, and two different files at one
+  path refuse the build, so extraction order never decides a member's bytes.
 - Format: gzip-compressed tar. One archive per dataset per release; the
   manifest URL pins the exact asset.
 - The builder produces regular-file members only; `get` additionally accepts
