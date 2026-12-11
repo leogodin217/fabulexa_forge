@@ -1,0 +1,54 @@
+sprint: defects-visible-1
+parent_branch: defects-visible-1-work
+baseline_sha: 9bf4ee26e57408ab6318d9e3473cce49dbc1a626
+started: 2026-12-11
+current_phase: 1
+capabilities:
+  - dimensional: [total-grain-order, reference-path-per-anchor-row, membership-edge-per-row-key, lookup-least-copy]
+  - base: [series-less-fill-one-value-per-record]
+  - incremental: [marked-bundle-window-key-fallback]
+  - verification: [clean-identity-goldens, published-world-identity-kit]
+gates:
+  tests:
+    # READ EVERY GATE BEFORE ANY COMMIT: the command's own exit code (make's or
+    # pytest's, never a trailing echo's) and pytest's final summary line. Any
+    # failed/error count is red; nothing is committed on red, fixes included.
+    #
+    # Shuffled order (pytest-randomly's default): never pass -p no:randomly.
+    # Heavy runs go through composite control2's plain gate script (memory is
+    # shared). Real-emit runs use `gate --exclusive` per invocation (spec
+    # § Operating rules); they are phase work, not gates. Never flock the locks.
+    #
+    # The union of this sprint's area suites (about 10 min): dimensional, base,
+    # derivations, incremental, playback, recipes, the clean-identity test, the
+    # fixture support, notices, and the version-literal hygiene guard.
+    - "~/.claude/handoffs/control2/gate uv run pytest tests/exporters/dimensional tests/exporters/base tests/derivations tests/incremental tests/playback tests/recipes tests/integration tests/_support tests/test_notices.py tests/test_version_literal_hygiene.py -q"
+phases:
+  1:
+    status: pending
+    name: "Total grain order"
+    demo: "docs/sprints/defects-visible-1/demos/phase_1_grain_order.py"
+  2:
+    status: pending
+    name: "Clean identity"
+    demo: "docs/sprints/defects-visible-1/demos/phase_2_clean_identity.py"
+  3:
+    status: pending
+    name: "duplicate_rows in dimensional and base"
+    demo: "docs/sprints/defects-visible-1/demos/phase_3_duplicate_rows.py"
+    # Derivations are a shared surface: the full suite once at phase end.
+    extra_gates:
+      - "~/.claude/handoffs/control2/gate make check"
+    steps:
+      - kind: source
+        summary: "Row-ordinal relation, per-anchor-row reference path with least-copy reads, membership edge per (owner, join_index), records grain per row, base fill one value per record; migrate the three build_reference_path_sql calls in test_reference_resolution.py; create the demo"
+      - kind: author
+        summary: "New tests for Claims 20, 21 (record_id part) and 26, each killing a mutant"
+        files:
+          - "tests/derivations/test_reference_resolution.py"
+          - "tests/exporters/dimensional/test_duplicate_rows.py"
+          - "tests/exporters/base/test_duplicate_rows.py"
+  4:
+    status: pending
+    name: "The drip's marked-bundle fallback"
+    demo: "docs/sprints/defects-visible-1/demos/phase_4_window_key_fallback.py"
